@@ -141,3 +141,22 @@ The GAIA workflow retains the first-pass score, requires real model usage for al
 Candidate CI evidence must come from a successful push of the exact commit to `main` in this repository. A candidate waits for an in-progress main CI. Failed CI blocks publication. If the run or its required artifacts are unavailable, the candidate runs a full CI. The packaged-install job can build concurrently and publication still requires all gates. For a release, five overlapping HX results link back to the original Chat or headless JUnit record. In scheduled integration, Chat supplies HX-01 and HX-05 from that night's run and the advanced suites execute HX-47, HX-54 and HX-56 themselves.
 
 To publish a version, dispatch the release workflow on main with the matching package version in `publish_version`. The release gate checks the archived server, separately installed SDK, prior SDK and independently built extensions. Publication attaches the verified archives, individual SDK packages and checksum manifest to the tested commit. Leaving the version input empty produces a candidate.
+
+## Prompt prefix stability
+
+A native run attempt uses one persisted request. Bot instructions, the system
+prompt inputs, eager tool schemas and the ordered deferred catalog stay fixed
+through tool rounds and cold resume. History, Bot notes, steering and tool
+results follow the static instructions. Explicit tool discovery may append
+selected schemas. A fresh run or retry takes a new snapshot.
+
+Discovery never authorizes execution. The host checks current tool grants,
+bindings, schemas and approvals when a call is made. A refreshed Skill can
+invalidate a pending read even though the old description remains visible.
+
+Terminal run logs include `prefixInvalidations`, the number of transitions
+between distinct static host inputs across consecutive saved attempts of
+this run. The first snapshot counts as zero. This diagnostic excludes
+provider-side formatting, tool discovery and cache eviction. Compare
+provider cache reads and weighted tokens per accepted answer at a fixed
+first-pass quality floor to measure actual savings.

@@ -49,7 +49,7 @@ import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResol
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
 import { conversationScheduleTool, materializeContext, type ApplicationSubject, type MemoryStore, type ResultPublisher,
   type ToolContext, type ToolScope } from "@hyperbot/core";
-import { failureStage, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
+import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
 
 export type ContextSnapshot = Omit<RunContext, "runId" | "attempt" | "createdAt" | "modelHistory">;
 
@@ -2626,6 +2626,7 @@ export class Store implements MemoryStore {
         const trace = runTrace(this.db, runId, attempt);
         if (!trace) return;
         if (activity.event === "run.state_changed") {
+          if (isTerminal(activity.state)) activity.prefixInvalidations = prefixInvalidations(this.db, runId, trace.attempt);
           const prior = this.db.get<{ at: string }>(`SELECT at FROM events WHERE run_id = ? AND kind = 'run.state_changed'
             AND id < ? ORDER BY id DESC LIMIT 1`, runId, activity.eventId);
           if (prior) activity.elapsedMs = Math.max(0, Date.parse(activity.at) - Date.parse(prior.at));
