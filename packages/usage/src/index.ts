@@ -34,7 +34,7 @@ export function modelCapsPlugin(caps: ModelCaps): HyperbotPlugin {
 
 function normalize(limits: readonly Limits[] = [], scope: ModelUsageLimit["scope"]) {
   if (!Array.isArray(limits) || limits.length > 8 || limits.some(({ period, calls, tokens, automatedOnly }) =>
-    !["attempt", "day", "month"].includes(period) || (calls === undefined && tokens === undefined)
+    !["attempt", "task", "day", "month"].includes(period) || (calls === undefined && tokens === undefined)
     || [calls, tokens].some((limit) => limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0))
     || (automatedOnly !== undefined && typeof automatedOnly !== "boolean"))) {
     throw new Error("Model caps require a period and non-negative call or token limits");
