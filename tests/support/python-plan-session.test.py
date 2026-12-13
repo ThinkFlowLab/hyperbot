@@ -23,6 +23,49 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.session = PlanSession(self.api, "bot", self.path, "report")
         self.plan = TaskPlan(goal="Report", tasks=[TodoItem(id="a", content="Check")])
 
+    async def test_review_verified_workflow_before_saving(self):
+        self.plan.tasks.append(TodoItem(id="b", content="Publish", description="Check first", depends_on=["a"]))
+        await self.session.start(self.plan)
+        with self.assertRaisesRegex(ValueError, "verified"):
+            await self.session.propose_workflow("next", "New request")
+
+        async def submit(bot, text, key):
+            return dict(id="saved-" + json.loads(text)["step"], botId=bot, state="succeeded")
+
+        self.api.create_run.side_effect = submit
+        self.api.get_run.side_effect = lambda key: dict(id=key, botId="bot", state="succeeded")
+        await self.session.run_until_wait(AsyncMock(return_value="Confidential result"))
+        source = PlanSession(self.api, "bot", self.path, "report")
+        draft, digest = await source.propose_workflow("next", "New request")
+        self.assertEqual(draft.goal, "New request")
+        self.assertEqual(draft.tasks, self.plan.tasks)
+        self.assertNotIn("saved-", draft.model_dump_json())
+        self.assertNotIn("Confidential", draft.model_dump_json())
+        self.assertEqual([item.id for item in select_tasks(draft).ready], ["a"])
+
+        for plan_id, goal, approval in [("next", "New request", ""), ("changed", "New request", digest),
+                                        ("next", "Changed", digest)]:
+            with self.assertRaisesRegex(ValueError, "approval"):
+                await source.save_workflow(plan_id, goal, approved_digest=approval)
+        with self.assertRaises(LookupError):
+            await PlanSession(self.api, "bot", self.path, "next").get()
+        valid = self.api.get_run.side_effect
+        for patch in [{"id": "changed"}, {"state": "failed"}, {"botId": "other"}]:
+            self.api.get_run.side_effect = lambda key: {**valid(key), **patch}
+            with self.assertRaisesRegex(ValueError, "source run"):
+                await source.save_workflow("next", "New request", approved_digest=digest)
+        self.api.get_run.side_effect = valid
+        self.api.get_bot.side_effect = lambda bot: {"id": bot, "shared": True}
+        with self.assertRaises(PermissionError):
+            await source.save_workflow("next", "New request", approved_digest=digest)
+        self.api.get_bot.side_effect = lambda bot: {"id": bot}
+        draft.tasks[0].content = "Unreviewed"
+        saved = await source.save_workflow("next", "New request", approved_digest=digest)
+        self.assertEqual((await saved.get()).tasks, self.plan.tasks)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            await source.save_workflow("next", "New request", approved_digest=digest)
+        self.assertEqual(self.api.create_run.await_count, 2)
+
     async def test_reopen_and_isolation(self):
         await self.session.start(self.plan, concurrency=1)
         self.plan.goal = "Changed"

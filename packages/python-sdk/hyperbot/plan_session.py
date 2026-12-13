@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+from hashlib import sha256
 from uuid import uuid4
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -60,6 +61,39 @@ class PlanSession(_PrivateBotSession):
     async def get(self) -> TaskPlan:
         async with self._snapshot() as (plan, _):
             return plan
+
+    async def propose_workflow(self, plan_id: str, goal: str) -> tuple[TaskPlan, str]:
+        """Preview a new workflow and its review digest without saving or dispatching."""
+        if not plan_id.strip() or not goal.strip() or plan_id == self.plan_id:
+            raise ValueError("Expected a new plan ID and goal")
+        source = await self.get()
+        steps = []
+        runs = []
+        for item in source.tasks:
+            run_id = (item.meta_data or {}).get("run")
+            if item.status != TodoStatus.COMPLETED or not item.result_summary or not run_id:
+                raise ValueError("Every source step must be verified")
+            run = await self.client.get_run(run_id)
+            if (run.get("botId") != self.bot_id or run.get("id") != run_id or run.get("state") != "succeeded"):
+                raise ValueError("Unexpected source run")
+            runs.append(run_id)
+            steps.append(TodoItem(id=item.id, content=item.content, description=item.description,
+                                  depends_on=list(item.depends_on)))
+        _check_pending(steps)
+        draft = TaskPlan(goal=goal, tasks=steps)
+        select_tasks(draft)
+        review = json.dumps([self.bot_id, self.plan_id, runs, plan_id, draft.model_dump(mode="json")],
+                            sort_keys=True)
+        return draft, sha256(review.encode()).hexdigest()
+
+    async def save_workflow(self, plan_id: str, goal: str, *, approved_digest: str) -> "PlanSession":
+        """Revalidate the source and save exactly the confirmed plan as pending work."""
+        draft, digest = await self.propose_workflow(plan_id, goal)
+        if approved_digest != digest:
+            raise ValueError("Expected approval of the current workflow")
+        target = PlanSession(self.client, self.bot_id, self.database, plan_id)
+        await target.start(draft)
+        return target
 
     async def revise(self, expected: TaskPlan, pending: list[TodoItem]) -> TaskPlan:
         """Replace all unstarted work after the application reviews a snapshot."""

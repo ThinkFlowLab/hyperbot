@@ -54,6 +54,11 @@ async def main():
         final = await session.run_until_wait(verify, interval=0.2)
         assert final.get_progress_summary() == "3/3 completed"
         assert await session.dispatch() == {}
+        draft, digest = await session.propose_workflow("next", "Sum the next two regions")
+        assert all(item.meta_data is None and item.result_summary is None for item in draft.tasks)
+        assert draft.get_task("combine").depends_on == ["east", "west"]
+        accepted = await session.save_workflow("next", draft.goal, approved_digest=digest)
+        assert await accepted.get() == draft
         print(json.dumps({item.id: item.meta_data["run"] for item in final.tasks}))
 
 
