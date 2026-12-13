@@ -1,6 +1,6 @@
+import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -12,8 +12,7 @@ const scope = { runId: "skill-run", botId: "bot", userId: "user", appId: null, g
 const limits = { documentBytes: 32_768, resourceBytes: 16_384 };
 
 async function fixture(t, bytes = 26_000) {
-  const root = await mkdtemp(join(tmpdir(), "skill-limits-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory(t, "skill-limits-");
   const prefix = "---\nname: large-skill\ndescription: Large instructions\n---\n";
   const markdown = prefix + "x".repeat(bytes - prefix.length - 4) + "TAIL";
   await writeFile(join(root, "SKILL.md"), markdown);

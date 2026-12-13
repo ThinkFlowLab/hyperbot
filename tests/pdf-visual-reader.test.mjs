@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { pdfWithText } from "./support/attachment-reader.mjs";
-import { modelReply } from "./support/openai.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { rgbPng } from "./support/png.mjs";
-import { start } from "./support/process.mjs";
+import { spawnWorker, testDirectory, spawnApi } from "./support/process.mjs";
 
 function toolPage(content) {
   try {
@@ -23,8 +20,7 @@ function toolPage(content) {
 }
 
 test("the default profile reads authorized text and visual PDF content and allows more than twelve tool rounds", { timeout: 90_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-native-documents-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-native-documents-");
   const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
   await promisify(execFile)(python, ["-c", `
 from pathlib import Path
@@ -46,13 +42,12 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
 `, folder]);
   const tools = [];
   let previews = 0;
-  const upstream = createServer(async (req, res) => {
+  const upstream = await startFakeModel(t, (body, res, req) => {
     if (req.method === "GET" && req.url === "/v1/models") {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ data: [{ id: "text-only" }] }));
       return;
     }
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
     if (body.messages.some(({ content }) => Array.isArray(content) && content.some(({ image_url }) =>
       image_url?.url?.startsWith("data:image/jpeg;base64,")))) {
       assert.equal(body.model, "attachment-fixture");
@@ -73,20 +68,10 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
     tools.push(...replies.map(({ content }) => toolPage(content)));
     return modelReply(res, body, { role: "assistant", content: replies.length ? "Read the attachment." : "No attachment available." }, options);
   });
-  upstream.listen(0, "127.0.0.1");
-  await once(upstream, "listening");
-  t.after(() => new Promise((resolve) => upstream.close(resolve)));
   const token = "hyperbot-native-attachment-owner";
   const workerToken = "hyperbot-native-attachment-worker";
-  const worker = await start(t, python, "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "attachment-fixture",
-    HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${upstream.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0",
-    HYPERBOT_DB: join(folder, "state.sqlite"), HYPERBOT_PROFILE: "personal",
-  }, "Hyperbot API listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "attachment-fixture", url: upstream.url }, { HYPERBOT_MODEL_ACCEPTS_IMAGES: "1" }, python);
+  const server = await spawnApi(t, worker, { api: token, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: "personal" });
   const client = new HyperbotClient(server.address, token);
   const bot = await client.createBot("Reader", "Read the authorized attachment.");
   const textOnly = await client.createBot("Text reader", "Read the authorized attachment.");

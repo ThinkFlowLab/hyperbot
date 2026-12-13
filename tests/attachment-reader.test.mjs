@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
@@ -14,7 +13,7 @@ import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { pdfWithText } from "./support/attachment-reader.mjs";
 import { modelReply } from "./support/openai.mjs";
 import { rgbPng } from "./support/png.mjs";
-import { start } from "./support/process.mjs";
+import { spawnWorker, testDirectory, spawnApi } from "./support/process.mjs";
 
 function toolPage(content) {
   try {
@@ -47,8 +46,7 @@ test("private follow-ups can read the prior Bot attachment without attaching it 
 });
 
 test("the default profile reads authorized documents and reports images to a text-only model", { timeout: 115_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-native-documents-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-native-documents-");
   const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
   await promisify(execFile)(python, ["-c", `
 from pathlib import Path
@@ -119,21 +117,16 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   t.after(() => new Promise((resolve) => upstream.close(resolve)));
   const token = "hyperbot-native-attachment-owner";
   const workerToken = "hyperbot-native-attachment-worker";
-  const worker = await start(t, python, "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "attachment-fixture",
-    HYPERBOT_MODEL_ACCEPTS_IMAGES: "0",
-    AUDIO_API_KEY: "fixture-audio", AUDIO_TRANSCRIPTION_MODEL: "whisper-1",
-    AUDIO_BASE_URL: `http://127.0.0.1:${upstream.address().port}/v1`,
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${upstream.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
+  const modelUrl = `http://127.0.0.1:${upstream.address().port}/v1`;
+  const worker = await spawnWorker(t, workerToken, { name: "attachment-fixture", url: modelUrl }, {
+    HYPERBOT_MODEL_ACCEPTS_IMAGES: "0", AUDIO_API_KEY: "fixture-audio", AUDIO_TRANSCRIPTION_MODEL: "whisper-1",
+    AUDIO_BASE_URL: modelUrl,
+  }, python);
   const reader = new WorkerRuntime(new URL(worker.address), workerToken);
   const largePdf = pdfWithText("PDF-LARGE-941", 9 * 1024 * 1024);
   assert.deepEqual(await reader.readAttachment("pdf", largePdf, 0, AbortSignal.timeout(10_000)),
     { text: "PDF-LARGE-941", nextOffset: null });
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0",
-    HYPERBOT_DB: join(folder, "state.sqlite"), HYPERBOT_PROFILE: "personal",
-  }, "Hyperbot API listening at ");
+  const server = await spawnApi(t, worker, { api: token, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: "personal" });
   const client = new HyperbotClient(server.address, token);
   const bot = await client.createBot("Reader", "Read the authorized attachment.");
   const pdf = await client.uploadArtifact("source.PDF", new Blob([pdfWithText("PDF-NATIVE-407")]), randomUUID());
