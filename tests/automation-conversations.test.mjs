@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { createApi } from "../packages/http/dist/api.js";
@@ -8,8 +7,8 @@ import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { spawnWorker } from "./support/process.mjs";
 
 function deliver(origin, { rule, secret }, eventId, payload) {
   const body = JSON.stringify(payload);
@@ -26,10 +25,7 @@ test("scheduled and signed events return to the selected private conversation th
   let restoreReadWorkflow = false;
   const beforeRevocation = Promise.withResolvers();
   const release = Promise.withResolvers();
-  const model = createServer(async (request, response) => {
-    const pieces = [];
-    for await (const piece of request) pieces.push(piece);
-    const body = JSON.parse(Buffer.concat(pieces));
+  const model = await startFakeModel(t, async (body, response) => {
     const input = body.messages.findLast(({ role }) => role === "user").content;
     const context = input.startsWith("{") ? JSON.parse(input) : { current_request: input };
     requests.push({ body, context });
@@ -54,16 +50,11 @@ test("scheduled and signed events return to the selected private conversation th
     modelReply(response, body, { role: "assistant", content: "The conversation task is complete." },
       { model: "automation-fixture", id: `automation-${requests.length}` });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(() => {
     release.resolve();
-    return new Promise((resolve) => model.close(resolve));
   });
   const workerToken = "automation-private-worker-token";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "automation-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "automation-fixture", url: model.url, key: "loopback-fixture" });
   const token = "automation-private-admin-token";
   const store = new Store(":memory:");
   let now = Date.parse("2027-03-05T00:00:00Z");

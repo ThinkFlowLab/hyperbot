@@ -1,33 +1,26 @@
 import assert from "node:assert/strict";
-import { modelReply } from "./support/openai.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { HyperbotClient, HyperbotHttpError } from "../packages/sdk/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { seedReleaseDatabase } from "./support/release-db.mjs";
-import { start, stop } from "./support/process.mjs";
+import { spawnWorker, testDirectory, start, stop } from "./support/process.mjs";
 
 const apiToken = "test-api-token-for-local-ci";
 const workerToken = "test-worker-token-for-local-ci";
 const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
 
 test("pure SDK deployment executes via Agent Core, isolates context and replays durable state", { timeout: 110_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-test-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-test-");
 
   const upstreamRequests = [];
-  const model = createServer(async (request, response) => {
+  const model = await startFakeModel(t, (body, response, request) => {
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
       response.writeHead(404).end();
       return;
     }
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     if (body.messages.some(({ content }) => typeof content === "string" && content.includes('"decision":"ignore|respond|intervene"'))) {
       modelReply(response, body, { role: "assistant", content: JSON.stringify({ decision: "respond", effort: "quick", reason: "fixture" }) },
         { id: "group-participation", model: "hyperbot-fixture" });
@@ -42,16 +35,8 @@ test("pure SDK deployment executes via Agent Core, isolates context and replays 
       id: "chatcmpl-hyperbot-fixture", model: "hyperbot-fixture", usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
     });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
 
-  const worker = await start(t, python, "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_PORT: "0",
-    HYPERBOT_MODEL: "hyperbot-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-    HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "hyperbot-fixture", url: model.url, key: "loopback-fixture" }, {}, python);
   const db = join(folder, "hyperbot.sqlite");
   seedReleaseDatabase(db);
   const serverEnv = {

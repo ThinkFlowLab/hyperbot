@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("HX-54 Agent Core retries one child and restores only its pending group delivery", { timeout: 55_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-handoff-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-handoff-");
   const privateTask = "Write using the selected file only";
   const privateSummary = "Summarize the selected report";
   const chosenText = `${"Data🌱".repeat(340)}Selected data`;
@@ -27,10 +24,7 @@ test("HX-54 Agent Core retries one child and restores only its pending group del
   const childContexts = [];
   const toolResults = [];
   const requests = [];
-  const model = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
+  const model = await startFakeModel(t, async (body, response) => {
     if (body.messages.some(({ content }) => typeof content === "string" && content.includes('"decision":"ignore|respond|intervene"'))) {
       modelReply(response, body, { role: "assistant", content: '{"decision":"respond","effort":"quick","reason":"fixture"}' },
         { id: "handoff-participation", model: "handoff-fixture" });
@@ -81,17 +75,12 @@ test("HX-54 Agent Core retries one child and restores only its pending group del
     }
     modelReply(response, body, reply, { id: `handoff-${requests.length}`, model: "handoff-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(() => {
     continueRetry.resolve();
-    return new Promise((resolve) => model.close(resolve));
   });
   const workerToken = "handoff-test-worker-token-local";
   const apiToken = "handoff-test-owner-token-local";
-  const startWorker = () => start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "handoff-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const startWorker = () => spawnWorker(t, workerToken, { name: "handoff-fixture", url: model.url, key: "loopback-fixture" });
   let worker = await startWorker();
   const extension = join(folder, "publisher.mjs");
   await writeFile(extension, `
@@ -112,11 +101,9 @@ test("HX-54 Agent Core retries one child and restores only its pending group del
     }] };
   `);
   const profile = await writeProfile(folder, [extension]);
-  const openHost = (deliveryRun = "") => start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_DB: join(folder, "hyperbot.sqlite"), HYPERBOT_PROFILE: profile,
-    HYPERBOT_TEST_DELIVERY_RUN: deliveryRun,
-  }, "Hyperbot API listening at ");
+  const openHost = (deliveryRun = "") => spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(folder, "hyperbot.sqlite"), {
+    HYPERBOT_PROFILE: profile, HYPERBOT_TEST_DELIVERY_RUN: deliveryRun,
+  });
   let host = await openHost();
   let owner = new HyperbotClient(host.address, apiToken);
   const observerUser = await owner.createUser("Observer");

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,8 +15,8 @@ import { restoreMarkerName } from "../packages/persistence/dist/data-directory.j
 import { Store } from "../packages/persistence/dist/store.js";
 import { FileArtifactStore } from "../packages/persistence/dist/artifacts.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { spawnWorker, start, stop } from "./support/process.mjs";
 
 const runFile = promisify(execFile);
 const extension = fileURLToPath(new URL("./support/storage-extension.mjs", import.meta.url));
@@ -78,10 +77,7 @@ test("move a live data set from native storage to extensions and restore it back
     }, "Hyperbot API listening at ");
 
     const requests = [];
-    const model = createServer(async (request, response) => {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks));
+    const model = await startFakeModel(t, (body, response) => {
       const input = body.messages.findLast(({ role }) => role === "user").content;
       requests.push(input);
       const worked = body.messages.some(({ role }) => role === "tool");
@@ -92,12 +88,7 @@ test("move a live data set from native storage to extensions and restore it back
         }] };
       modelReply(response, body, message, { id: `portable-${requests.length}`, model: "portable-fixture" });
     });
-    await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-    t.after(() => new Promise((resolve) => model.close(resolve)));
-    const launchWorker = () => start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-      HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL: "portable-fixture",
-      HYPERBOT_MODEL_KEY: "loopback", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    }, "Hyperbot worker listening at ");
+    const launchWorker = () => spawnWorker(t, workerToken, { name: "portable-fixture", url: model.url, key: "loopback" });
     let worker = await launchWorker();
     workerEnv.HYPERBOT_WORKER_URL = worker.address;
     await assert.rejects(launch(source, extension), /does not match the database/);
