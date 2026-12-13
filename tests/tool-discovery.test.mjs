@@ -96,3 +96,50 @@ test("Agent Core discovers authorized app tools and retains write approval and r
   assert.deepEqual(await Array.fromAsync(client.executionEvents(run.id)), [...beforeApproval, ...afterApproval]);
   assert(!JSON.stringify(afterApproval).includes("continuation sentinel"), "execution metadata must exclude tool output");
 });
+
+test("one Agent Core search selects MCP, app and local schemas in a mixed catalog", { timeout: 40_000 }, async t => {
+  const directory = await testDirectory(t, "hyperbot-mixed-tools-");
+  const connectors = ["GITHUB_LIST_ISSUES", "GMAIL_READ", ...Array.from({ length: 7 }, (_, i) => "mcp_board_read_" + i)];
+  const selected = [connectors[0], connectors[2], "local_report"];
+  const eager = "mcp_board_status";
+  const { url, requests } = await startFakeModel(t, (body, response) => {
+    const search = body.tools?.some(tool => tool.function.name === "tool_search");
+    const message = search && requests.length === 1 ? {
+      role: "assistant", content: null, tool_calls: [{
+        id: "mixed", type: "function", function: {
+          name: "tool_search", arguments: JSON.stringify({ query: "select:" + selected.join(","), limit: 3 }),
+        },
+      }],
+    } : { role: "assistant", content: "Done." };
+    modelReply(response, body, message, { id: "mixed-" + requests.length, model: "test-model" });
+  });
+  const extension = join(directory, "mixed.mjs");
+  const tools = [...connectors, eager, "local_report"].map(name => ({
+    binding: name, definition: {
+      name, version: "1", description: name, effect: "read", parameters: { type: "object", properties: {} },
+      discovery: name === eager ? "eager" : name === "local_report" ? "deferred" : "auto",
+    },
+  }));
+  await writeFile(extension, `
+    import { toolServices } from ${JSON.stringify(new URL("../packages/core/dist/index.js", import.meta.url).href)};
+    export default { apiVersion: 1, id: "mixed", version: "1", plugins: [{
+      id: "mixed-tools", version: "1", contributes: [toolServices.scoped],
+      activate(host) {
+        host.contribute(toolServices.scoped, {
+          definitions() { return ${JSON.stringify(tools)}; },
+          async execute() { throw new Error("Only discovery was requested"); },
+        });
+      },
+    }] };
+  `);
+  const { client } = await launchStack(t, {
+    model: { name: "test-model", url, key: "loopback-fixture" }, database: join(directory, "mixed.sqlite"),
+    profile: await writeProfile(directory, [extension]),
+  });
+  const bot = await client.createBot("Coordinator", "Check tool availability.");
+  const run = await client.createRun(bot.id, "Find the three tools.", "mixed-selection");
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Done.");
+  const offered = body => body.tools.map(tool => tool.function.name)
+    .filter(name => tools.some(tool => tool.binding === name)).sort();
+  assert.deepEqual(requests.map(offered), [[eager], [eager, ...selected].sort()]);
+});
