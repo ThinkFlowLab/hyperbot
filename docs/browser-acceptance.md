@@ -26,6 +26,24 @@ Build and run the browser checks with `pnpm build`, `pnpm build:chat`, and `pnpm
 
 Run the official documentation lookup through the configured search provider with `HYPERBOT_GAIA_LIVE_BROWSER_SEARCH=1 node --test --test-name-pattern="Chromium GAIA" apps/chat/test/gaia.test.mjs` and a configured `DEEPSEEK_API_KEY`.
 
+## Read a live GitHub delivery
+
+After `pnpm build`, run `node --test tests/live/github-follow-up.test.mjs`
+with GitHub CLI authenticated for read access to this repository and its
+checks. The opt-in test uses a local model fixture and real GitHub metadata.
+The fixture's granted tool reads [PR #256](https://github.com/ThinkFlowLab/hyperbot/pull/256),
+its closing reference to [issue #255](https://github.com/ThinkFlowLab/hyperbot/issues/255)
+and the latest checks on the pinned PR head. It verifies five distinct
+GitHub Actions checks completed successfully before merge. No model input
+chooses a command or destination. No GitHub write or Composio account is
+required. INT-08 separately exercises the live Composio connection.
+
+Expect one finished lookup after a cold replay, and no tool offered to
+the ungranted Bot. A later rerun or expired check metadata can prevent
+verification. Keep the original CI links for historical evidence.
+`node --test tests/github-follow-up.test.mjs` covers rejected evidence
+offline and runs in the standard suite.
+
 ## Desktop reconnect during takeover
 
 Run `pnpm build:chat` and
