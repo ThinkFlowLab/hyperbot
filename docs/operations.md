@@ -200,6 +200,20 @@ through tool rounds and cold resume. History, Bot notes, steering and tool
 results follow the static instructions. Explicit tool discovery may append
 selected schemas. A fresh run or retry takes a new snapshot.
 
+Set `HYPERBOT_WORKER_HISTORY_PREFIX=1` on the Worker to try history reuse
+across ordinary private turns. The default keeps a single JSON request.
+When enabled, an earlier user-role message contains authorized summaries and
+turns labeled as historical background. The native execution header follows,
+then the current request and notes. Short follow-ups, group work, automation,
+host-managed windows and resumed checkpoints keep their existing handling.
+No response is cached. Evaluate model quality before enabling this in production.
+
+After building, run `node --test tests/prefix-stability.test.mjs`. A local
+fixture with a 2,111-byte record shared 2,188 initial bytes of user content
+across different questions. Reconstructing the default order on those inputs
+shared about 52 bytes before the request IDs diverged. IDs vary per run.
+Provider formatting, tokenization and cache policy determine actual reuse.
+
 Discovery never authorizes execution. The host checks current tool grants,
 bindings, schemas and approvals when a call is made. A refreshed Skill can
 invalidate a pending read even though the old description remains visible.

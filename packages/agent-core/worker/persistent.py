@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 import json
+import os
 import re
 from urllib.parse import urlparse
 
@@ -34,7 +35,7 @@ from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig,
 from conversation_followup import (
     FOLLOWUP_RAIL, ConversationFollowupRail, followup_text, is_conversation_followup,
 )
-from host_history import HOST_HISTORY, HostHistoryRail
+from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import HostGroupChat, native_message
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
@@ -204,9 +205,16 @@ class CacheUsageRail(DeepAgentRail):
     # Capture provider metadata before PersistentModelCallRail reduces it to input/output.
     priority = 100
 
-    def __init__(self, host):
+    def __init__(self, context):
         super().__init__()
-        self.host = host
+        self.host = context.ports.budget
+        self.session = context.session
+        self.prefix = context.extras.get(CACHE_USAGE)
+
+    async def before_invoke(self, _ctx):
+        if self.prefix:
+            prepend_history(self.session, [UserMessage(content=self.prefix)])
+            self.prefix = None
 
     async def after_model_call(self, ctx):
         call = ctx.extra.get("_persistent_model_call_id")
@@ -214,7 +222,7 @@ class CacheUsageRail(DeepAgentRail):
             self.host.cache_usage[call] = measured_cache(getattr(ctx.inputs.response, "usage_metadata", None))
 
 
-register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(context.ports.budget))
+register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(context))
 
 
 def build_host_gate(params, context):
@@ -533,11 +541,21 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             confirmation = ConfirmReply(responses=tuple(
                 PermissionResponse(tool_call_id=call_id, choice="approve" if result.ok else "reject")
                 for call_id, result in results.items()))
+        prefix = None
+        if (confirmation is None and group is None and os.environ.get("HYPERBOT_WORKER_HISTORY_PREFIX") == "1"
+                and request.nativeWindowTokens is None and request.hostHistory is None
+                and (request.history or request.historySummaries) and not is_conversation_followup(request, False)
+                and not (request.groupHistory or request.triggerSource or request.handoff or request.teamDrafts)):
+            # Keep volatile execution metadata intact, after the authorized history.
+            data = json.loads(query)
+            history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}
+            prefix = "Historical background only:\n" + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
+            query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         context = PersistentBuildContext(
             execution=execution,
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),
             ports=PersistentPorts(commit=host, budget=host, window_backend=window, group_chat=group),
-            extras={HOST_GATE: (results, window, accepts_images, read_tool_names(request)), RUN_STEERING: host,
+            extras={CACHE_USAGE: prefix, HOST_GATE: (results, window, accepts_images, read_tool_names(request)), RUN_STEERING: host,
                     DISCOVERY_RAIL: (window, f"pa:{spec.card.id}:{execution.session_id}:hyperbot_tool_search:", confirmation is not None),
                     REPLY_PACING: (request, spec.model, host, progress, confirmation is not None),
                     FOLLOWUP_RAIL: (request, query),

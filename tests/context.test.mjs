@@ -396,7 +396,8 @@ test("a short private reply follows the preceding assistant turn across a native
     modelReply(response, body, message, { id: `followup-${calls.length}`, model: "followup-fixture" });
   });
   const workerToken = "followup-worker-token-local";
-  const worker = await spawnWorker(t, workerToken, { name: "followup-fixture", url: upstream.url, key: "loopback-fixture" });
+  const worker = await spawnWorker(t, workerToken, { name: "followup-fixture", url: upstream.url, key: "loopback-fixture" },
+    { HYPERBOT_WORKER_HISTORY_PREFIX: "1" });
   const token = "followup-owner-token-local";
   const store = new Store(join(directory, "state.sqlite"));
   const api = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),

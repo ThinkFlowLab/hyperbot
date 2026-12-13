@@ -57,6 +57,7 @@ test("native compaction carries linked work through three cold starts", { timeou
 
     const { client, server, worker } = await launchStack(t, {
       database, tokens, profile, model: { name, url: fixture.url },
+      env: { worker: { HYPERBOT_WORKER_HISTORY_PREFIX: "1" } },
     });
     const run = await client.sendMessage(chat.id, `Review progress ${round}.`, randomUUID());
     const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(15_000));
