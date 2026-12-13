@@ -633,3 +633,10 @@ controls and call `run_until_wait` again. Failed, interrupted and cancelled
 runs mark the native task cancelled and block its dependents. Independent
 steps can still finish. Only report completion after checking all required
 tasks and the combined deliverable.
+
+After building the workspace and installing the Worker requirements, run
+`node --test tests/python-plan.test.mjs`. The [client example](../tests/support/plan-rounds.py)
+submits two independent regional calculations. The model fixture waits for
+both requests before replying. The test drops one acknowledgement, replaces
+the client, server and Worker, then verifies both stored replies and checks
+the combined total. Only three model requests should reach the fixture.
