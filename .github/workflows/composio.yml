@@ -14,6 +14,8 @@ on:
     secrets:
       HYPERBOT_COMPOSIO_API_KEY:
         required: false
+      HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID:
+        required: false
 
 permissions:
   contents: read
@@ -41,7 +43,7 @@ jobs:
           HYPERBOT_COMPOSIO_DISCOVER_GITHUB: ${{ github.event_name == 'workflow_dispatch' && inputs.discover_github == true }}
           TELEMETRY_DISABLED: "true"
           HYPERBOT_COMPOSIO_API_KEY: ${{ secrets.HYPERBOT_COMPOSIO_API_KEY }}
-          HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID }}
+          HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID || secrets.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID }}
           HYPERBOT_COMPOSIO_LIVE_USER_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_USER_ID }}
           HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID }}
           HYPERBOT_COMPOSIO_LIVE_REPO: ${{ vars.HYPERBOT_COMPOSIO_LIVE_REPO }}

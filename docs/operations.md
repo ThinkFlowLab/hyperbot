@@ -112,8 +112,11 @@ For a one-time read with only the API key, link one private GitHub test
 account in a dedicated Composio project. Run **Composio live connector smoke**
 from `main` with `discover_github` selected. If the project has multiple
 connections, set `HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID` to the test account's
-`ca_` ID from **Connected Accounts**. The lookup uses only that ID and
-never falls back to another account. Leave the user and auth config IDs
+`ca_` ID from **Connected Accounts**. For this read, store the ID as
+an environment secret to mask it in Actions logs. An existing environment
+variable of the same name takes precedence. Set it in only one place.
+The lookup uses only that ID and never falls back to another account.
+Leave the user and auth config IDs
 unset for discovery. Setting either requires the full explicit configuration.
 The read targets `octocat/Hello-World` unless the repository variable is set.
 The test checks the account owner again before granting the read. It stops
