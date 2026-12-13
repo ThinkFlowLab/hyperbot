@@ -18,7 +18,9 @@ const runFile = promisify(execFile);
 const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
 const modelName = "hyperbot-performance-fixture";
 const pairs = Number(process.env.HYPERBOT_PERFORMANCE_PAIRS ?? 5);
-assert(Number.isSafeInteger(pairs) && pairs >= 5 && pairs <= 1_000, "Expected 5 to 1000 concurrent pairs");
+// The Worker holds up to 512 replay receipts. Reserve space for 21
+// startup and steady-state runs and 30 memory-recall probes.
+assert(Number.isSafeInteger(pairs) && pairs >= 5 && pairs <= 225, "Expected 5 to 225 concurrent pairs");
 const extraTimeout = (pairs - 5) * 5_000;
 const expectedAnswer = "The baseline task is complete.";
 const firstChunk = "The baseline ";
@@ -252,6 +254,7 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
     const begin = performance.now();
     const sample = () => snapshot(api.child, worker.child, concurrent.length, begin);
     const samples = [await sample()];
+    report.concurrentLoad = { pairs, samples, completed: 0 };
     for (let i = 0; i < pairs; i += 1) {
       const held = provider.hold(2);
       const started = performance.now();
@@ -259,7 +262,7 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
       try {
         pair = await Promise.all(conversations.map(submit));
         await Promise.race([held.admitted, sleep(5_000, undefined, { ref: false }).then(() => {
-          assert.fail("Two independent Bot requests did not reach the model concurrently");
+          assert.fail(`Pair ${i + 1}: two independent Bot requests did not reach the model concurrently`);
         })]);
       } finally {
         held.release();
@@ -271,6 +274,7 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
         assert.equal(run.state, "succeeded");
         assert.equal(run.output, expectedAnswer);
         ids.add(id);
+        report.concurrentLoad.completed = ids.size;
       }));
       if ((i + 1) % Math.ceil(pairs / 5) === 0 || i + 1 === pairs) samples.push(await sample());
     }
