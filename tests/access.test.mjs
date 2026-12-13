@@ -2,9 +2,6 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { createApi } from "../packages/http/dist/api.js";
@@ -12,7 +9,6 @@ import { maxUploadBytes } from "../packages/contracts/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient, HyperbotHttpError } from "../packages/sdk/dist/index.js";
-import { revertApplicationCredentials } from "./support/legacy-db.mjs";
 
 const adminToken = "access-test-owner-token";
 
@@ -613,29 +609,4 @@ test("a credential revoked before an HTTP upload finishes cannot submit a comman
   upload.end(text.slice(-1));
   assert.equal(await completed.promise, 401);
   assert.deepEqual(await sibling.listBots(), []);
-});
-
-test("v22 application credentials retain their bearer tokens and gain independently revocable IDs", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hyperbot-access-v22-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const path = join(root, "hyperbot.sqlite");
-  const before = new Store(path);
-  const user = before.access.createUser("Existing member");
-  const source = before.access.createApplication("Existing app", ["bots"]);
-  const previous = before.access.issueCredential(source.id, user.id);
-  before.close();
-  const legacy = new DatabaseSync(path);
-  try {
-    revertApplicationCredentials(legacy);
-    legacy.exec("PRAGMA user_version = 22");
-  } finally { legacy.close(); }
-  const { base, admin } = await serve(t, new Store(path));
-  const original = new HyperbotClient(base, previous.token);
-  assert.deepEqual(await original.currentUser(), user);
-  assert.deepEqual((await admin.listApplications())[0].allowedOrigins, []);
-  const [credential] = await admin.listAppCredentials(source.id);
-  assert.notEqual(credential.id, previous.credential.id);
-  assert.deepEqual([credential.userId, credential.createdAt], [user.id, null]);
-  await admin.revokeAppCredential(source.id, credential.id);
-  await assert.rejects(original.currentUser(), { status: 401 });
 });

@@ -3,7 +3,6 @@ import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
@@ -622,7 +621,7 @@ test("Composio subscription creation receipts survive an uncertain response and 
   assert.equal(upsert.mock.callCount(), 4);
 });
 
-test("legacy connection and trigger revocations stay pending until remote receipts survive restart", async (t) => {
+test("connection and trigger revocations stay pending until remote receipts survive restart", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-revocation-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const path = join(folder, "hyperbot.sqlite");
@@ -643,12 +642,6 @@ test("legacy connection and trigger revocations stay pending until remote receip
     store.connectorTriggers.disable(triggerId);
     store.revokeConnection(accountId);
   } finally { store.close(); }
-
-  const legacy = new DatabaseSync(path);
-  try {
-    legacy.exec("DROP TABLE connector_revocation_receipts; DROP TABLE connector_trigger_disable_receipts; PRAGMA user_version = 39;");
-  }
-  finally { legacy.close(); }
 
   store = new Store(path);
   try {

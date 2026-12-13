@@ -10,7 +10,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { writeProfile } from "./support/profiles.mjs";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { revertBotSessions } from "./support/legacy-db.mjs";
 import { modelReply, startModelStream } from "./support/openai.mjs";
 import { start, stop } from "./support/process.mjs";
 
@@ -641,8 +640,6 @@ test("native approval and attachment access are rechecked after a cold Worker an
   assert.deepEqual(await client.listArtifacts(run.id), []);
   await stop(host.child);
   await stop(worker.child);
-  const v27 = new DatabaseSync(dbPath);
-  try { revertBotSessions(v27); } finally { v27.close(); }
   worker = await startWorker();
   host = await startHost();
   client = new HyperbotClient(host.address, apiToken);

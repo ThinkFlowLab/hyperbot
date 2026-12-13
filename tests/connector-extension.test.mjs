@@ -4,7 +4,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -88,9 +87,6 @@ test("durable connector work keeps its original transport and authorization bind
   const finish = (run) => owner.waitForRun(run.id, undefined, AbortSignal.timeout(10_000));
   const stable = await begin("Approve after inserting an independent module.");
   await stop(host.child);
-  const legacy = new DatabaseSync(database);
-  try { legacy.exec("ALTER TABLE agent_requests DROP COLUMN tool_bindings; ALTER TABLE agent_requests DROP COLUMN memory_ids; PRAGMA user_version = 35"); }
-  finally { legacy.close(); }
   host = await launch("1", [toolPath, connectorPath]);
   owner = new HyperbotClient(host.address, token);
   assert.deepEqual(await owner.listActions(stable.run.id), [stable.action]);

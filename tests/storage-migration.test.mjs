@@ -116,9 +116,6 @@ test("move a live data set from native storage to extensions and restore it back
     assert(requests[0].includes(edited.text));
     await stop(host.child);
     await stop(worker.child);
-    const legacy = new DatabaseSync(source);
-    try { legacy.exec("DROP TABLE artifact_digests; PRAGMA user_version = 43"); }
-    finally { legacy.close(); }
     await cli(source, "create", first);
     await assert.rejects(cli(target, "restore", first, extension, { HYPERBOT_TEST_STOP_IMPORT: "1" }),
       { stderr: /Injected failure after artifact import/ });

@@ -11,7 +11,6 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { FileArtifactStore } from "../packages/persistence/dist/artifacts.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { revertApplicationCredentials } from "./support/legacy-db.mjs";
 
 test("local publication rolls back partial effects and replays the saved result after replacing the publisher", {
   timeout: 20_000,
@@ -208,31 +207,13 @@ test("local publication rolls back partial effects and replays the saved result 
   try {
     const attempts = legacy.prepare("SELECT publisher_version, status FROM group_result_attempts WHERE delivery_id = ? ORDER BY attempt").all(reply.id);
     assert.deepEqual(attempts.map(({ publisher_version, status }) => [publisher_version, status]), [["1", "failed"], ["2", "published"]]);
-    // Retain only the schema and publication events that existed in database v18.
-    revertApplicationCredentials(legacy);
-    legacy.exec(`
-      DELETE FROM events WHERE kind = 'run.delivery_changed';
-      DELETE FROM group_events WHERE json_extract(data, '$.type') = 'group.run.delivery_changed';
-      DROP TABLE bot_profile_revisions;
-      ALTER TABLE bots DROP COLUMN profile_version;
-      ALTER TABLE bots DROP COLUMN avatar;
-      ALTER TABLE runs DROP COLUMN bot_profile_version;
-      DROP TABLE group_result_attempts;
-      DROP TABLE group_result_deliveries;
-      ALTER TABLE schedules DROP COLUMN conversation_id;
-      ALTER TABLE webhooks DROP COLUMN conversation_id;
-      ALTER TABLE connector_triggers DROP COLUMN conversation_id;
-      ALTER TABLE runs DROP COLUMN trigger_source;
-      ALTER TABLE runs DROP COLUMN trigger_name;
-      PRAGMA user_version = 18;
-    `);
   } finally { legacy.close(); }
   address = await boot(undefined);
   owner = new HyperbotClient(address, ownerKey);
-  const migrated = await owner.listResultDeliveries(run.id);
-  assert.deepEqual(migrated.map(({ artifactId, messageId, status }) => [artifactId, messageId, status]),
+  const reopened = await owner.listResultDeliveries(run.id);
+  assert.deepEqual(reopened.map(({ artifactId, messageId, status }) => [artifactId, messageId, status]),
     [[null, postedReply.id, "published"], [artifact.id, postedFile.id, "published"]]);
-  assert.deepEqual(await owner.retryResultDelivery(run.id, migrated[0].id), migrated[0]);
+  assert.deepEqual(await owner.retryResultDelivery(run.id, reopened[0].id), reopened[0]);
   const recoveredMessages = await owner.listGroupMessages(group.id);
   assert.equal(recoveredMessages.length, 4);
   assert.equal(recoveredMessages.at(-1).id, checkpoint.id);

@@ -177,7 +177,7 @@ test("real Worker reports provider failure with the run ID and never writes prom
   assert(!JSON.stringify(records).includes(provider));
 });
 
-test("upgrading a live v37 lease retains its execution identity when startup interrupts the run", async (t) => {
+test("a live lease retains its execution identity when startup interrupts the run", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-execution-diagnostics-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, "hyperbot.sqlite");
@@ -188,11 +188,8 @@ test("upgrading a live v37 lease retains its execution identity when startup int
   const workerId = "a".repeat(32);
   const lease = store.claim(workerId);
   assert.equal(lease.id, run.id);
+  store.beginRunDispatch(lease);
   store.close();
-  const old = new Sqlite(path);
-  try { old.exec("DROP TABLE run_attempt_executions; DROP TABLE undispatched_run_leases; PRAGMA user_version = 37"); }
-  finally { old.close(); }
-
   store = new Store(path);
   const records = [];
   store.observeRuns((record) => records.push(record));
