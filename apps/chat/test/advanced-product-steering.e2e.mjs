@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { modelReply } from "../../../tests/support/openai.mjs";
-import { start } from "../../../tests/support/process.mjs";
+import { spawnApi, spawnWorker } from "../../../tests/support/process.mjs";
 import { steeringFixture } from "../../../tests/support/steering.mjs";
 import { approvalCard, browserHarness, send } from "./advanced-product-fixture.mjs";
 import { finish, pendingAction } from "./advanced-sdk-fixture.mjs";
@@ -74,14 +74,8 @@ test("HX-20 Chat restores a pending audience choice and applies a steering updat
 
   const apiToken = "nightly-brief-api-fixture";
   const workerToken = "nightly-brief-worker-fixture";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "nightly-audience-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
-  const api = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile, HYPERBOT_API_TOKEN: apiToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_WORKER_TOKEN: workerToken,
-  }, "Hyperbot API listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "nightly-audience-fixture", url: `http://127.0.0.1:${model.address().port}/v1`, key: "loopback-fixture" });
+  const api = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, database, { HYPERBOT_PROFILE: profile });
 
   const client = new HyperbotClient(api.address, apiToken);
   const open = await browserHarness(t, api.address, apiToken);

@@ -14,7 +14,7 @@ import { Store } from "../../../packages/persistence/dist/index.js";
 import { pdfWithText } from "../../../tests/support/attachment-reader.mjs";
 import { modelReply } from "../../../tests/support/openai.mjs";
 import { rgbPng } from "../../../tests/support/png.mjs";
-import { start } from "../../../tests/support/process.mjs";
+import { spawnApi, spawnWorker } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
 import { gaiaCases } from "./gaia-100-cases.mjs";
 
@@ -283,17 +283,12 @@ export default { apiVersion: 1, id: "gaia100", version: "1", plugins: [
   const profile = await writeProfile(directory, [extension], realDesktop ? [] : ["desktop-cua"]);
   const workerToken = randomUUID();
   const apiToken = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: model.name,
-    HYPERBOT_MODEL_URL: model.url?.href ?? address + "/v1", HYPERBOT_MODEL_KEY: model.key ?? "fixture",
+  const worker = await spawnWorker(t, workerToken, { name: model.name, url: model.url?.href ?? address + "/v1", key: model.key ?? "fixture" }, {
     HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
-  }, "Hyperbot worker listening at ");
-  const api = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_PROFILE: profile, HYPERBOT_DB: path, HYPERBOT_MAX_ACTIVE_RUNS: "4",
-    HYPERBOT_DESKTOP_IMAGE: realDesktop ? (process.env.HYPERBOT_DESKTOP_IMAGE || "hyperbot-desktop:test") : "",
-    HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_COMPOSIO_TOOLKITS: JSON.stringify({ gmail: { authConfigId: "fixture", tools: { [mailTool]: "read" } } }),
-  }, "Hyperbot API listening at ");
+  });
+  const api = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, path, {
+    HYPERBOT_PROFILE: profile, HYPERBOT_MAX_ACTIVE_RUNS: "4", HYPERBOT_DESKTOP_IMAGE: realDesktop ? (process.env.HYPERBOT_DESKTOP_IMAGE || "hyperbot-desktop:test") : "", HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_COMPOSIO_TOOLKITS: JSON.stringify({ gmail: { authConfigId: "fixture", tools: { [mailTool]: "read" } } }),
+  });
   const client = new HyperbotClient(api.address, apiToken);
   for (const tool of ["ask_user", "web_search", "save_text_artifact", "propose_bot_memory", ...(realDesktop ? ["computer_request_takeover"] : [])]) {
     await client.setBotTool(operator.id, tool, true);

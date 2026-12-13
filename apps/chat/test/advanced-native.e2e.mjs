@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -15,8 +13,8 @@ import { FeatureSwitches } from "../../../packages/persistence/dist/features.js"
 import { Store } from "../../../packages/persistence/dist/index.js";
 import { HyperbotClient, HyperbotHttpError } from "../../../packages/sdk/dist/index.js";
 import { createDesktopTestApi } from "../../../tests/support/computer-lifecycle.mjs";
-import { modelReply, startModelStream } from "../../../tests/support/openai.mjs";
-import { start, stop } from "../../../tests/support/process.mjs";
+import { startFakeModel, modelReply, startModelStream } from "../../../tests/support/openai.mjs";
+import { spawnWorker, start, stop } from "../../../tests/support/process.mjs";
 import { finish, pendingAction, token } from "./advanced-sdk-fixture.mjs";
 
 const model = "nightly-agent-runtime";
@@ -27,24 +25,13 @@ async function nativeFixture(t, respond) {
   const apps = new Map();
   const workerToken = "nightly-e2e-worker-fixture";
   let worker;
-  const provider = createServer(async (request, response) => {
-    try {
-      const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
-      await respond(body, response);
-    } catch (error) {
-      response.writeHead(500).end();
-      t.diagnostic(String(error));
-    }
-  });
-  provider.listen(0, "127.0.0.1");
-  await once(provider, "listening");
+  const provider = await startFakeModel(t, (body, response) => respond(body, response));
   t.after(async () => {
     try {
       for (const app of apps.values()) await app.close();
     } finally {
       try { if (worker) await stop(worker.child); }
       finally {
-        await new Promise((resolve) => provider.close(resolve));
         await rm(directory, { recursive: true, force: true });
       }
     }
@@ -52,10 +39,7 @@ async function nativeFixture(t, respond) {
 
   async function restartWorker() {
     if (worker) await stop(worker.child);
-    worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-      HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: model,
-      HYPERBOT_MODEL_URL: `http://127.0.0.1:${provider.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-    }, "Hyperbot worker listening at ");
+    worker = await spawnWorker(t, workerToken, { name: model, url: provider.url, key: "loopback-fixture" });
   }
 
   async function boot(name, { disabled, withTools = false } = {}) {
