@@ -29,6 +29,12 @@ if __name__ == "__main__":
     label = (f'GAIA 2023 validation scored **{result["correct"]}/{result["total"]}**. '
              f'{result["browser_verified"]} replies were verified in Chromium. '
              f'{result["with_model_calls"]} cases recorded model usage.\n')
+    if cost := result.get("efficiency"):
+        ratio = cost["weighted_tokens_per_accepted"]
+        value = "unavailable" if ratio is None else f"{ratio:,.2f}"
+        label += (f'Weighted tokens per accepted task: {value} '
+                  f'({cost["accepted"]} accepted, {cost["incomplete_usage"]} incomplete measurements). '
+                  f'Infrastructure cases reported separately: {result["infrastructure"]["tasks"]}.\n')
     if destination := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(destination).open("a") as summary_file:
             summary_file.write(label)

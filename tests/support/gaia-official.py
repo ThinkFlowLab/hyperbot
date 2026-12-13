@@ -47,6 +47,55 @@ def prepare(directory):
     print(f"Prepared {len(questions)} questions and {sum(bool(question['file']) for question in questions)} attachments.")
 
 
+def token_cost(usage):
+    def counter(key):
+        value = usage.get(key)
+        return value if type(value) is int and value >= 0 else None
+
+    requests = counter("calls")
+    measured = requests is not None and requests == counter("measuredCalls")
+    inputs = counter("inputTokens") if measured else None
+    outputs = counter("outputTokens") if measured else None
+    cached = counter("cachedInputTokens") if measured else None
+    if inputs is None or cached is None or cached > inputs:
+        cached = uncached = None
+    else:
+        uncached = inputs - cached
+    weighted = None if uncached is None or outputs is None else uncached + cached / 10 + outputs * 3
+    return {"requests": requests, "uncached_input": uncached, "cached_input": cached,
+            "output_tokens": outputs, "weighted_tokens": weighted}
+
+
+def efficiency(rows):
+    accepted = sum(row["correct"] and row["browser_verified"] for row in rows)
+    missing = sum(row["weighted_tokens"] is None for row in rows)
+    total = None if missing else sum(row["weighted_tokens"] for row in rows)
+    return {"tasks": len(rows), "accepted": accepted, "incomplete_usage": missing,
+            "weighted_tokens": total,
+            "weighted_tokens_per_accepted": total / accepted if accepted and total is not None else None}
+
+
+def acceptance(directory):
+    rows = []
+    for entry in json.loads((directory / "case-plan.json").read_text()):
+        identifier = entry["id"]
+        if not re.fullmatch(r"HB-[0-9]{3}", identifier):
+            raise ValueError("Invalid acceptance ID")
+        path = directory / identifier / "result.json"
+        case = json.loads(path.read_text()) if path.exists() else {}
+        evidence = case.get("evidence", {})
+        passed = case.get("status") == "passed"
+        costs = [token_cost(evidence.get("modelUsage") or {})]
+        if "reviewer" in evidence or entry.get("kind") == "handoff":
+            costs.append(token_cost(evidence.get("reviewer", {}).get("usage") or {}))
+        totals = {key: sum(cost[key] for cost in costs) if all(c[key] is not None for c in costs) else None
+                  for key in costs[0]}
+        rows.append(dict(task_id=identifier, correct=passed, browser_verified=passed, **totals))
+    report = {"efficiency": efficiency(rows), "cases": rows}
+    (directory / "cost.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report["efficiency"]))
+
+
 def score(directory, partial=False, attempt=1):
     results = directory if attempt == 1 else directory / "attempts" / str(attempt)
     provenance_path = results / "provenance.json"
@@ -104,14 +153,18 @@ def score(directory, partial=False, attempt=1):
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
                          "attachment": bool(question["file"]), "elapsed_ms": result["elapsedMs"],
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
-                         "model_calls": result.get("usage", {}).get("calls", 0), "browser_verified": result.get("browserVerified", False),
+                         **token_cost(result.get("usage") or {}),
+                         "model_calls": (result.get("usage") or {}).get("calls", 0), "browser_verified": result.get("browserVerified", False),
                          "recorded": (results / video).is_file()})
     if not partial and attempt == 1 and len(rows) != len(questions):
         raise ValueError(f"Missing {len(questions) - len(rows)} result receipts")
     if not partial and not rows:
         raise ValueError("No GAIA result receipts for this attempt")
     correct = sum(level["correct"] for level in levels.values())
-    summary = {"attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
+    infrastructure = {"harness_error", "interrupted", "cancelled", "timed_out"}
+    summary = {"efficiency": efficiency([row for row in rows if row["state"] not in infrastructure]),
+               "infrastructure": efficiency([row for row in rows if row["state"] in infrastructure]),
+               "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
                "states": states, "errors": errors, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
@@ -129,14 +182,16 @@ def score(directory, partial=False, attempt=1):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["prepare", "score"])
+    parser.add_argument("command", choices=["prepare", "score", "acceptance"])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--attempt", type=int, default=1)
     args = parser.parse_args()
     if not 1 <= args.attempt < 2**53:
         parser.error("--attempt must be a positive safe integer")
-    if args.command == "prepare":
+    if args.command == "acceptance":
+        acceptance(args.directory)
+    elif args.command == "prepare":
         prepare(args.directory)
     else:
         score(args.directory, partial=args.partial, attempt=args.attempt)
