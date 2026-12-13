@@ -18,7 +18,7 @@ const definitions = [
   tool("spawn_agent", "Start a private read-only specialist with a standalone assignment. Up to two can work in parallel. Use wait_agent for the result and synthesize the answer yourself.", assignment, ["name", "task"]),
   tool("fork_agent", "Start a read-only specialist with prior completed conversation turns. Include the current assignment and any required attachment IDs.", assignment, ["name", "task"]),
   tool("list_agents", "List your private specialists and their current states.", {}),
-  tool("wait_agent", "Wait for a named specialist to finish and read its result. Avoid polling.", { name }),
+  tool("wait_agent", "Wait for a named specialist and read its result. Avoid polling. After a failed read, if authorized and within budget, reassign only missing work once with spawn_agent under a new name. Respect cancellation and stop on uncertain effects.", { name }),
   tool("send_message", "Steer a queued or running specialist by name. This is private to the current task.", {
     name, message: { type: "string", minLength: 1, maxLength: 2000 },
   }),

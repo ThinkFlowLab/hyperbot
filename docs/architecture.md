@@ -125,6 +125,19 @@ A private chat can launch a research or review specialist. Each child runs throu
 
 The host creates a child and closes its originating tool call in one SQLite transaction. Each name is unique within a parent attempt. Up to two specialists can be active at once. `wait_agent` persists the outstanding call and releases the execution slot. Child settlement completes that call and makes the parent runnable. After a restart a child interrupted during execution can return an interruption status and the parent can report partial evidence. A parent cancellation stops its children. The parent publishes the conversation reply. Group handoffs retain their existing routing and delivery rules.
 
+For a failed read-only assignment, inspect the terminal state from `wait_agent`.
+Keep successful sibling results. If the request still permits the read and
+the budget covers it, the coordinator can call `spawn_agent` once under a
+fresh name with just the missing assignment. A repeated name returns the
+original ID and an error. Respect cancellation and seek operator input for
+uncertain effects. This is guidance for the coordinator. The host does not
+automatically retry the work or impose a one-replacement limit.
+
+After `pnpm build`, run `node --test tests/specialist-reassignment.test.mjs`
+to inspect this sequence with a local provider and one execution slot.
+`listSubagents` preserves each outcome. `runUsage` reports separate receipts
+for the coordinator, successful sibling, failed read and replacement.
+
 ## Context and memory
 
 Private chats pass authorized turns from that conversation. Group history stops at the triggering message. Explicit quotes can add an older message. Standalone tasks have an independent context. When older history needs compaction, the default strategy invokes Agent Core's `ContextEngine` with `FullCompactProcessor`. The API validates sources, stores the resulting summary alongside exact recent turns, and can carry the summary between private runs. An extension can replace the host context policy. Run context records the selected policy, budget, and references.
