@@ -29,6 +29,35 @@ For a live GAIA-inspired browser acceptance run, use
 It writes `cost.json` with one row per planned case, including reviewer calls
 on handoffs. Only passing cases earn credit. Missing receipts prevent a ratio.
 
+## Track measurements by commit
+
+After downloading the Nightly aggregates, supply one directory per run,
+oldest first. Save the JSON array with your release evidence.
+
+```sh
+python3 tests/support/gaia-history.py monday/ tuesday/ wednesday/ > history.json
+```
+
+Each row includes the commit, settings fingerprint, correct answers out
+of 165, weighted tokens per accepted answer, elapsed time and cache share.
+The command reads only `summary.json` and `provenance.json`. It uses the
+same eligibility checks as the comparison below and fails the entire
+export if a run lacks measurements or the settings differ.
+
+The official summary's `performance` section covers the same scored tasks
+as `efficiency`. It excludes infrastructure outcomes. The p50 and p95
+values use nearest ranks of per-task elapsed milliseconds. Missing timing
+suppresses both percentiles. Cache share divides total provider-reported
+cached input by total input tokens. A missing split or zero denominator
+leaves the share unknown. A shared prompt prefix alone cannot establish
+a cache hit.
+
+For example, the [December 3 scores](2026-12-03-no-computer-scores.csv)
+contain 164 scored timings after excluding one interruption. Sorting
+`elapsed_ms` gives 60,427 ms at rank 82 and 534,658 ms at rank 156.
+Those historical receipts lack a cache split and cannot establish a
+cost baseline.
+
 ## Compare two first passes
 
 Download the `gaia-validation-aggregate` artifact from each Nightly run.

@@ -66,6 +66,24 @@ def token_cost(usage):
             "output_tokens": outputs, "weighted_tokens": weighted}
 
 
+def performance(rows):
+    elapsed = [row.get("elapsed_ms") for row in rows]
+    timed = sorted(ms for ms in elapsed if type(ms) is int and ms >= 0)
+    complete = bool(timed) and len(timed) == len(rows)
+    cached = total = 0
+    for row in rows:
+        if row["cached_input"] is None or row["uncached_input"] is None:
+            cached = total = None
+            break
+        cached += row["cached_input"]
+        total += row["cached_input"] + row["uncached_input"]
+    return {"timed": len(timed),
+            "p50_ms": timed[(len(timed) - 1) // 2] if complete else None,
+            "p95_ms": timed[(95 * len(timed) - 1) // 100] if complete else None,
+            "cached_input": cached, "input_tokens": total,
+            "cached_input_share": cached / total if total else None}
+
+
 def efficiency(rows):
     accepted = sum(row["correct"] and row["browser_verified"] for row in rows)
     missing = sum(row["weighted_tokens"] is None for row in rows)
@@ -151,7 +169,7 @@ def score(directory, partial=False, attempt=1):
                 delivery[evidence["delivery"]] += 1
             video = Path("browser") / identifier / "browser.webm"
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
-                         "attachment": bool(question["file"]), "elapsed_ms": result["elapsedMs"],
+                         "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
                          **token_cost(result.get("usage") or {}),
                          "model_calls": (result.get("usage") or {}).get("calls", 0), "browser_verified": result.get("browserVerified", False),
@@ -162,7 +180,8 @@ def score(directory, partial=False, attempt=1):
         raise ValueError("No GAIA result receipts for this attempt")
     correct = sum(level["correct"] for level in levels.values())
     infrastructure = {"harness_error", "interrupted", "cancelled", "timed_out"}
-    summary = {"efficiency": efficiency([row for row in rows if row["state"] not in infrastructure]),
+    scored = [row for row in rows if row["state"] not in infrastructure]
+    summary = {"efficiency": efficiency(scored), "performance": performance(scored),
                "infrastructure": efficiency([row for row in rows if row["state"] in infrastructure]),
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
                "states": states, "errors": errors, "completed_tools": tools,
