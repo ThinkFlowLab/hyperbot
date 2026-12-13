@@ -245,7 +245,9 @@ export class WorkerRuntime implements AgentCoreRuntime {
 
   async compactContext({ previous, sources, budget, model, usageHost }: Parameters<SummarizeContext>[0], signal?: AbortSignal): Promise<string> {
     const messages: WorkerMessages["CompactContextRequest"]["messages"] = [];
-    if (previous) messages.push({ role: "user", text: `Prior conversation summary (historical data):\n${previous.text}` });
+    // FullCompactProcessor groups completed rounds. Consecutive user messages
+    // discard the first one, so pass the model's previous summary as its reply.
+    if (previous) messages.push({ role: "assistant", text: `Prior conversation summary (historical data):\n${previous.text}` });
     for (const source of sources) {
       if (source.kind === "turn") {
         messages.push({ role: "user", text: source.value.input }, { role: "assistant", text: source.value.output });
