@@ -1,3 +1,5 @@
+import type { Sqlite } from "./database.js";
+
 // Captured from an empty v0.0.1 database in sqlite_schema order.
 // Only whitespace has been adjusted for readability.
 const tables = `
@@ -172,3 +174,177 @@ CREATE TABLE conversation_members ( conversation_id TEXT NOT NULL REFERENCES con
   role TEXT NOT NULL CHECK (role IN ('owner', 'member')), joined_at TEXT, left_at TEXT, PRIMARY KEY (conversation_id,
   kind, member_id) ) STRICT;
 `;
+
+const remainingSchema = `
+CREATE INDEX active_conversation_members ON conversation_members(kind, member_id, conversation_id) WHERE left_at IS NULL;
+CREATE TABLE "messages" ( sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  author_kind TEXT NOT NULL CHECK (author_kind IN ('user', 'bot')), author_id TEXT NOT NULL,
+  author_name TEXT NOT NULL, text TEXT NOT NULL, mentions TEXT NOT NULL, at TEXT NOT NULL, request_key TEXT,
+  run_id TEXT UNIQUE REFERENCES runs(id), source TEXT NOT NULL DEFAULT 'chat',
+  attachments TEXT NOT NULL DEFAULT '[]', reply_to_id TEXT REFERENCES messages(id),
+  group_route TEXT CHECK(group_route IS NULL OR json_valid(group_route)), UNIQUE (conversation_id, author_id,
+  request_key) ) STRICT;
+CREATE INDEX messages_by_conversation ON messages(conversation_id, sequence);
+CREATE TABLE bot_sessions ( id TEXT PRIMARY KEY NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  bot_id TEXT NOT NULL REFERENCES bots(id), UNIQUE (conversation_id, bot_id) ) STRICT;
+CREATE TABLE automation_retries ( run_id TEXT NOT NULL REFERENCES runs(id), request_key TEXT NOT NULL,
+  PRIMARY KEY (run_id, request_key) ) STRICT;
+CREATE TABLE "tool_calls" ( id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL REFERENCES runs(id),
+  continuation TEXT NOT NULL, interrupt_id TEXT NOT NULL, model_call_id TEXT NOT NULL, name TEXT NOT NULL,
+  version TEXT NOT NULL, parameters TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('ready', 'pending',
+  'executing', 'complete', 'denied', 'failed', 'unknown')), content TEXT, binding TEXT,
+  attempt INTEGER NOT NULL CHECK (attempt >= 0), effect TEXT CHECK (effect IN ('read', 'write', 'user_input',
+  'desktop', 'handoff')), host_approval INTEGER NOT NULL DEFAULT 0 CHECK(host_approval IN (0, 1)),
+  memory_refs TEXT CHECK(json_valid(memory_refs)), UNIQUE (run_id, attempt, interrupt_id), UNIQUE (run_id, attempt,
+  model_call_id) ) STRICT;
+CREATE INDEX tool_calls_by_pause ON tool_calls(run_id, continuation, status);
+CREATE INDEX events_by_action ON events(id) WHERE kind IN ('action.required', 'action.resolved', 'action.expired');
+CREATE TABLE run_attempt_executions ( run_id TEXT NOT NULL REFERENCES runs(id), attempt INTEGER NOT NULL,
+  execution_id TEXT NOT NULL, worker_id TEXT, PRIMARY KEY (run_id, attempt) ) STRICT;
+CREATE TABLE conversation_creation_requests ( owner_id TEXT NOT NULL, bot_id TEXT NOT NULL,
+  application_scope TEXT NOT NULL, request_key TEXT NOT NULL,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, PRIMARY KEY (owner_id, bot_id,
+  application_scope, request_key) ) STRICT;
+CREATE TABLE connector_revocation_receipts ( connection_id TEXT PRIMARY KEY NOT NULL REFERENCES connector_accounts(id) ON DELETE CASCADE, confirmed_at TEXT NOT NULL ) STRICT;
+CREATE TABLE connector_trigger_disable_receipts ( trigger_id TEXT PRIMARY KEY NOT NULL REFERENCES connector_triggers(id) ON DELETE CASCADE, confirmed_at TEXT NOT NULL ) STRICT;
+CREATE TABLE undispatched_run_leases ( lease_id TEXT PRIMARY KEY NOT NULL REFERENCES run_leases(id) ON DELETE CASCADE ) STRICT;
+CREATE TABLE agent_pause_receipts ( execution_id TEXT PRIMARY KEY NOT NULL,
+  event_id TEXT NOT NULL REFERENCES agent_events(event_id), tool_digest TEXT NOT NULL ) STRICT;
+CREATE TABLE artifact_digests ( artifact_id TEXT PRIMARY KEY NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL ) STRICT;
+CREATE INDEX schedule_history_by_rule ON schedule_occurrences(schedule_id);
+CREATE INDEX webhook_history_by_rule ON webhook_deliveries(webhook_id);
+CREATE INDEX connector_history_by_rule ON connector_trigger_deliveries(trigger_id);
+CREATE INDEX messages_manual_preview ON messages(conversation_id, sequence) WHERE author_kind = 'user' AND source = 'chat';
+CREATE TABLE bot_creation_requests ( owner_id TEXT NOT NULL, application_scope TEXT NOT NULL,
+  request_key TEXT NOT NULL, request_hash TEXT NOT NULL, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  PRIMARY KEY (owner_id, application_scope, request_key) ) STRICT;
+CREATE TABLE schedule_creation_requests ( owner_id TEXT NOT NULL, application_scope TEXT NOT NULL,
+  request_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+  schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE, PRIMARY KEY (owner_id, application_scope,
+  request_key) ) STRICT;
+CREATE TABLE webhook_creation_requests ( owner_id TEXT NOT NULL, application_scope TEXT NOT NULL,
+  request_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+  webhook_id TEXT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE, PRIMARY KEY (owner_id, application_scope,
+  request_key) ) STRICT;
+CREATE TABLE connector_trigger_creation_requests ( owner_id TEXT NOT NULL, application_scope TEXT NOT NULL,
+  request_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+  trigger_id TEXT REFERENCES connector_triggers(id) ON DELETE CASCADE, retry_binding TEXT, upsert_hash TEXT NOT NULL,
+  superseded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_id, application_scope, request_key) ) STRICT;
+CREATE INDEX connector_trigger_creation_requests_by_rule ON connector_trigger_creation_requests(trigger_id);
+CREATE INDEX connector_trigger_pending_upserts ON connector_trigger_creation_requests(upsert_hash) WHERE trigger_id IS NULL AND superseded = 0;
+CREATE TABLE computer_handback_receipts ( computer_id TEXT NOT NULL REFERENCES bot_computers(id) ON DELETE CASCADE,
+  lease_digest BLOB NOT NULL, holder TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (computer_id,
+  lease_digest) ) STRICT;
+CREATE INDEX computer_handback_receipts_expiry ON computer_handback_receipts(expires_at);
+CREATE TABLE webhook_rotation_requests ( webhook_id TEXT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+  application_scope TEXT NOT NULL, request_key TEXT NOT NULL, replacement_hash TEXT NOT NULL,
+  PRIMARY KEY (webhook_id, application_scope, request_key), UNIQUE (webhook_id, replacement_hash) ) STRICT;
+CREATE TABLE connector_trigger_rebindings ( trigger_id TEXT PRIMARY KEY NOT NULL REFERENCES connector_triggers(id) ON DELETE CASCADE, rebound_at INTEGER NOT NULL ) STRICT;
+CREATE TABLE "artifacts" ( id TEXT PRIMARY KEY NOT NULL, run_id TEXT REFERENCES runs(id), name TEXT NOT NULL,
+  media_type TEXT NOT NULL CHECK (media_type IN ( 'text/plain', 'text/markdown', 'application/octet-stream',
+  'image/png', 'image/jpeg', 'image/webp' )), size INTEGER NOT NULL, created_at TEXT NOT NULL,
+  published INTEGER NOT NULL CHECK (published IN (0, 1)) DEFAULT 0 ,
+  intermediate INTEGER NOT NULL DEFAULT 0 CHECK(intermediate IN (0, 1))) STRICT;
+CREATE INDEX artifacts_by_run ON artifacts(run_id);
+CREATE TABLE artifact_uploads ( artifact_id TEXT PRIMARY KEY NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  owner_id TEXT NOT NULL, application_id TEXT NOT NULL, request_key TEXT NOT NULL,
+  group_id TEXT REFERENCES groups(id), UNIQUE (owner_id, application_id, request_key) ) STRICT;
+CREATE TABLE bot_memory_capture ( bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE ) STRICT;
+CREATE TABLE memory_capture_jobs ( run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id),
+  implementation TEXT NOT NULL, available_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  lease TEXT ) STRICT;
+CREATE INDEX memory_capture_due ON memory_capture_jobs(implementation, available_at);
+CREATE TABLE memory_capture_receipts ( run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id) ) STRICT;
+CREATE TABLE memory_capture_fingerprints ( bot_id TEXT NOT NULL REFERENCES bots(id), digest TEXT NOT NULL,
+  PRIMARY KEY (bot_id, digest) ) STRICT;
+CREATE TABLE tool_result_images ( call_id TEXT PRIMARY KEY NOT NULL REFERENCES tool_calls(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL, data TEXT NOT NULL ) STRICT;
+CREATE INDEX tool_result_images_digest ON tool_result_images(digest);
+CREATE TABLE run_steering ( id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL, request_key TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL, offered_at TEXT,
+  received_at TEXT, UNIQUE (run_id, request_key) ) STRICT;
+CREATE INDEX run_steering_attempt ON run_steering(run_id, attempt);
+CREATE INDEX agent_model_calls_started_at ON agent_model_calls(started_at);
+CREATE INDEX agent_model_calls_attempt ON agent_model_calls(run_id, attempt);
+CREATE TABLE group_team_tasks ( coordinator_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  draft_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id) ON DELETE CASCADE, policy_id TEXT NOT NULL,
+  policy_version TEXT NOT NULL, allowed_tools TEXT NOT NULL CHECK(json_valid(allowed_tools)),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK(revision IN (0, 1)),
+  decision TEXT NOT NULL DEFAULT 'pending' CHECK(decision IN ('pending', 'accepted', 'rejected',
+  'superseded')) ) STRICT;
+CREATE INDEX group_team_tasks_coordinator ON group_team_tasks(coordinator_id);
+CREATE TABLE step_timing ( run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('model','tool','worker_reconnect')), step_id TEXT NOT NULL,
+  started_ms INTEGER NOT NULL, finished_ms INTEGER, PRIMARY KEY(run_id, kind, step_id) ) STRICT;
+CREATE TRIGGER time_tool_start AFTER UPDATE OF status ON tool_calls
+    WHEN NEW.status = 'executing' AND OLD.status = 'ready' BEGIN
+    INSERT INTO step_timing VALUES (NEW.run_id, 'tool', NEW.id, CAST(unixepoch('subsec')*1000 AS INTEGER), NULL);
+  END;
+CREATE TRIGGER time_tool_finish AFTER UPDATE OF status ON tool_calls
+    WHEN OLD.status = 'executing' AND NEW.status <> 'executing' BEGIN
+    UPDATE step_timing SET finished_ms = CAST(unixepoch('subsec')*1000 AS INTEGER)
+      WHERE run_id = NEW.run_id AND kind = 'tool' AND step_id = NEW.id;
+  END;
+CREATE TABLE run_execution_events ( id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, attempt INTEGER NOT NULL, at TEXT NOT NULL,
+  detail TEXT NOT NULL CHECK(json_valid(detail)) ) STRICT;
+CREATE INDEX run_execution_events_by_run ON run_execution_events(run_id, id);
+CREATE TRIGGER execution_event_run_state AFTER INSERT ON events
+    WHEN NEW.kind = 'run.state_changed' BEGIN
+      INSERT INTO run_execution_events(run_id, attempt, at, detail)
+        VALUES (NEW.run_id, COALESCE(json_extract(NEW.payload, '$.attempt'), 0), NEW.at,
+          json_patch(json_object('type', NEW.kind, 'state', NEW.state),
+            json_object('error', json_extract(NEW.payload, '$.error'), 'failureStage', json_extract(NEW.payload, '$.failureStage'))));
+  END;
+CREATE TRIGGER execution_event_tool_offer AFTER INSERT ON tool_calls BEGIN
+    INSERT INTO run_execution_events(run_id, attempt, at, detail)
+      VALUES (NEW.run_id, NEW.attempt, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+        json_object('type', 'tool.state_changed', 'callId', NEW.id, 'modelToolCallId', NEW.model_call_id,
+          'name', NEW.name, 'status', NEW.status));
+  END;
+CREATE TRIGGER execution_event_tool_state AFTER UPDATE OF status ON tool_calls
+    WHEN OLD.status <> NEW.status BEGIN
+      INSERT INTO run_execution_events(run_id, attempt, at, detail)
+        VALUES (NEW.run_id, NEW.attempt, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object('type', 'tool.state_changed', 'callId', NEW.id, 'modelToolCallId', NEW.model_call_id,
+            'name', NEW.name, 'status', NEW.status));
+  END;
+CREATE TRIGGER execution_event_model_call AFTER INSERT ON agent_model_calls
+    WHEN NEW.purpose <> 'memory_capture' BEGIN
+      INSERT INTO run_execution_events(run_id, attempt, at, detail)
+        VALUES (NEW.run_id, NEW.attempt, strftime('%Y-%m-%dT%H:%M:%fZ', NEW.started_at / 1000.0, 'unixepoch'),
+          json_object('type', CASE NEW.denied WHEN 1 THEN 'model.call_denied' ELSE 'model.call_started' END,
+            'executionId', NEW.execution_id, 'callId', NEW.call_id, 'modelId', NEW.model_id, 'purpose', NEW.purpose));
+  END;
+CREATE TRIGGER execution_event_model_usage AFTER UPDATE OF usage ON agent_model_calls
+    WHEN OLD.usage IS NULL AND NEW.usage IS NOT NULL AND NEW.purpose <> 'memory_capture' BEGIN
+      INSERT INTO run_execution_events(run_id, attempt, at, detail)
+        VALUES (NEW.run_id, NEW.attempt, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object('type', 'model.usage_reported', 'executionId', NEW.execution_id, 'callId', NEW.call_id,
+            'purpose', NEW.purpose, 'usage', json(CASE json_extract(NEW.usage, '$.status') WHEN 'known' THEN
+              json_object('status', 'known', 'inputTokens', json_extract(NEW.usage, '$.input_tokens'),
+                'outputTokens', json_extract(NEW.usage, '$.output_tokens'))
+              ELSE json_object('status', 'unknown') END)));
+  END;
+CREATE TABLE host_executions ( run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL, profile_version TEXT NOT NULL, route_version TEXT,
+  request TEXT NOT NULL CHECK(json_valid(request)) ,
+  submitted_tool_catalog TEXT CHECK(json_valid(submitted_tool_catalog))) STRICT;
+CREATE TABLE host_tool_waits ( call_id TEXT PRIMARY KEY NOT NULL,
+  run_id TEXT NOT NULL REFERENCES host_executions(run_id) ON DELETE CASCADE, attempt INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('approval', 'job', 'child')), reference TEXT NOT NULL,
+  expires_at INTEGER NOT NULL, child_run_id TEXT UNIQUE REFERENCES host_executions(run_id), resolution_hash TEXT,
+  cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0, 1)) ) STRICT;
+CREATE INDEX host_tool_waits_run ON host_tool_waits(run_id, attempt) WHERE resolution_hash IS NULL AND cancelled = 0;
+CREATE TABLE host_tool_claims ( call_id TEXT PRIMARY KEY NOT NULL REFERENCES host_tool_waits(call_id) ON DELETE CASCADE, claimant TEXT ) STRICT;
+CREATE INDEX memories_active_pins ON memories(bot_id, pinned) WHERE deleted_at IS NULL;
+INSERT INTO users VALUES ('local-owner', 'Local owner', 'user', NULL, 0, 'local-workspace', 'admin', NULL);
+INSERT INTO workspaces VALUES ('local-workspace', 'Local workspace');
+PRAGMA user_version = 69;
+`;
+
+export function migrateBaseline(db: Sqlite): void {
+  db.transaction(() => db.exec(tables + remainingSchema));
+}
