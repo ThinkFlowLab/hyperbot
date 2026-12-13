@@ -469,3 +469,24 @@ result or oversized step stops the program. Inputs and results are limited to
 32,000 characters per step. Each step has a distinct receipt and normal
 execution events. Only the final value returns to the model. Reuse the
 original message idempotency key on retry.
+
+### Python goal records
+
+Install the optional client with `python -m pip install './packages/python-sdk[goals]'`.
+With an open [Python client](api.md#python-client), create a native Agent Core
+goal for a private Bot.
+
+```python
+from pathlib import Path
+from hyperbot.goals import GoalSession
+
+session = GoalSession(api, bot_id, Path("private/goals.db"))
+record = await session.start("Verify the release", max_attempts=3, token_budget=20000)
+await session.pause()
+```
+
+Keep the parent directory private. Use a separate database for each application
+and deployment. The database contains goal text. Each operation checks the user
+and Bot again. Reopen the same file and use `await session.get()` or
+`await session.resume()`. These methods manage goal state only. Starting a
+goal leaves task submission to the application.
