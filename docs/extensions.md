@@ -700,3 +700,36 @@ limit stay fixed. If another client changes the snapshot, `revise` raises
 `RuntimeError`. Read and review the new snapshot before trying again.
 Use a fresh ID for an alternative to cancelled work. The original failure
 remains visible for final review.
+
+## Project memory across conversations
+
+The [project memory example](../examples/project-memory.mjs) uses one
+dedicated Bot per project. Resolve an immutable project ID from an
+authorized application session before calling the helper. Use the same
+owner, application and project ID to reopen it.
+
+```js
+import { randomUUID } from "node:crypto";
+import { projectBot } from "./examples/project-memory.mjs";
+
+const bot = await projectBot(client, project.id);
+const chat = await client.createConversation(bot.id);
+const run = await client.sendMessage(chat.id, "Remember: Ship reports on Mondays.", randomUUID());
+await client.waitForRun(run.id);
+```
+
+The server scopes creation receipts by owner and application. The helper
+uses a digest of the project ID as part of the creation key. This keeps
+the ID out of instructions. Keep the initial creation parameters stable.
+A retry with different parameters can fail with `409 idempotency_conflict`.
+
+Each new conversation with the project Bot uses its existing memory and
+native recall. Inspect sources with `client.exportMemories(bot.id)`.
+Keep these Bots private. The helper refuses existing Bot shares when
+opening a project. An owner can still access all their Bots directly.
+Enforce project membership in your application on every request and
+keep credentials server-side. Memory tags do not enforce access control.
+
+After building, run `node --test tests/project-memory.test.mjs`. The test
+restarts the server and Worker and checks the notes delivered to a local
+model fixture in two fresh conversations.
