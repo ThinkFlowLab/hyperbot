@@ -1,0 +1,24 @@
+name: Bug report
+description: Include reproduction steps and expected and actual behavior.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Include reproduction steps and expected and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the change or a possible approach.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List observable outcomes and how to verify them.
+    validations:
+      required: true

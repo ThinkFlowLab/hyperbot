@@ -40,3 +40,7 @@ For a bug fix, add a regression case at the first public boundary that exposes t
 Write repository documentation in English. Use the root README for orientation and the [documentation home](docs/README.md) for navigation. Keep first-run tutorials focused on a verifiable outcome. Put task-specific procedures in guides, package responsibilities in the architecture document, public signatures in the SDK reference, and version-specific installation or compatibility information in release notes. Link to the authoritative page when several workflows share a concept.
 
 When a public interface changes, update the usage guide and rebuild the SDK before running `pnpm docs:sdk`. The external-client tutorial runs against the packaged server and SDK in release acceptance. Preserve scenario IDs, fixture conditions and expected outcomes when editing the acceptance catalog. Document which checks used a fixture, an external service or a real desktop, and identify any skipped coverage.
+
+## Contributing and review
+
+Follow the [issue and review workflow](docs/development/workflow.md) and [contribution rules](CONTRIBUTING.md). Load [hyperbot-review](.agents/skills/hyperbot-review/SKILL.md) before reviewing a PR. When using pstack, `pstack-house-rules` takes precedence. Use only the pstack skills listed in [#116](https://github.com/ThinkFlowLab/hyperbot/issues/116).
