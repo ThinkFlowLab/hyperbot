@@ -45,7 +45,7 @@ function inspect(body) {
   return { kind, input: context?.current_request ?? context?.request ?? user, messages, context, thinking: body.thinking?.type };
 }
 
-async function setup(t, id, { browser = false, windowTokens, cap, capPeriod = "attempt" } = {}) {
+async function setup(t, id, { browser = false, windowTokens, minimal = false, cap, capPeriod = "attempt" } = {}) {
   const model = acceptanceModel();
   assert.equal(model.mode, "live", "Set HYPERBOT_GAIA_MODEL_MODE=live for these acceptance cases");
   const temporary = await mkdtemp(join(tmpdir(), "hyperbot-basics-"));
@@ -183,7 +183,8 @@ import { modelCapsPlugin } from ${JSON.stringify(usage)};
 export default { apiVersion: 1, id: "bot-basics-live", version: "1", plugins: [${plugins}] };`);
   }
   await setContextPolicy();
-  const profile = await writeProfile(temporary, [extension], ["desktop-cua"]);
+  const profile = minimal ? await writeProfile(temporary, [extension], [], "minimal")
+    : await writeProfile(temporary, [extension], ["desktop-cua"]);
   async function bootWorker() {
     worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
       HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: model.name,
@@ -496,7 +497,9 @@ add("HX-66", "failed compaction falls back to authorized recent source text", {}
   assert(!JSON.stringify(env.calls.findLast(call => call.kind === "execution").messages).includes("OTHER-SCOPE-V544"));
 });
 
-add("HX-67", "native windows, review approval and cold continuation", { windowTokens: 4600 }, async env => {
+// Keep room for the correction and required handoff in the 40% retention budget.
+// Unrelated application tools would crowd out the second switch before approval.
+add("HX-67", "native windows, review approval and cold continuation", { windowTokens: 5200, minimal: true }, async env => {
   for (const name of ["read_file", "list_files", "save_text_artifact"]) await env.client.setBotTool(env.bot.id, name, true);
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
