@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from hyperbot.plan_session import PlanSession
+from hyperbot.plans import select_tasks
 from openjiuwen.harness.schema.task import TaskPlan, TodoItem
 
 
@@ -88,6 +89,61 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.session.dispatch()
         self.assertNotIn("run", (await self.session.get()).get_task("a").meta_data)
+
+    async def test_release_only_verified_direct_inputs(self):
+        self.plan.tasks.extend([TodoItem(id="b", content="Other"),
+                                TodoItem(id="join", content="Review", depends_on=["a"])])
+        await self.session.start(self.plan)
+        inputs = {}
+
+        async def submit(bot, text, key):
+            data = json.loads(text)
+            step = data["step"]
+            inputs[step] = data["verified_inputs"]
+            return dict(id=step, botId=bot, state="succeeded", output="Unchecked")
+
+        self.api.create_run.side_effect = submit
+        with self.assertRaisesRegex(ValueError, "Missing verified"):
+            await self.session.advance(AsyncMock(return_value=" "))
+        self.assertNotIn("join", inputs)
+        self.api.get_run.side_effect = lambda key: dict(id=key, botId="bot", state="succeeded")
+
+        async def verify(plan, key, run):
+            self.assertEqual(plan.goal, "Report")
+            self.assertEqual(run["id"], key)
+            return f"Verified {key}"
+
+        final = await self.session.run_until_wait(verify)
+        self.assertEqual(final.get_progress_summary(), "3/3 completed")
+        self.assertEqual(inputs["join"], {"a": "Verified a"})
+        self.assertEqual(self.api.create_run.await_count, 3)
+
+    async def test_wait_and_cancelled_prerequisite(self):
+        self.plan.tasks.append(TodoItem(id="b", content="Next", depends_on=["a"]))
+        await self.session.start(self.plan)
+        self.api.create_run.return_value = dict(id="r", botId="bot", state="waiting_user")
+        verify = AsyncMock()
+        pending = await self.session.run_until_wait(verify)
+        self.assertEqual(pending.get_task("a").meta_data["run"], "r")
+        self.api.get_run.return_value = dict(id="r", botId="bot", state="failed")
+        blocked = await self.session.run_until_wait(verify)
+        self.assertEqual(select_tasks(blocked).blocked, {"b": ("a",)})
+        self.assertIn("failed", blocked.get_task("a").result_summary)
+        self.api.create_run.assert_awaited_once()
+        verify.assert_not_awaited()
+
+    async def test_late_verification_cannot_replace_a_committed_result(self):
+        await self.session.start(self.plan)
+        run = dict(id="r", botId="bot", state="succeeded")
+        self.api.create_run.return_value = self.api.get_run.return_value = run
+
+        async def late(*args):
+            await self.session.advance(AsyncMock(return_value="First"))
+            return "Late"
+
+        with self.assertRaisesRegex(RuntimeError, "step changed"):
+            await self.session.advance(late)
+        self.assertEqual((await self.session.get()).get_task("a").result_summary, "First")
 
 
 if __name__ == "__main__":
