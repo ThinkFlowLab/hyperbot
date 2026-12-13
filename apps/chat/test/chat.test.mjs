@@ -1380,6 +1380,39 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   captureUnavailable = false;
   await context.setOffline(false);
   await desktop.getByRole("img", { name: "Bot computer screen" }).waitFor();
+  for (const reject of [false, true]) {
+    // Delay body processing even after fetch has received the whole response.
+    await page.evaluate(() => {
+      const read = Response.prototype.blob;
+      window.heldFrame = Promise.withResolvers();
+      Response.prototype.blob = function () {
+        if (!new URL(this.url, location.href).pathname.endsWith("/computer/frame")) return read.call(this);
+        Response.prototype.blob = read;
+        window.heldFrame.completion = read.call(this).then(async blob => {
+          window.heldFrame.ready = true;
+          await window.heldFrame.promise;
+          return blob;
+        });
+        return window.heldFrame.completion;
+      };
+    });
+    await page.waitForFunction(() => window.heldFrame.ready);
+    await context.setOffline(true);
+    await desktop.getByText("Disconnected", { exact: true }).waitFor();
+    assert.equal(await desktop.getByRole("textbox", { name: "Send text to computer" }).count(), 0);
+    await context.setOffline(false);
+    await desktop.getByRole("textbox", { name: "Send text to computer" }).waitFor({ timeout: 5_000 });
+    assert(await page.evaluate(async fail => {
+      const frame = document.querySelector("#desktop-frame");
+      const current = frame.src;
+      if (fail) window.heldFrame.reject(new Error("Delayed frame failure"));
+      else window.heldFrame.resolve();
+      await window.heldFrame.completion.catch(() => {});
+      delete window.heldFrame;
+      return !frame.hidden && frame.src === current;
+    }, reject));
+    assert.equal(inputs.length, 0);
+  }
   await desktop.getByRole("textbox", { name: "Send text to computer" }).fill("Browser acceptance test");
   await desktop.getByRole("button", { name: "Input", exact: true }).click();
   const deadline = AbortSignal.timeout(10_000);

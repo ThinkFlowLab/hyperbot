@@ -48,7 +48,7 @@ export function openDesktop(target: Target, returned: () => void) {
   let objectUrl: string | undefined;
   let frameLease: ActiveLease | undefined;
   let pendingHandback: ActiveLease | undefined;
-  let reading = false;
+  let reading: AbortController | undefined;
   let lastWheel = 0;
   let busy = false;
 
@@ -115,12 +115,15 @@ export function openDesktop(target: Target, returned: () => void) {
 
   async function poll() {
     if (reading || controller.signal.aborted || !navigator.onLine) return;
-    reading = true;
+    const current = new AbortController();
+    reading = current;
+    const { signal } = current;
     const observedLease = heldLease();
     try {
-      const status = await request(path + query, { signal: controller.signal });
-      computer = await readJson<BotComputer>(status, controller.signal);
-      if (controller.signal.aborted) return;
+      const status = await request(path + query, { signal });
+      const nextStatus = await readJson<BotComputer>(status, signal);
+      if (signal.aborted) return;
+      computer = nextStatus;
       if (observedLease && !busy) {
         const canSeeLease = !computer.requiresLeaseForFrame || computer.runId === observedLease.runId;
         if (computer.state !== "takeover" || observedLease.computerId !== computer.id
@@ -129,10 +132,10 @@ export function openDesktop(target: Target, returned: () => void) {
       render();
       const viewingLease = localLease();
       if (["ready", "agent", "takeover"].includes(computer.state) && (!computer.requiresLeaseForFrame || viewingLease)) {
-        const frame = await request(`${path}/frame${query}`, { signal: controller.signal,
+        const frame = await request(`${path}/frame${query}`, { signal,
           headers: viewingLease ? { "x-hyperbot-computer-lease": viewingLease.token } : undefined });
         const blob = await frame.blob();
-        if (controller.signal.aborted || !navigator.onLine || localLease() !== viewingLease) return;
+        if (signal.aborted || !navigator.onLine || localLease() !== viewingLease) return;
         const next = URL.createObjectURL(blob);
         screen.src = next;
         screen.hidden = false;
@@ -143,14 +146,14 @@ export function openDesktop(target: Target, returned: () => void) {
         render();
       }
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       const denied = leaseUnavailable(error);
       if (observedLease && localLease(observedLease) && denied) forget(observedLease);
       hideFrame("The desktop view is currently unavailable.");
       render();
       if (navigator.onLine) state.textContent = errorMessage(error);
     } finally {
-      reading = false;
+      if (reading === current) reading = undefined;
     }
   }
 
@@ -236,11 +239,18 @@ export function openDesktop(target: Target, returned: () => void) {
     };
   }
   const timer = setInterval(() => void poll(), 1150);
+  function offline() {
+    // A previous connection can still be decoding a frame when the next one opens.
+    reading?.abort();
+    reading = undefined;
+    render();
+  }
   function close() {
     controller.abort();
+    reading?.abort();
     clearInterval(timer);
     window.removeEventListener("online", poll);
-    window.removeEventListener("offline", render);
+    window.removeEventListener("offline", offline);
     dialog.removeEventListener("close", onDialogClose);
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (closePrevious === close) closePrevious = undefined;
@@ -249,7 +259,7 @@ export function openDesktop(target: Target, returned: () => void) {
   closePrevious = close;
   dialog.addEventListener("close", onDialogClose);
   window.addEventListener("online", poll);
-  window.addEventListener("offline", render);
+  window.addEventListener("offline", offline);
   render();
   void poll();
 }
