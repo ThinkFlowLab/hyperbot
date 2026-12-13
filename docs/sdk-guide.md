@@ -50,6 +50,30 @@ const chat = await client.createConversation(bot.id);
 
 Bot instructions customize behavior. Agent Core and the runtime supply context, tool descriptions and access checks. Use `listModels()` to find available IDs. Pass `modelId` to `updateBot` to select one or `null` to inherit the deployment default. After a version conflict, read the current profile and reconcile edits before writing. Inspect the model bound to a particular execution through its run context.
 
+### Route work by complexity
+
+The [quote example](../examples/quote-routing.mjs) selects between two
+operator-configured Bots using a structured request. One amount goes to
+`deepseek-flash`. Multiple amounts request a comparison from `deepseek-pro`.
+The application profile's native adaptive reply policy disables thinking
+for the short extraction and enables it for the comparison. Model support
+depends on the provider.
+
+```js
+import { submitQuotes } from "./examples/quote-routing.mjs";
+
+const routes = { single: singleBot.id, comparison: comparisonBot.id };
+const run = await submitQuotes(client, routes, [530, 211, 362], submissionKey);
+```
+
+Use dedicated Bots with equivalent data permissions and no external tools.
+Keep their profiles stable. Discovery and submission are separate operations,
+so enforce model restrictions at the host. Persist the chosen route, request
+and key together for retries. Run `node --test tests/quote-routing.test.mjs`
+after building to check selection and replay against a local provider. The
+fixture verifies request settings and model attribution. It cannot establish
+live answer quality or cost savings.
+
 ## Submit work and steer an active run
 
 | Method | Use it when… | Result |
