@@ -532,3 +532,17 @@ installing the Worker requirements. The [example verifier](../tests/support/goal
 reads each saved output before accepting it. The test replaces the client,
 server and Worker after the first round and finishes two rounds automatically
 with a local model fixture.
+
+To cancel a bound run, use the identifiers you inspected. For example,
+call `await session.cancel(goal.goal_id, run_id=run["id"], expected_attempt=run.get("attempt", 0))`.
+The client pauses continuation before requesting host cancellation. An
+unconfirmed outcome leaves the binding intact. Inspect the host events before
+resuming. If the submission acknowledgement was lost, recover the binding with
+`dispatch()` first. This may submit the original request if it never arrived.
+
+For an idle goal, call `await session.cancel(goal.goal_id)`. Successful
+cancellation clears the local goal and returns its prior record. Host run
+history remains available. Read final usage from the host for a cancelled
+round. A previous `run_until_wait` loop cannot dispatch a replacement goal.
+Pass `goal_id=goal.goal_id` to `advance` or `dispatch` to pin a single call
+to that goal.

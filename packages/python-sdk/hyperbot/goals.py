@@ -85,7 +85,8 @@ class GoalSession:
                                                        revision=goal.revision, session_id=session_id))
 
             async def cancel(**kwargs):
-                raise RuntimeError("Replacing an active goal is unsupported")
+                if store.pending():
+                    raise RuntimeError("Unresolved goal run")
 
             manager = GoalManager(store=store, event_manager=events, control_lock=asyncio.Lock(),
                                   has_output_stream=lambda: False, cancel_active_round=cancel,
@@ -112,9 +113,38 @@ class GoalSession:
         async with self._transaction() as (manager, _):
             return await manager.resume()
 
-    async def _claim(self):
+    async def cancel(self, goal_id: str, *, run_id: str | None = None,
+                     expected_attempt: int | None = None) -> GoalRecord:
+        """Clear a specific goal only after any bound run confirms cancellation."""
+        async with self._transaction() as (manager, store):
+            current = await manager.get()
+            if not current or current.goal_id != goal_id:
+                raise RuntimeError("Goal changed")
+            pending = store.pending()
+            if not pending:
+                if run_id is not None or expected_attempt is not None:
+                    raise RuntimeError("Goal attempt changed")
+                return await manager.clear()
+            if not run_id or pending[2] != run_id or expected_attempt is None:
+                raise RuntimeError("Confirm the bound run ID and attempt before cancelling")
+            await manager.pause()
+
+        result = await self.client.cancel_run(run_id, expected_attempt)
+        if (result.get("id") != run_id or result.get("botId") != self.bot_id
+                or result.get("attempt", 0) != expected_attempt or result.get("state") != "cancelled"):
+            raise RuntimeError("Cancellation unconfirmed. Inspect the run before resuming")
+        async with self._transaction() as (manager, store):
+            _require_run(store, run_id)
+            if (await manager.get()).goal_id != goal_id:
+                raise RuntimeError("Goal changed")
+            store.db.execute("DELETE FROM pending WHERE session=?", (store.session_id,))
+            return await manager.clear()
+
+    async def _claim(self, goal_id):
         async with self._transaction() as (manager, store):
             goal = await manager.get()
+            if goal_id is not None and (not goal or goal.goal_id != goal_id):
+                return None
             if not goal or goal.status != GoalStatus.ACTIVE:
                 return None
             pending = store.pending()
@@ -138,9 +168,9 @@ class GoalSession:
                              (store.session_id, uuid4().hex, text))
             return store.pending()
 
-    async def dispatch(self) -> dict | None:
+    async def dispatch(self, *, goal_id: str | None = None) -> dict | None:
         """Submit one goal attempt or observe the same run after interruption."""
-        pending = await self._claim()
+        pending = await self._claim(goal_id)
         if not pending:
             return None
         key, text, run_id = pending
@@ -157,9 +187,9 @@ class GoalSession:
                 raise RuntimeError("Goal attempt changed")
         return run
 
-    async def advance(self, verify) -> dict | None:
+    async def advance(self, verify, *, goal_id: str | None = None) -> dict | None:
         """Observe one round and commit its usage and verified assessment together."""
-        run = await self.dispatch()
+        run = await self.dispatch(goal_id=goal_id)
         if not run or run["state"] not in ("succeeded", "failed", "interrupted", "cancelled"):
             return run
         run_id = run["id"]
@@ -202,10 +232,14 @@ class GoalSession:
         """Drive verified rounds until stopped or waiting for an external result."""
         if not math.isfinite(interval) or interval <= 0:
             raise ValueError("Expected a positive finite polling interval")
+        initial = await self.get()
+        if not initial:
+            return None
         while True:
-            run = await self.advance(verify)
+            run = await self.advance(verify, goal_id=initial.goal_id)
             if not run or run["state"] not in ("queued", "running", "succeeded"):
-                return await self.get()
+                current = await self.get()
+                return current if current and current.goal_id == initial.goal_id else None
             if run["state"] != "succeeded":
                 await asyncio.sleep(interval)
 

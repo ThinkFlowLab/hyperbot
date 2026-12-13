@@ -164,6 +164,39 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
                     if missing:
                         verify.assert_not_awaited()
 
+    async def test_cancel_requires_matching_goal_run_and_host_confirmation(self):
+        with TemporaryDirectory() as folder:
+            async with client("owner") as api:
+                session = GoalSession(api, "bot", Path(folder) / "goals.db")
+                goal = await session.start("Report", max_attempts=2)
+                run = dict(id="first", botId="bot", state="waiting_user", attempt=2)
+                api.create_run = AsyncMock(return_value=run)
+                api.cancel_run = AsyncMock(side_effect=[dict(run, state="interrupted", error="tool_outcome_unknown"),
+                                                        dict(run, state="cancelled")])
+                verifier = AsyncMock()
+                waiting = await session.run_until_wait(verifier)
+                self.assertEqual(waiting.status, GoalStatus.ACTIVE)
+                verifier.assert_not_awaited()
+                with self.assertRaises(RuntimeError):
+                    await session.cancel(goal.goal_id, run_id="other", expected_attempt=2)
+                with self.assertRaises(RuntimeError):
+                    await session.cancel("other", run_id="first", expected_attempt=2)
+                api.cancel_run.assert_not_awaited()
+                with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                    await session.cancel(goal.goal_id, run_id="first", expected_attempt=2)
+                api.cancel_run.assert_awaited_once_with("first", 2)
+                self.assertEqual((await session.get()).status, GoalStatus.PAUSED)
+                self.assertIsNone(await session.dispatch())
+                previous = await session.cancel(goal.goal_id, run_id="first", expected_attempt=2)
+                self.assertEqual(previous.goal_id, goal.goal_id)
+                self.assertIsNone(await session.run_until_wait(verifier))
+                new = await session.start("Review", max_attempts=1)
+                self.assertIsNone(await session.advance(verifier, goal_id=goal.goal_id))
+                self.assertEqual((await session.get()).attempt_count, 0)
+                await session.cancel(new.goal_id)
+                self.assertIsNone(await session.get())
+                api.create_run.assert_awaited_once()
+
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--seed":
