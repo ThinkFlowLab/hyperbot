@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager, closing
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -196,6 +197,17 @@ class GoalSession:
                 raise RuntimeError("Goal generation changed")
             store.db.execute("DELETE FROM pending WHERE session=?", (store.session_id,))
         return run
+
+    async def run_until_wait(self, verify, *, interval: float = 1.0) -> GoalRecord | None:
+        """Drive verified rounds until stopped or waiting for an external result."""
+        if not math.isfinite(interval) or interval <= 0:
+            raise ValueError("Expected a positive finite polling interval")
+        while True:
+            run = await self.advance(verify)
+            if not run or run["state"] not in ("queued", "running", "succeeded"):
+                return await self.get()
+            if run["state"] != "succeeded":
+                await asyncio.sleep(interval)
 
 
 def _require_run(store, run_id):

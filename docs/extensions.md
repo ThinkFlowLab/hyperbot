@@ -517,3 +517,18 @@ attempt. Inspect `(await session.get()).last_assessment` for blockers. Missing
 usage on a budgeted goal blocks continuation and retains the run for rechecking.
 Without a token budget the totals include only measured usage. Consult
 `api.run_usage(run_id)` to distinguish missing cache counts from zero.
+
+To continue automatically, call `goal = await session.run_until_wait(verify)`.
+The client polls queued and running work once per second and advances after each
+verified success. It returns the current goal on pause, completion, a blocker
+or a wait for input, a computer or a child. On an external wait, inspect the
+run with `await session.dispatch()`. Resolve the prerequisite through the host
+and call `run_until_wait` again. A transport error propagates to the caller.
+Reopen the same application database on restart. The application owns scheduling
+and timeouts. Stopping the client leaves the host run intact.
+
+Run `node --test tests/python-goals.test.mjs` after building the workspace and
+installing the Worker requirements. The [example verifier](../tests/support/goal-rounds.py)
+reads each saved output before accepting it. The test replaces the client,
+server and Worker after the first round and finishes two rounds automatically
+with a local model fixture.
