@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
@@ -10,8 +8,8 @@ import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { agentServices, toolServices } from "../packages/core/dist/index.js";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { deepSeekSearchPlugin, webSearchService, webSearchToolPlugin } from "../packages/web-search/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("native research reuses a run's evidence and gives search and reading separate limits", async t => {
@@ -115,10 +113,7 @@ test("independent search queries share a bounded result without losing their low
 
 test("native webpage reader refuses non-public URLs before extraction", { timeout: 15_000 }, async t => {
   const token = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: token, HYPERBOT_MODEL: "fixture",
-    HYPERBOT_MODEL_URL: "https://example.com", HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, token, { name: "fixture", url: "https://example.com" });
   const reader = new WorkerRuntime(new URL(worker.address), token);
   const signal = AbortSignal.timeout(3_000);
   for (const url of ["http://127.0.0.1/", "http://localhost/", "https://user:pass@example.com/"]) {
@@ -131,8 +126,7 @@ test("native webpage reader refuses non-public URLs before extraction", { timeou
 
 test("DeepSeek search uses the configured endpoint and current credential", async (t) => {
   const sent = [];
-  const upstream = createServer(async (req, res) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+  const upstream = await startFakeModel(t, (body, res, req) => {
     sent.push({ path: req.url, key: req.headers.authorization, body });
     if (body.query === "redirect") {
       res.writeHead(302, { location: "/unexpected" }).end();
@@ -142,10 +136,8 @@ test("DeepSeek search uses the configured endpoint and current credential", asyn
     res.end(JSON.stringify({ results: [{ title: "Official source", url: "https://example.org/reference",
       snippet: "Evidence", date: null, content: "Full article" }] }));
   });
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => upstream.close(resolve)));
   let key;
-  const baseURL = `http://127.0.0.1:${upstream.address().port}/gateway/v1/`;
+  const baseURL = upstream.origin + "/gateway/v1/";
   const host = await activatePlugins([deepSeekSearchPlugin({ apiKey: () => key, baseURL })]);
   t.after(() => host.close());
   const provider = host.require(webSearchService);
@@ -169,8 +161,7 @@ test("DeepSeek search uses the configured endpoint and current credential", asyn
 });
 
 test("a profile-provided search reaches PersistentAgent only for enabled Bots", { timeout: 35_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-search-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-search-");
   const extension = join(directory, "search.mjs");
   await writeFile(extension, `
 import { webSearchService, webSearchToolPlugin } from ${JSON.stringify(new URL("../packages/web-search/dist/index.js", import.meta.url).href)};
@@ -193,8 +184,7 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
   const profile = await writeProfile(directory, [extension], [], "personal");
   const exposed = [];
   const toolReplies = [];
-  const model = createServer(async (req, res) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+  const model = await startFakeModel(t, (body, res) => {
     const toolNames = body.tools?.map(({ function: tool }) => tool.name) ?? [];
     const offered = toolNames.includes("web_search");
     assert.equal(toolNames.includes("download_public_file"), offered);
@@ -211,21 +201,12 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
     }
     modelReply(res, body, message, { id: randomUUID(), model: "search-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(() => {
-    model.closeAllConnections();
-    return new Promise((resolve) => model.close(resolve));
   });
   const token = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: "search-fixture", HYPERBOT_MODEL_KEY: "fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-    HYPERBOT_WORKER_TOKEN: token, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, token, { name: "search-fixture", url: model.url });
   const serverToken = randomUUID();
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PROFILE: profile, HYPERBOT_DB: join(directory, "state.sqlite"), HYPERBOT_PORT: "0",
-    HYPERBOT_API_TOKEN: serverToken, HYPERBOT_WORKER_TOKEN: token, HYPERBOT_WORKER_URL: worker.address,
-  }, "Hyperbot API listening at ");
+  const server = await spawnApi(t, worker, { api: serverToken, worker: token }, join(directory, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(server.address, serverToken);
   const bot = await client.createBot("Researcher", "Find a source.");
   const other = await client.createBot("Writer", "Write short replies.");
@@ -249,8 +230,7 @@ test("the published DSH tool merges native DeepSeek searches and renders results
   const { dshDeepSeekSearchPlugin } = await import("../packages/web-search/dist/index.js");
   let key;
   const queries = [];
-  const server = createServer(async (req, res) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+  const server = await startFakeModel(t, (body, res, req) => {
     assert.equal(req.url, "/anthropic/v1/messages");
     assert.equal(req.headers["x-api-key"], "native-fixture");
     assert.equal(body.tools[0].type, "web_search_20250305");
@@ -259,10 +239,8 @@ test("the published DSH tool merges native DeepSeek searches and renders results
     res.end(JSON.stringify({ content: [{ type: "web_search_tool_result",
       content: [{ type: "web_search_result", title: q, url: "https://example.org/" + q, snippet: "fixture" }] }] }));
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
   const host = await activatePlugins([
-    dshDeepSeekSearchPlugin({ apiKey: () => key, baseURL: "http://127.0.0.1:" + server.address().port + "/anthropic/v1/" }),
+    dshDeepSeekSearchPlugin({ apiKey: () => key, baseURL: server.origin + "/anthropic/v1/" }),
     webSearchToolPlugin({ dshOutput: true }),
   ]);
   t.after(() => host.close());

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,24 +9,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { checkInvoice, documentation, emailTool, fixtureAnswer, gaiaExtension, python3Pathlib, python312Pathlib } from "./support/gaia-fixtures.mjs";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { spawnApi, spawnWorker, stop } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 const liveWeb = process.env.HYPERBOT_GAIA_LIVE_WEB === "1";
 if (liveWeb && existsSync(".env")) process.loadEnvFile();
 
 async function localServer(t, respond) {
-  const server = createServer(async (request, response) => {
-    try { await respond(JSON.parse(Buffer.concat(await Array.fromAsync(request))), response); }
-    catch (error) { response.writeHead(500).end(); t.diagnostic(error.message); }
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    server.closeAllConnections();
-    return new Promise((resolve) => server.close(resolve));
-  });
-  return `http://127.0.0.1:${server.address().port}`;
+  return (await startFakeModel(t, respond)).origin;
 }
 
 function completedTools(path, runId) {
@@ -70,18 +60,12 @@ test("GAIA-style workflows through the Hyperbot API", { timeout: 200_000 }, asyn
   const profile = await writeProfile(directory, [extension], ["desktop-cua"], "personal");
   const workerToken = randomUUID();
   const token = randomUUID();
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model.model, HYPERBOT_MODEL_KEY: model.key, HYPERBOT_MODEL_URL: model.url.href,
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken,
-  }, "Hyperbot worker listening at ");
+  worker = await spawnWorker(t, workerToken, { name: model.model, url: model.url.href, key: model.key });
   async function boot() {
-    server = await start(t, process.execPath, "apps/server/dist/main.js", {
-      HYPERBOT_API_TOKEN: token, HYPERBOT_PORT: "0", HYPERBOT_PROFILE: profile, HYPERBOT_DB: database,
-      HYPERBOT_WORKER_URL: worker.address, HYPERBOT_WORKER_TOKEN: workerToken,
-      HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_PUBLIC_URL: "http://127.0.0.1",
-      HYPERBOT_COMPOSIO_TOOLKITS: JSON.stringify({ gmail: { authConfigId: "gaia-gmail", tools: { [emailTool]: "read" } } }),
+    server = await spawnApi(t, worker, { api: token, worker: workerToken }, database, {
+    HYPERBOT_PROFILE: profile, HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_PUBLIC_URL: "http://127.0.0.1", HYPERBOT_COMPOSIO_TOOLKITS: JSON.stringify({ gmail: { authConfigId: "gaia-gmail", tools: { [emailTool]: "read" } } }),
       DEEPSEEK_API_KEY: searchKey,
-    }, "Hyperbot API listening at ");
+  });
     return new HyperbotClient(server.address, token);
   }
   let admin = await boot();

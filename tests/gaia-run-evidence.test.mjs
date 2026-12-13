@@ -1,13 +1,12 @@
+import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { awaitOfficialRun, evidenceOutcomes, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
 
 test("GAIA first-pass receipts survive a restart and retries have a separate destination", async t => {
-  const root = await mkdtemp(join(tmpdir(), "gaia-attempt-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory(t, "gaia-attempt-");
   const first = officialAttemptDirectory(root);
   const retry = officialAttemptDirectory(root, "2");
   assert.equal(first, root);

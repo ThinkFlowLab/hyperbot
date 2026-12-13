@@ -10,7 +10,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { spawnApi, start, stop } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 const model = "gaia-capability-fixture";
@@ -118,12 +118,9 @@ export default { apiVersion: 1, id: "fixture-web", version: "1", plugins: [{
     HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: "local-fixture", HYPERBOT_MODEL_URL: upstreamUrl + "/v1",
     HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
   }, "Hyperbot worker listening at ");
-  api = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_API_TOKEN: apiToken, HYPERBOT_PORT: "0",
-    HYPERBOT_PROFILE: await writeProfile(directory, extensions, ["desktop-cua"], "personal"),
-    HYPERBOT_COMPOSIO_API_KEY: "", DEEPSEEK_API_KEY: "",
-    HYPERBOT_DB: join(directory, "state.sqlite"),
-  }, "Hyperbot API listening at ");
+  api = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "state.sqlite"), {
+    HYPERBOT_PROFILE: await writeProfile(directory, extensions, ["desktop-cua"], "personal"), HYPERBOT_COMPOSIO_API_KEY: "", DEEPSEEK_API_KEY: "",
+  });
   return { client: new HyperbotClient(api.address, apiToken), events };
 }
 

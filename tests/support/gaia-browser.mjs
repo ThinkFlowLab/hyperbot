@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createChatApp } from "../../apps/chat/dist/server.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { pdfWithText } from "./attachment-reader.mjs";
 import { documentation, emailTool, fixtureAnswer, gaiaExtension } from "./gaia-fixtures.mjs";
-import { modelReply } from "./openai.mjs";
-import { start, stop } from "./process.mjs";
+import { startFakeModel, modelReply } from "./openai.mjs";
+import { spawnApi, spawnWorker, stop } from "./process.mjs";
 import { writeProfile } from "./profiles.mjs";
 
 export const browserGaia = {
@@ -41,29 +40,19 @@ export async function startGaiaBrowser(t, { liveSearch = false, seedMailbox = tr
   const mailCalls = join(directory, "mail-calls.jsonl");
   const model = "gaia-browser-model";
   let chat, worker, api;
-  const upstream = createServer(async (request, response) => {
-    try {
-      const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
-      if (request.url === "/v1/tools/search") {
-        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ results: body.query.includes("no matching source") ? [] : [
-          { title: "Python 3.12 pathlib documentation", url: documentation, snippet: "Path.read_text(encoding=None, errors=None)" },
-        ] }));
-      } else modelReply(response, body, fixtureAnswer(body), { model, id: randomUUID() });
-    } catch (error) {
-      t.diagnostic?.(error.message);
-      response.writeHead(500).end();
-    }
+  const { origin } = await startFakeModel(t, (body, response, request) => {
+    if (request.url === "/v1/tools/search") {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ results: body.query.includes("no matching source") ? [] : [
+        { title: "Python 3.12 pathlib documentation", url: documentation, snippet: "Path.read_text(encoding=None, errors=None)" },
+      ] }));
+    } else modelReply(response, body, fixtureAnswer(body), { model, id: randomUUID() });
   });
   t.after(async () => {
     await chat?.close();
     if (api) await stop(api.child);
     if (worker) await stop(worker.child);
-    upstream.closeAllConnections();
-    await new Promise((resolve) => upstream.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${upstream.address().port}`;
   const extension = join(directory, "extension.mjs");
   await writeFile(extension, gaiaExtension(new URL("../../packages/web-search/dist/index.js", import.meta.url).href,
     { baseURL: liveSearch ? undefined : origin, mailCallback, mailCalls }, reference));
@@ -76,18 +65,12 @@ export async function startGaiaBrowser(t, { liveSearch = false, seedMailbox = tr
   const profile = await writeProfile(directory, [extension], ["desktop-cua"], "personal");
   const token = randomUUID();
   const workerToken = randomUUID();
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: "gaia-fixture", HYPERBOT_MODEL_URL: origin + "/v1",
-  }, "Hyperbot worker listening at ");
+  worker = await spawnWorker(t, workerToken, { name: model, url: origin + "/v1", key: "gaia-fixture" });
   const searchKey = liveSearch ? process.env.DEEPSEEK_API_KEY : "gaia-fixture";
   assert(searchKey, "The live browser search needs DEEPSEEK_API_KEY");
-  api = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_PROFILE: profile, HYPERBOT_DB: database, HYPERBOT_PUBLIC_URL: "http://127.0.0.1",
-    HYPERBOT_COMPOSIO_API_KEY: "", DEEPSEEK_API_KEY: searchKey,
-    HYPERBOT_COMPOSIO_TOOLKITS: JSON.stringify({ gmail: { authConfigId: "gaia-gmail", tools: { [emailTool]: "read" } } }),
-  }, "Hyperbot API listening at ");
+  api = await spawnApi(t, worker, { api: token, worker: workerToken }, database, {
+    HYPERBOT_PROFILE: profile, HYPERBOT_PUBLIC_URL: "http://127.0.0.1", HYPERBOT_COMPOSIO_API_KEY: "", DEEPSEEK_API_KEY: searchKey, HYPERBOT_COMPOSIO_TOOLKITS: JSON.stringify({ gmail: { authConfigId: "gaia-gmail", tools: { [emailTool]: "read" } } }),
+  });
   const admin = new HyperbotClient(api.address, token);
   const owner = await admin.createUser("GAIA Browser");
   const application = await admin.createApplication("GAIA Browser", ["bots", "connections"]);
