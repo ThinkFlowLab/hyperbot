@@ -154,6 +154,22 @@ class GaiaComparisonTest(unittest.TestCase):
                             self.assertNotIn("settings_sha256", output)
                             self.assertIn("No eligible candidate", output)
 
+    def test_checked_in_baseline_compares_exact_weighted_tenths(self):
+        path = tool.resolve().parents[2] / "docs/benchmarks/gaia-2023/baseline.json"
+        record = json.loads(path.read_text())
+        self.assertEqual(set(record), {"commit", "settings_sha256", "correct", "weighted_tenths"})
+        self.assertRegex(record["commit"], r"^[0-9a-f]{40}$")
+        self.assertRegex(record["settings_sha256"], r"^[0-9a-f]{64}$")
+        score, units = record["correct"], record["weighted_tenths"]
+        self.assertTrue(1 <= score <= 165 and units > 0)
+        summary, config = self.pair(score, units / (10 * score))
+        gate = comparison["regression_check"]
+        with self.assertRaisesRegex(ValueError, "Unmatched settings"):
+            gate(record, summary, config)
+        fixture = dict(record, settings_sha256=comparison["pin"](summary, config)["settings_sha256"])
+        self.assertEqual(gate(fixture, summary, config), (False, False))
+        self.assertEqual(gate(fixture, *self.pair(score, (units + 1) / (10 * score))), (False, True))
+
     def test_pinned_nightly_gate(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

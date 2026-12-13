@@ -82,13 +82,15 @@ the runs were comparable. Inspect the flags to determine the outcome.
 
 ## Pin a Nightly baseline
 
-The score gate reads [baseline.json](baseline.json). Its initial value
-`null` makes the job report that the comparison did not run. The absolute
-score and delivery checks still apply. To enable regression checks, extract
-a complete first-pass aggregate and generate a candidate record.
+The score gate reads [baseline.json](baseline.json). The current record
+comes from the [December 13 first attempt](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49148717567/job/151190392034).
+The absolute score and delivery checks still apply. To reproduce the
+record, extract its `gaia-validation-aggregate` into `baseline/` and run
+the first two commands. Use a separate candidate for the final check.
 
 ```sh
 python3 tests/support/compare-gaia.py --pin baseline/ > proposed.json
+diff docs/benchmarks/gaia-2023/baseline.json proposed.json
 python3 tests/support/check-gaia-gate.py candidate/summary.json proposed.json
 ```
 
@@ -124,24 +126,25 @@ Resource snapshots alone cannot explain a disconnect.
 
 ## December 2026 Nightly trend
 
-The three completed first passes below used the pinned validation split
+The four completed first passes below used the pinned validation split
 `682dd723` and scorer `9f133d71`, live `deepseek-flash`, four concurrent
 Chromium sessions and the no-computer profile with web research, Python
 Sandbox and audio transcription. The harness set no per-run deadline.
-All 165 cases recorded model usage on each pass. Weighted costs are
-unavailable because these runs predate the cache accounting change.
+All 165 cases recorded model usage on each pass. The first three runs
+predate cache accounting. Only the fourth has measured weighted cost.
 
 | Start (UTC) | Commit and run | Correct / 165 | Levels 1, 2, 3 | Verified replies | Failed runs |
 | --- | --- | ---: | --- | ---: | ---: |
 | Dec 10 07:53 | [`cbc34a3`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48499600285) | 142 | 50, 72, 20 | 162 | 3 |
 | Dec 11 09:25 | [`7a516a4`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48753953264) | 144 | 51, 73, 20 | 165 | 0 |
 | Dec 11 18:44 | [`22a5682`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48850630625) | 137 | 47, 71, 19 | 164 | 1 |
+| Dec 13 18:44 | [`d0b77c0`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49148717567) | 143 | 49, 71, 23 | 163 | 2 |
 
-Extract the three linked `gaia-validation-aggregate` archives in table
+Extract the four linked `gaia-validation-aggregate` archives in table
 order. Compare `scores.csv` against each summary and provenance record.
 
 ```sh
-python3 tests/support/gaia-stability.py dec10/ dec11-am/ dec11-pm/
+python3 tests/support/gaia-stability.py dec10/ dec11-am/ dec11-pm/ dec13/
 ```
 
 | Commit | Newly correct | Newly incorrect | Median ms | p95 ms | Model calls |
@@ -149,9 +152,10 @@ python3 tests/support/gaia-stability.py dec10/ dec11-am/ dec11-pm/
 | `cbc34a3` | — | — | 44,800 | 372,373 | 2,778 |
 | `7a516a4` | 10 | 8 | 45,177 | 375,341 | 3,354 |
 | `22a5682` | 9 | 16 | 36,604 | 260,566 | 2,786 |
+| `d0b77c0` | 18 | 12 | 34,044 | 249,515 | 3,178 |
 
-Changes compare the same tasks to the previous row. The fastest run
-lost 16 previously correct answers while gaining nine. Latencies
+Changes compare the same tasks to the previous row. The latest run
+lost 12 previously correct answers while gaining 18. Latencies
 include failed runs. Call counts omit token volume and cache usage,
 so these numbers cannot establish savings.
 
@@ -160,6 +164,21 @@ drop included four fewer correct level 1 answers and only one failed run.
 These aggregates cannot isolate a code change from model or retrieval
 variation. The [December 12 job](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49011852978)
 failed without a retained score report. Keep it out of the score series.
+
+### December 13 cost baseline
+
+The first attempt had two failed runs and 20 incorrect delivered answers.
+All 165 tasks had complete usage. There were no infrastructure gaps.
+The provider reported 123,046,016 cached input tokens out of 126,163,301
+(97.53%). The other 3,117,285 input tokens and 1,099,146 output tokens
+bring the weighted total to 18,719,324.6, or **130,904.37 per accepted
+answer**. The two tasks with at least 100 model calls accounted for
+48.43% of weighted tokens. Neither was correct. This observation does
+not predict how an earlier stop would affect answers.
+
+The quality target remains six answers away. The cost target requires
+at most 70% of the unrounded baseline ratio (about 91,633.06), with
+at least 143 correct. No earlier run has comparable weighted usage.
 
 See the [v0.0.1](../../releases/v0.0.1.md#verification-results) and
 [v0.0.2](../../releases/v0.0.2.md#verification-results) verification records
