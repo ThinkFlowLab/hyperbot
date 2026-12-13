@@ -194,6 +194,18 @@ Candidate CI evidence must come from a successful push of the exact commit to `m
 
 To publish a version, dispatch the release workflow on main with the matching package version in `publish_version`. The release gate checks the archived server, separately installed SDK, prior SDK and independently built extensions. Publication attaches the verified archives, individual SDK packages and checksum manifest to the tested commit. Leaving the version input empty produces a candidate.
 
+The read-only release gate renders candidate evidence after the checks pass.
+Publication appends that section to the version guide or the existing draft
+body. The integration breakdown uses the release run and attempt. Missing
+configuration and excluded jobs remain visible as `not run`.
+
+The GAIA link uses the latest completed first-attempt Nightly on the same
+repository, main branch and commit. The score requires a clean matching
+provenance file, complete first-pass coverage, recorded model calls and
+verified browser replies for successful tasks. An unavailable score or
+breakdown stays explicit. The reporter does not start an evaluation or
+publish any individual answers.
+
 ## Prompt prefix stability
 
 A native run attempt uses one persisted request. Bot instructions, the system

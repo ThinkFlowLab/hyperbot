@@ -153,6 +153,11 @@ jobs:
     name: Hyperbot release gate
     runs-on: ubuntu-latest
     needs: [ci-source, fresh-ci, integration, headless]
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      evidence: ${{ steps.measure.outputs.evidence }}
     if: ${{ always() }}
     steps:
       - env:
@@ -163,6 +168,17 @@ jobs:
           printf 'Candidate `%s`\n\n| Check | Result |\n| --- | --- |\n| CI | %s |\n| Trusted integration | %s |\n| Headless and previous SDK | %s |\n' \
             "$GITHUB_SHA" "$CI_RESULT" "$INTEGRATION_RESULT" "$HEADLESS_RESULT" >> "$GITHUB_STEP_SUMMARY"
           test "$CI_RESULT" = success && test "$INTEGRATION_RESULT" = success && test "$HEADLESS_RESULT" = success
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: measure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tests/support/release-notes.py > "$RUNNER_TEMP/evidence.md"
+          cat "$RUNNER_TEMP/evidence.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "evidence=$(base64 -w0 "$RUNNER_TEMP/evidence.md")" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish verified distribution
@@ -181,6 +197,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.publish_version }}
+          EVIDENCE: ${{ needs.release-gate.outputs.evidence }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -200,14 +217,20 @@ jobs:
           tar -czf "$out/hyperbot-plugins-$tag.tar.gz" -C "$out/plugins" .
           cp "$out"/sdk/*.tgz "$out/"
           (cd "$out" && sha256sum *.tgz *.tar.gz > SHA256SUMS)
+          test -n "$EVIDENCE"
+          generated="$RUNNER_TEMP/notes.md"
           if gh release view "$tag" > /dev/null 2>&1; then
             test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
             test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+            gh release view "$tag" --json body --jq '.body' > "$generated"
           else
+            cp "$notes" "$generated"
             if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
               echo "::error::Release tag already exists"; exit 1
             fi
             gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Hyperbot $tag" --notes-file "$notes"
           fi
           gh release upload "$tag" "$out"/*.tgz "$out"/*.tar.gz "$out/SHA256SUMS" --clobber
-          gh release edit "$tag" --draft=false
+          printf '\n\n' >> "$generated"
+          printf '%s' "$EVIDENCE" | base64 --decode >> "$generated"
+          gh release edit "$tag" --notes-file "$generated" --draft=false
