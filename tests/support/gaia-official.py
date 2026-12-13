@@ -66,10 +66,16 @@ def token_cost(usage):
             "output_tokens": outputs, "weighted_tokens": weighted}
 
 
-def performance(rows):
+def latency(rows):
     elapsed = [row.get("elapsed_ms") for row in rows]
     timed = sorted(ms for ms in elapsed if type(ms) is int and ms >= 0)
     complete = bool(timed) and len(timed) == len(rows)
+    return {"timed": len(timed),
+            "p50_ms": timed[(len(timed) - 1) // 2] if complete else None,
+            "p95_ms": timed[(95 * len(timed) - 1) // 100] if complete else None}
+
+
+def performance(rows):
     cached = total = 0
     for row in rows:
         if row["cached_input"] is None or row["uncached_input"] is None:
@@ -77,10 +83,7 @@ def performance(rows):
             break
         cached += row["cached_input"]
         total += row["cached_input"] + row["uncached_input"]
-    return {"timed": len(timed),
-            "p50_ms": timed[(len(timed) - 1) // 2] if complete else None,
-            "p95_ms": timed[(95 * len(timed) - 1) // 100] if complete else None,
-            "cached_input": cached, "input_tokens": total,
+    return {**latency(rows), "cached_input": cached, "input_tokens": total,
             "cached_input_share": cached / total if total else None}
 
 
