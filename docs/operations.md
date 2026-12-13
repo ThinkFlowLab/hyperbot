@@ -160,3 +160,23 @@ this run. The first snapshot counts as zero. This diagnostic excludes
 provider-side formatting, tool discovery and cache eviction. Compare
 provider cache reads and weighted tokens per accepted answer at a fixed
 first-pass quality floor to measure actual savings.
+
+### Integration evidence for the second toolkit
+
+| Scenario | Provider and backend | Outcome | Evidence |
+| --- | --- | --- | --- |
+| INT-01 and INT-02 | Computer Use, Linux Docker and Chromium | Passed | [Real desktop handback and two-Bot isolation](https://github.com/ThinkFlowLab/hyperbot/actions/runs/47119079101/job/144297922232) |
+| INT-03 through INT-07 | Composio, Gmail fixture in Chromium | Passed | [App selection, verified callback, one-shot read, no match, decline and revocation](https://github.com/ThinkFlowLab/hyperbot/actions/runs/47119079101/job/144297922198) |
+| INT-08 | Composio, GitHub live | `credential_blocked` | [Trusted integration result](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49010799206/job/150749295929) |
+
+The local GitHub transport fixture passed the account, tool and repository
+checks. It observed one authorized `GITHUB_GET_A_REPOSITORY` call and no
+additional reads for an unscoped or revoked grant. Reproduce it with
+`node --test tests/composio-read-acceptance.test.mjs tests/composio-agent-run.test.mjs`.
+
+Keep the live result separate. Run `pnpm test:composio` in the trusted
+environment with the dedicated account configured. Count INT-08 as passed
+only when the evidence report says `passed`. A successful workflow can
+contain a skipped test. Record `unsupported` for an unavailable tool and
+`credential_blocked` for unavailable authorization. Retain only the scenario,
+provider, mode and outcome in the evidence report.
