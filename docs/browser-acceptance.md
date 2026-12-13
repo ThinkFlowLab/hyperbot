@@ -226,6 +226,14 @@ The model proxy forwards normal calls to the live endpoint and injects only the 
 
 HX-73 records a private chat saving a unique signature and a new chat retrieving it from behind 140 distractors. It repeats retrieval through the SDK and checks the tool receipt and delivered signature.
 
+HX-71 supplies both release records and asks for a direct answer without
+lookup. The Bot retains its tools. The daily cap must admit one execution,
+skip the optional opening and block the next submission before another
+provider call. Run `node --test tests/model-caps.test.mjs` to verify
+admission with a scripted answer. For live acceptance use
+`HYPERBOT_BASICS_CASE='^HX-71$'` with the settings above. Check both
+opening faults and the quota message in Chromium.
+
 ## Gmail acceptance with simulated authorization
 
 The reference Chat E2E suite runs Chromium, the Hyperbot API and Agent Core with a simulated Composio Gmail transport. It covers a mismatched callback, an approved lookup that survives reloading the original conversation, an empty result, decline, and revocation before approval. The transport records reads so the suite can verify one approved lookup and zero reads for denied or revoked requests.

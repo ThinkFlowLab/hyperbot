@@ -18,6 +18,7 @@ import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { start, stop } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
 import { createChatApp } from "../dist/server.js";
+import { oneCallReleaseTask } from "../../../tests/support/usage.mjs";
 import { acceptanceModel } from "./gaia-100-fixture.mjs";
 
 const root = resolve(process.env.HYPERBOT_BROWSER_RECORDINGS || "test-results/bot-basics-live");
@@ -709,9 +710,10 @@ add("HX-71", "opening failure and model budget preserve the main call", {}, asyn
   }
 
   const capped = await setup(t, "HX-71-cap", { cap: 1, capPeriod: "day", browser: true });
-  const result = await capped.finish(await capped.send("Compare these supplied release records: Q36 approved, Q37 declined. State the approved change in a short complete sentence using the supplied records. No extra lookup is needed."));
+  const result = await capped.finish(await capped.send(oneCallReleaseTask));
   assert.match(result.output, /Q36/);
   assert.deepEqual(capped.calls.map(call => call.kind), ["execution"]);
+  assert.deepEqual(capped.calls[0].requested ?? [], []);
   assert.equal((await capped.client.runUsage(result.id)).totals.calls, 1);
   const denied = await capped.finish(await capped.send("核对本次发布记录并给出结论。", { ui: true }), "failed");
   assert.equal(denied.error, "model_budget_exceeded");
