@@ -75,6 +75,8 @@ export default {
 
 Agent Core checks the prompt at safe tool boundaries and can archive an old window when the request goes over 80% of capacity. It preserves required context and can stop if that context cannot fit a replacement window. The installed version classifies unknown tool names conservatively, so it can retain their results as evidence. The pre-run history compressor still prepares authorized history for each new run. The built-in profiles leave execution-window management off until a profile includes the plugin.
 
+Each Worker execution and resume uses its own host tool declarations. Agent Core can archive read results during window rollover. A write result stays protected even if another Bot uses the same tool name for reads. Tools without a host declaration retain their native classification.
+
 ### Evidence finalization
 
 Use `nativeFinalizationPlugin` on research profiles to let Agent Core make one tool-free answer call when its execution reaches the iteration limit. Agent Core can summarize the evidence collected so far and say which checks remain incomplete. The policy is stored in the run's native snapshot and applies after a tool continuation. Tool authorization, wall-clock deadlines, and model usage budgets still apply.

@@ -27,6 +27,7 @@ from openjiuwen.core.common.logging.log_config import configure_log_config
 configure_log_config({"level": logging.CRITICAL + 1, "output": [], "interface_output": [], "performance_output": []})
 
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
+from tool_effect_policy import tool_effect_scope
 from worker_protocol import (
     AgentHostGrant, AnswerFrame, AttachmentReadReply, AttachmentReadRequest, CompactContextReply, CompactContextRequest, Continuation, ErrorFrame, ExecutionRequest, HealthReply, OutputFrame, PauseFrame,
     MemoryExtractionReply, MemoryExtractionRequest, MemoryRecallReply, MemoryRecallRequest, MemoryReviewReply, MemoryReviewRequest,
@@ -385,16 +386,18 @@ class JiuwenRuntime:
     async def execute(self, request: ExecutionRequest, progress: StepOutput | None, control: PersistentControl) -> dict:
         grant = request.agentHost
         system, query = self.agent_inputs(request, bool(grant.groupId))
-        return await run_persistent(request, self.native_spec(request, system, grant), query, grant, progress,
-                                    self.supports_images(request), control)
+        with tool_effect_scope(request):
+            return await run_persistent(request, self.native_spec(request, system, grant), query, grant, progress,
+                                        self.supports_images(request), control)
 
     async def resume(self, request: ResumeRequest, progress: StepOutput | None, control: PersistentControl) -> dict:
         native = request.persistent
         system, query = self.agent_inputs(native.request, bool(native.agentHost.groupId))
         try:
-            return await run_persistent(native.request, self.native_spec(native.request, system, native.agentHost), query,
-                                        native.agentHost, progress, self.supports_images(native.request), control,
-                                        native.previousExecutionId, request.replies)
+            with tool_effect_scope(native.request):
+                return await run_persistent(native.request, self.native_spec(native.request, system, native.agentHost), query,
+                                            native.agentHost, progress, self.supports_images(native.request), control,
+                                            native.previousExecutionId, request.replies)
         except (CheckpointUnavailable, ValueError) as error:
             raise ContinuationUnavailable() from error
 

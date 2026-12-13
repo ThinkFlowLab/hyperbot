@@ -13,22 +13,26 @@ drop them from the new window after the old window is archived.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from types import MappingProxyType
+
 from openjiuwen.harness.persistent_agent.execution import window_management
 from openjiuwen.harness.persistent_agent.tools import effect_policy
 
 # Hyperbot helpers that never mutate workspace or host state for PA-11 purposes.
 _ALWAYS_READ_ONLY = frozenset({"read_tool_result", "tool_search"})
-_READ_EFFECTS = frozenset({"read"})
-_registered: set[str] = set()
+_effects = ContextVar("hyperbot_tool_effects", default=MappingProxyType({}))
 _patched = False
 
 
 def _is_read_only_tool_name(tool_name: str | None) -> bool:
     if not isinstance(tool_name, str) or not tool_name:
         return False
-    if tool_name in effect_policy.READ_ONLY_TOOL_ALLOWLIST:
-        return True
-    return tool_name in _ALWAYS_READ_ONLY or tool_name in _registered
+    effects = _effects.get()
+    if tool_name in effects:
+        return effects[tool_name] == "read"
+    return tool_name in effect_policy.READ_ONLY_TOOL_ALLOWLIST or tool_name in _ALWAYS_READ_ONLY
 
 
 def ensure_patched() -> None:
@@ -41,37 +45,22 @@ def ensure_patched() -> None:
     _patched = True
 
 
-def registered_read_only_tool_names() -> frozenset[str]:
+@contextmanager
+def tool_effect_scope(request):
+    """Bind the host declarations for one PersistentAgent execution or resume."""
     ensure_patched()
-    return frozenset(_ALWAYS_READ_ONLY | _registered)
-
-
-def clear_registered_read_only_tool_names() -> None:
-    _registered.clear()
-
-
-def register_read_only_tool_names(names) -> None:
-    ensure_patched()
-    for name in names:
-        if isinstance(name, str) and name.strip():
-            _registered.add(name.strip())
-
-
-def configure_read_only_tools_from_request(request) -> None:
-    """Refresh the process-local read-only set from this run's granted tools and catalog."""
-    ensure_patched()
-    names = set(_ALWAYS_READ_ONLY)
-    for tool in getattr(request, "tools", ()) or ():
-        if getattr(tool, "effect", None) in _READ_EFFECTS and isinstance(getattr(tool, "name", None), str):
-            names.add(tool.name)
     catalog = getattr(request, "toolCatalog", None)
-    entries = getattr(catalog, "entries", None) if catalog is not None else None
-    if entries:
-        for entry in entries:
-            if getattr(entry, "effect", None) in _READ_EFFECTS and isinstance(getattr(entry, "name", None), str):
-                names.add(entry.name)
-    _registered.clear()
-    _registered.update(names)
+    entries = catalog.entries if catalog else ()
+    effects = {}
+    for tool in (*entries, *request.tools):
+        # A conflicting declaration must never make a write disposable.
+        if tool.name not in effects or tool.effect != "read":
+            effects[tool.name] = tool.effect
+    token = _effects.set(MappingProxyType(effects))
+    try:
+        yield
+    finally:
+        _effects.reset(token)
 
 
 def is_hyperbot_read_only_tool_name(tool_name: str | None) -> bool:
