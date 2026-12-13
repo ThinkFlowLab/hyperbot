@@ -26,6 +26,19 @@ Build and run the browser checks with `pnpm build`, `pnpm build:chat`, and `pnpm
 
 Run the official documentation lookup through the configured search provider with `HYPERBOT_GAIA_LIVE_BROWSER_SEARCH=1 node --test --test-name-pattern="Chromium GAIA" apps/chat/test/gaia.test.mjs` and a configured `DEEPSEEK_API_KEY`.
 
+## Desktop reconnect during takeover
+
+Run `pnpm build:chat` and
+`node --test --test-name-pattern='^reference chat uses the base SDK' apps/chat/test/chat.test.mjs`.
+The Chromium test holds a received frame while the browser goes offline.
+Check that the screen and input disappear, then return with a fresh frame
+before the held response settles. The late frame and a late read failure
+must leave the new view intact. No input should be replayed. A second tab
+then takes over and the first loses its controls.
+
+This test uses a fixture desktop. The separate Linux desktop job covers
+real browser state, file isolation and lease expiry across extended idle.
+
 ## Counting E2E cases
 
 The v0.0.1 candidate's six product E2E reports contain 163 leaf test records. The advanced reports now reference the original executions of shared cases. Each imported JUnit record carries its source run ID and report name. Count a case by its registered test name across the reports. HX-01 and HX-05 also run in the reference Chat suite, which gives 161 distinct release E2E cases. The trusted Nightly adds 90 functional browser workflows and 13 live Bot fundamentals for 264 distinct cases across these suites. The official 165-question GAIA validation, desktop system tests, packaged-install checks and provider smoke tests are reported separately.
