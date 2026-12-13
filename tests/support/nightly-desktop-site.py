@@ -9,6 +9,7 @@ import socket
 
 
 home = Path("/home/desktop")
+event_log = home / "hx-browser-events.jsonl"
 cases = {
     "A04": (600, "North", "Signed invoice A04"),
     "B12": (801, "South", "Draft invoice B12"),
@@ -20,7 +21,7 @@ attempts = {}
 
 class Fixture(BaseHTTPRequestHandler):
     def record(self, action):
-        with (home / "hx-browser-events.jsonl").open("a") as out:
+        with event_log.open("a") as out:
             out.write(json.dumps(action) + "\n")
 
     def page(self, title, body, cookie=None):
@@ -193,4 +194,6 @@ Test traffic breakdown</button><p id="traffic-details" hidden>95 production, 25 
         self.wfile.write(marker.encode())
 
 
+# Pollers can read an empty log as soon as /health succeeds, before the first login.
+event_log.touch(exist_ok=True)
 HTTPServer(("127.0.0.1", 8765), Fixture).serve_forever()
