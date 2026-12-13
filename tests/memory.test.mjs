@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,8 +11,8 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { agentServices, KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnWorker, start } from "./support/process.mjs";
 
 test("opt-in memory capture survives restart and only saves grounded private Bot preferences", { timeout: 25_000 }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-memory-capture-"));
@@ -108,13 +107,9 @@ test("opt-in memory capture survives restart and only saves grounded private Bot
 });
 
 test("Bot memory preserves provenance, scopes recall, and gates Agent Core proposals by owner approval", { timeout: 45_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-memory-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-memory-");
   const requests = [];
-  const model = createServer(async (request, response) => {
-    const parts = [];
-    for await (const part of request) parts.push(part);
-    const body = JSON.parse(Buffer.concat(parts));
+  const model = await startFakeModel(t, (body, response) => {
     const user = body.messages.findLast(({ role }) => role === "user")?.content;
     if (user.includes("[HX-1]") && user.includes("[HX-3]")) {
       const captured = JSON.stringify({ user_profile: ["[HX-1] The user prefers titles.",
@@ -132,14 +127,9 @@ test("Bot memory preserves provenance, scopes recall, and gates Agent Core propo
     } : { role: "assistant", content: "End of this turn." };
     modelReply(response, body, message, { id: `memory-${requests.length}`, model: "memory-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
   const key = "memory-test-owner-token-local";
   const workerToken = "memory-test-worker-token-local";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "memory-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "memory-fixture", url: model.url, key: "loopback-fixture" });
   let app;
   t.after(async () => { await app?.close(); });
   async function open(retriever) {
@@ -292,8 +282,7 @@ test("Agent Core reconciles evolving private Bot preferences without changing ma
   const reviewStarted = Promise.withResolvers();
   const releaseReview = Promise.withResolvers();
   let reuseNotes;
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, async (body, response) => {
     const input = body.messages.findLast(({ role }) => role === "user")?.content ?? "";
     let content = "Done.";
     if (input.includes("[HX-1]")) {
@@ -323,12 +312,7 @@ test("Agent Core reconciles evolving private Bot preferences without changing ma
     }
     modelReply(response, body, { role: "assistant", content }, { id: randomUUID(), model: "memory-review-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "memory-review-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "memory-review-fixture", url: model.url, key: "loopback-fixture" });
   const runtime = new WorkerRuntime(new URL(worker.address), workerToken);
   const native = await activatePlugins(agentPlugins(() => runtime));
   t.after(() => native.close());
@@ -411,10 +395,7 @@ test("revoked Bot memory interrupts paused work and asynchronous recall before t
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-memory-resume-"));
   const database = join(folder, "hyperbot.sqlite");
   const requests = [];
-  const model = createServer(async (request, response) => {
-    const parts = [];
-    for await (const part of request) parts.push(part);
-    const body = JSON.parse(Buffer.concat(parts));
+  const model = await startFakeModel(t, (body, response) => {
     const input = body.messages.filter(({ role, content }) => role === "user" && typeof content === "string");
     const contexts = input.flatMap(({ content }) => content.startsWith("{") ? [JSON.parse(content)] : []);
     const current = contexts.findLast(({ current_request }) => typeof current_request === "string")?.current_request ?? input.at(-1)?.content;
@@ -430,14 +411,9 @@ test("revoked Bot memory interrupts paused work and asynchronous recall before t
     }] } : { role: "assistant", content: "Finished." };
     modelReply(response, body, message, { id: randomUUID(), model: "memory-resume-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
   const key = "memory-resume-owner-token";
   const workerToken = "memory-resume-worker-token";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "memory-resume-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "memory-resume-fixture", url: model.url, key: "loopback-fixture" });
   let app;
   t.after(async () => { await app?.close(); await rm(folder, { recursive: true, force: true }); });
   async function open(retriever = new KeywordMemories(), memoryLookupUnavailable = false, replaceSearch = false) {

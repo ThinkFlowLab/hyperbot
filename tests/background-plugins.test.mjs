@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { access, mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,8 +18,8 @@ import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { openHyperbot, migrateHyperbotProfile } from "../packages/platform/dist/index.js";
 import { runtimeStorageFixture } from "./support/runtime-storage.mjs";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnWorker, start, stop } from "./support/process.mjs";
 
 test("runtime schedule and memory runners operate without HTTP and recover authorized work after disposal", { timeout: 12_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-background-plugins-"));
@@ -135,8 +134,7 @@ test("the execution plugin recovers an undispatched run and drains its queue wit
 });
 
 test("profile storage replacement owns migration without initializing the configured path as SQLite", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-storage-provider-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-storage-provider-");
   const database = join(directory, "runtime.sqlite");
   const paths = [];
   await assert.rejects(migrateHyperbotProfile({ database, plugins: [runtimeStorageFixture(async () => {
@@ -153,8 +151,7 @@ test("profile storage replacement owns migration without initializing the config
 test("embedded PersistentAgent resumes a paused tool after replacing the runtime store", { timeout: 45_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-native-channel-"));
   const database = join(directory, "runs.sqlite");
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, (body, response) => {
     const last = body.messages.at(-1);
     const message = last.role === "tool" && last.content.includes("Markdown")
       ? { role: "assistant", content: "Markdown confirmed." }
@@ -164,21 +161,16 @@ test("embedded PersistentAgent resumes a paused tool after replacing the runtime
       }] };
     modelReply(response, body, message, { id: randomUUID(), model: "embedded-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   let embedded, worker, callback, resumedCallback;
   const issues = [];
   t.after(async () => {
     await embedded?.close();
     if (worker) await stop(worker.child);
-    await new Promise((resolve) => model.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
   const workerToken = randomUUID();
   async function open(storagePlugins = []) {
-    worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-      HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: "embedded-fixture",
-      HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-    }, "Hyperbot worker listening at ");
+    worker = await spawnWorker(t, workerToken, { name: "embedded-fixture", url: model.url });
     const runtime = new WorkerRuntime(new URL(worker.address), workerToken);
     const execute = runtime.execute.bind(runtime);
     runtime.execute = (request, target) => {

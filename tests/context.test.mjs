@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,18 +11,14 @@ import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns, RollingSummary, estimateContextTokens } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("context strategies enforce the history budget, persist provenance, and protect the current input", { timeout: 45_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-context-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-context-");
   const calls = [];
-  const model = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
+  const model = await startFakeModel(t, (body, response) => {
     const raw = body.messages.findLast(({ role }) => role === "user")?.content;
     const context = raw.startsWith("{") ? JSON.parse(raw) : { current_request: raw };
     calls.push({ body, context });
@@ -35,14 +30,9 @@ test("context strategies enforce the history budget, persist provenance, and pro
     }
     modelReply(response, body, answer, { id: `context-${calls.length}`, model: "context-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
   const token = "context-test-owner-token-local";
   const workerToken = "context-test-worker-token-local";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "context-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "context-fixture", url: model.url, key: "loopback-fixture" });
 
   let app;
   async function open(compressor) {
@@ -297,8 +287,7 @@ test("rolling summaries carry validated private sources beyond the raw window an
 
 
 test("native compaction uses the selected history and falls back when its model budget is denied", { timeout: 35_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-compaction-budget-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-compaction-budget-");
   const database = join(directory, "state.sqlite");
   const modelName = "compaction-fixture";
   const code = "AST-1543";
@@ -336,8 +325,7 @@ test("native compaction uses the selected history and falls back when its model 
     }] };`);
 
   const calls = [];
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, (body, response) => {
     const compacting = body.messages.some(({ role, content }) => role === "system" && content.includes("Respond with TEXT ONLY"));
     const prompt = body.messages.map(({ content }) => content).join("\n");
     calls.push({ compacting, prompt, model: body.model });
@@ -346,19 +334,12 @@ test("native compaction uses the selected history and falls back when its model 
       id: randomUUID(), model: modelName, usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
     });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
   const workerToken = randomUUID();
   const apiToken = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: modelName,
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: apiToken, HYPERBOT_PORT: "0", HYPERBOT_DB: database,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
+  const worker = await spawnWorker(t, workerToken, { name: modelName, url: model.url, key: "loopback-fixture" });
+  const server = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, database, {
     HYPERBOT_PROFILE: await writeProfile(directory, [extension], [], "minimal"),
-  }, "Hyperbot API listening at ");
+  });
   const client = new HyperbotClient(server.address, apiToken);
 
   const send = async ({ chat }, input) => {
@@ -397,8 +378,7 @@ test("native compaction uses the selected history and falls back when its model 
 test("a short private reply follows the preceding assistant turn across a native tool continuation", { timeout: 40_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-followup-"));
   const calls = [];
-  const upstream = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const upstream = await startFakeModel(t, (body, response) => {
     calls.push(body.messages);
     const current = body.messages.findLast(({ role }) => role === "user")?.content;
     const previous = body.messages.at(-2);
@@ -415,20 +395,14 @@ test("a short private reply follows the preceding assistant turn across a native
     }
     modelReply(response, body, message, { id: `followup-${calls.length}`, model: "followup-fixture" });
   });
-  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
   const workerToken = "followup-worker-token-local";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "followup-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${upstream.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "followup-fixture", url: upstream.url, key: "loopback-fixture" });
   const token = "followup-owner-token-local";
   const store = new Store(join(directory, "state.sqlite"));
   const api = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
     runtime: new WorkerRuntime(new URL(worker.address), workerToken) });
   t.after(async () => {
     await api.close();
-    upstream.closeAllConnections();
-    await new Promise(resolve => upstream.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
   const client = new HyperbotClient(await api.listen({ port: 0, host: "127.0.0.1" }), token);
