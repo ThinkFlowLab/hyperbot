@@ -64,3 +64,33 @@ test("GitHub acceptance distinguishes unsupported tools, credential blocks and p
   const overloaded = async () => { throw Object.assign(new Error("private retry payload"), { status: 429 }); };
   assert.equal(await composioReadOutcome({ listToolkitTools: supported, isActive: active }, {}, overloaded), "failed");
 });
+
+test("INT-08 discovery accepts only one active GitHub connection and keeps explicit scope", async () => {
+  const { composioReadSettings, missingLiveConfiguration } = await import("./support/live-dependencies.mjs");
+  const env = { HYPERBOT_COMPOSIO_API_KEY: "key", HYPERBOT_COMPOSIO_DISCOVER_GITHUB: "true" };
+  const account = { id: "ca_test", user_id: "tester", toolkit: { slug: "github" }, status: "ACTIVE",
+    is_disabled: false, auth_config: { id: "ac_test", is_disabled: false }, data: { private: "omit" } };
+  const list = async () => ({ items: [account], total_items: 1, next_cursor: null });
+  assert.deepEqual(missingLiveConfiguration("composio", env), []);
+  assert(missingLiveConfiguration("live-group", env).includes("HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID"));
+  assert.equal(missingLiveConfiguration("composio", { HYPERBOT_COMPOSIO_API_KEY: "key" }).length, 4);
+  const expected = { apiKey: "key", remoteId: "ca_test", userId: "tester", authConfigId: "ac_test",
+    repository: { owner: "octocat", repo: "Hello-World" } };
+  assert.deepEqual(await composioReadSettings(env, list), expected);
+  const target = { ...env, HYPERBOT_COMPOSIO_LIVE_REPO: "test/repo" };
+  assert.deepEqual((await composioReadSettings(target, list)).repository, { owner: "test", repo: "repo" });
+  const partial = { ...target, HYPERBOT_COMPOSIO_LIVE_USER_ID: "owner" };
+  const blocked = () => assert.fail("explicit IDs must never trigger discovery");
+  assert(missingLiveConfiguration("composio", partial).includes("HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID"));
+  await assert.rejects(composioReadSettings(partial, blocked), /Configure the Composio/);
+  const pinned = { ...partial, HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: "ca_other", HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID: "ac_other" };
+  assert.equal((await composioReadSettings(pinned, blocked)).remoteId, "ca_other");
+  for (const page of [{ items: [] }, { items: [account, account] }, { items: [account], next_cursor: "more" },
+    { items: [account], total_items: 2 }, { items: [account], total_pages: 2 }]) {
+    assert.equal(await composioReadSettings(env, async () => page), undefined);
+  }
+  for (const change of [{ toolkit: { slug: "gmail" } }, { is_disabled: true }, { status: "REVOKED" },
+    { user_id: "" }, { auth_config: { id: "ac_test", is_disabled: true } }, { experimental: { account_type: "SHARED" } }]) {
+    assert.equal(await composioReadSettings(env, async () => ({ items: [{ ...account, ...change }] })), undefined);
+  }
+});

@@ -17,16 +17,61 @@ const liveConfiguration = new Map([
     "HYPERBOT_COMPOSIO_LIVE_TRIGGER_ID", "HYPERBOT_GITHUB_ACCEPTANCE_TOKEN"]],
 ]);
 
+function discoverGithub(env) {
+  return env.HYPERBOT_COMPOSIO_DISCOVER_GITHUB === "true"
+    && !env.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID?.trim()
+    && !env.HYPERBOT_COMPOSIO_LIVE_USER_ID?.trim()
+    && !env.HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID?.trim();
+}
+
 export function missingLiveConfiguration(scenario, env = process.env) {
-  const required = liveConfiguration.get(scenario);
+  const required = scenario === "composio" && discoverGithub(env)
+    ? ["HYPERBOT_COMPOSIO_API_KEY"] : liveConfiguration.get(scenario);
   assert.ok(required, "Unknown live acceptance scenario");
   return required.filter((name) => !env[name]?.trim());
 }
 
-function composioTriggers(apiKey) {
+function composioClient(apiKey) {
   const requireComposio = createRequire(new URL("../../packages/composio/package.json", import.meta.url));
   const { Composio } = requireComposio("@composio/core");
-  return new Composio({ apiKey }).triggers;
+  return new Composio({ apiKey });
+}
+
+function composioTriggers(apiKey) {
+  return composioClient(apiKey).triggers;
+}
+
+async function listGithubAccounts(apiKey) {
+  // The higher-level SDK drops the user_id needed for the owner check.
+  return composioClient(apiKey).getClient().connectedAccounts.list({
+    toolkit_slugs: ["github"], statuses: ["ACTIVE"], limit: 2,
+  }, { signal: AbortSignal.timeout(12_000), maxRetries: 0 });
+}
+
+export async function composioReadSettings(env = process.env, list = listGithubAccounts, report = () => {}) {
+  if (!discoverGithub(env)) return composioSettings(env);
+  const key = env.HYPERBOT_COMPOSIO_API_KEY?.trim();
+  if (!key) return;
+  const page = await list(key);
+  if (page.items.length !== 1 || page.next_cursor || page.total_pages > 1 || page.total_items > 1) {
+    report(page.items.length ? "Ambiguous GitHub connection. Pin the account IDs." : "No active GitHub connection in this project.");
+    return;
+  }
+  const [account] = page.items;
+  if (account.toolkit?.slug !== "github" || account.status !== "ACTIVE" || account.is_disabled !== false
+    || account.auth_config?.is_disabled !== false || account.experimental?.account_type === "SHARED") {
+    report("Expected an enabled private GitHub account and authorization configuration.");
+    return;
+  }
+  if (![account.id, account.user_id, account.auth_config.id].every(id =>
+    typeof id === "string" && id.length > 0 && id === id.trim())) return;
+  return composioSettings({
+    HYPERBOT_COMPOSIO_API_KEY: key,
+    HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: account.id,
+    HYPERBOT_COMPOSIO_LIVE_USER_ID: account.user_id,
+    HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID: account.auth_config.id,
+    HYPERBOT_COMPOSIO_LIVE_REPO: env.HYPERBOT_COMPOSIO_LIVE_REPO?.trim() || "octocat/Hello-World",
+  });
 }
 
 export function realtimeSubscription(triggers) {
