@@ -1384,6 +1384,20 @@
           "title": "Output Tokens",
           "type": "integer"
         },
+        "cached_input_tokens": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cached Input Tokens"
+        },
         "reason": {
           "anyOf": [
             {

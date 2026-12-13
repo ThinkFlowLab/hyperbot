@@ -51,6 +51,14 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 
 An owner can call `client.updateBot(botId, { modelId, expectedVersion })`. Pass `null` to inherit the Worker default. The model choice is part of the Bot profile revision recorded at enqueue. An inheriting run records the Worker default when it first prepares execution. Attempts and supported continuations keep the recorded selection. Inspect the resolved model using `client.runContext(runId)` after context preparation.
 
+### Cache measurements
+
+`usage()` and `runUsage()` include `cachedInputTokens` in totals and buckets.
+It is a subset of `inputTokens`. A measured zero means no cache hits. If any
+admitted request lacks cache data, the aggregate is null. Older servers may
+omit the field. `calls` counts admitted requests, including unknown and
+unreported calls. Denied calls consume no tokens.
+
 ## Trusted host execution
 
 Install `trustedHostExecutionPlugin` from `@hyperbot/execution` in the server or embedded profile. Each configured

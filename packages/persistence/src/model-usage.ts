@@ -10,6 +10,8 @@ const counters = `
   COUNT(CASE WHEN json_extract(usage, '$.status') = 'unknown' THEN 1 END) AS unknownCalls,
   COUNT(CASE WHEN denied = 0 AND usage IS NULL THEN 1 END) AS unreportedCalls,
   COUNT(CASE WHEN denied = 1 THEN 1 END) AS deniedCalls,
+  CASE WHEN COUNT(CASE WHEN denied = 0 THEN 1 END) = COUNT(json_extract(usage, '$.cached_input_tokens'))
+    THEN COALESCE(SUM(json_extract(usage, '$.cached_input_tokens')), 0) END AS cachedInputTokens,
   COALESCE(SUM(json_extract(usage, '$.input_tokens')), 0) AS inputTokens,
   COALESCE(SUM(json_extract(usage, '$.output_tokens')), 0) AS outputTokens`;
 const dimensions = {
@@ -68,6 +70,9 @@ export class ModelUsageStore {
   }
 
   report(runId: string, executionId: string, callId: string, usage: Record<string, unknown>): null {
+    if (typeof usage.cached_input_tokens === "number" && usage.cached_input_tokens > Number(usage.input_tokens)) {
+      throw new AgentStateConflict();
+    }
     const identity = [runId, executionId, callId] as const;
     const prior = this.db.get<{ usage: string | null }>(`SELECT usage FROM agent_model_calls
       WHERE run_id = ? AND execution_id = ? AND call_id = ? AND denied = 0`, ...identity);

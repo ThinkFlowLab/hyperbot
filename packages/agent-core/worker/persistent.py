@@ -3,6 +3,7 @@
 from asyncio import CancelledError
 from base64 import b64decode, b64encode
 from contextlib import aclosing
+from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -45,6 +46,7 @@ from tool_result_pressure import ensure_pressure_relief_patched
 from worker_protocol import HOST_REPLIES, HostRequest
 
 
+CACHE_USAGE = "hyperbot_cache_usage"
 HOST_GATE = "hyperbot_host_tools"
 RESUME_WINDOW = "hyperbot_resume_window"
 EVIDENCE_FINALIZATION = "hyperbot_evidence_finalization"
@@ -191,6 +193,30 @@ class TurnBudgetRail(DeepAgentRail):
         )
 
 
+def measured_cache(metadata):
+    cached = getattr(metadata, "cache_read_tokens", None)
+    if type(cached) is int and 0 <= cached <= (metadata.input_tokens or 0):
+        return {"cached_input_tokens": cached}
+    return {}
+
+
+class CacheUsageRail(DeepAgentRail):
+    # Capture provider metadata before PersistentModelCallRail reduces it to input/output.
+    priority = 100
+
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+
+    async def after_model_call(self, ctx):
+        call = ctx.extra.get("_persistent_model_call_id")
+        if call:
+            self.host.cache_usage[call] = measured_cache(getattr(ctx.inputs.response, "usage_metadata", None))
+
+
+register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(context.ports.budget))
+
+
 def build_host_gate(params, context):
     return HostToolGate(params["names"], *context.extras[HOST_GATE])
 
@@ -217,6 +243,7 @@ class HostPorts:
         self.url = url
         self.spec = spec
         self.pause_calls = None
+        self.cache_usage = {}
 
     async def call(self, operation: str, **body):
         request = {"operation": operation, **body}
@@ -230,7 +257,7 @@ class HostPorts:
     async def record(self, execution, event):
         # Replies already use Hyperbot's durable, coalesced public event stream.
         if event.event_type == "execution.paused" and event.payload.reason == "awaiting_confirmation":
-            calls = await paused_tools(HostWindowStore(self), execution.session_id, execution.request_id,
+            calls, _ = await paused_tools(HostWindowStore(self), execution.session_id, execution.request_id,
                                        self.spec, execution.execution_id)
             await self.call("pause", event=event.model_dump(mode="json"), tools=calls)
             self.pause_calls = calls
@@ -248,7 +275,11 @@ class HostPorts:
                                   {"status": "denied", "reason": "Hyperbot model call limit reached"}))
 
     async def report(self, execution, model_call_id, usage):
-        await self.call("report", modelCallId=model_call_id, usage=usage.model_dump(mode="json"))
+        details = self.cache_usage.pop(model_call_id, {})
+        receipt = usage.model_dump(mode="json")
+        if usage.status == "known":
+            receipt.update(details)
+        await self.call("report", modelCallId=model_call_id, usage=receipt)
         return BudgetReport(**InvocationRef.from_execution(execution).model_dump(), model_call_id=model_call_id,
                             status="confirmed", receipt_ref=model_call_id)
 
@@ -378,6 +409,7 @@ def persistent_spec(request, system, model_name, api_base, api_key, native_group
                               input_params={"type": "object"}, execution="client", stateless=True, parallel_safe=False)
                      for item in discovery["tools"] if "schemaDigest" in item)
     rails = [RailSpec(type=HOST_GATE, params={"names": [tool.name for tool in tools]})] if tools else []
+    rails.append(RailSpec(type=CACHE_USAGE, params={}))
     if paced:
         rails.append(RailSpec(type=REPLY_PACING, params={"deep": needs_deep_reply(request)}))
     if request.steeringRevision:
@@ -422,6 +454,10 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id):
         raise CheckpointUnavailable()
     record = SessionStateRecord.model_validate_json(raw)
     ending = record.ending
+    if ending and ending.spec_fingerprint != spec.fingerprint():
+        # A pre-telemetry continuation must match its entire original publication.
+        rails = [rail for rail in spec.rails or () if rail.type != CACHE_USAGE]
+        spec = spec.model_copy(update={"rails": rails or None})
     if (record.agent_id != spec.card.id or record.session_id != session_id or ending is None
             or ending.request_id != run_id or ending.execution_id != previous_execution_id
             or ending.outcome != "awaiting_confirmation" or ending.spec_fingerprint != spec.fingerprint()
@@ -444,7 +480,7 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id):
             calls.append({"interruptId": request.interrupt_id, "callId": call_id, "name": call.name, "parameters": parameters})
     if not 0 < len(calls) <= 16 or len({call["interruptId"] for call in calls}) != len(calls):
         raise CheckpointUnavailable()
-    return calls
+    return calls, spec
 
 
 async def validate_persistent(request, spec, grant, previous_execution_id):
@@ -468,7 +504,9 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         results = {}
         confirmation = None
         if previous_execution_id is not None:
-            calls = await paused_tools(window, execution.session_id, request.runId, spec, previous_execution_id)
+            calls, spec = await paused_tools(window, execution.session_id, request.runId, spec, previous_execution_id)
+            host.spec = spec
+            execution = replace(execution, config_fingerprint=spec.fingerprint())
             by_interrupt = {reply.interruptId: reply for reply in replies}
             if len(by_interrupt) != len(replies) or set(by_interrupt) != {call["interruptId"] for call in calls}:
                 raise CheckpointUnavailable()

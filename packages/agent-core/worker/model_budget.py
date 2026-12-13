@@ -6,7 +6,7 @@ from uuid import uuid4
 from openjiuwen.core.foundation.llm import Model
 from openjiuwen.harness.persistent_agent.schema.protocol import ModelUsage
 
-from persistent import HostPorts, host_client
+from persistent import HostPorts, host_client, measured_cache
 
 
 class HelperBudgetDenied(Exception):
@@ -37,11 +37,14 @@ class MeteredModel(Model):
             usage = ModelUsage(status="unknown", reason="model returned no usage")
         else:
             usage = ModelUsage(status="known", input_tokens=metadata.input_tokens, output_tokens=metadata.output_tokens)
-        await self.report(call_id, usage)
+        await self.report(call_id, usage, metadata)
         return response
 
-    async def report(self, call_id, usage):
-        await self.budget.call("report", modelCallId=call_id, usage=usage.model_dump(mode="json"))
+    async def report(self, call_id, usage, metadata=None):
+        receipt = usage.model_dump(mode="json")
+        if usage.status == "known":
+            receipt.update(measured_cache(metadata))
+        await self.budget.call("report", modelCallId=call_id, usage=receipt)
 
 
 @asynccontextmanager
