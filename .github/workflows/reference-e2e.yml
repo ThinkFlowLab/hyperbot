@@ -40,6 +40,11 @@ jobs:
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_BROWSER_RECORDINGS: test-results/chat/recorded
+      - name: Verify tool discovery and approval in the HX-08 release report
+        if: github.event_name == 'pull_request'
+        run: node --test --test-name-pattern='^HX-08 ' apps/chat/test/advanced-product-sources.e2e.mjs
+        env:
+          HYPERBOT_TEST_PYTHON: python
       - name: Record simulated Gmail integration evidence
         if: ${{ !cancelled() }}
         run: |

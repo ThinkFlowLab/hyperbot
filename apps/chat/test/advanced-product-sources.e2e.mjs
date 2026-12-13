@@ -183,9 +183,21 @@ test("HX-08 a broad read-only tool inventory identifies the current release and 
       return calls.filter(([name]) => name === "status").length === 1 ? { id: "OK-11", state: "normal" }
         : { id: "EU-EXP-92", state: "degraded", issue: "Export" };
     } },
-  }, ({ results, json, source, save, offered }) => {
-    assert.equal(offered.filter((name) => name.startsWith("mcp_sources_")).length, 14);
-    switch (results.length) {
+  }, ({ results, messages, call, source, save, offered }) => {
+    const selected = ["commits", "mail", "projects", "status"].map(name => "mcp_sources_" + name);
+    const schemas = offered.filter(name => name.startsWith("mcp_sources_")).sort();
+    if (!results.length) {
+      assert.deepEqual(schemas, []);
+      const catalog = messages.map(m => m.content).join("\n");
+      const expected = [...selected, ...Object.keys(extras).map(name => "mcp_sources_" + name)].sort();
+      assert.deepEqual([...new Set(catalog.match(/mcp_sources_\w+/g))].sort(), expected);
+      const tools = offered.includes("save_text_artifact") ? selected : [...selected, "save_text_artifact"];
+      return call("discover", "tool_search", { query: "select:" + tools.join(","), limit: tools.length });
+    }
+    assert.deepEqual(schemas, selected);
+    const reads = results.slice(1);
+    const json = index => JSON.parse(reads[index].content);
+    switch (reads.length) {
       case 0: return source("projects");
       case 1: return source("commits", { project: json(0).find(({ state }) => state === "current").id });
       case 2: return source("mail");
