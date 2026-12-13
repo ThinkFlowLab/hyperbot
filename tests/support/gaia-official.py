@@ -117,6 +117,16 @@ def acceptance(directory):
     print(json.dumps(report["efficiency"]))
 
 
+def attachment_counts(evidence, completed):
+    keys = ("distinct", "repeated", "unclassified")
+    counts = evidence.get("attachmentReads")
+    if not (isinstance(counts, dict)
+            and all(type(counts.get(key)) is int and counts[key] >= 0 for key in keys)
+            and sum(counts[key] for key in keys) == completed):
+        return {f"{key}_attachment_reads": None for key in keys}
+    return {f"{key}_attachment_reads": counts[key] for key in keys}
+
+
 def score(directory, partial=False, attempt=1):
     results = directory if attempt == 1 else directory / "attempts" / str(attempt)
     provenance_path = results / "provenance.json"
@@ -174,6 +184,7 @@ def score(directory, partial=False, attempt=1):
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
                          "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
+                         **attachment_counts(evidence, calls["read_artifact"]),
                          **token_cost(result.get("usage") or {}),
                          "model_calls": (result.get("usage") or {}).get("calls", 0), "browser_verified": result.get("browserVerified", False),
                          "recorded": (results / video).is_file()})

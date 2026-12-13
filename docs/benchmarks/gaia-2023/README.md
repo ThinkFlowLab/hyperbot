@@ -1,5 +1,19 @@
 # Hyperbot GAIA 2023 validation results
 
+## Inspect repeated attachment reads
+
+For each task in `scores.csv`, compare `attachment_read_calls` with the sum
+of `distinct_attachment_reads`, `repeated_attachment_reads` and
+`unclassified_attachment_reads`. Only completed `read_artifact` calls count.
+The first request for a file, ZIP member and offset counts once as distinct.
+Later requests at the same location count as repeated. An omitted offset
+means zero. Unusable request data counts as unclassified.
+
+The evaluator compares locations in memory and exports counts only. A repeat
+can be deliberate and does not establish that the tool returned identical
+content. Blank columns mean the breakdown is missing or inconsistent with
+the completed call count. Earlier runs cannot be classified from totals alone.
+
 ## Cost per accepted answer
 
 For each attempt, `scores.csv` reports admitted requests, uncached input,

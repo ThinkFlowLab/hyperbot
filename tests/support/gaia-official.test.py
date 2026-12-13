@@ -14,6 +14,14 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_unreconciled_attachment_counts_are_missing(self):
+        counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["attachment_counts"]
+        empty = dict(distinct=0, repeated=0, unclassified=0)
+        self.assertEqual(list(counts({"attachmentReads": empty}, 0).values()), [0, 0, 0])
+        for value in [None, {}, [], empty, dict(empty, distinct=True), dict(empty, distinct=1.0),
+                      dict(empty, distinct=2, repeated=-1)]:
+            self.assertEqual(list(counts({"attachmentReads": value}, 1).values()), [None] * 3)
+
     def test_progress_keeps_receipts_and_browser_output_private(self):
         run = runpy.run_path(str(Path(__file__).with_name("gaia-progress.py")))["run"]
         for exit_code in (0, 19):
@@ -106,6 +114,11 @@ sys.exit({exit_code})
                           "usage": {"calls": 1, "measuredCalls": 1, "inputTokens": 20,
                                     "cachedInputTokens": 10, "outputTokens": 3},
                           "error": private, "recording": private, "timings": [private]}
+                if index == 0:
+                    result["tools"] = [{"name": "read_artifact", "status": status}
+                                       for status in ["complete"] * 6 + ["failed"]]
+                    result["evidence"] = {"delivery": "verified" if state == "succeeded" else "not_reached",
+                                          "attachmentReads": dict(distinct=3, repeated=2, unclassified=1, extra=private)}
                 (destination / "outcomes" / f'{entry["id"]}.json').write_text(json.dumps(result))
 
             def score(*options):
@@ -143,6 +156,10 @@ sys.exit({exit_code})
                 self.assertEqual([rows[0][k] for k in ("requests", "uncached_input", "cached_input", "output_tokens")],
                                  ["1", "10", "10", "3"])
                 self.assertEqual(rows[0]["recorded"], "False")
+                columns = ("distinct_attachment_reads", "repeated_attachment_reads", "unclassified_attachment_reads")
+                self.assertEqual(rows[0]["attachment_read_calls"], "6")
+                self.assertEqual([rows[0][k] for k in columns], ["3", "2", "1"])
+                self.assertEqual([rows[1][k] for k in columns], ["", "", ""])
             self.assertEqual(json.loads((root / "summary.json").read_text())["correct"], 164)
             self.assertNotEqual(score("--attempt", "3").returncode, 0)
 

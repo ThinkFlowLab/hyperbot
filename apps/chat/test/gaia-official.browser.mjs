@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { awaitOfficialRun, evidenceOutcomes, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "../../../tests/support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "../../../tests/support/gaia-run-evidence.mjs";
 import test from "node:test";
 import { chromium } from "playwright";
 import { maxUploadBytes } from "../../../packages/contracts/dist/index.js";
@@ -80,10 +80,8 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
       try {
         const db = new DatabaseSync(dbPath, { readOnly: true });
         try {
-          const receipts = db.prepare("SELECT name, status, content FROM tool_calls WHERE run_id = ? ORDER BY rowid").all(result.runId);
           result.timings = db.prepare("SELECT kind, step_id, started_ms, finished_ms FROM step_timing WHERE run_id = ? ORDER BY started_ms").all(result.runId);
-          result.tools = receipts.map(({ name, status }) => ({ name, status }));
-          result.evidence = evidenceOutcomes(result, receipts);
+          Object.assign(result, collectToolEvidence(db, result));
         } finally { db.close(); }
       } catch {
         result.evidenceError = "receipt_store_unavailable";
