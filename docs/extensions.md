@@ -573,8 +573,8 @@ from hyperbot.plans import select_tasks
 from openjiuwen.harness.schema.task import TaskPlan, TodoItem
 
 plan = TaskPlan(goal="Publish a report", tasks=[
-    TodoItem(id="draft"), TodoItem(id="review"),
-    TodoItem(id="publish", depends_on=["draft", "review"]),
+    TodoItem(id="draft", content="Draft"), TodoItem(id="review", content="Review"),
+    TodoItem(id="publish", content="Publish", depends_on=["draft", "review"]),
 ])
 selection = select_tasks(plan)
 assert [item.id for item in selection.ready] == ["draft", "review"]
@@ -586,3 +586,23 @@ Missing dependencies, cycles, invalid IDs and prematurely started or completed
 steps raise `ValueError`. Re-evaluate after updating the plan. The selector
 does not execute steps or save the plan. Keep private plans in application
 storage and restore them with `TaskPlan.model_validate_json`.
+
+### Checkpoint an accepted plan
+
+Use a private Bot and the Python `goals` extra. Review the instructions
+before accepting a plan. Supply a stable application ID for each new plan.
+
+```python
+from pathlib import Path
+from hyperbot.plan_session import PlanSession
+
+session = PlanSession(api, bot_id, Path("private/goals.db"), "report-42")
+await session.start(plan, concurrency=2)
+restored = await session.get()
+```
+
+Give every step an ID and nonempty `content`. Start accepts only pending
+tasks without results, metadata or model overrides. It saves a native
+snapshot and a concurrency limit from 1 to 16. Reopen the same ID after a
+restart. Starting it again raises `ValueError`. The client checks ownership
+on every access. Use a private database per application and deployment.
