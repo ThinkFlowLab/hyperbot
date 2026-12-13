@@ -92,6 +92,14 @@ python3 tests/support/compare-gaia.py --pin baseline/ > proposed.json
 python3 tests/support/check-gaia-gate.py candidate/summary.json proposed.json
 ```
 
+When the baseline is unpinned, the Nightly score step also prints the
+same candidate in its log and job summary. If you cannot download the
+artifact, copy the JSON block under **Baseline candidate for review**.
+Check that the commit matches the workflow head, that this was the
+first scheduled attempt and that the score and usage match the report.
+Incomplete telemetry or missing provenance leaves the candidate unavailable.
+The job never installs a baseline.
+
 Review the source run and commit, then replace `baseline.json` in a PR.
 Link the source run in the PR. The record contains a settings fingerprint,
 the measured commit, correct count and total weighted tokens in tenths.

@@ -88,6 +88,36 @@ class GaiaComparisonTest(unittest.TestCase):
                     (path / "summary.json").write_text(json.dumps(summary))
                 self.assertEqual(report(1), "")
 
+    def test_unpinned_gate_offers_only_a_valid_redacted_candidate(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, baseline = root / "summary.json", root / "baseline.json"
+            baseline.write_text("null")
+            summary, provenance = self.pair()
+            for mode in ["complete", "incomplete", "retry", "missing"]:
+                with self.subTest(mode=mode):
+                    report = root / mode
+                    summary["efficiency"]["incomplete_usage"] = int(mode == "incomplete")
+                    source.write_text(json.dumps(dict(summary, attempt=2 if mode == "retry" else 1)))
+                    metadata = root / "provenance.json"
+                    if mode == "missing":
+                        metadata.unlink()
+                    else:
+                        metadata.write_text(json.dumps(provenance))
+                    run = subprocess.run([sys.executable, tool.with_name("check-gaia-gate.py"), source, baseline],
+                                         env={**os.environ, "GITHUB_STEP_SUMMARY": str(report),
+                                              "HYPERBOT_GAIA_MIN_CORRECT": "100"}, text=True, capture_output=True)
+                    self.assertEqual(run.returncode, int(mode == "retry"), run.stderr)
+                    self.assertNotIn("private-endpoint", run.stdout + run.stderr + report.read_text())
+                    self.assertEqual(baseline.read_text(), "null")
+                    for output in (run.stdout, report.read_text()):
+                        if mode == "complete":
+                            expected = json.loads(subprocess.check_output([sys.executable, tool, "--pin", root]))
+                            self.assertEqual(json.loads(output.split("```json\n")[1].split("\n```")[0]), expected)
+                        else:
+                            self.assertNotIn("settings_sha256", output)
+                            self.assertIn("No eligible candidate", output)
+
     def test_pinned_nightly_gate(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

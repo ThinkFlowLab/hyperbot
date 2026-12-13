@@ -24,6 +24,16 @@ def check(summary, floor):
         raise ValueError(f'GAIA scored {summary["correct"]}/165 with a configured minimum of {floor}')
 
 
+def candidate_report(source, result):
+    try:
+        provenance = json.loads(source.with_name("provenance.json").read_text())
+        pin = runpy.run_path(str(Path(__file__).with_name("compare-gaia.py")))["pin"]
+        candidate = pin(result, provenance)
+    except (OSError, KeyError, TypeError, AttributeError, ValueError, OverflowError):
+        return "No eligible candidate. Check first-pass coverage, usage and provenance.\n"
+    return f"Baseline candidate for review\n\n```json\n{json.dumps(candidate)}\n```\n"
+
+
 if __name__ == "__main__":
     result = json.loads(Path(sys.argv[1]).read_text())
     floor = int(os.environ.get("HYPERBOT_GAIA_MIN_CORRECT") or "0")
@@ -43,6 +53,7 @@ if __name__ == "__main__":
         baseline = json.loads(path.read_text())
         if baseline is None:
             label += "Quality and cost comparison not run. No measured baseline is pinned.\n"
+            label += candidate_report(Path(sys.argv[1]), result)
         else:
             compare = runpy.run_path(str(Path(__file__).with_name("compare-gaia.py")))["regression_check"]
             provenance = json.loads(Path(sys.argv[1]).with_name("provenance.json").read_text())
