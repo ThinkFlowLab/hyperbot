@@ -84,6 +84,27 @@ The default local recording directory is `test-results/gaia-100/cases`. Recordin
 Set `HYPERBOT_GAIA_INCLUDE_REASONING=1` to run all 100 repository cases, including HB-001 through HB-010. Unset `HYPERBOT_GAIA_CASE` for an unfiltered run. The browser runner writes a case plan for the selected cases into the recording directory.
 
 
+## Scheduled reliability
+
+With GitHub CLI read access to ThinkFlowLab/hyperbot Actions, run
+`python tests/support/scheduled-reliability.py > reliability.json`.
+The report reads metadata only. It lists up to 30 scheduled main runs per
+workflow in descending creation order. Inspect each run at
+`https://github.com/ThinkFlowLab/hyperbot/actions/runs/<id>/attempts/1`.
+
+Use the first attempt even when a later rerun succeeded. The observed
+percentage divides first-attempt successes by all listed runs, including
+cancellations, skips, pending runs and unavailable first attempts. The
+integration target stays null until all 30 first attempts have a result.
+At least 29 must succeed to reach 95%. Manual runs do not enter the sample.
+GAIA workflow success measures execution and its configured gate. Read the
+official score separately to assess answer quality.
+
+On December 13, 2026 at 18:10 UTC the available integration window had
+10 failures and one cancellation. GAIA Nightly had four successes, four
+failures and one cancellation. Neither window contained a rerun. Refresh
+the report before using these historical counts for a release.
+
 ## Official GAIA validation
 
 The official 2023 validation set contains 165 questions. The download script requires authorized `HF_TOKEN` access and pins the validation split and official scorer. Keep the dataset, answer key and recordings private. The [GAIA validation results](benchmarks/gaia-2023/README.md) include the December 3 no-computer evaluation and the December 1 baseline.
