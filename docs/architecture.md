@@ -118,6 +118,13 @@ A semantic provider is optional. The default lexical path can miss paraphrases w
 
 When an owner opts into automatic preference capture, Agent Core checks a bounded set of that Bot's private notes for semantic duplicates and conflicts. A clear conflict can revise one previously auto-captured note in place. The store records the source run and checks the previous version before writing. Notes edited or pinned by a person, shared notes, and manually approved proposals are protected from automatic revision. New notes and revisions retain the owner's original wording.
 
+When SQLite applies a correction, it keeps the old normalized text fingerprint
+reserved for that Bot. A delayed extraction cannot add the old preference as
+a second note. Agent Core can still propose a reversal for the same note.
+The host checks the source run order and note version before accepting it.
+This protection applies to corrections made after the upgrade. It cannot
+reconstruct earlier discarded fingerprints or identify every paraphrase.
+
 ### Native memory rail evaluation
 
 The openJiuwen 0.1.21 ReAct `MemoryRail` was evaluated with the real rail callbacks and a recording in-memory backend. Two rail instances with the same user and distinct scope IDs requested separate recall results. On the resume path the rail skipped a fresh lookup. After a successful answer, it submitted the original request and assistant output to a background `LongTermMemory.add_messages` call even with its long-term memory features disabled. The probe stopped at that backend call.
