@@ -488,6 +488,26 @@ async def validate_persistent(request, spec, grant, previous_execution_id):
                            request.runId, spec, previous_execution_id)
 
 
+async def invocation_events(events, binding):
+    """Release instance-scoped rail registrations after the native stream closes."""
+    agent = None
+    try:
+        async with aclosing(events):
+            async for event in events:
+                if agent is None and binding.agent_ref is not None:
+                    agent = binding.agent_ref()
+                yield event
+    finally:
+        if agent is None and binding.agent_ref is not None:
+            agent = binding.agent_ref()
+        if agent is not None:
+            # Both namespaces belong to this invocation, even when another
+            # instance of the same Bot is running concurrently.
+            for instance in (agent.react_agent, agent):
+                if instance is not None:
+                    await instance.agent_callback_manager.clear()
+
+
 async def run_persistent(request, spec, query, grant, progress, accepts_images, control, previous_execution_id=None, replies=None):
     execution = ExecutionContext(
         namespace_id="hyperbot", agent_id=request.bot.id, session_id=grant.sessionId or request.runId, request_id=request.runId,
@@ -543,8 +563,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         output_refs = None
         paused = False
         cancelled = False
-        async with aclosing(events):
-            async for event in events:
+        async with aclosing(invocation_events(events, context.binding)) as stream:
+            async for event in stream:
                 if event.event_type == "reply.delta" and progress is not None:
                     progress.append(event.payload.text)
                 elif event.event_type == "output.proposed" and event.payload.share_mode == "message":

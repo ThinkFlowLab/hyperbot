@@ -128,6 +128,50 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await submit("first"), first)
         self.assertEqual(len(references), 2)
 
+    async def test_native_callback_cleanup_is_scoped_to_one_invocation(self):
+        from types import SimpleNamespace
+        from uuid import uuid4
+        from openjiuwen.core.single_agent.agent_callback_manager import AgentCallbackManager
+        from openjiuwen.core.single_agent.rail.base import AgentCallbackEvent
+        from persistent import invocation_events
+
+        event = next(iter(AgentCallbackEvent))
+
+        async def callback(ctx):
+            pass
+
+        for ending in ("complete", "early", "error"):
+            with self.subTest(ending=ending):
+                outer, inner, peer = [AgentCallbackManager("same-bot", uuid4().hex) for _ in range(3)]
+                for manager in (outer, inner, peer):
+                    await manager.register_callback(event, callback)
+                    self.addAsyncCleanup(manager.clear)
+                agent = SimpleNamespace(agent_callback_manager=outer,
+                                        react_agent=SimpleNamespace(agent_callback_manager=inner))
+                binding = SimpleNamespace(agent_ref=None)
+                closed = []
+
+                async def events():
+                    try:
+                        binding.agent_ref = lambda: agent
+                        yield "first"
+                        if ending == "error":
+                            raise ValueError("native failure")
+                    finally:
+                        closed.append(outer.has_hooks(event) and inner.has_hooks(event))
+
+                stream = invocation_events(events(), binding)
+                self.assertEqual(await anext(stream), "first")
+                if ending == "early":
+                    await stream.aclose()
+                else:
+                    with self.assertRaises(ValueError if ending == "error" else StopAsyncIteration):
+                        await anext(stream)
+                self.assertEqual(closed, [True])
+                self.assertFalse(outer.has_hooks(event))
+                self.assertFalse(inner.has_hooks(event))
+                self.assertTrue(peer.has_hooks(event))
+
     async def test_replay_failure_and_cancellation(self):
         runtime = worker.JiuwenRuntime("fixture", "", "")
         request = worker.RunRequest(protocol=1, runId="fixture")
