@@ -268,7 +268,7 @@ export type DeferredHostTool =
   | { kind: "child"; request: HostExecutionRequest; timeoutMs?: number };
 
 export type SubagentCommand =
-  | { action: "start"; mode: "spawn" | "fork"; role: "research" | "review"; name: string; task: string; artifactIds: string[] }
+  | { action: "start"; model?: BotModel; mode: "spawn" | "fork"; role: "research" | "review"; name: string; task: string; artifactIds: string[] }
   | { action: "list" }
   | { action: "wait" | "interrupt"; name: string }
   | { action: "message"; name: string; text: string };

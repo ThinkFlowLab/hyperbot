@@ -88,7 +88,10 @@ export class ModelUsageStore {
   forRun(runId: string, attempt?: number): UsageReport {
     const sql = `FROM agent_model_calls c LEFT JOIN subagent_tasks s ON s.child_id = c.run_id AND s.root_id = ?
       WHERE (c.run_id = ? OR s.child_id IS NOT NULL) AND (? IS NULL OR COALESCE(s.attempt, c.attempt) = ?)`;
-    return this.summarize(sql, [runId, runId, attempt ?? null, attempt ?? null], "purpose");
+    const params = [runId, runId, attempt ?? null, attempt ?? null];
+    const byModel = this.db.all<UsageReport["buckets"][number]>(`SELECT c.model_id AS key, ${counters}
+      ${sql} GROUP BY c.model_id ORDER BY c.model_id`, ...params);
+    return { ...this.summarize(sql, params, "purpose"), byModel };
   }
 
   forOwner(userId: string, appId: string | null, from: number, to: number, botId: string | undefined,

@@ -660,6 +660,8 @@ export interface UsageCounts {
 }
 
 export interface UsageReport {
+  /** Run reports group the same receipts by bound model as well as purpose. */
+  byModel?: (UsageCounts & { key: string | null })[];
   totals: UsageCounts;
   buckets: (UsageCounts & { key: string | null })[];
 }

@@ -1,5 +1,5 @@
 import type { ToolDefinition } from "@hyperbot/contracts";
-import { toolServices, type ScopedToolProvider, type SubagentCommand } from "@hyperbot/core";
+import { agentServices, toolServices, type ScopedToolProvider, type SubagentCommand } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 
 const name = { type: "string", pattern: "^[a-z][a-z0-9_-]{0,47}$" };
@@ -41,18 +41,41 @@ function command(tool: string, args: Record<string, unknown>): SubagentCommand {
   }
 }
 
+export function specialistModelsPlugin(models: { specialist?: string; research?: string; review?: string }): HyperbotPlugin {
+  return {
+    ...subagentsPlugin,
+    requires: [agentServices.models],
+    activate(host) {
+      const catalog = host.require(agentServices.models);
+      host.contribute(toolServices.scoped, provider(async operation => {
+        if (operation.action !== "start") return;
+        const id = models[operation.role] ?? models.specialist;
+        if (!id) return;
+        const listing = await catalog.list(AbortSignal.timeout(4_000)).catch(() => undefined);
+        const model = listing?.models.find(item => item.id === id);
+        if (model) operation.model = { id, acceptsImages: model.acceptsImages };
+      }));
+    },
+  };
+}
+
 export const subagentsPlugin: HyperbotPlugin = {
   id: "subagents", version: "1", contributes: [toolServices.scoped],
   activate(host) {
-    const provider: ScopedToolProvider = {
-      definitions(scope) {
-        if (!scope.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution) return [];
-        return definitions.map(definition => ({ definition, binding: definition.name }));
-      },
-      async execute({ definition }, args) {
-        return { content: "", subagent: command(definition.name, args) };
-      },
-    };
-    host.contribute(toolServices.scoped, provider);
+    host.contribute(toolServices.scoped, provider());
   },
 };
+
+function provider(select?: (operation: SubagentCommand) => Promise<void>): ScopedToolProvider {
+  return {
+    definitions(scope) {
+      if (!scope.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution) return [];
+      return definitions.map(definition => ({ definition, binding: definition.name }));
+    },
+    async execute({ definition }, args) {
+      const subagent = command(definition.name, args);
+      await select?.(subagent);
+      return { content: "", subagent };
+    },
+  };
+}

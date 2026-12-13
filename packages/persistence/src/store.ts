@@ -1234,8 +1234,9 @@ export class Store implements MemoryStore {
         }
         const child = this.insertRun({ botId: root.botId, input: command.task, key: `subagent:${callId}`,
           principal: { userId: parent.ownerId, appId: parent.appId }, artifactIds: command.artifactIds });
-        this.db.prepare(`UPDATE runs SET (bot_profile_version, model) = (SELECT bot_profile_version, model FROM runs WHERE id = ?) WHERE id = ?`)
-          .run(root.id, child.id);
+        this.db.prepare(`UPDATE runs SET (bot_profile_version, model) =
+          (SELECT bot_profile_version, COALESCE(?, model) FROM runs WHERE id = ?) WHERE id = ?`)
+          .run(command.model ? JSON.stringify(command.model) : null, root.id, child.id);
         this.db.prepare(`INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role) VALUES (?,?,?,?,?,?)`)
           .run(child.id, root.id, root.attempt ?? 0, command.name, command.mode, command.role);
         return finish({ id: child.id, name: command.name, state: "queued" });

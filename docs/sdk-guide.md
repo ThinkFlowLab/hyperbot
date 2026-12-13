@@ -91,6 +91,25 @@ For a clarification use `resolveAction(id, { decision: "answer", text })`. For a
 
 ## Private specialists
 
+The coordinator uses the [Bot model](#bot-instructions-and-model-selection).
+To route specialists separately, register this replacement in a profile extension
+with the subagents feature enabled.
+
+```ts
+import { specialistModelsPlugin } from "@hyperbot/subagents";
+
+export default {
+  apiVersion: 1, id: "model-routing", version: "1",
+  plugins: [specialistModelsPlugin({ specialist: "worker-small", review: "review-large" })],
+};
+```
+
+For both spawn and fork, a research or review override takes priority over
+`specialist`. If the selected ID is missing or unavailable in the model catalog,
+the child inherits the coordinator's model. The host saves the choice with the
+child at creation. Later catalog changes and restarts preserve that binding.
+Inspect `(await client.runUsage(root.id)).byModel` for the combined breakdown.
+
 The `personal` and `application` profiles let the model call `spawn_agent`, `fork_agent`, `list_agents`, `send_message`, `interrupt_agent` and `wait_agent` in private chat. The `minimal` profile disables specialists and previous-session search. Operators can also disable `subagents` or `session-search` independently.
 
 ```ts
