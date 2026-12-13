@@ -132,11 +132,17 @@ export class SqliteMemories implements PortableMemoryStore {
           WHERE incoming.id = ? AND incoming.bot_id = ? AND last.bot_id = incoming.bot_id
           AND incoming.rowid > last.rowid
         `, previous.updatedFrom.runId, source.runId, botId)) continue;
-        if (!fingerprint.run(botId, captureDigest(text)).changes || this.findMemories(botId, text).length) continue;
+        const digest = captureDigest(text);
+        const fresh = fingerprint.run(botId, digest).changes;
+        if (this.findMemories(botId, text).length) continue;
+        // Keep superseded digests reserved against delayed additions. Only a
+        // newer, version-checked replacement of the same note can reuse one.
+        if (!fresh && (!previous || !this.db.prepare(
+          "DELETE FROM memory_capture_fingerprints WHERE bot_id = ? AND digest = ?"
+        ).run(botId, `superseded:${previous.id}:${digest}`).changes)) continue;
         if (previous) {
+          fingerprint.run(botId, `superseded:${previous.id}:${captureDigest(previous.text)}`);
           this.revise(previous, { text }, source);
-          this.db.prepare("DELETE FROM memory_capture_fingerprints WHERE bot_id = ? AND digest = ?")
-            .run(botId, captureDigest(previous.text));
         } else {
           this.insert(botId, text, { tags: ["captured"] }, source);
         }

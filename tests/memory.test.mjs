@@ -819,3 +819,48 @@ test("owner memory export spans the list limit and rejects stale pages", async t
   store.exportMemoryPage = undefined;
   await assert.rejects(admin.exportMemories(bot.id), { status: 501, code: "memory_export_unavailable" });
 });
+
+test("a delayed capture cannot reinsert a superseded preference after restart", async t => {
+  const file = join(await testDirectory(t, "hyperbot-preference-"), "store.db");
+  let store = new Store(file);
+  t.after(() => store.close());
+  const { id } = store.createBot("Briefings", "Prepare briefings");
+  const other = store.createBot("Reports", "Prepare reports");
+  const source = (text, bot = id) => ({ kind: "agent", userId: "owner", actionId: null,
+    runId: store.enqueue(bot, null, text, randomUUID()).run.id });
+  const old = "I prefer English.";
+  const variant = "I  prefer ENGLISH.";
+  const current = "I prefer Chinese.";
+  store.captureMemories(id, [old], source(old));
+  const [note] = store.listMemories(id);
+  const delayed = source(old);
+  const obsolete = source(old);
+  const correction = source(current);
+  const revise = (target, version, text, run) => store.reconcileCapturedMemories(id,
+    [{ text, replace: { id: target.id, version } }], run);
+  revise(note, 1, current, correction);
+  store.close();
+  store = new Store(file);
+  store.captureMemories(id, [old], delayed);
+  store.captureMemories(id, [variant], source(variant));
+  revise(note, 2, old, obsolete);
+  revise(note, 1, old, source(old));
+  assert.deepEqual(store.listMemories(id).map(m => [m.id, m.text, m.version]), [[note.id, current, 2]]);
+
+  const separate = "I prefer short reports.";
+  store.captureMemories(id, [separate], source(separate));
+  const second = store.listMemories(id).find(m => m.text === separate);
+  revise(second, 1, old, source(old));
+  const reversal = source(old);
+  revise(note, 2, old, reversal);
+  assert.deepEqual(store.listMemories(id).map(m => [m.id, m.text, m.version]),
+    [[second.id, separate, 1], [note.id, old, 3]]);
+  assert.deepEqual(store.memoryHistory(id, note.id).slice(1).map(r => r.source.runId),
+    [correction.runId, reversal.runId]);
+  store.deleteMemory(id, note.id);
+  store.captureMemories(id, [old, current], source(old));
+  revise(second, 1, current, source(current));
+  assert.deepEqual(store.listMemories(id).map(m => m.text), [separate]);
+  store.captureMemories(other.id, [old], source(old, other.id));
+  assert.deepEqual(store.listMemories(other.id).map(m => m.text), [old]);
+});
