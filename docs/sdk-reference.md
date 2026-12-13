@@ -188,6 +188,7 @@ setMemoryCapture(botId: string, enabled: boolean): Promise<{ enabled: boolean; }
 listMemories(botId: string): Promise<Memory[]>;
 exportMemories(botId: string): Promise<Memory[]>;
 addMemory(botId: string, text: string, settings?: MemorySettings & { sourceRunId?: string; }): Promise<Memory>;
+addExpiringMemory(botId: string, text: string, expiresAt: string): Promise<Memory>;
 updateMemory(botId: string, memoryId: string, edit: MemoryEdit & { sourceRunId?: string; }): Promise<Memory>;
 memoryHistory(botId: string, memoryId: string): Promise<MemoryRevision[]>;
 deleteMemory(botId: string, memoryId: string, expectedVersion?: number): Promise<void>;

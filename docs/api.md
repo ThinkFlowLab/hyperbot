@@ -39,6 +39,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Runs | `GET/POST /v1/runs`, `GET /v1/runs/:id/summary`, `POST /v1/runs/:id/cancel` | `createRun`, `runSummary`, `cancelRun` |
 | Private specialists | `GET /v1/runs/:id/summary`, existing child run endpoints | `listSubagents`, `waitForRun`, `steerRun`, `cancelRun` |
 | Memory | `GET/POST /v1/bots/:id/memories`, `PATCH /v1/bots/:id/memories/:memoryId` | `addMemory`, `listMemories`, `updateMemory`, `memoryHistory`, `deleteMemory` |
+| Temporary private memory | `POST /v1/bots/:id/memories/expiring` | `addExpiringMemory` |
 | Owner memory export | `GET /v1/bots/:id/memories/export?cursor=...` | `exportMemories` |
 | Automatic Bot memory | `GET/PUT /v1/bots/:id/memory-capture` | `memoryCapture`, `setMemoryCapture` |
 | Actions | `GET /v1/actions/inbox`, `POST /v1/actions/:id/resolve` | `listActions`, `actionInbox`, `resolveAction` |
@@ -280,6 +281,20 @@ up to three times without progress. It reads the final events after the
 run ends. If the client stops before saving the cursor, the same event
 can arrive again. Make the handler idempotent. Closing the iterator
 leaves the server task running.
+
+## Temporary Bot memories
+
+Only the owner can create a temporary private note. Send `text` (up to 1,000
+characters) and a future `expiresAt` in UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`).
+Success returns the note with HTTP 201. An invalid deadline or an attempt to
+set it through ordinary creation or editing returns `400 invalid_memory`.
+Edits preserve the deadline. An unsupported provider returns
+`501 memory_expiry_unavailable`. Older servers may return 404. Never fall
+back to permanent creation.
+
+At the deadline the note leaves recall, search, lists and exports. A pending
+export may return 409. Earlier messages, revision metadata and backup copies
+can remain. Keep the ID to delete the stored note explicitly after expiry.
 
 ## Bot memory export
 

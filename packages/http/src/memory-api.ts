@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { MemorySettings, MemorySource } from "@hyperbot/contracts";
-import type { MemoryStore } from "@hyperbot/core";
+import { isMemoryDeadline, type MemoryStore } from "@hyperbot/core";
 import { field, issue, value } from "./http.js";
 import type { RuntimeStore } from "@hyperbot/persistence";
 
 function settings(body: unknown): MemorySettings | undefined {
+  if (value(body, "expiresAt") !== undefined) return undefined;
   const visibility = value(body, "visibility");
   const pinned = value(body, "pinned");
   const tags = value(body, "tags");
@@ -71,6 +72,21 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const source = provenance(request, id);
     if (!text || !options || !source) return issue(reply, 400, "invalid_memory");
     return reply.code(201).send(memories.addMemory(id, text, options, source));
+  });
+
+  app.post<{ Params: BotParams }>("/v1/bots/:id/memories/expiring", async (request, reply) => {
+    const { params: { id }, body } = request;
+    if (!owner(request, id)) return issue(reply, 404, "bot_not_found");
+    const text = field(body, "text", 1_000);
+    const expiresAt = value(body, "expiresAt");
+    const source = provenance(request, id);
+    if (!text || !source || !isMemoryDeadline(expiresAt) || expiresAt <= new Date().toISOString()) {
+      return issue(reply, 400, "invalid_memory");
+    }
+    if (!memories.addExpiringMemory) return issue(reply, 501, "memory_expiry_unavailable");
+    const note = memories.addExpiringMemory(id, text, expiresAt, source);
+    if (note === "invalid") return issue(reply, 400, "invalid_memory");
+    return reply.code(201).send(note);
   });
 
   app.patch<{ Params: EntryParams }>("/v1/bots/:id/memories/:memoryId", async (request, reply) => {

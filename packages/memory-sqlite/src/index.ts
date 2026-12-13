@@ -120,6 +120,14 @@ export class SqliteMemories implements PortableMemoryStore {
     return this.db.transaction(() => this.insert(botId, text, settings, source));
   }
 
+  addExpiringMemory(botId: string, text: string, expiresAt: string, source: MemorySource = manual): Memory | "invalid" {
+    return this.db.transaction(() => {
+      const now = new Date().toISOString();
+      if (!isMemoryDeadline(expiresAt) || expiresAt <= now) return "invalid" as const;
+      return this.insert(botId, text, {}, source, expiresAt, now);
+    });
+  }
+
   captureMemories(botId: string, texts: readonly string[], source: MemorySource & { runId: string }): void {
     this.reconcileCapturedMemories(botId, texts.map((text) => ({ text })), source);
   }
@@ -158,14 +166,15 @@ export class SqliteMemories implements PortableMemoryStore {
 
   updateMemory(botId: string, id: string, edit: MemoryEdit, source: MemorySource = manual): Memory | "conflict" | undefined {
     return this.db.transaction(() => {
-      const before = this.get(botId, id);
+      const now = new Date().toISOString();
+      const before = this.get(botId, id, now);
       if (!before) return undefined;
       if (edit.expectedVersion !== undefined && edit.expectedVersion !== before.version) return "conflict";
-      return this.revise(before, edit, source);
+      return this.revise(before, edit, source, now);
     });
   }
 
-  private revise(before: Memory, edit: MemoryEdit, source: MemorySource): Memory {
+  private revise(before: Memory, edit: MemoryEdit, source: MemorySource, now = new Date().toISOString()): Memory {
     const text = edit.text ?? before.text;
     const tags = edit.tags ?? before.tags;
     const visibility = edit.visibility ?? before.visibility;
@@ -176,7 +185,7 @@ export class SqliteMemories implements PortableMemoryStore {
     this.db.prepare("UPDATE memories SET text = ?, tags = ?, visibility = ?, pinned = ?, version = ? WHERE id = ? AND bot_id = ?")
       .run(text, JSON.stringify(tags), visibility, Number(pinned), version, before.id, before.botId);
     this.record(before.id, version, "updated", source);
-    return this.get(before.botId, before.id)!;
+    return this.get(before.botId, before.id, now)!;
   }
 
   deleteMemory(botId: string, id: string, source: MemorySource = manual): boolean {
@@ -248,17 +257,18 @@ export class SqliteMemories implements PortableMemoryStore {
     });
   }
 
-  private get(botId: string, id: string): Memory | undefined {
-    const row = this.db.get<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.id = ? AND ${active}`, botId, id, new Date().toISOString());
+  private get(botId: string, id: string, now = new Date().toISOString()): Memory | undefined {
+    const row = this.db.get<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.id = ? AND ${active}`, botId, id, now);
     return row && decode(row);
   }
 
-  private insert(botId: string, text: string, settings: MemorySettings, source: MemorySource): Memory {
+  private insert(botId: string, text: string, settings: MemorySettings, source: MemorySource,
+                 expiresAt: string | null = null, now = new Date().toISOString()): Memory {
     const id = randomUUID();
-    this.db.prepare("INSERT INTO memories (id, bot_id, text, tags, visibility, pinned) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(id, botId, text, JSON.stringify(settings.tags ?? []), settings.visibility ?? "private", Number(settings.pinned ?? false));
+    this.db.prepare("INSERT INTO memories (id, bot_id, text, tags, visibility, pinned, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(id, botId, text, JSON.stringify(settings.tags ?? []), settings.visibility ?? "private", Number(settings.pinned ?? false), expiresAt);
     this.record(id, 1, "created", source);
-    return this.get(botId, id)!;
+    return this.get(botId, id, now)!;
   }
 
   private record(id: string, version: number, operation: MemoryRevision["operation"], source: MemorySource): void {
