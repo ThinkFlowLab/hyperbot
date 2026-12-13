@@ -1,1 +1,6 @@
-null
+{
+  "commit": "d0b77c02d92cd3aafe1820aefc9279610399e85f",
+  "settings_sha256": "f81b71d97daf8f7f079bc43a48395e517aa49ef7e75249f2523d1ea160c2ea44",
+  "correct": 143,
+  "weighted_tenths": 187193246
+}
