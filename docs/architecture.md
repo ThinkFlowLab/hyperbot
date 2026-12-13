@@ -96,6 +96,13 @@ Deploy `@hyperbot/platform` with `pnpm --filter @hyperbot/platform --prod --no-o
 4. A question, approval, or takeover can pause the run. A desktop operation can wait for capacity without holding an execution slot. A group handoff creates a child run under the receiving bot's identity.
 5. The API settles the run and maintains separate receipts for result and artifact delivery. A failed delivery can be retried with the original output.
 
+For short transport interruptions, a Worker holds up to 512 execution
+receipts. A completed receipt expires after 180 seconds. A successful
+step retains its result and stream pieces for replay and releases the
+original task and its context variables. Active steps keep their native
+cancellation controls. Failed steps can retain exception details until
+expiry. The host owns durable recovery across Worker restarts.
+
 A fresh enqueue has attempt `0`. Eligible retries retain the run ID and create a new attempt. A client can bind cancellation, retry, or a run-specific takeover to the attempt it displayed.
 
 ### Private specialists
