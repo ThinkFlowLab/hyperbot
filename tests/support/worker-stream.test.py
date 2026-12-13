@@ -1,6 +1,9 @@
 """Regression tests for step lifetime and provider stream idleness."""
 
 import asyncio
+from contextvars import ContextVar
+import gc
+import weakref
 from pathlib import Path
 import sys
 import unittest
@@ -54,6 +57,55 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await reader)[2], "answer")
             recovered = await runtime.execution_receipt("fixture", "step")
             self.assertEqual(await recovered.result(), {"output": "answer"})
+
+    async def test_replay_releases_successful_task_context(self):
+        runtime = worker.JiuwenRuntime("fixture", "", "")
+        request = worker.RunRequest(protocol=1, runId="fixture")
+        local = ContextVar("execution")
+        references = []
+
+        class ExecutionOnly:
+            pass
+
+        async def handler(request, output, control):
+            local.set(ExecutionOnly())
+            references.append(weakref.ref(local.get()))
+            output.append("answer")
+            return {"output": "answer"}
+
+        receipt = await runtime.begin_step(request, handler, "step", b"body", True)
+        self.assertEqual(await receipt.result(), {"output": "answer"})
+        await asyncio.sleep(0)
+        gc.collect()
+        self.assertIsNone(references[0]())
+        replay = await runtime.begin_step(request, handler, "step", b"body", True)
+        self.assertIs(replay, receipt)
+        self.assertEqual(await replay.read(0), (1, None, "answer", True))
+        self.assertEqual(await replay.result(), {"output": "answer"})
+        self.assertEqual(len(references), 1)
+        with self.assertRaises(worker.ExecutionConflict):
+            await runtime.begin_step(request, handler, "step", b"other", True)
+        receipt.expires_at = 0
+        self.assertIsNone(await runtime.execution_receipt("fixture", "step"))
+
+    async def test_replay_failure_and_cancellation(self):
+        runtime = worker.JiuwenRuntime("fixture", "", "")
+        request = worker.RunRequest(protocol=1, runId="fixture")
+
+        async def fail(*args):
+            raise ValueError("fixture error")
+
+        async def wait(*args):
+            await asyncio.Event().wait()
+
+        failed = await runtime.begin_step(request, fail, "failure", b"a", True)
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "fixture error"):
+                await failed.result()
+        stopped = await runtime.begin_step(request, wait, "cancel", b"b", True)
+        await stopped.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await stopped.result()
 
     async def test_native_model_idle_timeout_after_reasoning_even_with_empty_frames(self):
         config = ModelClientConfig(client_id="stream-idle-fixture", client_provider="OpenAI",

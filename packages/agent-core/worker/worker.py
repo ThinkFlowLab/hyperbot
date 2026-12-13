@@ -84,7 +84,7 @@ class StepOutput:
 class ExecutionReceipt:
     run_id: str
     fingerprint: bytes
-    task: asyncio.Task
+    task: asyncio.Future
     output: StepOutput
     control: PersistentControl
     stopping: asyncio.Task | None = None
@@ -240,8 +240,12 @@ class JiuwenRuntime:
                 del self.active[run_id]
             receipt.expires_at = monotonic() + EXECUTION_REPLAY_SECONDS
             output.updated.set()
-            if not finished.cancelled():
-                finished.exception()
+            if not finished.cancelled() and finished.exception() is None:
+                # A completed Task still owns its context variables. Keep only
+                # the result for replay while existing readers finish normally.
+                result = finished.get_loop().create_future()
+                result.set_result(finished.result())
+                receipt.task = result
 
         task.add_done_callback(completed)
         return receipt
