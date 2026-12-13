@@ -77,6 +77,13 @@ HYPERBOT_DB=/srv/hyperbot-restored/hyperbot.sqlite HYPERBOT_DESKTOP_IMAGE=hyperb
   pnpm backup restore /backup/hyperbot
 ```
 
+Portable backups retain expired notes and their original UTC deadlines. Protect
+backups as sensitive data. Expiration stops new recall and does not erase past
+messages or copies. A memory adapter that implements `addExpiringMemory` must
+preserve `expiresAt` on import and export and exclude expired notes from reads.
+Restore rejects a target without this capability before importing dated notes,
+even if the deadlines have already passed.
+
 Use an empty target directory and a compatible desktop archive adapter. To switch memory or artifact providers, load the original provider while creating the backup and load the new provider while restoring. Keep the original directory until you have opened and checked the restored deployment. The server migrates SQLite on startup. To migrate offline, set the API and worker credentials and run `node apps/server/dist/main.js --migrate-only`.
 
 ## Verification and CI
