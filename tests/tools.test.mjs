@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { modelReply } from "./support/openai.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,7 +12,7 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { ToolRegistry } from "../packages/execution/dist/tools.js";
 import { MemoryArtifactStore } from "../packages/persistence/dist/artifacts.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
-import { start, stop } from "./support/process.mjs";
+import { spawnWorker, start, stop } from "./support/process.mjs";
 
 const ownerToken = "tools-test-owner-token-ci";
 const workerToken = "tools-test-worker-token-ci";
@@ -37,11 +36,8 @@ test("PersistentAgent pauses, resumes addressed tools, and delivers an approved 
   const upstream = [];
   const slowStarted = Promise.withResolvers();
   const slowDisconnected = Promise.withResolvers();
-  const model = createServer(async (request, response) => {
+  const model = await startFakeModel(t, (body, response, request) => {
     assert.equal(request.url, "/v1/chat/completions");
-    const parts = [];
-    for await (const part of request) parts.push(part);
-    const body = JSON.parse(Buffer.concat(parts).toString("utf8"));
     const last = body.messages.at(-1);
     upstream.push(last);
     if (last.content === "Wait to be cancelled.") {
@@ -74,16 +70,8 @@ test("PersistentAgent pauses, resumes addressed tools, and delivers an approved 
       id: `chatcmpl-${upstream.length}`, model: "hyperbot-fixture", usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },
     });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
 
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_PORT: "0",
-    HYPERBOT_MODEL: "hyperbot-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-    HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "hyperbot-fixture", url: model.url, key: "loopback-fixture" });
   const serverEnv = {
     HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: ownerToken, HYPERBOT_WORKER_TOKEN: workerToken,
     HYPERBOT_WORKER_URL: worker.address, HYPERBOT_DB: join(directory, "hyperbot.sqlite"), HYPERBOT_MAX_ACTIVE_RUNS: "1",

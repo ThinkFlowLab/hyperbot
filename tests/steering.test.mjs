@@ -1,21 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, launchStack, stop } from "./support/process.mjs";
 import { steeringFixture } from "./support/steering.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("PersistentAgent steers the current attempt without replaying a stale tool plan", { timeout: 55_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-steering-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-steering-");
   const { allowed, excluded, database, profile } = await steeringFixture(folder, { enabledTools: ["ask_user", "save_text_artifact"] });
   const modelStarted = Promise.withResolvers();
   const respond = Promise.withResolvers();
@@ -26,8 +20,7 @@ test("PersistentAgent steers the current attempt without replaying a stale tool 
   const deliveryStarted = Promise.withResolvers();
   const releaseUnconfirmed = Promise.withResolvers();
   const calls = [];
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, async (body, response) => {
     const users = body.messages.flatMap(({ role, content }) => role === "user" && typeof content === "string" ? [content] : []);
     const has = (text) => users.some((content) => content.includes(text));
     const tool = (id, name, args) => ({ role: "assistant", content: null,
@@ -59,28 +52,19 @@ test("PersistentAgent steers the current attempt without replaying a stale tool 
     }
     modelReply(response, body, message, { id: randomUUID(), model: "steering-fixture" });
   });
-  model.listen(0, "127.0.0.1");
-  await once(model, "listening");
   t.after(async () => {
     respond.resolve();
     respondVanilla.resolve();
     releaseDelivery.resolve();
     releaseUnconfirmed.resolve();
-    model.closeAllConnections();
-    await new Promise((resolve) => model.close(resolve));
   });
   const ownerToken = "steering-ci-owner-token-local";
   const workerToken = "steering-ci-worker-token-local";
   async function launch(configuredProfile = profile) {
-    const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-      HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "steering-fixture", HYPERBOT_MODEL_KEY: "fixture",
-      HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-    }, "Hyperbot worker listening at ");
-    const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-      HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_WORKER_URL: worker.address,
-      HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_API_TOKEN: ownerToken, HYPERBOT_PROFILE: configuredProfile,
-    }, "Hyperbot API listening at ");
-    return { client: new HyperbotClient(server.address, ownerToken), server, worker };
+    return launchStack(t, {
+      model: { name: "steering-fixture", url: model.url }, database, profile: configuredProfile,
+      tokens: { api: ownerToken, worker: workerToken },
+    });
   }
   const finished = (client, run) => client.waitForRun(run.id, undefined, AbortSignal.timeout(10_000));
   let { client, server, worker } = await launch();

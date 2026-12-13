@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,15 +10,14 @@ import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { createApi } from "../packages/http/dist/api.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { spawnApi, spawnWorker, start, stop } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("profiles replace memory, attachment, and desktop tools independently while binding paused calls to their providers", { timeout: 45_000 }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-tool-composition-"));
   const database = join(folder, "runs.sqlite");
-  const model = createServer(async (req, res) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+  const model = await startFakeModel(t, (body, res) => {
     const content = body.messages.findLast(({ role }) => role === "user").content;
     const context = content.startsWith("{") ? JSON.parse(content) : { current_request: content };
     const reply = body.messages.findLast(({ role }) => role === "tool");
@@ -32,7 +30,6 @@ test("profiles replace memory, attachment, and desktop tools independently while
       function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { role: "assistant", content: reply?.content ?? "Unavailable" };
     modelReply(res, body, response, { id: randomUUID(), model: "tool-composition" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   let app;
   let server;
   let worker;
@@ -40,15 +37,11 @@ test("profiles replace memory, attachment, and desktop tools independently while
     await app?.close();
     if (server) await stop(server.child);
     if (worker) await stop(worker.child);
-    await new Promise((resolve) => model.close(resolve));
     await rm(folder, { recursive: true, force: true });
   });
   const token = "hyperbot-tool-composition-owner";
   const workerToken = "hyperbot-tool-composition-worker";
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "tool-composition",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
+  worker = await spawnWorker(t, workerToken, { name: "tool-composition", url: model.url });
   const store = new Store(database);
   app = createApi({ store, token, runtime: new WorkerRuntime(new URL(worker.address), workerToken),
     compressor: new RecentTurns(), memories: store, retriever: new KeywordMemories() });
@@ -66,11 +59,9 @@ test("profiles replace memory, attachment, and desktop tools independently while
     }
   }
   async function launch(profile = "application") {
-    server = await start(t, process.execPath, "apps/server/dist/main.js", {
-      HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-      HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile, HYPERBOT_DESKTOP_SOCKET: "",
-      HYPERBOT_COMPOSIO_TOOLKITS: "", HYPERBOT_COMPOSIO_API_KEY: "",
-    }, "Hyperbot API listening at ");
+    server = await spawnApi(t, worker, { api: token, worker: workerToken }, database, {
+    HYPERBOT_PROFILE: profile, HYPERBOT_DESKTOP_SOCKET: "", HYPERBOT_COMPOSIO_TOOLKITS: "", HYPERBOT_COMPOSIO_API_KEY: "",
+  });
     client = new HyperbotClient(server.address, token);
   }
 

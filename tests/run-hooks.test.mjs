@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { hookFixture } from "./support/hooks.mjs";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { spawnApi, spawnWorker, stop } from "./support/process.mjs";
 
 test("native run Hooks supply scoped guidance, deny tools and invalidate a paused run after policy changes", { timeout: 45_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-run-hooks-"));
@@ -20,8 +19,7 @@ test("native run Hooks supply scoped guidance, deny tools and invalidate a pause
   const token = randomBytes(32).toString("hex");
   const workerToken = randomBytes(32).toString("hex");
   const seen = [];
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, (body, response) => {
     const guidance = body.messages.filter(({ role }) => role === "system").some(({ content }) => content.includes(marker));
     const names = body.tools?.map(({ function: tool }) => tool.name) ?? [];
     const userInput = body.messages.findLast(({ role }) => role === "user")?.content ?? "";
@@ -42,24 +40,15 @@ test("native run Hooks supply scoped guidance, deny tools and invalidate a pause
     }
     modelReply(response, body, message, { id: randomUUID(), model: "fixture-hooks" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   let worker, server;
   t.after(async () => {
     if (server) await stop(server.child);
     if (worker) await stop(worker.child);
-    await new Promise((resolve) => model.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  const startWorker = () => start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: "fixture-hooks", HYPERBOT_MODEL_KEY: "loopback-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ");
+  const startWorker = () => spawnWorker(t, workerToken, { name: "fixture-hooks", url: model.url, key: "loopback-fixture" });
   worker = await startWorker();
-  const launch = (configuredProfile = profile) => start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_DB: database, HYPERBOT_PROFILE: configuredProfile, HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: token,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-  }, "Hyperbot API listening at ");
+  const launch = (configuredProfile = profile) => spawnApi(t, worker, { api: token, worker: workerToken }, database, { HYPERBOT_PROFILE: configuredProfile });
   const wait = (client, id) => client.waitForRun(id, undefined, AbortSignal.timeout(10_000));
   server = await launch();
   const initialClient = new HyperbotClient(server.address, token);

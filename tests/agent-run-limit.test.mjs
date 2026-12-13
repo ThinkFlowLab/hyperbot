@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { writeProfile } from "./support/profiles.mjs";
-import { start } from "./support/process.mjs";
+import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
 
 for (const finalize of [false, true]) {
   test(finalize ? "native evidence finalization uses a tool-free final call"
@@ -23,13 +21,11 @@ test("the turn-budget notice lets a run converge before hitting the iteration li
   (t) => verifyLimit(t, false, false, true));
 
 async function verifyLimit(t, finalize, gaia = false, converge = false) {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-agent-run-limit-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-agent-run-limit-");
   let artifactId;
   let calls = 0;
   let seen = false;
-  const model = createServer(async (req, res) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+  const model = await startFakeModel(t, (body, res) => {
     seen ||= body.messages.some(({ role, content }) => role === "tool" && content.includes("known-evidence"));
     const id = `evidence-call-${++calls}`;
     const budgetNotices = body.messages.filter(({ role, content }) =>
@@ -62,23 +58,15 @@ async function verifyLimit(t, finalize, gaia = false, converge = false) {
       id, type: "function", function: { name: "read_artifact", arguments: JSON.stringify({ artifact_id: artifactId }) },
     }] }, { id, model: "run-limit-fixture" });
   });
-  await new Promise(resolve => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => model.close(resolve)));
   const apiToken = randomUUID();
   const workerToken = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "run-limit-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "run-limit-fixture", url: model.url, key: "local-fixture" });
   const extension = join(directory, "finalize.mjs");
   const source = new URL("../packages/agent-core/dist/index.js", import.meta.url).href;
   await writeFile(extension, `import { nativeFinalizationPlugin, nativeToolIterationsPlugin } from ${JSON.stringify(source)};
     export default { apiVersion: 1, id: "finalization-fixture", version: "1", plugins: [nativeToolIterationsPlugin(12)${finalize ? ", nativeFinalizationPlugin" : ""}] };`);
   const profile = await writeProfile(directory, [gaia ? resolve("examples/gaia-validation-tools.mjs") : extension], [], "personal");
-  const host = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_PROFILE: profile, HYPERBOT_DB: join(directory, "state.sqlite"),
-  }, "Hyperbot API listening at ");
+  const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(host.address, apiToken);
   const bot = await client.createBot("Limit fixture", "Use the specified attachment.");
   artifactId = (await client.uploadArtifact("evidence.txt", new Blob(["known-evidence"]), randomUUID())).id;
