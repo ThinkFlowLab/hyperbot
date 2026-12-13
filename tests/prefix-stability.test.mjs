@@ -110,3 +110,17 @@ test("a changing private request keeps shared conversation bytes in the provider
   t.diagnostic(`Shared user content in bytes: ${common(before)} before, ${common(after)} now`);
   assert(common(after) >= common(before) + Buffer.byteLength(record));
 });
+
+test("history layout comparisons keep warmup costs and reject missing cache evidence", async () => {
+  const { prefixUsage } = await import("./support/prefix-usage.mjs");
+  const row = { calls: 1, measuredCalls: 1, inputTokens: 20, cachedInputTokens: 0, outputTokens: 1 };
+  const last = { ...row, cachedInputTokens: 10 };
+  assert.deepEqual(prefixUsage([row, row, last]), {
+    final: { input: 20, cached: 10, output: 1, weightedTenths: 140 },
+    full: { input: 60, cached: 10, output: 3, weightedTenths: 600 },
+  });
+  for (const change of [{ measuredCalls: 0 }, { calls: 2 }, { cachedInputTokens: null },
+    { cachedInputTokens: 21 }, { outputTokens: -1 }]) {
+    assert.throws(() => prefixUsage([row, { ...row, ...change }, last]));
+  }
+});
