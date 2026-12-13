@@ -51,6 +51,28 @@ answer with no decrease in correct answers. A positive reduction with a
 lower score leaves `savings_verified` false. A successful command means
 the runs were comparable. Inspect the flags to determine the outcome.
 
+## Pin a Nightly baseline
+
+The score gate reads [baseline.json](baseline.json). Its initial value
+`null` makes the job report that the comparison did not run. The absolute
+score and delivery checks still apply. To enable regression checks, extract
+a complete first-pass aggregate and generate a candidate record.
+
+```sh
+python3 tests/support/compare-gaia.py --pin baseline/ > proposed.json
+python3 tests/support/check-gaia-gate.py candidate/summary.json proposed.json
+```
+
+Review the source run and commit, then replace `baseline.json` in a PR.
+Link the source run in the PR. The record contains a settings fingerprint,
+the measured commit, correct count and total weighted tokens in tenths.
+Keep the original aggregate for detailed comparisons.
+
+With a pinned record, Nightly fails on fewer correct answers or higher
+weighted cost per accepted answer. Equal ratios pass. Missing files,
+incomplete usage or unmatched settings fail the comparison. Passing this
+gate alone does not establish either roadmap target.
+
 ## December 2026 Nightly trend
 
 The three completed first passes below used the pinned validation split

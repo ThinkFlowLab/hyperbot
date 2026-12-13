@@ -2,6 +2,7 @@
 
 import argparse
 from fractions import Fraction
+from hashlib import sha256
 import json
 from math import isclose, isfinite
 from pathlib import Path
@@ -74,6 +75,27 @@ def compare(baseline, candidate):
             "accuracy_target_met": candidate[0]["correct"] >= 149}
 
 
+def pin(summary, provenance):
+    rate = measurement(summary, provenance)
+    settings = {key: provenance[key] for key in SETTINGS}
+    encoded = json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()
+    return {"commit": provenance["commit"], "settings_sha256": sha256(encoded).hexdigest(),
+            "correct": summary["correct"], "weighted_tenths": int(rate * 10 * summary["correct"])}
+
+
+def regression_check(baseline, summary, provenance):
+    current = pin(summary, provenance)
+    correct, units = baseline["correct"], baseline["weighted_tenths"]
+    if (baseline.keys() != current.keys() or not re.fullmatch("[0-9a-f]{40}", baseline["commit"])
+            or type(correct) is not int or not 1 <= correct <= 165 or type(units) is not int or units <= 0):
+        raise ValueError("Invalid baseline")
+    if baseline["settings_sha256"] != current["settings_sha256"]:
+        raise ValueError("Unmatched settings")
+    # Compare exact ratios, including ties with different acceptance counts.
+    return (current["correct"] < correct,
+            current["weighted_tenths"] * correct > units * current["correct"])
+
+
 def load(directory):
     return tuple(json.loads((directory / name).read_text()) for name in ("summary.json", "provenance.json"))
 
@@ -81,10 +103,14 @@ def load(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
-    parser.add_argument("candidate", type=Path)
+    parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument("--pin", action="store_true", help="Print a redacted baseline for the Nightly gate")
     args = parser.parse_args()
+    if args.pin != (args.candidate is None):
+        parser.error("Supply two directories for comparison or one directory with --pin")
     try:
-        result = compare(load(args.baseline), load(args.candidate))
+        first = load(args.baseline)
+        result = pin(*first) if args.pin else compare(first, load(args.candidate))
     except (OSError, KeyError, TypeError, AttributeError, ValueError, OverflowError):
         parser.exit(1, "GAIA comparison unavailable. Check first-pass coverage, usage and matching settings.\n")
     print(json.dumps(result, indent=2))
