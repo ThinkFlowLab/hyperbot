@@ -12,3 +12,6 @@ test-results/
 .DS_Store
 .hyperbot-local-outside-*/
 /.agents/skills/pstack-house-rules/upstream/
+
+/packages/python-sdk/build/
+/packages/python-sdk/*.egg-info/
