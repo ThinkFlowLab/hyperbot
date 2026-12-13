@@ -503,3 +503,17 @@ An attempt already claimed can still run. Resume keeps its native revision.
 Inspect `run["state"]` and use the normal application controls for pending
 questions and approvals. The client checks attempt and token limits between
 rounds. A single run can exceed the remaining token budget.
+
+Use `await session.advance(verify)` to dispatch or observe a run and assess it
+once it reaches a terminal state. Supply an async `verify(goal, run)` function.
+Check durable results against `goal.objective` and return an Agent Core
+`GoalAssessment` with evidence. Use `COMPLETE` for verified results, `BLOCKED`
+for a missing prerequisite or `CONTINUE` with both `remaining_work` and
+`next_instruction` for the next run. Only successful runs reach this function.
+Make verification read-only and repeatable. A crash can repeat the callback.
+
+One transaction records the assessment, measured tokens and completion of the
+attempt. Inspect `(await session.get()).last_assessment` for blockers. Missing
+usage on a budgeted goal blocks continuation and retains the run for rechecking.
+Without a token budget the totals include only measured usage. Consult
+`api.run_usage(run_id)` to distinguish missing cache counts from zero.
