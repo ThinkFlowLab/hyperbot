@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { modelReply, startFakeModel } from "./support/openai.mjs";
-import { launchStack } from "./support/process.mjs";
+import { testDirectory, launchStack } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("Agent Core discovers authorized app tools and retains write approval and result paging", { timeout: 40_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-search-tools-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-search-tools-");
   const name = "workspace_export_report";
   const requests = [];
   const { url } = await startFakeModel(t, (body, response) => {

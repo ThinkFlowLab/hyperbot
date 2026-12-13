@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -14,11 +12,10 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { activateHyperbotProfile, openHyperbot } from "../packages/platform/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { modelReply, startModelStream } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { testDirectory, spawnWorker, stop } from "./support/process.mjs";
 
 test("HTTP and embedded hosts share an idempotent execution with versioned context and scoped recovery", { timeout: 40_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-host-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-host-");
   const database = join(folder, "state.sqlite");
   const store = new Store(database);
   const hostApp = store.access.createApplication("Research host", ["bots"]);
@@ -209,10 +206,7 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
     return new Promise((resolve) => model.close(resolve));
   });
   const workerToken = randomUUID();
-  const launchWorker = () => start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: "fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
+  const launchWorker = () => spawnWorker(t, workerToken, { name: "fixture", url: `http://127.0.0.1:${model.address().port}/v1` });
   let worker = await launchWorker();
   const writes = [];
   const prepared = [];
