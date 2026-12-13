@@ -38,6 +38,11 @@ test("previous and installed SDKs and independently built extensions work with t
     "@hyperbot/computer-protocol", "@hyperbot/computer/remote", "@hyperbot/composio", "@hyperbot/persistence", "@hyperbot/execution", "@hyperbot/sandbox"]) {
     assert((await realpath(requirePlatform.resolve(name))).startsWith(installedModules), name);
   }
+  // A workspace install can satisfy DSH peers that the production deploy omitted.
+  const searchFile = await realpath(requirePlatform.resolve("@hyperbot/web-search"));
+  assert(searchFile.startsWith(installedModules));
+  const search = await import(pathToFileURL(searchFile).href);
+  assert.equal(typeof search.dshDeepSeekSearchPlugin, "function");
   const requireHttp = createRequire(require.resolve("@hyperbot/http"));
   assert((await realpath(requireHttp.resolve("fastify"))).startsWith(`${join(candidate, "server", "node_modules")}${sep}`));
   for (const name of ["@hyperbot/chat", "@hyperbot/local-app", "@hyperbot/task-app", "playwright"]) {
