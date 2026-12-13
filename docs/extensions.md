@@ -553,6 +553,24 @@ reads each saved output before accepting it. The test replaces the client,
 server and Worker after the first round and finishes two rounds automatically
 with a local model fixture.
 
+For a correction loop, run `node --test tests/python-goal-correction.test.mjs`
+with the same prerequisites. The [totals example](../examples/verify_totals.py)
+reads each saved answer by run ID and checks every integer against the original
+rows. Only fixed diagnostic messages reach the next attempt. The local fixture
+tests duplicate keys, a wrong row and a wrong total before a valid answer.
+A second scenario reaches four unsuccessful attempts without completion.
+
+To try it with your provider, install the Python goals extra, set
+`HYPERBOT_API_TOKEN` and choose a private Bot without external tools. Each
+attempt may incur provider charges. Use a private database for this example.
+
+```sh
+python examples/verify_totals.py "$HYPERBOT_URL" "$BOT_ID" private/totals.db
+```
+
+Read the result by its evidence ID only when `done` is true. This check
+covers a fixed report format. Define separate acceptance rules for other tasks.
+
 To cancel a bound run, use the identifiers you inspected. For example,
 call `await session.cancel(goal.goal_id, run_id=run["id"], expected_attempt=run.get("attempt", 0))`.
 The client pauses continuation before requesting host cancellation. An
