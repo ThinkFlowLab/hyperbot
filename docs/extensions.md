@@ -546,3 +546,11 @@ history remains available. Read final usage from the host for a cancelled
 round. A previous `run_until_wait` loop cannot dispatch a replacement goal.
 Pass `goal_id=goal.goal_id` to `advance` or `dispatch` to pin a single call
 to that goal.
+
+To check approval recovery, run `node --test tests/python-goal-approval.test.mjs`.
+The [file verifier](../tests/support/goal-approval.py) compares the saved
+artifact with the goal before reporting completion. This test drops the first
+submission response, replaces the host and Worker while the run waits for
+approval, then repeats the same approval. It requires exactly one saved file.
+It uses the application profile and a local model fixture. No third-party
+service receives the file.
