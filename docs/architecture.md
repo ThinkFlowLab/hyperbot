@@ -103,6 +103,14 @@ original task and its context variables. Active steps keep their native
 cancellation controls. Failed steps can retain exception details until
 expiry. The host owns durable recovery across Worker restarts.
 
+In openJiuwen 0.1.21, the callback decorator and framework cache signature
+metadata by bound method. Keys can retain a finished Agent and its host
+client. The dedicated Worker clears both signature caches after each step.
+Concurrent callbacks
+can recompute the metadata. This cleanup does not change tool registrations
+or replay receipts. Recheck the cache and the Worker stream tests when
+upgrading Agent Core.
+
 A fresh enqueue has attempt `0`. Eligible retries retain the run ID and create a new attempt. A client can bind cancellation, retry, or a run-specific takeover to the attempt it displayed.
 
 ### Private specialists
