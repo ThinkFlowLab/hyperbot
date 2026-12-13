@@ -530,6 +530,7 @@ class HostMeasuredUsage(ProtocolModel):
     status: Literal["known"]
     input_tokens: HostNonnegativeInteger
     output_tokens: HostNonnegativeInteger
+    cached_input_tokens: HostNonnegativeInteger | None = None
     reason: str | None = Field(default=None, max_length=4096)
 
 

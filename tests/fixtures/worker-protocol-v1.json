@@ -993,6 +993,36 @@
     "valid": true
   },
   {
+    "name": "report cached usage",
+    "schema": "HostRequest",
+    "value": {
+      "operation": "report",
+      "modelCallId": "model-001",
+      "usage": {
+        "status": "known",
+        "input_tokens": 24,
+        "output_tokens": 7,
+        "cached_input_tokens": 0
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "reject negative cache reads",
+    "schema": "HostRequest",
+    "value": {
+      "operation": "report",
+      "modelCallId": "model-001",
+      "usage": {
+        "status": "known",
+        "input_tokens": 24,
+        "output_tokens": 7,
+        "cached_input_tokens": -1
+      }
+    },
+    "valid": false
+  },
+  {
     "name": "report unknown usage",
     "schema": "HostRequest",
     "value": {

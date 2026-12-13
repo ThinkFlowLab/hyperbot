@@ -652,6 +652,8 @@ export type UsageDimension = "bot" | "model" | "purpose" | "day";
 export interface UsageCounts {
   calls: number;
   measuredCalls: number;
+  /** Null when any admitted call lacks a provider cache measurement. */
+  cachedInputTokens?: number | null;
   unknownCalls: number;
   unreportedCalls: number;
   deniedCalls: number;

@@ -54,7 +54,7 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
     const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
     messages.push(body.messages);
     const fixture = { id: randomUUID(), model: "usage-fixture" };
-    const usage = { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 };
+    const usage = { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6, prompt_tokens_details: { cached_tokens: 3 } };
     const limitPause = body.messages.some(({ content }) => content === "Pause before the attempt cap");
     if (body.stream) {
       const stream = startModelStream(response, fixture);
@@ -91,6 +91,7 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
   assert((await client.capabilities()).features.includes("model-usage"));
   const historicalUsage = (await client.runUsage(historic.id)).totals;
   assert.deepEqual([historicalUsage.measuredCalls, historicalUsage.inputTokens, historicalUsage.outputTokens], [1, 9, 3]);
+  assert.equal(historicalUsage.cachedInputTokens, null);
   assert.equal((await client.usage()).totals.calls, 0);
   const pair = await Promise.all(["First concurrent call", "Second concurrent call"].map((input) => submit(limited, input)));
   const completed = await Promise.all(pair.map(complete));
@@ -100,6 +101,7 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
   assert.equal(messages.length, 1);
   const calls = await client.usage({ botId: limited.id, groupBy: "model" });
   assert.equal(calls.totals.calls, 1);
+  assert.equal(calls.totals.cachedInputTokens, 3);
   assert.equal(calls.totals.deniedCalls, 1);
   assert.equal(calls.buckets[0].key, "usage-fixture");
   assert.equal((await client.runUsage(accepted.id, 0)).totals.measuredCalls, 1);
@@ -134,6 +136,7 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
   const captured = AbortSignal.timeout(7_000);
   while (!(await client.listMemories(measuredMemoryBot.id)).length) await sleep(40, undefined, { signal: captured });
   const memoryTotals = (await client.runUsage(measuredNote.id)).buckets.find(({ key }) => key === "memory_capture");
+  assert.equal(memoryTotals.cachedInputTokens, 3);
   assert.deepEqual([memoryTotals.measuredCalls, memoryTotals.inputTokens, memoryTotals.outputTokens], [1, 4, 2]);
   assert.equal(messages.length, 5);
 
