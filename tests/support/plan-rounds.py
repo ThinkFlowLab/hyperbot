@@ -4,6 +4,11 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
+from contextlib import suppress
+from unittest.mock import AsyncMock
+
+from review_skill import preview_skill, stage_skill
 
 import httpx
 from hyperbot import Client
@@ -59,6 +64,34 @@ async def main():
         assert draft.get_task("combine").depends_on == ["east", "west"]
         accepted = await session.save_workflow("next", draft.goal, approved_digest=digest)
         assert await accepted.get() == draft
+        directory = Path(path).parent
+        name = "region-totals"
+        staged = directory / "SKILL.md"
+        preview, approval = await preview_skill(session, name, directory)
+        oversized = draft.model_copy(deep=True)
+        oversized.tasks[0].content = "x" * 7168
+        fake = AsyncMock(plan_id="large")
+        fake.propose_workflow.return_value = oversized, digest
+        try:
+            await preview_skill(fake, name, directory)
+        except ValueError as error:
+            assert "limit" in str(error)
+        else:
+            raise AssertionError("Accepted oversized Skill")
+        assert approval != digest
+        assert not staged.exists()
+        for proposed, confirm in [(name, digest), ("other", approval), ("../bad", approval)]:
+            try:
+                await stage_skill(session, proposed, directory, approved_digest=confirm)
+            except ValueError:
+                assert not staged.exists()
+            else:
+                raise AssertionError("Unexpected Skill write")
+        assert await stage_skill(session, name, directory, approved_digest=approval) == staged
+        assert staged.read_text(encoding="utf-8") == preview
+        with suppress(FileExistsError):
+            await stage_skill(session, name, directory, approved_digest=approval)
+            raise AssertionError("Skill overwritten")
         print(json.dumps({item.id: item.meta_data["run"] for item in final.tasks}))
 
 

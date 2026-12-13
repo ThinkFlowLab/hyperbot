@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFile, stat } from "node:fs/promises";
+import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { modelReply, startFakeModel } from "./support/openai.mjs";
@@ -38,7 +40,7 @@ test("independent plan runs overlap and recover one missing acknowledgement befo
   async function execute(mode) {
     const { stdout } = await promisify(execFile)(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
       ["tests/support/plan-rounds.py", stack.server.address, bot.id, join(folder, "client.sqlite"), mode],
-      { timeout: 36_000, env: { ...process.env, TEST_TOKEN: tokens.api, PYTHONPATH: resolve("packages/python-sdk") } });
+      { timeout: 36_000, env: { ...process.env, TEST_TOKEN: tokens.api, PYTHONPATH: [resolve("packages/python-sdk"), resolve("examples")].join(delimiter) } });
     return JSON.parse(stdout.trim().split("\n").at(-1));
   }
   const first = await execute("start");
@@ -54,5 +56,14 @@ test("independent plan runs overlap and recover one missing acknowledgement befo
   assert.equal((await stack.client.getRun(restored.combine)).output, "42");
   assert.deepEqual(steps.slice(0, 2).sort(), ["east", "west"]);
   assert.equal(steps[2], "combine");
+  const file = join(folder, "SKILL.md");
+  const document = await readFile(file, "utf8");
+  assert.equal((await stat(file)).mode & 0o077, 0);
+  for (const id of Object.values(restored)) assert(!document.includes(id));
+  assert(!document.includes("Sum the two regions"));
+  const runtime = new WorkerRuntime(new URL(stack.worker.address), tokens.worker);
+  const skill = await runtime.loadSkill("region-totals", document, AbortSignal.timeout(8_000));
+  assert.match(skill.content, /Add the totals/);
+  assert.match(skill.content, /"depends_on": \["east", "west"\]/);
   assert.equal(fixture.requests.length, 3);
 });

@@ -700,6 +700,33 @@ Neither operation submits work. Review grants and costs before dispatching
 the saved plan. Run `node --test tests/python-plan.test.mjs` after building
 to check this path with local model replies.
 
+### Stage a Skill from a verified workflow
+
+Use the [review example](../examples/review_skill.py) with the completed
+source session. Choose a private, existing directory outside every installed
+Skill catalog. Review the entire document for sensitive details and unsafe
+instructions. Keep the review and confirmation in a trusted operator UI.
+
+```python
+from pathlib import Path
+from examples.review_skill import preview_skill, stage_skill
+
+directory = Path("private/review")
+name = "region-totals"
+markdown, digest = await preview_skill(session, name, directory)
+print(markdown)
+if input("Type STAGE to save this Skill for review. ") == "STAGE":
+    path = await stage_skill(session, name, directory, approved_digest=digest)
+```
+
+The preview uses only the pending instructions and dependencies from a
+fresh workflow draft. A workflow approval cannot approve this document.
+The example limits the file to 7,168 bytes and refuses to overwrite an
+existing `SKILL.md`. Staging grants no access. To install it separately,
+follow the [native Skill instructions](#native-agent-core-skills) and grant
+access explicitly. The plan system test loads the file using the native
+Worker without enabling it for a Bot.
+
 ### Revise the remaining steps
 
 Use `advance` between decisions. Read the saved plan and review the evidence.
