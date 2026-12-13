@@ -26,7 +26,7 @@ class DistributionDocs(unittest.TestCase):
     def test_local_document_links_resolve(self):
         files = [ROOT / "AGENTS.md", ROOT / "README.md", *ROOT.glob("docs/**/*.md"), ROOT / "examples/trusted-host/README.md"]
         version = json.loads((ROOT / "package.json").read_text())["version"]
-        release_prefix = f"https://github.com/Birfy/hyperbot/blob/v{version}/"
+        release_prefix = f"https://github.com/ThinkFlowLab/hyperbot/blob/v{version}/"
         for file in files:
             for link in re.findall(r"\[[^\]]*\]\(([^ )]+)\)", file.read_text()):
                 base = file.parent

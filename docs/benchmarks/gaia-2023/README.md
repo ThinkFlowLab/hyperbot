@@ -11,9 +11,9 @@ The local run on December 3, 2026 scored **129/165 (78.18%)** between 16:27:30 a
 | 3 | 19 | 26 |
 | All | 129 | 165 |
 
-This run used live `deepseek-flash` on the official DeepSeek endpoint, 12 concurrent Chromium sessions, web research and sandbox tools, and local `faster-whisper base.en` for audio transcription. The local profile granted zero computer tools and left the Agent Core iteration limit and per-case wait budget uncapped. The runtime checkout was [`202ac3d`](https://github.com/Birfy/hyperbot/commit/202ac3da49f2219535085b9912141a1cf131ea6d).
+This run used live `deepseek-flash` on the official DeepSeek endpoint, 12 concurrent Chromium sessions, web research and sandbox tools, and local `faster-whisper base.en` for audio transcription. The local profile granted zero computer tools and left the Agent Core iteration limit and per-case wait budget uncapped. The runtime checkout was [`202ac3d`](https://github.com/ThinkFlowLab/hyperbot/commit/202ac3da49f2219535085b9912141a1cf131ea6d).
 
-This is a local development-set result. The retrieval audit found some GAIA answer fields in retrieved material. PR #49 describes the local profile and its one-case smoke on the packaged runner. [PR #49 validation](https://github.com/Birfy/hyperbot/pull/49)
+This is a local development-set result. The retrieval audit found some GAIA answer fields in retrieved material. PR #49 describes the local profile and its one-case smoke on the packaged runner. [PR #49 validation](https://github.com/ThinkFlowLab/hyperbot/pull/49)
 
 ## December 1 historical baseline
 
@@ -37,4 +37,4 @@ A separate full Chromium replay on the same dataset and scorer also scored 100/1
 
 The pinned [validation dataset revision](https://huggingface.co/datasets/gaia-benchmark/GAIA/tree/682dd723ee1e1697e00360edccf2366dc8418dd9/2023/validation) and [official scorer revision](https://huggingface.co/spaces/gaia-benchmark/leaderboard/blob/9f133d71362e77b3539f1514f31b9c101a545fec/scorer.py) were verified against the downloaded metadata and scorer digest. Use the [local runner commands](../../browser-acceptance.md#official-gaia-validation) to create a new evaluation. Future runs write the model, active tools, runtime budget, concurrency and code revision to their own provenance file.
 
-The runner and baseline were introduced in [PR #16](https://github.com/Birfy/hyperbot/pull/16). [PR #38](https://github.com/Birfy/hyperbot/pull/38) records an offline replay of web-reader diagnostics. Compare candidate capabilities in separate evaluation directories with matching model, corpus, scorer, concurrency and wait budget.
+The runner and baseline were introduced in [PR #16](https://github.com/ThinkFlowLab/hyperbot/pull/16). [PR #38](https://github.com/ThinkFlowLab/hyperbot/pull/38) records an offline replay of web-reader diagnostics. Compare candidate capabilities in separate evaluation directories with matching model, corpus, scorer, concurrency and wait budget.

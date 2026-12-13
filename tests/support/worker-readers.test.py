@@ -81,7 +81,7 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
     async def test_native_fetch_identifies_the_bot_to_public_sources(self):
         async def article(request):
             agent = request.headers.get("User-Agent", "")
-            if "Hyperbot/" not in agent or "https://github.com/Birfy/hyperbot" not in agent:
+            if "Hyperbot/" not in agent or "https://github.com/ThinkFlowLab/hyperbot" not in agent:
                 raise web.HTTPForbidden()
             return web.Response(text="Public article text")
 

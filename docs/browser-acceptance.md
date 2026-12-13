@@ -39,7 +39,7 @@ The v0.0.1 candidate's six product E2E reports contain 163 leaf test records. Th
 | Advanced Linux desktop | 8 |
 | SDK and browser desktop handback | 1 |
 
-A count describes coverage, not the result of a particular run. Use the JUnit failures and skips for that run. The [candidate reports used for this inventory](https://github.com/Birfy/hyperbot/actions/runs/47335008650) include a failure in HX-15. Count the 81 numbered UI scenarios inside the Chat report once. The GAIA-inspired catalog has 100 prompts and runs 90 functional cases by default.
+A count describes coverage, not the result of a particular run. Use the JUnit failures and skips for that run. The [candidate reports used for this inventory](https://github.com/ThinkFlowLab/hyperbot/actions/runs/47335008650) include a failure in HX-15. Count the 81 numbered UI scenarios inside the Chat report once. The GAIA-inspired catalog has 100 prompts and runs 90 functional cases by default.
 
 ## Release acceptance matrix
 
