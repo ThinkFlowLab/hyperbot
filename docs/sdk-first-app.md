@@ -37,3 +37,6 @@ The timeout above bounds this client's wait. The server maintains the run. Persi
 | Read or generate a file | `uploadArtifact(name, blob, key)` returns a file ID. Pass it in `postMessage(chat.id, { input, artifactIds: [file.id] }, key)`. Read the run's artifacts and use `downloadArtifact(id)` for the bytes. |
 | Manage saved preferences | Use `listMemories`, `updateMemory` and `deleteMemory`. Opt in to automatic extraction with `setMemoryCapture(bot.id, true)`. Shared tasks receive only eligible shared notes. |
 | Embed another product's conversation history | Use the [trusted host example](../examples/trusted-host/README.md) to submit a versioned context, route and granted tool catalog. |
+
+For a standalone app with a custom Agent and a read-only tool, copy the
+[return policy starter](../examples/agent-starter/README.md).

@@ -213,9 +213,21 @@ test("previous and installed SDKs and independently built extensions work with t
     const parts = [];
     for await (const chunk of request) parts.push(chunk);
     const body = JSON.parse(Buffer.concat(parts));
+    const hasGuidance = JSON.stringify(body.messages).includes("quote the exact window");
+    const hasLookup = body.tools?.some(tool => tool.function.name === "lookup_return_window");
+    if (JSON.stringify(body.messages).includes("What is the standard return window?")) {
+      const result = body.messages.find(message => message.role === "tool");
+      const message = !hasGuidance || !hasLookup ? { role: "assistant", content: "Missing customization" }
+        : result ? { role: "assistant", content: result.content }
+        : { role: "assistant", content: null, tool_calls: [{ id: "lookup", type: "function", function: {
+          name: "lookup_return_window", arguments: "{}",
+        } }] };
+      modelReply(response, body, message, { id: "starter", model: "headless-fixture" });
+      return;
+    }
     if (JSON.stringify(body.messages).includes("Which label should I use for release notes?")) {
       assert(JSON.stringify(body.messages).includes("Use the label Kestrel for my release notes."));
-      modelReply(response, body, { role: "assistant", content: "Kestrel" }, { id: "guide", model: "headless-fixture" });
+      modelReply(response, body, { role: "assistant", content: hasLookup || hasGuidance ? "Unexpected grant" : "Kestrel" }, { id: "guide", model: "headless-fixture" });
       return;
     }
     if (request.url === "/research/v1/chat/completions") {
@@ -286,7 +298,14 @@ test("previous and installed SDKs and independently built extensions work with t
   const startHost = async (database = db, extension = "") => start(t, process.execPath, serverFile, {
     ...hostEnv, HYPERBOT_DB: database, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PROFILE: await writeProfile(directory, [extension].filter(Boolean)),
   }, "Hyperbot API listening at ", options);
-  host = await startHost();
+  const starter = new URL("../../examples/agent-starter/", import.meta.url);
+  for (const file of ["tool.mjs", "agent.mjs", "profile.json", "app.mjs"]) {
+    await copyFile(new URL(file, starter), join(consumer, file));
+  }
+  await runCommand("pnpm", ["add", "--offline", "--ignore-scripts", `./${core}`], { cwd: consumer, timeout: 15_000 });
+  host = await start(t, process.execPath, serverFile, {
+    ...hostEnv, HYPERBOT_DB: db, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PROFILE: join(consumer, "profile.json"),
+  }, "Hyperbot API listening at ", options);
   let client = new HyperbotClient(host.address, token);
   assert.equal((await client.getRun("legacy-run")).output, "old answer");
   assert.deepEqual((await client.listConversations("legacy-bot")).map(({ id }) => id), ["legacy-private"]);
@@ -305,6 +324,9 @@ test("previous and installed SDKs and independently built extensions work with t
   const example = await runCommand(process.execPath, ["first-chat.mjs"], { cwd: consumer, timeout: 15_000,
     env: { ...process.env, HYPERBOT_API_URL: host.address, HYPERBOT_APP_TOKEN: guideToken } });
   assert.equal(example.stdout.trim(), "Kestrel");
+  const returns = await runCommand(process.execPath, ["app.mjs"], { cwd: consumer, timeout: 15_000,
+    env: { ...process.env, HYPERBOT_API_URL: host.address, HYPERBOT_APP_TOKEN: guideToken } });
+  assert.equal(returns.stdout.trim(), "30 calendar days");
   const botCreationKey = randomUUID();
   const createdBot = await installed.createBot("Candidate Bot", "Stay available after restoration.", { idempotencyKey: botCreationKey });
   const createdComputer = await installed.botComputer(createdBot.id);
