@@ -6,7 +6,7 @@ import test from "node:test";
 import { createContext, Script } from "node:vm";
 import { chromium } from "playwright";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
-import { gaiaCases } from "./gaia-100-cases.mjs";
+import { casePrompt, gaiaCases } from "./gaia-100-cases.mjs";
 import { acceptanceModel, makeAttachment, startAcceptance } from "./gaia-100-fixture.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: typeof name === "string" });
@@ -83,26 +83,6 @@ async function verifyCode(page, entry) {
   }
   await pause(holdVerifiedStateMs);
   await button(preview, "Close").click();
-}
-
-function casePrompt(entry, live) {
-  const intro = `[${entry.id}] ${entry.prompt}`;
-  if (!live) return intro;
-  const guidance = {
-    read: "Use the attachment reader. Return only the answer.",
-    image: "Use the attachment reader to view the image. Respond in lowercase with the requested color or colors only.",
-    web: `Use web_search and include ${entry.id} verbatim as the first word of its query. Copy the matching result's answer excerpt onto the first line and its URL onto the second. Use plain text without extra explanation. If there's no source, reply only “No verified source”.`,
-    mail: "Use the already connected GMAIL_FETCH_EMAILS tool to search for the order.",
-    join: "Use the already connected GMAIL_FETCH_EMAILS tool and use the attachment reader for the catalog. Return only the requested line.",
-    code: "Use save_text_artifact with format text, a standalone function declaration named solve, and no example calls. After approval reply only “Saved solution.js.”",
-    ask: `Use ask_user with question “${entry.question}” and choices ${entry.options?.join(" and ")}. After my selection reply as “Selected: <choice>”. If I send a follow-up instruction before choosing, append it verbatim after a space, a vertical bar, and a space.`,
-    decline: "Use save_text_artifact. If I decline, reply only “File was declined.”",
-    memory: "Use propose_bot_memory with the exact preference above. After approval reply only “Preference saved.”",
-    handoff: "Use the delegate tool to hand off to Reviewer. Begin the public draft with “Draft:”. In your instruction, ask Reviewer to start their public reply with “Review:” and give one specific suggestion tied to the draft.",
-    schedule: "Use schedule_follow_up, with the exact name and instruction above. Once I approve it, reply only “Follow-up scheduled.”",
-    desktop: "Use computer_request_takeover immediately. After I return control reply only “Computer returned to the Bot.”",
-  }[entry.kind];
-  return guidance ? intro + "\n\n" + guidance : intro;
 }
 
 function expectedOutcome(entry, model) {

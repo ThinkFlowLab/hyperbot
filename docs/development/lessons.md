@@ -48,3 +48,19 @@ and a link to the check and the command that exercises it.
 - **Check.** Run `node --test tests/agent-capabilities.test.mjs` to check the
   shared archive against SQLite recall and focused search. The live case still
   requires the exact signature and completed search receipts in Chat and the SDK.
+
+## Live code delivery and follow-up instructions
+
+The final code delivery receipt ended with a full-width period in
+[HB-080](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48848932288/job/150208793165)
+and [HB-078](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49010799206/job/150749296031).
+The second run also recorded a follow-up in HB-083 but omitted it from
+the final reply. Preserve both the steering receipt and the output check.
+
+The [live instructions](../../apps/chat/test/gaia-100-cases.mjs) specify
+the ASCII terminator and both reply formats before the user chooses.
+Run `node --test tests/browser-prompts.test.mjs` to check the formats and
+keep future input out of the prompt. After building Chat, run
+`HYPERBOT_GAIA_CASE='^HB-(078|080|083)$' pnpm test:chat:gaia100` with the
+fixture model. Confirm live behavior in the next trusted integration run.
+These browser cases retain their original scoring rules.
