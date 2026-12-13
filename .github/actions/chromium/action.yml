@@ -1,0 +1,26 @@
+name: Prepare Chromium
+description: Verify the pinned Playwright browser and install missing system libraries on demand
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Chromium build and verify it starts
+      shell: bash
+      run: |
+        set -euo pipefail
+        pnpm --filter @hyperbot/chat exec playwright install chromium
+        verify_chromium() {
+          pnpm --filter @hyperbot/chat exec node --input-type=module -e '
+            import { chromium } from "playwright";
+            const browser = await chromium.launch({ timeout: 15000 });
+            try {
+              const page = await browser.newPage();
+              await page.setContent("<title>ready</title>");
+              if (await page.title() !== "ready") throw new Error("Chromium page failed");
+            } finally {
+              await browser.close();
+            }'
+        }
+        if ! verify_chromium; then
+          pnpm --filter @hyperbot/chat exec playwright install-deps chromium
+          verify_chromium
+        fi

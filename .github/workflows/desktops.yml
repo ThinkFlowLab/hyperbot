@@ -39,7 +39,7 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libreoffice-calc-nogui libreoffice-impress-nogui
-      - run: pnpm --filter @hyperbot/chat exec playwright install --with-deps chromium
+      - uses: ./.github/actions/chromium
       - run: docker build -t hyperbot-desktop:test apps/computer-image
       - run: pnpm build
       - run: pnpm build:chat
