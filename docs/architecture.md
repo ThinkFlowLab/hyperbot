@@ -186,3 +186,12 @@ Recovery checks in PR CI open a v1 database with the current SDK, replay its per
 Required PR CI publishes the deterministic cases as `base-test-results`. The separate [official DeepSeek workflow](../.github/workflows/deepseek.yml) verifies native compaction, memory capture and recall, budget limits, and granted tools against `deepseek-flash` when configured.
 
 Standalone private greetings under adaptive reply pacing use the two most recent eligible pinned notes and bypass Worker ranking. Messages with an attachment, quotation, group, automation trigger or a substantive follow-up use normal context preparation. The headless benchmark records submit-to-first-SDK-delta distributions for greetings and follow-ups at 0, 1,000 and 10,000 saved notes.
+
+### Memory deadlines
+
+SQLite schema 72 adds a nullable UTC deadline to each Bot note. Existing
+notes remain undated. The store filters expired rows before ranking, search
+limits and page offsets. A deadline crossed between export pages invalidates
+the cursor. Ordinary edits preserve the deadline. Expiration stops new
+retrieval. It leaves revision history and stored data intact. Owners can
+still delete an expired note by ID.

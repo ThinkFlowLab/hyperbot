@@ -87,3 +87,12 @@ export function migrateMemoryIndex(db: Sqlite): void {
     PRAGMA user_version = 71;
   `));
 }
+
+export function migrateMemoryExpiry(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('memories') WHERE name = 'expires_at'")) {
+      db.exec("ALTER TABLE memories ADD COLUMN expires_at TEXT");
+    }
+    db.exec("PRAGMA user_version = 72");
+  });
+}

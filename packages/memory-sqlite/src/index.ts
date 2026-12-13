@@ -11,20 +11,22 @@ export interface MemoryDatabase extends Pick<DatabaseSync, "prepare" | "exec"> {
 }
 
 
-type MemoryRow = Omit<Memory, "tags" | "pinned" | "createdFrom" | "updatedFrom"> & {
+type MemoryRow = Omit<Memory, "tags" | "pinned" | "createdFrom" | "updatedFrom" | "expiresAt"> & {
+  expiresAt: string | null;
   tags: string;
   pinned: number;
   createdFrom: string;
   updatedFrom: string;
 };
 const manual: MemorySource = { kind: "manual", userId: null, runId: null, actionId: null };
-const select = `SELECT m.id, m.bot_id AS botId, m.text, m.tags, m.visibility, m.pinned, m.version,
+const active = "m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)";
+const select = `SELECT m.expires_at AS expiresAt, m.id, m.bot_id AS botId, m.text, m.tags, m.visibility, m.pinned, m.version,
   first.at AS createdAt, first.source AS createdFrom, last.at AS updatedAt, last.source AS updatedFrom
   FROM memories m JOIN memory_revisions first ON first.memory_id = m.id AND first.version = 1
   JOIN memory_revisions last ON last.memory_id = m.id AND last.version = m.version`;
 
-function decode({ tags, pinned, createdFrom, updatedFrom, ...row }: MemoryRow): Memory {
-  return { ...row, tags: JSON.parse(tags) as string[], pinned: pinned === 1,
+function decode({ tags, pinned, expiresAt, createdFrom, updatedFrom, ...row }: MemoryRow): Memory {
+  return { ...row, ...(expiresAt === null ? {} : { expiresAt }), tags: JSON.parse(tags) as string[], pinned: pinned === 1,
     createdFrom: JSON.parse(createdFrom) as MemorySource, updatedFrom: JSON.parse(updatedFrom) as MemorySource };
 }
 
@@ -39,9 +41,9 @@ export class SqliteMemories implements PortableMemoryStore {
   constructor(private db: MemoryDatabase) {}
 
   listMemories(botId: string, limit = 500, visibility?: MemoryVisibility): Memory[] {
-    return this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.deleted_at IS NULL
+    return this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND ${active}
       ${visibility ? "AND m.visibility = ?" : ""} ORDER BY m.pinned DESC, m.rowid DESC LIMIT ?`,
-      ...(visibility ? [botId, visibility, limit] : [botId, limit])).map(decode);
+      botId, new Date().toISOString(), ...(visibility ? [visibility] : []), limit).map(decode);
   }
 
   exportMemoryPage(botId: string, cursor?: string) {
@@ -49,13 +51,15 @@ export class SqliteMemories implements PortableMemoryStore {
     if (cursor !== undefined && !match) return "invalid" as const;
     const offset = Number(match?.[2] ?? 0);
     return this.db.transaction(() => {
-      // Every edit increments version. Deleted notes remain as versioned tombstones.
-      const { revision } = this.db.get<{ revision: number }>(
-        "SELECT COALESCE(sum(version), 0) AS revision FROM memories WHERE bot_id = ?", botId)!;
-      const snapshot = createHash("sha256").update(JSON.stringify([botId, revision])).digest("hex");
+      // Expiry can change the visible set without a write. Use one cutoff for the cursor and the page.
+      const now = new Date().toISOString();
+      const { revision, expired } = this.db.get<{ revision: number; expired: number }>(
+        `SELECT COALESCE(sum(version), 0) AS revision, count(*) FILTER (WHERE expires_at <= ? AND deleted_at IS NULL) AS expired
+         FROM memories WHERE bot_id = ?`, now, botId)!;
+      const snapshot = createHash("sha256").update(JSON.stringify([botId, revision, expired])).digest("hex");
       if (match && match[1] !== snapshot) return "conflict" as const;
-      const rows = this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.deleted_at IS NULL
-        ORDER BY m.id LIMIT 201 OFFSET ?`, botId, offset);
+      const rows = this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND ${active}
+        ORDER BY m.id LIMIT 201 OFFSET ?`, botId, now, offset);
       const notes = rows.slice(0, 200).map(decode);
       return { notes, next: rows.length > notes.length ? `${snapshot}:${offset + notes.length}` : null };
     });
@@ -66,9 +70,9 @@ export class SqliteMemories implements PortableMemoryStore {
   }
 
   private memoryRows(botId: string, visibility?: MemoryVisibility) {
-    return this.db.prepare(`${select} WHERE m.bot_id = ? AND m.deleted_at IS NULL
+    return this.db.prepare(`${select} WHERE m.bot_id = ? AND ${active}
       ${visibility ? "AND m.visibility = ?" : ""} ORDER BY m.pinned DESC, m.rowid DESC`)
-      .iterate(...(visibility ? [botId, visibility] : [botId])) as Iterable<MemoryRow>;
+      .iterate(botId, new Date().toISOString(), ...(visibility ? [visibility] : [])) as Iterable<MemoryRow>;
   }
 
   memoryRevision(): number {
@@ -81,8 +85,8 @@ export class SqliteMemories implements PortableMemoryStore {
     const expression = terms.map(term => `"${term}"*`).join(" OR ");
     try {
       return this.db.all<MemoryRow>(`${select} JOIN memory_fts ON memory_fts.rowid = m.rowid
-        WHERE memory_fts MATCH ? AND m.bot_id = ? AND m.deleted_at IS NULL ${visibility ? "AND m.visibility = ?" : ""}
-        ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, ...(visibility ? [visibility] : [])).map(decode);
+        WHERE memory_fts MATCH ? AND m.bot_id = ? AND ${active} ${visibility ? "AND m.visibility = ?" : ""}
+        ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, new Date().toISOString(), ...(visibility ? [visibility] : [])).map(decode);
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("memory_fts")) throw error;
       return [...this.iterateMemories(botId, visibility)];
@@ -106,8 +110,8 @@ export class SqliteMemories implements PortableMemoryStore {
   findMemories(botId: string, exactTextOrId: string): Memory[] {
     const byId = this.get(botId, exactTextOrId);
     if (byId) return [byId];
-    return this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.deleted_at IS NULL AND m.text = ? LIMIT 2`,
-      botId, exactTextOrId).map(decode);
+    return this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND ${active} AND m.text = ? LIMIT 2`,
+      botId, new Date().toISOString(), exactTextOrId).map(decode);
   }
 
   addMemory(botId: string, text: string, settings: MemorySettings = {}, source: MemorySource = manual): Memory {
@@ -240,7 +244,7 @@ export class SqliteMemories implements PortableMemoryStore {
   }
 
   private get(botId: string, id: string): Memory | undefined {
-    const row = this.db.get<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.id = ? AND m.deleted_at IS NULL`, botId, id);
+    const row = this.db.get<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.id = ? AND ${active}`, botId, id, new Date().toISOString());
     return row && decode(row);
   }
 
