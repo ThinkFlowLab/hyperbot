@@ -14,6 +14,10 @@ const counters = `
     THEN COALESCE(SUM(json_extract(usage, '$.cached_input_tokens')), 0) END AS cachedInputTokens,
   COALESCE(SUM(json_extract(usage, '$.input_tokens')), 0) AS inputTokens,
   COALESCE(SUM(json_extract(usage, '$.output_tokens')), 0) AS outputTokens`;
+// Join a short list of participant IDs to the indexed call records.
+const participants = `JOIN (SELECT ? AS id, NULL AS attempt UNION ALL
+  SELECT child_id, attempt FROM subagent_tasks WHERE root_id = ?) s ON s.id = c.run_id
+  WHERE (? IS NULL OR COALESCE(s.attempt, c.attempt) = ?)`;
 const dimensions = {
   bot: "runs.bot_id",
   model: "c.model_id",
@@ -23,7 +27,7 @@ const dimensions = {
 const positive = (value: number | undefined) => value === undefined || (Number.isSafeInteger(value) && value >= 0);
 
 function validModelUsageLimit(limit: ModelUsageLimit): boolean {
-  return !!limit && ["server", "bot", "model", "user"].includes(limit.scope) && ["attempt", "day", "month"].includes(limit.period)
+  return !!limit && ["server", "bot", "model", "user"].includes(limit.scope) && ["attempt", "task", "day", "month"].includes(limit.period)
     && (limit.calls !== undefined || limit.tokens !== undefined) && positive(limit.calls) && positive(limit.tokens);
 }
 
@@ -58,6 +62,14 @@ export class ModelUsageStore {
     if (limit.period === "attempt") {
       counts = this.db.get<UsageCounts>(`SELECT ${counters} FROM agent_model_calls WHERE run_id = ? AND attempt = ?`,
         scope.runId, scope.attempt)!;
+    } else if (limit.period === "task") {
+      const parent = this.db.get<{ root: string; attempt: number }>(
+        "SELECT root_id AS root, attempt FROM subagent_tasks WHERE child_id = ?", scope.runId);
+      const root = parent?.root ?? scope.runId;
+      const attempt = parent?.attempt ?? scope.attempt;
+      counts = this.db.get<UsageCounts>(`SELECT ${counters} FROM agent_model_calls c ${participants}
+        AND (? = 0 OR c.model_id IS ?)`,
+        root, root, attempt, attempt, Number(limit.scope === "model"), scope.modelId)!;
     } else {
       const time = new Date(now);
       const start = Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), limit.period === "day" ? time.getUTCDate() : 1);
@@ -93,11 +105,7 @@ export class ModelUsageStore {
   }
 
   forRun(runId: string, attempt?: number): UsageReport {
-    // Join a short list of participant IDs to the indexed call records.
-    const scope = `JOIN (SELECT ? AS id, NULL AS attempt UNION ALL
-      SELECT child_id, attempt FROM subagent_tasks WHERE root_id = ?) s ON s.id = c.run_id
-      WHERE (? IS NULL OR COALESCE(s.attempt, c.attempt) = ?)`;
-    const sql = `FROM agent_model_calls c ${scope}`;
+    const sql = `FROM agent_model_calls c ${participants}`;
     const params = [runId, runId, attempt ?? null, attempt ?? null];
     const byModel = this.db.all<UsageReport["buckets"][number]>(`SELECT c.model_id AS key, ${counters}
       ${sql} GROUP BY c.model_id ORDER BY c.model_id`, ...params);
@@ -107,7 +115,7 @@ export class ModelUsageStore {
       COUNT(*) AS requests, COUNT(t.started_ms) AS started, COUNT(t.finished_ms) AS finished,
       COALESCE(SUM(MAX(0, t.finished_ms - t.started_ms)), 0) AS elapsedMs
       FROM tool_calls c LEFT JOIN step_timing t ON t.run_id = c.run_id AND t.kind = 'tool' AND t.step_id = c.id
-      ${scope} GROUP BY c.run_id, c.name ORDER BY c.run_id, c.name`, ...params);
+      ${participants} GROUP BY c.run_id, c.name ORDER BY c.run_id, c.name`, ...params);
     return { ...this.summarize(sql, params, "purpose"), byModel, byRun, tools };
   }
 

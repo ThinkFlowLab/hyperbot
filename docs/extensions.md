@@ -233,6 +233,18 @@ monthly limits reset at UTC boundaries. An attempt limit applies only to
 the current run attempt. User limits apply alongside server, Bot and model
 limits. Usage reports remain scoped to the requesting application.
 
+To share a budget across a coordinator and its private specialists, use
+`modelCapsPlugin({ server: [{ period: "task", calls: 24 }] })`. Each root
+attempt gets 24 calls in total, including calls from spawned and forked
+specialists. A specialist retry still spends its parent attempt's budget.
+A new root attempt, a group handoff or a separate task has its own allowance.
+
+Use the same period under `bots` or `users` to select which tasks receive
+the cap. Under `models`, only calls to the selected model count toward its
+task cap. Combine task and attempt limits to bound both the whole task and
+each participant. Use `runUsage(runId, attempt)` on the root to inspect
+the receipts by run and model.
+
 Call caps reserve a slot before dispatch, including parallel requests and calls whose usage is unknown. Token caps stop subsequent admissions once reported totals reach the cap. Requests already admitted may finish and report more tokens. The policy can target automation and background memory extraction with `automatedOnly`. The built-in safety cap still applies to each native execution. Profiles can apply different caps to server and Bot scopes, inspired by OpenMausBot's usage controls. [OpenMausBot usage documentation](https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#usage-and-costs)
 
 An extension wrapping the default context compressor or memory extractor should forward the optional model budget grant to the installed Agent Core provider. This keeps helper calls inside the same admission and reporting boundary.

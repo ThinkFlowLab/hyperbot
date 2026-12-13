@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import test from "node:test";
+import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
+import { Store } from "../packages/persistence/dist/store.js";
+import { Sqlite } from "../packages/persistence/dist/database.js";
+import { ModelUsageStore } from "../packages/persistence/dist/model-usage.js";
+import { testDirectory } from "./support/process.mjs";
+import { usageProfile } from "./support/usage.mjs";
+
+test("task limits pool specialist receipts by root attempt and respect model selection", async t => {
+  const path = join(await testDirectory(t, "task-budget-"), "state.sqlite");
+  const store = new Store(path);
+  const botId = store.createBot("Clerk", "Verify").id;
+  const create = () => store.enqueue(botId, null, "Verify", randomUUID()).run.id;
+  const root = create(), first = create(), second = create(), separate = create();
+  store.close();
+  const db = new Sqlite(path);
+  t.after(() => db.close());
+  const bind = db.prepare("INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role) VALUES (?,?,?,?, 'spawn','research')");
+  bind.run(first, root, 0, "a");
+  bind.run(second, root, 0, "b");
+  let limit = { scope: "bot", period: "attempt", calls: 1 };
+  const usage = new ModelUsageStore(db, { limits: () => [limit] });
+  const admit = (runId, callId, modelId = "main", attempt = 0) => db.transaction(() => usage.admit({
+    runId, botId, modelId, attempt, purpose: "agent", userId: "local-owner", appId: null, automated: false,
+  }, "execution", callId));
+  assert.equal(admit(root, "one"), true);
+  assert.equal(admit(first, "two", "helper"), true);
+  assert.equal(usage.forRun(root, 0).totals.calls, 2);
+  limit = { scope: "bot", period: "task", calls: 2 };
+  assert.equal(admit(first, "two", "helper"), true);
+  assert.equal(admit(second, "three"), false);
+  assert.equal(admit(root, "four"), false);
+  assert.equal(admit(separate, "five"), true);
+  assert.equal(admit(root, "six", "main", 1), true);
+  limit = { scope: "model", period: "task", calls: 2 };
+  assert.equal(admit(second, "seven", "helper"), true);
+  assert.equal(admit(root, "eight", "helper"), false);
+  usage.report(first, "execution", "two", { status: "known", input_tokens: 4, output_tokens: 3 });
+  limit = { scope: "server", period: "task", tokens: 7 };
+  assert.equal(admit(root, "nine"), false);
+  assert.equal(admit(second, "ten"), false);
+  const { totals } = usage.forRun(root, 0);
+  assert.deepEqual([totals.calls, totals.deniedCalls, totals.inputTokens, totals.outputTokens], [3, 5, 4, 3]);
+});
+
+test("an exhausted coordinator budget stops a private specialist before model dispatch", { timeout: 45_000 }, async t => {
+  const seen = [];
+  const { client, boot } = await nativeProduct(t, body => {
+    const { call, context, results } = modelTurn(body);
+    seen.push(context.current_request);
+    if (context.current_request === "New task") return answer("Ready");
+    if (!results.length) return call("start", "spawn_agent", { name: "read", task: "Read a receipt." });
+    return call("wait", "wait_agent", { name: "read" });
+  }, {
+    apiEnv: { HYPERBOT_MAX_ACTIVE_RUNS: "1" },
+    configure: async ({ directory }) => ({
+      HYPERBOT_PROFILE: await usageProfile(directory, { server: [{ period: "task", calls: 2 }] }),
+    }),
+  });
+  const bot = await client.createBot("Coordinator", "Use one specialist.");
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Check the receipt", randomUUID());
+  const final = await client.waitForRun(run.id, undefined, t.signal);
+  assert.equal(final.error, "model_budget_exceeded");
+  const { client: next } = await boot({ replaceWorker: true });
+  const [child] = await next.listSubagents(run.id);
+  assert.equal(child.error, "model_budget_exceeded");
+  const { totals, byRun } = await next.runUsage(run.id, 0);
+  assert.deepEqual([totals.calls, totals.deniedCalls], [2, 2]);
+  assert.equal(byRun.find(row => row.runId === child.id).calls, 0);
+  assert.equal(seen.length, 2);
+  const other = await next.createRun(bot.id, "New task", randomUUID());
+  assert.equal((await next.waitForRun(other.id, undefined, t.signal)).output, "Ready");
+});
