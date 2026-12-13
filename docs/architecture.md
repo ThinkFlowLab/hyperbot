@@ -111,6 +111,12 @@ can recompute the metadata. This cleanup does not change tool registrations
 or replay receipts. Recheck the cache and the Worker stream tests when
 upgrading Agent Core.
 
+The native Runner also holds registered callbacks. When a PersistentAgent
+stream closes, the Worker clears the outer DeepAgent and inner ReActAgent
+callback managers for that invocation. Each manager uses an instance
+namespace. Another run with the same Bot ID keeps its own callbacks.
+Paused executions resume through a new instance using host state.
+
 A fresh enqueue has attempt `0`. Eligible retries retain the run ID and create a new attempt. A client can bind cancellation, retry, or a run-specific takeover to the attempt it displayed.
 
 ### Private specialists
