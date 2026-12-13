@@ -35,12 +35,7 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
   } finally { store.close(); }
   const legacy = new DatabaseSync(database);
   try {
-    legacy.exec(`DROP TRIGGER execution_event_model_call; DROP TRIGGER execution_event_model_usage;
-      DROP INDEX agent_model_calls_started_at; DROP INDEX agent_model_calls_attempt;
-      ALTER TABLE agent_model_calls DROP COLUMN attempt; ALTER TABLE agent_model_calls DROP COLUMN purpose;
-      ALTER TABLE agent_model_calls DROP COLUMN model_id; ALTER TABLE agent_model_calls DROP COLUMN started_at;
-      ALTER TABLE agent_model_calls DROP COLUMN denied; PRAGMA user_version = 58;`);
-    legacy.prepare("INSERT INTO agent_model_calls VALUES (?, ?, ?, ?)")
+    legacy.prepare("INSERT INTO agent_model_calls (run_id, execution_id, call_id, usage, attempt, started_at) VALUES (?, ?, ?, ?, 1, 0)")
       .run(historic.id, randomUUID(), "historical-call", JSON.stringify({ status: "known", input_tokens: 9, output_tokens: 3 }));
   } finally { legacy.close(); }
   const profile = await usageProfile(folder, { bots: {

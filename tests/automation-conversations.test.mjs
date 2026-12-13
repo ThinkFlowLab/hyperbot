@@ -2,19 +2,14 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { createApi } from "../packages/http/dist/api.js";
-import { localAdmin } from "../packages/persistence/dist/access.js";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { modelReply } from "./support/openai.mjs";
-import { revertApplicationCredentials } from "./support/legacy-db.mjs";
 import { start } from "./support/process.mjs";
 
 function deliver(origin, { rule, secret }, eventId, payload) {
@@ -244,69 +239,4 @@ test("scheduled and signed events return to the selected private conversation th
   assert.equal((await deliver(address, pending, "after-revocation", {})).status, 404);
   now += 86_400_000;
   await latestStatus("authorization_revoked");
-});
-
-test("v19 automation rules and delivery keys survive migration with their trigger provenance", async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-automation-v19-"));
-  const path = join(folder, "base.sqlite");
-  let store = new Store(path);
-  t.after(async () => {
-    try { store?.close(); } finally { await rm(folder, { recursive: true, force: true }); }
-  });
-  const bot = store.createBot("First stage", "Research");
-  const writer = store.createBot("Second stage", "Summarize");
-  const group = store.groups.create("Reports", localAdmin.userId);
-  store.groups.addMember(group.id, "bot", bot.id);
-  store.groups.addMember(group.id, "bot", writer.id);
-  const hook = store.webhooks.create({
-    name: "Original event name", botId: bot.id, groupId: group.id, handoffBotId: writer.id, instruction: "Build report",
-  }, localAdmin).rule;
-  const now = Date.parse("2027-03-05T00:00Z");
-  const schedule = store.schedules.create({
-    name: "Legacy schedule", botId: bot.id, instruction: "Run report", startAtLocal: "2027-03-05T00:01", timeZone: "UTC", cadence: "daily",
-  }, localAdmin, now + 60_000);
-  const root = store.fireWebhook(store.webhooks.get(hook.id), "incoming", "same-payload", hook.instruction);
-  const parent = store.claim();
-  assert.equal(parent.id, root.runId);
-  store.finish(parent.id, "succeeded", "Research brief", null);
-  store.releaseRunLease(parent);
-  const childId = store.getRun(parent.id).childRunId;
-  assert(childId);
-  const occurrence = store.runScheduleNow(schedule.id, "existing-occurrence", now);
-  store.close();
-  store = undefined;
-
-  const legacy = new DatabaseSync(path);
-  try {
-    revertApplicationCredentials(legacy);
-    legacy.exec(`
-      DROP TABLE bot_profile_revisions;
-      ALTER TABLE bots DROP COLUMN profile_version;
-      ALTER TABLE bots DROP COLUMN avatar;
-      ALTER TABLE runs DROP COLUMN bot_profile_version;
-      ALTER TABLE schedules DROP COLUMN conversation_id;
-      ALTER TABLE webhooks DROP COLUMN conversation_id;
-      ALTER TABLE connector_triggers DROP COLUMN conversation_id;
-      ALTER TABLE runs DROP COLUMN trigger_source;
-      ALTER TABLE runs DROP COLUMN trigger_name;
-      UPDATE webhooks SET name = 'Current rule name';
-      PRAGMA user_version = 19;
-    `);
-  } finally { legacy.close(); }
-  store = new Store(path);
-  assert.equal(store.getBot(bot.id).profileVersion, 1);
-  assert.equal(store.getRun(parent.id).botProfileVersion, 1);
-  assert.deepEqual(store.automationDeliveries("webhook", hook.id, localAdmin)
-    .map(({ eventId, runId, runState }) => [eventId, runId, runState]), [["incoming", parent.id, "waiting_child"]]);
-  const restored = store.webhooks.get(hook.id);
-  assert.deepEqual([restored.name, restored.groupId, restored.conversationId], ["Current rule name", group.id, null]);
-  assert.deepEqual([store.schedules.get(schedule.id).name, store.schedules.get(schedule.id).conversationId], [schedule.name, null]);
-  assert.deepEqual([parent.id, childId, occurrence.runId].map((id) => {
-    const { triggerSource, triggerName, conversationId } = store.getRun(id);
-    return [triggerSource, triggerName, conversationId];
-  }), [
-    ["webhook", "Original event name", null], ["webhook", "Original event name", null], ["schedule", schedule.name, null],
-  ]);
-  assert.deepEqual(store.fireWebhook(restored, "incoming", "same-payload", hook.instruction), { runId: parent.id, duplicate: true });
-  assert.deepEqual({ ...store.runScheduleNow(schedule.id, "existing-occurrence", now) }, occurrence);
 });

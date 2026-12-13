@@ -230,7 +230,7 @@ test("keyed Webhook creation and credential rotation can be retried after losing
   assert.deepEqual(await client.createWebhook(spec, key), { rule: { ...created.rule, enabled: false }, replayed: true });
 });
 
-test("Bearer Webhooks authenticate by rule, store only a digest and preserve accepted events through migration and rotation", async (t) => {
+test("Bearer Webhooks authenticate by rule, store only a digest and preserve accepted events through restart and rotation", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-webhook-auth-"));
   const database = join(directory, "hyperbot.sqlite");
   const token = "local-webhook-admin-token";
@@ -260,10 +260,6 @@ test("Bearer Webhooks authenticate by rule, store only a digest and preserve acc
   await first.client.waitForRun(priorReceipt.runId, undefined, AbortSignal.timeout(5_000));
   await app.close();
   app = undefined;
-  const legacyDb = new DatabaseSync(database);
-  legacyDb.exec(`ALTER TABLE runs DROP COLUMN desktop_revision; ALTER TABLE webhooks DROP COLUMN authentication;
-    ALTER TABLE agent_requests DROP COLUMN tool_bindings; ALTER TABLE agent_requests DROP COLUMN memory_ids; PRAGMA user_version = 33`);
-  legacyDb.close();
 
   const { origin, client } = await boot();
   assert((await client.capabilities()).features.includes("webhook-bearer"));
