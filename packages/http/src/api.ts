@@ -237,7 +237,8 @@ export function createApi(options: Options) {
         ...(["bot-memory", "webhooks", "schedules", "local-tools"] as const).filter((feature) => features.enabled(feature))] : []),
       ...(principal.scopes.includes("bots") && webhookBearer ? ["webhook-bearer"] : []),
       ...(principal.scopes.includes("bots") && features.enabled("webhooks")
-        ? ["webhook-creation-idempotency", "webhook-rotation-idempotency"] : []),
+        ? ["webhook-creation-idempotency", "webhook-rotation-idempotency",
+          ...(store.webhooks.supportsConditions ? ["webhook-conditions"] : [])] : []),
       ...(principal.scopes.includes("bots") && features.enabled("schedules") ? ["schedule-creation-idempotency"] : []),
       ...(principal.scopes.includes("bots") && principal.scopes.includes("connections") && connectorTriggersEnabled
         ? ["connector-trigger-creation-idempotency"] : []),

@@ -92,6 +92,7 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
   assert(!installed.features.includes("app-connections"));
   assert(installed.features.includes("desktop-cua"));
   assert(!installed.features.includes("webhooks"));
+  assert(!installed.features.includes("webhook-conditions"));
   const awake = await full.wakeComputer(bot.id);
   assert.equal(awake.id, computer.id);
   assert.equal(awake.width, 900);

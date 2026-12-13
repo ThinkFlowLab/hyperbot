@@ -96,3 +96,12 @@ export function migrateMemoryExpiry(db: Sqlite): void {
     db.exec("PRAGMA user_version = 72");
   });
 }
+
+export function migrateWebhookConditions(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('webhooks') WHERE name = 'match_condition'")) {
+      db.exec("ALTER TABLE webhooks ADD COLUMN match_condition TEXT");
+    }
+    db.exec("PRAGMA user_version = 73");
+  });
+}

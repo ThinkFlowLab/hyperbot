@@ -61,6 +61,18 @@ admitted request lacks cache data, the aggregate is null. Older servers may
 omit the field. `calls` counts admitted requests, including unknown and
 unreported calls. Denied calls consume no tokens.
 
+## Conditional webhooks
+
+Before sending a `condition` to `POST /v1/webhooks` or the webhook spec in
+`POST /v1/automations`, check for `webhook-conditions` in `GET /v1/capabilities`.
+Older servers may silently ignore unknown fields. The TypeScript SDK checks
+this feature before either creation call. Omit the condition for existing
+behavior. See [webhook conditions and delivery responses](automation.md#webhooks).
+
+SQLite schema 73 adds a nullable match condition. Existing rules remain
+unconditional. Custom stores should advertise `webhooks.supportsConditions`
+only when they persist the rule and check it atomically before dispatch.
+
 ## Trusted host execution
 
 Install `trustedHostExecutionPlugin` from `@hyperbot/execution` in the server or embedded profile. Each configured

@@ -183,6 +183,10 @@ test("keyed Webhook creation and credential rotation can be retried after losing
   assert.deepEqual(await client.listWebhooks(), [created.rule]);
   await assert.rejects(client.createWebhook({ ...spec, authentication: "hmac-sha256" }, key), { status: 409, code: "idempotency_conflict" });
   await app.close();
+  // Recreate the previous table layout with a saved creation receipt.
+  const previous = new DatabaseSync(database);
+  try { previous.exec("ALTER TABLE webhooks DROP COLUMN match_condition; PRAGMA user_version = 72"); }
+  finally { previous.close(); }
   let restarted = await open();
   client = restarted.client;
   assert.deepEqual(await client.createWebhook(spec, key), { rule: created.rule, replayed: true });
@@ -420,4 +424,64 @@ test("asynchronous Webhook verification rechecks credentials, rules and request 
   assert([undefined, 503].includes(await unfinished));
   await closing;
   assert.equal(requests.length, 2);
+});
+
+test("conditional webhooks authenticate before filtering and keep accepted IDs across restart", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "hyperbot-condition-"));
+  const token = "local-conditional-webhook";
+  const requests = [];
+  let app;
+  t.after(async () => {
+    await app?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  async function boot() {
+    const store = new Store(join(directory, "state.sqlite"));
+    app = createApi({ token, store, memories: store, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+      runtime: { async execute(request) {
+        requests.push(request.input);
+        return { protocol: 1, runId: request.runId, output: "Published" };
+      } } });
+    const origin = await app.listen({ port: 0, host: "127.0.0.1" });
+    return { client: new HyperbotClient(origin, token), origin };
+  }
+  const { client, origin } = await boot();
+  const bot = await client.createBot("Releases", "Check releases");
+  const condition = { field: "build.status", equals: "1" };
+  const spec = { botId: bot.id, name: "Successful builds", instruction: "Report", payloadFields: [condition.field], condition };
+  await assert.rejects(client.createWebhook({ ...spec, botId: "missing" }), { status: 404 });
+  const hook = await client.createWebhook(spec, "build-rule");
+  assert.deepEqual(hook.rule.condition, condition);
+  for (const invalid of [null, {}, { field: "secret", equals: "1" }, { ...condition, equals: 1 }, { ...condition, or: true }]) {
+    await assert.rejects(client.createWebhook({ ...spec, condition: invalid }), { status: 400 });
+  }
+  await assert.rejects(client.createWebhook({ ...spec, condition: undefined }, "build-rule"), { status: 409 });
+  const send = (body, options) => delivery(origin, hook, "build-1", body, options);
+  assert.equal((await send("{}", { signBody: "[]" })).status, 401);
+  for (const body of ["{}", '{"build":{"status":"1"}}', '{"build.status":1}', '{"build.status":" 1"}']) {
+    assert.equal((await send(body)).status, 204);
+  }
+  assert.deepEqual(await client.webhookHistory(hook.rule.id), []);
+  const body = '{"build.status":"1","private":"omit"}';
+  const accepted = await send(body);
+  assert.equal(accepted.status, 202);
+  const { runId } = await accepted.json();
+  await client.waitForRun(runId, undefined, t.signal);
+  await app.close();
+  const next = await boot();
+  assert.deepEqual(await next.client.listWebhooks(), [hook.rule]);
+  assert.deepEqual(await next.client.createAutomation("webhook", spec, "build-rule"), { rule: hook.rule, replayed: true });
+  assert.equal((await delivery(next.origin, hook, "build-1", "{}")).status, 409);
+  assert.deepEqual(await (await delivery(next.origin, hook, "build-1", body)).json(), { runId, duplicate: true });
+  assert.equal((await delivery(next.origin, hook, "build-2", "{}")).status, 204);
+  assert.equal(requests.length, 1);
+  assert(!requests[0].includes("omit"));
+  await next.client.disableWebhook(hook.rule.id);
+  assert.equal((await delivery(next.origin, hook, "build-3", "{}")).status, 404);
+  const older = new HyperbotClient(origin, token, { fetch: async url => {
+    assert.equal(new URL(url).pathname, "/v1/capabilities");
+    return Response.json({ features: [] });
+  } });
+  await assert.rejects(older.createWebhook(spec), /webhook-conditions/);
+  await assert.rejects(older.createAutomation("webhook", spec, "key"), /webhook-conditions/);
 });
