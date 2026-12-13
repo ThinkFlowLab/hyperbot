@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -10,13 +9,12 @@ import { chromium } from "playwright";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { modelReply } from "../../../tests/support/openai.mjs";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
-import { start, stop } from "../../../tests/support/process.mjs";
+import { testDirectory, spawnApi, spawnWorker, start, stop } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
 import { createChatApp } from "../dist/server.js";
 
 test("the team runs private drafts in parallel and publishes only the coordinator reply", { timeout: 55_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-team-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-team-");
   const imports = ["group-routing", "group-team"].map(packageName =>
     JSON.stringify(pathToFileURL(resolve(`packages/${packageName}/dist/index.js`)).href));
   const extension = join(folder, "team.mjs");
@@ -73,15 +71,9 @@ test("the team runs private drafts in parallel and publishes only the coordinato
   const apiToken = randomUUID();
   const workerToken = randomUUID();
   const accessKey = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "team-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "team-fixture", url: `http://127.0.0.1:${model.address().port}/v1`, key: "local-fixture" });
   const profile = await writeProfile(folder, [extension]);
-  const openHost = () => start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_PROFILE: profile, HYPERBOT_DB: join(folder, "state.sqlite"),
-  }, "Hyperbot API listening at ");
+  const openHost = () => spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const host = await openHost();
   const client = new HyperbotClient(host.address, apiToken);
   const group = await client.createGroup("Research team");

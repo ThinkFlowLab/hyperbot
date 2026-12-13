@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -10,14 +8,13 @@ import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
-import { modelReply } from "../../../tests/support/openai.mjs";
-import { start, stop } from "../../../tests/support/process.mjs";
+import { startFakeModel, modelReply } from "../../../tests/support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker, stop } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
 import { createChatApp } from "../dist/server.js";
 
 test("group routing is visible in Chat and idempotent through SDK replay and restart", { timeout: 55_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-group-routing-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-group-routing-");
   const extension = join(folder, "routing.mjs");
   const router = pathToFileURL(resolve("packages/group-routing/dist/index.js")).href;
   await writeFile(extension, `
@@ -30,28 +27,19 @@ test("group routing is visible in Chat and idempotent through SDK replay and res
       },
     })] };
   `);
-  const model = createServer(async (req, res) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+  const model = await startFakeModel(t, (body, res) => {
     const participation = body.messages.some(({ content }) => typeof content === "string"
       && content.includes('"decision":"ignore|respond|intervene"'));
     modelReply(res, body, { role: "assistant", content: participation
       ? '{"decision":"respond","effort":"quick","reason":"fixture"}' : "I received the group request." },
     { id: randomUUID(), model: "routing-fixture" });
   });
-  await new Promise(resolve => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => model.close(resolve)));
   const apiToken = randomUUID();
   const workerToken = randomUUID();
   const accessKey = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "routing-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "routing-fixture", url: model.url, key: "local-fixture" });
   const profile = await writeProfile(folder, [extension]);
-  const openHost = () => start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_PROFILE: profile, HYPERBOT_DB: join(folder, "state.sqlite"),
-  }, "Hyperbot API listening at ");
+  const openHost = () => spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const host = await openHost();
   const client = new HyperbotClient(host.address, apiToken);
   const group = await client.createGroup("Routing test");

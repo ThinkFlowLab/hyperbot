@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { modelReply, startModelStream } from "../../../tests/support/openai.mjs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
@@ -18,7 +17,7 @@ import { Store } from "../../../packages/persistence/dist/store.js";
 import { FeatureSwitches } from "../../../packages/persistence/dist/features.js";
 import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
-import { start } from "../../../tests/support/process.mjs";
+import { testDirectory, spawnApi, spawnWorker, start } from "../../../tests/support/process.mjs";
 import { conversationScheduleProfile } from "../../../tests/support/conversation-schedule.mjs";
 import { writePerformanceReport } from "../../../tests/support/performance.mjs";
 import { createChatApp } from "../dist/server.js";
@@ -225,14 +224,8 @@ test("an application group answers without a mention and hands off to a teammate
   t.after(() => allowReview.resolve());
   const review = "Review this poem: Moonlight crosses the quiet river.";
   const model = await fixtureModel(t, (prompt) => prompt === review ? allowReview.promise : undefined);
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "deepseek-v4-flash",
-    HYPERBOT_MODEL_URL: model.base, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: adminToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_DB: ":memory:", HYPERBOT_PROFILE: "application",
-  }, "Hyperbot API listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "deepseek-v4-flash", url: model.base, key: "local-fixture" });
+  const server = await spawnApi(t, worker, { api: adminToken, worker: workerToken }, ":memory:", { HYPERBOT_PROFILE: "application" });
   const client = new HyperbotClient(server.address, adminToken);
   const { id: groupId } = await client.createGroup("Routing room");
   const first = await client.createBot("Atlas", "Answer the group.");
@@ -311,14 +304,8 @@ test("an application group answers without a mention and hands off to a teammate
 
 test("a standalone greeting in a long private chat can answer without waiting for compaction", { timeout: 30_000 }, async (t) => {
   const model = await fixtureModel(t);
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "deepseek-v4-flash",
-    HYPERBOT_MODEL_URL: model.base, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: adminToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_DB: ":memory:", HYPERBOT_PROFILE: "application",
-  }, "Hyperbot API listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "deepseek-v4-flash", url: model.base, key: "local-fixture" });
+  const server = await spawnApi(t, worker, { api: adminToken, worker: workerToken }, ":memory:", { HYPERBOT_PROFILE: "application" });
   const client = new HyperbotClient(server.address, adminToken);
   const bot = await client.createBot("Atlas", "Answer the current message.");
   const conversation = await client.createConversation(bot.id);
@@ -352,14 +339,8 @@ test("a standalone greeting in a long private chat can answer without waiting fo
 test("Chat sends plain follow-ups to the current Agent Core run in private and group conversations", { timeout: 38_000 }, async (t) => {
   let releaseProgress;
   const model = await fixtureModel(t, undefined, () => releaseProgress.promise);
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "chat-fixture",
-    HYPERBOT_MODEL_URL: model.base, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: adminToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_DB: ":memory:", HYPERBOT_PROFILE: "application",
-  }, "Hyperbot API listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "chat-fixture", url: model.base, key: "local-fixture" });
+  const server = await spawnApi(t, worker, { api: adminToken, worker: workerToken }, ":memory:", { HYPERBOT_PROFILE: "application" });
   const client = new HyperbotClient(server.address, adminToken);
   const bot = await client.createBot("Planner", "Help the user prepare a briefing.", { enabledTools: ["ask_user", "save_text_artifact"] });
   const privateChat = await client.createConversation(bot.id);
@@ -425,22 +406,15 @@ test("Chat sends plain follow-ups to the current Agent Core run in private and g
 });
 
 test("Chat previews and approves a follow-up proposed in a conversation", { timeout: 32_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-chat-follow-up-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-chat-follow-up-");
   const database = join(folder, "state.sqlite");
   const store = new Store(database);
   const planner = store.createBot("Planner", "Help arrange a follow-up.");
   store.close();
   const profile = await conversationScheduleProfile(folder, [planner.id]);
   const model = await fixtureModel(t);
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: "chat-fixture",
-    HYPERBOT_MODEL_URL: model.base, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: adminToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile,
-  }, "Hyperbot API listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "chat-fixture", url: model.base, key: "local-fixture" });
+  const server = await spawnApi(t, worker, { api: adminToken, worker: workerToken }, database, { HYPERBOT_PROFILE: profile });
   const chat = createChatApp({ baseUrl: server.address, credential: adminToken, accessKey });
   t.after(() => chat.close());
   const website = await chat.listen({ port: 0, host: "127.0.0.1" });
@@ -490,11 +464,7 @@ test("the chat preview updates in place and catches up while PersistentAgent is 
     finish.resolve();
     await new Promise((resolve) => model.close(resolve));
   });
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    HYPERBOT_MODEL: "preview-fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-    HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "preview-fixture", url: `http://127.0.0.1:${model.address().port}/v1`, key: "local-fixture" });
   const store = new Store(":memory:");
   const base = createApi({
     store, token: adminToken, runtime: new WorkerRuntime(new URL(worker.address), workerToken),
@@ -1029,11 +999,9 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
     input: async (id, event) => { inputs.push({ id, event }); }, clearClipboard: async () => {},
   };
   const model = await fixtureModel(t);
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    HYPERBOT_MODEL: "chat-fixture", HYPERBOT_MODEL_URL: model.base, HYPERBOT_MODEL_KEY: "local-fixture",
+  const worker = await spawnWorker(t, workerToken, { name: "chat-fixture", url: model.base, key: "local-fixture" }, {
     HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
-  }, "Hyperbot worker listening at ");
+  });
   const store = new Store(":memory:", undefined, {
     id: "chat-publisher", version: "1",
     publish(publication, commit) {
@@ -1072,8 +1040,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   const serviceChat = createChatApp({ baseUrl, accessKey, credential: serviceCredential });
   t.after(() => serviceChat.close());
   const serviceWebsite = await serviceChat.listen({ host: "127.0.0.1", port: 0 });
-  const accountDirectory = await mkdtemp(join(tmpdir(), "hyperbot-chat-accounts-"));
-  t.after(() => rm(accountDirectory, { recursive: true, force: true }));
+  const accountDirectory = await testDirectory(t, "hyperbot-chat-accounts-");
   const accountFile = join(accountDirectory, "accounts.json");
   await writeFile(accountFile, JSON.stringify([{ credential, accessKey }, { credential: peerCredential, accessKey: peerKey }]), { mode: 0o600 });
   const chat = await start(t, process.execPath, "apps/chat/dist/main.js", {
