@@ -24,7 +24,7 @@ Resolve extension paths relative to the profile file. The same profile can be us
 
 ## Tool discovery and memory references
 
-A tool definition may specify `discovery: "deferred"` to expose its schema after the Agent Core `tool_search` selects it. Use `"eager"` for a tool needed on the first turn. Omitting the field or selecting `"auto"` uses the built-in policy for app catalogs and Computer Shell. Execution grants, schema checks and approvals apply to all three modes.
+A tool definition may specify `discovery: "deferred"` to expose its schema after the Agent Core `tool_search` selects it. Use `"eager"` for a tool needed on the first turn. Omitting the field or selecting `"auto"` uses the built-in policy for [connector catalogs](#tool-discovery-and-large-results) and Computer Shell. Execution grants, schema checks and approvals apply to all three modes.
 
 Tools that reveal saved Bot notes return `memoryReferences: [{ id, version, text }]` alongside `content`. Include each note shown to the model, with the displayed text from the same authorized revision. The host persists the references with the tool result and rechecks them before continuing. A replacement for `search_bot_memory` may also use the existing JSON `matches` envelope. A tool with custom formatting supplies explicit references, including an empty array for zero matches.
 
@@ -423,7 +423,11 @@ For an additional render check, call `pptxPlugin({ renderer: libreOfficePptxRend
 
 ## Tool discovery and large results
 
-When more than eight granted app tools use names such as `GITHUB_LIST_ISSUES`, the Agent Core Worker initially shows `tool_search` in place of those schemas. The model also sees a bounded catalog of granted deferred tool names. Groups that exceed its space budget show a count and a browse command. Use `list:all` or `list:<group>` to browse names without loading schemas, and follow the returned query to read the next page. Use a full name, `select:name_a,name_b`, or BM25 keyword search to load the matching schemas and call the tools by their original names. Existing permissions and approvals still apply. An explicit discovery mode on a regular tool overrides the automatic naming rule. See [tool discovery and memory references](#tool-discovery-and-memory-references).
+For a regular run the Worker counts granted MCP names (`mcp_…`) and uppercase app names such as `GITHUB_LIST_ISSUES` together. With eight or fewer, their automatic schemas stay visible. Above eight, the model uses Agent Core `tool_search` to load those schemas on demand. The rule uses exposed names, including matching local aliases. It excludes denied tools. Explicit eager and deferred modes still control the corresponding schema.
+
+For example, with seven MCP tools and two app tools, set a local report tool to `discovery: "deferred"`. One search for `select:GITHUB_LIST_ISSUES,mcp_board_read_0,local_report` can load all three for the next turn. The host still checks each call. This reduces the schemas sent to the model and does not skip connector initialization.
+
+The model also sees a bounded catalog of granted deferred tool names. Groups that exceed its space budget show a count and a browse command. Use `list:all` or `list:<group>` to browse names without loading schemas, and follow the returned query to read the next page. Use a full name, `select:name_a,name_b`, or BM25 keyword search to load the matching schemas and call the tools by their original names. Existing permissions and approvals still apply. See [tool discovery and memory references](#tool-discovery-and-memory-references).
 
 For read-only host tools, the Worker distinguishes returned content, explicitly empty results, and read failures. It prompts the model to change sources or finish when successive reads supply no new evidence. Before answering with deferred tools enabled, the model checks each requested item and names any unresolved items.
 

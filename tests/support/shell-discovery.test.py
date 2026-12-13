@@ -44,6 +44,16 @@ class ShellDiscovery(unittest.IsolatedAsyncioTestCase):
         params = self.params(names, ["denied_report"], {names[0]: "eager", names[1]: "deferred", names[2]: "deferred"})
         self.assertEqual([tool["name"] for tool in params["tools"]], ["lookup_report"])
 
+    def test_mixed_catalog_counts_only_granted_connectors(self):
+        apps = ["GITHUB_LIST_ISSUES", "GMAIL_READ"]
+        mcp = [f"mcp_board_read_{i}" for i in range(9)]
+        self.assertIsNone(self.params(mcp[:8]))
+        self.assertIsNone(self.params(apps + mcp[:7], [apps[0]]))
+        self.assertIsNone(self.params(["local_read", *mcp[:8]]))
+        self.assertEqual(HostToolDiscoveryRail(**self.params(mcp)).names, set(mcp))
+        mixed = self.params(apps + mcp, [apps[1]], {mcp[0]: "eager"})
+        self.assertEqual(HostToolDiscoveryRail(**mixed).names, {apps[0], *mcp[1:]})
+
     def test_denied_tools_do_not_enter_index(self):
         self.assertIsNone(self.params(["computer_shell", "sandbox_python"], ["computer_shell"]))
         apps = [f"APP_READ_{i}" for i in range(10)]

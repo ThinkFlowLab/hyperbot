@@ -16,7 +16,7 @@ from read_evidence import FINAL_CHECK
 
 DISCOVERY_RAIL = "hyperbot_tool_discovery"
 SEARCH = ToolSearchTool.TOOL_NAME
-APP_TOOL = re.compile(r"[A-Z][A-Z0-9]+_[A-Z0-9_]+")
+CONNECTOR_TOOL = re.compile(r"[A-Z][A-Z0-9]+_[A-Z0-9_]+|mcp_[A-Za-z0-9_-]+")
 MCP_PREFIX = re.compile(r"mcp(?:__[a-zA-Z0-9_-]+?__|_[a-zA-Z0-9-]+_)")
 CATALOG_CHAR_LIMIT = 4000
 CATALOG_PAGE_SIZE = 15
@@ -115,12 +115,12 @@ def discovery_params(request):
         return None
     permitted = [tool for tool in request.tools if tool.name not in denied]
     catalog = getattr(request, "toolCatalog", None)
-    defer_apps = sum(bool(APP_TOOL.fullmatch(tool.name)) for tool in permitted) > 8
+    defer_connectors = sum(bool(CONNECTOR_TOOL.fullmatch(tool.name)) for tool in permitted) > 8
     candidates = [
         {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
         for tool in permitted if (catalog or tool.discovery == "deferred" or
                                   (tool.discovery == "auto" and
-                                   (tool.name == "computer_shell" or (defer_apps and APP_TOOL.fullmatch(tool.name)))))
+                                   (tool.name == "computer_shell" or (defer_connectors and CONNECTOR_TOOL.fullmatch(tool.name)))))
     ]
     if catalog:
         candidates.extend(entry.model_dump() for entry in catalog.entries if entry.name not in denied)
