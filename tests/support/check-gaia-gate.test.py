@@ -61,7 +61,7 @@ class OfficialGaiaGateTest(unittest.TestCase):
 
     def test_dashboard_records_score_and_gate_outcome_independently(self):
         env = {
-            "GITHUB_REPOSITORY": "Birfy/hyperbot", "GITHUB_SHA": "a" * 40,
+            "GITHUB_REPOSITORY": "ThinkFlowLab/hyperbot", "GITHUB_SHA": "a" * 40,
             "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
             "GITHUB_SERVER_URL": "https://github.com", "CREDENTIALS_OUTCOME": "success",
         }

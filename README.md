@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Birfy/hyperbot/actions/workflows/ci.yml"><img src="https://github.com/Birfy/hyperbot/actions/workflows/ci.yml/badge.svg?branch=main" alt="Hyperbot CI"></a>
+  <a href="https://github.com/ThinkFlowLab/hyperbot/actions/workflows/ci.yml"><img src="https://github.com/ThinkFlowLab/hyperbot/actions/workflows/ci.yml/badge.svg?branch=main" alt="Hyperbot CI"></a>
 </p>
 
 Each Bot has its own instructions, memory, tools, and Computer. In chat it can search its saved preferences and agreements across conversations. Build on the TypeScript SDK, HTTP API, or resumable SSE. The headless runtime uses openJiuwen Agent Core’s `PersistentAgent` and ships with optional Chat and Task Workbench apps.

@@ -9,7 +9,7 @@ Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12. Obtain a credential for a
 ## Start the personal service
 
 ```sh
-git clone --branch v0.0.2 https://github.com/Birfy/hyperbot.git
+git clone --branch v0.0.2 https://github.com/ThinkFlowLab/hyperbot.git
 cd hyperbot
 pnpm install --frozen-lockfile
 pnpm build
