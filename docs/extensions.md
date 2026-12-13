@@ -209,7 +209,7 @@ A downstream plugin can contribute a synchronous selector to `runHookServices.po
 
 Agent Core records a receipt for each admitted model call and reports tokens when the provider supplies them. Receipts include Agent execution, native context compaction and Bot memory extraction. Receipts store model and call metadata along with token counts. Chat shows current-month usage. Apps use `usage({ from, to, botId, groupBy })` for the submitting user and application scope and `runUsage(runId, attempt)` for a task in that scope. Dates are inclusive UTC days based on model-call admission. Groups include `bot`, `model`, `purpose` and `day`. Older runs retain existing token data in their run reports. Date-range totals use calls with a timestamp, which are recorded after the migration.
 
-Add `modelCapsPlugin` in a profile extension to set server and Bot limits. Custom plugins provide `usageServices.policy` and select limits from the authorized model call scope.
+Add `modelCapsPlugin` in a profile extension to set server, Bot and model limits. Daily and monthly model limits pool calls across Bots using that model ID, including private specialists. All matching limits apply. An attempt limit counts calls in that run attempt. Custom plugins provide `usageServices.policy` and select limits from the authorized model call scope.
 
 ```ts
 import { modelCapsPlugin } from "@hyperbot/usage";
@@ -218,6 +218,7 @@ export default {
   apiVersion: 1, id: "my-caps", version: "1",
   plugins: [modelCapsPlugin({
     server: [{ period: "month", tokens: 1_000_000 }],
+    models: { "worker-small": [{ period: "day", calls: 300 }] },
     bots: { "your-bot-id": [{ period: "attempt", calls: 8 }, { period: "day", calls: 100, automatedOnly: true }] },
   })],
 };
