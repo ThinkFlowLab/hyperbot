@@ -16,7 +16,7 @@ SETTINGS = ("dataset_revision", "questions_sha256", "scorer_revision", "scorer_s
             "concurrency", "run_timeout_ms", "agent_core_version")
 
 
-def measurement(summary, provenance):
+def validated_settings(summary, provenance):
     if summary.get("attempt") != 1 or provenance.get("attempt") != 1:
         raise ValueError("Explicit first-pass records required")
     check(summary, 1)
@@ -36,6 +36,11 @@ def measurement(summary, provenance):
             valid = isinstance(value, str) and (key == "desktop_image" or value.strip())
         if not valid:
             raise ValueError(f"Invalid setting: {key}")
+    return {key: provenance[key] for key in SETTINGS}
+
+
+def measurement(summary, provenance):
+    validated_settings(summary, provenance)
     states = summary["states"]
     if (summary["infrastructure"]["tasks"] != 0 or sum(states.values()) != 165
             or any(type(count) is not int or count < 0 for count in states.values())

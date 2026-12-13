@@ -59,6 +59,42 @@ class GaiaComparisonTest(unittest.TestCase):
                 if complete:
                     self.assertEqual(json.loads(result.stdout)["cost_reduction_percent"], 0)
 
+    def test_stability_matches_task_ids_without_exporting_them(self):
+        with TemporaryDirectory() as directory:
+            before, after = [Path(directory) / name for name in ["before", "after"]]
+            summary, source = self.pair()
+            del summary["efficiency"]
+            rows = [f"private-{i},succeeded,True,{i < 149},{i},2" for i in range(165)]
+
+            def write(path, cases, metadata):
+                path.mkdir(exist_ok=True)
+                (path / "summary.json").write_text(json.dumps(summary))
+                (path / "provenance.json").write_text(json.dumps(metadata))
+                (path / "scores.csv").write_text(
+                    "task_id,state,browser_verified,correct,elapsed_ms,model_calls\n" + "\n".join(cases))
+
+            def run(expected):
+                result = subprocess.run([sys.executable, tool.with_name("gaia-stability.py"), before, after],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertNotIn("private-", result.stdout + result.stderr)
+                return result.stdout
+
+            write(before, rows, source)
+            rows[0] = rows[0].replace("True,True", "True,False")
+            rows[-1] = rows[-1].replace("True,False", "True,True")
+            write(after, reversed(rows), source)
+            report = json.loads(run(0))[1]
+            self.assertEqual([report[k] for k in ("gained", "lost", "p50_ms", "p95_ms", "model_calls")],
+                             [1, 1, 82, 156, 330])
+            for change in [{"model": "other"}, {"attempt": 2}, {"modified": True}]:
+                write(after, rows, {**source, **change})
+                self.assertEqual(run(1), "")
+            for invalid in [rows[1], rows[0].replace("-0", "-999"), rows[0].replace("True", "False"),
+                            rows[0].replace("False", "True"), rows[0].replace(",0,", ",-1,")]:
+                write(after, [invalid, *rows[1:]], source)
+                self.assertEqual(run(1), "")
+
     def test_history_requires_comparable_first_passes(self):
         with TemporaryDirectory() as directory:
             paths = [Path(directory) / name for name in ["before", "after"]]

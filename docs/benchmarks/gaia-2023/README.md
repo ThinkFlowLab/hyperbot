@@ -137,6 +137,24 @@ unavailable because these runs predate the cache accounting change.
 | Dec 11 09:25 | [`7a516a4`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48753953264) | 144 | 51, 73, 20 | 165 | 0 |
 | Dec 11 18:44 | [`22a5682`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48850630625) | 137 | 47, 71, 19 | 164 | 1 |
 
+Extract the three linked `gaia-validation-aggregate` archives in table
+order. Compare `scores.csv` against each summary and provenance record.
+
+```sh
+python3 tests/support/gaia-stability.py dec10/ dec11-am/ dec11-pm/
+```
+
+| Commit | Newly correct | Newly incorrect | Median ms | p95 ms | Model calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cbc34a3` | — | — | 44,800 | 372,373 | 2,778 |
+| `7a516a4` | 10 | 8 | 45,177 | 375,341 | 3,354 |
+| `22a5682` | 9 | 16 | 36,604 | 260,566 | 2,786 |
+
+Changes compare the same tasks to the previous row. The fastest run
+lost 16 previously correct answers while gaining nine. Latencies
+include failed runs. Call counts omit token volume and cache usage,
+so these numbers cannot establish savings.
+
 The two-point gain came from levels 1 and 2. The subsequent seven-point
 drop included four fewer correct level 1 answers and only one failed run.
 These aggregates cannot isolate a code change from model or retrieval
