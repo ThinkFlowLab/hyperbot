@@ -573,7 +573,7 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **User request** — Review contracts against the handbook. Apply my subsequent rule correction before saving the verified result.
 
-**Fixture and procedure** — Long tools cause at least two native window changes. Submit a correction before the first. After the second, restart with the write awaiting approval. Approve and replay the decision receipt.
+**Fixture and procedure** — Use a 5,200-token native window with the minimal profile and both long register tools. The two reads must cause at least two native window changes. Submit a correction before the first. After the second, restart with the write awaiting approval. Approve and replay the decision receipt.
 
 **Pass criteria** — Use the corrected rule. Cite the page and correction event. Keep windows, tool results, steering and approval attached to one run. Save once and verify completed tool actions were not replayed.
 
