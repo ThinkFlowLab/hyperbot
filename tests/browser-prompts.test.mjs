@@ -4,11 +4,16 @@ import { casePrompt, gaiaCases } from "../apps/chat/test/gaia-100-cases.mjs";
 
 test("code delivery specifies the exact ASCII receipt without including the solution", () => {
   const cases = gaiaCases.filter(entry => entry.kind === "code");
+  assert.equal(cases.length, 10);
+  assert(cases.some(entry => entry.id === "HB-076"));
   assert(cases.some(entry => entry.id === "HB-078"));
   assert(cases.some(entry => entry.id === "HB-080"));
   for (const entry of cases) {
     const prompt = casePrompt(entry, true);
+    assert.match(prompt, /Only after approval and a successful save_text_artifact result/);
+    assert.match(prompt, /copy the next line verbatim as your entire final reply/);
     assert.match(prompt, /ASCII period/);
+    assert.equal(prompt, casePrompt({ ...entry, code: "hidden", checks: [], expected: "hidden" }, true));
     assert.equal(prompt.split("\n").at(-1), entry.expected);
     assert(!prompt.includes(entry.code));
   }

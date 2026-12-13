@@ -115,6 +115,18 @@ The default local recording directory is `test-results/gaia-100/cases`. Recordin
 Set `HYPERBOT_GAIA_INCLUDE_REASONING=1` to run all 100 repository cases, including HB-001 through HB-010. Unset `HYPERBOT_GAIA_CASE` for an unfiltered run. The browser runner writes a case plan for the selected cases into the recording directory.
 
 
+### Code delivery receipts
+
+For HB-071 through HB-080 the live prompt asks for a verbatim receipt
+after approval and a successful save. A paraphrase fails the receipt
+check even if the tool ran. The browser also opens the saved JavaScript
+and runs each case's independent checks.
+
+After building the server and Chat, run
+`HYPERBOT_GAIA_MODEL_MODE=fixture HYPERBOT_GAIA_CASE='^HB-0(7[1-9]|80)$' pnpm test:chat:gaia100`.
+Use `node --test tests/browser-prompts.test.mjs` for the live prompt
+contracts. Only a live run checks whether the provider follows them.
+
 ## Scheduled reliability
 
 With GitHub CLI read access to ThinkFlowLab/hyperbot Actions, run
