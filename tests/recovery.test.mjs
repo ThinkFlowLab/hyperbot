@@ -3,8 +3,7 @@ import { modelReply, startModelStream } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -17,7 +16,7 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { ToolRegistry } from "../packages/execution/dist/tools.js";
 import { ContinuationUnavailable, KeywordMemories, RecentTurns, WorkerInterrupted, WorkerUnavailable } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { start } from "./support/process.mjs";
+import { testDirectory, start } from "./support/process.mjs";
 
 const workerToken = "recovery-worker-token-for-ci";
 const ownerToken = "recovery-owner-token-for-ci";
@@ -130,8 +129,7 @@ test("a replacement runtime can signal recovery through the shared execution con
 async function verifyUndispatchedRecovery(t, stopSignal) {
   const model = await fixtureModel(t);
   const worker = await startWorker(t, model);
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-pre-dispatch-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-pre-dispatch-");
   const extension = join(folder, "wait-for-crash.mjs");
   const started = join(folder, "compressor-entered");
   await writeFile(extension, `
@@ -192,8 +190,7 @@ test("a graceful host shutdown before dispatch reclaims the same persisted run",
 test("graceful host shutdown stops the current Worker execution and retains queued work", { timeout: 30_000 }, async (t) => {
   const model = await fixtureModel(t, { paused: ["Model waiting at shutdown"] });
   const worker = await startWorker(t, model);
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-host-shutdown-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-host-shutdown-");
   const launch = () => start(t, process.execPath, "apps/server/dist/main.js", {
     HYPERBOT_API_TOKEN: ownerToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
     HYPERBOT_DB: join(directory, "hyperbot.sqlite"), HYPERBOT_PORT: "0", HYPERBOT_MAX_ACTIVE_RUNS: "1",
@@ -226,8 +223,7 @@ test("a host crash during streaming clears the preview and replays the terminal 
   const preview = "Partial answer 📦";
   const model = await fixtureModel(t, { paused: [input], preview });
   const worker = await startWorker(t, model);
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-stream-recovery-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-stream-recovery-");
   const launch = () => start(t, process.execPath, "apps/server/dist/main.js", {
     HYPERBOT_API_TOKEN: ownerToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
     HYPERBOT_DB: join(folder, "hyperbot.sqlite"), HYPERBOT_PORT: "0", HYPERBOT_MAX_ACTIVE_RUNS: "1",
