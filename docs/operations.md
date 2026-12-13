@@ -239,6 +239,32 @@ provider-side formatting, tool discovery and cache eviction. Compare
 provider cache reads and weighted tokens per accepted answer at a fixed
 first-pass quality floor to measure actual savings.
 
+### Compare history layouts
+
+After `pnpm build`, run `node --test tests/live/history-prefix.test.mjs`.
+By default a local server returns scripted answers and cache counts. Use
+that run to check the measurement path only. For a billable comparison,
+set `DEEPSEEK_API_KEY` in the environment and explicitly opt in for one run.
+
+```sh
+HYPERBOT_LIVE_HISTORY_PREFIX=1 node --test tests/live/history-prefix.test.mjs
+```
+
+Each pair uses a fresh synthetic table in two private chats. The first
+pair runs the default layout before history-first. The second reverses
+the order. Each chat acknowledges the table and answers two lookups.
+The test waits five seconds before the last live lookup. It forwards at
+most 12 model requests with thinking disabled and a 128-token output
+limit per request. A wrong answer or incomplete usage fails the comparison.
+
+In the JSON diagnostic, `enabled: 1` means history-first. Compare
+`cached / input` on the last lookup (`final`) within each pair. Check
+`full` as well to include all warmup costs. Divide `weightedTenths` by
+10 for weighted tokens using the [GAIA weights](benchmarks/gaia-2023/README.md).
+Report both orders. Shared provider caches, eviction and request timing
+can bias a small sample. This test measures private conversation reuse
+only. It cannot establish GAIA savings or predict a provider invoice.
+
 ### Integration evidence for the second toolkit
 
 | Scenario | Provider and backend | Outcome | Evidence |
