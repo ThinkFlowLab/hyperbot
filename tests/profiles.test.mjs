@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnWorker, start, stop } from "./support/process.mjs";
 
 test("profiles omit integrations from minimal startup and preserve Bot data when an application provider is installed", async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-profiles-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-profiles-");
   const hook = join(folder, "minimal.mjs");
   await writeFile(hook, `import { registerHooks } from "node:module";
 registerHooks({ resolve(url, context, next) {
@@ -53,17 +50,11 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
     } });
   },
 }] };`);
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, (body, response) => {
     modelReply(response, body, { role: "assistant", content: "Profile ready." }, { id: randomUUID(), model: "profile-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
   const workerToken = "profile-fixture-worker-credential";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: "profile-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "profile-fixture", url: model.url });
   const token = "profile-fixture-api-credential";
   const boot = (options) => start(t, process.execPath, "apps/server/dist/main.js", {
     HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
@@ -13,15 +11,14 @@ import { activateHyperbotProfile } from "../packages/platform/dist/index.js";
 import { loadProfile } from "../packages/platform/dist/profile.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { fullLocalTools, openFullLocalBot } from "../examples/full-local-profile.mjs";
-import { modelReply } from "./support/openai.mjs";
-import { start } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnApi, start } from "./support/process.mjs";
 
 const fullProfile = resolve("examples/full-local.profile.json");
 
 
 test("full-local profile offers local_bash without a Docker sandbox image", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-full-local-bash-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-full-local-bash-");
   const { host } = await activateHyperbotProfile({
     database: ":memory:",
     profile: fullProfile,
@@ -46,39 +43,27 @@ test("the full-local profile loads the bundled extension module", async () => {
 });
 
 test("full-local startup enables web research tools on the launcher Bot", { timeout: 60_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-full-local-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const directory = await testDirectory(t, "hyperbot-full-local-");
+  const model = await startFakeModel(t, (body, response) => {
     modelReply(response, body, { role: "assistant", content: "Full local fixture." }, {
       id: randomUUID(), model: "full-local-fixture",
     });
   });
-  await new Promise((resolveListen) => model.listen(0, "127.0.0.1", resolveListen));
-  t.after(() => new Promise((resolveClose) => model.close(resolveClose)));
 
   const workerToken = randomUUID();
   const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
     "packages/agent-core/worker/worker.py", {
       HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken,
       HYPERBOT_MODEL: "full-local-fixture",
-      HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
+      HYPERBOT_MODEL_URL: model.url,
       HYPERBOT_MODEL_KEY: "fixture",
     }, "Hyperbot worker listening at ");
 
   const apiToken = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0",
-    HYPERBOT_DB: join(directory, "state.sqlite"),
-    HYPERBOT_API_TOKEN: apiToken,
-    HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PROFILE: fullProfile,
-    HYPERBOT_COMPOSIO_API_KEY: "",
-    HYPERBOT_COMPOSIO_TOOLKITS: "",
-    HYPERBOT_DESKTOP_IMAGE: "",
+  const server = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "state.sqlite"), {
+    HYPERBOT_PROFILE: fullProfile, HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_COMPOSIO_TOOLKITS: "", HYPERBOT_DESKTOP_IMAGE: "",
     DEEPSEEK_API_KEY: "fixture-search-key",
-  }, "Hyperbot API listening at ");
+  });
 
   const client = new HyperbotClient(server.address, apiToken);
   const caps = await client.capabilities();
@@ -101,22 +86,18 @@ test("full-local startup enables web research tools on the launcher Bot", { time
 });
 
 test("pnpm full starts API, Worker, and Chat with the full-local profile", { timeout: 90_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-full-serve-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const directory = await testDirectory(t, "hyperbot-full-serve-");
+  const model = await startFakeModel(t, (body, response) => {
     modelReply(response, body, { role: "assistant", content: "Launcher fixture." }, {
       id: randomUUID(), model: "full-serve-fixture",
     });
   });
-  await new Promise((resolveListen) => model.listen(0, "127.0.0.1", resolveListen));
-  t.after(() => new Promise((resolveClose) => model.close(resolveClose)));
 
   const env = {
     HYPERBOT_FULL_DIR: directory,
     HYPERBOT_PERSONAL_DIR: directory,
     HYPERBOT_MODEL: "full-serve-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
+    HYPERBOT_MODEL_URL: model.url,
     HYPERBOT_MODEL_KEY: "fixture",
     HYPERBOT_CHAT_PORT: "0",
     HYPERBOT_API_URL: "",

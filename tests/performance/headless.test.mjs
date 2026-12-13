@@ -12,7 +12,7 @@ import { Store } from "../../packages/persistence/dist/index.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { modelReply, startModelStream } from "../support/openai.mjs";
 import { distribution, writePerformanceReport } from "../support/performance.mjs";
-import { start, stop } from "../support/process.mjs";
+import { spawnApi, start, stop } from "../support/process.mjs";
 
 const runFile = promisify(execFile);
 const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
@@ -170,12 +170,9 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
   }, "Hyperbot worker listening at ");
   const workerMs = performance.now() - startAll;
   const startApi = performance.now();
-  const startApiServer = () => start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_DB: join(directory, "hyperbot.sqlite"),
-    HYPERBOT_MAX_ACTIVE_RUNS: "2",
-    HYPERBOT_DESKTOP_IMAGE: "", HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_COMPOSIO_TOOLKITS: "",
-  }, "Hyperbot API listening at ");
+  const startApiServer = () => spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "hyperbot.sqlite"), {
+    HYPERBOT_MAX_ACTIVE_RUNS: "2", HYPERBOT_DESKTOP_IMAGE: "", HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_COMPOSIO_TOOLKITS: "",
+  });
   let api = await startApiServer();
   try {
     let client = new HyperbotClient(api.address, apiToken);
