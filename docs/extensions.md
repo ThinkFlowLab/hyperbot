@@ -220,11 +220,18 @@ export default {
   apiVersion: 1, id: "my-caps", version: "1",
   plugins: [modelCapsPlugin({
     server: [{ period: "month", tokens: 1_000_000 }],
+    users: { "your-user-id": [{ period: "day", calls: 100 }, { period: "month", tokens: 500_000 }] },
     models: { "worker-small": [{ period: "day", calls: 300 }] },
     bots: { "your-bot-id": [{ period: "attempt", calls: 8 }, { period: "day", calls: 100, automatedOnly: true }] },
   })],
 };
 ```
+
+Use `users` to limit a run owner's model calls across Bots and application
+credentials. The server takes the owner ID from the stored run. Daily and
+monthly limits reset at UTC boundaries. An attempt limit applies only to
+the current run attempt. User limits apply alongside server, Bot and model
+limits. Usage reports remain scoped to the requesting application.
 
 Call caps reserve a slot before dispatch, including parallel requests and calls whose usage is unknown. Token caps stop subsequent admissions once reported totals reach the cap. Requests already admitted may finish and report more tokens. The policy can target automation and background memory extraction with `automatedOnly`. The built-in safety cap still applies to each native execution. Profiles can apply different caps to server and Bot scopes, inspired by OpenMausBot's usage controls. [OpenMausBot usage documentation](https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#usage-and-costs)
 
