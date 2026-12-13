@@ -34,13 +34,25 @@ export function modelReply(response, request, message, { id, model, usage }) {
   }));
 }
 
+export async function serveFixture(t, handler) {
+  const server = createServer(handler);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    const closed = new Promise(resolve => server.close(resolve));
+    server.closeAllConnections();
+    return closed;
+  });
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
 export async function startFakeModel(t, handler) {
   const requests = [];
   let failure;
-  const server = createServer(async (request, response) => {
+  const origin = await serveFixture(t, async (request, response) => {
     try {
-      const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
-      requests.push(body);
+      const body = request.method === "GET" ? undefined : JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+      if (body !== undefined) requests.push(body);
       await handler(body, response, request);
     } catch (error) {
       failure ??= error;
@@ -48,13 +60,6 @@ export async function startFakeModel(t, handler) {
       response.end();
     }
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(async () => {
-    const closed = new Promise(resolve => server.close(resolve));
-    server.closeAllConnections();
-    await closed;
-    if (failure) throw failure;
-  });
-  return { url: `http://127.0.0.1:${server.address().port}/v1`, requests };
+  t.after(() => { if (failure) throw failure; });
+  return { origin, url: origin + "/v1", requests };
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { serveFixture } from "./support/openai.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,7 +28,7 @@ test("SDK reports safe typed errors for malformed HTTP bodies and event frames",
     ["no-result", [200, "null", "invalid_response", undefined]],
     ["known", [503, '{"error":"capability_unavailable","feature":"desktop-cua"}', "capability_unavailable", "desktop-cua"]],
   ]);
-  const server = createServer((request, response) => {
+  const origin = await serveFixture(t, (request, response) => {
     if (request.url.endsWith("/events")) {
       response.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${marker}\n\n`);
       return;
@@ -36,9 +36,7 @@ test("SDK reports safe typed errors for malformed HTTP bodies and event frames",
     const [status, body] = responses.get(request.url.split("/").at(-1));
     response.writeHead(status, { "content-type": "application/json" }).end(body);
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const client = new HyperbotClient(`http://127.0.0.1:${server.address().port}`, "fixture");
+  const client = new HyperbotClient(origin, "fixture");
   for (const [runId, [status, , code, feature]] of responses) {
     await assert.rejects(client.getRun(runId), (error) => {
       assert(error instanceof HyperbotHttpError);
@@ -52,7 +50,7 @@ test("SDK reports safe typed errors for malformed HTTP bodies and event frames",
 });
 
 test("host SDK honors proxy prefixes, deadlines and caller cancellation", { timeout: 5_000 }, async (t) => {
-  const server = createServer((request, response) => {
+  const origin = await serveFixture(t, (request, response) => {
     assert.equal(request.headers.authorization, "Bearer fixture");
     if (request.url === "/proxy/v1/host-executions/work/events") {
       assert.equal(request.headers["last-event-id"], "7");
@@ -66,9 +64,7 @@ test("host SDK honors proxy prefixes, deadlines and caller cancellation", { time
     }
     assert.match(request.url, /^\/proxy\/v1\/host-executions\/work(?:\/cancel)?$/);
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-  const client = new HyperbotClient(`http://127.0.0.1:${server.address().port}/proxy`, "fixture", {
+  const client = new HyperbotClient(origin + "/proxy", "fixture", {
     fetch: (url, init) => fetch(url, init), requestTimeoutMs: 200,
   });
   assert.deepEqual(await Array.fromAsync(client.hostExecutionEvents("work", 7)), [{ id: 8, type: "run.state_changed" }]);
@@ -88,7 +84,7 @@ test("SDK wait resumes from the last delivered event after a transient disconnec
   let unavailableRequests = 0;
   const abort = new AbortController();
   let firstStream;
-  const server = createServer((request, response) => {
+  const origin = await serveFixture(t, (request, response) => {
     if (request.url === "/v1/runs/forbidden/events") {
       response.writeHead(403, { "content-type": "application/json" }).end('{"error":"scope_required"}');
       return;
@@ -124,12 +120,7 @@ test("SDK wait resumes from the last delivered event after a transient disconnec
     }
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    server.closeAllConnections();
-    return new Promise((resolve) => server.close(resolve));
-  });
-  const client = new HyperbotClient(`http://127.0.0.1:${server.address().port}`, "fixture");
+  const client = new HyperbotClient(origin, "fixture");
   const received = [];
   const onEvent = (event) => {
     received.push(event);

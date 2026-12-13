@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { serveFixture } from "./support/openai.mjs";
 import test from "node:test";
 import { promisify } from "node:util";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
@@ -46,7 +46,7 @@ test("WorkerRuntime validates wire messages before accepting or sending them", a
     () => answer,
     () => ({ ...answer, runId: request.runId }),
   ];
-  const server = createServer(async (req, response) => {
+  const origin = await serveFixture(t, async (req, response) => {
     const parts = [];
     for await (const part of req) parts.push(part);
     requests.push(JSON.parse(Buffer.concat(parts).toString("utf8")));
@@ -59,9 +59,7 @@ test("WorkerRuntime validates wire messages before accepting or sending them", a
       response.end(JSON.stringify(result));
     }
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const runtime = new WorkerRuntime(new URL(`http://127.0.0.1:${server.address().port}`), "fixture-token");
+  const runtime = new WorkerRuntime(new URL(origin), "fixture-token");
   await assert.rejects(runtime.execute({ ...request, protocol: 2 }), /Invalid Worker execute request/);
   assert.equal(requests.length, 0);
 
@@ -82,7 +80,7 @@ test("worker heartbeats keep a long step alive while a silent connection expires
   const request = sample("minimal execution");
   const answer = sample("completed result");
   let silent = false;
-  const server = createServer((req, res) => {
+  const origin = await serveFixture(t, (req, res) => {
     req.resume();
     assert.equal(req.headers["x-hyperbot-stream-mode"], "progress");
     res.writeHead(200, { "content-type": "application/x-ndjson" }).flushHeaders();
@@ -91,9 +89,7 @@ test("worker heartbeats keep a long step alive while a silent connection expires
     const finish = setTimeout(() => res.end(JSON.stringify({ type: "result", ...answer }) + "\n"), 600);
     res.on("close", () => { clearInterval(heartbeat); clearTimeout(finish); });
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
-  const runtime = new WorkerRuntime(new URL(`http://127.0.0.1:${server.address().port}`), "fixture-token", 250);
+  const runtime = new WorkerRuntime(new URL(origin), "fixture-token", 250);
   const target = { onOutput: () => assert.fail("heartbeats must stay out of chat") };
   assert.deepEqual(await runtime.execute(request, target), answer);
   silent = true;
@@ -102,21 +98,19 @@ test("worker heartbeats keep a long step alive while a silent connection expires
 
 test("a persistent continuation can validate beyond the default eight seconds", async (t) => {
   const request = sample("restorable continuation");
-  const server = createServer(async (req, res) => {
+  const origin = await serveFixture(t, async (req, res) => {
     req.resume();
     assert.equal(req.url, "/internal/v1/continuation");
     await new Promise(resolve => setTimeout(resolve, 8500));
     res.end(JSON.stringify({ protocol: 1, runId: request.runId }));
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const old = process.env.HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS;
   t.after(() => {
     if (old === undefined) delete process.env.HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS;
     else process.env.HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS = old;
   });
   process.env.HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS = "240";
-  const runtime = new WorkerRuntime(new URL(`http://127.0.0.1:${server.address().port}`), "test");
+  const runtime = new WorkerRuntime(new URL(origin), "test");
   await runtime.validateContinuation(request.runId, request.continuation, "worker", {
     executionId: request.persistent.agentHost.executionId, nativeResume: request.persistent,
   });
@@ -127,15 +121,13 @@ test("execution cancellation only falls back to run cancellation when allowed", 
   const execution = "f7f1c61d-6e9a-4bdf-8c15-f0fdad71f348";
   const paths = [];
   let scopedStatus = 409;
-  const server = createServer(async (req, response) => {
+  const origin = await serveFixture(t, async (req, response) => {
     const content = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
     paths.push([req.url, req.headers["x-hyperbot-execution-id"], content]);
     if (req.url === "/internal/v1/cancel-execution") response.writeHead(scopedStatus).end();
     else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(content));
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const runtime = new WorkerRuntime(new URL(`http://127.0.0.1:${server.address().port}`), "fixture-token");
+  const runtime = new WorkerRuntime(new URL(origin), "fixture-token");
   await assert.rejects(runtime.cancelExecution(request.runId, execution), /HTTP 409/);
   scopedStatus = 404;
   await assert.rejects(runtime.cancelExecution(request.runId, execution, undefined, { executionOnly: true }), /HTTP 404/);
@@ -153,7 +145,7 @@ test("a broken step stream reattaches to the accepted execution without repeatin
   const request = sample("minimal execution");
   const answer = { ...sample("completed result"), runId: request.runId };
   const names = [], chunks = [], timings = [];
-  const server = createServer(async (req, res) => {
+  const origin = await serveFixture(t, async (req, res) => {
     for await (const _ of req) { /* drain body */ }
     names.push(req.url);
     assert.equal(req.headers["x-hyperbot-worker-id"], "worker");
@@ -163,9 +155,7 @@ test("a broken step stream reattaches to the accepted execution without repeatin
     if (req.url.endsWith("receipt")) res.write(JSON.stringify({ type: "result", ...answer }) + "\n");
     res.end();
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const runtime = new WorkerRuntime(new URL("http://127.0.0.1:" + server.address().port), "test");
+  const runtime = new WorkerRuntime(new URL(origin), "test");
   const result = await runtime.execute(request, { workerId: "worker", executionId: "step",
     onOutput: text => chunks.push(text), onReceiptRecovery: (start, end) => timings.push(end - start) });
   assert.deepEqual(result, answer);
