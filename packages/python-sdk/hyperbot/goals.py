@@ -54,8 +54,7 @@ class _Store:
         pass
 
 
-class GoalSession:
-    """One goal per private Bot and authenticated owner in a deployment-specific database."""
+class _PrivateBotSession:
 
     def __init__(self, client: Client, bot_id: str, database: Path):
         self.client = client
@@ -63,7 +62,7 @@ class GoalSession:
         self.database = Path(database)
 
     @asynccontextmanager
-    async def _transaction(self):
+    async def _database(self):
         user = await self.client.current_user()
         bot = await self.client.get_bot(self.bot_id)
         if (not isinstance(user.get("id"), str) or not user["id"] or user.get("kind") == "service"
@@ -74,6 +73,15 @@ class GoalSession:
             self.database.touch(mode=0o600, exist_ok=False)
         with closing(sqlite3.connect(self.database, timeout=0)) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            yield db, session_id
+
+
+class GoalSession(_PrivateBotSession):
+    """One goal per private Bot and authenticated owner in a deployment-specific database."""
+
+    @asynccontextmanager
+    async def _transaction(self):
+        async with self._database() as (db, session_id):
             db.execute("CREATE TABLE IF NOT EXISTS goals(session TEXT PRIMARY KEY, record TEXT NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS pending(
                 session TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, input TEXT NOT NULL, run TEXT)""")
