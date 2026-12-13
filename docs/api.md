@@ -216,3 +216,11 @@ Each file can be up to 8 MiB, with up to eight attachments per message or task. 
 The API checks the submitted attachments before starting or resuming a run. If the execution principal loses access to a required attachment, the API interrupts the run with `input_artifact_context_unavailable` before invoking the model.
 
 See the [contracts source](../packages/contracts/src/index.ts) for payload types and the [SDK implementation](../packages/sdk/src/index.ts) for complete method signatures.
+
+## Model usage by run
+
+`GET /v1/runs/:id/usage?attempt=0` returns totals, purpose buckets and
+`byModel` buckets keyed by the bound model ID (null for unattributed calls).
+Both breakdowns cover the same calls, including private specialists for that
+parent attempt. Omit the attempt for all attempts. Older servers may omit
+`byModel`. The SDK exposes the result through `runUsage(id, attempt)`.
