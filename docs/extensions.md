@@ -694,6 +694,30 @@ both requests before replying. The test drops one acknowledgement, replaces
 the client, server and Worker, then verifies both stored replies and checks
 the combined total. Only three model requests should reach the fixture.
 
+### Review a workflow before reuse
+
+With a completed private `PlanSession`, propose a fresh native plan. The
+application must authenticate the reviewer and show the exact goal, step
+IDs, instructions, descriptions and dependencies. Reject drafts containing
+old secrets or inappropriate actions. These fields can contain sensitive
+text even though the SDK omits past results and run bindings.
+
+```python
+draft, digest = await session.propose_workflow("report-43", "Review this week's figures")
+print(draft.model_dump_json(indent=2))
+if input("Save these steps as report-43? Type SAVE to confirm. ") == "SAVE":
+    accepted = await session.save_workflow("report-43", draft.goal, approved_digest=digest)
+```
+
+The digest binds the source runs, Bot, source and destination plan IDs and
+exact proposed work. It detects changes. It cannot authenticate a reviewer.
+Keep it with the original preview and never let a model approve its own
+proposal. Saving rechecks the successful runs and creates a new pending plan
+with the default concurrency limit. Existing IDs cannot be overwritten.
+Neither operation submits work. Review grants and costs before dispatching
+the saved plan. Run `node --test tests/python-plan.test.mjs` after building
+to check this path with local model replies.
+
 ### Revise the remaining steps
 
 Use `advance` between decisions. Read the saved plan and review the evidence.
