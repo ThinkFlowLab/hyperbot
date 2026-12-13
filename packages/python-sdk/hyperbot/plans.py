@@ -1,6 +1,7 @@
 """Select work from native Agent Core plans with required dependencies."""
 
 from graphlib import CycleError, TopologicalSorter
+import json
 from typing import NamedTuple
 
 from openjiuwen.harness.schema.task import TaskPlan, TodoItem, TodoStatus
@@ -55,3 +56,48 @@ def select_tasks(plan: TaskPlan) -> TaskSelection:
             ready.append(item.model_copy(deep=True))
         probe.mark_in_progress(item.id)
     return TaskSelection(tuple(ready), blocked)
+
+
+def plan_request(objective: str) -> str:
+    """Build the planning input for an application-selected Bot."""
+    if not objective.strip():
+        raise ValueError("Expected a nonempty objective")
+    return (
+        "Propose a plan only. Do not take actions or invoke tools. "
+        "Separate independent work and include a final check of the deliverable. "
+        "Return only a JSON array of 1 to 32 steps. Each step must contain exactly "
+        "id (unique string), content (instruction string), and depends_on (array of prerequisite IDs). "
+        "Use an empty array for independent steps. Objective follows as a JSON string.\n"
+        + json.dumps(objective, ensure_ascii=False)
+    )
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate planning field")
+    return fields
+
+
+async def read_proposal(client, bot_id: str, run_id: str, objective: str) -> TaskPlan:
+    """Validate a saved planning reply without accepting or executing it."""
+    run = await client.get_run(run_id)
+    if (run.get("botId") != bot_id or run.get("id") != run_id or run.get("state") != "succeeded"
+            or run.get("input") != plan_request(objective)):
+        raise ValueError("Expected a matching successful planning run")
+    output = run.get("output")
+    if not isinstance(output, str) or len(output) > 65536:
+        raise ValueError("Invalid planning reply")
+    steps = json.loads(output, object_pairs_hook=_unique_fields)
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 32:
+        raise ValueError("Expected 1 to 32 steps")
+    plan = TaskPlan(goal=objective)
+    for step in steps:
+        if not isinstance(step, dict) or set(step) != {"id", "content", "depends_on"}:
+            raise ValueError("Unexpected planning fields")
+        item = TodoItem.model_validate(step, strict=True)
+        if not item.content.strip() or len(item.content) > 4000 or len(item.id) > 128:
+            raise ValueError("Invalid planning instruction or ID")
+        plan.add_task(item)
+    select_tasks(plan)
+    return plan
