@@ -2743,6 +2743,10 @@ export class Store implements MemoryStore {
     return this.memories.recallCandidates(botId, input, recentLimit, visibility);
   }
 
+  addExpiringMemory(botId: string, text: string, expiresAt: string, source?: MemorySource) {
+    return this.memories.addExpiringMemory(botId, text, expiresAt, source);
+  }
+
   addMemory(botId: string, text: string, settings?: MemorySettings, source?: MemorySource) {
     return this.memories.addMemory(botId, text, settings, source);
   }

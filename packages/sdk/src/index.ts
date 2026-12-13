@@ -636,6 +636,10 @@ export class HyperbotClient {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/memories`, { ...settings, text });
   }
 
+  addExpiringMemory(botId: string, text: string, expiresAt: string): Promise<Memory> {
+    return this.request(`/v1/bots/${encodeURIComponent(botId)}/memories/expiring`, { text, expiresAt });
+  }
+
   async updateMemory(botId: string, memoryId: string, edit: MemoryEdit & { sourceRunId?: string }): Promise<Memory> {
     const response = await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/memories/${encodeURIComponent(memoryId)}`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(edit),

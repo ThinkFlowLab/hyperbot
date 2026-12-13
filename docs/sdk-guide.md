@@ -145,6 +145,15 @@ The model chooses whether to delegate. To observe work in progress, call `listSu
 
 ## Memory and context
 
+To create a temporary private note, use the dedicated endpoint. The server
+checks the deadline against its own clock. [Expiration](api.md#temporary-bot-memories)
+limits future recall and does not erase previous messages.
+
+```ts
+const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+const temporary = await client.addExpiringMemory(bot.id, "Use the draft agenda.", expiresAt);
+```
+
 To save every active note, call `exportMemories` as the Bot owner. The SDK
 collects all [export pages](api.md#bot-memory-export) before returning.
 If the Bot's notes change during export, retry the entire call. The file
