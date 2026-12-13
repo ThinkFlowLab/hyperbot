@@ -58,3 +58,55 @@ test("prefix diagnostics count retried declarations and exclude volatile context
     assert.deepEqual([0, 1, 2, 3].map(attempt => prefixInvalidations(db, "a", attempt)), [0, 0, 1, 2]);
   } finally { db.close(); }
 });
+
+test("a changing private request keeps shared conversation bytes in the provider prefix", { timeout: 45_000 }, async t => {
+  const requests = [];
+  const { client } = await nativeProduct(t, body => {
+    requests.push(body);
+    return answer("Reviewed.");
+  }, { workerEnv: { HYPERBOT_WORKER_HISTORY_PREFIX: "1" } });
+  const bot = await client.createBot("Reader", "Review the record.");
+  const chat = await client.createConversation(bot.id);
+  const other = await client.createConversation(bot.id);
+  const record = "Record A77 " + "核对".repeat(350);
+  async function send(room, input) {
+    const run = await client.sendMessage(room.id, input, randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Reviewed.");
+  }
+  await send(chat, record);
+  await send(chat, "Which section needs revision?");
+  await send(chat, "Explain the first entry.");
+  await send(other, "Summarize this new conversation.");
+  assert.equal(requests.length, 4);
+  const [, first, next, isolated] = requests;
+  assert.deepEqual(first.tools, next.tools);
+  assert.deepEqual(first.messages.slice(0, -3), next.messages.slice(0, -3));
+  assert(!JSON.stringify(isolated).includes("Record A77"));
+  const pair = [first, next].map(body => {
+    const [background, header, current] = body.messages.slice(-3);
+    assert.deepEqual([background.role, header.role, current.role], ["user", "user", "user"]);
+    assert.match(background.content, /^Historical background only:\n/);
+    assert.match(header.content, /request_id.*execution_id/);
+    const history = JSON.parse(background.content.split("\n")[1]);
+    const { current_request, bot_notes } = JSON.parse(current.content);
+    assert.deepEqual(JSON.parse(current.content), { current_request, bot_notes: [] });
+    const data = { current_request, ...history, bot_notes };
+    return { header: header.content, data, prefix: background.content };
+  });
+  assert.notEqual(pair[0].header, pair[1].header);
+  const before = pair.map(({ header, data }) => header + JSON.stringify(data));
+  const [a, b] = pair.map(item => item.data);
+  assert.equal(a.current_request, "Which section needs revision?");
+  assert.equal(b.current_request, "Explain the first entry.");
+  assert.deepEqual(a.prior_turns, [{ input: record, output: "Reviewed." }]);
+  assert.deepEqual(b.prior_turns, [...a.prior_turns, { input: a.current_request, output: "Reviewed." }]);
+  function common(texts) {
+    const [x, y] = texts.map(text => Buffer.from(text));
+    let i = 0;
+    while (i < x.length && x[i] === y[i]) i++;
+    return i;
+  }
+  const after = pair.map(item => item.prefix);
+  t.diagnostic(`Shared user content in bytes: ${common(before)} before, ${common(after)} now`);
+  assert(common(after) >= common(before) + Buffer.byteLength(record));
+});

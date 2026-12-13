@@ -15,6 +15,14 @@ HOST_HISTORY = "hyperbot_host_history"
 logger = logging.getLogger(__name__)
 
 
+def prepend_history(session, messages):
+    contexts = session.get_state(CONTEXT_STATE_KEY) or {}
+    window = contexts.get(CONTEXT_ID) or {}
+    session.update_state({CONTEXT_STATE_KEY: {CONTEXT_ID: {
+        **window, "messages": [*messages, *(window.get("messages") or [])],
+    }}})
+
+
 class HostHistoryRail(DeepAgentRail):
     def __init__(self, context):
         super().__init__()
@@ -29,9 +37,7 @@ class HostHistoryRail(DeepAgentRail):
         contexts = self.session.get_state(CONTEXT_STATE_KEY) or {}
         window = contexts.get(CONTEXT_ID) or {}
         messages = await self.prepare_history(list(window.get("messages") or []))
-        self.session.update_state({CONTEXT_STATE_KEY: {CONTEXT_ID: {
-            **window, "messages": [*messages, *(window.get("messages") or [])],
-        }}})
+        prepend_history(self.session, messages)
 
     async def prepare_history(self, window):
         from context_compaction import compact_history
