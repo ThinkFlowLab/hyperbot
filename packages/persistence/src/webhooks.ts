@@ -6,36 +6,39 @@ import type { Principal } from "./access.js";
 import type { Sqlite } from "./database.js";
 
 export type WebhookRecord = WebhookRule & { userId: string; appId: string | null; credential: string; authentication: WebhookAuthentication };
-type RuleRow = Omit<WebhookRecord, "payloadFields" | "enabled"> & { payloadFields: string; enabled: number };
+type RuleRow = Omit<WebhookRecord, "payloadFields" | "enabled" | "condition"> & { match: string | null; payloadFields: string; enabled: number };
 type PublicRuleRow = Omit<RuleRow, "userId" | "appId" | "credential">;
 const publicRuleColumns = `id, name, bot_id AS botId,
   conversation_id AS conversationId, group_id AS groupId, handoff_bot_id AS handoffBotId, instruction, payload_fields AS payloadFields,
-  authentication, enabled`;
+  authentication, enabled, match_condition AS match`;
 const ruleColumns = `${publicRuleColumns}, owner_id AS userId, application_id AS appId, secret AS credential`;
 
 interface Delivery { runId: string; payloadHash: string }
 
-function publicRule({ enabled, payloadFields, ...rule }: PublicRuleRow): WebhookRule {
-  return { ...rule, enabled: !!enabled, payloadFields: JSON.parse(payloadFields) as string[] };
+function decodeRule<T extends PublicRuleRow>({ enabled, payloadFields, match, ...rule }: T) {
+  return { ...rule, ...(match !== null && { condition: JSON.parse(match) as NonNullable<WebhookRule["condition"]> }),
+    enabled: !!enabled, payloadFields: JSON.parse(payloadFields) as string[] };
 }
 
 export class WebhookStore {
+  readonly supportsConditions?: boolean = true;
   constructor(private db: Sqlite) {}
 
   create(spec: WebhookSpec, principal: Principal): WebhookRegistration {
     const rule = {
       id: randomUUID(), name: spec.name, botId: spec.botId, instruction: spec.instruction,
       conversationId: spec.conversationId ?? null, groupId: spec.groupId ?? null, handoffBotId: spec.handoffBotId ?? null,
+      ...(spec.condition && { condition: spec.condition }),
       payloadFields: spec.payloadFields ?? [], enabled: true, authentication: spec.authentication ?? "hmac-sha256",
     };
     const secret = randomBytes(32).toString("hex");
     this.db.prepare(`
       INSERT INTO webhooks (id, owner_id, application_id, name, bot_id, conversation_id, group_id, handoff_bot_id,
-        instruction, payload_fields, secret, authentication)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        instruction, payload_fields, secret, authentication, match_condition)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(rule.id, principal.userId, principal.appId, rule.name, rule.botId, rule.conversationId, rule.groupId,
       rule.handoffBotId, rule.instruction, JSON.stringify(rule.payloadFields),
-      rule.authentication === "bearer" ? bearerHash(secret) : secret, rule.authentication);
+      rule.authentication === "bearer" ? bearerHash(secret) : secret, rule.authentication, spec.condition ? JSON.stringify(spec.condition) : null);
     return { rule, secret };
   }
 
@@ -43,7 +46,8 @@ export class WebhookStore {
     if (key === undefined) return this.create(spec, principal);
     const scope = principal.appId ?? "";
     const hash = createHash("sha256").update(JSON.stringify([spec.name, spec.botId, spec.instruction, spec.conversationId,
-      spec.groupId, spec.handoffBotId, spec.payloadFields ?? [], spec.authentication ?? "hmac-sha256"])).digest("hex");
+      spec.groupId, spec.handoffBotId, spec.payloadFields ?? [], spec.authentication ?? "hmac-sha256",
+      ...(spec.condition ? [spec.condition.field, spec.condition.equals] : [])])).digest("hex");
     return this.db.transaction(() => {
       const receipt = this.db.get<{ webhookId: string; hash: string }>(`
         SELECT webhook_id AS webhookId, request_hash AS hash FROM webhook_creation_requests
@@ -52,7 +56,7 @@ export class WebhookStore {
       if (receipt) {
         if (receipt.hash !== hash) return "conflict";
         const row = this.db.get<PublicRuleRow>(`SELECT ${publicRuleColumns} FROM webhooks WHERE id = ?`, receipt.webhookId)!;
-        return { rule: publicRule(row), replayed: true };
+        return { rule: decodeRule(row), replayed: true };
       }
       const registration = this.create(spec, principal);
       this.db.prepare(`INSERT INTO webhook_creation_requests (owner_id, application_scope, request_key, request_hash, webhook_id)
@@ -63,7 +67,7 @@ export class WebhookStore {
 
   get(id: string): WebhookRecord | undefined {
     const row = this.db.get<RuleRow>(`SELECT ${ruleColumns} FROM webhooks WHERE id = ? AND enabled = 1`, id);
-    return row && this.decode(row);
+    return row && decodeRule(row);
   }
 
   owns(id: string, userId: string, allowGroups: boolean): boolean {
@@ -74,7 +78,7 @@ export class WebhookStore {
   list(userId: string, allowGroups: boolean): WebhookRule[] {
     return this.db.all<PublicRuleRow>(`
       SELECT ${publicRuleColumns} FROM webhooks WHERE owner_id = ? AND (? = 1 OR group_id IS NULL) ORDER BY rowid
-    `, userId, Number(allowGroups)).map(publicRule);
+    `, userId, Number(allowGroups)).map(decodeRule);
   }
 
   disable(id: string, userId: string, allowGroups: boolean): boolean {
@@ -117,10 +121,6 @@ export class WebhookStore {
   recordDelivery(id: string, eventId: string, payloadHash: string, runId: string): void {
     this.db.prepare("INSERT INTO webhook_deliveries VALUES (?, ?, ?, ?, ?)")
       .run(id, eventId, payloadHash, runId, new Date().toISOString());
-  }
-
-  private decode(row: RuleRow): WebhookRecord {
-    return { ...row, enabled: !!row.enabled, payloadFields: JSON.parse(row.payloadFields) as string[] };
   }
 }
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { WebhookIngress } from "@hyperbot/core";
-import { field, issue, requestKey, value } from "./http.js";
+import { field, isObject, issue, requestKey, value } from "./http.js";
 import type { RuntimeStore } from "@hyperbot/persistence";
 import { featureUnavailable } from "./features.js";
 import { parseAutomationDestination } from "./automation-destination.js";
@@ -46,6 +46,16 @@ export function registerWebhookApi(app: FastifyInstance, store: RuntimeStore, wa
       || !payloadFields.every((item): item is string => typeof item === "string" && payloadFieldPattern.test(item))) {
       return issue(reply, 400, "invalid_webhook_rule");
     }
+    const match = value(body, "condition");
+    let condition;
+    if (match !== undefined) {
+      if (!webhooks.supportsConditions || !isObject(match) || Object.keys(match).length !== 2
+        || typeof match.field !== "string" || !payloadFields.includes(match.field)
+        || typeof match.equals !== "string" || !match.equals.length || match.equals.length > 256) {
+        return issue(reply, 400, "invalid_webhook_rule");
+      }
+      condition = { field: match.field, equals: match.equals };
+    }
     const disabled = store.features.destination(target.groupId, target.handoffBotId);
     if (disabled) return featureUnavailable(reply, disabled);
     if (!store.canConfigureAutomation(principal, botId, target)) {
@@ -53,7 +63,7 @@ export function registerWebhookApi(app: FastifyInstance, store: RuntimeStore, wa
     }
     if (authentication === "bearer" && !verifier.verifyBearer) return issue(reply, 503, "webhook_authentication_unavailable");
     const registration = webhooks.register({
-      name, botId, instruction, authentication, payloadFields: [...new Set(payloadFields)], ...target,
+      name, botId, instruction, authentication, ...(condition && { condition }), payloadFields: [...new Set(payloadFields)], ...target,
     }, principal, key);
     if (registration === "conflict") return issue(reply, 409, "idempotency_conflict");
     return reply.code("replayed" in registration ? 200 : 201).send(registration);
@@ -122,7 +132,8 @@ export function registerWebhookApi(app: FastifyInstance, store: RuntimeStore, wa
       }
       const input = webhookInput(rule.instruction, rule.payloadFields, payload);
       if (!input) return issue(reply, 422, "invalid_webhook_input");
-      const result = store.fireWebhook(rule, eventId, payloadDigest(request.body), input);
+      const result = store.fireWebhook(rule, eventId, payloadDigest(request.body), input, payload);
+      if (result === "ignored") return reply.code(204).send();
       if (result === "conflict") return issue(reply, 409, "webhook_event_conflict");
       if (result === "unavailable") return issue(reply, 404, "webhook_not_found");
       wake();

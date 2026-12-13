@@ -5,7 +5,7 @@ import type { Subagent, GroupRouteDecision } from "@hyperbot/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import { maxRollingSummarySources, type ArtifactStore, type CapturedMemoryChange, type ContextSummary, type GroupTeamPlanner } from "@hyperbot/core";
@@ -200,7 +200,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -1031,7 +1031,8 @@ export class Store implements MemoryStore {
     });
   }
 
-  fireWebhook(rule: WebhookRecord, eventId: string, rawDigest: string, input: string): WebhookReceipt | "conflict" | "unavailable" {
+  fireWebhook(rule: WebhookRecord, eventId: string, rawDigest: string, input: string, payload?: unknown):
+  WebhookReceipt | "conflict" | "unavailable" | "ignored" {
     return this.db.transaction(() => {
       const current = this.webhooks.get(rule.id);
       if (!this.features.enabled("webhooks") || !current || current.credential !== rule.credential || current.authentication !== rule.authentication
@@ -1040,6 +1041,9 @@ export class Store implements MemoryStore {
       }
       const prior = this.webhooks.findDelivery(rule.id, eventId);
       if (prior) return prior.payloadHash === rawDigest ? { runId: prior.runId, duplicate: true } : "conflict";
+      const match = current.condition;
+      if (match && (!payload || typeof payload !== "object" || !Object.hasOwn(payload, match.field)
+        || Reflect.get(payload, match.field) !== match.equals)) return "ignored";
       const run = this.enqueueAutomation(current, "webhook", input, `webhook:${rule.id}:${eventId}`);
       this.webhooks.recordDelivery(rule.id, eventId, rawDigest, run.id);
       return { runId: run.id, duplicate: false };

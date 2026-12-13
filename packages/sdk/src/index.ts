@@ -212,7 +212,8 @@ export class HyperbotClient {
   createAutomation(source: "webhook", spec: WebhookSpec, key: string): Promise<WebhookCreation>;
   createAutomation(source: "composio", spec: ConnectorTriggerSpec, key: string): Promise<ConnectorTrigger>;
   createAutomation<Source extends AutomationSource>(source: Source, spec: AutomationSpecs[Source]): Promise<AutomationRegistrations[Source]>;
-  createAutomation<Source extends AutomationSource>(source: Source, spec: AutomationSpecs[Source], key?: string): Promise<AutomationRegistrations[Source] | WebhookCreation> {
+  async createAutomation<Source extends AutomationSource>(source: Source, spec: AutomationSpecs[Source], key?: string): Promise<AutomationRegistrations[Source] | WebhookCreation> {
+    if (source === "webhook" && "condition" in spec && spec.condition !== undefined) await this.requireWebhookConditions();
     return this.request("/v1/automations", { source, spec }, key);
   }
 
@@ -226,8 +227,13 @@ export class HyperbotClient {
 
   createWebhook(spec: WebhookSpec): Promise<WebhookRegistration>;
   createWebhook(spec: WebhookSpec, key: string | undefined): Promise<WebhookCreation>;
-  createWebhook(spec: WebhookSpec, key?: string): Promise<WebhookCreation> {
+  async createWebhook(spec: WebhookSpec, key?: string): Promise<WebhookCreation> {
+    if (spec.condition !== undefined) await this.requireWebhookConditions();
     return this.request("/v1/webhooks", spec, key);
+  }
+
+  private async requireWebhookConditions() {
+    if (!(await this.capabilities()).features.includes("webhook-conditions")) throw new Error("Server lacks webhook-conditions");
   }
 
   listWebhooks(options?: { includeLatest?: boolean }): Promise<WebhookRule[]> {

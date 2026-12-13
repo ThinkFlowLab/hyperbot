@@ -61,7 +61,19 @@ Deliver an `application/json` body to `POST /v1/hooks/:id` with `X-Hyperbot-Even
 | `hmac-sha256` | `X-Hyperbot-Timestamp` in Unix seconds, within five minutes of server time. `X-Hyperbot-Signature` is `v1=` followed by the lowercase hex HMAC-SHA256 of the timestamp, a newline, the event ID, a newline, and the exact body bytes, using the issued secret as the key. |
 | `bearer` | `Authorization: Bearer <secret>`. Available when capabilities include `webhook-bearer`. |
 
-A new event returns `202` and a run ID. An authenticated replay of the same event ID and bytes returns `200` with that run. Different bytes under the same event ID return `409`. Use `webhookHistory` to inspect accepted events. Rotate the secret with `rotateWebhookSecret` or stop ingress with `disableWebhook`. The secret is issued only on creation or rotation. If a creation receipt is lost, replay the original creation key to recover the rule, then rotate its secret.
+To start a task only for successful releases, add
+`condition: { field: "status", equals: "success" }` to the example.
+The field must appear in `payloadFields`. The server compares a literal
+top-level key and a nonempty string of up to 256 UTF-16 code units.
+It does no trimming, case folding, type conversion or path traversal.
+
+After authentication and destination checks, a valid new event with a
+missing or unequal value returns `204`. It creates no run or delivery
+receipt and leaves the event ID available. Accepted IDs retain the replay
+and conflict rules below even if the changed payload fails the condition.
+Changing a condition requires a new registration key.
+
+A new matching or unconditional event returns `202` and a run ID. An authenticated replay of the same event ID and bytes returns `200` with that run. Different bytes under the same event ID return `409`. Use `webhookHistory` to inspect accepted events. Rotate the secret with `rotateWebhookSecret` or stop ingress with `disableWebhook`. The secret is issued only on creation or rotation. If a creation receipt is lost, replay the original creation key to recover the rule, then rotate its secret.
 
 Use `rotateWebhookSecret(id, { idempotencyKey, replacement })` for retryable rotation when capabilities include `webhook-rotation-idempotency`. Generate 32 random bytes and encode them as 64 lowercase hex characters. Reuse the key and replacement until the rotation is confirmed. For HTTP, send the key in `Idempotency-Key` and the replacement in the JSON body. A later rotation supersedes an earlier receipt and returns `409` if it is replayed. Rotation receipts and bearer credentials are stored as digests.
 

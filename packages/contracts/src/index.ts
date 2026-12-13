@@ -169,6 +169,7 @@ export interface WebhookSpec extends AutomationDestination {
   instruction: string;
   payloadFields?: string[];
   authentication?: WebhookAuthentication;
+  condition?: { field: string; equals: string };
 }
 export interface WebhookRule extends SavedAutomationDestination {
   id: string;
@@ -178,6 +179,7 @@ export interface WebhookRule extends SavedAutomationDestination {
   payloadFields: string[];
   enabled: boolean;
   authentication?: WebhookAuthentication;
+  condition?: { field: string; equals: string };
   latestResult?: AutomationLatestResult | null;
 }
 export interface WebhookRegistration { rule: WebhookRule; secret: string }
