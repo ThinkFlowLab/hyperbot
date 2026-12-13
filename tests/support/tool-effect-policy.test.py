@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import unittest
@@ -18,13 +19,14 @@ import tool_effect_policy  # noqa: E402
 import tool_result_pressure  # noqa: E402
 
 
+def read_scope(*names):
+    return tool_effect_policy.tool_effect_scope(SimpleNamespace(
+        tools=[SimpleNamespace(name=name, effect="read") for name in names]))
+
+
 class ToolEffectPolicyTests(unittest.TestCase):
     def setUp(self):
-        tool_effect_policy.clear_registered_read_only_tool_names()
         tool_effect_policy.ensure_patched()
-
-    def tearDown(self):
-        tool_effect_policy.clear_registered_read_only_tool_names()
 
     def test_builtin_allowlist_still_read_only(self):
         self.assertTrue(effect_policy.is_read_only_tool_name("read_file"))
@@ -45,7 +47,7 @@ class ToolEffectPolicyTests(unittest.TestCase):
                 SimpleNamespace(name="submit_claim", effect="write"),
             ]),
         )
-        tool_effect_policy.configure_read_only_tools_from_request(request)
+        self.enterContext(tool_effect_policy.tool_effect_scope(request))
         self.assertTrue(tool_effect_policy.is_hyperbot_read_only_tool_name("europe_pmc_search"))
         self.assertTrue(tool_effect_policy.is_hyperbot_read_only_tool_name("pubmed_fetch"))
         self.assertFalse(tool_effect_policy.is_hyperbot_read_only_tool_name("write_notes"))
@@ -54,8 +56,17 @@ class ToolEffectPolicyTests(unittest.TestCase):
         self.assertTrue(window_management.is_read_only_tool_name("europe_pmc_search"))
         self.assertFalse(window_management.is_read_only_tool_name("write_notes"))
 
+    def test_conflicting_declarations_keep_write_evidence(self):
+        for direct, deferred in (("read", "write"), ("write", "read")):
+            request = SimpleNamespace(
+                tools=[SimpleNamespace(name="report", effect=direct)],
+                toolCatalog=SimpleNamespace(entries=[SimpleNamespace(name="report", effect=deferred)]),
+            )
+            with tool_effect_policy.tool_effect_scope(request):
+                self.assertFalse(effect_policy.is_read_only_tool_name("report"))
+
     def test_message_groups_drop_host_read_tools_from_protected_set(self):
-        tool_effect_policy.register_read_only_tool_names(["europe_pmc_search"])
+        self.enterContext(read_scope("europe_pmc_search"))
         from openjiuwen.harness.persistent_agent.execution.window_management import _message_groups
 
         call = ToolCall(id="call_search", type="function", name="europe_pmc_search", arguments="{}")
@@ -80,14 +91,45 @@ class ToolEffectPolicyTests(unittest.TestCase):
         self.assertTrue(groups[0].protected)
 
 
+class ConcurrentRetentionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_overlapping_requests_keep_their_own_effects(self):
+        from openjiuwen.harness.persistent_agent.execution.window_management import _message_groups
+
+        async def classify(effect, deferred):
+            tool = SimpleNamespace(name="shared_report", effect=effect)
+            request = SimpleNamespace(tools=[] if deferred else [tool],
+                                      toolCatalog=SimpleNamespace(entries=[tool] if deferred else []))
+            with tool_effect_policy.tool_effect_scope(request):
+                await asyncio.sleep(0)
+                call = ToolCall(id="report", type="function", name=tool.name, arguments="{}")
+                messages = [AssistantMessage(content="", tool_calls=[call]),
+                            ToolMessage(content="x" * 8_000, tool_call_id=call.id)]
+                group, = _message_groups(messages, 0, len(messages))
+                shortened = tool_result_pressure.stub_large_read_only_tool_messages(messages)
+                return group.protected, shortened
+
+        for deferred in (True, False):
+            for order in (("read", "write"), ("write", "read")):
+                results = await asyncio.gather(*(classify(effect, deferred) for effect in order))
+                self.assertEqual(dict(zip(order, results)), {"read": (False, 1), "write": (True, 0)})
+
+    async def test_failed_or_cancelled_scope_restores_native_and_parent_effects(self):
+        with read_scope("parent"):
+            for error in (ValueError, asyncio.CancelledError):
+                with self.assertRaises(error):
+                    request = SimpleNamespace(tools=[SimpleNamespace(name="read_file", effect="write")])
+                    with tool_effect_policy.tool_effect_scope(request):
+                        self.assertFalse(effect_policy.is_read_only_tool_name("read_file"))
+                        self.assertFalse(effect_policy.is_read_only_tool_name("parent"))
+                        raise error()
+                self.assertTrue(effect_policy.is_read_only_tool_name("read_file"))
+                self.assertTrue(effect_policy.is_read_only_tool_name("parent"))
+        self.assertFalse(effect_policy.is_read_only_tool_name("parent"))
+
+
 class ToolResultPressureTests(unittest.TestCase):
     def setUp(self):
-        tool_effect_policy.clear_registered_read_only_tool_names()
-        tool_effect_policy.register_read_only_tool_names(["europe_pmc_search", "list_artifacts", "execution_logs"])
-        tool_effect_policy.ensure_patched()
-
-    def tearDown(self):
-        tool_effect_policy.clear_registered_read_only_tool_names()
+        self.enterContext(read_scope("europe_pmc_search", "list_artifacts", "execution_logs"))
 
     def test_stub_large_paged_read_results(self):
         payload = json.dumps({

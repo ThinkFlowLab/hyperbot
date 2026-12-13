@@ -41,7 +41,7 @@ from reply_pacing import REPLY_PACING, ReplyPacingRail, fast_model_config, needs
 from run_hooks import RUN_HOOK, build_run_hooks
 from run_steering import RUN_STEERING, build_host_steering
 from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params
-from tool_effect_policy import configure_read_only_tools_from_request, ensure_patched
+from tool_effect_policy import ensure_patched
 from tool_result_pressure import ensure_pressure_relief_patched
 from worker_protocol import HOST_REPLIES, HostRequest
 
@@ -386,7 +386,6 @@ class HostWindowStore(BaseKVStore):
 
 
 def persistent_spec(request, system, model_name, api_base, api_key, native_group):
-    configure_read_only_tools_from_request(request)
     paced = request.replyPacing == "adaptive-v1" and supports_thinking_switch(model_name) and not request.triggerSource
     card = AgentCard(id=request.bot.id, name=request.bot.name, description="Hyperbot task")
     model = TeamModelConfig(

@@ -15,6 +15,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
 | GAIA | `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
+| Agent Core windows | `.venv/bin/python tests/support/tool-effect-policy.test.py` and `node --test tests/persistent-agent.test.mjs` | Concurrent read and write retention, window rollover and cold resume |
 | Distribution | `python3 tests/support/release-docs.test.py` | Check the [release matrix](../../../tests/support/release-acceptance.json) against CI for the exact commit |
 
 For focused browser checks, run the [Chat journeys](features/README.md)

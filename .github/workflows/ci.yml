@@ -55,6 +55,7 @@ jobs:
           python tests/support/ci-evidence.test.py
           python tests/support/gaia-official.test.py
           python tests/support/worker-stream.test.py
+          python tests/support/tool-effect-policy.test.py
           python tests/support/shell-discovery.test.py
           python tests/support/computer-shell.test.py
           python tests/support/report-release-acceptance.test.py
