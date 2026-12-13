@@ -562,6 +562,28 @@ approval, then repeats the same approval. It requires exactly one saved file.
 It uses the application profile and a local model fixture. No third-party
 service receives the file.
 
+### Request a plan for review
+
+Install the Python `goals` extra. Select a dedicated private planning Bot
+with no grants to perform external actions. Enforce this in the host profile.
+Treat the generated instructions as untrusted until the application reviews
+them against the original request, permissions and budget.
+
+```python
+from hyperbot.plans import plan_request, read_proposal
+
+objective = "Check two sources and compare the results"
+run = await api.create_run(planner_id, plan_request(objective), submission_key)
+# After the run succeeds, read the saved proposal.
+proposal = await read_proposal(api, planner_id, run["id"], objective)
+```
+
+The client checks the Bot, run ID, original request, successful state and
+dependencies. The reply must contain a JSON array of 1 to 32 instructions
+with only `id`, `content` and `depends_on`. IDs allow 128 characters,
+instructions 4,000 and the entire reply 65,536. Reading a proposal does
+not start any proposed step. Keep the original submission key for retries.
+
 ### Select independent steps
 
 With the Python `goals` extra installed, use Agent Core's `TaskPlan` and

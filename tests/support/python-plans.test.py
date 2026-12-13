@@ -15,6 +15,35 @@ def report():
     ])
 
 
+class ProposalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_untrusted_fields_and_bindings(self):
+        from unittest.mock import AsyncMock
+        import json
+        from hyperbot.plans import plan_request, read_proposal
+
+        api = AsyncMock()
+        item = dict(id="review", content="Check the result", depends_on=[])
+        run = dict(id="run", botId="bot", state="succeeded", input=plan_request("Check"),
+                   output=json.dumps([item]))
+        api.get_run.return_value = run
+        plan = await read_proposal(api, "bot", "run", "Check")
+        self.assertEqual(plan.goal, "Check")
+        self.assertEqual(plan.tasks[0].status, TodoStatus.PENDING)
+        for key, value in dict(id="other", botId="other", input="changed", state="waiting_user").items():
+            api.get_run.return_value = {**run, key: value}
+            with self.assertRaises(ValueError):
+                await read_proposal(api, "bot", "run", "Check")
+        outputs = [[], [item, item], [item] * 33, [dict(item, depends_on=["review"])],
+                   [dict(item, depends_on=["missing"])], [dict(item, content=3)]]
+        for field in ("status", "result_summary", "tools", "meta_data", "selected_model_id"):
+            outputs.append([{**item, field: "injected"}])
+        for raw in [*map(json.dumps, outputs), '[{"id":"a","id":"b","content":"do","depends_on":[]}]']:
+            api.get_run.return_value = dict(run, output=raw)
+            with self.assertRaises(ValueError):
+                await read_proposal(api, "bot", "run", "Check")
+        api.create_run.assert_not_awaited()
+
+
 class SelectionTests(unittest.TestCase):
     def test_restore_and_replan(self):
         plan = report()
