@@ -793,7 +793,7 @@ export class Queue {
     return call.effect === null || definition.effect === call.effect ? { ...current, definition } : undefined;
   }
 
-  private async executeTool(run: ClaimedRun, call: ToolCallRecord, control: AbortSignal): Promise<"complete" | "delegated" | "waiting"> {
+  private async executeTool(run: ClaimedRun, call: ToolCallRecord, control: AbortSignal, inner = false): Promise<"complete" | "delegated" | "waiting"> {
     let offer = this.matchingTool(run, call);
     let preparationFailure: string | undefined;
     if (this.desktopTools && offer?.provider === this.desktopTools && offer.definition.effect !== "user_input"
@@ -833,6 +833,26 @@ export class Queue {
       const result = await withDeadline(this.registry.execute(offer, call.parameters, context), signal);
       signal.throwIfAborted();
       if (!this.store.toolContext(run.id, call.id, signal)) throw new Error("Run permission was removed");
+      if (inner && (result.readProgram || result.subagent || result.wait || result.delegation || result.artifact || result.image)) {
+        throw new Error("Only text reads are supported in programs");
+      }
+      if (result.readProgram) {
+        let index = 0;
+        result.content = await result.readProgram(async (name, parameters) => {
+          signal.throwIfAborted();
+          if (++index > 8 || name === call.name || JSON.stringify(parameters).length > 32_000) throw new Error("Invalid read");
+          const key = `program:${call.id}:${index}`;
+          const [step] = this.prepareToolCalls(run, [{ name, parameters, interruptId: key, callId: key }]);
+          const original = this.offered.get(run.id)?.tools.get(name);
+          if (original?.definition.effect !== "read") step.definition = undefined;
+          const child = this.store.tools.programRead(call, step);
+          await this.executeTool(run, child, signal, true);
+          const value = this.store.tools.completedResult(run.id, child.id);
+          if (value === undefined || value.length > 32_000) throw new Error("Read unavailable or too large");
+          return value;
+        });
+        signal.throwIfAborted();
+      }
       if (result.subagent) {
         const outcome = this.store.applySubagent(run, call.id, result.subagent, child => this.canSteerConversation(child));
         if (result.subagent.action === "start") this.wake();

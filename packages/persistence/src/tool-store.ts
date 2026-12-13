@@ -177,6 +177,23 @@ export class ToolStore {
       .run(toolStatus, result, id).changes === 1;
   }
 
+  // A distinct continuation keeps inner receipts out of the Worker's reply list.
+  programRead(parent: ToolCallRecord, step: PreparedCall): ToolCallRecord {
+    const definition = step.definition?.effect === "read" ? step.definition : undefined;
+    const id = randomUUID();
+    const inserted = this.db.prepare(`INSERT INTO tool_calls
+      (id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, content, binding, attempt, effect)
+      SELECT ?, c.run_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, c.attempt, ? FROM tool_calls c JOIN runs r ON r.id = c.run_id
+      WHERE c.id = ? AND c.run_id = ? AND c.attempt = r.execution_attempt AND c.status = 'executing' AND r.state = 'running'`)
+      .run(id, step.callId, step.interruptId, step.callId, step.name, definition?.version ?? "",
+        JSON.stringify(definition ? step.parameters : {}), definition ? "ready" : "denied",
+        definition ? null : "Read unavailable", step.binding ?? null, definition?.effect ?? null, parent.id, parent.runId);
+    if (!inserted.changes || !definition) throw new Error("Read unavailable");
+    return { id, runId: parent.runId, name: step.name, interruptId: step.interruptId,
+      version: definition.version, effect: "read", binding: step.binding ?? null,
+      parameters: step.parameters, status: "ready", content: null, imageRef: null };
+  }
+
   beginCall(id: string): boolean {
     return this.db.prepare("UPDATE tool_calls SET status = 'executing' WHERE id = ? AND status = 'ready'").run(id).changes === 1;
   }
