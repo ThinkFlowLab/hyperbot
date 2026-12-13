@@ -102,6 +102,18 @@ weighted cost per accepted answer. Equal ratios pass. Missing files,
 incomplete usage or unmatched settings fail the comparison. Passing this
 gate alone does not establish either roadmap target.
 
+## Diagnose an interrupted Nightly run
+
+The browser step prints a receipt count, free disk space and available
+runner memory at startup, every five minutes and at exit. The observer
+counts finalized outcome filenames without opening them. The browser
+and audio logs stay in the protected evaluation directory.
+
+If a runner disconnects, use the last count as a lower bound on work
+recorded. Receipts can include failed tasks. Even 165 receipts require
+the scorer and Chromium delivery checks before reporting a result.
+Resource snapshots alone cannot explain a disconnect.
+
 ## December 2026 Nightly trend
 
 The three completed first passes below used the pinned validation split

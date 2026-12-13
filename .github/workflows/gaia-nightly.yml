@@ -79,7 +79,8 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           umask 077
-          if ! "$RUNNER_TEMP/gaia-asr/bin/python" tests/support/gaia-with-audio.py node --test apps/chat/test/gaia-official.browser.mjs > "$HYPERBOT_GAIA_OFFICIAL_DIR/browser.log" 2>&1; then
+          if ! python tests/support/gaia-progress.py "$HYPERBOT_GAIA_OFFICIAL_DIR" \
+            "$RUNNER_TEMP/gaia-asr/bin/python" tests/support/gaia-with-audio.py node --test apps/chat/test/gaia-official.browser.mjs; then
             shopt -s nullglob
             receipts=("$HYPERBOT_GAIA_OFFICIAL_DIR"/outcomes/*.json)
             echo "::error::GAIA browser execution failed after writing ${#receipts[@]}/165 case receipts."
