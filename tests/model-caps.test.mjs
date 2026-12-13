@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
-import { usageProfile } from "./support/usage.mjs";
+import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
+import { oneCallReleaseTask, usageProfile } from "./support/usage.mjs";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 
 test("model limits span Bots and survive restart without consuming another model's allowance", { timeout: 60_000 }, async t => {
@@ -73,4 +73,32 @@ test("owner budgets span Bots and applications while reports remain scoped", { t
   const three = await second.createBot("Three", "Answer briefly.");
   assert.equal((await submit(second, three)).state, "succeeded");
   assert.equal(calls, 2);
+});
+
+test("one remaining daily call admits the release answer and blocks the next submission", { timeout: 45_000 }, async t => {
+  const requests = [];
+  const { client } = await nativeProduct(t, body => {
+    requests.push(body);
+    return answer("The approved change is Q36.");
+  }, {
+    configure: async ({ directory }) => ({
+      HYPERBOT_PROFILE: await usageProfile(directory, { server: [{ period: "day", calls: 1 }] }),
+    }),
+  });
+  const bot = await client.createBot("Acceptance", "Follow the current user request and use only the authorized sources.");
+  const chat = await client.createConversation(bot.id);
+  async function send(input) {
+    const { runs: [run] } = await client.postMessage(chat.id, { input, artifactIds: [] }, randomUUID());
+    return client.waitForRun(run.id, undefined, t.signal);
+  }
+  const first = await send(oneCallReleaseTask);
+  assert.equal(first.output, "The approved change is Q36.");
+  assert.equal((await client.runUsage(first.id)).totals.calls, 1);
+  const denied = await send("核对本次发布记录并给出结论。");
+  assert.equal(denied.error, "model_budget_exceeded");
+  assert.equal(denied.output, null);
+  assert.equal(requests.length, 1);
+  assert.equal(modelTurn(requests[0]).context.current_request, oneCallReleaseTask);
+  assert(requests[0].tools.some(tool => tool.function.name === "search_sessions"));
+  assert(!requests[0].messages.some(m => m.role === "system" && m.content.startsWith("Write a brief opening line")));
 });
