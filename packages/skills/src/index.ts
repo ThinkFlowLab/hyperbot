@@ -21,6 +21,27 @@ export interface SkillDocument {
   userOnly?: boolean;
   denied?: readonly SkillGrant[];
   resources?: readonly { path: string; file: URL }[];
+  /** Trusted source configuration, never a model-controlled tool argument. */
+  readLimits?: { documentBytes?: number; resourceBytes?: number };
+}
+
+/** Defaults remain compatible; these opt-in limits also bound the Worker protocol. */
+export const skillReadCapabilities = Object.freeze({
+  version: 1,
+  defaultDocumentBytes: 7168,
+  defaultResourceBytes: 4096,
+  maxDocumentBytes: 32_768,
+  maxResourceBytes: 16_384,
+  maxBundleBytes: 65_536,
+});
+
+function readLimits(entry: SkillDocument) {
+  const documentBytes = entry.readLimits?.documentBytes ?? skillReadCapabilities.defaultDocumentBytes;
+  const resourceBytes = entry.readLimits?.resourceBytes ?? skillReadCapabilities.defaultResourceBytes;
+  for (const [value, maximum] of [[documentBytes, skillReadCapabilities.maxDocumentBytes], [resourceBytes, skillReadCapabilities.maxResourceBytes]]) {
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum) throw new Error("Invalid Skill read limits");
+  }
+  return { documentBytes, resourceBytes };
 }
 
 const validName = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -110,14 +131,19 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
             const files = entry.resources ?? [];
             if (files.length > skillResourceLimit || new Set(files.map(r => r.path.toLowerCase())).size !== files.length
               || files.some(r => !validResourcePath.test(r.path) || r.path.length > 88)) continue;
-            const key = JSON.stringify([entry.name, stamp(entry.file, 7168)]);
+            const limits = readLimits(entry);
+            const mainStamp = stamp(entry.file, limits.documentBytes);
+            const resourceStamps = files.map(r => [r.path, stamp(r.file, limits.resourceBytes)] as const);
+            if (Number(mainStamp[3]) + resourceStamps.reduce((size, [, info]) => size + Number(info[3]), 0)
+              > skillReadCapabilities.maxBundleBytes) continue;
+            const key = JSON.stringify([entry.name, mainStamp]);
             const meta = cache.get(key) ?? metadata(entry);
             if (cache.size >= 4096) cache.clear();
             cache.set(key, meta);
             seen.add(entry.name);
             if ((entry.userOnly || meta.userOnly) && scope.explicitSkill !== entry.name) continue;
-            const revision = createHash("sha256").update(JSON.stringify([key, files.map(r => [r.path, stamp(r.file, 4096)])])).digest("hex");
-            entries.push({ ...entry, ...meta, revision });
+            const revision = createHash("sha256").update(JSON.stringify([key, resourceStamps, limits])).digest("hex");
+            entries.push({ ...entry, ...meta, revision, limits });
           } catch { /* A missing or malformed bundle does not hide unrelated skills. */ }
         }
         const binding = createHash("sha256").update(JSON.stringify(entries.map(e => [e.name, e.revision]))).digest("hex");
@@ -179,8 +205,8 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
               available_paths: (selected.resources ?? []).map(r => r.path),
             }) };
           }
-          const markdown = await readDocument(selected.file);
-          const resources = resource ? [{ path: resource.path, content: await readDocument(resource.file, 4096) }] : [];
+          const markdown = await readDocument(selected.file, selected.limits.documentBytes);
+          const resources = resource ? [{ path: resource.path, content: await readDocument(resource.file, selected.limits.resourceBytes) }] : [];
           const loaded = await runtime.loadSkill(selected.name, markdown, context.signal, resources);
           if (view(context).binding !== binding) throw new Error("Skill permission or revision changed");
           const content = resource ? loaded.resources?.find(r => r.path === resource.path)?.content : loaded.content;

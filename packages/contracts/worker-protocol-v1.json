@@ -3555,7 +3555,7 @@
           "type": "string"
         },
         "content": {
-          "maxLength": 8192,
+          "maxLength": 36864,
           "minLength": 1,
           "title": "Content",
           "type": "string"
@@ -3598,7 +3598,7 @@
           "type": "string"
         },
         "markdown": {
-          "maxLength": 7168,
+          "maxLength": 32768,
           "minLength": 1,
           "title": "Markdown",
           "type": "string"
@@ -3631,7 +3631,7 @@
           "type": "string"
         },
         "content": {
-          "maxLength": 4096,
+          "maxLength": 16384,
           "minLength": 1,
           "title": "Content",
           "type": "string"

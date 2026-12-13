@@ -1,0 +1,8 @@
+[
+  {"name":"Skill request reaches hard cap","schema":"SkillLoadRequest","value":{"protocol":1,"runId":"size","name":"large-skill","markdown":""},"path":["markdown"],"length":32768,"valid":true},
+  {"name":"Skill request exceeds hard cap","schema":"SkillLoadRequest","value":{"protocol":1,"runId":"size","name":"large-skill","markdown":""},"path":["markdown"],"length":32769,"valid":false},
+  {"name":"Skill resource reaches hard cap","schema":"SkillLoadRequest","value":{"protocol":1,"runId":"size","name":"large-skill","markdown":"Skill","resources":[{"path":"references/guide.md","content":""}]},"path":["resources",0,"content"],"length":16384,"valid":true},
+  {"name":"Skill resource exceeds hard cap","schema":"SkillLoadRequest","value":{"protocol":1,"runId":"size","name":"large-skill","markdown":"Skill","resources":[{"path":"references/guide.md","content":""}]},"path":["resources",0,"content"],"length":16385,"valid":false},
+  {"name":"Skill reply reaches bounded envelope","schema":"SkillLoadReply","value":{"protocol":1,"runId":"size","description":"Large skill","content":""},"path":["content"],"length":36864,"valid":true},
+  {"name":"Skill reply exceeds bounded envelope","schema":"SkillLoadReply","value":{"protocol":1,"runId":"size","description":"Large skill","content":""},"path":["content"],"length":36865,"valid":false}
+]
