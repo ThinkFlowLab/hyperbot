@@ -200,6 +200,18 @@ node --test tests/live/advanced-desktops.test.mjs
 
 Nightly publishes separate JUnit, elapsed time, and Chromium recordings for each suite. The Dashboard lists the reports under **E2E → recent runs and durations**. Model and external service fixtures exercise deterministic responses and faults through the real application. The trusted live workflow uses the official DeepSeek API when configured.
 
+### Verify the HX-08 release report
+
+After building the server and Chat, run
+`node --test --test-name-pattern='^HX-08 ' apps/chat/test/advanced-product-sources.e2e.mjs`.
+PR CI runs this case separately. Nightly keeps it in the advanced product suite.
+
+The scripted model sees 14 granted MCP names and no MCP schemas on
+the first turn. One Agent Core `tool_search` loads the four relevant
+sources. Two status reads reveal a new EU export delay. The test
+checks the exact checklist before approval in Chromium and after
+download. The MCP provider is a local fixture.
+
 ## Bot fundamentals with a live model
 
 The Nightly integration runs HX-61 through HX-73 in `apps/chat/test/bot-basics-live.browser.mjs`. Build the server and Chat with `pnpm build` and `pnpm build:chat`. Set `HYPERBOT_GAIA_MODEL_MODE=live` and `HYPERBOT_GAIA_MODEL_KEY`, then run `node --test apps/chat/test/bot-basics-live.browser.mjs`. Select individual cases with `HYPERBOT_BASICS_CASE`, for example `^HX-69$`. Model and endpoint overrides use the same settings as the GAIA workflows. HX-68 selects a second model from the provider's model catalog. Set `HYPERBOT_BASICS_SECOND_MODEL` locally or as a repository variable to choose a specific model from that catalog.
