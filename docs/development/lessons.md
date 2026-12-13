@@ -24,3 +24,17 @@ and a link to the check and the command that exercises it.
   the linked run, assign an owner and verify a subsequent scheduled run before
   closure. Cancelled runs, manual reruns of other event types and pull request
   runs do not create incidents. No provider output is copied into an issue.
+
+## Chromium setup on hosted Ubuntu runners
+
+- **Trigger.** Playwright refreshed all system package indexes on every job,
+  including jobs where Chromium already had its runtime libraries.
+- **Evidence.** The Microsoft package feed returned HTTP 403 during
+  [reference Chat setup](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49100187942/job/151036291365)
+  and [desktop setup](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49101069032/job/151039085186).
+  Both jobs stopped before the first browser test.
+- **Check.** The [Chromium setup action](../../.github/actions/chromium/action.yml)
+  installs the pinned browser and opens a headless page. If this fails, it
+  installs the system dependencies and requires a successful second launch.
+  Exercise it in the reference and desktop CI jobs. Leave the full browser
+  test suite enabled.
