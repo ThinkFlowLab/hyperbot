@@ -528,6 +528,24 @@ test("revoked Bot memory interrupts paused work and asynchronous recall before t
   assert((await admin.listMemories(bot.id)).some(({ id }) => id === privateCopy.id));
   await admin.deleteMemory(bot.id, privateCopy.id);
 
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  try {
+    const temporary = await admin.addExpiringMemory(bot.id, "Temporary agenda", new Date(start + 1_000).toISOString());
+    await admin.updateMemory(bot.id, temporary.id, { pinned: true });
+    const expiring = await admin.sendMessage(chat.id, "Pause with recalled memory until expiry", randomUUID());
+    const pending = await actionFor(admin, expiring);
+    assert(requests.at(-1).includes(temporary.text));
+    const beforeExpiry = requests.length;
+    t.mock.timers.tick(1_000);
+    await admin.resolveAction(pending.id, { decision: "answer", text: "Continue" });
+    const expired = await admin.waitForRun(expiring.id, undefined, AbortSignal.timeout(9_000));
+    assert.deepEqual([expired.state, expired.error], ["interrupted", "memory_context_unavailable"]);
+    assert.equal(requests.length, beforeExpiry);
+  } finally {
+    t.mock.timers.reset();
+  }
+
   const unchanged = await admin.sendMessage(chat.id, "Pause with recalled memory and retain its text", randomUUID());
   const unchangedAction = await actionFor(admin, unchanged);
   assert(requests.at(-1).includes(shared.text));

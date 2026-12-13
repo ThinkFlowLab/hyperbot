@@ -61,6 +61,11 @@ For bot profile edits, supply the previous `profileVersion` as `expectedVersion`
 
 Start with `GET /v1/health` and `GET /v1/capabilities`. Check worker readiness and configured features. Use `runSummary` for the current failure stage, run events for prior attempts, and `listResultDeliveries` for delivery problems. Structured server logs include run, bot, attempt, and execution identifiers.
 
+If a note used by a paused task expires, the host can interrupt the run with
+`memory_context_unavailable` before the next model request. Review the current
+notes and start fresh work with valid context. Extending the original note's
+deadline is unsupported.
+
 For a paused or interrupted task, verify that the worker, backend version, required memory and attachments, and operator credentials still match. If an external result is unknown, inspect it before starting new work. If only delivery failed, retry that delivery from the saved result.
 
 When access is revoked, the API stops the affected execution or discards its paused continuation. If access is restored and the run summary offers a retry, the new attempt uses the same run ID and receives its own execution ID and approval requests.
