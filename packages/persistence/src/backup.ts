@@ -157,6 +157,7 @@ export async function createBackup(database: string, destination: string, deskto
         await backup(db, snapshot);
       } finally { db.close(); }
       await chmod(snapshot, 0o600);
+      if (storage.memories) new Store(snapshot).close();
       const standalone = new Sqlite(snapshot, { enableForeignKeyConstraints: true });
       try {
         if (storage.memories) new SqliteMemories(standalone).importState(storage.memories.exportState());
@@ -275,6 +276,9 @@ async function prepareRestoredDatabase(input: string, pendingDatabase: string, d
     storage = openStorage(directory, selection);
     if (storage.memories) {
       const records = new SqliteMemories(db).exportState();
+      if (!storage.memories.addExpiringMemory && records.some(entry => entry.expiresAt !== undefined)) {
+        throw new Error("Target memory storage does not support expiry");
+      }
       const existing = structuredClone(storage.memories.exportState());
       if (existing.length) {
         if (!isDeepStrictEqual(existing, records)) throw new Error("Target memory storage already holds different records");

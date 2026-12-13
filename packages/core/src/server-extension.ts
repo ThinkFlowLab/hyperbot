@@ -104,7 +104,7 @@ export interface ConnectorTransport {
     Promise<VerifiedTriggerEvent | undefined>;
 }
 
-export type StoredMemory = Pick<Memory, "id" | "botId" | "text" | "tags" | "visibility" | "pinned" | "version"> & {
+export type StoredMemory = Pick<Memory, "id" | "botId" | "text" | "tags" | "visibility" | "pinned" | "version" | "expiresAt"> & {
   deletedAt: string | null;
   revisions: readonly MemoryRevision[];
 };

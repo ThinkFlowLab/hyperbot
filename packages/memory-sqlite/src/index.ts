@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Memory, MemoryEdit, MemoryRevision, MemorySettings, MemorySource, MemoryVisibility } from "@hyperbot/contracts";
-import { memoryKeywordMatcher, type CapturedMemoryChange, type PortableMemoryStore, type StoredMemory } from "@hyperbot/core";
+import { isMemoryDeadline, memoryKeywordMatcher, type CapturedMemoryChange, type PortableMemoryStore, type StoredMemory } from "@hyperbot/core";
 import type { DatabaseSync } from "node:sqlite";
 
 export interface MemoryDatabase extends Pick<DatabaseSync, "prepare" | "exec"> {
@@ -35,7 +35,9 @@ function captureDigest(text: string): string {
   return createHash("sha256").update(normalized).digest("hex");
 }
 
-type StoredMemoryRow = Omit<StoredMemory, "tags" | "pinned" | "revisions"> & { tags: string; pinned: number };
+type StoredMemoryRow = Omit<StoredMemory, "tags" | "pinned" | "revisions" | "expiresAt"> & {
+  tags: string; pinned: number; expiresAt: string | null;
+};
 
 export class SqliteMemories implements PortableMemoryStore {
   constructor(private db: MemoryDatabase) {}
@@ -194,7 +196,7 @@ export class SqliteMemories implements PortableMemoryStore {
         if (current.version !== expectedVersion) return "conflict";
       }
       const row = this.db.get<{ version: number }>(`UPDATE memories SET text = '', tags = '[]', visibility = 'private',
-        pinned = 0, deleted_at = ?, version = version + 1 WHERE bot_id = ? AND id = ? AND deleted_at IS NULL RETURNING version`,
+        pinned = 0, expires_at = NULL, deleted_at = ?, version = version + 1 WHERE bot_id = ? AND id = ? AND deleted_at IS NULL RETURNING version`,
         new Date().toISOString(), botId, id);
       if (!row) return false;
       this.record(id, row.version, "deleted", source);
@@ -211,9 +213,10 @@ export class SqliteMemories implements PortableMemoryStore {
 
   exportState(): StoredMemory[] {
     return this.db.all<StoredMemoryRow>(`
-      SELECT id, bot_id AS botId, text, tags, visibility, pinned, version, deleted_at AS deletedAt
+      SELECT id, bot_id AS botId, text, tags, visibility, pinned, version, deleted_at AS deletedAt, expires_at AS expiresAt
       FROM memories ORDER BY rowid
-    `).map(({ tags, pinned, ...entry }) => ({
+    `).map(({ tags, pinned, expiresAt, ...entry }) => ({
+      ...(expiresAt === null ? {} : { expiresAt }),
       ...entry, tags: JSON.parse(tags) as string[], pinned: pinned === 1, revisions: this.memoryHistory(entry.botId, entry.id),
     }));
   }
@@ -225,17 +228,19 @@ export class SqliteMemories implements PortableMemoryStore {
         throw new Error("The SQLite memory target is not empty");
       }
       const store = this.db.prepare(`
-        INSERT INTO memories (id, bot_id, text, tags, visibility, pinned, version, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO memories (id, bot_id, text, tags, visibility, pinned, version, deleted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const journal = this.db.prepare("INSERT INTO memory_revisions (memory_id, version, operation, at, source) VALUES (?, ?, ?, ?, ?)");
       for (const entry of records) {
-        if (entry.revisions.length !== entry.version || entry.revisions[0]?.operation !== "created"
+        if ((entry.expiresAt !== undefined && (entry.deletedAt !== null || !isMemoryDeadline(entry.expiresAt)))
+          || entry.revisions.length !== entry.version || entry.revisions[0]?.operation !== "created"
           || entry.revisions.some(({ version, operation }, index) => version !== index + 1
             || (index > 0 && operation !== (entry.deletedAt && index === entry.version - 1 ? "deleted" : "updated")))
           || (entry.deletedAt && (entry.version < 2 || entry.text || entry.tags.length || entry.pinned || entry.visibility !== "private"))) {
           throw new Error("Invalid portable memory state");
         }
-        store.run(entry.id, entry.botId, entry.text, JSON.stringify(entry.tags), entry.visibility, Number(entry.pinned), entry.version, entry.deletedAt);
+        store.run(entry.id, entry.botId, entry.text, JSON.stringify(entry.tags), entry.visibility, Number(entry.pinned), entry.version,
+          entry.deletedAt, entry.expiresAt ?? null);
         for (const revision of entry.revisions) {
           journal.run(entry.id, revision.version, revision.operation, revision.at, JSON.stringify(revision.source));
         }

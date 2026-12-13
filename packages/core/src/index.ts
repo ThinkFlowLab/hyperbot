@@ -378,7 +378,14 @@ export interface ComputerBackend {
 export type MemoryReview = { kind: "add" | "skip" } | { kind: "replace"; index: number };
 export type CapturedMemoryChange = { text: string; replace?: Pick<Memory, "id" | "version"> };
 
+export function isMemoryDeadline(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-/.test(value) && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString() === value;
+}
+
 export interface MemoryStore {
+  /** Also guarantees that all reads and portable transfers respect stored deadlines. */
+  addExpiringMemory?(botId: string, text: string, expiresAt: string, source: MemorySource): Memory | "invalid";
   listMemories(botId: string, limit?: number, visibility?: MemoryVisibility): Memory[];
   exportMemoryPage?(botId: string, cursor?: string): MemoryExportPage | "conflict" | "invalid";
   memoryRevision?(): number;
