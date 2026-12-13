@@ -183,6 +183,11 @@ first-pass quality floor to measure actual savings.
 | INT-01 and INT-02 | Computer Use, Linux Docker and Chromium | Passed | [Real desktop handback and two-Bot isolation](https://github.com/ThinkFlowLab/hyperbot/actions/runs/47119079101/job/144297922232) |
 | INT-03 through INT-07 | Composio, Gmail fixture in Chromium | Passed | [App selection, verified callback, one-shot read, no match, decline and revocation](https://github.com/ThinkFlowLab/hyperbot/actions/runs/47119079101/job/144297922198) |
 | INT-08 | Composio, GitHub live | `credential_blocked` | [Trusted integration result](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49010799206/job/150749295929) |
+| INT-08 | Composio, GitHub live | `passed` | [Manual read on deba521](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49118373877/job/151093791754) |
+
+The manual run used a deterministic local model and a live GitHub connection.
+Agent Core read repository metadata once. An app without access, a group
+outside the grant and a request after revocation made no further tool calls.
 
 The local GitHub transport fixture passed the account, tool and repository
 checks. It observed one authorized `GITHUB_GET_A_REPOSITORY` call and no
