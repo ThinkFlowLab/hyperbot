@@ -72,6 +72,7 @@ export async function verifyMinimalInstallation(t, { directory, application, liv
     chat = runtime.store.createConversation(bot.id, "local-owner");
     memory = runtime.store.addMemory(bot.id, "Use the approved deployment format.");
     first = await answer(runtime, bot.id, chat.id);
+    if (!live) t.diagnostic(`Verified local fixture reply: ${marker}`);
   } finally {
     await runtime.close();
   }
