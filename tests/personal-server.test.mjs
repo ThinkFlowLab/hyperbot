@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import test from "node:test";
-import { Sqlite, migrateV1 } from "../packages/persistence/dist/database.js";
+import { migrateBaseline } from "../packages/persistence/dist/baseline.js";
+import { Sqlite } from "../packages/persistence/dist/database.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { modelReply } from "./support/openai.mjs";
 import { start, stop } from "./support/process.mjs";
@@ -37,7 +38,7 @@ test("the personal launcher recovers its Worker and drains accepted runs before 
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-personal-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const legacy = new Sqlite(join(directory, "hyperbot.sqlite"));
-  try { migrateV1(legacy); } finally { legacy.close(); }
+  try { migrateBaseline(legacy); } finally { legacy.close(); }
   const drainingInput = "Finish this answer during shutdown";
   let drainingModelStarted = false;
   const releaseDrainingModel = Promise.withResolvers();
@@ -72,7 +73,7 @@ import sqlite3
 import sys
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert db.execute("PRAGMA user_version").fetchone()[0] > 1
+    assert db.execute("PRAGMA user_version").fetchone()[0] >= 71
     db.execute("SELECT kind FROM conversations LIMIT 0")
     assert db.execute("SELECT 1 FROM sqlite_schema WHERE name = ?", ("messages_manual_preview",)).fetchone()
 ' "$HYPERBOT_PERSONAL_DIR/hyperbot.sqlite"

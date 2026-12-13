@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { writeProfile } from "../support/profiles.mjs";
 import { promisify } from "node:util";
-import { seedLegacyDatabase } from "../support/legacy-db.mjs";
+import { seedReleaseDatabase } from "../support/release-db.mjs";
 import { bulletinUri, mcpFixture } from "../support/mcp.mjs";
 import { pdfWithText } from "../support/attachment-reader.mjs";
 import { modelReply } from "../support/openai.mjs";
@@ -194,7 +194,7 @@ test("previous and installed SDKs and independently built extensions work with t
   const extensionPath = await realpath(createRequire(join(consumer, "package.json")).resolve(extensionName));
   assert(extensionPath.startsWith(consumerModules));
   await rm(extensionDirectory, { recursive: true });
-  seedLegacyDatabase(db);
+  seedReleaseDatabase(db);
 
   let modelCalls = 0;
   const trustedHostCalls = [];

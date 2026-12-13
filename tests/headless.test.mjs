@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { HyperbotClient, HyperbotHttpError } from "../packages/sdk/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
-import { seedLegacyDatabase } from "./support/legacy-db.mjs";
+import { seedReleaseDatabase } from "./support/release-db.mjs";
 import { start, stop } from "./support/process.mjs";
 
 const apiToken = "test-api-token-for-local-ci";
@@ -53,7 +53,7 @@ test("pure SDK deployment executes via Agent Core, isolates context and replays 
     HYPERBOT_MODEL_KEY: "loopback-fixture",
   }, "Hyperbot worker listening at ");
   const db = join(folder, "hyperbot.sqlite");
-  seedLegacyDatabase(db);
+  seedReleaseDatabase(db);
   const serverEnv = {
     HYPERBOT_PORT: "0",
     HYPERBOT_API_TOKEN: apiToken,
