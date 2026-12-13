@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+
 export function startModelStream(response, { id, model }) {
   response.writeHead(200, { "content-type": "text/event-stream" });
   function write(delta, finish_reason = null) {
@@ -29,4 +32,29 @@ export function modelReply(response, request, message, { id, model, usage }) {
     id, model, created: 1, object: "chat.completion",
     choices: [{ index: 0, message, finish_reason: reason }], usage,
   }));
+}
+
+export async function startFakeModel(t, handler) {
+  const requests = [];
+  let failure;
+  const server = createServer(async (request, response) => {
+    try {
+      const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+      requests.push(body);
+      await handler(body, response, request);
+    } catch (error) {
+      failure ??= error;
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    const closed = new Promise(resolve => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
+    if (failure) throw failure;
+  });
+  return { url: `http://127.0.0.1:${server.address().port}/v1`, requests };
 }
