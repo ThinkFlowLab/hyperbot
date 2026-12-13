@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
-import { testDirectory, spawnApi, spawnWorker, stop } from "./support/process.mjs";
+import { testDirectory, launchStack, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 import { usageProfile } from "./support/usage.mjs";
 
 test("model caps reserve calls across concurrent runs and retain scoped usage after a restart", { timeout: 40_000 }, async (t) => {
@@ -151,4 +151,33 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
   assert.deepEqual([attempt.calls, attempt.deniedCalls], [1, 1]);
   assert.equal(messages.length, 6);
 
+});
+
+test("a monthly user token limit stops a second Bot after reported usage", { timeout: 40_000 }, async t => {
+  const folder = await testDirectory(t, "user-tokens-");
+  const profile = await usageProfile(folder, { users: { "local-owner": [{ period: "month", tokens: 6 }] } });
+  const upstream = await startFakeModel(t, (body, response) => {
+    const options = { id: randomUUID(), model: "user-tokens" };
+    const usage = { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 };
+    if (body.stream) {
+      const stream = startModelStream(response, options);
+      stream.write({ content: "Done." });
+      stream.finish("stop", usage);
+    } else {
+      modelReply(response, body, { role: "assistant", content: "Done." }, { ...options, usage });
+    }
+  });
+  const { client } = await launchStack(t, { model: { name: "user-tokens", url: upstream.url },
+    database: join(folder, "usage.sqlite"), profile });
+  async function submit(name) {
+    const bot = await client.createBot(name, "Answer briefly.");
+    const run = await client.createRun(bot.id, "Confirm", randomUUID());
+    return client.waitForRun(run.id, undefined, t.signal);
+  }
+  assert.equal((await submit("Writer")).state, "succeeded");
+  assert.equal((await submit("Analyst")).error, "model_budget_exceeded");
+  const { totals } = await client.usage();
+  assert.equal(totals.inputTokens + totals.outputTokens, 6);
+  assert.equal(totals.deniedCalls, 1);
+  assert.equal(upstream.requests.length, 1);
 });

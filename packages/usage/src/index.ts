@@ -5,6 +5,7 @@ type Limits = Omit<ModelUsageLimit, "scope"> & { automatedOnly?: boolean };
 export interface ModelCaps {
   server?: readonly Limits[];
   models?: Readonly<Record<string, readonly Limits[]>>;
+  users?: Readonly<Record<string, readonly Limits[]>>;
   bots?: Readonly<Record<string, readonly Limits[]>>;
 }
 
@@ -15,14 +16,16 @@ export function modelCapsPlugin(caps: ModelCaps): HyperbotPlugin {
     provides: [usageServices.policy],
     activate(host) {
       const server = normalize(caps.server, "server");
+      const users = new Map(Object.entries(caps.users ?? {}).map(([id, settings]) => [id, normalize(settings, "user")]));
       const bots = new Map(Object.entries(caps.bots ?? {}).map(([id, settings]) => [id, normalize(settings, "bot")]));
       const models = new Map(Object.entries(caps.models ?? {}).map(([id, settings]) => [id, normalize(settings, "model")]));
       host.provide(usageServices.policy, {
         id: "agent-model-caps",
         version: "1",
-        limits({ botId, modelId, automated }: Readonly<ModelUsageScope>) {
+        limits({ botId, userId, modelId, automated }: Readonly<ModelUsageScope>) {
           const selected = modelId === null ? [] : models.get(modelId) ?? [];
-          return [...server, ...(bots.get(botId) ?? []), ...selected].filter((limit) => !limit.automatedOnly || automated);
+          return [...server, ...(users.get(userId) ?? []), ...(bots.get(botId) ?? []), ...selected]
+            .filter((limit) => !limit.automatedOnly || automated);
         },
       });
     },

@@ -23,7 +23,7 @@ const dimensions = {
 const positive = (value: number | undefined) => value === undefined || (Number.isSafeInteger(value) && value >= 0);
 
 function validModelUsageLimit(limit: ModelUsageLimit): boolean {
-  return !!limit && ["server", "bot", "model"].includes(limit.scope) && ["attempt", "day", "month"].includes(limit.period)
+  return !!limit && ["server", "bot", "model", "user"].includes(limit.scope) && ["attempt", "day", "month"].includes(limit.period)
     && (limit.calls !== undefined || limit.tokens !== undefined) && positive(limit.calls) && positive(limit.tokens);
 }
 
@@ -39,7 +39,7 @@ export class ModelUsageStore {
     const calls = this.db.get<{ count: number }>(`SELECT count(*) AS count FROM agent_model_calls
       WHERE run_id = ? AND execution_id = ? AND purpose = ? AND denied = 0`, scope.runId, executionId, scope.purpose)!.count;
     const limits = this.policy?.limits(Object.freeze({ ...scope })) ?? [];
-    if (!Array.isArray(limits) || limits.length > 24 || limits.some((limit) => !validModelUsageLimit(limit))) {
+    if (!Array.isArray(limits) || limits.length > 32 || limits.some((limit) => !validModelUsageLimit(limit))) {
       throw new Error("Model usage policy returned invalid limits");
     }
     const configuredLimitReached = hostAttemptLimit !== undefined && this.exceeded(scope,
@@ -62,8 +62,10 @@ export class ModelUsageStore {
       const time = new Date(now);
       const start = Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), limit.period === "day" ? time.getUTCDate() : 1);
       counts = this.db.get<UsageCounts>(`SELECT ${counters} FROM agent_model_calls c JOIN runs r ON r.id = c.run_id
-        WHERE c.started_at >= ? AND (? IS NULL OR r.bot_id = ?) AND (? = 0 OR c.model_id IS ?)`,
-        start, limit.scope === "bot" ? scope.botId : null, scope.botId, Number(limit.scope === "model"), scope.modelId)!;
+        WHERE c.started_at >= ? AND (? IS NULL OR r.bot_id = ?) AND (? = 0 OR c.model_id IS ?)
+          AND (? = 0 OR r.owner_id = ?)`,
+        start, limit.scope === "bot" ? scope.botId : null, scope.botId, Number(limit.scope === "model"), scope.modelId,
+        Number(limit.scope === "user"), scope.userId)!;
     }
     return (limit.calls !== undefined && counts.calls + Number(auxiliary) >= limit.calls)
       || (limit.tokens !== undefined && counts.inputTokens + counts.outputTokens >= limit.tokens);
