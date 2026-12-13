@@ -2,8 +2,9 @@ import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, evidenceOutcomes, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, evidenceOutcomes, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
 
 test("GAIA first-pass receipts survive a restart and retries have a separate destination", async t => {
   const root = await testDirectory(t, "gaia-attempt-");
@@ -75,6 +76,7 @@ test("evidence distinguishes repeated research, provider failures and Chat deliv
   ]);
   assert.deepEqual(result, {
     research: { new: 2, repeated: 1, empty: 1, unavailable: 1, budgetExhausted: 1 },
+    attachmentReads: { distinct: 0, repeated: 0, unclassified: 0 },
     webReads: { fetch_webpage: { ok: 1, unavailable: 1, retrieval_budget_exhausted: 1 } },
     toolFailures: { failed: 0, denied: 0, unknown: 1 },
     delivery: "unverified",
@@ -118,4 +120,29 @@ test("official evaluation resolves granted file approvals for the same run and r
       onApproval: a => approvals.push(a) })).state, "succeeded");
     assert.deepEqual(approvals, [{ id: "action", tool }]);
   }
+});
+
+test("GAIA counts completed attachment locations per run without exporting request data", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters)");
+  const add = db.prepare("INSERT INTO tool_calls VALUES (?, 'read_artifact', ?, 'private content', ?)");
+  const first = { artifact_id: "private id" };
+  const member = { ...first, member: "private file" };
+  for (const input of [first, { ...first, offset: 0 }, { ...first, offset: 1000 }, member,
+    { ...member, member: "private second" }, { artifact_id: "private second" }, member,
+    {}, { ...first, offset: -1 }, { ...first, offset: null }, { ...first, member: 2 }]) {
+    add.run("case", "complete", JSON.stringify(input));
+  }
+  add.run("case", "complete", "{");
+  add.run("case", "denied", JSON.stringify(first));
+  add.run("case", "failed", JSON.stringify(first));
+  add.run("other", "complete", JSON.stringify(first));
+  const data = collectToolEvidence(db, { runId: "case", state: "failed" });
+  assert.equal(data.tools.length, 14);
+  assert.deepEqual(data.evidence.attachmentReads, { distinct: 5, repeated: 2, unclassified: 5 });
+  assert.deepEqual(data.evidence.toolFailures, { failed: 1, denied: 1, unknown: 0 });
+  assert.doesNotMatch(JSON.stringify(data), /private|1000|parameters|artifact_id/);
+  const other = collectToolEvidence(db, { runId: "other" });
+  assert.deepEqual(other.evidence.attachmentReads, { distinct: 1, repeated: 0, unclassified: 0 });
 });

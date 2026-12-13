@@ -94,11 +94,44 @@ function* pageReceipts(receipts) {
   }
 }
 
+export function collectToolEvidence(db, result) {
+  const receipts = db.prepare(`
+    SELECT name, status, content,
+      CASE WHEN name = 'read_artifact' AND status = 'complete' THEN parameters END AS parameters
+    FROM tool_calls WHERE run_id = ? ORDER BY rowid
+  `).all(result.runId);
+  return {
+    tools: receipts.map(({ name, status }) => ({ name, status })),
+    evidence: evidenceOutcomes(result, receipts),
+  };
+}
+
+function attachmentLocation(parameters) {
+  let input;
+  try { input = JSON.parse(parameters); } catch { return; }
+  if (typeof input?.artifact_id !== "string" || !input.artifact_id.trim()) return;
+  const { artifact_id, member, offset = 0 } = input;
+  if (member !== undefined && (typeof member !== "string" || !member)) return;
+  if (!Number.isSafeInteger(offset) || offset < 0) return;
+  return JSON.stringify([artifact_id, member, offset]);
+}
+
 export function evidenceOutcomes(result, receipts) {
+  const locations = new Set();
+  const attachmentReads = { distinct: 0, repeated: 0, unclassified: 0 };
   const research = { new: 0, repeated: 0, empty: 0, unavailable: 0, budgetExhausted: 0 };
   const webReads = {};
   const failed = { failed: 0, denied: 0, unknown: 0 };
   for (const receipt of pageReceipts(receipts)) {
+    if (receipt.name === "read_artifact" && receipt.status === "complete") {
+      const location = attachmentLocation(receipt.parameters);
+      if (!location) attachmentReads.unclassified++;
+      else if (locations.has(location)) attachmentReads.repeated++;
+      else {
+        locations.add(location);
+        attachmentReads.distinct++;
+      }
+    }
     if (webReaders.has(receipt.name)) {
       const counts = webReads[receipt.name] ??= {};
       const outcome = readOutcome(receipt);
@@ -122,6 +155,7 @@ export function evidenceOutcomes(result, receipts) {
   }
   return {
     research,
+    attachmentReads,
     webReads,
     toolFailures: failed,
     delivery: result.state === "succeeded" ? (result.browserVerified ? "verified" : "unverified") : "not_reached",
