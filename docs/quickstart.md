@@ -6,6 +6,26 @@ This tutorial starts a single-user Bot from the v0.0.2 source on macOS or Linux.
 
 Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12. Obtain a credential for a model that supports tool calling. The default configuration uses the official DeepSeek endpoint. Model overrides are listed under [Separate API and worker](getting-started.md#separate-api-and-worker).
 
+## Verify a source checkout
+
+On the current main branch you can check your installation before setting
+up a model account. Run this from a fresh checkout.
+
+```sh
+pnpm try:minimal
+```
+
+The command installs workspace dependencies, builds the platform and SDK,
+and installs Python requirements in a temporary virtual environment. It
+needs access to the package registries. The deployed minimal profile omits
+optional adapters. An Agent Core Worker calls a local model fixture and the
+check compares the reply and terminal event with the expected result.
+
+Look for `Verified local fixture reply` followed by a random reference code.
+The check exits and removes the temporary deployment, Worker environment and
+test database. Workspace dependencies and build output remain. The command
+does not create a personal session, edit `.env` or call a paid model.
+
 ## Start the personal service
 
 ```sh
