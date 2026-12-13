@@ -89,6 +89,12 @@ Operator retries reuse the run ID and keep the original event or schedule contex
 
 The history APIs can return the latest status with `{ includeLatest: true }`. A run can be successful with its group reply still pending. Use `listResultDeliveries` and `retryResultDelivery`, or open the corresponding task in Chat or the Workbench.
 
+### Reproduce a delayed result
+
+Run `pnpm build` and then `node --test --test-name-pattern="scheduled brief" tests/automation-conversations.test.mjs`. The [fixture](../tests/automation-conversations.test.mjs) advances only the schedule runner clock by about three days. It restarts the HTTP server and Agent Core Worker twice against one temporary database. A scheduled brief records a batch ID. A signed webhook supplies the count in a separate run in the same private conversation.
+
+The first model attempt for the webhook fails. After restart the operator checks retry eligibility and sends the same retry key twice for attempt zero. The Worker uses the earlier brief and the allowed event field to prepare the file. Replaying the event and approval leaves one schedule occurrence, one webhook run at attempt one, one final reply and one downloadable file containing `A73 = 42`. The test uses local services and a fixture model. It measures neither wall-clock uptime nor third-party delivery.
+
 ## Application profile acceptance
 
 - Group scenarios verify the selected Bot's reply identity and its visible context. A handoff limits the second Bot to the selected artifacts. After an interrupted publication, replay delivers one reply and one attachment to the initiating group. [Group routing](../apps/chat/test/advanced-product-group.e2e.mjs) · [Handoff and recovery](../tests/handoff.test.mjs)

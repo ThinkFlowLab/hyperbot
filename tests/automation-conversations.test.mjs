@@ -8,7 +8,10 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
-import { spawnWorker } from "./support/process.mjs";
+import { rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { conversationScheduleProfile, waitForScheduleApproval } from "./support/conversation-schedule.mjs";
+import { launchStack, spawnWorker, stop, testDirectory } from "./support/process.mjs";
 
 function deliver(origin, { rule, secret }, eventId, payload) {
   const body = JSON.stringify(payload);
@@ -229,4 +232,101 @@ test("scheduled and signed events return to the selected private conversation th
   assert.equal((await deliver(address, pending, "after-revocation", {})).status, 404);
   now += 86_400_000;
   await latestStatus("authorization_revoked");
+});
+
+test("a scheduled brief survives a multi-day wait and a retried signed result saves one report", { timeout: 90_000 }, async t => {
+  const folder = await testDirectory(t, "scheduled-report-");
+  const database = join(folder, "report.sqlite");
+  const clockFile = join(folder, "clock");
+  const start = Date.now();
+  await writeFile(clockFile, String(start));
+  const due = new Date(start + 3 * 86_400_000).toISOString().slice(0, 16);
+  const store = new Store(database);
+  const bot = store.createBot("Clerk", "Write a report.");
+  store.close();
+  const profile = await conversationScheduleProfile(folder, [bot.id], { clockFile });
+  const tokens = { api: randomUUID(), worker: randomUUID() };
+  const brief = "Wait for the signed count for batch A73.";
+  let offline = true;
+  const model = await startFakeModel(t, (body, res) => {
+    const input = body.messages.findLast(m => m.role === "user").content;
+    const current = input.startsWith("{") ? JSON.parse(input) : { current_request: input };
+    const reply = message => modelReply(res, body, message, { model: "scheduled-report", id: randomUUID() });
+    if (current.current_request === "Prepare the brief.") return reply({ role: "assistant", content: brief });
+    if (offline) {
+      res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+        error: { type: "invalid_request_error", message: "fixture model unavailable" },
+      }));
+      return;
+    }
+    if (body.messages.some(m => m.role === "tool" && m.content.includes("Artifact ID:"))) {
+      return reply({ role: "assistant", content: "Report filed." });
+    }
+    const prior = current.prior_turns.find(turn => turn.output === brief);
+    const { webhook_data } = JSON.parse(current.current_request);
+    assert.deepEqual(webhook_data, { count: 42 });
+    assert.ok(prior, "the scheduled brief must be in the recovered conversation");
+    const batch = prior.output.match(/batch (\w+)/)[1];
+    return reply({ role: "assistant", content: null, tool_calls: [{
+      id: "save", type: "function", function: { name: "save_text_artifact", arguments: JSON.stringify({
+        name: "Report.md", text: batch + " = " + webhook_data.count, format: "markdown",
+      }) },
+    }] });
+  });
+  const launch = () => launchStack(t, { model: { name: "scheduled-report", url: model.url }, database, profile, tokens });
+  let stack = await launch();
+  async function reboot() {
+    await stop(stack.server.child);
+    await stop(stack.worker.child);
+    stack = await launch();
+  }
+  const done = id => stack.client.waitForRun(id, undefined, t.signal);
+  await stack.client.setBotTool(bot.id, "save_text_artifact", true);
+  const chat = await stack.client.createConversation(bot.id);
+  const destination = { botId: bot.id, conversationId: chat.id };
+  const schedule = await stack.client.createSchedule({ ...destination, name: "Brief",
+    instruction: "Prepare the brief.", cadence: "once", timeZone: "UTC", startAtLocal: due });
+  const hook = await stack.client.createWebhook({ ...destination, name: "Result",
+    instruction: "File the count for the waiting batch.", payloadFields: ["count"] });
+  await reboot();
+  assert.deepEqual(await stack.client.scheduleHistory(schedule.id), []);
+  await writeFile(clockFile + ".next", String(Date.parse(schedule.nextRunAt)));
+  await rename(clockFile + ".next", clockFile);
+  let occurrence;
+  while (!occurrence) {
+    [occurrence] = await stack.client.scheduleHistory(schedule.id);
+    if (!occurrence) await sleep(30, undefined, { signal: t.signal });
+  }
+  assert.equal((await done(occurrence.runId)).output, brief);
+  const send = () => deliver(stack.server.address, hook, "batch-result", { count: 42, other: "excluded" });
+  const accepted = await send();
+  assert.equal(accepted.status, 202);
+  const { runId } = await accepted.json();
+  const failed = await done(runId);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.error, "execution_failed");
+  assert.deepEqual(await stack.client.listArtifacts(runId), []);
+  await reboot();
+  offline = false;
+  const { client } = stack;
+  assert.equal((await client.runSummary(runId)).canRetryAutomation, true);
+  assert.deepEqual(await (await send()).json(), { runId, duplicate: true });
+  const retry = () => client.retryAutomation(runId, "retry-batch", failed.attempt);
+  for (const run of await Promise.all([retry(), retry()])) assert.deepEqual([run.id, run.attempt], [runId, 1]);
+  const approval = await waitForScheduleApproval(client, runId, 15_000);
+  assert.equal(approval.toolName, "save_text_artifact");
+  assert.deepEqual(await client.listArtifacts(runId), []);
+  const approve = () => client.resolveAction(approval.id, { decision: "approve" });
+  const receipt = await approve();
+  assert.deepEqual(await approve(), receipt);
+  assert.equal((await done(runId)).output, "Report filed.");
+  assert.deepEqual(await (await send()).json(), { runId, duplicate: true });
+  assert.equal((await client.scheduleHistory(schedule.id)).length, 1);
+  assert.equal((await client.webhookHistory(hook.rule.id)).length, 1);
+  assert.deepEqual((await client.listRuns(chat.id)).map(r => r.id), [occurrence.runId, runId]);
+  const replies = (await client.conversationChat(chat.id)).messages.filter(m => m.runId === runId && m.text === "Report filed.");
+  assert.equal(replies.length, 1);
+  const files = await client.listArtifacts(runId);
+  assert.equal(files.length, 1);
+  assert.equal(await (await client.downloadArtifact(files[0].id)).text(), "A73 = 42");
 });
