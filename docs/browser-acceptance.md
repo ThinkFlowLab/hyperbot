@@ -236,6 +236,13 @@ The Nightly integration runs HX-61 through HX-73 in `apps/chat/test/bot-basics-l
 
 The model proxy forwards normal calls to the live endpoint and injects only the faults required by a case. Each case saves a result and a trace of SDK calls, run states, receipt IDs, and redacted model and tool metadata under `test-results/bot-basics-live`. HX-64 and HX-69 through HX-73 also record the browser portions of their workflows. Nightly publishes the JUnit report, recordings, traces and available failure screenshots in `bot-basics-live-results`.
 
+HX-69 checks each submitted message at its first execution call, after
+any opening or compaction. Later tool turns may contain a user-role
+progress reminder. That reminder belongs to the same run. The attachment
+must still reach the model after compaction, with thinking enabled.
+Run `node --test tests/read-evidence.test.mjs` to verify the distinction
+offline with a Worker that receives repeated empty or duplicate results.
+
 HX-73 records a private chat saving a unique signature and a new chat retrieving it from behind 140 distractors. It repeats retrieval through the SDK and checks the tool receipt and delivered signature.
 
 ## Gmail acceptance with simulated authorization
