@@ -117,10 +117,17 @@ test("PersistentAgent pauses, resumes addressed tools, and delivers an approved 
     throw new Error(`${error.message}\n${worker.diagnostics()}\n${server.diagnostics()}`);
   });
   assert.equal(approval.parameters.name, "Daily report.md");
+  await assert.rejects(observer.runUsage(runId), { status: 404 });
+  const fileUsage = async () => (await client.runUsage(runId)).tools.find(row => row.name === "save_text_artifact");
+  const pendingFile = { runId, name: "save_text_artifact", requests: 1, started: 0, finished: 0, elapsedMs: 0 };
+  assert.deepEqual(await fileUsage(), pendingFile);
   assert.deepEqual(await client.listArtifacts(runId), []);
   await client.resolveAction(approval.id, { decision: "approve" });
   const completed = await client.waitForRun(runId, undefined, AbortSignal.timeout(10_000));
   assert.equal(completed.output, "Report saved.", worker.diagnostics());
+  const completedFile = await fileUsage();
+  assert(completedFile.elapsedMs >= 0);
+  assert.deepEqual(completedFile, { ...pendingFile, started: 1, finished: 1, elapsedMs: completedFile.elapsedMs });
   assert.deepEqual((await client.listGroupMessages(group.id)).map(({ text }) => text), ["Prepare a file", "Report saved."]);
 
   const [artifact] = await client.listArtifacts(runId);

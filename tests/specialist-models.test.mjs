@@ -38,9 +38,19 @@ test("specialist models resolve from the directory and retain attribution across
   assert.deepEqual(seen, ["worker-small", "hyperbot-product-e2e"]);
   models.pop();
   const { client: next } = await boot({ replaceWorker: true });
-  const [child] = await next.listSubagents(run.id);
+  const [child, review] = await next.listSubagents(run.id);
   assert.equal((await next.runContext(child.id)).model.id, "worker-small");
   const report = await next.runUsage(run.id, 0);
+  assert.equal(report.byRun.length, 3);
+  for (const id of [child.id, review.id]) assert.equal(report.byRun.find(b => b.runId === id).calls, 1);
+  assert.equal(report.byRun.find(b => b.runId === run.id).calls, report.totals.calls - 2);
+  for (const key of ["calls", "inputTokens", "outputTokens", "measuredCalls", "deniedCalls", "unknownCalls", "unreportedCalls"]) {
+    assert.equal(report.byRun.reduce((sum, row) => sum + row[key], 0), report.totals[key], key);
+  }
+  assert.equal(report.tools.find(tool => tool.runId === run.id && tool.name === "wait_agent").requests, 2);
+  const other = await next.runUsage(run.id, 1);
+  assert.deepEqual(other.byRun, []);
+  assert.deepEqual(other.tools, []);
   assert.equal(report.byModel.find(b => b.key === "worker-small").calls, 1);
   assert.equal(report.byModel.find(b => b.key === "hyperbot-product-e2e").calls, report.totals.calls - 1);
 });
