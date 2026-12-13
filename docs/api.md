@@ -234,3 +234,30 @@ See the [contracts source](../packages/contracts/src/index.ts) for payload types
 Both breakdowns cover the same calls, including private specialists for that
 parent attempt. Omit the attempt for all attempts. Older servers may omit
 `byModel`. The SDK exposes the result through `runUsage(id, attempt)`.
+
+## Python client
+
+From a checkout, install the async client with Python 3.12 or later and
+`python -m pip install ./packages/python-sdk`. The client uses the HTTP API.
+Only the server needs the Agent Core Worker.
+
+```python
+import asyncio
+import os
+from hyperbot import Client
+
+async def main():
+    async with Client(os.environ["HYPERBOT_API_URL"], os.environ["HYPERBOT_APP_TOKEN"]) as api:
+        bot = await api.get_bot(os.environ["HYPERBOT_BOT_ID"])
+        run = await api.create_run(bot["id"], "Summarize the release", "release-summary-1")
+        print(run["id"], run["state"])
+
+asyncio.run(main())
+```
+
+Save the key before submission. Reuse it with the same input after a lost
+response. Use `get_run(id)`, `run_usage(id)` and `current_user()` to inspect
+the run and its caller. To stop the observed attempt, use
+`cancel_run(id, run.get("attempt", 0))`. Responses keep the HTTP field names.
+Catch `HyperbotError` for the HTTP status and error code. Handle transport
+failures as `httpx.RequestError`. Use HTTPS outside loopback.

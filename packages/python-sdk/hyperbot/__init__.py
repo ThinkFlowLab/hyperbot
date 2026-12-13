@@ -1,0 +1,77 @@
+"""Asynchronous access to Hyperbot runs."""
+
+import re
+from urllib.parse import quote
+
+import httpx
+
+
+class HyperbotError(Exception):
+    def __init__(self, status: int, code: str):
+        self.status = status
+        self.code = code
+        super().__init__(f"Hyperbot API {status} {code}")
+
+
+def _segment(value: str) -> str:
+    if not value or value in (".", "..") or "/" in value or "\\" in value:
+        raise ValueError("Invalid Hyperbot resource ID")
+    return quote(value, safe="")
+
+
+def _decode(response: httpx.Response) -> dict:
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if not response.is_success:
+        code = data.get("error") if isinstance(data, dict) else None
+        if not isinstance(code, str) or not re.fullmatch("[a-z][a-z0-9_]{0,95}", code):
+            code = "request_failed"
+        raise HyperbotError(response.status_code, code)
+    if not isinstance(data, dict):
+        raise HyperbotError(502, "invalid_response")
+    return data
+
+
+class Client:
+    """Use as an async context manager. The caller owns submission keys."""
+
+    def __init__(self, url: str, token: str, *, transport: httpx.AsyncBaseTransport | None = None):
+        base = httpx.URL(url)
+        if (base.scheme not in ("http", "https") or not base.host or base.userinfo
+                or base.query or base.fragment or not token.strip()):
+            raise ValueError("Expected a Hyperbot HTTP base URL and token")
+        self._http = httpx.AsyncClient(base_url=base, transport=transport, trust_env=False,
+                                      headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+
+    async def __aenter__(self):
+        await self._http.__aenter__()
+        return self
+
+    async def __aexit__(self, *args):
+        await self._http.__aexit__(*args)
+
+    async def current_user(self) -> dict:
+        return _decode(await self._http.get("v1/me"))
+
+    async def get_bot(self, bot_id: str) -> dict:
+        return _decode(await self._http.get(f"v1/bots/{_segment(bot_id)}"))
+
+    async def create_run(self, bot_id: str, text: str, key: str) -> dict:
+        if not key.strip():
+            raise ValueError("A submission key is required")
+        return _decode(await self._http.post("v1/runs", headers={"Idempotency-Key": key},
+                                            json={"botId": bot_id, "input": text}))
+
+    async def get_run(self, run_id: str) -> dict:
+        return _decode(await self._http.get(f"v1/runs/{_segment(run_id)}"))
+
+    async def run_usage(self, run_id: str) -> dict:
+        return _decode(await self._http.get(f"v1/runs/{_segment(run_id)}/usage"))
+
+    async def cancel_run(self, run_id: str, expected_attempt: int) -> dict:
+        if type(expected_attempt) is not int or not 0 <= expected_attempt < 2**53:
+            raise ValueError("Expected a nonnegative attempt number")
+        return _decode(await self._http.post(f"v1/runs/{_segment(run_id)}/cancel",
+                                             json={"expectedAttempt": expected_attempt}))
