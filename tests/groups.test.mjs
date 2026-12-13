@@ -9,7 +9,7 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { hostExecutionInputLimit } from "../packages/contracts/dist/index.js";
-import { seedLegacyDatabase } from "./support/legacy-db.mjs";
+import { seedReleaseDatabase } from "./support/release-db.mjs";
 
 async function tempDb(t) {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-groups-"));
@@ -64,9 +64,9 @@ test("a group snapshot retains the cursor before a concurrent message commit", a
   assert.deepEqual(store.groups.eventsAfter(group.id, snapshot.eventCursor).map(({ message }) => message.text), ["Concurrent message"]);
 });
 
-test("schema v1 upgrades in place and migrated private submissions stay idempotent", async (t) => {
+test("v0.0.1 upgrades in place and migrated private submissions stay idempotent", async (t) => {
   const path = await tempDb(t);
-  seedLegacyDatabase(path);
+  seedReleaseDatabase(path);
   let store = new Store(path);
   t.after(() => store.close());
   assert.equal(store.listBots(localAdmin.userId)[0].id, "legacy-bot");
