@@ -1,6 +1,7 @@
 """Verify the native goal store with separate Python processes and fixture identities."""
 
 import asyncio
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -52,6 +53,42 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
             async with client("owner", shared=True) as api:
                 with self.assertRaises(PermissionError):
                     await GoalSession(api, "bot", path).pause()
+
+    async def test_lost_response_reuses_key_and_waiting_run(self):
+        submissions = []
+        run = {"id": "task", "botId": "bot", "state": "waiting_user"}
+
+        def handle(request):
+            if request.method == "POST":
+                submissions.append((request.headers["idempotency-key"], json.loads(request.content)))
+                if len(submissions) == 1:
+                    raise httpx.ReadTimeout("Lost acknowledgement")
+            elif request.url.path == "/v1/me":
+                return httpx.Response(200, json={"id": "owner"})
+            elif request.url.path == "/v1/bots/bot":
+                return httpx.Response(200, json={"id": "bot"})
+            else:
+                self.assertEqual(request.url.path, "/v1/runs/task")
+            return httpx.Response(200, json=run)
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "goals.db"
+            async with Client("https://example.test", "fixture", transport=httpx.MockTransport(handle)) as api:
+                session = GoalSession(api, "bot", path)
+                self.assertIsNone(await session.dispatch())
+                goal = await session.start("Check", max_attempts=1)
+                with self.assertRaises(httpx.ReadTimeout):
+                    await session.dispatch()
+                restored = GoalSession(api, "bot", path)
+                await restored.pause()
+                self.assertIsNone(await restored.dispatch())
+                self.assertEqual((await restored.resume()).revision, goal.revision)
+                self.assertEqual(await restored.dispatch(), run)
+                self.assertEqual(await session.dispatch(), run)
+                self.assertEqual(len(submissions), 2)
+                self.assertEqual(submissions[0], submissions[1])
+                self.assertEqual(submissions[0][1], {"botId": "bot", "input": "Check"})
+                self.assertEqual((await session.get()).attempt_count, 1)
 
 
 if __name__ == "__main__":

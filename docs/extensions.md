@@ -490,3 +490,16 @@ and deployment. The database contains goal text. Each operation checks the user
 and Bot again. Reopen the same file and use `await session.get()` or
 `await session.resume()`. These methods manage goal state only. Starting a
 goal leaves task submission to the application.
+
+Call `run = await session.dispatch()` to submit the active goal to its Bot.
+The client saves the input and submission key with the native attempt before
+making the request. After a timeout, retry with the same database and client
+identity. A known run ID is read directly. A lost acknowledgement reuses the
+saved key and input. Each run executes through the usual Agent Core Worker
+and keeps its original approval requirements.
+
+A paused or inactive goal returns `None`. Pause prevents additional attempts.
+An attempt already claimed can still run. Resume keeps its native revision.
+Inspect `run["state"]` and use the normal application controls for pending
+questions and approvals. The client checks attempt and token limits between
+rounds. A single run can exceed the remaining token budget.
