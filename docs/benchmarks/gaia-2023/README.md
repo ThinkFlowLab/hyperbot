@@ -29,6 +29,28 @@ For a live GAIA-inspired browser acceptance run, use
 It writes `cost.json` with one row per planned case, including reviewer calls
 on handoffs. Only passing cases earn credit. Missing receipts prevent a ratio.
 
+## Compare two first passes
+
+Download the `gaia-validation-aggregate` artifact from each Nightly run.
+Extract each into a separate directory containing `summary.json` and
+`provenance.json`. Run the comparison from the repository root.
+
+```sh
+python3 tests/support/compare-gaia.py baseline/ candidate/
+```
+
+The command runs offline. It requires clean commits, matching dataset,
+scorer, model endpoint, profile, tools, desktop image, Agent Core version,
+concurrency and deadline. It exits with an error for missing usage, retries
+or infrastructure gaps. Use both files from the same run in each directory.
+
+The [roadmap](https://github.com/ThinkFlowLab/hyperbot/issues/171) tracks
+two targets. `accuracy_target_met` requires at least 149 correct answers.
+`cost_target_met` requires at least 30% lower weighted tokens per accepted
+answer with no decrease in correct answers. A positive reduction with a
+lower score leaves `savings_verified` false. A successful command means
+the runs were comparable. Inspect the flags to determine the outcome.
+
 ## December 2026 Nightly trend
 
 The three completed first passes below used the pinned validation split
