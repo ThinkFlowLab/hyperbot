@@ -1,6 +1,6 @@
 // Captured from an empty v0.0.1 database in sqlite_schema order.
 // Only whitespace has been adjusted for readability.
-const tables = `
+export const tables = `
 CREATE TABLE bots ( id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, instructions TEXT NOT NULL ,
   owner_id TEXT NOT NULL DEFAULT 'local-owner',
   profile_version INTEGER NOT NULL DEFAULT 1 CHECK (profile_version >= 1), avatar BLOB, model TEXT) STRICT;
