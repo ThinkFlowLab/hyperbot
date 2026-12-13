@@ -1,22 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply, startModelStream } from "./support/openai.mjs";
-import { start } from "./support/process.mjs";
+import { startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
 
 test("Agent Core previews arrive before the model finishes and replay from the SDK cursor", { timeout: 35_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-stream-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-stream-");
   const release = Promise.withResolvers();
-  const model = createServer(async (request, response) => {
-    const buffers = [];
-    for await (const buffer of request) buffers.push(buffer);
-    const body = JSON.parse(Buffer.concat(buffers));
+  const model = await startFakeModel(t, async (body, response) => {
     if (!body.stream) {
       modelReply(response, body, { role: "assistant", content: '{"decision":"respond","effort":"quick","reason":"fixture"}' },
         { id: "stream-participation", model: "stream-fixture" });
@@ -29,22 +22,16 @@ test("Agent Core previews arrive before the model finishes and replay from the S
     stream.write({ content: ", second part." });
     stream.finish();
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(() => {
     release.resolve();
-    return new Promise((resolve) => model.close(resolve));
   });
 
   const workerToken = "stream-test-worker-token";
   const apiToken = "stream-test-owner-token-local";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: "stream-fixture",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_DB: join(directory, "hyperbot.sqlite"), HYPERBOT_PROFILE: "application",
-  }, "Hyperbot API listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "stream-fixture", url: model.url, key: "loopback-fixture" });
+  const server = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "hyperbot.sqlite"), {
+    HYPERBOT_PROFILE: "application",
+  });
   const client = new HyperbotClient(server.address, apiToken);
   const bot = await client.createBot("Bot", "Follow the prompt.");
   const group = await client.createGroup("Live group");

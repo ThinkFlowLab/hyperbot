@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { modelReply } from "./support/openai.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { createApi } from "../packages/http/dist/api.js";
@@ -10,7 +9,7 @@ import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { start } from "./support/process.mjs";
+import { spawnWorker } from "./support/process.mjs";
 
 function groupRun(store, group, bot, input, handoff = null) {
   return store.postGroup(group.id, input, [bot.id], handoff?.id ?? null, randomUUID(), localAdmin).dispatch.runs[0];
@@ -97,10 +96,7 @@ test("Agent Core models overlap across Bots at the configured limit and preserve
     .map((key) => [key, Promise.withResolvers()]));
   let inFlight = 0;
   let peak = 0;
-  const model = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const part of request) chunks.push(part);
-    const body = JSON.parse(Buffer.concat(chunks));
+  const model = await startFakeModel(t, async (body, response) => {
     const { messages } = body;
     if (messages.some(({ content }) => typeof content === "string" && content.includes('"decision":"ignore|respond|intervene"'))) {
       modelReply(response, body, { role: "assistant", content: JSON.stringify({ decision: "respond", effort: "quick", reason: "fixture" }) },
@@ -128,16 +124,11 @@ test("Agent Core models overlap across Bots at the configured limit and preserve
       id: `chatcmpl-${bot}`, model: "concurrent-fixture", usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
     });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     for (const gate of gates.values()) gate.resolve();
-    await new Promise((resolve) => model.close(resolve));
   });
   const workerToken = "concurrency-worker-token-ci";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    HYPERBOT_MODEL: "concurrent-fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "local-fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "concurrent-fixture", url: model.url, key: "local-fixture" });
   const store = new Store(":memory:");
   const ownerToken = "concurrency-owner-token-fixture";
   const app = createApi({
