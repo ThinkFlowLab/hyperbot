@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       discover_github:
-        description: Use the sole active GitHub account in a dedicated test project for INT-08
+        description: Use a pinned or unique active GitHub connection for the INT-08 read
         type: boolean
         default: false
   workflow_call:
