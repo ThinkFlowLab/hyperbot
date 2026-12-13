@@ -1,5 +1,7 @@
 """Check opt-in plan sessions with fixture HTTP identities."""
 
+import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -44,6 +46,48 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await self.session.start(self.plan)
         self.assertFalse(self.path.exists())
+
+    async def test_concurrent_dispatch_and_lost_response(self):
+        self.plan.tasks.extend([TodoItem(id="b", content="Draft"), TodoItem(id="c", content="Review"),
+                                TodoItem(id="join", content="Join", depends_on=["a", "b"])])
+        await self.session.start(self.plan, concurrency=2)
+        both = asyncio.Event()
+        submissions = []
+
+        async def submit(bot, text, key):
+            step = json.loads(text)["step"]
+            submissions.append((step, key, text))
+            if len(submissions) == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 2)
+            if step == "a" and len(submissions) == 2:
+                raise TimeoutError("Lost acknowledgement")
+            return dict(id=step, botId=bot, state="queued")
+
+        self.api.create_run.side_effect = submit
+        with self.assertRaisesRegex(TimeoutError, "Lost acknowledgement"):
+            await self.session.dispatch()
+        self.assertEqual({item[0] for item in submissions}, {"a", "b"})
+        self.assertEqual(len({item[1] for item in submissions}), 2)
+        restored = PlanSession(self.api, "bot", self.path, "report")
+        self.api.get_run.return_value = dict(id="b", botId="bot", state="waiting_user")
+        runs = await restored.dispatch()
+        self.assertEqual(list(runs), ["a", "b"])
+        self.assertEqual(runs["b"]["state"], "waiting_user")
+        self.assertEqual(len(submissions), 3)
+        self.assertEqual(submissions[2], next(item for item in submissions if item[0] == "a"))
+        self.api.get_run.assert_awaited_once_with("b")
+        snapshot = await self.session.get()
+        self.assertEqual(snapshot.get_task("a").meta_data["run"], "a")
+        self.assertIsNone(snapshot.get_task("c").meta_data)
+        self.assertIsNone(snapshot.get_task("join").meta_data)
+
+    async def test_no_cross_bot_run_binding(self):
+        await self.session.start(self.plan)
+        self.api.create_run.return_value = dict(id="run", botId="other", state="succeeded")
+        with self.assertRaises(ValueError):
+            await self.session.dispatch()
+        self.assertNotIn("run", (await self.session.get()).get_task("a").meta_data)
 
 
 if __name__ == "__main__":
