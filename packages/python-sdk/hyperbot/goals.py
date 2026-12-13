@@ -48,6 +48,26 @@ class _Store:
 
     def clear(self):
         self.db.execute("DELETE FROM goals WHERE session=?", (self.session_id,))
+        self.db.execute("DELETE FROM goal_loops WHERE session=?", (self.session_id,))
+
+    def check_loop(self, decision):
+        row = self.db.execute("SELECT history FROM goal_loops WHERE session=?", (self.session_id,)).fetchone()
+        if not row:
+            return decision
+        history = []
+        if decision.status == GoalAssessmentStatus.CONTINUE:
+            digest = sha256(json.dumps(decision.to_dict(), sort_keys=True).encode()).hexdigest()
+            history = json.loads(row[0])[-5:] + [digest]
+            for width in (1, 2):
+                if history[-3 * width:] == history[-width:] * 3:
+                    decision = GoalAssessment(
+                        GoalAssessmentStatus.BLOCKED,
+                        f"Repeated {width}-step assessment cycle three times. Last evidence: {decision.evidence}",
+                        decision.remaining_work, decision.next_instruction)
+                    break
+        self.db.execute("UPDATE goal_loops SET history=? WHERE session=?",
+                        (json.dumps(history), self.session_id))
+        return decision
 
     async def commit(self):
         # The enclosing transaction commits the record and its application state together.
@@ -85,6 +105,7 @@ class GoalSession(_PrivateBotSession):
             db.execute("CREATE TABLE IF NOT EXISTS goals(session TEXT PRIMARY KEY, record TEXT NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS pending(
                 session TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, input TEXT NOT NULL, run TEXT)""")
+            db.execute("CREATE TABLE IF NOT EXISTS goal_loops(session TEXT PRIMARY KEY, history TEXT NOT NULL)")
             store = _Store(db, session_id)
             events = EventManager()
             if store.pending():
@@ -101,13 +122,19 @@ class GoalSession(_PrivateBotSession):
                                   emit_event=lambda event: None, notify_work=lambda: None, language="en")
             yield manager, store
 
-    async def start(self, objective: str, *, max_attempts: int, token_budget: int | None = None) -> GoalRecord:
+    async def start(self, objective: str, *, max_attempts: int, token_budget: int | None = None,
+                    detect_loops: bool = False) -> GoalRecord:
+        if type(detect_loops) is not bool:
+            raise ValueError("Expected a boolean for detect_loops")
         limits = (max_attempts,) if token_budget is None else (max_attempts, token_budget)
         for limit in limits:
             if type(limit) is not int or limit < 1:
                 raise ValueError("Goal limits must be positive integers")
-        async with self._transaction() as (manager, _):
-            return await manager.set(objective, max_attempts=max_attempts, token_budget=token_budget)
+        async with self._transaction() as (manager, store):
+            goal = await manager.set(objective, max_attempts=max_attempts, token_budget=token_budget)
+            if detect_loops:
+                store.db.execute("INSERT INTO goal_loops(session, history) VALUES (?, '[]')", (store.session_id,))
+            return goal
 
     async def get(self) -> GoalRecord | None:
         async with self._transaction() as (manager, _):
@@ -230,7 +257,7 @@ class GoalSession(_PrivateBotSession):
             await manager.accumulate_usage(**identity, input_tokens=totals["inputTokens"],
                                            output_tokens=totals["outputTokens"],
                                            cached_input_tokens=totals.get("cachedInputTokens") or 0)
-            decision = _evaluate(await manager.get(), report)
+            decision = store.check_loop(_evaluate(await manager.get(), report))
             if not await manager.apply_assessment(**identity, assessment=decision):
                 raise RuntimeError("Goal generation changed")
             store.db.execute("DELETE FROM pending WHERE session=?", (store.session_id,))

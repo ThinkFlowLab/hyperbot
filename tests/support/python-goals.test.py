@@ -140,6 +140,53 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(done.status, GoalStatus.COMPLETED)
                 self.assertEqual(done.last_assessment.evidence, "Checked")
 
+    async def test_loop_guard_reopens_with_goal_and_keeps_native_usage(self):
+        for cycle in (["Check"], ["Check", "Retry"]):
+            with TemporaryDirectory() as folder, self.subTest(cycle=cycle):
+                async with client("owner") as api:
+                    path = Path(folder) / "goals.db"
+                    session = GoalSession(api, "bot", path)
+                    await session.start("Report", max_attempts=10, detect_loops=True)
+                    api.create_run = AsyncMock(side_effect=lambda bot, text, key:
+                                               dict(id=key, botId=bot, state="succeeded"))
+                    api.run_usage = AsyncMock(return_value={"totals": dict(inputTokens=2, outputTokens=1)})
+                    reports = [GoalAssessment(Status.CONTINUE, "Still missing", "Receipt", step)
+                               for step in cycle * 3]
+                    verify = AsyncMock(side_effect=reports)
+                    for _ in reports[:-1]:
+                        await session.advance(verify)
+                    restored = GoalSession(api, "bot", path)
+                    goal = await restored.run_until_wait(verify)
+                    self.assertEqual(goal.status, GoalStatus.BLOCKED)
+                    self.assertIn(f"{len(cycle)}-step", goal.last_assessment.evidence)
+                    self.assertIn("Still missing", goal.last_assessment.evidence)
+                    self.assertEqual(goal.last_assessment.next_instruction, cycle[-1])
+                    self.assertEqual(goal.token_usage.total_tokens, 3 * len(reports))
+                    self.assertIsNone(await session.dispatch())
+                    self.assertEqual(api.create_run.await_count, len(reports))
+                    await restored.resume()
+                    done = await restored.run_until_wait(AsyncMock(return_value=GoalAssessment(Status.COMPLETE, "Found")))
+                    self.assertEqual(done.status, GoalStatus.COMPLETED)
+                    await restored.cancel(done.goal_id)
+                    await session.start("Replacement", max_attempts=5)
+                    for _ in range(3):
+                        await session.advance(AsyncMock(return_value=reports[0]))
+                    self.assertEqual((await session.get()).status, GoalStatus.ACTIVE)
+
+    async def test_progress_and_native_limit_precedence(self):
+        with TemporaryDirectory() as folder:
+            async with client("owner") as api:
+                session = GoalSession(api, "bot", Path(folder) / "goals.db")
+                await session.start("Report", max_attempts=5, detect_loops=True)
+                api.create_run = AsyncMock(side_effect=lambda bot, text, key: dict(id=key, botId=bot, state="succeeded"))
+                api.run_usage = AsyncMock(return_value={"totals": dict(inputTokens=2, outputTokens=1)})
+                verify = AsyncMock(side_effect=[GoalAssessment(Status.CONTINUE, evidence, "Review", "Check")
+                                                for evidence in ("One", "Two", "Three", "Three", "Three")])
+                goal = await session.run_until_wait(verify)
+                self.assertEqual(goal.status, GoalStatus.BLOCKED)
+                self.assertIn("max_attempts", goal.last_assessment.evidence)
+                self.assertEqual(api.create_run.await_count, 5)
+
     async def test_limits_block_continuation(self):
         for attempts, budget, missing, reason in [(1, 20, 0, "max_attempts"), (2, 10, 0, "token_budget"),
                                                    (2, 20, 1, "Missing token usage")]:

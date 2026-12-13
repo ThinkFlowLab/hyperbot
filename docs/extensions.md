@@ -492,6 +492,19 @@ record = await session.start("Verify the release", max_attempts=3, token_budget=
 await session.pause()
 ```
 
+Pass `detect_loops=True` to `session.start` to stop repeated verification
+cycles. Three identical continuation assessments in a row, or the same
+pair repeated three times, block the goal before another submission.
+The check compares evidence, remaining work and the next instruction.
+Include concrete progress in your evidence. Reworded or longer cycles
+can escape detection, so keep an attempt limit.
+
+The application database retains up to six assessment hashes per opted-in
+goal. Reopening the client preserves them. Check the latest evidence in
+`last_assessment`, resolve the cause and call `resume()` to try again.
+A repeated cycle can block again. Budget limits still take precedence.
+Existing goals keep their original behavior.
+
 Keep the parent directory private. Use a separate database for each application
 and deployment. The database contains goal text. Each operation checks the user
 and Bot again. Reopen the same file and use `await session.get()` or
