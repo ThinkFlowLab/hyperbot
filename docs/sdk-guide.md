@@ -159,3 +159,26 @@ try {
 ```
 
 Branch on the stable error code when handling revoked access, an unavailable feature or a stale version. Network failures and local cancellation can surface as other exceptions. If a write's outcome is unknown, reconcile it using its original key or saved run ID. See [Errors and recovery](errors.md) for deployment, tool and delivery failures. The [first application tutorial](sdk-first-app.md) includes complete client initialization and a working completion check.
+
+## Conversation constraints
+
+Send a single line in a human chat message to keep an instruction or question
+active beyond the recent history window. A key uses lowercase letters, digits,
+underscores or hyphens, starts with a letter and has at most 32 characters.
+
+```text
+/constraint format: Answer in CSV
+/correction format: Use TSV instead
+/question deadline: Which Friday?
+/resolve deadline: Confirmed for this week
+```
+
+Reusing a key supersedes its previous entry. Resolve it with a reason to end
+it. The ledger uses original messages and acknowledged private steering as
+its durable record. Entries stay within the sender, application and conversation.
+Private specialists inherit the parent's scope. Group handoffs use shared chat
+messages only. Automations and service accounts cannot create ledger entries.
+
+The host snapshots whole entries, newest first, within 500 UTF-8 bytes and the
+remaining request capacity. Keep entries short. These are user instructions
+and cannot authorize tools or change execution permissions.

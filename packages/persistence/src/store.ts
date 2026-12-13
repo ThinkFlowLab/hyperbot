@@ -1,3 +1,4 @@
+import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
 import type { SubagentCommand } from "@hyperbot/core";
 import type { Subagent, GroupRouteDecision } from "@hyperbot/contracts";
@@ -2506,6 +2507,12 @@ export class Store implements MemoryStore {
     return this.db.transaction(() => {
       const saved = this.nativeAgentSnapshot(run);
       if (saved) return saved;
+      const record = this.runRecord(run.id);
+      const rootId = run.groupId ? run.parentRunId ?? run.id : run.conversationId ? run.id : this.specialist(run.id)?.rootId;
+      if (record && rootId && !record.triggerSource && this.access.isHuman(record.ownerId) && this.authorized(record)) {
+        const input = conversationInput(this.db, rootId, snapshot.request.input);
+        if (input !== snapshot.request.input) snapshot = { ...snapshot, request: { ...snapshot.request, input } };
+      }
       const conversationId = run.groupId ?? run.conversationId;
       let sessionId: string | null = null;
       if (conversationId) {
