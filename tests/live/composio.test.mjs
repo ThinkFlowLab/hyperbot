@@ -3,8 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import test from "node:test";
 import { ComposioSdkTransport } from "../../packages/composio/dist/index.js";
-import { composioReadOutcome, verifyComposioAgentRun } from "../support/composio-agent-run.mjs";
-import { composioSettings, missingLiveConfiguration } from "../support/live-dependencies.mjs";
+import { composioReadOutcome, isComposioCredentialFailure, verifyComposioAgentRun } from "../support/composio-agent-run.mjs";
+import { composioReadSettings, missingLiveConfiguration } from "../support/live-dependencies.mjs";
 
 if (existsSync(".env")) process.loadEnvFile();
 
@@ -13,12 +13,15 @@ test("Agent Core reads the configured GitHub repository through the live Composi
   let outcome = "credential_blocked";
   if (!missing.length) {
     try {
-      const { apiKey, ...configuration } = composioSettings();
-      const transport = new ComposioSdkTransport(apiKey);
-      outcome = await composioReadOutcome(transport, configuration,
-        () => verifyComposioAgentRun(t, { ...configuration, transport }));
-    } catch {
-      outcome = "failed";
+      const settings = await composioReadSettings(process.env, undefined, message => t.diagnostic(message));
+      if (settings) {
+        const { apiKey, ...configuration } = settings;
+        const transport = new ComposioSdkTransport(apiKey);
+        outcome = await composioReadOutcome(transport, configuration,
+          () => verifyComposioAgentRun(t, { ...configuration, transport }));
+      }
+    } catch (error) {
+      outcome = isComposioCredentialFailure(error) ? "credential_blocked" : "failed";
     }
   }
   const path = process.env.HYPERBOT_COMPOSIO_ACCEPTANCE_RESULT;

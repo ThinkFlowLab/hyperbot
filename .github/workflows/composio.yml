@@ -2,6 +2,11 @@ name: Composio live connector smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      discover_github:
+        description: Use the sole active GitHub account in a dedicated test project for INT-08
+        type: boolean
+        default: false
   workflow_call:
     outputs:
       available:
@@ -33,6 +38,8 @@ jobs:
         id: availability
         env: &connector_env
           HYPERBOT_TEST_PYTHON: python
+          HYPERBOT_COMPOSIO_DISCOVER_GITHUB: ${{ github.event_name == 'workflow_dispatch' && inputs.discover_github == true }}
+          TELEMETRY_DISABLED: "true"
           HYPERBOT_COMPOSIO_API_KEY: ${{ secrets.HYPERBOT_COMPOSIO_API_KEY }}
           HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID }}
           HYPERBOT_COMPOSIO_LIVE_USER_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_USER_ID }}

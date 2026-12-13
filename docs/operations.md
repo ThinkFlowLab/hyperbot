@@ -108,6 +108,14 @@ The Computer Use job publishes `computer-use-integration-evidence` for the real 
 
 In the `composio` Actions environment, configure the secret `HYPERBOT_COMPOSIO_API_KEY` and the variables `HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID`, `HYPERBOT_COMPOSIO_LIVE_USER_ID`, `HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID`, and `HYPERBOT_COMPOSIO_LIVE_REPO` (`owner/repo`). Use a dedicated test account and test repository. Run the Composio workflow from `main` for the live check. It also runs in trusted Nightly. Local runs can use the same environment variables or a local `.env`.
 
+For a one-time read with only the API key, link one private GitHub test
+account in a dedicated Composio project. Run **Composio live connector smoke**
+from `main` with `discover_github` selected. Leave all three account IDs unset.
+The read targets `octocat/Hello-World` unless the repository variable is set.
+The test checks the account owner again before granting the read. It stops
+if the account is ambiguous or disabled. The IDs stay in memory. Scheduled
+runs and write tests still require explicit configuration.
+
 The `composio-github-integration-evidence` artifact distinguishes `passed`, `unsupported` (the provider catalog lacks the read tool), `credential_blocked` (missing configuration, inactive account, or an authentication or permission response), and `failed`. A configured case that cannot complete fails the job. The public integration reports contain fixed scenario IDs, provider, backend, execution mode and outcome. They contain no account IDs, response bodies or message content.
 
 ### GAIA-style workflow acceptance
