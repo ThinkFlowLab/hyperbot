@@ -174,6 +174,20 @@ the child inherits the coordinator's model. The host saves the choice with the
 child at creation. Later catalog changes and restarts preserve that binding.
 Inspect `(await client.runUsage(root.id)).byModel` for the combined breakdown.
 
+The [stock rule extension](../examples/stock-rule-plugin.mjs) routes research
+to `stock-reader` and review to `stock-reviewer`. It also gives the coordinator
+a read-only boundary test for a declarative rule. No generated code runs and
+the example places no orders.
+
+After `pnpm build`, run `node --test tests/stock-specialists.test.mjs`. Two
+readers supply the reorder point and pack size. The host rejects a third
+active child. The coordinator waits, tests an incorrect rule that orders at
+five units, corrects it and requests a fresh review. Specialists cannot
+delegate again or run the coordinator's test. Only the final rule appears
+in chat. After restart, expect ten coordinator calls, two reader calls
+and one reviewer call. The local provider scripts each decision. This
+checks routing and accounting without measuring live model quality.
+
 To separate participants using the same model, inspect the
 [run usage breakdown](api.md#model-usage-by-run) after completion.
 
