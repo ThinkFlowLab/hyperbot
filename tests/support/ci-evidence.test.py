@@ -1,6 +1,7 @@
 """Check release source selection and reuse of original JUnit results."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -16,6 +17,7 @@ def load(name):
     return module
 
 
+release = load("release-notes")
 ci = load("release-ci-source")
 hx = load("verify-advanced-e2e")
 
@@ -25,6 +27,34 @@ class EvidenceTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    def test_release_uses_matching_public_evidence(self):
+        run = dict(id=14, event="schedule", head_branch="main", head_sha="abc", head_repository={"full_name": "org/repo"},
+                   path=".github/workflows/gaia-nightly.yml", status="completed", run_attempt=1)
+        score = dict(attempt=1, total=165, finished=165, correct=120, with_model_calls=165,
+                     states={"succeeded": 165}, browser_verified=165)
+        source = dict(commit="abc", modified=False, attempt=1, model_url="private")
+        report = dict(schema="ci-gates/gate-report@1", repo="org/repo", sha="abc", run=dict(id=10, attempt=2),
+                      results=[dict(id="model", status="pass"), dict(id="connector", status="not_run"),
+                               dict(id="desktops", status="private")])
+        with patch.object(release, "gh", return_value=json.dumps({"workflow_runs": [run]})), patch.object(
+                release, "download", side_effect=[[score, source], [report]]):
+            text = release.notes("org/repo", "abc", 10, 2)
+            self.assertIn("120/165", text)
+            self.assertIn("DeepSeek (live) — passed", text)
+            self.assertIn("Composio (live) — not run", text)
+            self.assertNotIn("private", text)
+        for change in [dict(event="pull_request"), dict(head_sha="other"), dict(run_attempt=2),
+                       dict(head_repository={"full_name": "fork/repo"}), dict(path="other.yml")]:
+            with patch.object(release, "gh", return_value=json.dumps({"workflow_runs": [{**run, **change}]})), patch.object(
+                    release, "download", return_value=[report]):
+                text = release.notes("org/repo", "abc", 10, 3)
+                self.assertIn("first pass unavailable", text)
+                self.assertIn("breakdown unavailable", text)
+        for change in [dict(commit="other"), dict(attempt=2), dict(modified=True)]:
+            with patch.object(release, "gh", return_value=json.dumps({"workflow_runs": [run]})), patch.object(
+                    release, "download", return_value=[score, {**source, **change}]):
+                self.assertIn("unavailable", release.benchmark("org/repo", "abc"))
 
     def test_release_source(self):
         run = dict(id=14, event="push", head_branch="main", head_sha="abc", head_repository={"full_name": "org/repo"},
