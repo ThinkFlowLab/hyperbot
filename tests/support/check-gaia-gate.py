@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 
 
@@ -35,8 +36,27 @@ if __name__ == "__main__":
         label += (f'Weighted tokens per accepted task: {value} '
                   f'({cost["accepted"]} accepted, {cost["incomplete_usage"]} incomplete measurements). '
                   f'Infrastructure cases reported separately: {result["infrastructure"]["tasks"]}.\n')
+    default = Path(__file__).resolve().parents[2] / "docs/benchmarks/gaia-2023/baseline.json"
+    path = Path(sys.argv[2]) if len(sys.argv) > 2 else default
+    failed = False
+    try:
+        baseline = json.loads(path.read_text())
+        if baseline is None:
+            label += "Quality and cost comparison not run. No measured baseline is pinned.\n"
+        else:
+            compare = runpy.run_path(str(Path(__file__).with_name("compare-gaia.py")))["regression_check"]
+            provenance = json.loads(Path(sys.argv[1]).with_name("provenance.json").read_text())
+            quality_down, cost_up = compare(baseline, result, provenance)
+            failed = quality_down or cost_up
+            label += (f'Baseline `{baseline["commit"]}`. Fewer correct answers: {quality_down}. '
+                      f'Higher weighted cost per accepted task: {cost_up}.\n')
+    except (OSError, KeyError, TypeError, AttributeError, ValueError, OverflowError):
+        failed = True
+        label += "Comparison unavailable. Check baseline, first-pass coverage, usage and settings.\n"
     if destination := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(destination).open("a") as summary_file:
             summary_file.write(label)
     print(label)
     check(result, floor)
+    if failed:
+        raise SystemExit("GAIA regression gate failed")

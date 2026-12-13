@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -57,6 +58,46 @@ class GaiaComparisonTest(unittest.TestCase):
                 self.assertNotIn("private-endpoint", result.stdout + result.stderr)
                 if complete:
                     self.assertEqual(json.loads(result.stdout)["cost_reduction_percent"], 0)
+
+    def test_pinned_nightly_gate(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "summary.json"
+            baseline = root / "baseline.json"
+
+            def write(score=149, rate=100, model="fixture", missing=0):
+                summary, provenance = self.pair(score, rate)
+                summary["efficiency"]["incomplete_usage"] = missing
+                source.write_text(json.dumps(summary))
+                (root / "provenance.json").write_text(json.dumps(dict(provenance, model=model)))
+
+            def gate(expected, message, floor=100):
+                run = subprocess.run([sys.executable, tool.with_name("check-gaia-gate.py"), source, baseline],
+                                     env={**os.environ, "HYPERBOT_GAIA_MIN_CORRECT": str(floor),
+                                          "GITHUB_STEP_SUMMARY": str(root / "report")}, text=True, capture_output=True)
+                self.assertEqual(run.returncode, expected, run.stderr)
+                self.assertIn(message, run.stdout + run.stderr)
+                self.assertNotIn("private-endpoint", run.stdout + run.stderr + (root / "report").read_text())
+
+            write()
+            gate(1, "Comparison unavailable")
+            baseline.write_text("null")
+            gate(0, "comparison not run")
+            record = subprocess.check_output([sys.executable, tool, "--pin", root], text=True)
+            self.assertNotIn("private-endpoint", record)
+            baseline.write_text(record)
+            gate(0, "Fewer correct answers: False")
+            gate(1, "configured minimum", floor=150)
+            write(150)
+            gate(0, "Higher weighted cost per accepted task: False")
+            write(148, 60)
+            gate(1, "Fewer correct answers: True")
+            write(150, 101)
+            gate(1, "Higher weighted cost per accepted task: True")
+            write(model="different")
+            gate(1, "Comparison unavailable")
+            write(missing=1)
+            gate(1, "Comparison unavailable")
 
     def test_reject_unmatched_settings_and_incomplete_passes(self):
         for key in comparison["SETTINGS"]:
