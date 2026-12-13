@@ -606,3 +606,15 @@ tasks without results, metadata or model overrides. It saves a native
 snapshot and a concurrency limit from 1 to 16. Reopen the same ID after a
 restart. Starting it again raises `ValueError`. The client checks ownership
 on every access. Use a private database per application and deployment.
+
+Call `runs = await session.dispatch()` to submit the first ready steps.
+Each entry maps a step ID to its current Hyperbot run. The client marks
+steps in progress and saves their submission keys before sending requests.
+It counts waiting steps against the plan limit. The host queue still enforces
+its own execution limit and checks grants and approvals.
+
+On a transport failure, reopen the same plan and call `dispatch()` again.
+The client reads known run IDs and retries unacknowledged submissions with
+their original keys. Each request contains the goal, the current instruction,
+its description and verified summaries of direct prerequisites. Keep the
+application database private. It now contains submission keys and run IDs.

@@ -1,5 +1,8 @@
 """Application checkpoints for accepted native Agent Core plans."""
 
+import asyncio
+import json
+from uuid import uuid4
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -59,3 +62,46 @@ class PlanSession(_PrivateBotSession):
     async def get(self) -> TaskPlan:
         async with self._snapshot() as (plan, _):
             return plan
+
+    async def _claim(self):
+        async with self._snapshot() as (plan, limit):
+            active = [task for task in plan.tasks if task.status == TodoStatus.IN_PROGRESS]
+            for task in select_tasks(plan).ready[:limit - len(active)]:
+                plan.mark_in_progress(task.id)
+                current = plan.get_task(task.id)
+                current.meta_data = {"key": uuid4().hex}
+                active.append(current)
+            return plan, active
+
+    async def _submit(self, plan, task):
+        binding = task.meta_data
+        if run_id := binding.get("run"):
+            run = await self.client.get_run(run_id)
+        else:
+            text = json.dumps({
+                "goal": plan.goal,
+                "step": task.id,
+                "instruction": task.content,
+                "description": task.description,
+                "verified_inputs": {key: plan.get_task(key).result_summary for key in task.depends_on},
+            }, ensure_ascii=False)
+            run = await self.client.create_run(self.bot_id, text, binding["key"])
+        if (run.get("botId") != self.bot_id or not isinstance(run.get("id"), str)
+                or not run["id"] or (run_id and run_id != run["id"])):
+            raise ValueError("Unexpected plan run")
+        async with self._snapshot() as (latest, _):
+            step = latest.get_task(task.id)
+            if (not step or step.status != TodoStatus.IN_PROGRESS or step.meta_data["key"] != binding["key"]
+                    or step.meta_data.get("run", run["id"]) != run["id"]):
+                raise RuntimeError("Plan step changed")
+            step.meta_data["run"] = run["id"]
+        return run
+
+    async def dispatch(self) -> dict[str, dict]:
+        """Observe active runs and submit ready work up to the saved limit."""
+        plan, active = await self._claim()
+        results = await asyncio.gather(*(self._submit(plan, task) for task in active), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+        return {task.id: run for task, run in zip(active, results)}
