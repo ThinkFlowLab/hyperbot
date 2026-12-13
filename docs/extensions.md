@@ -662,3 +662,28 @@ submits two independent regional calculations. The model fixture waits for
 both requests before replying. The test drops one acknowledgement, replaces
 the client, server and Worker, then verifies both stored replies and checks
 the combined total. Only three model requests should reach the fixture.
+
+### Revise the remaining steps
+
+Use `advance` between decisions. Read the saved plan and review the evidence.
+Pass the entire replacement list for pending steps, including any pending
+work you want to keep. For example, if the source check finds stale data,
+refresh the source before publishing.
+
+```python
+from openjiuwen.harness.schema.task import TodoItem
+
+reviewed = await session.get()
+if reviewed.get_task("check").result_summary == "Source is outdated":
+    await session.revise(reviewed, [
+        TodoItem(id="refresh", content="Refresh source", depends_on=["check"]),
+        TodoItem(id="publish", content="Publish report", depends_on=["refresh"]),
+    ])
+```
+
+The application approves the change. Revision submits no runs. Started
+steps keep their IDs, submission keys and evidence. The goal and concurrency
+limit stay fixed. If another client changes the snapshot, `revise` raises
+`RuntimeError`. Read and review the new snapshot before trying again.
+Use a fresh ID for an alternative to cancelled work. The original failure
+remains visible for final review.
