@@ -206,6 +206,8 @@ their state history after upgrading. Model and tool metadata is recorded for ope
 
 Load `conversationChat`, `conversationRunSnapshot`, `groupChat`, or `actionInbox` first. Start the matching event stream at the returned cursor. Persist the last processed event ID and pass it as the SDK cursor or HTTP `Last-Event-ID` on reconnect. Message, run, group, and inbox cursors belong to their own streams.
 
+For one run, [`waitForRun(runId, onEvent, signal, cursor)`](sdk-guide.md#stream-progress-reconnect-and-finish) sends the saved run event ID as `Last-Event-ID` on the first request and advances it on reconnect.
+
 ```ts
 const inbox = await client.actionInbox();
 for await (const event of client.actionEvents(inbox.eventCursor, signal)) {

@@ -111,12 +111,24 @@ test("PersistentAgent steers the current attempt without replaying a stale tool 
   assert.equal(pending.status, "pending");
   assert.equal((await client.getRun(waiting.id)).state, "waiting_user");
   assert.equal((await client.listActions(waiting.id))[0].id, action.id);
+  const observed = [];
+  for await (const event of client.events(waiting.id, 0, AbortSignal.timeout(5_000))) {
+    observed.push(event.id);
+    if (event.type === "action.required" && event.actionId === action.id) break;
+  }
+  const cursor = observed.at(-1);
   await stop(server.child);
   await stop(worker.child);
   ({ client, server, worker } = await launch());
   assert.deepEqual(await client.runSteering(waiting.id, 0), [pending]);
   await client.resolveAction(action.id, { decision: "answer", text: "Plain text" });
-  assert.equal((await finished(client, waiting)).output, "Steering persisted.", worker.diagnostics());
+  const resumed = [];
+  const completed = await client.waitForRun(waiting.id, event => resumed.push(event), AbortSignal.timeout(10_000), cursor);
+  assert.equal(completed.output, "Steering persisted.", worker.diagnostics());
+  assert(resumed.some(event => event.type === "action.resolved" && event.actionId === action.id));
+  assert(resumed.every(event => event.id > cursor && event.runId === waiting.id));
+  const history = await Array.fromAsync(client.events(waiting.id), event => event.id);
+  assert.deepEqual([...observed, ...resumed.map(event => event.id)], history);
   assert.equal((await client.runSteering(waiting.id))[0].status, "received");
   const after = calls.at(-1);
   assert(after.some(({ role, content }) => role === "tool" && content.includes("Plain text")));

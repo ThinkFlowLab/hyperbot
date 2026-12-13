@@ -6,6 +6,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
 | Runtime, API or SDK | `pnpm test` and `pnpm docs:sdk` | Enabled and minimal profiles, generated reference diff and client-visible result |
+| Resuming a run observer | `node --test tests/event-updates.test.mjs tests/steering.test.mjs` | Cursor replay, transient disconnect and a pending question across a cold restart |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
 | Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |

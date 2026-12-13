@@ -731,8 +731,8 @@ export class HyperbotClient {
     }
   }
 
-  async waitForRun(runId: string, onEvent?: (event: RunEvent) => void, signal?: AbortSignal): Promise<Run> {
-    let cursor = 0;
+  async waitForRun(runId: string, onEvent?: (event: RunEvent) => void, signal?: AbortSignal, cursor = 0): Promise<Run> {
+    if (!Number.isSafeInteger(cursor) || cursor < 0) throw new RangeError("Invalid run event cursor");
     let retries = 0;
     let terminal: Run | undefined;
     while (true) {
