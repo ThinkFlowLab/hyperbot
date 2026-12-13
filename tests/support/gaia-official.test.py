@@ -1,6 +1,8 @@
 """Verify first-pass and retry exports without calling a model or loading GAIA."""
 
+from contextlib import redirect_stdout
 import csv
+import io
 import json
 from pathlib import Path
 import runpy
@@ -12,6 +14,36 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_progress_keeps_receipts_and_browser_output_private(self):
+        run = runpy.run_path(str(Path(__file__).with_name("gaia-progress.py")))["run"]
+        for exit_code in (0, 19):
+            with self.subTest(exit_code=exit_code), TemporaryDirectory() as folder:
+                root = Path(folder)
+                outcomes = root / "outcomes"
+                outcomes.mkdir()
+                identifier = str(UUID(int=42))
+                (outcomes / (identifier + ".json")).write_text("private answer")
+                (outcomes / (str(UUID(int=43)) + ".json.tmp")).touch()
+                (outcomes / "private.json").touch()
+                (outcomes / (str(UUID(int=44)) + ".json")).mkdir()
+                output = io.StringIO()
+                command = [sys.executable, "-c", f"""
+import sys, time
+print("private output")
+print("private error", file=sys.stderr)
+time.sleep(0.1)
+sys.exit({exit_code})
+"""]
+                with redirect_stdout(output):
+                    self.assertEqual(run(root, command, interval=0.02), exit_code)
+                lines = output.getvalue().splitlines()
+                self.assertGreaterEqual(len(lines), 3)
+                for line in lines:
+                    self.assertRegex(line, r"^GAIA receipts: 1/165, disk free MiB: \d+, available RAM MiB: (unknown|\d+)$")
+                log = (root / "browser.log").read_text()
+                self.assertEqual(log.count("private output"), 1)
+                self.assertEqual(log.count("private error"), 1)
+
     def test_acceptance_counts_handoff_and_missing_evidence(self):
         acceptance = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["acceptance"]
         with TemporaryDirectory() as folder:
