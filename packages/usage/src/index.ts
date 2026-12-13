@@ -4,6 +4,7 @@ import type { HyperbotPlugin } from "@hyperbot/runtime";
 type Limits = Omit<ModelUsageLimit, "scope"> & { automatedOnly?: boolean };
 export interface ModelCaps {
   server?: readonly Limits[];
+  models?: Readonly<Record<string, readonly Limits[]>>;
   bots?: Readonly<Record<string, readonly Limits[]>>;
 }
 
@@ -15,11 +16,13 @@ export function modelCapsPlugin(caps: ModelCaps): HyperbotPlugin {
     activate(host) {
       const server = normalize(caps.server, "server");
       const bots = new Map(Object.entries(caps.bots ?? {}).map(([id, settings]) => [id, normalize(settings, "bot")]));
+      const models = new Map(Object.entries(caps.models ?? {}).map(([id, settings]) => [id, normalize(settings, "model")]));
       host.provide(usageServices.policy, {
         id: "agent-model-caps",
         version: "1",
-        limits({ botId, automated }: Readonly<ModelUsageScope>) {
-          return [...server, ...(bots.get(botId) ?? [])].filter((limit) => !limit.automatedOnly || automated);
+        limits({ botId, modelId, automated }: Readonly<ModelUsageScope>) {
+          const selected = modelId === null ? [] : models.get(modelId) ?? [];
+          return [...server, ...(bots.get(botId) ?? []), ...selected].filter((limit) => !limit.automatedOnly || automated);
         },
       });
     },

@@ -21,7 +21,7 @@ const dimensions = {
 const positive = (value: number | undefined) => value === undefined || (Number.isSafeInteger(value) && value >= 0);
 
 function validModelUsageLimit(limit: ModelUsageLimit): boolean {
-  return !!limit && ["server", "bot"].includes(limit.scope) && ["attempt", "day", "month"].includes(limit.period)
+  return !!limit && ["server", "bot", "model"].includes(limit.scope) && ["attempt", "day", "month"].includes(limit.period)
     && (limit.calls !== undefined || limit.tokens !== undefined) && positive(limit.calls) && positive(limit.tokens);
 }
 
@@ -60,8 +60,8 @@ export class ModelUsageStore {
       const time = new Date(now);
       const start = Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), limit.period === "day" ? time.getUTCDate() : 1);
       counts = this.db.get<UsageCounts>(`SELECT ${counters} FROM agent_model_calls c JOIN runs r ON r.id = c.run_id
-        WHERE c.started_at >= ? AND (? IS NULL OR r.bot_id = ?)`,
-        start, limit.scope === "bot" ? scope.botId : null, scope.botId)!;
+        WHERE c.started_at >= ? AND (? IS NULL OR r.bot_id = ?) AND (? = 0 OR c.model_id IS ?)`,
+        start, limit.scope === "bot" ? scope.botId : null, scope.botId, Number(limit.scope === "model"), scope.modelId)!;
     }
     return (limit.calls !== undefined && counts.calls + Number(auxiliary) >= limit.calls)
       || (limit.tokens !== undefined && counts.inputTokens + counts.outputTokens >= limit.tokens);

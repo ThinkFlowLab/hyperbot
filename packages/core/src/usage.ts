@@ -20,7 +20,7 @@ export interface ModelUsageScope {
 }
 
 export interface ModelUsageLimit {
-  scope: "server" | "bot";
+  scope: "server" | "bot" | "model";
   period: "attempt" | "day" | "month";
   calls?: number;
   tokens?: number;
