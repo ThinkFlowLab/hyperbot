@@ -61,6 +61,7 @@ jobs:
           python -m pip install ./packages/python-sdk
           python tests/support/python-sdk.test.py
           python tests/support/python-goals.test.py
+          python tests/support/python-plans.test.py
           python tests/support/computer-shell.test.py
           python tests/support/report-release-acceptance.test.py
           python tests/support/report-gaia-capabilities.test.py

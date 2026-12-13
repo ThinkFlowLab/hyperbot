@@ -561,3 +561,28 @@ submission response, replaces the host and Worker while the run waits for
 approval, then repeats the same approval. It requires exactly one saved file.
 It uses the application profile and a local model fixture. No third-party
 service receives the file.
+
+### Select independent steps
+
+With the Python `goals` extra installed, use Agent Core's `TaskPlan` and
+`TodoItem` to describe required inputs. The application decides when a
+result has been verified and can be marked complete.
+
+```python
+from hyperbot.plans import select_tasks
+from openjiuwen.harness.schema.task import TaskPlan, TodoItem
+
+plan = TaskPlan(goal="Publish a report", tasks=[
+    TodoItem(id="draft"), TodoItem(id="review"),
+    TodoItem(id="publish", depends_on=["draft", "review"]),
+])
+selection = select_tasks(plan)
+assert [item.id for item in selection.ready] == ["draft", "review"]
+```
+
+The selector uses native task selection on a copy. A cancelled prerequisite
+blocks its dependents. Inspect `selection.blocked` for the cancelled IDs.
+Missing dependencies, cycles, invalid IDs and prematurely started or completed
+steps raise `ValueError`. Re-evaluate after updating the plan. The selector
+does not execute steps or save the plan. Keep private plans in application
+storage and restore them with `TaskPlan.model_validate_json`.
