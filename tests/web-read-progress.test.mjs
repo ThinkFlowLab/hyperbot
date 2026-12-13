@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -14,8 +13,8 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { activateHyperbotProfile } from "../packages/platform/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { webSearchService, webSearchToolPlugin } from "../packages/web-search/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { spawnWorker } from "./support/process.mjs";
 
 test("the model receives a progress warning after unavailable or duplicate webpage reads", { timeout: 55_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-web-progress-"));
@@ -29,8 +28,7 @@ test("the model receives a progress warning after unavailable or duplicate webpa
 
   const inputs = [];
   const paths = ["blocked-a", "blocked-b", "body", "body", "body", "past-budget"];
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, (body, response) => {
     inputs.push(body.messages);
     const step = body.messages.filter(message => message.role === "tool").length;
     const message = paths[step] ? { role: "assistant", content: null, tool_calls: [{
@@ -39,14 +37,9 @@ test("the model receives a progress warning after unavailable or duplicate webpa
     }] } : { role: "assistant", content: "Research finished." };
     modelReply(response, body, message, { id: `progress-${inputs.length}`, model: "fixture" });
   });
-  await new Promise(resolve => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => { model.closeAllConnections(); model.close(resolve); }));
-  const gatewayUrl = `http://127.0.0.1:${model.address().port}/gateway/`;
+  const gatewayUrl = model.origin + "/gateway/";
   const workerToken = randomUUID();
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: "fixture",
-    HYPERBOT_MODEL_URL: gatewayUrl, HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "fixture", url: gatewayUrl });
 
   const provider = {
     id: "fixture-search", version: "1", provides: [webSearchService],

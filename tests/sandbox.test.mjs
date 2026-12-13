@@ -1,6 +1,6 @@
+import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { toolServices } from "../packages/core/dist/index.js";
@@ -40,8 +40,7 @@ async function provider(t, backend) {
 }
 
 test("the application profile composes an installed sandbox with either runner", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-sandbox-probe-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-sandbox-probe-");
   const docker = join(directory, "docker");
   await writeFile(docker, `#!/bin/sh
 [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = "image inspect --format {{.Id}} hyperbot-sandbox:python3.12" ] || exit 1

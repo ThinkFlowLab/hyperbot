@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { modelReply } from "./support/openai.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -18,7 +17,7 @@ import { persistenceServices, runtimePersistencePlugin, sqliteStatePlugins } fro
 import { KeywordMemories, platformServices, RecentTurns } from "../packages/core/dist/index.js";
 import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { start, stop } from "./support/process.mjs";
+import { spawnWorker, start, stop } from "./support/process.mjs";
 
 const ownerToken = "desktop-ci-owner-token";
 const workerToken = "desktop-test-worker-token-ci";
@@ -257,10 +256,7 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
   }
   const backend = new TextDesktop();
   const modelName = "deepseek-v4-flash";
-  const model = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
+  const model = await startFakeModel(t, (body, response) => {
     requests.push(body);
     const results = new Map(body.messages.filter(({ role }) => role === "tool")
       .map(({ tool_call_id, content }) => [tool_call_id, content]));
@@ -279,17 +275,11 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
     else message = { role: "assistant", content: String(results.get("read")) };
     modelReply(response, body, message, { id: `desktop-text-${requests.length}`, model: modelName });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     await app?.close();
-    await new Promise((resolve) => model.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  const newWorker = () => start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    HYPERBOT_MODEL: modelName, HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-    HYPERBOT_MODEL_ACCEPTS_IMAGES: "0",
-  }, "Hyperbot worker listening at ");
+  const newWorker = () => spawnWorker(t, workerToken, { name: modelName, url: model.url }, { HYPERBOT_MODEL_ACCEPTS_IMAGES: "0" });
   async function newHost(worker, computerBackend = backend, revision = "desktop-v1") {
     const store = new Store(database);
     const runtime = new WorkerRuntime(new URL(worker.address), workerToken);
@@ -696,10 +686,7 @@ test("revoking a takeover credential, disconnecting or stopping the host cancels
 
 test("PersistentAgent delivers screenshots and supports exclusive human takeover", { timeout: 40_000 }, async (t) => {
   const messages = [];
-  const model = createServer(async (request, response) => {
-    const parts = [];
-    for await (const part of request) parts.push(part);
-    const body = JSON.parse(Buffer.concat(parts));
+  const model = await startFakeModel(t, (body, response) => {
     const { messages: history } = body;
     messages.push(history);
     const called = history.flatMap(({ tool_calls = [] }) => tool_calls).map(({ id }) => id);
@@ -720,13 +707,9 @@ test("PersistentAgent delivers screenshots and supports exclusive human takeover
       { id, type: "function", function: { name, arguments: JSON.stringify(args) } },
     ] };
   }
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    HYPERBOT_MODEL: "computer-fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
+  const worker = await spawnWorker(t, workerToken, { name: "computer-fixture", url: model.url }, {
     HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
-  }, "Hyperbot worker listening at ");
+  });
   const { backend, client, address } = await host(t, new WorkerRuntime(new URL(worker.address), workerToken));
   assert((await client.capabilities()).features.includes("persistent-agent"));
   const bot = await client.createBot("Atlas", "Use the desktop");

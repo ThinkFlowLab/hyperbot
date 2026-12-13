@@ -1,3 +1,4 @@
+import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -12,8 +13,7 @@ import {
 } from "../packages/sandbox/dist/index.js";
 
 test("local_bash confines workspace-write and fails closed when no runner", async (t) => {
-  const workspace = await mkdtemp(join(tmpdir(), "hyperbot-local-bash-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const workspace = await testDirectory(t, "hyperbot-local-bash-");
   await writeFile(join(workspace, "note.txt"), "from-workspace");
   // Not under tmpdir(): the bwrap runner mounts a tmpfs on /tmp, which would hide a leak written there.
   const outsideDir = await mkdtemp(join(process.cwd(), ".hyperbot-local-outside-"));
@@ -73,8 +73,7 @@ async function writeLocalBashProfile(directory) {
 }
 
 test("local_bash is not offered by default profiles", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-local-default-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-local-default-");
   for (const profile of ["application", "personal", "minimal"]) {
     const { host } = await activateHyperbotProfile({
       database: ":memory:",
@@ -89,8 +88,7 @@ test("local_bash is not offered by default profiles", async (t) => {
 });
 
 test("a profile extension registers local_bash without replacing the Docker sandbox tools", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-local-compose-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-local-compose-");
   const docker = join(directory, "docker");
   await writeFile(docker, `#!/bin/sh
 [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = "image inspect --format {{.Id}} hyperbot-sandbox:python3.12" ] || exit 1
@@ -123,8 +121,7 @@ printf '%s\n' 'sha256:${"a".repeat(64)}'
 });
 
 test("local_bash plugin executes under the configured workspace", async (t) => {
-  const workspace = await mkdtemp(join(tmpdir(), "hyperbot-local-plugin-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const workspace = await testDirectory(t, "hyperbot-local-plugin-");
   await writeFile(join(workspace, "marker.txt"), "plugin-ok");
 
   const host = await activatePlugins([localBashToolsPlugin({ workspaceRoot: workspace })]);
