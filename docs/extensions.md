@@ -375,6 +375,14 @@ Enable the tool for a bot with `setBotTool(botId, "release_channel", true)`. Use
 
 Profiles with local tools enabled load Agent Core's document reader by default. A profile extension can replace it by providing `toolServices.attachmentReader`. A custom host can register the bundled reader with `nativeAttachmentReaderPlugin()`.
 
+The host fallback for plain text returns up to 1,000 Unicode code points
+per page. Pass the returned `next_offset` unchanged. The largest allowed
+starting offset is 100,000. If more text remains and the next page would
+start beyond that limit, the result includes `truncated: true` and a null
+`next_offset`. Report the partial read or use an authorized sandbox for
+the remaining content. A complete last page has a null `next_offset`
+without the truncation flag.
+
 For PNG, JPEG, and WebP attachments up to 8 MiB, `read_artifact` passes the original image to a model that supports images. The model provider may impose its own limits.
 
 Attach a PDF, Word document (`.docx`), Excel workbook (`.xlsx`), or PowerPoint presentation (`.pptx`) and ask the Bot to read it. `read_artifact` returns pages of text from authorized attachments. Agent Core extracts PDF text, Word paragraphs and tables, workbook sheets and values, and slide text, tables, and speaker notes. It reads workbook formula results if the file has cached them. The parser runs locally with bounded input, runtime, and output. The Bot's normal model call receives the extracted text. [Agent Core parser reference](https://github.com/openJiuwen-ai/agent-core/blob/develop/docs/en/SUMMARY.md)

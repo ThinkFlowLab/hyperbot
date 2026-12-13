@@ -135,3 +135,32 @@ async function checkReaders(t, hostReader, nativeReader) {
     if (nativeReader === "read_artifact") assert.ok(!names.includes("read_hyperbot_artifact"));
   }
 }
+
+test("plain text paging preserves Unicode and stops before an invalid continuation", async () => {
+  const id = randomUUID();
+  let bytes;
+  let available = true;
+  const store = {
+    tools: { enabled: () => new Set(), artifacts: () => [], readContent: () => bytes },
+    authorizedInputArtifacts: () => available ? [{ id, name: "report.txt", mediaType: "text/plain", size: bytes.length }] : [],
+  };
+  const reader = new AttachmentTools(store, {});
+  const scope = { botId: "bot", runId: "run", signal: new AbortController().signal };
+  const load = (offset) => reader.execute(tool, { artifact_id: id, offset }, scope).then(r => JSON.parse(r.content));
+  const page = "🐬".repeat(1000);
+  bytes = Buffer.from("\uFEFF" + page.repeat(101) + "extra");
+  const [tool] = reader.definitions(scope);
+  const max = tool.definition.parameters.properties.offset.maximum;
+  assert.equal(max, 100_000);
+  assert.deepEqual(await load(0), { text: page, next_offset: 1000 });
+  assert.deepEqual(await load(max - 1000), { text: page, next_offset: max });
+  assert.deepEqual(await load(max), { text: page, next_offset: null, truncated: true });
+  assert.deepEqual(await load(max - 1), { text: page, next_offset: null, truncated: true });
+  bytes = Buffer.from("a".repeat(max) + page);
+  assert.deepEqual(await load(max), { text: page, next_offset: null });
+  bytes = Buffer.from("one");
+  assert.deepEqual(await load(0), { text: "one", next_offset: null });
+  assert.deepEqual(await load(3), { text: "", next_offset: null });
+  available = false;
+  await assert.rejects(load(0), /unavailable to this task/);
+});
