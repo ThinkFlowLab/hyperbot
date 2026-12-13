@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,14 +9,13 @@ import test from "node:test";
 import { writeProfile } from "./support/profiles.mjs";
 import { maxUploadBytes } from "../packages/contracts/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
+import { modelReply, startFakeModel } from "./support/openai.mjs";
 import { rgbPng } from "./support/png.mjs";
-import { start, stop } from "./support/process.mjs";
+import { launchStack, stop } from "./support/process.mjs";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKz0AAAAASUVORK5CYII=";
 
 test("uploaded text, images and plugin-read files reach Agent Core with attachment authorization", { timeout: 45_000 }, async (t) => {
-  const requests = [];
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-attachment-reader-"));
   const extension = join(folder, "attachment-reader.mjs");
   const reads = join(folder, "reads.log");
@@ -40,10 +37,7 @@ test("uploaded text, images and plugin-read files reach Agent Core with attachme
     }] };
   `);
   let image, note, file, detached;
-  const model = createServer(async (request, response) => {
-    const chunks = await Array.fromAsync(request);
-    const body = JSON.parse(Buffer.concat(chunks));
-    requests.push(body);
+  const { url, requests } = await startFakeModel(t, (body, response) => {
     const sent = new Set(body.messages.flatMap(({ tool_calls = [] }) => tool_calls.map(({ id }) => id)));
     const next = [["read-image", image.id], ["read-note", note.id], ["read-file", file.id], ["read-next", file.id, 13],
       ["read-detached", detached.id]].find(([id]) => !sent.has(id));
@@ -52,20 +46,11 @@ test("uploaded text, images and plugin-read files reach Agent Core with attachme
     }] } : { role: "assistant", content: "Read authorized files." };
     modelReply(response, body, message, { id: randomUUID(), model: "upload-fixture" });
   });
-  model.listen(0, "127.0.0.1");
-  await once(model, "listening");
-  t.after(() => new Promise((resolve) => model.close(resolve)));
-  const workerToken = "hyperbot-upload-worker-fixture";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
-    HYPERBOT_MODEL: "upload-fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-  }, "Hyperbot worker listening at ");
-  const token = "hyperbot-upload-owner-fixture";
-  const { address: base } = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_DB: ":memory:", HYPERBOT_PORT: "0", HYPERBOT_PROFILE: await writeProfile(folder, [extension]),
-  }, "Hyperbot API listening at ");
-  const admin = new HyperbotClient(base, token);
+  const { client: admin, worker, server: { address: base } } = await launchStack(t, {
+    model: { name: "upload-fixture", url }, database: ":memory:", profile: await writeProfile(folder, [extension]),
+    tokens: { api: "hyperbot-upload-owner-fixture", worker: "hyperbot-upload-worker-fixture" },
+    env: { worker: { HYPERBOT_MODEL_ACCEPTS_IMAGES: "1" } },
+  });
   const bot = await admin.createBot("Reader", "Read attachments.");
   const conversation = await admin.createConversation(bot.id);
   const photo = new Blob([Buffer.from(png, "base64")]);
@@ -118,7 +103,6 @@ test("uploaded text, images and plugin-read files reach Agent Core with attachme
 
 
 test("a large image tool result survives a cold PersistentAgent restart", { timeout: 40_000 }, async (t) => {
-  const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
   const side = 1650;
   const image = rgbPng(side, side, randomBytes(side * side * 3));
   const dataUrl = `data:image/png;base64,${image.toString("base64")}`;
@@ -128,8 +112,7 @@ test("a large image tool result survives a cold PersistentAgent restart", { time
   t.after(() => rm(folder, { recursive: true, force: true }));
   const requests = [];
   let upload;
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const { url } = await startFakeModel(t, (body, response) => {
     requests.push(body.messages);
     const observed = (id) => body.messages.some((message) => message.role === "tool" && message.tool_call_id === id);
     const call = (id, name, args) => ({ role: "assistant", content: null, tool_calls: [
@@ -140,22 +123,11 @@ test("a large image tool result survives a cold PersistentAgent restart", { time
       : { role: "assistant", content: "Image reviewed." };
     modelReply(response, body, message, { id: randomUUID(), model: "restart-fixture" });
   });
-  model.listen(0, "127.0.0.1");
-  await once(model, "listening");
-  t.after(() => new Promise((resolve) => model.close(resolve)));
-  const workerToken = "image-restart-worker-fixture";
-  const token = "image-restart-owner-fixture";
-  async function launch() {
-    const worker = await start(t, python, "packages/agent-core/worker/worker.py", {
-      HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
-      HYPERBOT_MODEL: "restart-fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "fixture",
-    }, "Hyperbot worker listening at ");
-    const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-      HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-      HYPERBOT_DB: database, HYPERBOT_PORT: "0",
-    }, "Hyperbot API listening at ");
-    return { worker, server, client: new HyperbotClient(server.address, token) };
-  }
+  const launch = () => launchStack(t, {
+    model: { name: "restart-fixture", url }, database,
+    tokens: { api: "image-restart-owner-fixture", worker: "image-restart-worker-fixture" },
+    env: { worker: { HYPERBOT_MODEL_ACCEPTS_IMAGES: "1" } },
+  });
   let { worker, server, client } = await launch();
   const bot = await client.createBot("Reader", "Read attachments.", { enabledTools: ["ask_user"] });
   const chat = await client.createConversation(bot.id);

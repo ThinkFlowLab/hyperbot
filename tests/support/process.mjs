@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
@@ -45,4 +47,19 @@ export async function start(testContext, executable, file, env, label, { include
     });
   });
   return { child, address, diagnostics: () => includeDiagnostics ? stdout + stderr : "" };
+}
+
+export async function launchStack(t, {
+  model, database, profile, env = {}, tokens = {}, python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
+}) {
+  const { api = randomUUID(), worker: workerToken = randomUUID() } = tokens;
+  const worker = await start(t, python, "packages/agent-core/worker/worker.py", {
+    HYPERBOT_MODEL: model.name, HYPERBOT_MODEL_URL: model.url, HYPERBOT_MODEL_KEY: model.key ?? "fixture",
+    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", ...env.worker,
+  }, "Hyperbot worker listening at ");
+  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
+    HYPERBOT_API_TOKEN: api, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
+    HYPERBOT_DB: database, HYPERBOT_PORT: "0", ...(profile !== undefined && { HYPERBOT_PROFILE: profile }), ...env.server,
+  }, "Hyperbot API listening at ");
+  return { client: new HyperbotClient(server.address, api), server, worker };
 }
