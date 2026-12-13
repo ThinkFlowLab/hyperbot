@@ -43,6 +43,7 @@ export interface MemoryRevision {
   at: string | null;
   source: MemorySource;
 }
+export interface MemoryExportPage { notes: Memory[]; next: string | null }
 export interface Memory {
   id: string;
   botId: string;

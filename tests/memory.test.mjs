@@ -775,3 +775,47 @@ test("host executions without conversationId still mount Bot memory tools for th
   assert.deepEqual(JSON.parse(peerResult.content).matches, []);
 });
 
+
+test("owner memory export spans the list limit and rejects stale pages", async t => {
+  const store = new Store(":memory:");
+  const token = "test-owner-export-private-memory";
+  const app = createApi({ store, token, runtime: {}, memories: store, compressor: new RecentTurns(), retriever: new KeywordMemories() });
+  t.after(() => app.close());
+  const base = await app.listen({ host: "127.0.0.1", port: 0 });
+  const admin = new HyperbotClient(base, token);
+  const bot = await admin.createBot("Writer", "Write");
+  const other = await admin.createBot("Analyst", "Analyze");
+  const oldest = await admin.addMemory(bot.id, "Old note", { tags: ["topic"] });
+  const revised = await admin.updateMemory(bot.id, oldest.id, { text: "Correction", expectedVersion: 1 });
+  const removed = await admin.addMemory(bot.id, "Removed");
+  await admin.deleteMemory(bot.id, removed.id, 1);
+  const ids = new Set([oldest.id]);
+  for (let i = 0; i < 502; i++) {
+    ids.add(store.addMemory(bot.id, `note ${i}`, { visibility: "shared", pinned: true }).id);
+  }
+  assert.equal((await admin.listMemories(bot.id)).length, 500);
+  const url = `${base}/v1/bots/${bot.id}/memories/export`;
+  const get = suffix => fetch(url + suffix, { headers: { authorization: `Bearer ${token}` } });
+  const first = await get("");
+  assert.equal(first.headers.get("cache-control"), "no-store");
+  const page = await first.json();
+  assert.equal(page.notes.length, 200);
+  const next = `?cursor=${encodeURIComponent(page.next)}`;
+  await admin.addMemory(other.id, "Other Bot only");
+  assert.equal((await get(next)).status, 200);
+  const notes = await admin.exportMemories(bot.id);
+  assert.equal(notes.length, ids.size);
+  assert.deepEqual(new Set(notes.map(note => note.id)), ids);
+  assert.deepEqual(notes.find(note => note.id === oldest.id), revised);
+  assert.equal(JSON.stringify(notes).includes("Old note"), false);
+  await admin.deleteMemory(bot.id, oldest.id, 2);
+  assert.equal((await get(next)).status, 409);
+  assert.equal((await get("?cursor=bad")).status, 400);
+  const reader = await admin.createUser("Reader");
+  const application = await admin.createApplication("Reader app", ["bots"]);
+  const credential = await admin.issueAppCredential(application.id, reader.id);
+  const observer = new HyperbotClient(base, credential);
+  await assert.rejects(observer.exportMemories(bot.id), { status: 404, code: "bot_not_found" });
+  store.exportMemoryPage = undefined;
+  await assert.rejects(admin.exportMemories(bot.id), { status: 501, code: "memory_export_unavailable" });
+});

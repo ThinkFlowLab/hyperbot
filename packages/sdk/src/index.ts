@@ -1,5 +1,5 @@
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
-  type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
+  type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
   type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
@@ -613,6 +613,23 @@ export class HyperbotClient {
 
   listMemories(botId: string): Promise<Memory[]> {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/memories`);
+  }
+
+  async exportMemories(botId: string): Promise<Memory[]> {
+    const notes: Memory[] = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const query: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+      const page: MemoryExportPage = await this.request(`/v1/bots/${encodeURIComponent(botId)}/memories/export${query}`);
+      if (page.next !== null && (!page.next || typeof page.next !== "string" || seen.has(page.next))) {
+        throw new HyperbotHttpError(502, "invalid_memory_cursor");
+      }
+      if (page.next) seen.add(page.next);
+      notes.push(...page.notes);
+      cursor = page.next;
+    } while (cursor);
+    return notes;
   }
 
   addMemory(botId: string, text: string, settings?: MemorySettings & { sourceRunId?: string }): Promise<Memory> {

@@ -44,6 +44,23 @@ export class SqliteMemories implements PortableMemoryStore {
       ...(visibility ? [botId, visibility, limit] : [botId, limit])).map(decode);
   }
 
+  exportMemoryPage(botId: string, cursor?: string) {
+    const match = cursor === undefined ? null : /^([a-f0-9]{64}):([1-9][0-9]{0,14})$/.exec(cursor);
+    if (cursor !== undefined && !match) return "invalid" as const;
+    const offset = Number(match?.[2] ?? 0);
+    return this.db.transaction(() => {
+      // Every edit increments version. Deleted notes remain as versioned tombstones.
+      const { revision } = this.db.get<{ revision: number }>(
+        "SELECT COALESCE(sum(version), 0) AS revision FROM memories WHERE bot_id = ?", botId)!;
+      const snapshot = createHash("sha256").update(JSON.stringify([botId, revision])).digest("hex");
+      if (match && match[1] !== snapshot) return "conflict" as const;
+      const rows = this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND m.deleted_at IS NULL
+        ORDER BY m.id LIMIT 201 OFFSET ?`, botId, offset);
+      const notes = rows.slice(0, 200).map(decode);
+      return { notes, next: rows.length > notes.length ? `${snapshot}:${offset + notes.length}` : null };
+    });
+  }
+
   *iterateMemories(botId: string, visibility?: MemoryVisibility): Iterable<Memory> {
     for (const row of this.memoryRows(botId, visibility)) yield decode(row);
   }

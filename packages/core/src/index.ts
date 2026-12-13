@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ModelBudgetGrant } from "./usage.js";
 import type { Artifact, ArtifactReference, AutomationSource, BotModel, ComputerInput, ContextStrategy, Delegation, ExecutionRequest, ExecutionResult, HostExecutionRequest, Memory, MemoryEdit,
-  MemoryRevision, MemorySettings, MemorySource, MemoryVisibility, NativeToolResume, ResultDelivery, RunHooks, ToolDefinition,
+  MemoryExportPage, MemoryRevision, MemorySettings, MemorySource, MemoryVisibility, NativeToolResume, ResultDelivery, RunHooks, ToolDefinition,
   HostToolCatalogReference, ToolCatalogEntry, WorkerToolReply } from "@hyperbot/contracts";
 import type { ContextCompressor, SummarizeContext } from "./context.js";
 import type { AttachmentTextReader, AuthorizationPolicy, ConnectorTransport, DesktopArchives, GroupTeamPlanner, HandoffPolicy, IdentityProvider, MessageRouter,
@@ -380,6 +380,7 @@ export type CapturedMemoryChange = { text: string; replace?: Pick<Memory, "id" |
 
 export interface MemoryStore {
   listMemories(botId: string, limit?: number, visibility?: MemoryVisibility): Memory[];
+  exportMemoryPage?(botId: string, cursor?: string): MemoryExportPage | "conflict" | "invalid";
   memoryRevision?(): number;
   searchMemories?(botId: string, query: string, visibility?: MemoryVisibility): Memory[];
   /** Stream the full visible corpus for an explicit Bot search. */

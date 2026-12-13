@@ -145,6 +145,18 @@ The model chooses whether to delegate. To observe work in progress, call `listSu
 
 ## Memory and context
 
+To save every active note, call `exportMemories` as the Bot owner. The SDK
+collects all [export pages](api.md#bot-memory-export) before returning.
+If the Bot's notes change during export, retry the entire call. The file
+contains private and shared notes. Keep it in a private directory.
+
+```ts
+import { writeFile } from "node:fs/promises";
+
+const notes = await client.exportMemories(bot.id);
+await writeFile("notes.json", JSON.stringify(notes, null, 2), { mode: 0o600, flag: "wx" });
+```
+
 `addMemory`, `listMemories`, `updateMemory`, `deleteMemory` and `memoryHistory` manage Bot-owned notes. Supply `expectedVersion` when editing concurrently. Use `setMemoryCapture(bot.id, true)` to enable extraction for that Bot. An authorized Bot can actively recall notes with `search_bot_memory`. Group requests only receive notes eligible for the shared context.
 
 In an owner’s private conversation `read_bot_memory` returns a current note and revision provenance. `search_sessions` looks up literal text in up to five matching turns from other private conversations for the same caller, application and Bot. `read_session_turn` accepts the returned turn ID and provides up to 4,000 characters per side. These tools require conversation history and local tools.

@@ -2731,6 +2731,10 @@ export class Store implements MemoryStore {
     return this.memories.searchMemories(botId, query, visibility);
   }
 
+  exportMemoryPage(botId: string, cursor?: string) {
+    return this.memories.exportMemoryPage(botId, cursor);
+  }
+
   iterateMemories(botId: string, visibility?: MemoryVisibility) {
     return this.memories.iterateMemories(botId, visibility);
   }
