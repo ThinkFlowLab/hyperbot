@@ -618,3 +618,18 @@ The client reads known run IDs and retries unacknowledged submissions with
 their original keys. Each request contains the goal, the current instruction,
 its description and verified summaries of direct prerequisites. Keep the
 application database private. It now contains submission keys and run IDs.
+
+Use `await session.advance(verify)` for one batch or
+`plan = await session.run_until_wait(verify)` for automatic continuation.
+Supply an async `verify(plan, step_id, run)` callback. Check the saved
+deliverable against the goal and step instructions. Return a nonempty
+summary safe to share with dependent steps. Raise an error for an unverified
+result. The step then stays bound to its run for another verification attempt.
+Keep verification read-only and repeatable.
+
+Inspect `plan.tasks` after the call. Each step's `meta_data["run"]` identifies
+its host run once acknowledged. Resolve external waits with normal host
+controls and call `run_until_wait` again. Failed, interrupted and cancelled
+runs mark the native task cancelled and block its dependents. Independent
+steps can still finish. Only report completion after checking all required
+tasks and the combined deliverable.

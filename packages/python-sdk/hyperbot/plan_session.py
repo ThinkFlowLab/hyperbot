@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 from uuid import uuid4
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -105,3 +106,44 @@ class PlanSession(_PrivateBotSession):
             if isinstance(result, BaseException):
                 raise result
         return {task.id: run for task, run in zip(active, results)}
+
+    async def advance(self, verify) -> dict[str, dict]:
+        """Dispatch one batch and record independently verified terminal results."""
+        runs = await self.dispatch()
+        for key, run in runs.items():
+            state = run["state"]
+            if state in ("queued", "running", "waiting_user", "waiting_computer", "waiting_child"):
+                continue
+            if state == "succeeded":
+                snapshot = await self.get()
+                _check_binding(snapshot, key, run)
+                summary = await verify(snapshot, key, dict(run))
+                if not isinstance(summary, str) or not summary.strip():
+                    raise ValueError(f"Missing verified summary for {key!r}")
+            elif state not in ("cancelled", "interrupted", "failed"):
+                raise ValueError("Unexpected run state")
+            async with self._snapshot() as (plan, _):
+                _check_binding(plan, key, run)
+                if state == "succeeded":
+                    plan.mark_completed(key, summary)
+                else:
+                    plan.mark_cancelled(key, f"Run {run['id']} {state}")
+        return runs
+
+    async def run_until_wait(self, verify, *, interval: float = 1.0) -> TaskPlan:
+        """Advance available steps until finished, blocked or waiting on the host."""
+        if not math.isfinite(interval) or interval <= 0:
+            raise ValueError("Expected a positive finite polling interval")
+        while True:
+            runs = await self.advance(verify)
+            if any(run["state"] in ("queued", "running") for run in runs.values()):
+                await asyncio.sleep(interval)
+            elif not any(run["state"] in ("succeeded", "cancelled", "interrupted", "failed")
+                         for run in runs.values()):
+                return await self.get()
+
+
+def _check_binding(plan, key, run):
+    task = plan.get_task(key)
+    if (not task or task.status != TodoStatus.IN_PROGRESS or task.meta_data["run"] != run["id"]):
+        raise RuntimeError("Plan step changed")
