@@ -110,10 +110,14 @@ In the `composio` Actions environment, configure the secret `HYPERBOT_COMPOSIO_A
 
 For a one-time read with only the API key, link one private GitHub test
 account in a dedicated Composio project. Run **Composio live connector smoke**
-from `main` with `discover_github` selected. Leave all three account IDs unset.
+from `main` with `discover_github` selected. If the project has multiple
+connections, set `HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID` to the test account's
+`ca_` ID from **Connected Accounts**. The lookup uses only that ID and
+never falls back to another account. Leave the user and auth config IDs
+unset for discovery. Setting either requires the full explicit configuration.
 The read targets `octocat/Hello-World` unless the repository variable is set.
 The test checks the account owner again before granting the read. It stops
-if the account is ambiguous or disabled. The IDs stay in memory. Scheduled
+if the account is ambiguous or disabled. Discovered IDs stay in memory. Scheduled
 runs and write tests still require explicit configuration.
 
 The `composio-github-integration-evidence` artifact distinguishes `passed`, `unsupported` (the provider catalog lacks the read tool), `credential_blocked` (missing configuration, inactive account, or an authentication or permission response), and `failed`. A configured case that cannot complete fails the job. The public integration reports contain fixed scenario IDs, provider, backend, execution mode and outcome. They contain no account IDs, response bodies or message content.

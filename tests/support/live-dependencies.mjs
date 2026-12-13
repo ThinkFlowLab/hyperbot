@@ -19,7 +19,6 @@ const liveConfiguration = new Map([
 
 function discoverGithub(env) {
   return env.HYPERBOT_COMPOSIO_DISCOVER_GITHUB === "true"
-    && !env.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID?.trim()
     && !env.HYPERBOT_COMPOSIO_LIVE_USER_ID?.trim()
     && !env.HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID?.trim();
 }
@@ -41,23 +40,30 @@ function composioTriggers(apiKey) {
   return composioClient(apiKey).triggers;
 }
 
-async function listGithubAccounts(apiKey) {
+async function githubAccounts(apiKey, pin) {
   // The higher-level SDK drops the user_id needed for the owner check.
-  return composioClient(apiKey).getClient().connectedAccounts.list({
-    toolkit_slugs: ["github"], statuses: ["ACTIVE"], limit: 2,
-  }, { signal: AbortSignal.timeout(12_000), maxRetries: 0 });
+  const accounts = composioClient(apiKey).getClient().connectedAccounts;
+  const options = { signal: AbortSignal.timeout(12_000), maxRetries: 0 };
+  if (pin) return { items: [await accounts.retrieve(pin, options)] };
+  return accounts.list({ toolkit_slugs: ["github"], statuses: ["ACTIVE"], limit: 2 }, options);
 }
 
-export async function composioReadSettings(env = process.env, list = listGithubAccounts, report = () => {}) {
+export async function composioReadSettings(env = process.env, lookup = githubAccounts, report = () => {}) {
   if (!discoverGithub(env)) return composioSettings(env);
   const key = env.HYPERBOT_COMPOSIO_API_KEY?.trim();
   if (!key) return;
-  const page = await list(key);
+  const pin = env.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID?.trim();
+  if (pin && !/^ca_[a-zA-Z0-9_-]{1,125}$/.test(pin)) {
+    report("Expected a Composio connected account ID starting with ca_.");
+    return;
+  }
+  const page = await lookup(key, pin);
   if (page.items.length !== 1 || page.next_cursor || page.total_pages > 1 || page.total_items > 1) {
-    report(page.items.length ? "Ambiguous GitHub connection. Pin the account IDs." : "No active GitHub connection in this project.");
+    report(page.items.length ? "Ambiguous GitHub connection. Set HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID." : "No active GitHub connection in this project.");
     return;
   }
   const [account] = page.items;
+  if (pin && account.id !== pin) return;
   if (account.toolkit?.slug !== "github" || account.status !== "ACTIVE" || account.is_disabled !== false
     || account.auth_config?.is_disabled !== false || account.experimental?.account_type === "SHARED") {
     report("Expected an enabled private GitHub account and authorization configuration.");

@@ -94,3 +94,27 @@ test("INT-08 discovery accepts only one active GitHub connection and keeps expli
     assert.equal(await composioReadSettings(env, async () => ({ items: [{ ...account, ...change }] })), undefined);
   }
 });
+
+test("manual INT-08 resolves only the pinned connection without substituting another account", async () => {
+  const { composioReadSettings, missingLiveConfiguration } = await import("./support/live-dependencies.mjs");
+  const env = { HYPERBOT_COMPOSIO_API_KEY: "key", HYPERBOT_COMPOSIO_DISCOVER_GITHUB: "true",
+    HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: "ca_selected" };
+  const selected = { id: "ca_selected", user_id: "owner", toolkit: { slug: "github" },
+    status: "ACTIVE", is_disabled: false, auth_config: { id: "ac_config", is_disabled: false } };
+  const lookup = async (key, pin) => {
+    assert.equal(key, "key");
+    assert.equal(pin, selected.id);
+    return { items: [selected] };
+  };
+  assert.deepEqual(missingLiveConfiguration("composio", env), []);
+  assert(missingLiveConfiguration("composio", { ...env, HYPERBOT_COMPOSIO_DISCOVER_GITHUB: "false" }).length);
+  assert(missingLiveConfiguration("live-group", env).includes("HYPERBOT_COMPOSIO_LIVE_USER_ID"));
+  assert.deepEqual(await composioReadSettings(env, lookup), { apiKey: "key", userId: "owner", remoteId: selected.id,
+    authConfigId: "ac_config", repository: { owner: "octocat", repo: "Hello-World" } });
+  const badPin = { ...env, HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: "ca_a/../b" };
+  assert.equal(await composioReadSettings(badPin, () => assert.fail("invalid ID reached Composio")), undefined);
+  for (const change of [{ id: "ca_other" }, { status: "EXPIRED" }, { toolkit: { slug: "gmail" } }]) {
+    assert.equal(await composioReadSettings(env, async () => ({ items: [{ ...selected, ...change }] })), undefined);
+  }
+  await assert.rejects(composioReadSettings(env, async () => { throw new Error("not found"); }), /not found/);
+});
