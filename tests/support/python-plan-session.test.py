@@ -145,6 +145,58 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             await self.session.advance(late)
         self.assertEqual((await self.session.get()).get_task("a").result_summary, "First")
 
+    async def test_revise_from_verified_evidence_and_resume(self):
+        self.plan.tasks.append(TodoItem(id="publish", content="Publish", depends_on=["a"]))
+        await self.session.start(self.plan, concurrency=1)
+        self.api.create_run.side_effect = [
+            dict(id=key, botId="bot", state="succeeded") for key in ("first", "second", "third")]
+        await self.session.advance(AsyncMock(return_value="Source is outdated"))
+        reviewed = await self.session.get()
+        self.assertEqual(reviewed.get_task("a").result_summary, "Source is outdated")
+        revised = await self.session.revise(reviewed, [
+            TodoItem(id="refresh", content="Refresh source", depends_on=["a"]),
+            TodoItem(id="review", content="Ask editor", depends_on=["a"])])
+        self.assertEqual(revised.get_task("a"), reviewed.get_task("a"))
+        self.assertIsNone(revised.get_task("publish"))
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            await self.session.revise(reviewed, [TodoItem(content="Stale")])
+
+        restored = PlanSession(self.api, "bot", self.path, "report")
+        self.assertEqual(await restored.get(), revised)
+        self.assertEqual(list(await restored.advance(AsyncMock(return_value="Updated"))), ["refresh"])
+        done = await restored.run_until_wait(AsyncMock(return_value="Reviewed"))
+        self.assertEqual(done.get_progress_summary(), "3/3 completed")
+        inputs = [json.loads(call.args[1]) for call in self.api.create_run.await_args_list]
+        self.assertEqual([item["step"] for item in inputs], ["a", "refresh", "review"])
+        self.assertEqual(inputs[1]["verified_inputs"], {"a": "Source is outdated"})
+        with self.assertRaisesRegex(ValueError, "No pending"):
+            await restored.revise(done, [TodoItem(content="Extra")])
+
+    async def test_revision_preserves_running_steps_and_rejects_invalid_changes(self):
+        self.plan.tasks.append(TodoItem(id="b", content="Next", depends_on=["a"]))
+        await self.session.start(self.plan)
+        self.api.create_run.return_value = dict(id="r", botId="bot", state="waiting_user")
+        await self.session.dispatch()
+        reviewed = await self.session.get()
+        for invalid in [[], [TodoItem(id="a", content="Overwrite")],
+                        [TodoItem(content="Fake", meta_data={"run": "bad"})],
+                        [TodoItem(content="Fake", status="completed")],
+                        [TodoItem(content="Missing", depends_on=["unknown"])],
+                        [TodoItem(id="c", content="Cycle", depends_on=["c"])]]:
+            with self.assertRaises(ValueError):
+                await self.session.revise(reviewed, invalid)
+            self.assertEqual(await self.session.get(), reviewed)
+        step = TodoItem(id="c", content="New", depends_on=["a"])
+        changed = await self.session.revise(reviewed, [step])
+        self.assertEqual(changed.get_task("a"), reviewed.get_task("a"))
+        self.api.get_run.return_value = dict(id="r", botId="bot", state="failed")
+        blocked = await self.session.run_until_wait(AsyncMock())
+        with self.assertRaisesRegex(ValueError, "cancelled"):
+            await self.session.revise(blocked, [step])
+        retry = await self.session.revise(blocked, [TodoItem(id="retry", content="Alternative")])
+        self.assertEqual(retry.get_task("a"), blocked.get_task("a"))
+        self.api.create_run.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()

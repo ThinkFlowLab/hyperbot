@@ -7,7 +7,7 @@ from uuid import uuid4
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from openjiuwen.harness.schema.task import TaskPlan, TodoStatus
+from openjiuwen.harness.schema.task import TaskPlan, TodoItem, TodoStatus
 
 from . import Client
 from .goals import _PrivateBotSession
@@ -35,12 +35,9 @@ class PlanSession(_PrivateBotSession):
             raise ValueError("Expected concurrency between 1 and 16")
         record = plan.model_dump_json()
         snapshot = TaskPlan.model_validate_json(record)
-        if not snapshot.goal.strip() or not snapshot.tasks or snapshot.current_task_id is not None:
+        if not snapshot.goal.strip() or snapshot.current_task_id is not None:
             raise ValueError("Expected a goal and at least one pending task")
-        for task in snapshot.tasks:
-            if (not task.content.strip() or task.status != TodoStatus.PENDING or task.result_summary is not None
-                    or task.meta_data is not None or task.selected_model_id is not None):
-                raise ValueError("Expected pending instructions without results, metadata or model overrides")
+        _check_pending(snapshot.tasks)
         select_tasks(snapshot)
         async with self._plans() as (db, identity):
             created = db.execute("INSERT INTO plans VALUES (?, ?, ?, ?) ON CONFLICT(session, id) DO NOTHING",
@@ -62,6 +59,22 @@ class PlanSession(_PrivateBotSession):
 
     async def get(self) -> TaskPlan:
         async with self._snapshot() as (plan, _):
+            return plan
+
+    async def revise(self, expected: TaskPlan, pending: list[TodoItem]) -> TaskPlan:
+        """Replace all unstarted work after the application reviews a snapshot."""
+        reviewed = expected.model_dump_json()
+        replacements = [TodoItem.model_validate_json(item.model_dump_json()) for item in pending]
+        _check_pending(replacements)
+        async with self._snapshot() as (plan, _):
+            if plan.model_dump_json() != reviewed:
+                raise RuntimeError("Plan changed since review")
+            started = [task for task in plan.tasks if task.status != TodoStatus.PENDING]
+            if len(started) == len(plan.tasks):
+                raise ValueError("No pending work to revise")
+            plan.tasks = started + replacements
+            if select_tasks(plan).blocked:
+                raise ValueError("Revised steps depend on cancelled work")
             return plan
 
     async def _claim(self):
@@ -141,6 +154,15 @@ class PlanSession(_PrivateBotSession):
             elif not any(run["state"] in ("succeeded", "cancelled", "interrupted", "failed")
                          for run in runs.values()):
                 return await self.get()
+
+
+def _check_pending(tasks):
+    if not tasks:
+        raise ValueError("Expected at least one pending task")
+    for task in tasks:
+        if (not task.content.strip() or task.status != TodoStatus.PENDING or task.result_summary is not None
+                or task.meta_data is not None or task.selected_model_id is not None):
+            raise ValueError("Expected pending instructions without results, metadata or model overrides")
 
 
 def _check_binding(plan, key, run):
