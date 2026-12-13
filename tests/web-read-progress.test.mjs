@@ -27,10 +27,22 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   store.close();
 
   const inputs = [];
+  let queries;
+  const searches = [];
   const paths = ["blocked-a", "blocked-b", "body", "body", "body", "past-budget"];
   const model = await startFakeModel(t, (body, response) => {
     inputs.push(body.messages);
     const step = body.messages.filter(message => message.role === "tool").length;
+    if (queries) {
+      const stalled = body.messages.some(entry => entry.role === "user" && entry.content.includes("Hyperbot read progress:"));
+      const query = queries[step];
+      const message = query && !stalled ? { role: "assistant", content: null, tool_calls: [{
+        id: `search-${step}`, type: "function", function: { name: "web_search",
+          arguments: JSON.stringify({ queries: [query] }) },
+      }] } : { role: "assistant", content: stalled ? "Stop repeated lookups." : "No notice." };
+      modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
+      return;
+    }
     const message = paths[step] ? { role: "assistant", content: null, tool_calls: [{
       id: `read-${step}`, type: "function", function: { name: "fetch_webpage",
         arguments: JSON.stringify({ url: `https://example.net/${paths[step]}` }) },
@@ -44,7 +56,13 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   const provider = {
     id: "fixture-search", version: "1", provides: [webSearchService],
     activate(host) {
-      host.provide(webSearchService, { id: "fixture", async search() { return { status: "ok", sources: [] }; } });
+      host.provide(webSearchService, { id: "fixture", async search(query) {
+        searches.push(query);
+        if (query === "unavailable") return { status: "unavailable", sources: [] };
+        if (query === "empty") return { status: "ok", sources: [] };
+        return { status: "ok", sources: [{ title: "Report", url: "https://example.net/report",
+          snippet: query === "updated" ? "Revised" : "Original", date: "" }] };
+      } });
     },
   };
   const pagePlugin = webSearchToolPlugin({ nativeReader: true, fetchedPages: 3 });
@@ -89,4 +107,24 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   assert.deepEqual(warnings, [0, 0, 1, 1, 1, 2, 2]);
   assert.match(receipts[0].hyperbot_read_receipt, /read failed/);
   assert.match(receipts[5].hyperbot_read_receipt, /empty result/);
+
+  async function checkSearch(sequence) {
+    queries = sequence;
+    inputs.length = 0;
+    const submission = await client.submitHostExecution({ version: 1, externalId: randomUUID(), input: "Find the report.",
+      modelRoute: "fixture", model: { id: "fixture", acceptsImages: false }, toolCatalog: catalog, tools: [],
+      context: { revision: "fixture-v1", history: [] } });
+    const final = await client.waitForRun(submission.run.id, undefined, AbortSignal.timeout(20_000));
+    assert.equal(final.output, "Stop repeated lookups.", worker.diagnostics());
+    return inputs.slice(1).map((_, index) => lastReceipt(index + 1));
+  }
+  const repeats = await checkSearch(["report", "Report", "report", "unnecessary"]);
+  assert.deepEqual(searches, ["report"]);
+  assert.deepEqual(repeats.map(r => r.research.reusedQueries), [0, 1, 1]);
+  assert.deepEqual(repeats.map(r => r.untrustedSources[0].snippet), ["Original", "Original", "Original"]);
+  const changed = await checkSearch(["report", "Report", "updated", "empty", "unavailable"]);
+  assert.deepEqual(searches, ["report", "report", "updated", "empty", "unavailable"]);
+  assert.equal(changed[2].untrustedSources[0].snippet, "Revised");
+  assert.match(changed[3].hyperbot_read_receipt, /empty result/);
+  assert.match(changed[4].hyperbot_read_receipt, /read failed/);
 });

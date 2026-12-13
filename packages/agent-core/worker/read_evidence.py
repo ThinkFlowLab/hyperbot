@@ -39,6 +39,17 @@ def classify_receipt(ok, text, tool=None):
     if isinstance(data, dict):
         error = data.get("error")
         status = data.get("status")
+        if tool == "web_search":
+            if status in ("unavailable", "missing_credentials"):
+                return "read_failed", None
+            if status in ("empty", "retrieval_budget_exhausted"):
+                return "empty", None
+            # Cache counters change even when the exact source evidence is repeated.
+            sources = data.get("untrustedSources")
+            if status == "ok" and isinstance(sources, list):
+                if not sources:
+                    return "empty", None
+                data = {"results": sources}
         if tool == "fetch_webpage":
             if status in ("unavailable", "invalid_url", "invalid_request"):
                 return "read_failed", None
