@@ -44,3 +44,5 @@ When a public interface changes, update the usage guide and rebuild the SDK befo
 ## Contributing and review
 
 Follow the [issue and review workflow](docs/development/workflow.md) and [contribution rules](CONTRIBUTING.md). Load [hyperbot-review](.agents/skills/hyperbot-review/SKILL.md) before reviewing a PR. When using pstack, `pstack-house-rules` takes precedence. Use only the pstack skills listed in [#116](https://github.com/ThinkFlowLab/hyperbot/issues/116).
+
+Use [hyperbot-verify](.agents/skills/hyperbot-verify/SKILL.md) to select checks by feature and record release evidence. Follow the technical-writing skill when available. Keep new architecture decisions in [numbered records](docs/decisions/README.md).

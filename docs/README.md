@@ -32,3 +32,13 @@ Read [Core concepts](concepts.md) for the relationship between a Bot, a conversa
 Use [Errors and recovery](errors.md) for a failed request, run or delivery. Use [Operations](operations.md) for backup, restore, upgrades and release evidence. [Browser and SDK acceptance](browser-acceptance.md) describes the available suites, commands and recordings. The [advanced scenario catalog](advanced-browser-benchmark.md) defines product acceptance criteria. The [official GAIA evaluation](benchmarks/gaia-2023/README.md) documents a separate 165-question benchmark and its scoring method.
 
 Release-specific installation commands and compatibility notes live in the [v0.0.2 release guide](releases/v0.0.2.md). When deploying a tagged release, read the documentation at that tag.
+
+## Find a page by task
+
+- **Tutorials** — [Quickstart](quickstart.md), [first SDK application](sdk-first-app.md)
+- **How-to guides** — [Operations](operations.md), [automation](automation.md), [extensions](extensions.md)
+- **Reference** — [HTTP API](api.md), [SDK methods](sdk-reference.md), [errors](errors.md)
+- **Explanation** — [Concepts](concepts.md), [architecture](architecture.md), [decisions](decisions/README.md)
+
+See the [changelog](../CHANGELOG.md) for release summaries and the
+[verification map](../.agents/skills/hyperbot-verify/features.md) for checks.
