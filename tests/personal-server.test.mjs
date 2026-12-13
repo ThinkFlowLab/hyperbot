@@ -3,9 +3,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -13,8 +11,8 @@ import test from "node:test";
 import { migrateBaseline } from "../packages/persistence/dist/baseline.js";
 import { Sqlite } from "../packages/persistence/dist/database.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, start, stop } from "./support/process.mjs";
 
 const exec = promisify(execFile);
 
@@ -35,17 +33,13 @@ async function waitFor(condition, timeout = 10_000) {
 }
 
 test("the personal launcher recovers its Worker and drains accepted runs before shutdown", { timeout: 80_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-personal-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-personal-");
   const legacy = new Sqlite(join(directory, "hyperbot.sqlite"));
   try { migrateBaseline(legacy); } finally { legacy.close(); }
   const drainingInput = "Finish this answer during shutdown";
   let drainingModelStarted = false;
   const releaseDrainingModel = Promise.withResolvers();
-  const model = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
+  const model = await startFakeModel(t, async (body, response) => {
     if (body.messages.some(({ role, content }) => role === "user" && String(content).includes(drainingInput))) {
       drainingModelStarted = true;
       await releaseDrainingModel.promise;
@@ -55,10 +49,8 @@ test("the personal launcher recovers its Worker and drains accepted runs before 
       id: "personal-response", model: "personal-fixture", usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 },
     });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(() => {
     releaseDrainingModel.resolve();
-    return new Promise((resolve) => model.close(resolve));
   });
   const pythonLauncher = join(directory, "python-launcher");
   const failedColdStart = join(directory, "failed-cold-start");
@@ -94,7 +86,7 @@ exec "$HYPERBOT_TEST_WORKER_PYTHON" "$@"
   const env = {
     HYPERBOT_PERSONAL_DIR: directory, HYPERBOT_PYTHON: pythonLauncher,
     HYPERBOT_TEST_WORKER_PYTHON: process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
-    HYPERBOT_MODEL: "personal-fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
+    HYPERBOT_MODEL: "personal-fixture", HYPERBOT_MODEL_URL: model.url,
     HYPERBOT_MODEL_KEY: "loopback-fixture", HYPERBOT_API_URL: "", HYPERBOT_API_TOKEN: "", HYPERBOT_CHAT_CREDENTIAL: "",
     HYPERBOT_BOT_ID: "",
     HYPERBOT_COMPOSIO_TOOLKITS: "", HYPERBOT_COMPOSIO_API_KEY: "",

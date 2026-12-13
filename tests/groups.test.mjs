@@ -1,6 +1,5 @@
+import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createApi } from "../packages/http/dist/api.js";
@@ -12,8 +11,7 @@ import { hostExecutionInputLimit } from "../packages/contracts/dist/index.js";
 import { seedReleaseDatabase } from "./support/release-db.mjs";
 
 async function tempDb(t) {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-groups-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-groups-");
   return join(directory, "base.sqlite");
 }
 

@@ -1,21 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { conversationScheduleProfile, waitForScheduleApproval } from "./support/conversation-schedule.mjs";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 
 test("approved private and recurring group follow-ups deliver in the originating conversation across restarts", { timeout: 55_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-schedule-chat-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-schedule-chat-");
   const database = join(folder, "schedule.sqlite");
   const store = new Store(database);
   const bot = store.createBot("Planner", "Help the user plan follow-ups.");
@@ -34,8 +31,7 @@ test("approved private and recurring group follow-ups deliver in the originating
   const weekly = { ...spec, name: "Weekly group review", startAtLocal: `${year}-01-15T09:00`, timeZone: "Asia/Shanghai", cadence: "weekly" };
   const weeklyInstants = [`${year}-01-15T01:00:00.000Z`, `${year}-01-22T01:00:00.000Z`];
   const requests = [];
-  const upstream = createServer(async (req, res) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+  const upstream = await startFakeModel(t, (body, res) => {
     const input = body.messages.findLast(({ role }) => role === "user")?.content ?? "";
     const hasSchedule = !!body.tools?.some(({ function: fn }) => fn.name === "schedule_follow_up");
     const tool = body.messages.findLast(({ role }) => role === "tool");
@@ -52,20 +48,11 @@ test("approved private and recurring group follow-ups deliver in the originating
     const content = input.includes("FOLLOW-UP-RESULT") && !tool ? "FOLLOW-UP-RESULT" : tool?.content ?? "No scheduled work.";
     modelReply(res, body, { role: "assistant", content }, options);
   });
-  upstream.listen(0, "127.0.0.1");
-  await once(upstream, "listening");
-  t.after(() => new Promise((resolve) => upstream.close(resolve)));
   const token = "hyperbot-schedule-conversation-owner";
   const workerToken = "hyperbot-schedule-conversation-worker";
   async function launch() {
-    const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-      HYPERBOT_MODEL: "scheduler-fixture", HYPERBOT_MODEL_KEY: "fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${upstream.address().port}/v1`,
-      HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    }, "Hyperbot worker listening at ");
-    const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-      HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0",
-      HYPERBOT_DB: database, HYPERBOT_PROFILE: profile,
-    }, "Hyperbot API listening at ");
+    const worker = await spawnWorker(t, workerToken, { name: "scheduler-fixture", url: upstream.url });
+    const server = await spawnApi(t, worker, { api: token, worker: workerToken }, database, { HYPERBOT_PROFILE: profile });
     return { worker, server, client: new HyperbotClient(server.address, token) };
   }
   let { worker, server, client } = await launch();

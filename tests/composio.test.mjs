@@ -1,3 +1,4 @@
+import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
@@ -84,8 +85,7 @@ test("Composio discovers apps and exposes linked tools with scoped approval", as
 });
 
 test("Composio restores the project catalog, refreshes it once, and survives a failed refresh", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-composio-catalog-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-composio-catalog-");
   const catalogPath = join(directory, "catalog.json");
   const apiKey = "fixture-catalog-key";
   const initial = [{ slug: "gmail", name: "Gmail", no_auth: false }];
@@ -622,8 +622,7 @@ test("Composio subscription creation receipts survive an uncertain response and 
 });
 
 test("connection and trigger revocations stay pending until remote receipts survive restart", async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-revocation-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-revocation-");
   const path = join(folder, "hyperbot.sqlite");
   const owner = { userId: "local-owner", appId: null };
   let store = new Store(path);
