@@ -1,3 +1,4 @@
+import { inspect, submittedExecution } from "../../../tests/support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -31,19 +32,6 @@ async function eventually(check, timeout = 40_000) {
     if (result) return result;
     await sleep(120, undefined, { signal });
   }
-}
-
-function inspect(body) {
-  const messages = body.messages ?? [];
-  const system = messages.filter(message => message.role === "system").map(message => message.content).join("\n");
-  const user = [...messages].reverse().find(message => message.role === "user")?.content;
-  let context;
-  try { context = JSON.parse(user); } catch { /* Plain user text. */ }
-  const kind = system.startsWith("Write a brief opening line") ? "opening"
-    : system.includes("Respond with TEXT ONLY") ? "compaction"
-    : JSON.stringify(messages).includes("[HX-1]") ? "memory-extraction"
-    : JSON.stringify(messages).includes("## 新信息") ? "memory-review" : "execution";
-  return { kind, input: context?.current_request ?? context?.request ?? user, messages, context, thinking: body.thinking?.type };
 }
 
 async function setup(t, id, { browser = false, windowTokens, minimal = false, cap, capPeriod = "attempt" } = {}) {
@@ -606,22 +594,25 @@ add("HX-69", "identical greetings follow different routes with an attachment", {
     return false;
   };
   await env.finish(await env.send(greeting, { ui: true }));
+  submittedExecution(env.calls, 0, greeting);
   assert.equal(releasedAt, undefined);
   assert.deepEqual(env.calls.map(call => [call.kind, call.thinking]), [["execution", "disabled"]]);
   await env.page.locator("#attachment-picker").setInputFiles({
     name: "handover.txt", mimeType: "text/plain", buffer: Buffer.from("Handover record RC-1725."),
   });
   await env.page.getByRole("button", { name: "Remove reference handover.txt" }).waitFor();
+  const attachedStart = env.calls.length;
   const attached = await env.send(greeting, { ui: true });
   await env.finish(attached);
   assert(env.calls.some(call => call.kind === "compaction" && call.status === 200));
-  const main = env.calls.findLast(call => call.kind === "execution");
+  const main = submittedExecution(env.calls, attachedStart, greeting);
   assert.equal(main.thinking, "enabled");
   assert(main.at >= releasedAt);
-  assert.equal(main.input, greeting);
   assert.equal(main.context.input_artifacts[0].name, "handover.txt");
-  const continued = await env.finish(await env.send("你好，接着整理上次的交接。", { ui: true }));
-  assert.equal(env.calls.findLast(call => call.kind === "execution").input, "你好，接着整理上次的交接。");
+  const followup = "你好，接着整理上次的交接。";
+  const continuedStart = env.calls.length;
+  const continued = await env.finish(await env.send(followup, { ui: true }));
+  submittedExecution(env.calls, continuedStart, followup);
   assert.equal((await env.client.runContext(continued.id)).strategy.id, "agent-core-full-compact");
 });
 

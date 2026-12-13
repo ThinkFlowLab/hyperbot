@@ -5,6 +5,7 @@ import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
+import { inspect, submittedExecution } from "./support/bot-call.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("deferred reads distinguish empty and failed receipts and suggest another source", { timeout: 40_000 }, async (t) => {
@@ -88,5 +89,10 @@ test("deferred reads distinguish empty and failed receipts and suggest another s
   assert.deepEqual(JSON.parse(lastReceipt(5)), { result: { results: [{ title: "Reference answer" }] } });
   assert.equal(reminders(5).length, 1, "new evidence should reset the chain");
   assert.equal(reminders(7).length, 1, "one repeated result is below the reminder threshold");
+  const calls = [{ kind: "execution", input: "old request" }, { kind: "opening" }, ...requests.map(inspect)];
+  assert.match(calls.at(-1).input, /^Hyperbot read progress:/);
+  assert.equal(submittedExecution(calls, 1, run.input), calls[2]);
+  assert.throws(() => submittedExecution(calls, 0, run.input), assert.AssertionError);
+  assert.throws(() => submittedExecution(calls, calls.length, run.input), /Missing execution/);
   assert.equal(reminders(8).length, 2, "query echoes should not disguise identical result rows");
 });
