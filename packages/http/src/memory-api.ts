@@ -51,6 +51,18 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
   app.get<{ Params: BotParams }>("/v1/bots/:id/memories", async (request, reply) =>
     owner(request, request.params.id) ? memories.listMemories(request.params.id) : issue(reply, 404, "bot_not_found"));
 
+  app.get<{ Params: BotParams }>("/v1/bots/:id/memories/export", async (request, reply) => {
+    const { id } = request.params;
+    if (!owner(request, id)) return issue(reply, 404, "bot_not_found");
+    if (!memories.exportMemoryPage) return issue(reply, 501, "memory_export_unavailable");
+    const cursor = value(request.query, "cursor");
+    if (cursor !== undefined && typeof cursor !== "string") return issue(reply, 400, "invalid_memory_cursor");
+    const page = memories.exportMemoryPage(id, cursor);
+    if (page === "invalid") return issue(reply, 400, "invalid_memory_cursor");
+    if (page === "conflict") return issue(reply, 409, "memory_export_changed");
+    return reply.header("Cache-Control", "no-store").send(page);
+  });
+
   app.post<{ Params: BotParams }>("/v1/bots/:id/memories", async (request, reply) => {
     const { params: { id }, body } = request;
     if (!owner(request, id)) return issue(reply, 404, "bot_not_found");

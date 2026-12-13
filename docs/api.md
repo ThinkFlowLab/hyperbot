@@ -39,6 +39,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Runs | `GET/POST /v1/runs`, `GET /v1/runs/:id/summary`, `POST /v1/runs/:id/cancel` | `createRun`, `runSummary`, `cancelRun` |
 | Private specialists | `GET /v1/runs/:id/summary`, existing child run endpoints | `listSubagents`, `waitForRun`, `steerRun`, `cancelRun` |
 | Memory | `GET/POST /v1/bots/:id/memories`, `PATCH /v1/bots/:id/memories/:memoryId` | `addMemory`, `listMemories`, `updateMemory`, `memoryHistory`, `deleteMemory` |
+| Owner memory export | `GET /v1/bots/:id/memories/export?cursor=...` | `exportMemories` |
 | Automatic Bot memory | `GET/PUT /v1/bots/:id/memory-capture` | `memoryCapture`, `setMemoryCapture` |
 | Actions | `GET /v1/actions/inbox`, `POST /v1/actions/:id/resolve` | `listActions`, `actionInbox`, `resolveAction` |
 | Files and delivery | `POST /v1/artifacts/uploads`, `GET /v1/artifacts/:id/image`, `/download`, `GET /v1/runs/:id/artifacts`, `/deliveries` | `uploadArtifact`, `artifactImage`, `downloadArtifact`, `listArtifacts`, `publishArtifact`, `retryResultDelivery` |
@@ -279,3 +280,17 @@ up to three times without progress. It reads the final events after the
 run ends. If the client stops before saving the cursor, the same event
 can arrive again. Make the handler idempotent. Closing the iterator
 leaves the server task running.
+
+## Bot memory export
+
+The Bot owner needs the `bots` scope. Omit `cursor` on the first request.
+The SQLite adapter returns up to 200 current notes in `notes` and an opaque
+`next` cursor. URL-encode that cursor for the next request. Stop at `null`.
+Each note includes settings, version, and creation and update sources. Deleted
+notes and earlier versions are excluded. Use `memoryHistory` for revisions.
+
+A malformed cursor returns `400 invalid_memory_cursor`. A change to the same
+Bot's notes during pagination returns `409 memory_export_changed`. Discard the
+partial export and restart. A memory provider without pagination returns
+`501 memory_export_unavailable`. The existing list endpoint keeps its default
+limit of 500 notes with SQLite.
