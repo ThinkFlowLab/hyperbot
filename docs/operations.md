@@ -94,6 +94,25 @@ pnpm test:desktops
 
 Use `HYPERBOT_TEST_PYTHON` to select a Python interpreter that has the worker requirements installed. The browser tests write screenshots and traces to `test-results/`. The headless performance baseline records startup, idle resources, queue receipt, event delivery, replay, and two-bot concurrency. CI checks a 300 ms p95 queue receipt and a 1 s p95 for the first running state. Provider and desktop timings are reported independently.
 
+### Check sustained headless load
+
+After building the workspace, run
+`HYPERBOT_PERFORMANCE_PAIRS=100 pnpm test:performance` for 200 requests.
+Choose 5 to 1,000 pairs. CI uses five by default. Each pair must reach the
+local model fixture together before either response is released. The same
+two conversations stay active across pairs. The test checks unique run IDs,
+successful replies and the exact model request count. It reports native
+compaction calls separately.
+
+Inspect `concurrentLoad` in `test-results/performance/headless.json`.
+Compare API and Worker resident memory in KiB and open descriptor counts
+on Linux across samples. The last sample follows 750 ms of idle time.
+Descriptor counts are null on other platforms. Repeat with more pairs
+on the same host to investigate continuing growth. Allocators and caches
+can retain memory after work completes. A single increase cannot prove a leak.
+
+### Workflow coverage
+
 | Workflow | Coverage |
 | --- | --- |
 | [CI](../.github/workflows/ci.yml) | Core and SDK contracts, browser workflows, Linux desktop isolation, and performance |

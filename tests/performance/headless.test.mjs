@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { availableParallelism, release, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,9 @@ import { spawnApi, start, stop } from "../support/process.mjs";
 const runFile = promisify(execFile);
 const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
 const modelName = "hyperbot-performance-fixture";
+const pairs = Number(process.env.HYPERBOT_PERFORMANCE_PAIRS ?? 5);
+assert(Number.isSafeInteger(pairs) && pairs >= 5 && pairs <= 1_000, "Expected 5 to 1000 concurrent pairs");
+const extraTimeout = (pairs - 5) * 5_000;
 const expectedAnswer = "The baseline task is complete.";
 const firstChunk = "The baseline ";
 const stateChanged = (event, state) => event.type === "run.state_changed" && event.state === state;
@@ -52,6 +55,16 @@ async function idleResources(api, worker) {
     cpuTimeMs: Math.round(cpuMs - before[index].cpuMs),
   }));
   return { sampleIntervalMs: Math.round(performance.now() - started), api: apiUsage, worker: workerUsage };
+}
+
+async function snapshot(api, worker, completed, start) {
+  const sample = async ({ pid }) => {
+    const { rssKiB } = await sampleProcess(pid);
+    const descriptors = process.platform === "linux" ? (await readdir(`/proc/${pid}/fd`)).length : null;
+    return { rssKiB, descriptors };
+  };
+  const [server, agent] = await Promise.all([sample(api), sample(worker)]);
+  return { completed, elapsedMs: Math.round(performance.now() - start), api: server, worker: agent };
 }
 
 async function modelFixture(t) {
@@ -151,7 +164,7 @@ async function waitWhileOffline(client, runId, signal) {
   }
 }
 
-test("records the headless performance baseline with real PersistentAgent, SDK and SQLite", { timeout: 90_000 }, async (t) => {
+test("records the headless performance baseline with real PersistentAgent, SDK and SQLite", { timeout: 90_000 + extraTimeout }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-performance-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { stdout } = await runFile(python, ["--version"]);
@@ -187,7 +200,7 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
       return client.createConversation(bot.id);
     }));
     const submit = (conversation) => client.sendMessage(conversation.id, "Complete the baseline task.", randomUUID());
-    const signal = AbortSignal.timeout(45_000);
+    const signal = AbortSignal.timeout(45_000 + extraTimeout);
     const warmup = await submit(conversations[0]);
     assert.equal((await client.waitForRun(warmup.id, undefined, signal)).output, expectedAnswer);
     report.idleResources = await idleResources(api.child, worker.child);
@@ -233,7 +246,13 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
     };
 
     const concurrent = [];
-    for (let i = 0; i < 5; i += 1) {
+    const calls = provider.calls();
+    const compactions = provider.compactions();
+    const ids = new Set();
+    const begin = performance.now();
+    const sample = () => snapshot(api.child, worker.child, concurrent.length, begin);
+    const samples = [await sample()];
+    for (let i = 0; i < pairs; i += 1) {
       const held = provider.hold(2);
       const started = performance.now();
       let pair;
@@ -248,10 +267,25 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
       await Promise.all(pair.map(async ({ id }) => {
         const run = await client.waitForRun(id, undefined, signal);
         concurrent.push(performance.now() - started);
+        assert.equal(run.id, id);
+        assert.equal(run.state, "succeeded");
         assert.equal(run.output, expectedAnswer);
+        ids.add(id);
       }));
+      if ((i + 1) % Math.ceil(pairs / 5) === 0 || i + 1 === pairs) samples.push(await sample());
     }
-    assert.equal(provider.calls(), 31);
+    assert.equal(ids.size, 2 * pairs);
+    assert.equal(calls, 21);
+    assert.equal(provider.calls() - calls, ids.size);
+    await sleep(750);
+    const settled = await sample();
+    const change = key => ({
+      rssKiB: settled[key].rssKiB - samples[0][key].rssKiB,
+      descriptors: settled[key].descriptors === null ? null : settled[key].descriptors - samples[0][key].descriptors,
+    });
+    report.concurrentLoad = { pairs, completed: ids.size, modelCalls: provider.calls() - calls,
+      compactions: provider.compactions() - compactions, samples, settled,
+      change: { api: change("api"), worker: change("worker") } };
     assert(provider.compactions() > 0);
     report.nativeCompactionCalls = provider.compactions();
     report.memoryFirstDeltaMs = {};
