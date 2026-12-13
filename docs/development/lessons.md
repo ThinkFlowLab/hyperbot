@@ -6,3 +6,21 @@ test or lint check, then a review rule or skill, then documentation.
 
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
+
+## Scheduled job ownership
+
+- **Trigger.** Dashboard could not check out the upstream dashboard repository
+  in [run 48848146091](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48848146091)
+  and [run 48836244578](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48836244578).
+  Both logs reported repository not found. Subsequent jobs succeeded.
+  Check upstream availability and access before changing the pinned revision.
+- **Separate failure.** Trusted integration failed live cases HX-67 and HX-73
+  in [run 48848932288](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48848932288)
+  and [run 49010799206](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49010799206).
+  Keep the expected answers and acceptance thresholds intact. Inspect the
+  affected cases in the protected environment before classifying the cause.
+- **Check.** [Scheduled failure tracking](../../.github/workflows/scheduled-failure.yml)
+  records failed scheduled runs in a single open issue per workflow. Inspect
+  the linked run, assign an owner and verify a subsequent scheduled run before
+  closure. Cancelled runs, manual reruns of other event types and pull request
+  runs do not create incidents. No provider output is copied into an issue.
