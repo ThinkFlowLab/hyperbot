@@ -1,0 +1,61 @@
+"""Verify the native goal store with separate Python processes and fixture identities."""
+
+import asyncio
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import httpx
+from hyperbot import Client
+from hyperbot.goals import GoalSession
+from openjiuwen.harness.goal import GoalOperationError, GoalStatus
+
+
+def client(user, shared=False):
+    def respond(request):
+        if request.url.path == "/v1/me":
+            return httpx.Response(200, json={"id": user})
+        return httpx.Response(200, json={"id": request.url.path.split("/")[-1], "shared": shared})
+    return Client("https://example.test", "fixture", transport=httpx.MockTransport(respond))
+
+
+async def seed(path):
+    async with client("owner") as api:
+        session = GoalSession(api, "bot", path)
+        await session.start("Verify release", max_attempts=2, token_budget=500)
+        goal = await session.pause()
+        print(goal.goal_id)
+
+
+class PersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cold_reopen_and_owner_isolation(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "goals.db"
+            process = await asyncio.to_thread(subprocess.run, [sys.executable, __file__, "--seed", str(path)],
+                                              capture_output=True, text=True, timeout=45, check=True)
+            async with client("owner") as api:
+                session = GoalSession(api, "bot", path)
+                paused = await session.get()
+                self.assertEqual(paused.goal_id, process.stdout.strip().splitlines()[-1])
+                self.assertEqual(paused.status, GoalStatus.PAUSED)
+                self.assertEqual((paused.max_attempts, paused.token_budget), (2, 500))
+                with self.assertRaises(GoalOperationError):
+                    await session.start("Replace", max_attempts=2)
+                self.assertEqual((await session.resume()).status, GoalStatus.ACTIVE)
+                self.assertIsNone(await GoalSession(api, "other", path).get())
+                with self.assertRaises(ValueError):
+                    await session.start("Invalid", max_attempts=True)
+            async with client("other") as api:
+                self.assertIsNone(await GoalSession(api, "bot", path).get())
+            async with client("owner", shared=True) as api:
+                with self.assertRaises(PermissionError):
+                    await GoalSession(api, "bot", path).pause()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--seed":
+        asyncio.run(seed(sys.argv[2]))
+    else:
+        unittest.main()
