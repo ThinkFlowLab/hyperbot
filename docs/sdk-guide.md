@@ -66,7 +66,24 @@ To implement Chat-style follow-ups, pass `steerIfActive: true` on a text message
 
 ## Stream progress, reconnect and finish
 
-For a command-line client, `waitForRun(run.id, onEvent, signal)` provides bounded reconnection on transient errors. For an interface that survives reloads, fetch a snapshot and then subscribe from the matching cursor:
+For a command-line client, `waitForRun(run.id, onEvent, signal)` provides bounded reconnection on transient errors.
+To resume after restarting your client, pass the last processed event ID for the same run as the fourth argument.
+The cursor defaults to zero and must be a nonnegative safe integer. The callback receives only later events.
+
+```ts
+const completed = await client.waitForRun(run.id, event => {
+  renderProgress(event);
+  saveCursor(run.id, event.id);
+}, signal, loadCursor(run.id) ?? 0);
+```
+
+These application helpers run synchronously. If your handler must await storage, use
+`for await` with `client.events(run.id, cursor, signal)`. Save the cursor after processing
+each event and handle replays if the client stops before saving. Keep cursors separate
+by deployment, identity, run and stream. Resuming observation leaves the original run
+and any pending approval unchanged.
+
+For a conversation view, fetch a snapshot and subscribe from the matching cursor.
 
 ```ts
 const snapshot = await client.conversationRunSnapshot(chat.id);

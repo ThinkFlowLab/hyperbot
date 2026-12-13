@@ -219,5 +219,5 @@ groupEvents(groupId: string, cursor?: number, signal?: AbortSignal): AsyncGenera
 groupEvents(groupId: string, cursor: number, signal: AbortSignal | undefined, includeMembers: true): AsyncGenerator<GroupEvent | GroupMembershipEvent>;
 groupEvents(groupId: string, cursor: number, signal: AbortSignal | undefined, options: { includeMembers?: boolean; includeDeliveries: true; }): AsyncGenerator<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent>;
 conversationEvents(conversationId: string, cursor?: number, signal?: AbortSignal): AsyncGenerator<RunEvent>;
-waitForRun(runId: string, onEvent?: (event: RunEvent) => void, signal?: AbortSignal): Promise<Run>;
+waitForRun(runId: string, onEvent?: (event: RunEvent) => void, signal?: AbortSignal, cursor?: number): Promise<Run>;
 ```

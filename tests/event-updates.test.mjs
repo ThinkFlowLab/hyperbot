@@ -140,6 +140,42 @@ test("SDK wait resumes from the last delivered event after a transient disconnec
   assert.equal(cursors.length, 6);
 });
 
+test("SDK wait starts at a saved run cursor and drains late events after reconnect", { timeout: 5_000 }, async (t) => {
+  const cursors = [];
+  const result = { id: "saved", state: "succeeded", output: "Finished." };
+  const origin = await serveFixture(t, (request, response) => {
+    assert.equal(request.method, "GET");
+    if (request.url === "/v1/runs/saved") {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
+      return;
+    }
+    assert.equal(request.url, "/v1/runs/saved/events");
+    cursors.push(request.headers["last-event-id"]);
+    if (cursors.length === 2) {
+      response.writeHead(503).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    for (const id of cursors.length === 1 ? [20, 23] : [23, 26]) {
+      const event = { id, runId: result.id, type: "run.state_changed", state: id === 26 ? "succeeded" : "running" };
+      response.write(`data: ${JSON.stringify(event)}\n\n`);
+    }
+    response.end();
+  });
+  const client = new HyperbotClient(origin, "fixture");
+  const seen = [];
+  const run = await client.waitForRun(result.id, event => seen.push(event.id), t.signal, 20);
+  assert.deepEqual(run, result);
+  assert.deepEqual(cursors, ["20", "23", "23"]);
+  assert.deepEqual(seen, [23, 26]);
+  for (const cursor of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, "20", null]) {
+    await assert.rejects(client.waitForRun(result.id, undefined, t.signal, cursor), RangeError);
+  }
+  const stop = new Error("stop observing");
+  await assert.rejects(client.waitForRun(result.id, undefined, AbortSignal.abort(stop), 26), error => error === stop);
+  assert.equal(cursors.length, 3);
+});
+
 test("event wakeups publish each changed topic after commit and discard a rolled-back transaction", (t) => {
   const observed = [];
   const db = new Sqlite(":memory:", undefined, {
