@@ -37,6 +37,34 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             ("POST", "runs/task/cancel", None, {"expectedAttempt": 3}),
         ])
 
+    async def test_reconnect_and_terminal_replay(self):
+        cursors = []
+
+        def handle(request):
+            if request.url.path.endswith("/events"):
+                cursors.append(request.headers["last-event-id"])
+                if len(cursors) == 2:
+                    return httpx.Response(503)
+                ids = [1, 2] if len(cursors) == 1 else [2, 3]
+                frames = [json.dumps({"id": i, "runId": "run"}) for i in ids]
+                return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                      text=": connected\n\n" + "".join(f"data: {row}\r\n\r\n" for row in frames))
+            return httpx.Response(200, json={"state": "succeeded"})
+
+        async with Client("https://example.test", "fixture", transport=httpx.MockTransport(handle)) as api:
+            with self.assertRaises(ValueError):
+                await anext(api.events("run", -1))
+            self.assertEqual([event["id"] async for event in api.events("run", 1)], [2, 3])
+        self.assertEqual(cursors, ["1", "2", "2"])
+
+    async def test_reject_other_runs_and_malformed_frames(self):
+        for data in ("bad", '{"id":1,"runId":"other"}', '{"id":true,"runId":"run"}'):
+            transport = httpx.MockTransport(lambda request: httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, text=f"data: {data}\n\n"))
+            async with Client("https://example.test", "fixture", transport=transport) as api:
+                with self.assertRaisesRegex(HyperbotError, "invalid_response"):
+                    await anext(api.events("run"))
+
     async def test_errors_and_redirects(self):
         responses = iter([httpx.Response(307, headers={"location": "https://other.test/"}),
                           httpx.Response(409, json={"error": "run_attempt_changed"}),

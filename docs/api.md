@@ -261,3 +261,21 @@ the run and its caller. To stop the observed attempt, use
 `cancel_run(id, run.get("attempt", 0))`. Responses keep the HTTP field names.
 Catch `HyperbotError` for the HTTP status and error code. Handle transport
 failures as `httpx.RequestError`. Use HTTPS outside loopback.
+
+Follow one run with the cursor saved for that server, identity and run.
+The helpers below belong to the application.
+
+```python
+from contextlib import aclosing
+
+async with aclosing(api.events(run["id"], saved_cursor)) as events:
+    async for event in events:
+        await apply_event(event)
+        await save_cursor(run["id"], event["id"])
+```
+
+Start at zero for a new run. The iterator retries transient disconnects
+up to three times without progress. It reads the final events after the
+run ends. If the client stops before saving the cursor, the same event
+can arrive again. Make the handler idempotent. Closing the iterator
+leaves the server task running.

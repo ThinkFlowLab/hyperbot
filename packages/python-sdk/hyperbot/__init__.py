@@ -1,5 +1,9 @@
 """Asynchronous access to Hyperbot runs."""
 
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 import re
 from urllib.parse import quote
 
@@ -75,3 +79,58 @@ class Client:
             raise ValueError("Expected a nonnegative attempt number")
         return _decode(await self._http.post(f"v1/runs/{_segment(run_id)}/cancel",
                                              json={"expectedAttempt": expected_attempt}))
+
+    async def _stream(self, run_id: str, cursor: int) -> AsyncIterator[dict]:
+        headers = {"Accept": "text/event-stream", "Last-Event-ID": str(cursor)}
+        async with self._http.stream("GET", f"v1/runs/{_segment(run_id)}/events", headers=headers,
+                                     timeout=httpx.Timeout(5, read=35)) as response:
+            if not response.is_success:
+                await response.aread()
+                _decode(response)
+            if response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/event-stream":
+                raise HyperbotError(502, "invalid_response")
+            data = []
+            async for line in response.aiter_lines():
+                if line.startswith("data:"):
+                    data.append(line[5:].lstrip(" "))
+                elif not line and data:
+                    try:
+                        event = json.loads("\n".join(data))
+                    except ValueError:
+                        raise HyperbotError(502, "invalid_response") from None
+                    data.clear()
+                    if (not isinstance(event, dict) or event.get("runId") != run_id
+                            or type(event.get("id")) is not int or not 0 < event["id"] < 2**53):
+                        raise HyperbotError(502, "invalid_response")
+                    yield event
+            if data:
+                raise httpx.RemoteProtocolError("Incomplete event frame")
+
+    async def events(self, run_id: str, cursor: int = 0) -> AsyncIterator[dict]:
+        """Follow run events after cursor through the final replay."""
+        if type(cursor) is not int or not 0 <= cursor < 2**53:
+            raise ValueError("Expected a nonnegative event cursor")
+        delays = (0.15, 0.45, 1.35)
+        retries = 0
+        terminal = False
+        while True:
+            try:
+                async with aclosing(self._stream(run_id, cursor)) as stream:
+                    async for event in stream:
+                        if event["id"] > cursor:
+                            cursor = event["id"]
+                            retries = 0
+                            yield event
+                if terminal:
+                    return
+                run = await self.get_run(run_id)
+                terminal = run["state"] in ("succeeded", "failed", "cancelled", "interrupted")
+                retries = 0
+            except (httpx.TransportError, HyperbotError) as error:
+                if isinstance(error, HyperbotError) and (error.status not in (502, 503, 504)
+                        or error.code in ("capability_unavailable", "invalid_response")):
+                    raise
+                if retries == len(delays):
+                    raise
+                await asyncio.sleep(delays[retries])
+                retries += 1
