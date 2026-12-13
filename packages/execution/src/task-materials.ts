@@ -134,9 +134,21 @@ export class AttachmentTools implements ScopedToolProvider {
       if (bytes.byteLength > maxUploadBytes) return { content: "This image exceeds the 8 MiB inspection limit. Ask the user for a smaller image." };
       return { content: `Attached image: ${file.name}`, image: bytes };
     }
-    const characters = Array.from(new TextDecoder().decode(bytes));
-    const end = Math.min(offset + pageSize, characters.length);
-    return { content: JSON.stringify({ text: characters.slice(offset, end).join(""),
-      next_offset: end < characters.length ? end : null }) };
+    // A UTF-8 code point takes at most four bytes. Allow a BOM and one
+    // extra code point to tell an exact final page from a truncated one.
+    const end = offset + pageSize;
+    const prefix = new TextDecoder().decode(bytes.subarray(0, 3 + 4 * (end + 1)));
+    let text = "";
+    let index = 0;
+    for (const character of prefix) {
+      if (index === end) {
+        return { content: JSON.stringify(end <= maxOffset
+          ? { text, next_offset: end }
+          : { text, next_offset: null, truncated: true }) };
+      }
+      if (index >= offset) text += character;
+      index++;
+    }
+    return { content: JSON.stringify({ text, next_offset: null }) };
   }
 }
