@@ -120,13 +120,15 @@ class GoalSession:
             if pending:
                 return pending
             identity = dict(goal_id=goal.goal_id, revision=goal.revision)
-            decision = _evaluate(goal, GoalAssessment(status=GoalAssessmentStatus.CONTINUE,
-                                                       evidence="Checking remaining budget"))
+            previous = goal.last_assessment
+            check = GoalAssessment(GoalAssessmentStatus.CONTINUE, "Checking remaining budget",
+                                   previous.remaining_work if previous else None,
+                                   previous.next_instruction if previous else None)
+            decision = _evaluate(goal, check)
             if decision.status == GoalAssessmentStatus.BLOCKED:
                 await manager.apply_assessment(**identity, assessment=decision)
                 return None
             text = goal.objective
-            previous = goal.last_assessment
             if previous and previous.next_instruction:
                 text += "\n\nNext step: " + previous.next_instruction
             if not await manager.begin_attempt(**identity):
@@ -153,6 +155,53 @@ class GoalSession:
             if updated.rowcount != 1:
                 raise RuntimeError("Goal attempt changed")
         return run
+
+    async def advance(self, verify) -> dict | None:
+        """Observe one round and commit its usage and verified assessment together."""
+        run = await self.dispatch()
+        if not run or run["state"] not in ("succeeded", "failed", "interrupted", "cancelled"):
+            return run
+        run_id = run["id"]
+        totals = (await self.client.run_usage(run_id))["totals"]
+        async with self._transaction() as (manager, store):
+            _require_run(store, run_id)
+            goal = await manager.get()
+        if goal.token_budget and (totals["unknownCalls"] or totals["unreportedCalls"]
+                                  or totals["calls"] != totals["measuredCalls"]):
+            # Leave the binding intact. A retry must read the same receipts.
+            async with self._transaction() as (manager, store):
+                _require_run(store, run_id)
+                await manager.apply_assessment(goal_id=goal.goal_id, revision=goal.revision,
+                    assessment=GoalAssessment(GoalAssessmentStatus.BLOCKED,
+                                              f"Missing token usage for run {run_id}"))
+            return run
+        if run["state"] == "succeeded":
+            report = await verify(goal, dict(run))
+            if (not isinstance(report, GoalAssessment) or not isinstance(report.status, GoalAssessmentStatus)
+                    or not report.evidence.strip()
+                    or (report.status == GoalAssessmentStatus.CONTINUE
+                        and (not (report.remaining_work or "").strip() or not (report.next_instruction or "").strip()))):
+                raise ValueError("Expected evidence and an actionable goal assessment")
+        else:
+            report = GoalAssessment(GoalAssessmentStatus.BLOCKED, f"Run {run_id} {run['state']}. Inspect its events.")
+        async with self._transaction() as (manager, store):
+            _require_run(store, run_id)
+            current = await manager.get()
+            identity = dict(goal_id=current.goal_id, revision=current.revision)
+            await manager.accumulate_usage(**identity, input_tokens=totals["inputTokens"],
+                                           output_tokens=totals["outputTokens"],
+                                           cached_input_tokens=totals.get("cachedInputTokens") or 0)
+            decision = _evaluate(await manager.get(), report)
+            if not await manager.apply_assessment(**identity, assessment=decision):
+                raise RuntimeError("Goal generation changed")
+            store.db.execute("DELETE FROM pending WHERE session=?", (store.session_id,))
+        return run
+
+
+def _require_run(store, run_id):
+    pending = store.pending()
+    if not pending or pending[2] != run_id:
+        raise RuntimeError("Goal attempt changed")
 
 
 def _evaluate(goal, assessment):

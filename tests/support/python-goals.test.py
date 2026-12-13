@@ -7,11 +7,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import AsyncMock
 
 import httpx
 from hyperbot import Client
 from hyperbot.goals import GoalSession
-from openjiuwen.harness.goal import GoalOperationError, GoalStatus
+from openjiuwen.harness.goal import GoalAssessment, GoalAssessmentStatus as Status, GoalOperationError, GoalStatus
 
 
 def client(user, shared=False):
@@ -89,6 +90,79 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(submissions[0], submissions[1])
                 self.assertEqual(submissions[0][1], {"botId": "bot", "input": "Check"})
                 self.assertEqual((await session.get()).attempt_count, 1)
+
+    async def test_assessment_and_usage_commit_once(self):
+        async def verify(goal, run):
+            if goal.attempt_count == 1:
+                return GoalAssessment(Status.CONTINUE, "Draft saved", "Review", "Check the draft")
+            return GoalAssessment(Status.COMPLETE, "Reviewed draft")
+
+        with TemporaryDirectory() as folder:
+            async with client("owner") as api:
+                session = GoalSession(api, "bot", Path(folder) / "goals.db")
+                await session.start("Report", max_attempts=2)
+                api.create_run = AsyncMock(side_effect=[dict(id=i, botId="bot", state="succeeded")
+                                                        for i in ("first", "second")])
+                api.run_usage = AsyncMock(return_value={"totals": {"inputTokens": 10, "outputTokens": 3,
+                                                                    "cachedInputTokens": 4}})
+                with self.assertRaises(ValueError):
+                    await session.advance(AsyncMock(return_value=GoalAssessment(Status.COMPLETE, "")))
+                self.assertEqual((await session.get()).token_usage.total_tokens, 0)
+                api.get_run = AsyncMock(return_value=dict(id="first", botId="bot", state="succeeded"))
+                await session.advance(verify)
+                self.assertEqual((await session.get()).last_assessment.remaining_work, "Review")
+                await session.advance(verify)
+                self.assertIn("Check the draft", api.create_run.call_args.args[1])
+                self.assertIsNone(await session.advance(verify))
+                done = await session.get()
+                self.assertEqual(done.status, GoalStatus.COMPLETED)
+                self.assertEqual((done.token_usage.total_tokens, done.token_usage.cached_input_tokens), (26, 8))
+                self.assertEqual(api.create_run.await_count, 2)
+
+    async def test_late_verifier_cannot_double_count_or_replace_result(self):
+        with TemporaryDirectory() as folder:
+            async with client("owner") as api:
+                session = GoalSession(api, "bot", Path(folder) / "goals.db")
+                await session.start("Report", max_attempts=2)
+                run = dict(id="first", botId="bot", state="succeeded")
+                api.create_run = AsyncMock(return_value=run)
+                api.get_run = AsyncMock(return_value=run)
+                api.run_usage = AsyncMock(return_value={"totals": dict(inputTokens=5, outputTokens=3)})
+
+                async def late(goal, run):
+                    await session.advance(AsyncMock(return_value=GoalAssessment(Status.COMPLETE, "Checked")))
+                    return GoalAssessment(Status.BLOCKED, "Stale")
+
+                with self.assertRaisesRegex(RuntimeError, "attempt changed"):
+                    await session.advance(late)
+                done = await session.get()
+                self.assertEqual(done.token_usage.total_tokens, 8)
+                self.assertEqual(done.status, GoalStatus.COMPLETED)
+                self.assertEqual(done.last_assessment.evidence, "Checked")
+
+    async def test_limits_block_continuation(self):
+        for attempts, budget, missing, reason in [(1, 20, 0, "max_attempts"), (2, 10, 0, "token_budget"),
+                                                   (2, 20, 1, "Missing token usage")]:
+            with TemporaryDirectory() as folder, self.subTest(reason):
+                async with client("owner") as api:
+                    session = GoalSession(api, "bot", Path(folder) / "goals.db")
+                    await session.start("Report", max_attempts=attempts, token_budget=budget)
+                    run = dict(id="first", botId="bot", state="succeeded")
+                    api.create_run = AsyncMock(return_value=run)
+                    api.get_run = AsyncMock(return_value=run)
+                    api.run_usage = AsyncMock(return_value={"totals": dict(calls=1, measuredCalls=1-missing,
+                        unknownCalls=missing, unreportedCalls=0, inputTokens=9, outputTokens=1)})
+                    verify = AsyncMock(return_value=GoalAssessment(Status.CONTINUE, "Draft", "Review", "Check"))
+                    await session.advance(verify)
+                    blocked = await session.get()
+                    self.assertEqual(blocked.status, GoalStatus.BLOCKED)
+                    self.assertIn(reason, blocked.last_assessment.evidence)
+                    await session.resume()
+                    await session.advance(verify)
+                    self.assertEqual((await session.get()).status, GoalStatus.BLOCKED)
+                    api.create_run.assert_awaited_once()
+                    if missing:
+                        verify.assert_not_awaited()
 
 
 if __name__ == "__main__":
