@@ -1,0 +1,90 @@
+"""Compare two complete GAIA first-pass aggregates without reading task traces."""
+
+import argparse
+from fractions import Fraction
+import json
+from math import isclose, isfinite
+from pathlib import Path
+import re
+import runpy
+
+
+check = runpy.run_path(str(Path(__file__).with_name("check-gaia-gate.py")))["check"]
+SETTINGS = ("dataset_revision", "questions_sha256", "scorer_revision", "scorer_sha256",
+            "model", "model_url", "profile", "profile_sha256", "enabled_tools", "desktop_image",
+            "concurrency", "run_timeout_ms", "agent_core_version")
+
+
+def measurement(summary, provenance):
+    if summary.get("attempt") != 1 or provenance.get("attempt") != 1:
+        raise ValueError("Explicit first-pass records required")
+    check(summary, 1)
+    if provenance.get("modified") is not False or not re.fullmatch("[0-9a-f]{40}", provenance["commit"]):
+        raise ValueError("A clean commit is required")
+    for key in SETTINGS:
+        if key not in provenance:
+            raise ValueError(f"Missing setting: {key}")
+        value = provenance[key]
+        if key == "run_timeout_ms" and value is None:
+            continue
+        if key in ("concurrency", "run_timeout_ms"):
+            valid = type(value) is int and value > 0
+        elif key == "enabled_tools":
+            valid = isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)
+        else:
+            valid = isinstance(value, str) and (key == "desktop_image" or value.strip())
+        if not valid:
+            raise ValueError(f"Invalid setting: {key}")
+    states = summary["states"]
+    if (summary["infrastructure"]["tasks"] != 0 or sum(states.values()) != 165
+            or any(type(count) is not int or count < 0 for count in states.values())
+            or any(count for key, count in states.items() if key not in ("succeeded", "failed"))):
+        raise ValueError("Infrastructure gaps prevent comparison")
+    cost = summary["efficiency"]
+    accepted = cost["accepted"]
+    if (cost["tasks"] != 165 or cost["incomplete_usage"] != 0 or type(accepted) is not int
+            or not 0 < accepted == summary["correct"] <= summary["browser_verified"] <= 165):
+        raise ValueError("Complete usage and verified acceptances required")
+    total, ratio = cost["weighted_tokens"], cost["weighted_tokens_per_accepted"]
+    if not all(type(n) in (int, float) and isfinite(n) and n > 0 for n in (total, ratio)):
+        raise ValueError("Positive measured costs required")
+    # Fixed weights are multiples of 0.1. Compare exact ratios at the target boundary.
+    units = round(total * 10)
+    if not units or not isclose(total, units / 10, rel_tol=0, abs_tol=1e-4) or not isclose(ratio, total / accepted):
+        raise ValueError("Inconsistent measured costs")
+    return Fraction(units, 10 * accepted)
+
+
+def compare(baseline, candidate):
+    before, after = (measurement(*pair) for pair in (baseline, candidate))
+    for key in SETTINGS:
+        if baseline[1][key] != candidate[1][key]:
+            raise ValueError(f"Unmatched setting: {key}")
+    reduction = 1 - after / before
+    maintained = candidate[0]["correct"] >= baseline[0]["correct"]
+
+    def report(pair, cost):
+        return {"commit": pair[1]["commit"], "correct": pair[0]["correct"],
+                "weighted_tokens_per_accepted": float(cost)}
+
+    return {"baseline": report(baseline, before), "candidate": report(candidate, after),
+            "cost_reduction_percent": float(100 * reduction), "quality_maintained": maintained,
+            "savings_verified": maintained and reduction > 0,
+            "cost_target_met": maintained and reduction >= Fraction(3, 10),
+            "accuracy_target_met": candidate[0]["correct"] >= 149}
+
+
+def load(directory):
+    return tuple(json.loads((directory / name).read_text()) for name in ("summary.json", "provenance.json"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("candidate", type=Path)
+    args = parser.parse_args()
+    try:
+        result = compare(load(args.baseline), load(args.candidate))
+    except (OSError, KeyError, TypeError, AttributeError, ValueError, OverflowError):
+        parser.exit(1, "GAIA comparison unavailable. Check first-pass coverage, usage and matching settings.\n")
+    print(json.dumps(result, indent=2))

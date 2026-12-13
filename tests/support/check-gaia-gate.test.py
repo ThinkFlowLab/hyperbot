@@ -3,12 +3,76 @@
 from pathlib import Path
 import json
 import runpy
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 
 check = runpy.run_path(str(Path(__file__).with_name("check-gaia-gate.py")))["check"]
 publish = runpy.run_path(str(Path(__file__).with_name("publish-gaia-dashboard.py")))["publish"]
+
+
+tool = Path(__file__).with_name("compare-gaia.py")
+comparison = runpy.run_path(str(tool))
+compare = comparison["compare"]
+
+
+class GaiaComparisonTest(unittest.TestCase):
+    def pair(self, score=149, rate=100):
+        provenance = dict(attempt=1, modified=False, commit="a" * 40, model="fixture",
+                          model_url="private-endpoint", enabled_tools=["web_search"], profile="fixture",
+                          desktop_image="", profile_sha256="profile", concurrency=4, run_timeout_ms=None,
+                          agent_core_version="fixture", dataset_revision="dataset", scorer_revision="revision",
+                          scorer_sha256="scorer", questions_sha256="questions")
+        cost = dict(tasks=165, accepted=score, incomplete_usage=0, weighted_tokens=rate * score,
+                    weighted_tokens_per_accepted=rate)
+        return dict(attempt=1, total=165, finished=165, with_model_calls=165, states={"succeeded": 165},
+                    browser_verified=165, correct=score, infrastructure={"tasks": 0}, efficiency=cost), provenance
+
+    def test_compare_exact_thresholds_and_quality_regression(self):
+        for baseline, score, rate, quality, savings, target, accuracy in [
+            (148, 149, 70, True, True, True, True),
+            (148, 148, 70, True, True, True, False),
+            (149, 149, 70.1, True, True, False, True),
+            (150, 149, 60, False, False, False, True),
+            (149, 149, 105, True, False, False, True),
+        ]:
+            report = compare(self.pair(baseline), self.pair(score, rate))
+            self.assertEqual((report["quality_maintained"], report["savings_verified"],
+                              report["cost_target_met"], report["accuracy_target_met"]),
+                             (quality, savings, target, accuracy))
+            self.assertNotIn("private-endpoint", json.dumps(report))
+
+    def test_cli_reads_only_aggregates_and_keeps_endpoints_private(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            summary, provenance = self.pair()
+            (root / "summary.json").write_text(json.dumps(summary))
+            for complete in (False, True):
+                if complete:
+                    (root / "provenance.json").write_text(json.dumps(provenance))
+                result = subprocess.run([sys.executable, tool, root, root], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0 if complete else 1)
+                self.assertNotIn("private-endpoint", result.stdout + result.stderr)
+                if complete:
+                    self.assertEqual(json.loads(result.stdout)["cost_reduction_percent"], 0)
+
+    def test_reject_unmatched_settings_and_incomplete_passes(self):
+        for key in comparison["SETTINGS"]:
+            candidate = self.pair()
+            candidate[1][key] = "different"
+            with self.assertRaises(ValueError):
+                compare(self.pair(), candidate)
+        for section, key, value in [
+            (None, "attempt", 2), (None, "finished", 164), ("infrastructure", "tasks", 1),
+            ("efficiency", "incomplete_usage", 1), ("efficiency", "weighted_tokens", None),
+            ("efficiency", "weighted_tokens_per_accepted", 50), ("efficiency", "accepted", 0),
+        ]:
+            summary, metadata = self.pair()
+            (summary[section] if section else summary)[key] = value
+            with self.assertRaises(ValueError):
+                compare((summary, metadata), self.pair())
 
 
 class OfficialGaiaGateTest(unittest.TestCase):
