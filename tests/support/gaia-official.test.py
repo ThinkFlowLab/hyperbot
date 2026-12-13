@@ -28,6 +28,17 @@ class OfficialGaiaScoringTest(unittest.TestCase):
             acceptance(root)
             self.assertIsNone(json.loads((root / "cost.json").read_text())["efficiency"]["weighted_tokens_per_accepted"])
 
+    def test_latency_ranks_and_token_share(self):
+        performance = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["performance"]
+        rows = [dict(elapsed_ms=i, cached_input=0, uncached_input=1) for i in range(20, 0, -1)]
+        rows[0].update(cached_input=20)
+        self.assertEqual(performance(rows), dict(timed=20, p50_ms=10, p95_ms=19, cached_input=20,
+                                                 input_tokens=40, cached_input_share=0.5))
+        rows[0].update(elapsed_ms=None, cached_input=None)
+        self.assertEqual(performance(rows), dict(timed=19, p50_ms=None, p95_ms=None, cached_input=None,
+                                                 input_tokens=None, cached_input_share=None))
+        self.assertIsNone(performance([])["cached_input_share"])
+
     def test_unknown_cache_and_zero_acceptances_suppress_the_ratio(self):
         scoring = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))
         usage = dict(calls=1, measuredCalls=1, inputTokens=10, outputTokens=3)
@@ -84,6 +95,8 @@ class OfficialGaiaScoringTest(unittest.TestCase):
                 scored = score(*options)
                 self.assertEqual(scored.returncode, 0, scored.stderr)
                 summary = json.loads(scored.stdout)
+                self.assertEqual(summary["performance"]["timed"], 165 if attempt == 1 else 1)
+                self.assertEqual(summary["performance"]["cached_input_share"], 0.5)
                 self.assertAlmostEqual(summary["efficiency"]["weighted_tokens_per_accepted"],
                                        20 * 165 / 164 if attempt == 1 else 20)
                 self.assertEqual(summary["infrastructure"]["tasks"], attempt - 1)

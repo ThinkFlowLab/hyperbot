@@ -59,6 +59,35 @@ class GaiaComparisonTest(unittest.TestCase):
                 if complete:
                     self.assertEqual(json.loads(result.stdout)["cost_reduction_percent"], 0)
 
+    def test_history_requires_comparable_first_passes(self):
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory) / name for name in ["before", "after"]]
+            for index, path in enumerate(paths):
+                path.mkdir()
+                summary, config = self.pair(149 + index, 100 - index)
+                summary["performance"] = dict(timed=165, p50_ms=50, p95_ms=120, cached_input=5, input_tokens=20)
+                config["commit"] = "ab"[index] * 40
+                (path / "summary.json").write_text(json.dumps(summary))
+                (path / "provenance.json").write_text(json.dumps(config))
+
+            def report(expected):
+                result = subprocess.run([sys.executable, tool.with_name("gaia-history.py"), *paths],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertNotIn("private-endpoint", result.stdout + result.stderr)
+                return result.stdout
+
+            rows = json.loads(report(0))
+            self.assertEqual([row["correct"] for row in rows], [149, 150])
+            self.assertEqual([row["weighted_tokens_per_accepted"] for row in rows], [100, 99])
+            self.assertEqual(rows[1]["cached_input_share"], 0.25)
+            for change in [{"model": "changed"}, {"attempt": 2}, {}]:
+                (path / "provenance.json").write_text(json.dumps({**config, **change}))
+                if not change:
+                    summary["performance"]["timed"] = 164
+                    (path / "summary.json").write_text(json.dumps(summary))
+                self.assertEqual(report(1), "")
+
     def test_pinned_nightly_gate(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
