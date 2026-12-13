@@ -88,6 +88,46 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         receipt.expires_at = 0
         self.assertIsNone(await runtime.execution_receipt("fixture", "step"))
 
+    async def test_completed_step_releases_native_callback_owner(self):
+        from openjiuwen.core.runner.callback.decorator import _sig_param_info
+        from openjiuwen.core.runner.callback.framework import _get_signature
+
+        class Owner:
+            def on_event(self, event, session=None):
+                return event
+
+        runtime = worker.JiuwenRuntime("fixture", "", "")
+        references = []
+        hold = asyncio.Event()
+        started = asyncio.Event()
+
+        async def handler(request, output, control):
+            owner = Owner()
+            references.append(weakref.ref(owner))
+            signature = _sig_param_info(owner.on_event)
+            parameters = _get_signature(owner.on_event)
+            if request.runId == "first":
+                started.set()
+                await hold.wait()
+            self.assertEqual(_sig_param_info(owner.on_event), signature)
+            self.assertEqual(_get_signature(owner.on_event), parameters)
+            return {"output": owner.on_event(request.runId)}
+
+        async def submit(key):
+            return await runtime.begin_step(worker.RunRequest(protocol=1, runId=key), handler, key, b"a", True)
+
+        first = await submit("first")
+        await started.wait()
+        other = await submit("second")
+        self.assertEqual(await other.result(), {"output": "second"})
+        hold.set()
+        self.assertEqual(await first.result(), {"output": "first"})
+        await asyncio.sleep(0)
+        gc.collect()
+        self.assertTrue(all(ref() is None for ref in references))
+        self.assertIs(await submit("first"), first)
+        self.assertEqual(len(references), 2)
+
     async def test_replay_failure_and_cancellation(self):
         runtime = worker.JiuwenRuntime("fixture", "", "")
         request = worker.RunRequest(protocol=1, runId="fixture")

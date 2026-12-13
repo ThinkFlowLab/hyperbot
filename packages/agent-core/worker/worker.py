@@ -26,6 +26,7 @@ from openjiuwen.core.common.logging.log_config import configure_log_config
 # Configure this before importing Agent Core modules that initialize their loggers.
 configure_log_config({"level": logging.CRITICAL + 1, "output": [], "interface_output": [], "performance_output": []})
 
+from openjiuwen.core.runner.callback import decorator as callback_decorator, framework as callback_framework
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
 from tool_effect_policy import tool_effect_scope
 from worker_protocol import (
@@ -246,6 +247,11 @@ class JiuwenRuntime:
                 result = finished.get_loop().create_future()
                 result.set_result(finished.result())
                 receipt.task = result
+            # openJiuwen 0.1.21 caches signatures by bound method, retaining
+            # whole Agents. Other steps can recompute this pure metadata.
+            if AGENT_CORE_VERSION == "0.1.21":
+                callback_decorator._sig_param_info.cache_clear()
+                callback_framework._get_signature.cache_clear()
 
         task.add_done_callback(completed)
         return receipt
