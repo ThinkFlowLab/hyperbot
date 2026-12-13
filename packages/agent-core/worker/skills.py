@@ -45,6 +45,11 @@ async def load_skill(name, markdown, resources):
         if not result.success:
             raise ValueError("Agent Core could not read the staged Skill")
         reply = {"description": " ".join(items[0].description.split())[:180], "content": result.data["content"]}
+        # Preserve the legacy reply for small Skills. Expanded bodies use the
+        # native reader's raw text so JSON escaping cannot multiply their size
+        # before the host's ordinary result paging rail sees them.
+        if len(reply["content"]) > 8192:
+            reply["content"] = result.data["skill_content"]
         if resources:
             content = []
             for resource in resources:

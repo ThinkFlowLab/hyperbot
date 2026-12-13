@@ -8,6 +8,12 @@ import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { agentHostReplySchemas, isWorkerMessage } from "../packages/agent-core/dist/index.js";
 
 const fixtures = JSON.parse(await readFile(new URL("./fixtures/worker-protocol-v1.json", import.meta.url), "utf8"));
+for (const fixture of JSON.parse(await readFile(new URL("./fixtures/skill-size-boundaries.json", import.meta.url), "utf8"))) {
+  const value = structuredClone(fixture.value);
+  const parent = fixture.path.slice(0, -1).reduce((target, key) => target[key], value);
+  parent[fixture.path.at(-1)] = "x".repeat(fixture.length);
+  fixtures.push({ ...fixture, value });
+}
 const sample = (name) => fixtures.find((entry) => entry.name === name).value;
 
 test("TypeScript and Python accept the same versioned Worker protocol fixtures", async () => {
@@ -17,6 +23,14 @@ test("TypeScript and Python accept the same versioned Worker protocol fixtures",
   const { stdout } = await promisify(execFile)(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
     ["tests/support/check-worker-protocol.py"]);
   assert.deepEqual(JSON.parse(stdout), agentHostReplySchemas);
+});
+
+test("the real native Skill reader preserves an expanded body and Unicode resource", async () => {
+  const { stdout } = await promisify(execFile)(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
+    ["tests/support/check-large-skill.py"], { timeout: 30_000, maxBuffer: 2 * 1024 * 1024 });
+  const receipt = stdout.split("\n").find(line => line.startsWith("SKILL_LIMIT_CHECK "));
+  assert.ok(receipt);
+  assert.equal(JSON.parse(receipt.slice("SKILL_LIMIT_CHECK ".length)).passed, true);
 });
 
 test("WorkerRuntime validates wire messages before accepting or sending them", async (t) => {

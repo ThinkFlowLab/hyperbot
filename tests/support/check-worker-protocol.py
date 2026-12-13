@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from pathlib import Path
 import sys
 
@@ -13,6 +14,13 @@ published = json.loads((root / "packages/contracts/worker-protocol-v1.json").rea
 assert published == json_schema(), "Regenerate packages/contracts/worker-protocol-v1.json from worker_protocol.py"
 
 fixtures = json.loads((root / "tests/fixtures/worker-protocol-v1.json").read_text())
+for case in json.loads((root / "tests/fixtures/skill-size-boundaries.json").read_text()):
+    value = deepcopy(case["value"])
+    parent = value
+    for key in case["path"][:-1]:
+        parent = parent[key]
+    parent[case["path"][-1]] = "x" * case["length"]
+    fixtures.append({**case, "value": value})
 assert {case["schema"] for case in fixtures} == set(WIRE_MODELS), "Every Worker message needs a fixture"
 for case in fixtures:
     schema = WIRE_MODELS[case["schema"]]
