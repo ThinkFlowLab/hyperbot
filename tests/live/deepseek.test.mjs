@@ -27,7 +27,7 @@ import { openHyperbot } from "../../packages/platform/dist/index.js";
 import { runtimeStorageFixture } from "../support/runtime-storage.mjs";
 import { forwardDeepSeek, deepSeekSettings } from "../support/live-dependencies.mjs";
 import { writePerformanceReport } from "../support/performance.mjs";
-import { start, stop } from "../support/process.mjs";
+import { spawnApi, spawnWorker, start, stop } from "../support/process.mjs";
 
 if (existsSync(".env")) process.loadEnvFile();
 
@@ -40,10 +40,7 @@ test("DeepSeek reads a Bot's Computer through the private channel without starti
     await embedded?.close();
     await rm(folder, { recursive: true, force: true });
   });
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_TOKEN: token, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
+  const worker = await liveWorker(t, token, { name: model, url: url.href, key: key });
   const marker = `HB-${randomInt(100000, 999999)}`;
   const running = new Set();
   const reads = new Set();
@@ -93,14 +90,8 @@ test("DeepSeek finishes a group handoff between two Bots on the application prof
   });
   const workerToken = randomBytes(32).toString("hex");
   const token = randomBytes(32).toString("hex");
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken,
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  host = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PROFILE: "application", HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: join(folder, "runs.sqlite"),
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  host = await liveApi(t, worker, { api: token, worker: workerToken }, join(folder, "runs.sqlite"), { HYPERBOT_PROFILE: "application" });
   const client = new HyperbotClient(host.address, token);
   const marker = `REF-${randomInt(100000, 999999)}`;
   const scout = await client.createBot("Scout", `When asked for a reference code, output exactly ${marker}.`, { enabledTools: [] });
@@ -167,15 +158,10 @@ export default { apiVersion: 1, id: "live-automation", version: "1", plugins: [{
     } });
   },
 }] };`);
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken,
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: join(folder, "runs.sqlite"),
+  worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  server = await liveApi(t, worker, { api: token, worker: workerToken }, join(folder, "runs.sqlite"), {
     HYPERBOT_PROFILE: join(folder, "profile.json"),
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  });
   const client = new HyperbotClient(server.address, token);
   const bot = await client.createBot("Automation fixture", "Follow the requested reply format exactly.");
   const scheduled = `SCHED-${randomBytes(4).toString("hex")}`;
@@ -266,15 +252,10 @@ test("DeepSeek recalls an old fact through the rolling context plugin", { timeou
     if (worker) await stop(worker.child);
     await rm(folder, { recursive: true, force: true });
   });
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: "hyperbot-unused-compaction-model", HYPERBOT_MODEL_KEY: "loopback-live-relay",
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${relay.address().port}/v1`, HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken,
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: database,
+  worker = await liveWorker(t, workerToken, { name: "hyperbot-unused-compaction-model", url: `http://127.0.0.1:${relay.address().port}/v1`, key: "loopback-live-relay" });
+  server = await liveApi(t, worker, { api: token, worker: workerToken }, database, {
     HYPERBOT_PROFILE: await writeProfile(folder, [extension], [], "minimal"),
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  });
   const client = new HyperbotClient(server.address, token);
   assert(!(await client.capabilities()).features.includes("app-connections"));
   await client.updateBot(conversation.botId, { modelId: cloud.model });
@@ -308,14 +289,8 @@ test("DeepSeek captures a grounded Bot preference and recalls it in a new conver
     if (worker) await stop(worker.child);
     await rm(folder, { recursive: true, force: true });
   });
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: deploymentDefault, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken,
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: join(folder, "memory.sqlite"),
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  worker = await liveWorker(t, workerToken, { name: deploymentDefault, url: url.href, key: key });
+  server = await liveApi(t, worker, { api: token, worker: workerToken }, join(folder, "memory.sqlite"));
   const client = new HyperbotClient(server.address, token);
   const bot = await client.createBot("Preference guide", "Use the available Bot notes when asked. Follow the reply format.");
   const catalog = await client.listModels();
@@ -366,14 +341,8 @@ test("DeepSeek usage reaches a configured token cap before the next provider cal
   });
   await new Promise((resolve) => relay.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => relay.close(resolve)));
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: cloud.model, HYPERBOT_MODEL_KEY: cloud.key, HYPERBOT_MODEL_URL: `http://127.0.0.1:${relay.address().port}/v1`,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: join(folder, "state.sqlite"), HYPERBOT_PROFILE: profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  const worker = await liveWorker(t, workerToken, { name: cloud.model, url: `http://127.0.0.1:${relay.address().port}/v1`, key: cloud.key });
+  const server = await liveApi(t, worker, { api: token, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(server.address, token);
   const bot = await client.createBot("Usage fixture", "Reply with the requested text only.");
   const submit = async (input) => client.waitForRun((await client.createRun(bot.id, input, randomUUID())).id,
@@ -402,14 +371,8 @@ test("DeepSeek proposes an approved follow-up and delivers it back to the origin
   const bot = store.createBot("Follow-up planner", "For explicit scheduling requests use schedule_follow_up with the requested values. For a scheduled instruction, follow that instruction exactly.");
   store.close();
   const profile = await conversationScheduleProfile(folder, [bot.id]);
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  const worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  const server = await liveApi(t, worker, { api: token, worker: workerToken }, database, { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(server.address, token);
   const chat = await client.createConversation(bot.id);
   const time = new Date(Date.now() + 3_600_000).toISOString().slice(0, 16);
@@ -442,14 +405,8 @@ test("DeepSeek answers from text extracted by the Agent Core PDF reader", { time
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-deepseek-pdf-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const profile = await attachmentReaderProfile(folder);
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_PORT: "0", HYPERBOT_DB: join(folder, "state.sqlite"), HYPERBOT_PROFILE: profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  const worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  const server = await liveApi(t, worker, { api: token, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(server.address, token);
   const bot = await client.createBot("PDF reader", "Read the attachment with read_artifact before answering. Reply only with the requested value.");
   const marker = `REF-${randomBytes(4).toString("hex").toUpperCase()}`;
@@ -506,10 +463,7 @@ test("DeepSeek reads image pixels through PersistentAgent", { timeout: 95_000 },
     HYPERBOT_MODEL_URL: `http://127.0.0.1:${relay.address().port}/v1`, HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
     HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
   }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: join(folder, "state.sqlite"),
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  const server = await liveApi(t, worker, { api: token, worker: workerToken }, join(folder, "state.sqlite"));
   const client = new HyperbotClient(server.address, token);
   assert((await client.capabilities()).features.includes("persistent-agent"));
   const bot = await client.createBot("Image reader", "Inspect the uploaded image using the provided tool.");
@@ -551,14 +505,8 @@ test("DeepSeek follows an instruction submitted during a PersistentAgent model c
   });
   const token = randomBytes(32).toString("hex");
   const workerToken = randomBytes(32).toString("hex");
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: settings.model, HYPERBOT_MODEL_KEY: settings.key, HYPERBOT_MODEL_URL: `http://127.0.0.1:${relay.address().port}/v1`,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL_KEY: "",
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  const worker = await liveWorker(t, workerToken, { name: settings.model, url: `http://127.0.0.1:${relay.address().port}/v1`, key: settings.key });
+  const server = await liveApi(t, worker, { api: token, worker: workerToken }, database, { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(server.address, token);
   const original = `START-${randomBytes(4).toString("hex")}`;
   const updated = `UPDATED-${randomBytes(4).toString("hex")}`;
@@ -588,14 +536,8 @@ test("DeepSeek follows a native Agent Core Skill granted to one Bot", { timeout:
     if (worker) await stop(worker.child);
     await rm(directory, { recursive: true, force: true });
   });
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  server = await liveApi(t, worker, { api: token, worker: workerToken }, database, { HYPERBOT_PROFILE: profile });
 
   const client = new HyperbotClient(server.address, token);
   const wait = (run) => client.waitForRun(run.id, undefined, AbortSignal.timeout(45_000));
@@ -622,14 +564,8 @@ test("DeepSeek follows an Agent Core run hook scoped to one Bot", { timeout: 120
     if (worker) await stop(worker.child);
     await rm(directory, { recursive: true, force: true });
   });
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  server = await liveApi(t, worker, { api: token, worker: workerToken }, database, { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(server.address, token);
   const wait = (run) => client.waitForRun(run.id, undefined, AbortSignal.timeout(45_000));
   const request = "What is the deployment label? Reply only with its exact value, or Unavailable if absent.";
@@ -655,14 +591,8 @@ test("DeepSeek reads a granted tool through Agent Core native MCP", { timeout: 1
     await new Promise((resolve) => fixture.server.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: fixture.database, HYPERBOT_PROFILE: fixture.profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  server = await liveApi(t, worker, { api: token, worker: workerToken }, fixture.database, { HYPERBOT_PROFILE: fixture.profile });
   const client = new HyperbotClient(server.address, token);
   const request = "Read the team bulletin with the connector tool and return its text verbatim. If the tool is unavailable, reply Unavailable.";
   const run = await client.createRun(fixture.allowed.id, request, randomUUID());
@@ -691,14 +621,8 @@ test("DeepSeek reads an explicitly granted MCP resource over SSE", { timeout: 95
     await new Promise((resolve) => fixture.server.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: model, HYPERBOT_MODEL_KEY: key, HYPERBOT_MODEL_URL: url.href,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
-  server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_MODEL_KEY: "", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken,
-    HYPERBOT_WORKER_URL: worker.address, HYPERBOT_PORT: "0", HYPERBOT_DB: fixture.database, HYPERBOT_PROFILE: fixture.profile,
-  }, "Hyperbot API listening at ", { includeDiagnostics: false });
+  worker = await liveWorker(t, workerToken, { name: model, url: url.href, key: key });
+  server = await liveApi(t, worker, { api: token, worker: workerToken }, fixture.database, { HYPERBOT_PROFILE: fixture.profile });
   const client = new HyperbotClient(server.address, token);
   const prompt = `Read the team bulletin with the ${resourceToolName} tool. Return exactly the text it reads, or Unavailable if the tool is absent.`;
   const run = await client.createRun(fixture.allowed.id, prompt, randomUUID());
@@ -739,13 +663,7 @@ test("DeepSeek verifies the personal Bot prompts through Hyperbot and Agent Core
   let activeWorker;
   let activeServer;
   try {
-    const launchWorker = () => start(t, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-      HYPERBOT_MODEL: model,
-      HYPERBOT_MODEL_KEY: key,
-      HYPERBOT_MODEL_URL: url.href,
-      HYPERBOT_WORKER_PORT: "0",
-      HYPERBOT_WORKER_TOKEN: workerToken,
-    }, "Hyperbot worker listening at ", { includeDiagnostics: false });
+    const launchWorker = () => liveWorker(t, workerToken, { name: model, url: url.href, key: key });
     const launchServer = (workerAddress) => start(t, process.execPath, "apps/server/dist/main.js", {
       HYPERBOT_MODEL_KEY: "",
       HYPERBOT_API_TOKEN: apiToken,
@@ -899,3 +817,11 @@ test("DeepSeek verifies the personal Bot prompts through Hyperbot and Agent Core
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+function liveWorker(t, token, model, env) {
+  return spawnWorker(t, token, model, env, process.env.HYPERBOT_TEST_PYTHON || ".venv/bin/python", { includeDiagnostics: false });
+}
+
+function liveApi(t, worker, tokens, database, env) {
+  return spawnApi(t, worker, tokens, database, { HYPERBOT_MODEL_KEY: "", ...env }, { includeDiagnostics: false });
+}
