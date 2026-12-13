@@ -237,6 +237,22 @@ Both breakdowns cover the same calls, including private specialists for that
 parent attempt. Omit the attempt for all attempts. Older servers may omit
 `byModel`. The SDK exposes the result through `runUsage(id, attempt)`.
 
+The same owner-scoped response can include two additional arrays. Older
+servers may omit them.
+
+- `byRun` groups those model receipts by `runId`. Match the requested ID to
+  the coordinator and child IDs to private specialists. A participant without
+  model receipts has no row. Missing provider measurements remain unknown.
+- `tools` groups persisted host tool requests by `runId` and `name`.
+  `requests` counts recorded requests, including pending approvals. `started`
+  and `finished` count recorded execution starts and ends. A finished interval
+  can include a failed execution. `elapsedMs` sums closed intervals and may
+  exceed wall time when calls overlap. Pending and untimed requests contribute
+  no duration. External fees and provider-side tools are outside this measure.
+
+Arguments and tool results remain outside this report. The attempt filter
+applies to both arrays using the parent attempt for specialist work.
+
 ## Python client
 
 From a checkout, install the async client with Python 3.12 or later and

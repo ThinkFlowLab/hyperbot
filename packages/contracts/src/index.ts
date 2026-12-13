@@ -664,6 +664,10 @@ export interface UsageCounts {
 }
 
 export interface UsageReport {
+  /** Run IDs distinguish the coordinator and private specialists even on the same model. */
+  byRun?: (UsageCounts & { runId: string })[];
+  /** Host tool records and observed execution intervals, separate from provider token receipts. */
+  tools?: { runId: string; name: string; requests: number; started: number; finished: number; elapsedMs: number }[];
   /** Run reports group the same receipts by bound model as well as purpose. */
   byModel?: (UsageCounts & { key: string | null })[];
   totals: UsageCounts;

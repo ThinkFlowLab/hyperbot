@@ -93,12 +93,22 @@ export class ModelUsageStore {
   }
 
   forRun(runId: string, attempt?: number): UsageReport {
-    const sql = `FROM agent_model_calls c LEFT JOIN subagent_tasks s ON s.child_id = c.run_id AND s.root_id = ?
-      WHERE (c.run_id = ? OR s.child_id IS NOT NULL) AND (? IS NULL OR COALESCE(s.attempt, c.attempt) = ?)`;
+    // Join a short list of participant IDs to the indexed call records.
+    const scope = `JOIN (SELECT ? AS id, NULL AS attempt UNION ALL
+      SELECT child_id, attempt FROM subagent_tasks WHERE root_id = ?) s ON s.id = c.run_id
+      WHERE (? IS NULL OR COALESCE(s.attempt, c.attempt) = ?)`;
+    const sql = `FROM agent_model_calls c ${scope}`;
     const params = [runId, runId, attempt ?? null, attempt ?? null];
     const byModel = this.db.all<UsageReport["buckets"][number]>(`SELECT c.model_id AS key, ${counters}
       ${sql} GROUP BY c.model_id ORDER BY c.model_id`, ...params);
-    return { ...this.summarize(sql, params, "purpose"), byModel };
+    const byRun = this.db.all<NonNullable<UsageReport["byRun"]>[number]>(`SELECT c.run_id AS runId, ${counters}
+      ${sql} GROUP BY c.run_id ORDER BY c.run_id`, ...params);
+    const tools = this.db.all<NonNullable<UsageReport["tools"]>[number]>(`SELECT c.run_id AS runId, c.name,
+      COUNT(*) AS requests, COUNT(t.started_ms) AS started, COUNT(t.finished_ms) AS finished,
+      COALESCE(SUM(MAX(0, t.finished_ms - t.started_ms)), 0) AS elapsedMs
+      FROM tool_calls c LEFT JOIN step_timing t ON t.run_id = c.run_id AND t.kind = 'tool' AND t.step_id = c.id
+      ${scope} GROUP BY c.run_id, c.name ORDER BY c.run_id, c.name`, ...params);
+    return { ...this.summarize(sql, params, "purpose"), byModel, byRun, tools };
   }
 
   forOwner(userId: string, appId: string | null, from: number, to: number, botId: string | undefined,

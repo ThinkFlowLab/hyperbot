@@ -127,6 +127,19 @@ the child inherits the coordinator's model. The host saves the choice with the
 child at creation. Later catalog changes and restarts preserve that binding.
 Inspect `(await client.runUsage(root.id)).byModel` for the combined breakdown.
 
+To separate participants using the same model, inspect the
+[run usage breakdown](api.md#model-usage-by-run) after completion.
+
+```ts
+const report = await client.runUsage(root.id);
+const coordinator = report.byRun?.find(row => row.runId === root.id);
+const specialists = report.byRun?.filter(row => row.runId !== root.id);
+const tools = report.tools?.filter(row => row.started > 0);
+```
+
+Each model breakdown partitions the same totals. Count tokens once and
+keep tool execution times separate.
+
 The `personal` and `application` profiles let the model call `spawn_agent`, `fork_agent`, `list_agents`, `send_message`, `interrupt_agent` and `wait_agent` in private chat. The `minimal` profile disables specialists and previous-session search. Operators can also disable `subagents` or `session-search` independently.
 
 ```ts
