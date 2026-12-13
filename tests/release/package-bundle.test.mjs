@@ -17,7 +17,7 @@ test("the release archives form an installable TypeScript distribution outside t
   const packs = await realpath(process.env.HYPERBOT_SDK_PACKS_DIR);
 
   const folders = (await readdir(workspacePackages, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory() && entry.name !== "local-app");
+    .filter((entry) => entry.isDirectory() && !["local-app", "python-sdk"].includes(entry.name));
   const expected = await Promise.all(folders.map(async ({ name }) =>
     JSON.parse(await readFile(join(workspacePackages, name, "package.json"), "utf8")).name));
   const archives = (await readdir(packs)).filter((file) => file.endsWith(".tgz"));
