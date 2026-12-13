@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { AutomationSource, RunFailureStage, RunState } from "@hyperbot/contracts";
+import type { ExecutionRequest, AutomationSource, RunFailureStage, RunState } from "@hyperbot/contracts";
 import type { Sqlite } from "./database.js";
 
 export function failureStage(error: string, fallback: RunFailureStage = "execution"): RunFailureStage {
@@ -36,13 +36,34 @@ type RunTrace = {
 };
 
 export type DiagnosticActivity =
-  | { event: "run.state_changed"; state: RunState; eventId: number; at: string; elapsedMs?: number;
+  | { event: "run.state_changed"; state: RunState; eventId: number; at: string; elapsedMs?: number; prefixInvalidations?: number;
       error?: string; failureStage?: RunFailureStage }
   | { event: "run.delivery"; deliveryId: string; deliveryAttempt: number; artifactId: string | null;
       messageId: string | null; status: "pending" | "published"; error?: "result_delivery_pending"; elapsedMs: number }
   | { event: "run.issue"; code?: string; failureStage?: RunFailureStage };
 export type RunDiagnostic = RunTrace & DiagnosticActivity;
 export type DiagnosticObserver = (diagnostic: RunDiagnostic) => void;
+
+// Compare the host inputs that select the static prompt and tool declarations.
+export function prefixInvalidations(db: Sqlite, runId: string, attempt: number): number {
+  if (attempt === 0) return 0;
+  const snapshots = db.prepare(`SELECT body FROM agent_requests
+    WHERE run_id = ? AND attempt <= ? ORDER BY attempt`).iterate(runId, attempt);
+  let previous: string | undefined;
+  let changes = 0;
+  for (const row of snapshots) {
+    const request = JSON.parse(String(row.body)) as ExecutionRequest;
+    const prefix = JSON.stringify([
+      request.model, request.bot.instructions, request.protectedInstructions,
+      request.tools, request.toolCatalog, request.runHooks?.deniedTools,
+      !!request.inputArtifacts?.length, !!request.quotedMessage, !!request.teamDrafts?.length,
+      !!request.triggerSource, request.nativeWindowTokens != null && request.hostHistory == null,
+    ]);
+    if (previous !== undefined && prefix !== previous) changes++;
+    previous = prefix;
+  }
+  return changes;
+}
 
 export function runTrace(db: Sqlite, runId: string, attempt: number | undefined): RunTrace | undefined {
   const record = db.get<Omit<RunTrace, "triggerEventHash"> & { externalEventId: string | null }>(`
