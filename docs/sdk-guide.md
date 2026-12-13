@@ -74,6 +74,29 @@ after building to check selection and replay against a local provider. The
 fixture verifies request settings and model attribution. It cannot establish
 live answer quality or cost savings.
 
+### Check a quote with a separate Bot
+
+After the quote run succeeds, use the [review example](../examples/quote-review.mjs)
+with a dedicated private reviewer. Store the route IDs, original prices and
+author run ID in the authenticated application. Keep the reviewer fixed for
+replay and authorize both Bots for the same data. Use no external tools,
+shared notes or unrelated memory. The host enforces access at each request.
+
+```js
+import { reviewQuotes } from "./examples/quote-review.mjs";
+
+const decision = await reviewQuotes(client, { ...routes, reviewer: reviewer.id },
+  [530, 211, 362], run.id, AbortSignal.timeout(60_000));
+if (decision.accepted) console.log(decision.cents);
+```
+
+The reviewer gets the prices in a fresh run. The application compares each
+answer to the exact minimum and withholds the amount on disagreement.
+Use `runUsage` with each returned ID for separate receipts. With a fixture
+provider, `node --test tests/quote-review.test.mjs` checks a cold restart,
+self-review, shares and two agreeing wrong answers. A separate Bot does
+not guarantee a different provider or independent human judgment.
+
 ## Submit work and steer an active run
 
 | Method | Use it when… | Result |
