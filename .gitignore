@@ -11,3 +11,4 @@ logs/
 test-results/
 .DS_Store
 .hyperbot-local-outside-*/
+/.agents/skills/pstack-house-rules/upstream/
