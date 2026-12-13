@@ -519,6 +519,30 @@ test("two real Linux desktops isolate files and login through host restart, slee
   await client.returnComputer(alpha.id, afterAutoSleep.token);
   await client.returnComputer(beta.id, betaLease.token);
 
+  diagnostics.stage("recover-after-extended-idle");
+  const abandoned = await client.takeOverComputer(beta.id);
+  desktopClock += 3 * 86_400_000;
+  await eventually("Both desktops should sleep after the abandoned lease expires", async () => {
+    const running = await Promise.all(names.map(name => docker("inspect", name, "--format", "{{.State.Running}}")));
+    return running.every(state => state === "false");
+  });
+  const awakened = await Promise.all([alpha, beta].map(bot => client.wakeComputer(bot.id)));
+  assert.deepEqual(awakened.map(view => [view.id, view.state, view.leaseExpiresAt]),
+    identities.map(identity => [identity.id, "ready", null]));
+  await assert.rejects(client.sendComputerInput(beta.id, abandoned.token, { type: "move", x: 251, y: 252 }),
+    { status: 409, code: "computer_lease_invalid" });
+  await Promise.all([[alpha, first, "alpha", "beta"], [beta, second, "beta", "alpha"]].map(
+    async ([bot, container, own, other]) => {
+      await docker("exec", container, "test", "-f", "/home/desktop/" + own + "-only");
+      await docker("exec", container, "test", "!", "-e", "/home/desktop/" + other + "-only");
+      await startFixture(container);
+      const lease = await client.takeOverComputer(bot.id);
+      await client.sendComputerInput(bot.id, lease.token, { type: "open_url", url: fixtureUrl + "/after-gap" });
+      await saw(container, "/after-gap fixture=" + own);
+      await client.returnComputer(bot.id, lease.token);
+    },
+  ));
+
   const bundle = join(directory, "bundle");
   const restoredDatabase = join(directory, "restored", "hyperbot.sqlite");
   const archives = new DockerDesktopArchives(image, cli);
