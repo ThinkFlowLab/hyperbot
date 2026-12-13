@@ -29,6 +29,31 @@ For a live GAIA-inspired browser acceptance run, use
 It writes `cost.json` with one row per planned case, including reviewer calls
 on handoffs. Only passing cases earn credit. Missing receipts prevent a ratio.
 
+## December 2026 Nightly trend
+
+The three completed first passes below used the pinned validation split
+`682dd723` and scorer `9f133d71`, live `deepseek-flash`, four concurrent
+Chromium sessions and the no-computer profile with web research, Python
+Sandbox and audio transcription. The harness set no per-run deadline.
+All 165 cases recorded model usage on each pass. Weighted costs are
+unavailable because these runs predate the cache accounting change.
+
+| Start (UTC) | Commit and run | Correct / 165 | Levels 1, 2, 3 | Verified replies | Failed runs |
+| --- | --- | ---: | --- | ---: | ---: |
+| Dec 10 07:53 | [`cbc34a3`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48499600285) | 142 | 50, 72, 20 | 162 | 3 |
+| Dec 11 09:25 | [`7a516a4`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48753953264) | 144 | 51, 73, 20 | 165 | 0 |
+| Dec 11 18:44 | [`22a5682`](https://github.com/ThinkFlowLab/hyperbot/actions/runs/48850630625) | 137 | 47, 71, 19 | 164 | 1 |
+
+The two-point gain came from levels 1 and 2. The subsequent seven-point
+drop included four fewer correct level 1 answers and only one failed run.
+These aggregates cannot isolate a code change from model or retrieval
+variation. The [December 12 job](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49011852978)
+failed without a retained score report. Keep it out of the score series.
+
+See the [v0.0.1](../../releases/v0.0.1.md#verification-results) and
+[v0.0.2](../../releases/v0.0.2.md#verification-results) verification records
+for exact-tag coverage. Neither release has a verified first-pass score.
+
 ## December 3 local no-computer run
 
 The local run on December 3, 2026 scored **129/165 (78.18%)** between 16:27:30 and 17:27:23 China Standard Time. All 165 cases recorded real model calls. The runner recorded 160 successful runs, four failures, and one interruption. Offline rescoring reproduced the original case grades against the pinned GAIA validation split and official scorer. [Sanitized per-case scores](2026-12-03-no-computer-scores.csv)
