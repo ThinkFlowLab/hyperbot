@@ -26,6 +26,24 @@ Build and run the browser checks with `pnpm build`, `pnpm build:chat`, and `pnpm
 
 Run the official documentation lookup through the configured search provider with `HYPERBOT_GAIA_LIVE_BROWSER_SEARCH=1 node --test --test-name-pattern="Chromium GAIA" apps/chat/test/gaia.test.mjs` and a configured `DEEPSEEK_API_KEY`.
 
+## Read a live GitHub delivery
+
+After `pnpm build`, run `node --test tests/live/github-follow-up.test.mjs`
+with GitHub CLI authenticated for read access to this repository and its
+checks. The opt-in test uses a local model fixture and real GitHub metadata.
+The fixture's granted tool reads [PR #256](https://github.com/ThinkFlowLab/hyperbot/pull/256),
+its closing reference to [issue #255](https://github.com/ThinkFlowLab/hyperbot/issues/255)
+and the latest checks on the pinned PR head. It verifies five distinct
+GitHub Actions checks completed successfully before merge. No model input
+chooses a command or destination. No GitHub write or Composio account is
+required. INT-08 separately exercises the live Composio connection.
+
+Expect one finished lookup after a cold replay, and no tool offered to
+the ungranted Bot. A later rerun or expired check metadata can prevent
+verification. Keep the original CI links for historical evidence.
+`node --test tests/github-follow-up.test.mjs` covers rejected evidence
+offline and runs in the standard suite.
+
 ## Counting E2E cases
 
 The v0.0.1 candidate's six product E2E reports contain 163 leaf test records. The advanced reports now reference the original executions of shared cases. Each imported JUnit record carries its source run ID and report name. Count a case by its registered test name across the reports. HX-01 and HX-05 also run in the reference Chat suite, which gives 161 distinct release E2E cases. The trusted Nightly adds 90 functional browser workflows and 13 live Bot fundamentals for 264 distinct cases across these suites. The official 165-question GAIA validation, desktop system tests, packaged-install checks and provider smoke tests are reported separately.
