@@ -38,3 +38,13 @@ and a link to the check and the command that exercises it.
   installs the system dependencies and requires a successful second launch.
   Exercise it in the reference and desktop CI jobs. Leave the full browser
   test suite enabled.
+
+## Active search in HX-73
+
+- **Trigger.** Automatic recall can retrieve indexed notes outside the recent
+  window. The original archive let the model see the signature before search.
+- **Evidence.** Both trusted runs linked above failed the search receipt check.
+  A local Chromium run with a scripted model reproduced the missing receipt.
+- **Check.** Run `node --test tests/agent-capabilities.test.mjs` to check the
+  shared archive against SQLite recall and focused search. The live case still
+  requires the exact signature and completed search receipts in Chat and the SDK.

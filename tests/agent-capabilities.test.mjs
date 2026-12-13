@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { archiveNotes, signatureRequest } from "./support/buried-preference.mjs";
 import { Store } from "../packages/persistence/dist/store.js";
 import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
 import { recallMemories, semanticHits } from "../packages/memory/dist/index.js";
@@ -122,4 +123,17 @@ test("an interrupted SQLite index backfill resumes at its committed cursor", t =
   t.after(() => reopened.close());
   assert.equal(reopened.searchMemories(bot.id, "始终保留").length, 1);
   assert.equal(reopened.searchMemories(bot.id, "需要重建")[0].id, last.id);
+});
+
+test("HX-73 keeps the saved signature out of initial recall but available to focused search", t => {
+  const db = new Store(":memory:");
+  t.after(() => db.close());
+  const bot = db.createBot("Writer", "Write");
+  const saved = db.addMemory(bot.id, "The cobalt release brief uses the signature LARK-12345678.");
+  assert.equal(new Set(archiveNotes).size, 140);
+  for (const note of archiveNotes) db.addMemory(bot.id, note);
+  const initial = db.recallCandidates(bot.id, signatureRequest, 100);
+  assert(initial.length > 0);
+  assert(!initial.some(entry => entry.id === saved.id));
+  assert.equal(db.searchMemories(bot.id, "cobalt release brief signature")[0]?.id, saved.id);
 });
