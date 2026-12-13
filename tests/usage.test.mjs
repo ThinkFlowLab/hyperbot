@@ -1,22 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply, startModelStream } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 import { usageProfile } from "./support/usage.mjs";
 
 test("model caps reserve calls across concurrent runs and retain scoped usage after a restart", { timeout: 40_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-caps-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const folder = await testDirectory(t, "hyperbot-caps-");
   const database = join(folder, "usage.sqlite");
   const store = new Store(database);
   let limited, responseBudget, memoryBot, measuredMemoryBot, attemptBot, historic;
@@ -45,8 +40,7 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
     [attemptBot.id]: [{ period: "attempt", calls: 1 }],
   } });
   const messages = [];
-  const upstream = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const upstream = await startFakeModel(t, (body, response) => {
     messages.push(body.messages);
     const fixture = { id: randomUUID(), model: "usage-fixture" };
     const usage = { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6, prompt_tokens_details: { cached_tokens: 3 } };
@@ -64,20 +58,13 @@ test("model caps reserve calls across concurrent runs and retain scoped usage af
       modelReply(response, body, { role: "assistant", content }, { ...fixture, usage });
     }
   });
-  upstream.listen(0, "127.0.0.1");
-  await once(upstream, "listening");
-  t.after(() => new Promise((resolve) => upstream.close(resolve)));
   const token = "hyperbot-model-usage-owner-fixture";
   const workerToken = "hyperbot-model-usage-worker-fixture";
   async function launch() {
-    const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-      HYPERBOT_MODEL: "usage-fixture", HYPERBOT_MODEL_KEY: "fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${upstream.address().port}/v1`,
-      HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-    }, "Hyperbot worker listening at ");
-    const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-      HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-      HYPERBOT_PORT: "0", HYPERBOT_DB: database, HYPERBOT_PROFILE: profile, HYPERBOT_MAX_ACTIVE_RUNS: "4",
-    }, "Hyperbot API listening at ");
+    const worker = await spawnWorker(t, workerToken, { name: "usage-fixture", url: upstream.url });
+    const server = await spawnApi(t, worker, { api: token, worker: workerToken }, database, {
+    HYPERBOT_PROFILE: profile, HYPERBOT_MAX_ACTIVE_RUNS: "4",
+  });
     return { worker, server, client: new HyperbotClient(server.address, token) };
   }
   let { worker, server, client } = await launch();

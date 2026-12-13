@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { createApi } from "../packages/http/dist/api.js";
@@ -12,7 +11,7 @@ import { localAdmin } from "../packages/persistence/dist/access.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { start, stop } from "./support/process.mjs";
+import { testDirectory, start, stop } from "./support/process.mjs";
 
 test("run diagnostics correlate webhook, retry and delivery without logging user or provider data", async (t) => {
   const token = "diagnostics-token-local-secret";
@@ -121,8 +120,7 @@ test("context failure reports its stage without invoking Agent Core", async (t) 
 });
 
 test("real Worker reports provider failure with the run ID and never writes prompt or provider logs", { timeout: 25_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-private-logs-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-private-logs-");
   const prompt = "private-model-prompt-fixture";
   const provider = "sensitive-provider-error-fixture";
   let receivedPrompt = false;
@@ -178,8 +176,7 @@ test("real Worker reports provider failure with the run ID and never writes prom
 });
 
 test("a live lease retains its execution identity when startup interrupts the run", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-execution-diagnostics-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-execution-diagnostics-");
   const path = join(directory, "hyperbot.sqlite");
   let store = new Store(path);
   t.after(() => store.close());
