@@ -440,3 +440,30 @@ Add `examples/group-routing-plugin.mjs` to an application profile to route unmen
 `@hyperbot/group-team` can plan up to four private draft tasks for a coordinator route. The planner selects existing group Bots with a valid Bot grant and can grant a bounded set of read-only tools. Each draft runs in its own Agent Core execution. The planner can accept a draft, reject it, or request one revision. Group members see progress counts and the coordinator's consolidated reply. Draft text enters the coordinator's model context as untrusted evidence. Cancellation stops the outstanding draft work and membership changes revoke access.
 
 `examples/group-team-plugin.mjs` shows how a profile can route a `team:` group request. Plans and draft outcomes are stored with the original coordinator task and recovered after a restart.
+
+## Bounded read programs
+
+A profile extension can register `readProgramPlugin(["lookup", "detail"])`
+from `@hyperbot/execution` to offer `run_read_program` in private chats.
+Choose only side-effect-free text readers. The default and minimal profiles
+omit the plugin. Names in this list must also pass normal run authorization.
+
+A program is a sequence of up to eight calls. It can select a JSON path and
+bind the previous result to an argument. For example, look up an item and
+return its title in one model turn.
+
+```json
+{
+  "steps": [
+    { "name": "lookup", "args": { "query": "book" }, "select": ["items", "0", "id"] },
+    { "name": "detail", "args": {}, "bind": "id", "select": ["title"] }
+  ]
+}
+```
+
+The interpreter accepts data only. It cannot evaluate host code or request
+approvals. A missing grant, invalid argument, non-read effect, unsupported
+result or oversized step stops the program. Inputs and results are limited to
+32,000 characters per step. Each step has a distinct receipt and normal
+execution events. Only the final value returns to the model. Reuse the
+original message idempotency key on retry.

@@ -274,6 +274,7 @@ export type SubagentCommand =
   | { action: "message"; name: string; text: string };
 
 export interface ToolResult {
+  readProgram?: (read: (name: string, args: Record<string, unknown>) => Promise<string>) => Promise<string>;
   subagent?: SubagentCommand;
   /** Notes exposed to the model. The host revalidates these references before continuation. */
   memoryReferences?: readonly { id: string; version: number; text: string }[];
