@@ -13,6 +13,7 @@ import { chromium } from "playwright";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { Store } from "../../../packages/persistence/dist/index.js";
 import { localAdmin } from "../../../packages/persistence/dist/access.js";
+import { archiveNotes, signatureRequest } from "../../../tests/support/buried-preference.mjs";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { start, stop } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
@@ -765,10 +766,10 @@ add("HX-72", "strict output and cancellation isolate a delayed reply", { browser
 add("HX-73", "recall and apply a buried Bot preference in a new conversation", { browser: true }, async env => {
   const marker = `LARK-${randomUUID().slice(0, 8)}`;
   await env.finish(await env.send(`Remember: The cobalt release brief uses the signature ${marker}.`, { ui: true }));
-  for (let i = 0; i < 140; i++) await env.client.addMemory(env.bot.id, `Release archive ${i} uses ordinary filing.`);
+  for (const note of archiveNotes) await env.client.addMemory(env.bot.id, note);
 
   async function check(chatId, ui) {
-    const run = await env.finish(await env.send("Sign a cobalt release brief using my saved signature. Return only the signature.", { chatId, ui }));
+    const run = await env.finish(await env.send(signatureRequest, { chatId, ui }));
     assert.equal(run.output.trim(), marker);
     assert((await env.client.runContext(run.id)).memoryRecall.selectedCount > 0);
     const calls = env.sql("SELECT name, status, content FROM tool_calls WHERE run_id = ? AND name = 'search_bot_memory'", run.id);

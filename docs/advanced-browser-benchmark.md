@@ -623,6 +623,6 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **User request** — Remember a unique signature for cobalt release briefs. In a new conversation, sign the brief using the saved preference and return only the signature.
 
-**Fixture and procedure** — Save a randomly generated signature through Chat, then insert 140 unrelated release notes for the same Bot. Open a new conversation in the browser and request the signature. Repeat through the SDK in a third conversation.
+**Fixture and procedure** — Save a randomly generated signature through Chat, then insert 140 unrelated release notes for the same Bot. Five older archive receipts share words with the request so automatic indexed recall still leaves the cobalt preference for active search. Open a new conversation in the browser and request the signature. Repeat through the SDK in a third conversation.
 
 **Pass criteria** — The initial execution request in the new browser conversation excludes the signature. Check that the Bot actually calls `search_bot_memory`, retrieves a matching note and delivers the exact signature. Verify the visible browser reply, the recalled-note count and a completed tool receipt for both retrievals.
