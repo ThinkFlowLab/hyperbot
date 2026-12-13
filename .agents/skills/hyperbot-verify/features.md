@@ -1,0 +1,17 @@
+# Feature map
+
+Run commands at the workspace root. Use Node 24 and the Worker environment
+from the [quickstart](../../../docs/quickstart.md).
+
+| Surface | Local check | Evidence to retain |
+| --- | --- | --- |
+| Runtime, API or SDK | `pnpm test` and `pnpm docs:sdk` | Enabled and minimal profiles, generated reference diff and client-visible result |
+| Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
+| Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |
+| Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
+| Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
+| Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
+| Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
+| Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
+| GAIA | `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
+| Distribution | `python3 tests/support/release-docs.test.py` | Check the [release matrix](../../../tests/support/release-acceptance.json) against CI for the exact commit |
