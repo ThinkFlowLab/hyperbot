@@ -9,8 +9,8 @@ import test from "node:test";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { bulletinUri, mcpFixture, resourceToolName } from "./support/mcp.mjs";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { spawnApi, spawnWorker, stop } from "./support/process.mjs";
 
 test("native MCP tools enforce grants, approvals, server schema and single write submission", { timeout: 85_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-mcp-test-"));
@@ -18,8 +18,7 @@ test("native MCP tools enforce grants, approvals, server schema and single write
   const token = randomBytes(32).toString("hex");
   const workerToken = randomBytes(32).toString("hex");
   let worker, server;
-  const model = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+  const model = await startFakeModel(t, (body, response) => {
     const reply = body.messages.findLast(({ role }) => role === "tool");
     const input = body.messages.findLast(({ role }) => role === "user").content;
     const tool = input.includes("Append") ? "mcp_bulletin_append" : input.includes("Read notes") ? resourceToolName : "mcp_bulletin_read";
@@ -32,25 +31,18 @@ test("native MCP tools enforce grants, approvals, server schema and single write
     } : { role: "assistant", content: reply?.content ?? "Unavailable." };
     modelReply(response, body, message, { id: randomUUID(), model: "fixture-mcp" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     if (server) await stop(server.child);
     if (worker) await stop(worker.child);
-    await Promise.all([model, fixture.server].map((listener) => new Promise((resolve) => listener.close(resolve))));
+    await new Promise((resolve) => fixture.server.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: "fixture-mcp", HYPERBOT_MODEL_KEY: "loopback-fixture", HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ");
+  worker = await spawnWorker(t, workerToken, { name: "fixture-mcp", url: model.url, key: "loopback-fixture" });
   const runtime = new WorkerRuntime(new URL(worker.address), workerToken);
   await assert.rejects(runtime.discoverMcp({ name: "redirect", url: `http://127.0.0.1:${fixture.server.address().port}/redirect` },
     ["read"], AbortSignal.timeout(12_000)));
   assert.equal(fixture.state.redirectedRequests, 0);
-  const launch = () => start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_DB: fixture.database, HYPERBOT_PROFILE: fixture.profile, HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: token,
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-  }, "Hyperbot API listening at ");
+  const launch = () => spawnApi(t, worker, { api: token, worker: workerToken }, fixture.database, { HYPERBOT_PROFILE: fixture.profile });
   server = await launch();
   let client = new HyperbotClient(server.address, token);
   const create = (input, bot = fixture.allowed) => client.createRun(bot.id, input, randomUUID());
@@ -164,10 +156,7 @@ test("Agent Core MCP supports SSE and local stdio while restricting resource URI
     await rm(directory, { recursive: true, force: true });
   });
   const workerToken = randomBytes(32).toString("hex");
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL: "fixture-mcp", HYPERBOT_MODEL_KEY: "loopback-fixture", HYPERBOT_MODEL_URL: "http://127.0.0.1:1/v1",
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "fixture-mcp", url: "http://127.0.0.1:1/v1", key: "loopback-fixture" });
   const runtime = new WorkerRuntime(new URL(worker.address), workerToken);
   const signal = () => AbortSignal.timeout(13_000);
   const url = `http://127.0.0.1:${fixture.server.address().port}`;

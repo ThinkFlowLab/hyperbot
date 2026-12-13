@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10,23 +8,19 @@ import test from "node:test";
 import { writeProfile } from "./support/profiles.mjs";
 import { openPersonalBot } from "../examples/personal-profile.mjs";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwN1/1HwAEGQIobSx3vgAAAABJRU5ErkJggg==";
 
 test("HX-56 concurrent Bot profile edits keep the computer and frozen models across a Worker restart", { timeout: 45_000 }, async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "hyperbot-profiles-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const model = createServer(async (request, response) => {
+  const folder = await testDirectory(t, "hyperbot-profiles-");
+  const model = await startFakeModel(t, (body, response, request) => {
     if (request.method === "GET" && request.url === "/v1/models") {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data:
         ["profile-fixture", "explicit-chat", "replacement-default", "excluded-model"].map((id) => ({ id, privateData: "internal" })) }));
       return;
     }
-    const parts = [];
-    for await (const part of request) parts.push(part);
-    const body = JSON.parse(Buffer.concat(parts));
     const system = body.messages.find(({ role }) => role === "system")?.content;
     const user = body.messages.findLast(({ role }) => role === "user")?.content;
     const input = user?.startsWith("{") ? JSON.parse(user).current_request : user;
@@ -40,14 +34,9 @@ test("HX-56 concurrent Bot profile edits keep the computer and frozen models acr
     modelReply(response, body, message, { id: randomUUID(), model: body.model,
       usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
   const token = "profile-api-test-token-local";
   const workerToken = "profile-worker-test-token-local";
-  const openWorker = (defaultModel = "profile-fixture") => start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", HYPERBOT_MODEL: defaultModel,
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL_KEY: "loopback-fixture",
-  }, "Hyperbot worker listening at ");
+  const openWorker = (defaultModel = "profile-fixture") => spawnWorker(t, workerToken, { name: defaultModel, url: model.url, key: "loopback-fixture" });
   let worker = await openWorker();
   const database = join(folder, "hyperbot.sqlite");
   const extension = join(folder, "catalog.mjs");
@@ -61,10 +50,9 @@ test("HX-56 concurrent Bot profile edits keep the computer and frozen models acr
         } });
       } }],
   };`);
-  const openHost = async () => start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_DB: database, HYPERBOT_PROFILE: await writeProfile(folder, [extension]),
-  }, "Hyperbot API listening at ");
+  const openHost = async () => spawnApi(t, worker, { api: token, worker: workerToken }, database, {
+    HYPERBOT_PROFILE: await writeProfile(folder, [extension]),
+  });
   let host = await openHost();
   let client = new HyperbotClient(host.address, token);
   const { botTools } = await client.capabilities();

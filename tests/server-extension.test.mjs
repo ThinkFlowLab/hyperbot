@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -20,8 +19,8 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { agentServices, KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { activatePlugins, pluginCollection, pluginService } from "../packages/runtime/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { modelReply } from "./support/openai.mjs";
-import { start, stop } from "./support/process.mjs";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { testDirectory, spawnWorker, start, stop } from "./support/process.mjs";
 
 async function until(check) {
   const signal = AbortSignal.timeout(10_000);
@@ -105,8 +104,7 @@ test("a profile can replace conversation storage while retaining the SQLite tran
 });
 
 test("a context policy can compose the installed Agent Core summarizer", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-context-factory-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-context-factory-");
   const module = join(directory, "context.mjs");
   const core = new URL("../packages/core/dist/index.js", import.meta.url);
   await writeFile(module, `import { agentServices } from ${JSON.stringify(core.href)};
@@ -201,8 +199,7 @@ test("server extensions can offer tools scoped to one authorized run and receive
 });
 
 test("an incompatible extension prevents the normal server entry point from accepting requests", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-extension-invalid-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-extension-invalid-");
   const path = join(directory, "bad.mjs");
   await writeFile(path, 'export default { apiVersion: 2, id: "test-module", version: "1" };');
   await assert.rejects(start(t, process.execPath, "apps/server/dist/main.js", {
@@ -259,15 +256,11 @@ test("an incompatible extension prevents the normal server entry point from acce
 });
 
 test("HX-47 restarting with replacement plugins preserves grants and binds approvals to the original tool module", { timeout: 65_000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "hyperbot-extension-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory(t, "hyperbot-extension-");
   const dbPath = join(directory, "hyperbot.sqlite");
   const scheduleFlag = join(directory, "enable-schedules");
   const requests = [];
-  const model = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
+  const model = await startFakeModel(t, (body, response) => {
     const input = body.messages.findLast(({ role }) => role === "user").content;
     const context = input.startsWith("{") ? JSON.parse(input) : { current_request: input };
     requests.push({ body, context });
@@ -287,14 +280,9 @@ test("HX-47 restarting with replacement plugins preserves grants and binds appro
     }
     modelReply(response, body, answer, { id: `extension-${requests.length}`, model: "extension-fixture" });
   });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => model.close(resolve)));
   const apiToken = "fixture-extension-admin-token";
   const workerToken = "fixture-extension-worker-token";
-  const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
-    HYPERBOT_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`, HYPERBOT_MODEL: "extension-fixture",
-    HYPERBOT_MODEL_KEY: "loopback", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0",
-  }, "Hyperbot worker listening at ");
+  const worker = await spawnWorker(t, workerToken, { name: "extension-fixture", url: model.url, key: "loopback" });
   const launch = (options = {}) => start(t, process.execPath, "apps/server/dist/main.js", {
     HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken,
     HYPERBOT_WORKER_URL: worker.address, HYPERBOT_DB: dbPath,
