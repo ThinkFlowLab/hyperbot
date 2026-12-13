@@ -54,6 +54,7 @@ export interface Memory {
   version: number;
   createdAt: string | null;
   updatedAt: string | null;
+  expiresAt?: string;
   createdFrom: MemorySource;
   updatedFrom: MemorySource;
 }
