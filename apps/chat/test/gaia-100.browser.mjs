@@ -214,7 +214,7 @@ test("GAIA-inspired Hyperbot browser workflows", { timeout: 2_000_000 }, async (
   assert(selected.length);
   await mkdir(recordingRoot, { recursive: true });
   await writeFile(join(recordingRoot, "case-plan.json"), JSON.stringify(selected.map(entry =>
-    ({ id: entry.id, category: entry.category, level: entry.level, input: casePrompt(entry, model.mode === "live"),
+    ({ id: entry.id, kind: entry.kind, category: entry.category, level: entry.level, input: casePrompt(entry, model.mode === "live"),
       expected: expectedOutcome(entry, model), file: entry.file })), null, 2) + "\n");
   const realDesktop = selected.some(entry => entry.kind === "desktop");
   const state = await startAcceptance(t, { realDesktop, model });

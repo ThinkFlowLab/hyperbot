@@ -1,5 +1,34 @@
 # Hyperbot GAIA 2023 validation results
 
+## Cost per accepted answer
+
+For each attempt, `scores.csv` reports admitted requests, uncached input,
+cached input and output tokens. `summary.json` records the ratio of totals.
+One accepted task requires a correct official score and a matching reply in
+Chromium. Incorrect answers and failed runs contribute their full measured
+cost and zero acceptances.
+
+For a reproducible comparison, weight uncached input by 1, cached input by
+0.1 and output by 3. Sum these weighted tokens over all scored tasks, then
+divide once by the number accepted. These fixed weights describe a comparison
+metric. Use provider prices separately for billing. Request counts are
+reported without a token weight.
+
+Missing usage, including an unknown cache split, makes the ratio unavailable.
+Zero acceptances also yield a null ratio. Harness errors, interruptions,
+cancellations and timeouts have their own infrastructure totals. Inspect these
+alongside the score. Keep retries in their own attempt directories.
+
+Compare complete first passes with matching evaluation conditions. Set
+`HYPERBOT_GAIA_MIN_CORRECT` to the baseline correct count for the quality
+gate. Claim savings only if the gate passes, the first-pass score is at least
+the baseline, both measurements are complete and the ratio decreases.
+
+For a live GAIA-inspired browser acceptance run, use
+`python tests/support/gaia-official.py acceptance test-results/gaia-100/cases`.
+It writes `cost.json` with one row per planned case, including reviewer calls
+on handoffs. Only passing cases earn credit. Missing receipts prevent a ratio.
+
 ## December 3 local no-computer run
 
 The local run on December 3, 2026 scored **129/165 (78.18%)** between 16:27:30 and 17:27:23 China Standard Time. All 165 cases recorded real model calls. The runner recorded 160 successful runs, four failures, and one interruption. Offline rescoring reproduced the original case grades against the pinned GAIA validation split and official scorer. [Sanitized per-case scores](2026-12-03-no-computer-scores.csv)

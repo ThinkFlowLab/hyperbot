@@ -3,6 +3,7 @@
 import csv
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -11,6 +12,32 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_acceptance_counts_handoff_and_missing_evidence(self):
+        acceptance = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["acceptance"]
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            plan = [{"id": "HB-001", "kind": "handoff"}]
+            (root / "case-plan.json").write_text(json.dumps(plan))
+            (root / "HB-001").mkdir()
+            usage = dict(calls=1, measuredCalls=1, inputTokens=10, outputTokens=3, cachedInputTokens=0)
+            case = dict(status="passed", evidence=dict(modelUsage=usage, reviewer=dict(usage=usage)))
+            (root / "HB-001/result.json").write_text(json.dumps(case))
+            acceptance(root)
+            self.assertEqual(json.loads((root / "cost.json").read_text())["cases"][0]["weighted_tokens"], 38)
+            (root / "case-plan.json").write_text(json.dumps(plan + [{"id": "HB-002"}]))
+            acceptance(root)
+            self.assertIsNone(json.loads((root / "cost.json").read_text())["efficiency"]["weighted_tokens_per_accepted"])
+
+    def test_unknown_cache_and_zero_acceptances_suppress_the_ratio(self):
+        scoring = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))
+        usage = dict(calls=1, measuredCalls=1, inputTokens=10, outputTokens=3)
+        row = dict(correct=True, browser_verified=True, **scoring["token_cost"](usage))
+        self.assertIsNone(scoring["efficiency"]([row])["weighted_tokens_per_accepted"])
+        row.update(scoring["token_cost"](dict(usage, cachedInputTokens=0)))
+        self.assertEqual(scoring["efficiency"]([row])["weighted_tokens_per_accepted"], 19)
+        row["browser_verified"] = False
+        self.assertIsNone(scoring["efficiency"]([row])["weighted_tokens_per_accepted"])
+
     def test_partial_retry_cannot_replace_the_first_pass_or_disclose_private_values(self):
         private = "PRIVATE_REFERENCE_AND_QUESTION"
         with TemporaryDirectory() as directory:
@@ -32,7 +59,9 @@ class OfficialGaiaScoringTest(unittest.TestCase):
             def receipt(destination, index, state, answer):
                 entry = questions[index]
                 result = {"id": entry["id"], "level": entry["level"], "state": state,
-                          "answer": answer, "elapsedMs": 1000, "usage": {"calls": 1},
+                          "answer": answer, "elapsedMs": 1000, "browserVerified": state == "succeeded",
+                          "usage": {"calls": 1, "measuredCalls": 1, "inputTokens": 20,
+                                    "cachedInputTokens": 10, "outputTokens": 3},
                           "error": private, "recording": private, "timings": [private]}
                 (destination / "outcomes" / f'{entry["id"]}.json').write_text(json.dumps(result))
 
@@ -48,12 +77,16 @@ class OfficialGaiaScoringTest(unittest.TestCase):
             for index in range(1, len(questions)):
                 receipt(root, index, "succeeded", private)
             receipt(retry, 0, "succeeded", private)
+            receipt(retry, 1, "timed_out", None)
             for options, output, correct, attempt, finished in [
-                ((), root, 164, 1, 165), (("--attempt", "2"), retry, 1, 2, 1),
+                ((), root, 164, 1, 165), (("--attempt", "2"), retry, 1, 2, 2),
             ]:
                 scored = score(*options)
                 self.assertEqual(scored.returncode, 0, scored.stderr)
                 summary = json.loads(scored.stdout)
+                self.assertAlmostEqual(summary["efficiency"]["weighted_tokens_per_accepted"],
+                                       20 * 165 / 164 if attempt == 1 else 20)
+                self.assertEqual(summary["infrastructure"]["tasks"], attempt - 1)
                 self.assertEqual((summary["correct"], summary["attempt"], summary["finished"]),
                                  (correct, attempt, finished))
                 for path in [output / "summary.json", output / "scores.csv"]:
@@ -62,6 +95,8 @@ class OfficialGaiaScoringTest(unittest.TestCase):
                     rows = list(csv.DictReader(stream))
                 self.assertEqual(len(rows), finished)
                 self.assertEqual(rows[0]["correct"], str(attempt == 2))
+                self.assertEqual([rows[0][k] for k in ("requests", "uncached_input", "cached_input", "output_tokens")],
+                                 ["1", "10", "10", "3"])
                 self.assertEqual(rows[0]["recorded"], "False")
             self.assertEqual(json.loads((root / "summary.json").read_text())["correct"], 164)
             self.assertNotEqual(score("--attempt", "3").returncode, 0)
