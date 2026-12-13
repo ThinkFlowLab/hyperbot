@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { spawn } from "node:child_process";
@@ -49,17 +52,31 @@ export async function start(testContext, executable, file, env, label, { include
   return { child, address, diagnostics: () => includeDiagnostics ? stdout + stderr : "" };
 }
 
-export async function launchStack(t, {
-  model, database, profile, env = {}, tokens = {}, python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
-}) {
-  const { api = randomUUID(), worker: workerToken = randomUUID() } = tokens;
-  const worker = await start(t, python, "packages/agent-core/worker/worker.py", {
+export async function testDirectory(t, prefix) {
+  const directory = await mkdtemp(join(tmpdir(), prefix));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+export function spawnWorker(t, token, model, env, python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", options) {
+  return start(t, python, "packages/agent-core/worker/worker.py", {
     HYPERBOT_MODEL: model.name, HYPERBOT_MODEL_URL: model.url, HYPERBOT_MODEL_KEY: model.key ?? "fixture",
-    HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: "0", ...env.worker,
-  }, "Hyperbot worker listening at ");
-  const server = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_API_TOKEN: api, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: worker.address,
-    HYPERBOT_DB: database, HYPERBOT_PORT: "0", ...(profile !== undefined && { HYPERBOT_PROFILE: profile }), ...env.server,
-  }, "Hyperbot API listening at ");
+    HYPERBOT_WORKER_TOKEN: token, HYPERBOT_WORKER_PORT: "0", ...env,
+  }, "Hyperbot worker listening at ", options);
+}
+
+export function spawnApi(t, worker, tokens, database, env, options) {
+  return start(t, process.execPath, "apps/server/dist/main.js", {
+    HYPERBOT_API_TOKEN: tokens.api, HYPERBOT_WORKER_TOKEN: tokens.worker, HYPERBOT_WORKER_URL: worker.address,
+    HYPERBOT_DB: database, HYPERBOT_PORT: "0", ...env,
+  }, "Hyperbot API listening at ", options);
+}
+
+export async function launchStack(t, { model, database, profile, env = {}, tokens = {}, python }) {
+  const { api = randomUUID(), worker: workerToken = randomUUID() } = tokens;
+  const worker = await spawnWorker(t, workerToken, model, env.worker, python);
+  const server = await spawnApi(t, worker, { api, worker: workerToken }, database, {
+    ...(profile !== undefined && { HYPERBOT_PROFILE: profile }), ...env.server,
+  });
   return { client: new HyperbotClient(server.address, api), server, worker };
 }
