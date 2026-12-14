@@ -464,6 +464,13 @@ and cannot make identical evidence look new. After two consecutive reads
 without new evidence, the Worker suggests switching sources or answering.
 The model can ignore this advice. Retrieval and model budgets still apply.
 
+A batch of webpages counts as one read. A new attachment ID alone adds
+no evidence. The Worker uses the page summaries when every page is
+unavailable, invalid, over budget or explicitly reports zero new evidence.
+A single fresh page breaks the streak. An incomplete summary cannot
+establish that a batch made no progress. The model still receives the
+original attachment ID and JSON, and can inspect the saved pages.
+
 After building, run `node --test tests/web-read-progress.test.mjs`. The local
 fixture issues three equivalent searches. The provider receives one lookup
 and the model follows the notice before issuing a fourth request. A fresh

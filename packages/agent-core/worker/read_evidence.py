@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+import re
 
 from openjiuwen.core.foundation.llm import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA, ToolMessage, UserMessage
 
@@ -23,6 +24,32 @@ def read_tool_names(request):
     entries = catalog.entries if catalog else ()
     return frozenset(tool.name for tool in (*request.tools, *entries)
                      if tool.effect == "read" and tool.name not in RESULT_NAVIGATION)
+
+
+def batch_without_evidence(text):
+    header, _, body = text.partition("\n")
+    if not re.fullmatch(r"Artifact ID: [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", header):
+        return False
+    try:
+        summary = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    pages = summary.get("pages") if isinstance(summary, dict) else None
+    if not isinstance(pages, list) or not 1 <= len(pages) <= 16:
+        return False
+    for page in pages:
+        if not isinstance(page, dict):
+            return False
+        status = page.get("status")
+        if status in ("invalid_url", "unavailable", "retrieval_budget_exhausted"):
+            continue
+        evidence = page.get("evidence")
+        if status != "ok" or not isinstance(evidence, dict):
+            return False
+        added = evidence.get("new")
+        if type(added) is not int or added != 0:
+            return False
+    return True
 
 
 def classify_receipt(ok, text, tool=None):
@@ -75,8 +102,12 @@ def classify_receipt(ok, text, tool=None):
 
 
 def read_receipt_message(run_id, tool, call_id, ok, text):
-    status, fingerprint = classify_receipt(ok, text, tool)
-    notice = {"empty": EMPTY_MESSAGE, "read_failed": FAILED_MESSAGE, "no_new_evidence": NO_NEW_MESSAGE}.get(status)
+    if ok and tool == "fetch_webpage" and text.startswith("Artifact ID: ") and batch_without_evidence(text):
+        # Keep the artifact header and JSON intact. PersistentAgent carries the progress signal in metadata.
+        status, fingerprint, notice = "no_new_evidence", None, None
+    else:
+        status, fingerprint = classify_receipt(ok, text, tool)
+        notice = {"empty": EMPTY_MESSAGE, "read_failed": FAILED_MESSAGE, "no_new_evidence": NO_NEW_MESSAGE}.get(status)
     if notice:
         try:
             payload = json.loads(text)

@@ -36,9 +36,11 @@ test("the model receives a progress warning after unavailable or duplicate webpa
     if (queries) {
       const stalled = body.messages.some(entry => entry.role === "user" && entry.content.includes("Hyperbot read progress:"));
       const query = queries[step];
+      const batch = Array.isArray(query);
+      const params = batch ? { urls: query.map(path => `https://example.net/${path}`) } : { queries: [query] };
       const message = query && !stalled ? { role: "assistant", content: null, tool_calls: [{
-        id: `search-${step}`, type: "function", function: { name: "web_search",
-          arguments: JSON.stringify({ queries: [query] }) },
+        id: `search-${step}`, type: "function", function: { name: batch ? "fetch_webpage" : "web_search",
+          arguments: JSON.stringify(params) },
       }] } : { role: "assistant", content: stalled ? "Stop repeated lookups." : "No notice." };
       modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
       return;
@@ -94,7 +96,8 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   const result = await client.waitForRun(execution.run.id, undefined, AbortSignal.timeout(25_000));
   assert.equal(result.output, "Research finished.", worker.diagnostics());
   assert.equal(inputs.length, 7);
-  const lastReceipt = index => JSON.parse(inputs[index].findLast(message => message.role === "tool").content);
+  const lastContent = index => inputs[index].findLast(message => message.role === "tool").content;
+  const lastReceipt = index => JSON.parse(lastContent(index));
   const receipts = inputs.slice(1).map((_, index) => lastReceipt(index + 1));
   assert.deepEqual(receipts.map(receipt => receipt.status), [
     "unavailable", "unavailable", "ok", "ok", "ok", "retrieval_budget_exhausted",
@@ -108,7 +111,7 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   assert.match(receipts[0].hyperbot_read_receipt, /read failed/);
   assert.match(receipts[5].hyperbot_read_receipt, /empty result/);
 
-  async function checkSearch(sequence) {
+  async function checkSearch(sequence, parse = lastReceipt) {
     queries = sequence;
     inputs.length = 0;
     const submission = await client.submitHostExecution({ version: 1, externalId: randomUUID(), input: "Find the report.",
@@ -116,7 +119,7 @@ test("the model receives a progress warning after unavailable or duplicate webpa
       context: { revision: "fixture-v1", history: [] } });
     const final = await client.waitForRun(submission.run.id, undefined, AbortSignal.timeout(20_000));
     assert.equal(final.output, "Stop repeated lookups.", worker.diagnostics());
-    return inputs.slice(1).map((_, index) => lastReceipt(index + 1));
+    return inputs.slice(1).map((_, index) => parse(index + 1));
   }
   const repeats = await checkSearch(["report", "Report", "report", "unnecessary"]);
   assert.deepEqual(searches, ["report"]);
@@ -127,4 +130,21 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   assert.equal(changed[2].untrustedSources[0].snippet, "Revised");
   assert.match(changed[3].hyperbot_read_receipt, /empty result/);
   assert.match(changed[4].hyperbot_read_receipt, /read failed/);
+
+  const batches = await checkSearch([
+    ["blocked-a", "blocked-b"], ["body", "blocked-a"],
+    ["body", "blocked-b"], ["body", "blocked-b", "beyond-limit"], ["unnecessary"],
+  ], lastContent);
+  assert.equal(batches.length, 4, "one fresh page resets the first stall, then two stale batches trigger the notice");
+  const ids = new Set();
+  const summaries = batches.map(text => {
+    const [header, json] = text.split("\n");
+    assert.match(header, /^Artifact ID: [a-f0-9-]{36}$/);
+    ids.add(header);
+    assert.equal(text, header + "\n" + json);
+    return JSON.parse(json).pages;
+  });
+  assert.equal(ids.size, 4);
+  assert.deepEqual(summaries.map(pages => pages[0].evidence?.new), [undefined, 1, 0, 0]);
+  assert.deepEqual(summaries.at(-1).map(page => page.status), ["ok", "unavailable", "retrieval_budget_exhausted"]);
 });
