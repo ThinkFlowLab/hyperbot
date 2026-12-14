@@ -76,7 +76,9 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
     if (result.runId) await client.cancelRun(result.runId).catch(() => {});
   } finally {
     if (result.runId) {
-      result.usage = (await client.runUsage(result.runId).catch(() => undefined))?.totals;
+      const usage = await client.runUsage(result.runId).catch(() => undefined);
+      result.usage = usage?.totals;
+      result.usageByPurpose = usage?.buckets;
       try {
         const db = new DatabaseSync(dbPath, { readOnly: true });
         try {
