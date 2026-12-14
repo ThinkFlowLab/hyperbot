@@ -116,10 +116,19 @@ function attachmentLocation(parameters) {
   return JSON.stringify([artifact_id, member, offset]);
 }
 
+function pageProgress(evidence) {
+  const { observed, new: added } = evidence ?? {};
+  if (!Number.isSafeInteger(observed) || !Number.isSafeInteger(added)
+    || added < 0 || added > observed) return "unknown";
+  if (added > 0) return "fresh";
+  return observed === 0 ? "empty" : "repeated";
+}
+
 export function evidenceOutcomes(result, receipts) {
   const locations = new Set();
   const attachmentReads = { distinct: 0, repeated: 0, unclassified: 0 };
   const research = { new: 0, repeated: 0, empty: 0, unavailable: 0, budgetExhausted: 0 };
+  const pageEvidence = { fresh: 0, repeated: 0, empty: 0, unknown: 0 };
   const webReads = {};
   const failed = { failed: 0, denied: 0, unknown: 0 };
   for (const receipt of pageReceipts(receipts)) {
@@ -146,15 +155,22 @@ export function evidenceOutcomes(result, receipts) {
     else if (unavailable.has(data.status)) research.unavailable++;
     else if (data.status === "empty") research.empty++;
     else if (data.status === "ok") {
-      const progress = receipt.name === "fetch_webpage"
-        ? (data.reused === true ? 0 : 1)
-        : data.research?.newSources;
+      if (receipt.name === "fetch_webpage") {
+        const outcome = pageProgress(data.evidence);
+        pageEvidence[outcome]++;
+        if (outcome !== "unknown") research[outcome === "fresh" ? "new" : outcome]++;
+        // Earlier receipts used URL reuse as a proxy in the combined research totals.
+        else if (!Object.hasOwn(data, "evidence")) research[data.reused === true ? "repeated" : "new"]++;
+        continue;
+      }
+      const progress = data.research?.newSources;
       if (progress === 0) research.repeated++;
       else if (Number.isSafeInteger(progress) && progress > 0) research.new += progress;
     }
   }
   return {
     research,
+    pageEvidence,
     attachmentReads,
     webReads,
     toolFailures: failed,

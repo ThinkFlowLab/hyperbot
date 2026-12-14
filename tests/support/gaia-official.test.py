@@ -14,6 +14,16 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_page_counts_reconcile_with_ok_pages_and_preserve_missing_telemetry(self):
+        counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["page_counts"]
+        empty = dict(fresh=0, repeated=0, empty=0, unknown=0)
+        self.assertEqual(list(counts(dict(webReads={}, pageEvidence=empty)).values()), [0] * 4)
+        for evidence in [dict(pageEvidence=empty), dict(webReads={}),
+                         dict(webReads={"fetch_webpage": {"ok": 1}}, pageEvidence=empty),
+                         dict(webReads={}, pageEvidence=dict(empty, fresh=False)),
+                         dict(webReads={}, pageEvidence=dict(empty, fresh=1, repeated=-1))]:
+            self.assertEqual(list(counts(evidence).values()), [None] * 4)
+
     def test_unreconciled_attachment_counts_are_missing(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["attachment_counts"]
         empty = dict(distinct=0, repeated=0, unclassified=0)
@@ -118,6 +128,8 @@ sys.exit({exit_code})
                     result["tools"] = [{"name": "read_artifact", "status": status}
                                        for status in ["complete"] * 6 + ["failed"]]
                     result["evidence"] = {"delivery": "verified" if state == "succeeded" else "not_reached",
+                                          "webReads": {"fetch_webpage": {"ok": 7, "unavailable": 3}},
+                                          "pageEvidence": dict(fresh=1, repeated=2, empty=0, unknown=4, extra=private),
                                           "attachmentReads": dict(distinct=3, repeated=2, unclassified=1, extra=private)}
                 (destination / "outcomes" / f'{entry["id"]}.json').write_text(json.dumps(result))
 
@@ -156,6 +168,9 @@ sys.exit({exit_code})
                 self.assertEqual([rows[0][k] for k in ("requests", "uncached_input", "cached_input", "output_tokens")],
                                  ["1", "10", "10", "3"])
                 self.assertEqual(rows[0]["recorded"], "False")
+                pages = ("fresh_web_pages", "repeated_web_pages", "empty_web_pages", "unknown_web_pages")
+                self.assertEqual([rows[0][k] for k in pages], ["1", "2", "0", "4"])
+                self.assertEqual([rows[1][k] for k in pages], [""] * 4)
                 columns = ("distinct_attachment_reads", "repeated_attachment_reads", "unclassified_attachment_reads")
                 self.assertEqual(rows[0]["attachment_read_calls"], "6")
                 self.assertEqual([rows[0][k] for k in columns], ["3", "2", "1"])

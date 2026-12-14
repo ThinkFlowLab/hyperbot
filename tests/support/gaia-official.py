@@ -117,14 +117,23 @@ def acceptance(directory):
     print(json.dumps(report["efficiency"]))
 
 
+def reconciled_counts(counts, keys, total, suffix):
+    valid = (isinstance(counts, dict) and type(total) is int
+             and all(type(counts.get(key)) is int and counts[key] >= 0 for key in keys)
+             and sum(counts[key] for key in keys) == total)
+    return {f"{key}_{suffix}": counts[key] if valid else None for key in keys}
+
+
 def attachment_counts(evidence, completed):
-    keys = ("distinct", "repeated", "unclassified")
-    counts = evidence.get("attachmentReads")
-    if not (isinstance(counts, dict)
-            and all(type(counts.get(key)) is int and counts[key] >= 0 for key in keys)
-            and sum(counts[key] for key in keys) == completed):
-        return {f"{key}_attachment_reads": None for key in keys}
-    return {f"{key}_attachment_reads": counts[key] for key in keys}
+    return reconciled_counts(evidence.get("attachmentReads"), ("distinct", "repeated", "unclassified"),
+                             completed, "attachment_reads")
+
+
+def page_counts(evidence):
+    outcomes = evidence.get("webReads")
+    successful = outcomes.get("fetch_webpage", {}).get("ok", 0) if isinstance(outcomes, dict) else None
+    return reconciled_counts(evidence.get("pageEvidence"), ("fresh", "repeated", "empty", "unknown"),
+                             successful, "web_pages")
 
 
 def score(directory, partial=False, attempt=1):
@@ -184,6 +193,7 @@ def score(directory, partial=False, attempt=1):
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
                          "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
+                         **page_counts(evidence),
                          **attachment_counts(evidence, calls["read_artifact"]),
                          **token_cost(result.get("usage") or {}),
                          "model_calls": (result.get("usage") or {}).get("calls", 0), "browser_verified": result.get("browserVerified", False),
