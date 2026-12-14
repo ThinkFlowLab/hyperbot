@@ -1,5 +1,20 @@
 # Hyperbot GAIA 2023 validation results
 
+## Attribute model usage by purpose
+
+For each task in `scores.csv`, compare `agent_calls` and
+`agent_weighted_tokens` with the same two metrics for `context_compaction`,
+`memory_capture` and `reply_opening`. Each pair comes from one purpose in
+the SDK run usage report. It counts admitted model requests and applies
+the same input, cache and output weights as the task total. These columns
+partition that total. Adding them to it would double-count the work.
+
+A zero indicates an unused purpose in a reconciled report. All eight cells
+are blank for older exports or when purpose data is missing, incomplete,
+duplicated, unrecognized or inconsistent with the task totals. Compare high
+usage with page and attachment counts. Purpose totals alone cannot identify
+the cause of a wrong answer or the order of individual calls.
+
 ## Inspect page evidence
 
 In `scores.csv`, compare each task's model usage with its successful

@@ -14,6 +14,25 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_purpose_costs_require_complete_matching_sdk_buckets(self):
+        costs = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["purpose_costs"]
+        unit = dict(calls=1, measuredCalls=1, inputTokens=10, cachedInputTokens=3, outputTokens=2)
+        totals = {key: value * 4 for key, value in unit.items()}
+        purposes = ["agent", "context_compaction", "reply_opening", "memory_capture"]
+        buckets = [dict(unit, key=key) for key in purposes]
+        result = costs(totals, buckets)
+        for key in purposes:
+            self.assertEqual(result[key + "_calls"], 1)
+            self.assertEqual(result[key + "_weighted_tokens"], 13.3)
+        for invalid in [None, {}, [], [dict(totals, key="private")], [dict(totals, key=[])],
+                        [dict(totals, key="agent", cachedInputTokens=None)],
+                        [dict(totals, key="agent", outputTokens=9)],
+                        [dict(totals, key="agent", measuredCalls=3)],
+                        [dict(unit, key="agent")] * 4,
+                        [dict(unit, key="agent", measuredCalls=True), *buckets[1:]]]:
+            self.assertEqual(list(costs(totals, invalid).values()), [None] * 8)
+        self.assertEqual(list(costs(dict(totals, cachedInputTokens=None), buckets).values()), [None] * 8)
+
     def test_page_counts_reconcile_with_ok_pages_and_preserve_missing_telemetry(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["page_counts"]
         empty = dict(fresh=0, repeated=0, empty=0, unknown=0)
@@ -125,6 +144,8 @@ sys.exit({exit_code})
                                     "cachedInputTokens": 10, "outputTokens": 3},
                           "error": private, "recording": private, "timings": [private]}
                 if index == 0:
+                    purpose = "agent" if destination == root else "context_compaction"
+                    result["usageByPurpose"] = [dict(result["usage"], key=purpose, extra=private)]
                     result["tools"] = [{"name": "read_artifact", "status": status}
                                        for status in ["complete"] * 6 + ["failed"]]
                     result["evidence"] = {"delivery": "verified" if state == "succeeded" else "not_reached",
@@ -168,6 +189,12 @@ sys.exit({exit_code})
                 self.assertEqual([rows[0][k] for k in ("requests", "uncached_input", "cached_input", "output_tokens")],
                                  ["1", "10", "10", "3"])
                 self.assertEqual(rows[0]["recorded"], "False")
+                purpose = "agent" if attempt == 1 else "context_compaction"
+                self.assertEqual(rows[0][purpose + "_calls"], "1")
+                self.assertEqual(float(rows[0][purpose + "_weighted_tokens"]), 20)
+                self.assertEqual(rows[0]["memory_capture_calls"], "0")
+                self.assertEqual(rows[1]["agent_calls"], "")
+                self.assertEqual(rows[1]["context_compaction_weighted_tokens"], "")
                 pages = ("fresh_web_pages", "repeated_web_pages", "empty_web_pages", "unknown_web_pages")
                 self.assertEqual([rows[0][k] for k in pages], ["1", "2", "0", "4"])
                 self.assertEqual([rows[1][k] for k in pages], [""] * 4)

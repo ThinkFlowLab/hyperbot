@@ -66,6 +66,33 @@ def token_cost(usage):
             "output_tokens": outputs, "weighted_tokens": weighted}
 
 
+def purpose_costs(usage, buckets):
+    purposes = ("agent", "context_compaction", "memory_capture", "reply_opening")
+    missing = {f"{key}_{metric}": None for key in purposes for metric in ("calls", "weighted_tokens")}
+    if not isinstance(buckets, list) or not buckets or len(buckets) > len(purposes):
+        return missing
+    total = token_cost(usage)
+    if total["weighted_tokens"] is None:
+        return missing
+    breakdown = {}
+    for bucket in buckets:
+        if not isinstance(bucket, dict):
+            return missing
+        key = bucket.get("key")
+        if key not in purposes or key in breakdown:
+            return missing
+        cost = token_cost(bucket)
+        if cost["weighted_tokens"] is None:
+            return missing
+        breakdown[key] = cost
+    # Compare integer counters before applying fractional cache weights.
+    for field in ("requests", "uncached_input", "cached_input", "output_tokens"):
+        if sum(item[field] for item in breakdown.values()) != total[field]:
+            return missing
+    return {f"{key}_{metric}": breakdown.get(key, {}).get(field, 0)
+            for key in purposes for metric, field in (("calls", "requests"), ("weighted_tokens", "weighted_tokens"))}
+
+
 def latency(rows):
     elapsed = [row.get("elapsed_ms") for row in rows]
     timed = sorted(ms for ms in elapsed if type(ms) is int and ms >= 0)
@@ -196,6 +223,7 @@ def score(directory, partial=False, attempt=1):
                          **page_counts(evidence),
                          **attachment_counts(evidence, calls["read_artifact"]),
                          **token_cost(result.get("usage") or {}),
+                         **purpose_costs(result.get("usage") or {}, result.get("usageByPurpose")),
                          "model_calls": (result.get("usage") or {}).get("calls", 0), "browser_verified": result.get("browserVerified", False),
                          "recorded": (results / video).is_file()})
     if not partial and attempt == 1 and len(rows) != len(questions):
