@@ -1,5 +1,23 @@
 # Hyperbot GAIA 2023 validation results
 
+## Inspect page evidence
+
+In `scores.csv`, compare each task's model usage with its successful
+`fetch_webpage` results. A batch contributes one result per page with
+status `ok`. These columns contain counts only.
+
+- `fresh_web_pages` counts pages with at least one new body or record.
+- `repeated_web_pages` counts pages with observations but no new evidence.
+- `empty_web_pages` counts successful pages with zero observations.
+- `unknown_web_pages` counts pages with missing or invalid evidence counts.
+
+The four counts must add up to the number of successful pages for that
+task. Blank columns indicate a missing or inconsistent breakdown. Previous
+scores cannot supply it. An unreadable batch remains unclassified under
+`web_read_outcomes`. The combined `research_evidence` totals also include
+search results and retain the URL reuse estimate for legacy pages without
+an evidence field. A fresh page does not establish relevance or correctness.
+
 ## Inspect repeated attachment reads
 
 For each task in `scores.csv`, compare `attachment_read_calls` with the sum

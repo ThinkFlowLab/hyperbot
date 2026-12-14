@@ -76,6 +76,7 @@ test("evidence distinguishes repeated research, provider failures and Chat deliv
   ]);
   assert.deepEqual(result, {
     research: { new: 2, repeated: 1, empty: 1, unavailable: 1, budgetExhausted: 1 },
+    pageEvidence: { fresh: 0, repeated: 0, empty: 0, unknown: 1 },
     attachmentReads: { distinct: 0, repeated: 0, unclassified: 0 },
     webReads: { fetch_webpage: { ok: 1, unavailable: 1, retrieval_budget_exhausted: 1 } },
     toolFailures: { failed: 0, denied: 0, unknown: 1 },
@@ -105,6 +106,23 @@ test("batch retrieval telemetry counts each source and preserves individual fail
   const result = evidenceOutcomes({ state: "succeeded", browserVerified: true }, [receipt]);
   assert.deepEqual(result.webReads.fetch_webpage, { ok: 2, unavailable: 1 });
   assert.deepEqual(result.research, { new: 1, repeated: 1, empty: 0, unavailable: 1, budgetExhausted: 0 });
+});
+
+test("GAIA counts evidence per successful page even when different URLs return the same records", () => {
+  const page = evidence => ({ status: "ok", evidence, reused: false, requestedUrl: "https://private.example" });
+  const reply = content => ({ name: "fetch_webpage", status: "complete", content });
+  const pages = [page({ observed: 3, new: 0 }), page({ observed: 0, new: 0 }), { status: "unavailable" }];
+  const result = evidenceOutcomes({}, [
+    reply(JSON.stringify(page({ observed: 4, new: 3 }))),
+    reply("Artifact ID: private-id\n" + JSON.stringify({ pages })),
+    reply("Artifact ID: private-id\n{"),
+    ...[null, { observed: 1, new: true }, { observed: 1, new: 2 }, { observed: 2, new: -1 }]
+      .map(value => reply(JSON.stringify(page(value)))),
+  ]);
+  assert.deepEqual(result.research, { new: 1, repeated: 1, empty: 1, unavailable: 1, budgetExhausted: 0 });
+  assert.deepEqual(result.webReads.fetch_webpage, { ok: 7, unavailable: 1, unclassified: 1 });
+  assert.deepEqual(result.pageEvidence, { fresh: 1, repeated: 1, empty: 1, unknown: 4 });
+  assert.doesNotMatch(JSON.stringify(result), /private|requestedUrl/);
 });
 
 test("official evaluation resolves granted file approvals for the same run and records the receipt", async () => {
