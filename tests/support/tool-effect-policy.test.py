@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from openjiuwen.core.foundation.llm import AssistantMessage, ToolCall, ToolMessage  # noqa: E402
 from openjiuwen.harness.persistent_agent.tools import effect_policy  # noqa: E402
 
+import read_evidence  # noqa: E402
 import tool_effect_policy  # noqa: E402
 import tool_result_pressure  # noqa: E402
 
@@ -22,6 +23,29 @@ import tool_result_pressure  # noqa: E402
 def read_scope(*names):
     return tool_effect_policy.tool_effect_scope(SimpleNamespace(
         tools=[SimpleNamespace(name=name, effect="read") for name in names]))
+
+
+class BatchReadTests(unittest.TestCase):
+    def test_only_complete_web_batches_mark_a_stall(self):
+        header = "Artifact ID: 12345678-1234-1234-1234-123456789abc\n"
+        stale = {"status": "ok", "evidence": {"new": 0}}
+        missing = {"status": "unavailable"}
+        batch = header + json.dumps({"pages": [stale, missing, {"status": "invalid_url"}]})
+
+        def status(text, tool="fetch_webpage"):
+            message = read_evidence.read_receipt_message("run", tool, "call", True, text)
+            self.assertEqual(message.content, text)
+            return message.metadata[read_evidence.RECEIPT_KEY]["status"]
+
+        self.assertEqual(status(batch), "no_new_evidence")
+        self.assertEqual(status(batch, "other_reader"), "returned_content")
+        self.assertEqual(status(batch[:-1]), "returned_content")
+        self.assertEqual(status(batch.replace(header, "Artifact ID: broken\n")), "returned_content")
+        for pages in ([], None, [missing] * 17, [missing, None], [stale, {"status": "unknown"}],
+                      [stale, {"status": "ok"}], [missing, {"status": "ok", "evidence": {"new": 1}}],
+                      [missing, {"status": "ok", "evidence": {"new": False}}]):
+            with self.subTest(pages=pages):
+                self.assertEqual(status(header + json.dumps({"pages": pages})), "returned_content")
 
 
 class ToolEffectPolicyTests(unittest.TestCase):
