@@ -52,6 +52,24 @@ test("larger Skills require trusted opt-in and preserve Bot grants and revision 
   await assert.rejects(f.provider.execute(offered, { name: f.entry.name }, { ...scope, signal: AbortSignal.timeout(2000) }), /revision changed/);
 });
 
+test("read_skill discovers a valid UTF-8 frontmatter beyond 2 KiB", async t => {
+  const f = await fixture(t);
+  const prefix = "---\r\nname: large-skill\r\ndescription: Long metadata\r\nmetadata: ";
+  const markdown = prefix + "界".repeat(700) + "\r\n---\r\n\r\nRead these instructions.\r\n";
+  assert.ok(Buffer.byteLength(markdown.split("\r\n---\r\n")[0]) > 2048);
+  await writeFile(f.entry.file, markdown);
+  assert.equal((await f.execute()).content, markdown);
+
+  const explicitOnly = markdown.replace("\r\n---\r\n", "\r\ndisable-model-invocation: true\r\n---\r\n");
+  await writeFile(f.entry.file, explicitOnly);
+  assert.deepEqual(f.provider.definitions(scope), []);
+  assert.equal(f.provider.definitions({ ...scope, explicitSkill: f.entry.name }).length, 1);
+
+  // An incomplete header cannot be mistaken for an authorized catalog entry.
+  await writeFile(f.entry.file, prefix + "界".repeat(700));
+  assert.deepEqual(f.provider.definitions(scope), []);
+});
+
 test("source byte caps, resource caps and bundle caps stay hard bounded", async t => {
   const f = await fixture(t, 7000);
   f.entry.readLimits = limits;
