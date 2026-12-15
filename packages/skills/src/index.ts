@@ -98,11 +98,19 @@ function stamp(file: URL, max: number) {
   return [path, String(info.ino), String(info.ctimeNs), String(info.size)];
 }
 
-function metadata(entry: SkillDocument) {
+function metadata(entry: SkillDocument, documentBytes: number) {
   const fd = openSync(entry.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const buffer = Buffer.alloc(2048);
-    const preamble = buffer.toString("utf8", 0, readSync(fd, buffer)).replace(/\r\n/g, "\n");
+    // stamp already checked the size against the trusted document limit.
+    // Index every header that fits in the same file read_skill can serve.
+    const buffer = Buffer.alloc(documentBytes);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    const preamble = buffer.toString("utf8", 0, length).replace(/\r\n/g, "\n");
     const end = preamble.indexOf("\n---\n");
     if (end < 0) throw new Error("Missing Skill header terminator");
     const header = preamble.slice(0, end);
@@ -137,7 +145,7 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
             if (Number(mainStamp[3]) + resourceStamps.reduce((size, [, info]) => size + Number(info[3]), 0)
               > skillReadCapabilities.maxBundleBytes) continue;
             const key = JSON.stringify([entry.name, mainStamp]);
-            const meta = cache.get(key) ?? metadata(entry);
+            const meta = cache.get(key) ?? metadata(entry, Number(mainStamp[3]));
             if (cache.size >= 4096) cache.clear();
             cache.set(key, meta);
             seen.add(entry.name);

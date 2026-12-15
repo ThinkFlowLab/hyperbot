@@ -150,7 +150,7 @@ Start with the current status. Then list blockers and the next action.
 
 The shared catalog reads authorized metadata first. A small catalog lists names and descriptions in `read_skill`. Above 2,048 characters the model gets `search_skills`. The host shortlists up to 1,024 summaries and Agent Core BM25 and Symphony select up to five. Only the selected document goes to `SkillUseRail` and `SkillTool`. The optional PPTX plugin contributes `make-presentation` to this catalog and keeps `generate_pptx` for file creation.
 
-By default, use a UTF-8 `SKILL.md` of at most 7,168 bytes with single-line `name` and `description` in the first 2,048 bytes. To require an explicit user command, set `disable-model-invocation: true` in the header or `userOnly: true` on the entry. A message beginning with `/status-report` makes that Skill eligible for the turn. Grant checks still apply.
+By default, use a UTF-8 `SKILL.md` of at most 7,168 bytes with single-line `name` and `description` fields in its YAML frontmatter. The catalog reads through the closing delimiter within the document byte limit and applies the description and discovery budgets above. To require an explicit user command, set `disable-model-invocation: true` in the header or `userOnly: true` on the entry. A message beginning with `/status-report` makes that Skill eligible for the turn. Grant checks still apply.
 
 A Skill can declare up to 12 attached resources under `references/`, `assets/`, or `scripts/`. Each defaults to a maximum of 4,096 bytes. The base `read_skill` response lists the paths, and `read_skill` with a `path` loads one resource at a time.
 
