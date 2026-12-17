@@ -111,6 +111,6 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   const stale = summary.every(page => page.status === "ok" ? page.evidence?.new === 0
     : ["invalid_url", "unavailable", "retrieval_budget_exhausted"].includes(page.status));
   return { content: JSON.stringify({ pages: summary, ...(stale && { noNewEvidence: true }),
-    next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. For structured analysis, pass the ID in artifact_ids to sandbox_python or sandbox_bash and read inputs/1-web-pages.json. Each entry has requestedUrl, status and untrustedPage.text.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
+    next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. Each entry has requestedUrl, status and untrustedPage.text. For calculations with an available sandbox, pass the ID in artifact_ids and read inputs/1-web-pages.json.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
     artifact: { name: "web-pages.json", mediaType: "text/plain", bytes: Buffer.from(JSON.stringify(pages)) } };
 }

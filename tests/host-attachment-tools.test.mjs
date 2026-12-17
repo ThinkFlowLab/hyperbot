@@ -18,15 +18,27 @@ import { webSearchService, webSearchToolPlugin } from "../packages/web-search/di
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { spawnWorker } from "./support/process.mjs";
 
-test("hosted web runs offer the native reader before a tool creates an attachment", () => {
+test("web grants make generated attachments readable from the first call in ordinary and hosted runs", () => {
+  const enabled = new Set();
   const store = {
-    tools: { enabled: () => new Set(["web_search"]), artifacts: () => [] },
+    tools: { enabled: () => enabled, artifacts: () => [] },
     hostSubmittedTools: () => [{ name: "read_project_artifact" }],
     authorizedInputArtifacts: () => [],
   };
   const reader = new AttachmentTools(store, {});
   const scope = { botId: "bot", runId: "run" };
   assert.deepEqual(reader.definitions(scope), []);
+  for (const grant of ["fetch_webpage", "web_search"]) {
+    enabled.add(grant);
+    const [offer] = reader.definitions(scope);
+    assert.equal(offer.definition.name, "read_artifact");
+    assert.equal(offer.definition.discovery, "eager");
+    assert.match(offer.definition.description, /JSON/);
+    assert.doesNotMatch(offer.definition.description, /Office|PDF|desktop/i);
+    enabled.clear();
+    assert.deepEqual(reader.definitions(scope), []);
+  }
+  enabled.add("web_search");
   const hosted = reader.definitions({ ...scope, hostExecution: { toolCatalog: { id: "host-tools", version: "1" } } });
   assert.deepEqual(hosted.map(offer => offer.definition.name), ["read_artifact"]);
 });
@@ -151,6 +163,9 @@ async function checkReaders(t, hostReader, nativeReader, longReport = false) {
     const names = body.tools.map(tool => tool.function.name);
     assert.equal(names.filter(name => name === hostReader).length, 1);
     assert.equal(names.filter(name => name === nativeReader).length, 1);
+    const description = body.tools.find(tool => tool.function.name === nativeReader).function.description;
+    assert.match(description, /JSON/);
+    assert.match(description, /next_offset/);
     if (nativeReader === "read_artifact") assert.ok(!names.includes("read_hyperbot_artifact"));
   }
 }

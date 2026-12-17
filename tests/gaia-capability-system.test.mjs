@@ -52,6 +52,13 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
                 <tr><td>Alder</td><td>84</td></tr></table></article>
               <aside><article>Unrelated route</article></aside></body></html>`);
         }
+        if (req.url === "/cargo.csv") {
+          return res.writeHead(200, { "content-type": "application/octet-stream" }).end("port,mass\nPine,42");
+        }
+        if (req.url === "/station.jsonld") {
+          return res.writeHead(200, { "content-type": "application/ld+json" })
+            .end(JSON.stringify({ name: "Alder", berths: 0 }));
+        }
         if (req.url === "/data.pdf") {
           return res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="reference.pdf"' })
             .end(fixturePdf);
@@ -62,7 +69,7 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
       const offered = (body.tools ?? []).map(({ function: definition }) => definition.name);
       const replies = body.messages.filter(({ role }) => role === "tool");
       const input = body.messages.findLast(({ role }) => role === "user")?.content;
-      const message = respond({ input, offered, replies });
+      const message = respond({ input, offered, replies, tools: body.tools });
       modelReply(res, body, message, { id: randomUUID(), model });
     } catch (error) {
       t.diagnostic(String(error));
@@ -98,7 +105,7 @@ import webpage_reader
 from worker import main
 
 original = webpage_reader.public_response
-routes = ${JSON.stringify(["/page", "/limited", "/data.pdf", "/interrupted"].map(path => source + path))}
+routes = ${JSON.stringify(["/page", "/limited", "/data.pdf", "/interrupted", "/station.jsonld", "/cargo.csv"].map(path => source + path))}
 
 @asynccontextmanager
 async def fixture_response(url, timeout):
@@ -146,7 +153,37 @@ async function finish(client, task) {
 
 test("GAIA SDK reads native web evidence and downloads a scoped public file", { timeout: 55_000 }, async (t) => {
   const receipts = [];
-  const { client, events } = await nativeSystem(t, ({ input, offered, replies }) => {
+  const readerHints = [];
+  let priorFile;
+  const { client, events } = await nativeSystem(t, ({ input, offered, replies, tools: catalog }) => {
+    if (input.includes("different task")) {
+      if (!offered.includes("read_artifact")) return answer("Missing reader");
+      if (!replies.length) return call("read_artifact", { artifact_id: priorFile });
+      return answer(JSON.parse(replies[0].content).error ?? "Unexpected access");
+    }
+    if (input.includes("same task")) {
+      const batch = input.includes("batch");
+      const csv = input.includes("CSV");
+      if (!replies.length) {
+        const reader = catalog?.find(tool => tool.function.name === "read_artifact");
+        readerHints.push(reader?.function.description);
+        return batch ? call("fetch_webpage", { urls: [source + "/page"] })
+          : call("download_public_file", { url: source + (csv ? "/cargo.csv" : "/station.jsonld") });
+      }
+      if (!offered.includes("read_artifact")) return answer("Missing reader");
+      if (replies.length === 1) {
+        const artifact_id = /^Artifact ID: ([a-f0-9-]{36})/.exec(replies[0].content)?.[1];
+        if (!artifact_id) return answer("Missing file");
+        const next = call("read_artifact", { artifact_id });
+        next.tool_calls[0].id = "read-created";
+        return next;
+      }
+      const file = JSON.parse(replies.at(-1).content);
+      if (!file.text) return answer("Missing content");
+      if (csv) return answer(file.text.split("\n")[1].split(",")[1]);
+      const data = JSON.parse(file.text);
+      return answer(batch ? data[0].untrustedPage.text.match(/Correction: route via\s+\[([^\]]+)\]/)?.[1] : String(data.berths));
+    }
     if (input.includes("interrupted")) {
       const last = replies.length && JSON.parse(replies.at(-1).content);
       if (last && (!last.retryable || replies.length >= 2)) return answer(last.untrustedPage?.text ?? "Unavailable");
@@ -215,6 +252,24 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   const cargo = await client.createRun(granted.id, "Find the Alder cargo mass and unit.", randomUUID());
   assert.equal((await finish(client, cargo)).output, "84 kg");
   assert.deepEqual(events.slice(6), ["/page"]);
+
+  priorFile = batch.id;
+  const separate = await client.createRun(granted.id, "Read the batch from a different task.", randomUUID());
+  assert.equal((await finish(client, separate)).output, "tool_read_failed");
+  const results = [];
+  for (const [tool, request] of [["fetch_webpage", "batch"], ["web_search", "download"], ["web_search", "CSV"]]) {
+    const bot = await client.createBot("Read " + request, "Inspect the file in the original task.");
+    await client.setBotTool(bot.id, tool, true);
+    const run = await client.createRun(bot.id, `Read the ${request} in the same task.`, randomUUID());
+    results.push((await finish(client, run)).output);
+  }
+  assert.deepEqual(events.slice(7), ["/page", "/station.jsonld", "/cargo.csv"]);
+  assert.deepEqual(results, ["Alder Quay", "0", "42"]);
+  assert.equal(readerHints.length, 3);
+  for (const text of readerHints) {
+    assert.match(text, /JSON-LD/);
+    assert.match(text, /Artifact ID/);
+  }
 });
 
 test("GAIA SDK delivers sandbox output once after approval and honors denial", {
