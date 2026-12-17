@@ -151,9 +151,15 @@ def prepare_html(source):
                 table.insert_before("[Table spans unresolved. Check column positions.]")
                 changed = True
                 continue
+            # Four repeated labels cost more than a single legend.
+            symbols = {"[same as above]": "↑", "[same as left]": "←"} if len(slots) >= 4 else {}
+            if symbols:
+                legend = soup.new_tag("p")
+                legend.string = "Merged cells: ↑ same as above, ← same as left."
+                table.insert_before(legend)
             for insert, label in slots:
                 marker = soup.new_tag("td")
-                marker.string = label
+                marker.string = symbols.get(label, label)
                 insert(marker)
             budget -= len(slots)
             changed = changed or bool(slots)

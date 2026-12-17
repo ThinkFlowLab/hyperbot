@@ -152,8 +152,8 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         _, text = extract_page(body, "text/html", "https://example.org/", 200)
         self.assertIn("[USD](https://example.org/notes)", text)
         self.assertEqual(text.splitlines()[-5:], [
-            "Group | Period | [same as left]", "[same as above] | May | June",
-            "A | 100 | [same as left]", "[same as above] | 0 | [missing]", "B | 4 | 9",
+            "Group | Period | ←", "↑ | May | June",
+            "A | 100 | ←", "↑ | 0 | [missing]", "B | 4 | 9",
         ])
 
     def test_table_spans_skip_occupied_columns_and_reset_between_tables(self):
@@ -170,6 +170,17 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
             <tr><td>0</td></tr></table></main>"""
         _, text = extract_page(body, "text/html", "https://example.org/", 200)
         self.assertEqual(text.splitlines(), ["Count", "X | Y | Z", "0 | [missing] | [same as above]"])
+
+    def test_large_table_keeps_the_last_port_in_the_inline_preview(self):
+        rows = "".join(
+            f'<tr><td rowspan="2">R{i}</td><td>PORT-{i:04}</td><td>{i}</td></tr>'
+            f'<tr><td>PORT-{i+1:04}</td><td>{i+1}</td></tr>' for i in range(0, 500, 2)
+        )
+        body = f"<table><caption>Mass (kg)</caption>{rows}</table>".encode()
+        _, text, clipped = webpage_reader.bounded_text(body, "text/html", "https://example.org/", 200)
+        self.assertFalse(clipped)
+        self.assertIn("↑ same as above", text)
+        self.assertTrue(text.endswith("↑ | PORT-0499 | 499"))
 
     def test_table_slot_budget_is_shared_across_the_page(self):
         table = b'<table><tr><td colspan="3">One value</td></tr></table>'
