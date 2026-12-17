@@ -135,6 +135,13 @@ trusted runs. CI discovers `tests/support/*.test.py` automatically. The
 Dashboard runs `gaia-bench.test.py` against its patched collector, and the
 headless Node suite records `worker-readers.test.py` in JUnit.
 
+After the frozen pnpm install, each CI job runs
+`python tests/support/prepare-ci.py`. TypeScript compilation and Worker
+installation run concurrently on the same runner. The desktop job passes
+`--office` to include the document fixtures. Both commands must finish
+successfully before the tests start. Check the preparation log for the
+elapsed time and exit status of each command.
+
 The **Python sandbox system tests** job also installs the Python SDK,
 runs the remaining Python boundary suites and compares both history
 layouts against a local fixture. These checks run after the build even

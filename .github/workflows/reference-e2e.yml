@@ -27,9 +27,9 @@ jobs:
           cache-dependency-path: packages/agent-core/worker/requirements.txt
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
-      - run: python -m pip install -r packages/agent-core/worker/requirements.txt
+      - name: Build TypeScript and install Worker dependencies
+        run: python tests/support/prepare-ci.py
       - uses: ./.github/actions/chromium
-      - run: pnpm build
       - run: pnpm build:chat
       - run: pnpm build:task
         id: build-task

@@ -1,12 +1,51 @@
 """Check that balancing CI keeps the two independent suites mandatory and offline."""
 
 from pathlib import Path
+import runpy
+import subprocess
+import sys
+from threading import Barrier
 import unittest
+from unittest.mock import patch
 
 import yaml
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_ci_preparation_retains_its_inputs_and_gates_each_job(self):
+        for workflow, job in [("ci", "base"), ("ci", "sandbox"), ("desktops", "desktops"),
+                              ("reference-e2e", "reference")]:
+            steps = yaml.safe_load(Path(f".github/workflows/{workflow}.yml").read_text())["jobs"][job]["steps"]
+            commands = [step.get("run", "") for step in steps]
+            expected = "python tests/support/prepare-ci.py" + (" --office" if job == "desktops" else "")
+            self.assertEqual(commands.count(expected), 1, job)
+            index = commands.index(expected)
+            self.assertLess(commands.index("pnpm install --frozen-lockfile"), index)
+            self.assertNotIn("pnpm build", commands)
+            self.assertNotIn("if", steps[index])
+            self.assertFalse(steps[index].get("continue-on-error"))
+            if job == "sandbox":
+                self.assertEqual(steps[index]["id"], "build")
+
+    def test_preparation_joins_both_commands_and_propagates_either_failure(self):
+        prepare = runpy.run_path("tests/support/prepare-ci.py")["prepare"]
+        for office in (False, True):
+            pip = [sys.executable, "-m", "pip", "install", "-r", "packages/agent-core/worker/requirements.txt"]
+            if office:
+                pip.extend(["-r", "tests/support/nightly-office-requirements.txt"])
+            for failing in (None, pip, ["pnpm", "build"]):
+                ready = Barrier(2)
+                finished = []
+
+                def run(command):
+                    ready.wait(timeout=5)
+                    finished.append(command)
+                    return subprocess.CompletedProcess(command, int(command == failing))
+
+                with patch("subprocess.run", side_effect=run), patch("builtins.print"):
+                    self.assertEqual(prepare(office), failing is None)
+                self.assertCountEqual(finished, [pip, ["pnpm", "build"]])
+
     def test_python_and_history_checks_run_once_outside_headless_coverage(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
 

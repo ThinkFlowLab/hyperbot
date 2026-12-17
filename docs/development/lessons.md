@@ -69,7 +69,9 @@ The [#333 PR job](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50070986
 ran out of time during coverage. The [#325 push job](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50071866624/job/154369196209)
 completed coverage and timed out during latency measurement. Both passed
 on retry. Keep the Python boundary suites and local history comparison on
-a separate required runner from coverage. Run the [workflow check](../../tests/support/ci-workloads.test.py)
+a separate required runner from coverage. Overlap Worker installation
+and TypeScript compilation, then wait for both to pass before starting
+the tests. Run the [workflow check](../../tests/support/ci-workloads.test.py)
 with `python tests/support/ci-workloads.test.py` in the Worker environment.
 
 ## Numbered sandbox inputs
