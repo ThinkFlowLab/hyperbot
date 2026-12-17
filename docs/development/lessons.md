@@ -64,6 +64,13 @@ Both tests create explicit aliases to exercise the boundary on Linux too.
   did not return the saved value. A historical turn was read. The fixture
   above now also checks focused retrieval after the owner edits a note.
   The live check reports search counts and result sizes without note text.
+- **Full request regression.** In a local replay, submitting the entire
+  request to Agent Core ranked the corrected note sixth after five similar
+  receipts. The focused keyword ranked it first. The historical trace omits
+  query text, so this is a reproducible failure mode only. Run
+  `node --test tests/agent-capabilities.test.mjs tests/memory.test.mjs`
+  to check both queries, shared visibility, provider exclusions and the
+  original ordering for automatic recall.
 
 ## Live code delivery and follow-up instructions
 

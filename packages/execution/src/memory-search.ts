@@ -57,7 +57,7 @@ export class BotMemorySearch implements ScopedToolProvider {
     const candidates = searchCandidates(query, entries, botId, visibility === "shared");
     const semantic = await semanticHits(this.retriever, this.memories, scope, query, visibility, signal);
     const versions = new Map([...candidates, ...semantic].map(entry => [entry.id, entry.version]));
-    const ranked = await recallMemories(this.retriever, query, candidates, signal, semantic);
+    const ranked = await recallMemories(this.retriever, query, candidates, signal, semantic, limit);
     const currentScope = this.store.toolScope(context.runId);
     if (!currentScope || currentScope.botId !== botId) throw new Error("Bot memory search unavailable");
     const currentVisibility = memoryVisibility(this.store, currentScope);

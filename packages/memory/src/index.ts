@@ -33,15 +33,15 @@ export async function semanticHits(retriever: MemoryRetriever, memories: MemoryS
   }
 }
 
-export async function recallMemories(retriever: MemoryRetriever, input: string, candidates: readonly Memory[], signal: AbortSignal, semantic: readonly Memory[] = []) {
+export async function recallMemories(retriever: MemoryRetriever, input: string, candidates: readonly Memory[],
+  signal: AbortSignal, semantic: readonly Memory[] = [], searchLimit?: number) {
   signal.throwIfAborted();
-  const recalled = new Map<string, string>();
-  if (!candidates.length && !semantic.length) return recalled;
+  if (!candidates.length && !semantic.length) return new Map<string, string>();
   const selectIds = retriever.retrieveIds?.bind(retriever);
-  const eligible = new Map<string, Pick<Memory, "id" | "text">>();
-  for (const { id, text } of [...candidates, ...semantic]) {
-    const key = selectIds ? id : text;
-    if (!eligible.has(key)) eligible.set(key, { id, text });
+  const eligible = new Map<string, Memory>();
+  for (const entry of [...candidates, ...semantic]) {
+    const key = selectIds ? entry.id : entry.text;
+    if (!eligible.has(key)) eligible.set(key, entry);
   }
   const available = structuredClone(candidates);
   const selected = !candidates.length ? [] : await (selectIds ? selectIds(input, available, signal) : retriever.retrieve(input, available, signal));
@@ -54,25 +54,57 @@ export async function recallMemories(retriever: MemoryRetriever, input: string, 
   }
   const order = semantic.length ? [...candidates.filter(c => c.pinned).slice(0, 2).map(keyOf),
     ...[...scores.keys()].sort((a,b) => scores.get(b)! - scores.get(a)!)] : selected;
+  const distinct = new Map<string, Memory>();
   for (const key of order) {
     const candidate = eligible.get(key);
     if (!candidate) continue;
     const text = memoryText(candidate.text);
-    if (recalled.has(text)) continue;
-    recalled.set(text, candidate.id);
-    if (recalled.size === 5) break;
+    if (!distinct.has(text)) distinct.set(text, candidate);
+    if (distinct.size === 5 && (!searchLimit || searchLimit === 1)) break;
   }
-  return recalled;
+  const ranked = [...distinct.values()];
+  if (searchLimit) diversifySearch(input, ranked, searchLimit);
+  return new Map(ranked.slice(0, 5).map(entry => [memoryText(entry.text), entry.id]));
 }
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
 const candidateLimit = 128; // Agent Core's memory ranking request accepts up to 128 documents.
 
-export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean) {
-  const phrase = normalize(query);
+function tokens(phrase: string) {
   const words = phrase.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
   const pairs = Array.from(phrase.matchAll(/(?=(\p{Script=Han}{2}))/gu), match => match[1]);
-  const terms = [...new Set([...words, ...pairs])];
+  return new Set([...words, ...pairs]);
+}
+
+// Keep the leading ranks. If one template fills the entire visible window,
+// use its last slot for a ranked note covering a missing part of the query.
+function diversifySearch(query: string, ranked: Memory[], limit: number) {
+  if (limit < 2 || ranked.length <= limit) return;
+  const terms = [...tokens(normalize(query))];
+  const noteTerms = (entry: Memory) => tokens(normalize([entry.text, ...entry.tags].join("\n")));
+  const first = noteTerms(ranked[0]);
+  const covered = terms.filter(term => first.has(term));
+  if (!covered.length || covered.length === terms.length) return;
+  const missing = terms.filter(term => !first.has(term));
+  for (const entry of ranked.slice(1, limit)) {
+    const current = noteTerms(entry);
+    const shared = [...first].filter(term => current.has(term)).length;
+    if (shared < 0.8 * Math.max(first.size, current.size)) return;
+    if (missing.some(term => current.has(term))) return;
+  }
+  for (let i = limit; i < ranked.length; i++) {
+    const current = noteTerms(ranked[i]);
+    if (missing.some(term => current.has(term)) && covered.some(term => current.has(term))) {
+      const [alternative] = ranked.splice(i, 1);
+      ranked.splice(limit - 1, 0, alternative);
+      return;
+    }
+  }
+}
+
+export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean) {
+  const phrase = normalize(query);
+  const terms = [...tokens(phrase)];
   const best: { entry: Memory; score: number }[] = [];
   function trim() {
     best.sort((a, b) => b.score - a.score);
