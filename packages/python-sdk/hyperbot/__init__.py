@@ -90,7 +90,10 @@ class Client:
             if response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/event-stream":
                 raise HyperbotError(502, "invalid_response")
             data = []
+            pending = False
             async for line in response.aiter_lines():
+                if not line.startswith(":"):
+                    pending = bool(line)
                 if line.startswith("data:"):
                     data.append(line[5:].lstrip(" "))
                 elif not line and data:
@@ -103,7 +106,7 @@ class Client:
                             or type(event.get("id")) is not int or not 0 < event["id"] < 2**53):
                         raise HyperbotError(502, "invalid_response")
                     yield event
-            if data:
+            if pending:
                 raise httpx.RemoteProtocolError("Incomplete event frame")
 
     async def events(self, run_id: str, cursor: int = 0) -> AsyncIterator[dict]:
@@ -124,6 +127,8 @@ class Client:
                 if terminal:
                     return
                 run = await self.get_run(run_id)
+                if run.get("id") != run_id:
+                    raise HyperbotError(502, "invalid_response")
                 terminal = run["state"] in ("succeeded", "failed", "cancelled", "interrupted")
                 retries = 0
             except (httpx.TransportError, HyperbotError) as error:
