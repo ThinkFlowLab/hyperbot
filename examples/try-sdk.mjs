@@ -13,9 +13,16 @@ import { testDirectory } from "../tests/support/process.mjs";
 const started = performance.now();
 process.umask(0o077);
 const cancel = new AbortController();
-for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => {
-  process.exitCode = name === "SIGINT" ? 130 : 143;
+function interrupt(code) {
+  process.exitCode ??= code;
   cancel.abort();
+}
+process.on("SIGHUP", () => interrupt(129));
+process.on("SIGINT", () => interrupt(130));
+process.on("SIGTERM", () => interrupt(143));
+process.stdout.on("error", error => {
+  if (error.code !== "EPIPE") throw error;
+  interrupt(141);
 });
 const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
 for (const name of Object.keys(process.env)) {

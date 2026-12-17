@@ -14,9 +14,9 @@ test("SDK rehearsal prompts before download and defaults to denial without a dec
       env: { ...process.env, TMPDIR: output, HYPERBOT_DB: join(output, "unrelated.sqlite"),
         HYPERBOT_MODEL_URL: "https://example.invalid", HYPERBOT_PROFILE: "invalid" },
     });
-    if (input === null) {
+    if (input.startsWith("SIG")) {
       attempt.child.stdout.on("data", chunk => {
-        if (chunk.includes("Type approve")) attempt.child.kill("SIGINT");
+        if (chunk.includes("Type approve")) attempt.child.kill(input);
       });
     } else attempt.child.stdin.end(input);
     const { stdout } = await attempt;
@@ -31,6 +31,7 @@ test("SDK rehearsal prompts before download and defaults to denial without a dec
   assert.equal(await readFile(file, "utf8"), "# Handover\nReady for review.");
   await unlink(file);
   assert.match(await rehearse(""), /The write was denied/);
-  await assert.rejects(rehearse(null), { code: 130, stdout: /Type approve/ });
+  await assert.rejects(rehearse("SIGINT"), { code: 130, stdout: /Type approve/ });
+  await assert.rejects(rehearse("SIGHUP"), { code: 129, stdout: /Type approve/ });
   assert.deepEqual(await readdir(output), []);
 });
