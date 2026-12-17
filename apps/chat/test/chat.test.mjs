@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { modelReply, startModelStream } from "../../../tests/support/openai.mjs";
+import { modelReply, startFakeModel, startModelStream } from "../../../tests/support/openai.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import { Store } from "../../../packages/persistence/dist/store.js";
 import { FeatureSwitches } from "../../../packages/persistence/dist/features.js";
 import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
-import { testDirectory, spawnApi, spawnWorker, start } from "../../../tests/support/process.mjs";
+import { launchStack, testDirectory, spawnApi, spawnWorker, start } from "../../../tests/support/process.mjs";
 import { conversationScheduleProfile } from "../../../tests/support/conversation-schedule.mjs";
 import { writePerformanceReport } from "../../../tests/support/performance.mjs";
 import { createChatApp } from "../dist/server.js";
@@ -143,6 +143,33 @@ async function message(page, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);
   await page.getByRole("button", { name: "Send", exact: false }).click();
 }
+
+test("Chat explains a model rejection without resubmitting on reload", { timeout: 30_000 }, async t => {
+  const upstream = await startFakeModel(t, (_, response) => {
+    response.writeHead(401, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { type: "authentication", message: "private provider text" } }));
+  });
+  const database = join(await testDirectory(t, "chat-rejection-"), "state.sqlite");
+  const { server, client } = await launchStack(t, { model: { name: "fixture", url: upstream.url }, database,
+    tokens: { api: adminToken } });
+  const bot = await client.createBot("Reader", "Reply briefly.");
+  const conversation = await client.createConversation(bot.id);
+  const chat = createChatApp({ baseUrl: server.address, credential: adminToken, accessKey });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(await chat.listen({ host: "127.0.0.1", port: 0 }) + `/#bot/${bot.id}/${conversation.id}`);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await message(page, "Confirm");
+  const advice = page.getByText(/rejected the credentials .*Check the API key/);
+  await advice.waitFor();
+  await page.reload();
+  await advice.waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /private provider text/);
+  assert.equal(upstream.requests.length, 1);
+});
 
 test("the chat composer uploads files and shows images in the sent message", { timeout: 25_000 }, async (t) => {
   const store = new Store(":memory:");

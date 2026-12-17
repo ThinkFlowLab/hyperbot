@@ -300,7 +300,8 @@ export function createApi(options: Options) {
     if (!request.principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");
     const { id } = request.params;
     if (!usableConversation(id, request.principal)) return issue(reply, 404, "conversation_not_found");
-    return request.query.includeEventCursor === "1" ? store.conversationRunSnapshot(id) : store.listRuns(id);
+    return request.query.includeEventCursor === "1"
+      ? store.conversationRunSnapshot(id, request.principal) : store.listRuns(id, request.principal);
   });
   app.get<{ Params: { id: string } }>("/v1/conversations/:id", async ({ params, principal }, reply) =>
     readableConversation(params.id, principal) ?? issue(reply, 404, "conversation_not_found"));

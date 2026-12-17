@@ -241,6 +241,18 @@ The API checks the submitted attachments before starting or resuming a run. If t
 
 See the [contracts source](../packages/contracts/src/index.ts) for payload types and the [SDK implementation](../packages/sdk/src/index.ts) for complete method signatures.
 
+## Model failure diagnostics
+
+For a failed run with `error: "execution_failed"`, the owner using the original
+application may see `run.lastModelFailure` on run reads, summaries, run lists
+and conversation snapshots. It describes the latest primary agent call in
+the current attempt. Auxiliary calls and earlier attempts are excluded.
+
+Possible values are `model_http_401`, `model_http_402`, `model_http_403`,
+`model_http_429`, `model_http_5xx`, `model_timeout` and `model_transport`.
+The field is absent when the latest call lacks a recognized failure or the
+reader lacks usage access. Shared events omit it. Provider text stays private.
+
 ## Model usage by run
 
 `GET /v1/runs/:id/usage?attempt=0` returns totals, purpose buckets and

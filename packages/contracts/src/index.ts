@@ -389,6 +389,9 @@ export interface Run {
   outputRevision?: number;
   teamProgress?: GroupTeamProgress;
   error: string | null;
+  /** Owner-only diagnostic for the last primary model call in this attempt. */
+  lastModelFailure?: "model_http_401" | "model_http_402" | "model_http_403" | "model_http_429"
+    | "model_http_5xx" | "model_timeout" | "model_transport";
 }
 export interface Subagent {
   id: string;

@@ -415,17 +415,18 @@ export class Store implements MemoryStore {
     return this.db.get(`SELECT ${runColumns} FROM runs WHERE id = ?`, id);
   }
 
-  listRuns(conversationId: string): Run[] {
-    return this.db.all(`SELECT ${runColumns} FROM runs WHERE conversation_id = ? ORDER BY rowid`, conversationId);
+  listRuns(conversationId: string, principal?: Principal): Run[] {
+    return this.db.all<Run>(`SELECT ${runColumns} FROM runs WHERE conversation_id = ? ORDER BY rowid`, conversationId)
+      .map(run => this.modelUsage.withFailure(run, principal));
   }
 
-  conversationRunSnapshot(conversationId: string): ConversationRunSnapshot {
+  conversationRunSnapshot(conversationId: string, principal?: Principal): ConversationRunSnapshot {
     // Capture the watermark before reading runs so concurrent commits remain eligible for replay.
     const { eventCursor } = this.db.get<{ eventCursor: number }>(`
       SELECT COALESCE(MAX((SELECT MAX(id) FROM events WHERE run_id = runs.id)), 0) AS eventCursor
       FROM runs WHERE conversation_id = ?
     `, conversationId)!;
-    return { runs: this.listRuns(conversationId), eventCursor };
+    return { runs: this.listRuns(conversationId, principal), eventCursor };
   }
 
   groupChatPage(groupId: string, before?: string, principal?: Principal): GroupChatPage | undefined {
@@ -474,7 +475,7 @@ export class Store implements MemoryStore {
 
   visibleRun(id: string, principal: Principal): Run | undefined {
     const run = this.db.get<Run>(`SELECT ${runColumns} FROM runs WHERE id = ? AND ${visibleRunFilter}`, id, ...visibility(principal));
-    return run && this.withTeamProgress(run);
+    return run && this.modelUsage.withFailure(this.withTeamProgress(run), principal);
   }
 
   visibleRunSummary(id: string, principal: Principal): RunSummary | undefined {
@@ -507,6 +508,7 @@ export class Store implements MemoryStore {
 
   private summarizeRun(row: SummaryRow, principal: Principal): RunSummary {
     const summary = runSummary(row, principal.userId);
+    summary.run = this.modelUsage.withFailure(summary.run, principal);
     if (row.ownerId === principal.userId && row.conversationId && !row.groupId) {
       const tasks = this.subagents(row);
       if (tasks.length) summary.subagents = tasks;
