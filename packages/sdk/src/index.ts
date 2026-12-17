@@ -669,8 +669,12 @@ export class HyperbotClient {
     return this.stream(`/v1/events${query.size ? "?" + query : ""}`, cursor, signal);
   }
 
-  events(runId: string, cursor = 0, signal?: AbortSignal, options: { follow?: boolean } = {}): AsyncGenerator<RunEvent> {
-    return this.stream(`/v1/runs/${encodeURIComponent(runId)}/events${options.follow ? "?follow=1" : ""}`, cursor, signal);
+  async *events(runId: string, cursor = 0, signal?: AbortSignal, options: { follow?: boolean } = {}): AsyncGenerator<RunEvent> {
+    const path = `/v1/runs/${encodeURIComponent(runId)}/events${options.follow ? "?follow=1" : ""}`;
+    for await (const event of this.stream<RunEvent>(path, cursor, signal)) {
+      if (event.runId !== runId || event.id <= 0) throw new HyperbotHttpError(502, "invalid_response");
+      yield event;
+    }
   }
 
   executionEvents(runId: string, cursor = 0, signal?: AbortSignal): AsyncGenerator<ExecutionEvent> {
@@ -736,7 +740,13 @@ export class HyperbotClient {
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) return;
+        if (done) {
+          // A proxy may finish a 200 response in the middle of the last event.
+          if (buffer.split(/\r?\n/).some(line => line && !line.startsWith(":"))) {
+            throw new HyperbotHttpError(502, "incomplete_event");
+          }
+          return;
+        }
         buffer += value;
         for (let boundary = /\r?\n\r?\n/.exec(buffer); boundary; boundary = /\r?\n\r?\n/.exec(buffer)) {
           const data = buffer.slice(0, boundary.index).split(/\r?\n/)
@@ -776,6 +786,7 @@ export class HyperbotClient {
         }
         if (terminal) return terminal;
         const run = await this.request<Run>(`/v1/runs/${encodeURIComponent(runId)}`, undefined, undefined, signal);
+        if (run.id !== runId) throw new HyperbotHttpError(502, "invalid_response");
         // Drain the stream again in case the terminal commit followed the first stream's close.
         if (isTerminal(run.state)) terminal = run;
         retries = 0;
@@ -783,7 +794,8 @@ export class HyperbotClient {
         if (deliveringEvent) throw error;
         signal?.throwIfAborted();
         const retryable = error instanceof TypeError || (error instanceof HyperbotHttpError
-          && [502, 503, 504].includes(error.status) && error.code !== "capability_unavailable");
+          && [502, 503, 504].includes(error.status)
+          && error.code !== "capability_unavailable" && error.code !== "invalid_response");
         if (!retryable || retries >= reconnectDelays.length) throw error;
         await waitToReconnect(reconnectDelays[retries++], signal);
       }

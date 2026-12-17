@@ -176,6 +176,56 @@ test("SDK wait starts at a saved run cursor and drains late events after reconne
   assert.equal(cursors.length, 3);
 });
 
+test("SDK final replay retries an unfinished frame without advancing the cursor", { timeout: 5_000 }, async t => {
+  const cursors = [];
+  const result = { id: "report", state: "succeeded" };
+  const frame = id => `id: ${id}\r\ndata: ${JSON.stringify({ id, runId: result.id, type: "artifact.published", artifactId: "a" + id })}\r\n\r\n`;
+  let snapshots = 0;
+  const origin = await serveFixture(t, (request, response) => {
+    assert.equal(request.method, "GET");
+    if (request.url === "/v1/runs/report") {
+      snapshots++;
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
+    }
+    assert.equal(request.url, "/v1/runs/report/events");
+    cursors.push(request.headers["last-event-id"]);
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const bodies = [frame(4), frame(5) + frame(6).slice(0, -10), "id: 6\n", frame(5) + frame(6)];
+    response.end(bodies[cursors.length - 1]);
+  });
+  const client = new HyperbotClient(origin, "fixture");
+  const files = [];
+  assert.deepEqual(await client.waitForRun(result.id, e => files.push(e.artifactId), t.signal), result);
+  assert.deepEqual(files, ["a4", "a5", "a6"]);
+  assert.deepEqual(cursors, ["0", "4", "5", "5"]);
+  assert.equal(snapshots, 1);
+});
+
+test("SDK stops after three incomplete replays without progress", { timeout: 6_000 }, async t => {
+  const cursors = [];
+  const origin = await serveFixture(t, (request, response) => {
+    cursors.push(request.headers["last-event-id"]);
+    response.writeHead(200, { "content-type": "text/event-stream" }).end(': connected\n\nid: 7\ndata: {"id":7');
+  });
+  const client = new HyperbotClient(origin, "fixture");
+  await assert.rejects(client.waitForRun("report", undefined, t.signal, 6), { status: 502, code: "incomplete_event" });
+  assert.deepEqual(cursors, ["6", "6", "6", "6"]);
+});
+
+test("SDK run observers reject foreign receipts and snapshots before reporting success", async t => {
+  const origin = await serveFixture(t, (request, response) => {
+    if (!request.url.endsWith("/events")) {
+      return response.writeHead(200, { "content-type": "application/json" }).end('{"id":"other","state":"succeeded"}');
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(request.url.includes("snapshot") ? ": connected\n\n" : 'data: {"id":20,"runId":"other"}\n\n');
+  });
+  const client = new HyperbotClient(origin, "fixture");
+  const invalid = { status: 502, code: "invalid_response" };
+  await assert.rejects(client.events("current").next(), invalid);
+  await assert.rejects(client.waitForRun("snapshot"), invalid);
+});
+
 test("event wakeups publish each changed topic after commit and discard a rolled-back transaction", (t) => {
   const observed = [];
   const db = new Sqlite(":memory:", undefined, {

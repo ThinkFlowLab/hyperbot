@@ -116,6 +116,10 @@ To implement Chat-style follow-ups, pass `steerIfActive: true` on a text message
 For a command-line client, `waitForRun(run.id, onEvent, signal)` provides bounded reconnection on transient errors.
 To resume after restarting your client, pass the last processed event ID for the same run as the fourth argument.
 The cursor defaults to zero and must be a nonnegative safe integer. The callback receives only later events.
+If the connection closes inside an event, even during final replay, `waitForRun` reconnects
+from the last complete event. After three retries without progress, an unfinished frame
+raises `HyperbotHttpError` with code `incomplete_event`. A run event or snapshot for
+a different run raises `invalid_response`. Check the server and saved run ID before retrying.
 
 ```ts
 const completed = await client.waitForRun(run.id, event => {

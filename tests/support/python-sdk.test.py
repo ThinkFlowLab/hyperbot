@@ -49,13 +49,50 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
                 frames = [json.dumps({"id": i, "runId": "run"}) for i in ids]
                 return httpx.Response(200, headers={"content-type": "text/event-stream"},
                                       text=": connected\n\n" + "".join(f"data: {row}\r\n\r\n" for row in frames))
-            return httpx.Response(200, json={"state": "succeeded"})
+            return httpx.Response(200, json={"id": "run", "state": "succeeded"})
 
         async with Client("https://example.test", "fixture", transport=httpx.MockTransport(handle)) as api:
             with self.assertRaises(ValueError):
                 await anext(api.events("run", -1))
             self.assertEqual([event["id"] async for event in api.events("run", 1)], [2, 3])
         self.assertEqual(cursors, ["1", "2", "2"])
+
+    async def test_final_replay_interrupted_before_data(self):
+        cursors = []
+
+        def handle(request):
+            if not request.url.path.endswith("/events"):
+                return httpx.Response(200, json={"id": "run", "state": "succeeded"})
+            cursors.append(request.headers["last-event-id"])
+            bodies = [": connected\n\n", "id: 6\n", 'id: 6\ndata: {"id":6,"runId":"run"}\n\n']
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text=bodies[len(cursors) - 1])
+
+        async with Client("https://example.test", "fixture", transport=httpx.MockTransport(handle)) as api:
+            self.assertEqual([e["id"] async for e in api.events("run", 5)], [6])
+        self.assertEqual(cursors, ["5", "5", "5"])
+
+    async def test_incomplete_frames_exhaust_retries_at_the_saved_cursor(self):
+        cursors = []
+
+        def handle(request):
+            cursors.append(request.headers["last-event-id"])
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text="id: 7\n")
+
+        async with Client("https://example.test", "fixture", transport=httpx.MockTransport(handle)) as api:
+            with self.assertRaises(httpx.RemoteProtocolError):
+                await anext(api.events("run", 6))
+        self.assertEqual(cursors, ["6"] * 4)
+
+    async def test_reject_foreign_snapshot(self):
+        def handle(request):
+            if request.url.path.endswith("/events"):
+                return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=": connected\n\n")
+            return httpx.Response(200, json={"id": "other", "state": "succeeded"})
+
+        async with Client("https://example.test", "fixture", transport=httpx.MockTransport(handle)) as api:
+            with self.assertRaisesRegex(HyperbotError, "invalid_response"):
+                await anext(api.events("run"))
 
     async def test_reject_other_runs_and_malformed_frames(self):
         for data in ("bad", '{"id":1,"runId":"other"}', '{"id":true,"runId":"run"}'):

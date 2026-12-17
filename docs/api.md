@@ -317,8 +317,11 @@ async with aclosing(api.events(run["id"], saved_cursor)) as events:
 ```
 
 Start at zero for a new run. The iterator retries transient disconnects
-up to three times without progress. It reads the final events after the
-run ends. If the client stops before saving the cursor, the same event
+up to three times without progress. This includes a connection that closes
+after an event ID but before the payload arrives during final replay.
+Repeated truncation raises `httpx.RemoteProtocolError`. A mismatched run ID
+in an event or snapshot raises `HyperbotError` with code `invalid_response`.
+If the client stops before saving the cursor, the same event
 can arrive again. Make the handler idempotent. Closing the iterator
 leaves the server task running.
 
