@@ -360,3 +360,14 @@ code. The original Docker operation remains unknown. Confirm the
 [stage diagnostics](../sandbox.md#diagnose-an-unavailable-docker-sandbox)
 with `node --test tests/sandbox.test.mjs`. GC-48 reports the stage on
 failure. Keep command text and raw host diagnostics out of this report.
+
+## Collecting independent CI results
+
+[PR CI](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50176521731)
+and [main CI](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50179435570)
+spent 679 and 686 seconds of the 720-second headless budget. Both ran
+latency after coverage. On the first PR attempt, a failed sandbox test
+also prevented SDK delivery testing. Run latency on the parallel Linux
+runner before the image build and gate both Docker tests on that image.
+Verify the [workflow checks](../../tests/support/ci-workloads.test.py)
+with `python tests/support/ci-workloads.test.py`.

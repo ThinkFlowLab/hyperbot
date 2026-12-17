@@ -62,10 +62,6 @@ jobs:
             | tee unit-sdk-coverage.txt
         env:
           HYPERBOT_TEST_PYTHON: python
-      - name: Verify latency on the headless baseline
-        run: pnpm test:performance
-        env:
-          HYPERBOT_TEST_PYTHON: python
       - name: Verify headless release acceptance evidence
         if: ${{ !cancelled() }}
         run: python tests/support/report-release-acceptance.py headless --output test-results/acceptance-headless.json --summary "$GITHUB_STEP_SUMMARY"
@@ -91,12 +87,6 @@ jobs:
           name: node-v8-coverage
           path: lcov.info
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ always() }}
-        with:
-          name: headless-performance-baseline
-          path: test-results/performance/headless.json
-          if-no-files-found: ignore
 
   desktops:
     uses: ./.github/workflows/desktops.yml
@@ -128,14 +118,28 @@ jobs:
       - name: Build TypeScript and install Worker dependencies
         run: python tests/support/prepare-ci.py
         id: build
+      - name: Verify latency on the headless baseline
+        run: pnpm test:performance
+        env:
+          HYPERBOT_TEST_PYTHON: python
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: headless-performance-baseline
+          path: test-results/performance/headless.json
+          if-no-files-found: error
       - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
+        id: image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - name: Verify sandbox against real Docker
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
           node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=sandbox-results.xml tests/sandbox.test.mjs
         env:
           HYPERBOT_TEST_REAL_SANDBOX: "1"
       - name: Verify approval and sandbox delivery through the public SDK
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
           node --test --test-name-pattern='^GAIA SDK delivers sandbox' --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml tests/gaia-capability-system.test.mjs

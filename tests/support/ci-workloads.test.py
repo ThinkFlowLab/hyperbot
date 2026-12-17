@@ -46,6 +46,30 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(prepare(office), failing is None)
                 self.assertCountEqual(finished, [pip, ["pnpm", "build"]])
 
+    def test_performance_runs_once_before_docker_and_keeps_its_artifact(self):
+        jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+        steps = jobs["sandbox"]["steps"]
+        perf, = [step for job in jobs.values() for step in job.get("steps", [])
+                 if step.get("run") == "pnpm test:performance"]
+        upload, = [step for step in steps if step.get("with", {}).get("name") == "headless-performance-baseline"]
+        image, = [step for step in steps if step.get("id") == "image"]
+        build, = [step for step in steps if step.get("id") == "build"]
+        self.assertLess(steps.index(build), steps.index(perf))
+        self.assertLess(steps.index(perf), steps.index(image))
+        self.assertNotIn("if", perf)
+        self.assertNotIn("continue-on-error", perf)
+        self.assertEqual(perf["env"]["HYPERBOT_TEST_PYTHON"], "python")
+        self.assertEqual(upload["with"]["path"], "test-results/performance/headless.json")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertEqual(upload["if"], image["if"])
+        self.assertGreater(steps.index(upload), steps.index(perf))
+        self.assertEqual(image["if"], "${{ !cancelled() && steps.build.outcome == 'success' }}")
+        docker = [step for step in steps if step.get("env", {}).get("HYPERBOT_TEST_REAL_SANDBOX") == "1"]
+        self.assertEqual(len(docker), 2)
+        for step in docker:
+            self.assertEqual(step["if"], "${{ !cancelled() && steps.image.outcome == 'success' }}")
+            self.assertNotIn("continue-on-error", step)
+
     def test_python_and_history_checks_run_once_outside_headless_coverage(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
 
