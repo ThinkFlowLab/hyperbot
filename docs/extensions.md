@@ -551,6 +551,14 @@ The [web research extension](../examples/web-research-plugin.mjs) combines a rep
 
 Enable the variant with `webSearchToolPlugin({ nativeReader: true })`. Set `searchQueries` and `fetchedPages` in the profile to adjust the independent research budgets. The plugin deduplicates results within an active run and reports new sources and remaining retrieval opportunities. Pass one URL for inline text or up to sixteen URLs to save a JSON attachment with per-source text, availability and truncation flags. The example research profile allows 96 distinct pages per run. A sandbox can process up to eight authorized inputs totaling 16 MiB offline, including files produced in the same run. Inline reads return up to 12,000 characters, and batch reads retain up to 131,072 per page.
 
+A paged tool result can contain a complete source or just an extract.
+When an inline extract is truncated, the first page of the result explains
+how to request more text. Passing the same URL in `urls` makes an explicit
+extended read without spending another distinct page slot. The source can
+change between requests. Check the attachment's status and truncation flag.
+Repeating `url` returns the cached preview. Paging or searching the original
+result only covers the text saved by that call.
+
 The built-in attachment plugin offers `read_artifact` from the first model call
 when the Bot has `fetch_webpage` or `web_search`. A task can start without an
 upload, fetch a batch, then use the returned artifact ID to read `web-pages.json`

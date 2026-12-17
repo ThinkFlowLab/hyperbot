@@ -383,6 +383,42 @@ test("batch webpage artifacts retain ordered extended evidence and respect the s
   assert.equal(calls.length, 7);
 });
 
+test("a paged inline read distinguishes stored text from a clipped source before the first page ends", async () => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const { toolReply } = await import("../packages/execution/dist/tool-results.js");
+  const url = "https://example.test/notice";
+  const progress = new ResearchSessions().forRun("fixture");
+  const attempts = [];
+  const read = async (url, _signal, extended) => {
+    attempts.push(extended);
+    const text = url.endsWith("/short") ? "a".repeat(9000) : "a".repeat(13000) + "final correction";
+    return { status: "ok", url, title: "", text: extended ? text : text.slice(0, 12000),
+      truncated: !extended && text.length > 12000 };
+  };
+  const fetch = input => fetchPages(read, progress, 2, input, AbortSignal.timeout(1000));
+  async function firstPage(url) {
+    const { content } = await fetch({ url });
+    const page = JSON.parse(toolReply({ id: randomUUID(), effect: "read", status: "complete", content }, true));
+    assert.equal(page.status, "partial");
+    assert(!content.includes("final correction"));
+    return page;
+  }
+  assert(!(await firstPage(url + "/short")).text.includes('"next"'));
+  const first = await firstPage(url);
+  assert(first.text.includes("truncated") && first.text.includes("urls"));
+  const repeated = await firstPage(url);
+  assert(repeated.noNewEvidence && repeated.text.includes("urls"));
+  assert.deepEqual(attempts, [false, false]);
+  const batch = await fetch({ urls: [url + "#correction"] });
+  assert.equal(JSON.parse(batch.content).remainingPages, 0);
+  assert(JSON.parse(batch.artifact.bytes.toString())[0].untrustedPage.text.endsWith("final correction"));
+  const cached = await firstPage(url);
+  assert(cached.noNewEvidence && cached.text.includes("earlier") && !cached.text.includes("urls"));
+  assert.equal(JSON.parse((await fetch({ url: url + "/extra" })).content).status, "retrieval_budget_exhausted");
+  assert.deepEqual(attempts, [false, false, true]);
+});
+
 test("page recovery coalesces explicit retries and respects shared budgets and permanent failures", async () => {
   const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
   const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");

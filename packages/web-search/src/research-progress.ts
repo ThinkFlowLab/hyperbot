@@ -6,6 +6,7 @@ const maxRuns = 256;
 
 export interface CachedPage {
   preview: ReturnType<NonNullable<AgentCoreRuntime["readWebpage"]>>;
+  extended: boolean;
   retry?: "available" | "spent";
 }
 
