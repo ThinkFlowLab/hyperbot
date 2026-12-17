@@ -215,6 +215,14 @@ Run `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs`
 to check duplicate reads against [changes outside the first
 slice](../../tests/web-read-progress.test.mjs) and cached previews.
 
+## Scores in release notes
+
+A first pass with 66 execution failures and a later one with a single
+execution failure both failed the Nightly gate. The release formatter
+showed only scores. Check the [same-commit evidence](../../tests/support/ci-evidence.test.py)
+with `python tests/support/ci-evidence.test.py`. Keep incomplete usage
+and unmatched settings separate from measured cost regressions.
+
 ## Failed model calls in GAIA
 
 Local HTTP 401 and 402 responses produced usage records but left users with

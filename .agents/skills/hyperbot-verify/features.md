@@ -5,6 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
+| Release measurements | `python tests/support/ci-evidence.test.py` | Distinguish verified replies, incorrect answers, execution failures and workflow outcome. Check cost separately from the exact-commit score and reject unmatched baseline comparisons. |
 | CI job allocation | `python tests/support/ci-workloads.test.py` in the Worker environment | Confirm both jobs gate the same SHA, compare first-attempt timings and check JUnit and coverage uploads |
 | Runtime, API or SDK | `pnpm test` and `pnpm docs:sdk` | Enabled and minimal profiles, generated reference diff and client-visible result |
 | Personal SDK tutorial | `node --test tests/personal-server.test.mjs` | Separate operator, app scope, grant cleanup on client failure and same Bot after restart |
