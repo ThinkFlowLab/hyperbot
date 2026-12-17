@@ -12,7 +12,8 @@ const readArtifact = {
   name: "read_artifact", version: "1", effect: "read", discovery: "eager",
   // Hosted discovery may defer other native tools until tool_search. Attachment
   // reading stays on the first model call, including the read_hyperbot_artifact alias.
-  description: "Read a task attachment by ID, including PDFs, Office documents, text, and images. For document summaries start with this tool and use next_offset for additional text. Use the desktop for files that need a desktop app.",
+  description: "Read a task file by ID, including images, text, CSV, JSON, JSON-LD, GeoJSON, JSONL and NDJSON. "
+    + "Use the Artifact ID returned by a tool to inspect its file directly. If needed, continue at next_offset.",
   parameters: { type: "object", additionalProperties: false, required: ["artifact_id"],
     properties: { artifact_id: artifactId, offset: { type: "integer", minimum: 0, maximum: maxOffset } } },
 } satisfies ToolDefinition;
@@ -70,9 +71,9 @@ export class AttachmentTools implements ScopedToolProvider {
     const submitted = scope.hostExecution?.toolCatalog ? this.store.hostSubmittedTools?.(scope.runId) ?? [] : [];
     const hostOwnsReaderName = submitted.some(tool => tool.name === readArtifact.name);
     if (hostOwnsReaderName && submitted.some(tool => tool.name === hostedAttachmentToolName)) return [];
-    // Hosted web tools can create an attachment after the initial tool list is frozen.
-    const hostedWebAttachments = scope.hostExecution && (enabled.has("web_search") || enabled.has("fetch_webpage"));
-    if (!hostOwnsReaderName && !hostedWebAttachments && !this.store.authorizedInputArtifacts(scope.runId).length
+    // Both ordinary and hosted runs freeze offers before a page batch or public download creates its file.
+    const webAttachments = enabled.has("fetch_webpage") || enabled.has("web_search");
+    if (!hostOwnsReaderName && !webAttachments && !this.store.authorizedInputArtifacts(scope.runId).length
         && !tools.artifacts(scope.runId, true, true).length
         && !enabled.has("sandbox_python") && !enabled.has("computer_read_task_file")) return [];
 
@@ -85,7 +86,8 @@ export class AttachmentTools implements ScopedToolProvider {
     return [this.reader ? {
       binding: JSON.stringify(["read-input-artifact", this.reader.id, this.reader.version]),
       definition: { ...definition,
-        description: aliasNote + "Inspect an attached image or read a file by ID, including PDF, DOCX, XLSX, PPTX, ZIP, MP3, and WAV. A ZIP lists its entries by default. To read one supported ZIP file, pass its exact path as member. If next_offset is set, continue at that offset with the same member. For structured files, use an available sandbox tool with the artifact ID.",
+        description: definition.description + " Also supports PDF, DOCX, XLSX, PPTX, ZIP, MP3 and WAV. "
+          + "A ZIP lists its entries by default. Pass an exact path as member and keep it when paging.",
         parameters: { ...readArtifact.parameters, properties: { ...readArtifact.parameters.properties,
           member: { type: "string", minLength: 1, maxLength: 512, pattern: "^[^\\x00-\\x1f\\x7f]+$" },
         } },

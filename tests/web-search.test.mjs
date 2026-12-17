@@ -6,11 +6,40 @@ import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { agentServices, toolServices } from "../packages/core/dist/index.js";
+import { persistenceServices } from "../packages/persistence/dist/ports.js";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { deepSeekSearchPlugin, webSearchService, webSearchToolPlugin } from "../packages/web-search/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
+
+test("public downloads classify verified text without changing binary file bytes", async t => {
+  let file;
+  const host = await activatePlugins([{
+    id: "download-fixture", version: "1", provides: [agentServices.runtime, webSearchService, persistenceServices.store],
+    activate(host) {
+      host.provide(agentServices.runtime, { async downloadPublicFile() { return { status: "ok", ...file }; } });
+      host.provide(webSearchService, { id: "fixture", async search() { assert.fail(); } });
+      host.provide(persistenceServices.store, { tools: { enabled: () => new Set(["web_search"]) } });
+    },
+  }, webSearchToolPlugin()]);
+  t.after(() => host.close());
+  const [{ value: provider }] = host.collect(toolServices.scoped);
+  const context = { botId: randomUUID(), runId: randomUUID(), signal: AbortSignal.timeout(3_000) };
+  const [tool] = provider.definitions(context);
+  for (const [name, bytes, type] of [
+    ["data.csv", Buffer.from("name,值\nA,0"), "text/plain"],
+    ["data.jsonld", Buffer.from('{"name":"A"}'), "text/plain"],
+    ["notes.md", Buffer.from("# Research"), "text/markdown"],
+    ["data.csv", Buffer.from([0xff]), "application/octet-stream"],
+    ["data.csv", Buffer.from("a\0b"), "application/octet-stream"],
+    ["data.bin", Buffer.from("name,value"), "application/octet-stream"],
+  ]) {
+    file = { name, bytes };
+    const { artifact } = await provider.execute(tool, { url: "https://example.org/" + name }, context);
+    assert.deepEqual(artifact, { name, bytes, mediaType: type });
+  }
+});
 
 test("native research reuses a run's evidence and gives search and reading separate limits", async t => {
   const firstUrl = "https://example.net/research";

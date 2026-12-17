@@ -551,6 +551,17 @@ The [web research extension](../examples/web-research-plugin.mjs) combines a rep
 
 Enable the variant with `webSearchToolPlugin({ nativeReader: true })`. Set `searchQueries` and `fetchedPages` in the profile to adjust the independent research budgets. The plugin deduplicates results within an active run and reports new sources and remaining retrieval opportunities. Pass one URL for inline text or up to sixteen URLs to save a JSON attachment with per-source text, availability and truncation flags. The example research profile allows 96 distinct pages per run. A sandbox can process up to eight authorized inputs totaling 16 MiB offline, including files produced in the same run. Inline reads return up to 12,000 characters, and batch reads retain up to 131,072 per page.
 
+The built-in attachment plugin offers `read_artifact` from the first model call
+when the Bot has `fetch_webpage` or `web_search`. A task can start without an
+upload, fetch a batch, then use the returned artifact ID to read `web-pages.json`
+in the same run. The `download_public_file` tool uses the same checks as uploads for supported
+text files, including CSV and JSON-LD. Invalid UTF-8, embedded NUL bytes
+and unrecognized formats keep the binary media type.
+If the host supplies its own `read_artifact`, use `read_hyperbot_artifact` for
+the native result when offered. Each read still checks task access. Follow
+`next_offset` for additional text and check each source's status and truncation
+flag. Use an available sandbox for calculations that need code.
+
 On HTML pages without an explicit main region, the Worker groups sibling
 articles in the same body, section or div before Agent Core selects the
 main text. This keeps later updates and intervening labels in reading order.

@@ -1,5 +1,6 @@
 import { agentServices, toolServices, type ScopedToolProvider, type ToolProvider } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
+import { uploadMediaType } from "@hyperbot/persistence/artifact-media";
 import { type HyperbotPlugin } from "@hyperbot/runtime";
 import { webSearchService } from "./service.js";
 import { searchTool as registerDshSearch } from "./search-tool.js";
@@ -45,8 +46,10 @@ export function webSearchToolPlugin({ nativeReader = false, searchQueries = 12, 
           if (!download || typeof url !== "string") throw new Error("Public file download is unavailable");
           const result = await download(url, signal);
           if (result.status !== "ok") return { content: JSON.stringify({ status: result.status }) };
+          const type = uploadMediaType(result.name, result.bytes);
+          const mediaType = type === "text/plain" || type === "text/markdown" ? type : "application/octet-stream";
           return { content: "The public file was downloaded and attached to this task.",
-            artifact: { name: result.name, mediaType: "application/octet-stream", bytes: result.bytes } };
+            artifact: { name: result.name, mediaType, bytes: result.bytes } };
         },
       };
       host.contribute(toolServices.scoped, downloads);

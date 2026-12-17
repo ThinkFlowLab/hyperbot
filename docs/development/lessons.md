@@ -249,3 +249,14 @@ tool call must still fail verification.
 Run the [external client check](../../tests/support/reviewed-file.mjs) via
 `node --test tests/release/package-bundle.test.mjs` with the release archive
 directory specified in [CI](../../.github/workflows/ci.yml).
+
+## Reading files produced during web research
+
+An ordinary run with no initial upload could save a page batch or a public
+download and then lack the reader in its frozen tools. Both failures
+reproduced with one web grant and no sandbox or desktop. Exercise the
+[SDK flow](../../tests/gaia-capability-system.test.mjs) and
+[hosted name collision](../../tests/host-attachment-tools.test.mjs) with
+`node --test tests/gaia-capability-system.test.mjs tests/host-attachment-tools.test.mjs`.
+Check that the model receives the reader before the file exists and can use
+the returned ID to answer without fetching the source again.
