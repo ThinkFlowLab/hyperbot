@@ -7,6 +7,14 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Expose the source boundary on the first result page
+
+A long inline webpage hid its truncation flag after the text. Reading the
+cached preview again suggested changing sources even when a longer read
+was available. Exercise both paths and a complete paged control with the
+[web reader regression](../../tests/web-search.test.mjs) using
+`node --test tests/web-search.test.mjs`.
+
 ## Keep usage coverage separate from execution status
 
 [Dec 15](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49619181369)

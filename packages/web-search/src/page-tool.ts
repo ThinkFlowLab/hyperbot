@@ -72,7 +72,7 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     if (batch) extendedPages.set(key, pending);
     if (!earlier) {
       // Retain a preview per URL across calls; full batch text lives in the task artifact.
-      const entry: CachedPage = { preview: pending };
+      const entry: CachedPage = { preview: pending, extended: batch };
       if (cached?.retry) entry.retry = "spent";
       entry.preview = pending.then(page => {
         if (!entry.retry && page.status === "unavailable" && page.httpStatus == null &&
@@ -85,10 +85,19 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     const page = await pending;
     signal.throwIfAborted();
     const evidence = page.status === "ok" ? evidenceDelta(page.text, source.origin + source.pathname, progress, !!earlier) : undefined;
+    // Keep the source boundary visible before tool-result paging cuts the text.
+    let next: string | undefined;
+    if (!batch && page.status === "ok" && page.truncated) {
+      next = cached?.extended && earlier
+        ? "This preview is truncated. Check the earlier batch attachment and its truncation flag if available."
+        : "This inline extract is truncated. For more text, call fetch_webpage with the same URL in urls (one item) and check the attachment. read_tool_result only searches the stored extract.";
+    } else if (evidence?.new === 0) {
+      next = "No new evidence in this response. Change the source or filter unless pagination advances to new records.";
+    }
     return { status: page.status, reason: page.reason ?? undefined, httpStatus: page.httpStatus ?? undefined, evidence,
       ...(page.status === "unavailable" && { retryable: progress.pages.get(key)?.retry === "available" }),
       ...(retried && { retried: true }),
-      ...(evidence?.new === 0 && { next: "No new evidence in this response. Change the source or filter unless pagination advances to new records." }),
+      next,
       reused: !!earlier, remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined,
       untrustedPage: page.status === "ok" ? { url: page.url, title: page.title, text: page.text, truncated: page.truncated } : null };
   }
