@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   base:
+    env:
+      HYPERBOT_GAIA_LIVE_WEB: "0"
+      HYPERBOT_MINIMAL_LIVE: "0"
     name: Headless base
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -49,24 +52,23 @@ jobs:
           HYPERBOT_TEST_PYTHON: python
       - name: Run Python boundary unit tests
         run: |
-          python tests/support/check-gaia-gate.test.py
-          python tests/support/scheduled-reliability.test.py
-          python tests/support/agent-goals.test.py
           node tests/support/sdk-reference.mjs --check
-          python tests/support/release-docs.test.py
-          python tests/support/ci-evidence.test.py
-          python tests/support/gaia-official.test.py
-          python tests/support/worker-stream.test.py
-          python tests/support/tool-effect-policy.test.py
-          python tests/support/shell-discovery.test.py
           python -m pip install ./packages/python-sdk
-          python tests/support/python-sdk.test.py
-          python tests/support/python-goals.test.py
-          python tests/support/python-plans.test.py
-          python tests/support/python-plan-session.test.py
-          python tests/support/computer-shell.test.py
-          python tests/support/report-release-acceptance.test.py
-          python tests/support/report-gaia-capabilities.test.py
+          failed=0
+          for suite in tests/support/*.test.py; do
+            case "$suite" in
+              # Dashboard needs its patched upstream. Readers run under Node for JUnit evidence.
+              */gaia-bench.test.py|*/worker-readers.test.py) continue ;;
+            esac
+            echo "Running $suite"
+            python "$suite" || failed=1
+          done
+          exit "$failed"
+      - name: Compare both history layouts against a local model
+        run: node --test tests/live/history-prefix.test.mjs
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          HYPERBOT_LIVE_HISTORY_PREFIX: "0"
       - name: Run unit and SDK system tests with V8 coverage
         id: base-tests
         run: |
