@@ -89,3 +89,12 @@ UTC both reported only `failed` for failed runs. Their underlying causes remain
 unknown. Run `node --test tests/usage.test.mjs` for the [local HTTP rejection
 fixture](../../tests/usage.test.mjs) and `python tests/support/gaia-official.test.py`
 for the redacted last-call aggregate.
+
+## Temporary webpage failures
+
+Both a simulated timeout and a dropped HTTP body left a failed page cached
+for the rest of the run. A second request could not collect evidence. Keep
+retry eligibility separate from page admission and DNS policy. Run
+`node --test tests/web-search.test.mjs tests/gaia-capability-system.test.mjs`
+for [deduplication and retry limits](../../tests/web-search.test.mjs) and
+[end-to-end transport recovery](../../tests/gaia-capability-system.test.mjs).

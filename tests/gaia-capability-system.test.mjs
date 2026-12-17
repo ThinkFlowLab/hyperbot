@@ -34,6 +34,13 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
     try {
       if (req.method === "GET") {
         events.push(req.url);
+        if (req.url === "/interrupted") {
+          if (events.filter(path => path === req.url).length === 1) {
+            return res.writeHead(200, { "content-type": "text/plain", "content-length": 200, connection: "close" })
+              .end("incomplete body");
+          }
+          return res.writeHead(200, { "content-type": "text/plain" }).end("Complete shipping notice received.");
+        }
         if (req.url === "/page") {
           return res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
             .end("<html><title>Public shipping notice</title><article><p>Verified shipping mark GAIA-407.</p></article></html>");
@@ -84,7 +91,7 @@ import webpage_reader
 from worker import main
 
 original = webpage_reader.public_response
-routes = ${JSON.stringify(["/page", "/limited", "/data.pdf"].map(path => source + path))}
+routes = ${JSON.stringify(["/page", "/limited", "/data.pdf", "/interrupted"].map(path => source + path))}
 
 @asynccontextmanager
 async def fixture_response(url, timeout):
@@ -133,6 +140,13 @@ async function finish(client, task) {
 test("GAIA SDK reads native web evidence and downloads a scoped public file", { timeout: 55_000 }, async (t) => {
   const receipts = [];
   const { client, events } = await nativeSystem(t, ({ input, offered, replies }) => {
+    if (input.includes("interrupted")) {
+      const last = replies.length && JSON.parse(replies.at(-1).content);
+      if (last && (!last.retryable || replies.length >= 2)) return answer(last.untrustedPage?.text ?? "Unavailable");
+      const next = call("fetch_webpage", { url: source + "/interrupted" });
+      next.tool_calls[0].id = "attempt-" + replies.length;
+      return next;
+    }
     if (replies.length) {
       receipts.push(replies[0].content);
       return answer("Checked the returned evidence.");
@@ -169,6 +183,9 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   assert.equal(file.name, "reference.pdf");
   assert.deepEqual(Buffer.from(await (await client.downloadArtifact(file.id)).arrayBuffer()), fixturePdf);
   assert.deepEqual(events.sort(), ["/data.pdf", "/limited", "/page"]);
+  const interrupted = await client.createRun(granted.id, "Check the interrupted page.", randomUUID());
+  assert.equal((await finish(client, interrupted)).output, "Complete shipping notice received.");
+  assert.deepEqual(events.slice(3), ["/interrupted", "/interrupted"]);
 });
 
 test("GAIA SDK delivers sandbox output once after approval and honors denial", {

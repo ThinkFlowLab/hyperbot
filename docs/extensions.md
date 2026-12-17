@@ -501,6 +501,14 @@ The [web research extension](../examples/web-research-plugin.mjs) combines a rep
 
 Enable the variant with `webSearchToolPlugin({ nativeReader: true })`. Set `searchQueries` and `fetchedPages` in the profile to adjust the independent research budgets. The plugin deduplicates results within an active run and reports new sources and remaining retrieval opportunities. Pass one URL for inline text or up to sixteen URLs to save a JSON attachment with per-source text, availability and truncation flags. The example research profile allows 96 distinct pages per run. A sandbox can process up to eight authorized inputs totaling 16 MiB offline, including files produced in the same run. Inline reads return up to 12,000 characters, and batch reads retain up to 131,072 per page.
 
+An unavailable page with `retryable: true` had a timeout or transport failure.
+If the source matters, request the same URL again. The plugin allows one
+explicit retry per cached URL. It reports `retried: true` on that attempt.
+Concurrent callers share the pending read. Duplicate URLs within one batch
+never trigger a retry. The URL keeps its original place in the distinct-page
+budget. HTTP errors, DNS policy refusals and unsupported content stay cached.
+Successful reads still support extended batch extraction of truncated pages.
+
 ### Group routing
 
 Add `examples/group-routing-plugin.mjs` to an application profile to route unmentioned human group messages. It replies through the quoted Bot when it is still a member, or picks the first Bot in group order. Pass `fallback: "quiet"` to require a quote or a match in your policy.

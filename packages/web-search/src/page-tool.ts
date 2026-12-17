@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentCoreRuntime } from "@hyperbot/core";
-import type { ResearchProgress } from "./research-progress.js";
+import type { CachedPage, ResearchProgress } from "./research-progress.js";
 
 const urlParameter = { type: "string", minLength: 1, maxLength: 2048 };
 export const pageTool = {
@@ -42,9 +42,9 @@ function evidenceDelta(text: string, route: string, progress: ResearchProgress) 
 export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWebpage"]>, progress: ResearchProgress,
   budget: number, parameters: Record<string, unknown>, signal: AbortSignal) {
   const batch = Array.isArray(parameters.urls);
-  const extendedPages: ResearchProgress["pages"] = new Map();
+  const extendedPages = new Map<string, CachedPage["preview"]>();
   type PageReceipt = { status: string; reason?: string; httpStatus?: number; next?: string; reused?: boolean;
-    remainingPages?: number; evidence?: ReturnType<typeof evidenceDelta>;
+    remainingPages?: number; retryable?: boolean; retried?: boolean; evidence?: ReturnType<typeof evidenceDelta>;
     untrustedPage?: { url: string; title: string; text: string; truncated: boolean } | null };
   async function read(value: unknown): Promise<PageReceipt> {
     signal.throwIfAborted();
@@ -54,24 +54,37 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     }
     source.hash = "";
     const key = source.href;
-    let earlier = extendedPages.get(key) ?? progress.pages.get(key);
+    const cached = progress.pages.get(key);
+    // Only a new tool call may spend a retry. Share in-flight reads and all slices of one batch.
+    let earlier = extendedPages.get(key) ?? (cached?.retry === "available" ? undefined : cached?.preview);
     if (batch && earlier && !extendedPages.has(key) && (await earlier).truncated) earlier = extendedPages.get(key);
-    if (!progress.pages.has(key) && progress.pages.size >= budget) {
+    if (!cached && progress.pages.size >= budget) {
       return { status: "retrieval_budget_exhausted", next: "Use the sources already read." };
     }
+    signal.throwIfAborted();
     const pending = earlier ?? readPage(key, signal, batch).catch(() => ({
       status: "unavailable" as const, reason: "reader_error", httpStatus: undefined, url: key, title: "", text: "", truncated: false,
     }));
+    const retried = !earlier && cached?.retry === "available";
+    if (batch) extendedPages.set(key, pending);
     if (!earlier) {
-      if (batch) extendedPages.set(key, pending);
       // Retain a preview per URL across calls; full batch text lives in the task artifact.
-      progress.pages.set(key, batch ? pending.then(page => page.text.length <= 12000 ? page :
-        { ...page, text: page.text.slice(0, 12000).toWellFormed(), truncated: true }) : pending);
+      const entry: CachedPage = { preview: pending };
+      if (cached?.retry) entry.retry = "spent";
+      entry.preview = pending.then(page => {
+        if (!entry.retry && page.status === "unavailable" && page.httpStatus == null &&
+            (page.reason === "timeout" || page.reason === "transport_error")) entry.retry = "available";
+        return !batch || page.text.length <= 12000 ? page :
+          { ...page, text: page.text.slice(0, 12000).toWellFormed(), truncated: true };
+      });
+      progress.pages.set(key, entry);
     }
     const page = await pending;
     signal.throwIfAborted();
     const evidence = page.status === "ok" ? evidenceDelta(page.text, source.origin + source.pathname, progress) : undefined;
     return { status: page.status, reason: page.reason ?? undefined, httpStatus: page.httpStatus ?? undefined, evidence,
+      ...(page.status === "unavailable" && { retryable: progress.pages.get(key)?.retry === "available" }),
+      ...(retried && { retried: true }),
       ...(evidence?.new === 0 && { next: "No new evidence in this response. Change the source or filter unless pagination advances to new records." }),
       reused: !!earlier, remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined,
       untrustedPage: page.status === "ok" ? { url: page.url, title: page.title, text: page.text, truncated: page.truncated } : null };
@@ -87,8 +100,8 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     pages.push(...await Promise.all(urls.slice(index, index + 4).map(async requestedUrl =>
       ({ requestedUrl, ...await read(requestedUrl) }))));
   }
-  const summary = pages.map(({ requestedUrl, status, reason, httpStatus, evidence, reused, untrustedPage }) =>
-    ({ requestedUrl, status, reason, httpStatus, evidence, reused, truncated: untrustedPage?.truncated ?? false }));
+  const summary = pages.map(({ requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried, untrustedPage }) =>
+    ({ requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried, truncated: untrustedPage?.truncated ?? false }));
   return { content: JSON.stringify({ pages: summary, next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. For structured analysis, pass the ID in artifact_ids to sandbox_python or sandbox_bash and read inputs/1-web-pages.json. Each entry has requestedUrl, status and untrustedPage.text.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
     artifact: { name: "web-pages.json", mediaType: "text/plain", bytes: Buffer.from(JSON.stringify(pages)) } };
 }
