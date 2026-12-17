@@ -43,6 +43,25 @@ class OfficialGaiaScoringTest(unittest.TestCase):
                          dict(webReads={}, pageEvidence=dict(empty, fresh=1, repeated=-1))]:
             self.assertEqual(list(counts(evidence).values()), [None] * 4)
 
+    def test_page_failure_reconciliation_never_fills_missing_retries_with_zero(self):
+        counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["page_diagnostics"]
+        failures = dict(cached=1, timeout=1, transport_error=0, http_status=0,
+                        invalid_source=0, parse_failed=0, unsupported=0, other=0)
+        evidence = dict(webReads={"fetch_webpage": {"ok": 1, "unavailable": 2}}, pageFailures=failures,
+                        pageEvidence=dict(fresh=1, repeated=0, empty=0, unknown=0))
+        self.assertEqual(counts(evidence)["timeout_page_failures"], 1)
+        self.assertIsNone(counts(evidence)["fresh_page_retries"])
+        zero = dict(fresh=0, other=0, failed=0)
+        self.assertEqual(counts(dict(evidence, pageRetries=dict(zero, fresh=1)))["fresh_page_retries"], 1)
+        self.assertEqual(counts(dict(evidence, pageRetries=dict(zero, failed=1)))["failed_page_retries"], 1)
+        self.assertIsNone(counts(dict(evidence, pageRetries=dict(zero, other=1)))["other_page_retries"])
+        incomplete = {"fetch_webpage": {"ok": 1, "unavailable": 2, "unclassified": 1}}
+        self.assertIsNone(counts(dict(evidence, webReads=incomplete))["timeout_page_failures"])
+        for invalid in [None, dict(failures, cached=0), dict(failures, timeout=True), dict(failures, other=-1)]:
+            self.assertIsNone(counts(dict(evidence, pageFailures=invalid))["timeout_page_failures"])
+        for invalid in [[], dict(fresh=1, other=0, failed=1), dict(fresh=0, other=0, failed=True)]:
+            self.assertIsNone(counts(dict(evidence, pageRetries=invalid))["failed_page_retries"])
+
     def test_unreconciled_attachment_counts_are_missing(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["attachment_counts"]
         empty = dict(distinct=0, repeated=0, unclassified=0)
@@ -151,6 +170,9 @@ sys.exit({exit_code})
                                        for status in ["complete"] * 6 + ["failed"]]
                     result["evidence"] = {"delivery": "verified" if state == "succeeded" else "not_reached",
                                           "webReads": {"fetch_webpage": {"ok": 7, "unavailable": 3}},
+                                          "pageFailures": dict(cached=1, timeout=1, transport_error=1, http_status=0,
+                                                               invalid_source=0, parse_failed=0, unsupported=0, other=0, extra=private),
+                                          "pageRetries": dict(fresh=1, other=0, failed=0, extra=private),
                                           "pageEvidence": dict(fresh=1, repeated=2, empty=0, unknown=4, extra=private),
                                           "attachmentReads": dict(distinct=3, repeated=2, unclassified=1, extra=private)}
                 (destination / "outcomes" / f'{entry["id"]}.json').write_text(json.dumps(result))
@@ -195,6 +217,12 @@ sys.exit({exit_code})
                     rows = list(csv.DictReader(stream))
                 self.assertEqual(len(rows), finished)
                 self.assertEqual(rows[0]["correct"], str(attempt == 2))
+                self.assertEqual(rows[0]["fresh_page_retries"], "1")
+                self.assertEqual(rows[0]["cached_page_failures"], "1")
+                self.assertEqual(rows[1]["timeout_page_failures"], "")
+                self.assertEqual(summary["page_diagnostics"]["fresh_page_retries"], 1)
+                self.assertEqual(summary["page_diagnostics"]["cases_with_failures_data"], 1)
+                self.assertEqual(summary["page_diagnostics"]["cases_with_retries_data"], 1)
                 self.assertEqual([rows[0][k] for k in ("requests", "uncached_input", "cached_input", "output_tokens")],
                                  ["1", "10", "10", "3"])
                 self.assertEqual(rows[0]["recorded"], "False")

@@ -137,11 +137,26 @@ function pageProgress(evidence) {
   return observed === 0 ? "empty" : "repeated";
 }
 
+function pageFailure(data) {
+  if (data.reused === true) return "cached";
+  if (data.reused !== false) return "other";
+  switch (data.reason) {
+    case "timeout": case "transport_error": case "invalid_source":
+    case "http_status": case "parse_failed": return data.reason;
+    case "unsupported_content": case "unsupported_encoding": return "unsupported";
+    default: return "other";
+  }
+}
+
 export function evidenceOutcomes(result, receipts) {
   const locations = new Set();
   const attachmentReads = { distinct: 0, repeated: 0, unclassified: 0 };
   const research = { new: 0, repeated: 0, empty: 0, unavailable: 0, budgetExhausted: 0 };
   const pageEvidence = { fresh: 0, repeated: 0, empty: 0, unknown: 0 };
+  const pageFailures = { cached: 0, timeout: 0, transport_error: 0, http_status: 0,
+    invalid_source: 0, parse_failed: 0, unsupported: 0, other: 0 };
+  const pageRetries = { fresh: 0, other: 0, failed: 0 };
+  let retryCoverage = true;
   const webReads = {};
   const failed = { failed: 0, denied: 0, unknown: 0 };
   for (const receipt of pageReceipts(receipts)) {
@@ -164,6 +179,16 @@ export function evidenceOutcomes(result, receipts) {
     let data;
     try { data = JSON.parse(receipt.content); } catch { continue; }
     if (!data || typeof data !== "object") continue;
+    if (receipt.name === "fetch_webpage") {
+      const retry = data.retried === true && data.reused === false;
+      if (data.status === "unavailable") {
+        pageFailures[pageFailure(data)]++;
+        if (typeof data.retryable !== "boolean") retryCoverage = false;
+        if (retry) pageRetries.failed++;
+      } else if (data.status === "ok" && retry) {
+        pageRetries[pageProgress(data.evidence) === "fresh" ? "fresh" : "other"]++;
+      }
+    }
     if (data.status === "retrieval_budget_exhausted") research.budgetExhausted++;
     else if (unavailable.has(data.status)) research.unavailable++;
     else if (data.status === "empty") research.empty++;
@@ -184,6 +209,8 @@ export function evidenceOutcomes(result, receipts) {
   return {
     research,
     pageEvidence,
+    pageFailures,
+    pageRetries: retryCoverage ? pageRetries : null,
     attachmentReads,
     webReads,
     toolFailures: failed,

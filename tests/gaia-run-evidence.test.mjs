@@ -93,6 +93,9 @@ test("evidence distinguishes repeated research, provider failures and Chat deliv
   assert.deepEqual(result, {
     research: { new: 2, repeated: 1, empty: 1, unavailable: 1, budgetExhausted: 1 },
     pageEvidence: { fresh: 0, repeated: 0, empty: 0, unknown: 1 },
+    pageFailures: { cached: 0, timeout: 0, transport_error: 0, http_status: 0, invalid_source: 0,
+      parse_failed: 0, unsupported: 0, other: 1 },
+    pageRetries: null,
     attachmentReads: { distinct: 0, repeated: 0, unclassified: 0 },
     webReads: { fetch_webpage: { ok: 1, unavailable: 1, retrieval_budget_exhausted: 1 } },
     toolFailures: { failed: 0, denied: 0, unknown: 1 },
@@ -139,6 +142,31 @@ test("GAIA counts evidence per successful page even when different URLs return t
   assert.deepEqual(result.webReads.fetch_webpage, { ok: 7, unavailable: 1, unclassified: 1 });
   assert.deepEqual(result.pageEvidence, { fresh: 1, repeated: 1, empty: 1, unknown: 4 });
   assert.doesNotMatch(JSON.stringify(result), /private|requestedUrl/);
+});
+
+test("page diagnostics separate cached failures from interrupted reads and count explicit retries once", () => {
+  const receipt = content => ({ name: "fetch_webpage", status: "complete", content });
+  const failed = { status: "unavailable", reused: false, requestedUrl: "private-url", retryable: false };
+  const fresh = { status: "ok", evidence: { observed: 1, new: 1 }, retried: true, reused: false };
+  const pages = [
+    { ...failed, reason: "transport_error", retryable: true },
+    { ...failed, reason: "timeout", retryable: true },
+    { ...failed, reason: "timeout", reused: true },
+    { ...failed, reason: "invalid_source" },
+    { ...failed, reason: "http_status", httpStatus: 429, retried: true },
+    { ...failed, reason: "unsupported_encoding" },
+    { ...failed, reason: "private-message" },
+    { ...failed, reason: "__proto__" },
+    fresh, { ...fresh, reused: true }, { ...fresh, evidence: { observed: 1, new: 0 } },
+  ];
+  const result = evidenceOutcomes({}, [
+    receipt(JSON.stringify({ ...failed, reason: "timeout", retryable: true })),
+    receipt("Artifact ID: private-id\n" + JSON.stringify({ pages })),
+  ]);
+  assert.deepEqual(result.pageFailures, { cached: 1, timeout: 2, transport_error: 1, http_status: 1,
+    invalid_source: 1, parse_failed: 0, unsupported: 1, other: 2 });
+  assert.deepEqual(result.pageRetries, { fresh: 1, other: 1, failed: 1 });
+  assert.doesNotMatch(JSON.stringify(result), /private|__proto__|429/);
 });
 
 test("official evaluation resolves granted file approvals for the same run and records the receipt", async () => {
