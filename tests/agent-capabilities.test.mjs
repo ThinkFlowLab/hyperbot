@@ -140,14 +140,58 @@ test("HX-73 keeps the saved signature out of initial recall but available to foc
   assert.equal(db.searchMemories(bot.id, "cobalt release brief signature")[0]?.id, saved.id);
 });
 
+test("explicit memory search can cover a missing term without overriding focused or diverse results", async t => {
+  const db = new Store(":memory:");
+  t.after(() => db.close());
+  const bot = db.createBot("Travel", "Plan routes");
+  const context = { ...scope, botId: bot.id };
+  const shared = { visibility: "shared" };
+  const copies = Array.from({ length: 6 }, (_, i) =>
+    db.addMemory(bot.id, `行程记录 早班登记 车票归档 编号 ${i}`, shared));
+  const other = db.addMemory(bot.id, "车票需要打印", shared);
+  const target = db.addMemory(bot.id, "行程记录使用南站", { tags: ["ＣＥＤＡＲ"] });
+  const peer = db.createBot("Other", "Plan routes");
+  const secret = db.addMemory(peer.id, "行程记录 CEDAR", shared);
+  let order = [...copies, other, secret, target].map(m => m.id);
+  const retriever = { retrieveIds: () => order };
+  const store = { ownsBot: () => true, isTeamDraft: () => false, toolScope: () => context };
+  const search = new BotMemorySearch(store, db, retriever);
+  const request = "CEDAR 行程记录 车票";
+  async function lookup(query, limit) {
+    const result = await search.execute(search.definitions(context)[0], { query, limit }, context);
+    const hits = JSON.parse(result.content).matches;
+    assert.deepEqual(result.memoryReferences, hits);
+    return hits.map(m => m.id);
+  }
+  const automatic = await recallMemories(retriever, request, [...copies, target], context.signal);
+  assert.deepEqual([...automatic.values()], order.slice(0, 5));
+  assert.deepEqual(await lookup(request, 1), order.slice(0, 1));
+  for (const limit of [2, 3, 5]) {
+    assert.deepEqual(await lookup(request, limit), [...order.slice(0, limit - 1), target.id]);
+  }
+  assert.deepEqual(await lookup("行程记录 车票", 3), order.slice(0, 3));
+  assert.deepEqual(await lookup("南站 行程记录", 2), [copies[0].id, target.id]);
+  assert.deepEqual(await lookup(request + " 2", 3), order.slice(0, 3), "keep a unique match in the last slot");
+  context.groupId = "group";
+  assert.deepEqual(await lookup(request, 3), order.slice(0, 3));
+  context.groupId = null;
+  order = [other.id, ...order];
+  assert.deepEqual(await lookup(request, 3), order.slice(0, 3));
+  order = copies.map(m => m.id);
+  assert.deepEqual(await lookup(request, 3), order.slice(0, 3), "respect provider exclusions");
+});
+
 test("saved preferences can be rechecked after a correction despite a stale private turn", { timeout: 45_000 }, async t => {
   const prompts = [];
+  let fullRequest = false;
   const { client } = await nativeProduct(t, body => {
     const { results, call } = modelTurn(body);
     if (!results.length) {
       prompts.push(body.messages.filter(m => m.role === "system").map(m => m.content).join(" "));
+      if (fullRequest) return call("sentence", "search_bot_memory", { query: signatureRequest });
       return call("broad", "search_bot_memory", { query: "archive receipt" });
     }
+    if (fullRequest) return answer(results[0].content.match(/LARK-[0-9]+/)?.[0] ?? "missing");
     if (results.length === 1) {
       assert.doesNotMatch(results[0].content, /LARK-/);
       return call("focused", "search_bot_memory", { query: "cobalt" });
@@ -167,6 +211,8 @@ test("saved preferences can be rechecked after a correction despite a stale priv
   await client.updateMemory(bot.id, note.id, { text: "The cobalt release brief uses the signature LARK-9876.",
     expectedVersion: note.version });
   assert.equal(await lookup(), "LARK-9876");
-  assert.equal(prompts.length, 2);
+  fullRequest = true;
+  assert.equal(await lookup(), "LARK-9876");
+  assert.equal(prompts.length, 3);
   for (const prompt of prompts) assert.match(prompt, /search_bot_memory.*distinctive.*past reply/);
 });
