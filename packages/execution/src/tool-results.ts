@@ -25,7 +25,7 @@ function endAt(text: string, offset: number) {
   return next >= 0xdc00 && next <= 0xdfff ? offset - 1 : offset;
 }
 
-function effectiveInlineLimit(limits?: ToolResultLimits, hostTool = false): number {
+export function effectiveInlineLimit(limits?: ToolResultLimits, hostTool = false): number {
   return (hostTool ? limits?.hostInlineLimit : undefined) ?? limits?.inlineLimit ?? defaultInlineLimit;
 }
 

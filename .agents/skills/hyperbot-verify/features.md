@@ -12,6 +12,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Model failures | After building Chat, run `node --test tests/usage.test.mjs apps/chat/test/chat.test.mjs` | Owner and application isolation, current attempt, redacted guidance on reload without another model call |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
 | Spreadsheet data | `node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs` | Check cells under blank headers, column-only sheets and later sheets after the fill limit. Compare direct and archived reads. |
+| JSON attachments | `node --test tests/host-attachment-tools.test.mjs tests/attachment-reader.test.mjs tests/uploads.test.mjs` | Direct and zipped UTF-8, old binary receipts, invalid bytes, host limits and access to the original upload |
 | Native attachments | `node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs` | Exact and clipped Unicode extracts, ZIP member scope, cached pages and legacy Worker responses |
 | Private reviewer handoff | `node --test tests/subagents.test.mjs` | RA-27 assignment, role, spawn mode, exact result on the current attempt and final reply. Record only check outcomes. |
 | Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |

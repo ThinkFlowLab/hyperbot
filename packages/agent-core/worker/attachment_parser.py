@@ -307,12 +307,20 @@ async def read_zip(data, member):
             return "The selected ZIP member is empty, encrypted, or outside the reader limits."
         kind = PurePosixPath(entry.filename).suffix.lower().removeprefix(".")
         document = kind in {"pdf", "docx", "xlsx", "pptx"}
-        if not document and kind not in {"txt", "md", "csv", "tsv", "json", "xml", "html", "log", "py"}:
+        json_text = kind in {"json", "jsonld", "geojson", "jsonl", "ndjson"}
+        if not document and not json_text and kind not in {"txt", "md", "csv", "tsv", "xml", "html", "log", "py"}:
             return "The selected ZIP member has an unsupported format."
         with archive.open(entry) as stream:
             raw = stream.read(MAX_FILE + 1)
         if len(raw) != entry.file_size:
             raise ValueError("Invalid ZIP member length")
+        if json_text:
+            try:
+                if b"\0" not in raw:
+                    return raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                pass
+            return "The selected ZIP member is not valid UTF-8 text."
         if not document:
             return raw.decode("utf-8-sig", errors="replace")
         return await read_document(kind, raw)

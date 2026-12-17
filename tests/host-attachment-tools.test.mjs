@@ -10,6 +10,7 @@ import { trustedHostExecutionPlugin } from "../packages/execution/dist/index.js"
 import { AttachmentTools } from "../packages/execution/dist/task-materials.js";
 import { createApi } from "../packages/http/dist/index.js";
 import { localOwnerId } from "../packages/persistence/dist/access.js";
+import { uploadMediaType } from "../packages/persistence/dist/artifact-media.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { activateHyperbotProfile } from "../packages/platform/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
@@ -181,4 +182,46 @@ test("plain text paging preserves Unicode and stops before an invalid continuati
   assert.deepEqual(await load(3), { text: "", next_offset: null });
   available = false;
   await assert.rejects(load(0), /unavailable to this task/);
+});
+
+test("JSON text reads preserve stored metadata, offsets and the host inline limit", async () => {
+  const id = randomUUID();
+  const file = { id, name: "map.GEOJSON", mediaType: "application/octet-stream" };
+  let bytes, inlineLimit;
+  const store = {
+    tools: { artifacts: () => [], readContent: () => bytes },
+    hostExecutionRequest: () => inlineLimit && { toolResultLimits: { inlineLimit } },
+    authorizedInputArtifacts: () => [{ ...file, size: bytes.length }],
+  };
+  const reader = new AttachmentTools(store, {});
+  const scope = { runId: "run", signal: AbortSignal.timeout(4_000) };
+  const read = async (offset = 0) => JSON.parse((await reader.execute({}, { artifact_id: id, offset }, scope)).content);
+  const data = JSON.stringify({ label: "湖🐬".repeat(1200), count: 0, active: false });
+  for (const extension of ["json", "JSONLD", "geojson", "jsonl", "ndjson"]) {
+    file.name = "records." + extension;
+    bytes = Buffer.from("\uFEFF" + data);
+    assert.equal(uploadMediaType(file.name, bytes), "text/plain");
+    assert.deepEqual(await read(), { text: data, next_offset: null });
+    assert.equal(file.mediaType, "application/octet-stream");
+    assert.deepEqual(await read(1000), { text: [...data].slice(1000, 2000).join(""), next_offset: 2000 });
+    for (const invalid of [Buffer.from([0xff]), Buffer.from("safe\0hidden")]) {
+      bytes = invalid;
+      assert.equal(uploadMediaType(file.name, bytes), "application/octet-stream");
+      assert.equal((await read()).media_type, "application/octet-stream");
+    }
+  }
+  bytes = Buffer.from(data);
+  inlineLimit = 2048;
+  assert.equal((await read()).next_offset, 1000);
+  inlineLimit = undefined;
+  bytes = Buffer.from(JSON.stringify("x".repeat(5998)));
+  assert.equal((await read()).next_offset, null);
+  bytes = Buffer.from(JSON.stringify("x".repeat(5999)));
+  assert.equal((await read()).next_offset, 1000);
+  bytes = Buffer.from(JSON.stringify("\n".repeat(2200)));
+  assert.equal((await read()).next_offset, null);
+  bytes = Buffer.from(JSON.stringify("\n".repeat(2800)));
+  assert.equal((await read()).next_offset, 1000);
+  file.name = "unknown.binary";
+  assert.equal((await read()).media_type, "application/octet-stream");
 });
