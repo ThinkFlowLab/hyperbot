@@ -34,6 +34,15 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(document_page(cached, 0),
                          {"text": body[:1000], "nextOffset": 1000, "truncated": True})
 
+    def test_short_pdf_budget_counts_json_escapes_and_utf16_units(self):
+        from attachment_parser import fits_short_pdf
+
+        for char, count in (("x", 6000), ("🐬", 3000), ("\n", 3000), ('"', 3000), ("\0", 1000)):
+            self.assertFalse(fits_short_pdf({"text": char * (count + 1)}))
+            if count > 1000:
+                self.assertTrue(fits_short_pdf({"text": char * count}))
+        self.assertFalse(fits_short_pdf({"text": "x" * 3000, "truncated": True}))
+
     def test_isolated_bundled_html_parser_can_load_sibling_dependencies(self):
         with TemporaryDirectory() as directory:
             worker = Path(directory)

@@ -406,6 +406,15 @@ host and Worker for this signal. The host opts in with the
 `x-hyperbot-attachment-truncation: 1` header so older hosts keep their
 original response shape.
 
+For a direct PDF up to 8 MiB, the current host sends
+`x-hyperbot-complete-pdf: 1`. The Worker can return all extracted text at
+offset zero when it fits within 6,000 UTF-16 units after JSON escaping.
+This keeps a short report together even when the preview shows only its
+first page. A longer or clipped extract, a nonzero offset or an older
+host or Worker keeps the original 1,000-code-point pages for these PDFs.
+Larger PDFs retain their existing 6,000-code-point pages. Host tool-result
+limits still apply. The header does not change the Worker JSON schema.
+
 For MP3 and WAV, configure the Agent Core Worker with `AUDIO_API_KEY`, `AUDIO_TRANSCRIPTION_MODEL` (for example `whisper-1`), and optionally `AUDIO_BASE_URL`. Agent Core sends the bytes of an authorized audio attachment to that provider when the Bot calls the reader. Audio uses its own explicit credentials and model. Transcription pages use the same offsets as documents.
 
 The reader handles files up to 8 MiB and exposes up to 100,000 Unicode characters per document. The PDF reader caps documents at 200 pages. On the first read, it also renders a preview when the first page contains images or drawings or has no extractable text. Vision-capable models receive the preview alongside the extracted text. Text-only models still receive the text. The workbook reader caps the parsed grid at 50,000 cells.

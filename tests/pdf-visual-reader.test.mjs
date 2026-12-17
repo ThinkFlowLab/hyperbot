@@ -94,6 +94,32 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
   assert.match(unauthorized.next, /alternate granted tool/);
   await read(pdf);
   assert.deepEqual(tools.splice(0), [{ text: "PDF-NATIVE-407", next_offset: null }]);
+  const body = "signal".repeat(400) + "FINAL-MARK";
+  const bytes = pdfWithText(body);
+  const report = await client.uploadArtifact("report.PDF", new Blob([bytes]), randomUUID());
+  await read(report);
+  assert.deepEqual(tools.splice(0), [{ text: body, next_offset: null }]);
+  // The cache belongs to the run. The page size belongs to the requesting host.
+  const runId = randomUUID();
+  async function page(offset, enabled) {
+    const response = await fetch(new URL("/internal/v1/read-attachment", worker.address), {
+      method: "POST", signal: AbortSignal.timeout(18_000),
+      headers: { authorization: `Bearer ${workerToken}`, "content-type": "application/json",
+        ...(enabled && { "x-hyperbot-complete-pdf": "1" }) },
+      body: JSON.stringify({ protocol: 1, runId, format: "pdf", data: bytes.toString("base64"), offset }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const old = await page(0, false);
+  assert.equal(old.nextOffset, 1000);
+  assert.equal((await page(0, true)).text, body);
+  assert.deepEqual(await page(0, false), old);
+  const middle = await page(old.nextOffset, true);
+  assert.equal(middle.nextOffset, 2000);
+  const end = await page(middle.nextOffset, true);
+  assert.equal(end.nextOffset, null);
+  assert.equal(old.text + middle.text + end.text, body);
   await read(docx);
   const [first, second] = tools.splice(0);
   assert.equal(first.next_offset, 1000);
