@@ -4,7 +4,7 @@ This tutorial starts a single-user Bot from the v0.0.2 source on macOS or Linux.
 
 ## Prerequisites
 
-Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12. Obtain a credential for a model that supports tool calling. The default configuration uses the official DeepSeek endpoint. Model overrides are listed under [Separate API and worker](getting-started.md#separate-api-and-worker).
+Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12. For the personal service, obtain a credential for a model that supports tool calling. The default configuration uses the official DeepSeek endpoint. Model overrides are listed under [Separate API and worker](getting-started.md#separate-api-and-worker).
 
 ## Verify a source checkout
 
@@ -31,6 +31,9 @@ Look for `Verified local fixture reply` followed by a random reference code.
 The check exits and removes the temporary deployment, Worker environment and
 test database. Workspace dependencies and build output remain. The command
 does not create a personal session, edit `.env` or call a paid model.
+
+To practice a tool approval with a local fixture, follow the
+[SDK rehearsal](sdk-first-app.md#practice-a-file-approval). It includes its own setup.
 
 ## Start the personal service
 

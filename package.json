@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc -b",
     "try:minimal": "node examples/try-minimal.mjs",
+    "try:sdk": "node examples/try-minimal.mjs --sdk",
     "docs:sdk": "tsc -b packages/sdk && node tests/support/sdk-reference.mjs",
     "backup": "node apps/server/dist/backup-cli.js",
     "desktop": "node apps/server/dist/desktop-main.js",
