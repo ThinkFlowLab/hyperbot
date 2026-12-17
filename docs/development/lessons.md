@@ -7,6 +7,15 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## State the expected shape of a document reply
+
+HB-076 previously returned a paraphrase after a successful save.
+[HB-026](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50126457881/job/154561989178)
+returned the document label along with the correct value. Keep both output
+requirements in the user requests and keep the acceptance checks independent.
+Run [the prompt tests](../../tests/browser-prompts.test.mjs) with
+`node --test tests/browser-prompts.test.mjs` before the next scheduled run.
+
 ## Advanced fixtures after contract changes
 
 [The scheduled run](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50126457881/job/154561988695)
