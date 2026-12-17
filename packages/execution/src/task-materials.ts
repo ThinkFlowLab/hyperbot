@@ -120,7 +120,8 @@ export class AttachmentTools implements ScopedToolProvider {
           || (page.nextOffset !== null && (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset || page.nextOffset > maxOffset))) {
         throw new Error("Invalid attachment text page");
       }
-      const result = { text: page.text.toWellFormed(), next_offset: page.nextOffset };
+      const result = { text: page.text.toWellFormed(), next_offset: page.nextOffset,
+        ...(page.truncated === true && { truncated: true }) };
       if (!page.preview) return { content: JSON.stringify(result) };
       if (page.preview.byteLength > maxUploadBytes || !imageMediaType(page.preview)) throw new Error("Invalid attachment preview");
       return {

@@ -100,7 +100,7 @@ export interface WorkerMessages {
   SkillLoadRequest: RunEnvelope & { name: string; markdown: string; resources?: readonly SkillResource[] };
   SkillLoadReply: RunEnvelope & { description: string; content: string; resources?: SkillResource[] };
   AttachmentReadRequest: RunEnvelope & { format: "pdf" | "docx" | "xlsx" | "pptx" | "zip" | "mp3" | "wav"; data: string; offset: number; member?: string };
-  AttachmentReadReply: RunEnvelope & { text: string; nextOffset: number | null; preview?: string | null };
+  AttachmentReadReply: RunEnvelope & { text: string; nextOffset: number | null; preview?: string | null; truncated?: boolean };
   CompactContextReply: Answer & { processor: "FullCompactProcessor" };
   WorkerAnswer: Answer;
   WorkerPause: Pause;

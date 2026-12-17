@@ -201,6 +201,11 @@
           ],
           "title": "Nextoffset"
         },
+        "truncated": {
+          "default": false,
+          "title": "Truncated",
+          "type": "boolean"
+        },
         "preview": {
           "anyOf": [
             {

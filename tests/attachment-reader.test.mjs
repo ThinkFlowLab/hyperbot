@@ -79,6 +79,8 @@ with wave.open(str(folder / 'speech.wav'), 'wb') as audio:
     audio.writeframes(b'\\0' * 1600)
 with ZipFile(folder / 'materials.zip', 'w') as archive:
     archive.writestr('folder/report.txt', 'ZIP-MEMBER-931')
+    archive.writestr('exact.txt', '🐬' * 100000)
+    archive.writestr('long.txt', '🐬' * 100000 + 'OMITTED')
     archive.writestr('../outside.txt', 'must never be exposed')
     archive.write(folder / 'deck.pptx', 'folder/deck.pptx')
 `, folder]);
@@ -104,7 +106,8 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
     const [, id, member] = /Read ([a-f0-9-]{36})(?: member ([a-zA-Z0-9_./-]+))?/.exec(request) ?? [];
     const available = !!body.tools?.some(({ function: fn }) => fn.name === "read_artifact");
     const options = { model: "attachment-fixture", id: randomUUID() };
-    const nextOffset = replies.length ? toolPage(replies.at(-1).content).next_offset : 0;
+    const nextOffset = replies.length ? toolPage(replies.at(-1).content).next_offset
+      : member === "exact.txt" || member === "long.txt" ? 99000 : 0;
     if (available && id && nextOffset !== null && nextOffset !== undefined) {
       return modelReply(res, body, { role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function",
         function: { name: "read_artifact", arguments: JSON.stringify({ artifact_id: id, offset: nextOffset, ...(member === undefined ? {} : { member }) }) } }] }, options);
@@ -123,6 +126,18 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
     AUDIO_BASE_URL: modelUrl,
   }, python);
   const reader = new WorkerRuntime(new URL(worker.address), workerToken);
+  const archive = await readFile(join(folder, "materials.zip"));
+  const scope = randomUUID();
+  const signal = AbortSignal.timeout(15_000);
+  assert.deepEqual(await reader.readAttachment("zip", archive, 0, signal, "long.txt", scope),
+    { text: "🐬".repeat(1000), nextOffset: 1000, truncated: true });
+  const legacy = await fetch(new URL("/internal/v1/read-attachment", worker.address), {
+    method: "POST", signal, headers: { authorization: `Bearer ${workerToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ protocol: 1, runId: scope, format: "zip", data: archive.toString("base64"), offset: 0, member: "long.txt" }),
+  });
+  assert.equal(legacy.status, 200);
+  assert.equal(Object.hasOwn(await legacy.json(), "truncated"), false);
+  assert.equal((await reader.readAttachment("zip", archive, 99000, signal, "long.txt", scope)).truncated, true);
   const largePdf = pdfWithText("PDF-LARGE-941", 9 * 1024 * 1024);
   assert.deepEqual(await reader.readAttachment("pdf", largePdf, 0, AbortSignal.timeout(10_000)),
     { text: "PDF-LARGE-941", nextOffset: null });
@@ -134,7 +149,7 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   const xlsx = await client.uploadArtifact("book.xlsx", new Blob([await readFile(join(folder, "book.xlsx"))]), randomUUID());
   const invalid = await client.uploadArtifact("invalid.xlsx", new Blob(["not a workbook"]), randomUUID());
   const deck = await client.uploadArtifact("deck.pptx", new Blob([await readFile(join(folder, "deck.pptx"))]), randomUUID());
-  const zip = await client.uploadArtifact("materials.zip", new Blob([await readFile(join(folder, "materials.zip"))]), randomUUID());
+  const zip = await client.uploadArtifact("materials.zip", new Blob([archive]), randomUUID());
   const read = async (file, artifactIds = [file.id], member) => {
     const run = await client.createRun(bot.id, `Read ${file.id}${member ? ` member ${member}` : ""}`, randomUUID(), { artifactIds });
     const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(file.name.endsWith(".wav") ? 50_000 : 13_000));
@@ -167,6 +182,13 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.doesNotMatch(index, /outside/);
   await read(zip, [zip.id], "folder/report.txt");
   assert.equal(tools.shift().text, "ZIP-MEMBER-931");
+  await read(zip, [zip.id], "exact.txt");
+  assert.deepEqual(tools.shift(), { text: "🐬".repeat(1000), next_offset: null });
+  await read(zip, [zip.id], "long.txt");
+  const last = tools.shift();
+  assert.equal(last.truncated, true);
+  assert.equal(last.next_offset, null);
+  assert.equal(last.text, "🐬".repeat(1000));
   await read(zip, [zip.id], "folder/deck.pptx");
   assert.match(tools.shift().text, /PPT-492/);
   await read(zip, [zip.id], "../outside.txt");

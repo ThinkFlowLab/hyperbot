@@ -13,6 +13,7 @@ from stat import S_IFMT, S_IFREG
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import NamedTuple
 from zipfile import ZipFile
 
 
@@ -85,10 +86,22 @@ async def read_attachment(request):
     return {"text": AUDIO_FAILED if audio else UNREADABLE, "nextOffset": None}
 
 
+class PartialExtraction(NamedTuple):
+    text: str
+
+
+def bounded_text(content):
+    partial = isinstance(content, PartialExtraction)
+    text = (content.text if partial else content).strip()
+    return text[:MAX_TEXT], partial or len(text) > MAX_TEXT
+
+
 def document_page(extracted, offset, page_size=PAGE_SIZE):
     text = extracted["text"]
     end = offset + page_size
     result = {"text": text[offset:end], "nextOffset": end if end < len(text) else None}
+    if extracted.get("truncated"):
+        result["truncated"] = True
     if offset == 0 and extracted.get("preview"):
         result["preview"] = extracted["preview"]
     return result
@@ -193,7 +206,7 @@ async def parse(kind, path):
         text = result["content"]
         if result["content_truncated"]:
             notice = "\n[Presentation extraction reached the reader limit.]"
-            return text[:MAX_TEXT - len(notice)] + notice
+            return PartialExtraction(text[:MAX_TEXT - len(notice)] + notice)
         return text
     if kind == "pdf":
         from openjiuwen.core.retrieval.indexing.processor.parser.pdf_parser import PDFParser
@@ -310,8 +323,11 @@ def read_large_pdf(data):
             finally:
                 page.close()
             if len(text) >= MAX_TEXT:
-                break
-    return text[:MAX_TEXT]
+                # Stop at the existing resource bound even if subsequent pages are blank.
+                if index + 1 < len(document) or len(text.rstrip()) > MAX_TEXT:
+                    return PartialExtraction(text[:MAX_TEXT])
+                return text[:MAX_TEXT]
+    return text
 
 
 async def transcribe(kind, data):
@@ -362,7 +378,7 @@ def main(kind, member=None):
         content = read_zip(data, member)
     else:
         content = read_document(kind, data)
-    text = asyncio.run(content).strip()[:MAX_TEXT]
+    text, truncated = bounded_text(asyncio.run(content))
     preview = None
     if kind == "pdf":
         try:
@@ -376,7 +392,7 @@ def main(kind, member=None):
             pass
     if not text:
         text = "No readable text was extracted."
-    print(json.dumps({"text": text, "preview": preview}))
+    print(json.dumps({"text": text, "preview": preview, "truncated": truncated}))
 
 
 if __name__ == "__main__":

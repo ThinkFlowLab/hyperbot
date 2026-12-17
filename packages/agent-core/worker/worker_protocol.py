@@ -221,6 +221,7 @@ class AttachmentReadRequest(RunRequest):
 class AttachmentReadReply(RunRequest):
     text: str = Field(max_length=6000)
     nextOffset: int | None = Field(ge=1, le=100000)
+    truncated: bool = False
     preview: Annotated[str, Field(max_length=2_000_000, pattern=r"^/9j/[A-Za-z0-9+/]*={0,2}$")] | None = None
 
 

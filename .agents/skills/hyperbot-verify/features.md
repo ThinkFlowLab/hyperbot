@@ -8,6 +8,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Runtime, API or SDK | `pnpm test` and `pnpm docs:sdk` | Enabled and minimal profiles, generated reference diff and client-visible result |
 | Resuming a run observer | `node --test tests/event-updates.test.mjs tests/steering.test.mjs` | Cursor replay, transient disconnect and a pending question across a cold restart |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
+| Native attachments | `node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs` | Exact and clipped Unicode extracts, ZIP member scope, cached pages and legacy Worker responses |
 | Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |
 | Web research | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` and `python tests/support/tool-effect-policy.test.py` | Repeated and unavailable batches trigger a reminder, fresh evidence resets it and attachment receipts stay intact |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |

@@ -17,12 +17,23 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "agent-core" / "worker"))
-from attachment_parser import readable_member, read_zip
+from attachment_parser import MAX_TEXT, PartialExtraction, bounded_text, document_page, readable_member, read_zip
 import webpage_reader
 from webpage_reader import HtmlParsers, PublicResolver, download_public_file, extract_page, public_address, public_url, read_webpage
 
 
 class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
+    def test_partial_extraction_is_independent_of_page_continuation(self):
+        body = "🐬" * MAX_TEXT
+        self.assertEqual(bounded_text(body + "\n"), (body, False))
+        self.assertEqual(bounded_text(body + "x"), (body, True))
+        self.assertEqual(bounded_text(PartialExtraction("first")), ("first", True))
+        cached = {"text": body, "truncated": True}
+        self.assertEqual(document_page(cached, 96000, 6000),
+                         {"text": body[-4000:], "nextOffset": None, "truncated": True})
+        self.assertEqual(document_page(cached, 0),
+                         {"text": body[:1000], "nextOffset": 1000, "truncated": True})
+
     def test_isolated_bundled_html_parser_can_load_sibling_dependencies(self):
         with TemporaryDirectory() as directory:
             worker = Path(directory)

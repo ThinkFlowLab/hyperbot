@@ -389,6 +389,16 @@ Attach a PDF, Word document (`.docx`), Excel workbook (`.xlsx`), or PowerPoint p
 
 For ZIP, call `read_artifact` without `member` for the index, then pass the exact listed path to read one supported file. The reader opens that member in memory. It accepts supported document formats and common UTF-8 text files, with no recursive archive reading.
 
+The native reader reports `truncated: true` on every page when it stops at
+the extraction limit. A numeric `next_offset` still points to more extracted
+text in the same file or ZIP member. A null offset ends that extract. If
+the flag is present, use an authorized alternative for facts beyond the
+extract or tell the user which part you could not verify. Replacement
+readers can return the optional boolean in their page result. Upgrade both
+host and Worker for this signal. The host opts in with the
+`x-hyperbot-attachment-truncation: 1` header so older hosts keep their
+original response shape.
+
 For MP3 and WAV, configure the Agent Core Worker with `AUDIO_API_KEY`, `AUDIO_TRANSCRIPTION_MODEL` (for example `whisper-1`), and optionally `AUDIO_BASE_URL`. Agent Core sends the bytes of an authorized audio attachment to that provider when the Bot calls the reader. Audio uses its own explicit credentials and model. Transcription pages use the same offsets as documents.
 
 The reader handles files up to 8 MiB and exposes up to 100,000 Unicode characters per document. The PDF reader caps documents at 200 pages. On the first read, it also renders a preview when the first page contains images or drawings or has no extractable text. Vision-capable models receive the preview alongside the extracted text. Text-only models still receive the text. The workbook reader caps the parsed grid at 50,000 cells.
