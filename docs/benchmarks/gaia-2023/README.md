@@ -194,6 +194,15 @@ order. Compare `scores.csv` against each summary and provenance record.
 python3 tests/support/gaia-stability.py dec10/ dec11-am/ dec11-pm/ dec13/
 ```
 
+Each run includes separate `by_level` and `by_attachment` counts when the
+exports contain both columns. Each dimension covers the same 165 tasks.
+Compare each run with the immediately preceding one. Of the previously
+correct tasks now missed (`lost`), `lost_failed` counts execution failures.
+Subtract it from `lost` to count verified replies that changed to incorrect.
+The script rejects mismatched labels, even when row order or group totals
+would hide the change. Legacy exports without either column can be compared
+with each other for overall totals. No task identifiers appear in the report.
+
 | Commit | Newly correct | Newly incorrect | Median ms | p95 ms | Model calls |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `cbc34a3` | — | — | 44,800 | 372,373 | 2,778 |
