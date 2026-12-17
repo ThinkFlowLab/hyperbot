@@ -11,17 +11,26 @@ export const pageTool = {
     oneOf: [{ required: ["url"] }, { required: ["urls"] }], additionalProperties: false },
 } as const;
 
-// Prefer stable data-record IDs across page parameters. Otherwise compare extracted body content.
+// The same record can gain fields or change between views. Compare the returned
+// version independently of object key order, while preserving array order.
+function recordKey(record: unknown) {
+  return JSON.stringify(record, (_key, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  });
+}
+
 function evidenceDelta(text: string, route: string, progress: ResearchProgress) {
-  let records: unknown[] | undefined;
+  let records: string[] | undefined;
   try {
     const value = JSON.parse(text);
-    records = Array.isArray(value) ? value : [value?.notes, value?.results, value?.items].find(Array.isArray);
-  } catch { /* HTML and truncated JSON are compared as text. */ }
-  const keys = records ? records.map(row => JSON.stringify(row && typeof row === "object" && "id" in row ? row.id : row)) : text.trim() ? [text.trim()] : [];
+    const rows = Array.isArray(value) ? value : [value?.notes, value?.results, value?.items].find(Array.isArray);
+    records = rows?.map(recordKey);
+  } catch { /* Compare HTML, truncated JSON and excessively nested records as text. */ }
+  const keys = records ?? (text.trim() ? [text.trim()] : []);
   let added = 0;
   for (const key of keys) {
-    const digest = createHash("sha256").update(route).update("\0").update(key).digest("hex");
+    const digest = createHash("sha256").update(route).update(records ? "\0record\0" : "\0body\0").update(key).digest("hex");
     if (progress.evidence.has(digest)) continue;
     if (progress.evidence.size >= 8192) progress.evidence.delete(progress.evidence.values().next().value!);
     progress.evidence.add(digest);

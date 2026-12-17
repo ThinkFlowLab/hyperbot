@@ -471,6 +471,16 @@ A single fresh page breaks the streak. An incomplete summary cannot
 establish that a batch made no progress. The model still receives the
 original attachment ID and JSON, and can inspect the saved pages.
 
+For JSON arrays and the `notes`, `results` and `items` collections,
+`evidence.new` counts newly observed record versions at the same origin
+and path within a run. Reordering object keys or repeating an overlapping
+record across query parameters adds nothing. An extra field or a changed
+value, including an array reordered inside a record, can provide new
+evidence even when its ID stays the same. Volatile fields can also change
+this count. Check relevance against the original text in the receipt.
+The version check compares responses already received. It never forces
+a fresh request for a cached URL.
+
 After building, run `node --test tests/web-read-progress.test.mjs`. The local
 fixture issues three equivalent searches. The provider receives one lookup
 and the model follows the notice before issuing a fourth request. A fresh
