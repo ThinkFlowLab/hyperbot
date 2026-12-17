@@ -80,6 +80,7 @@ jobs:
             | tee unit-sdk-coverage.txt
         env:
           HYPERBOT_TEST_PYTHON: python
+      - run: python tests/support/verify-advanced-e2e.py base base-results.xml
       - name: Verify latency on the headless baseline
         run: pnpm test:performance
         env:
@@ -121,6 +122,37 @@ jobs:
 
   reference-chat:
     uses: ./.github/workflows/reference-e2e.yml
+
+  advanced:
+    name: Advanced SDK and Chat fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/advanced-e2e
+        with:
+          include-base: "false"
+      - name: Verify every advanced case owned by this job
+        run: |
+          python tests/support/verify-advanced-e2e.py local-sdk advanced-sdk-e2e-results.xml
+          python tests/support/verify-advanced-e2e.py local-product advanced-product-e2e-results.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: advanced-local-results
+          path: |
+            advanced-*-e2e-results.xml
+            advanced-*-e2e-timing.json
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: advanced-fixture-evidence
+          path: test-results/
+          if-no-files-found: error
 
   sandbox:
     name: Python sandbox system tests
@@ -178,15 +210,11 @@ jobs:
   required-checks:
     name: Hyperbot required checks
     runs-on: ubuntu-latest
-    needs: [base, desktops, reference-chat, sandbox]
+    needs: [base, desktops, reference-chat, sandbox, advanced]
     if: ${{ always() }}
     steps:
       - env:
-          BASE: ${{ needs.base.result }}
-          DESKTOPS: ${{ needs.desktops.result }}
-          REFERENCE: ${{ needs.reference-chat.result }}
-          SANDBOX: ${{ needs.sandbox.result }}
+          JOBS: ${{ toJSON(needs) }}
         run: |
-          printf '| Check | Result |\n| --- | --- |\n| Base | %s |\n| Desktop | %s |\n| Reference apps | %s |\n| Isolated sandbox | %s |\n' \
-            "$BASE" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
-          test "$BASE" = success && test "$DESKTOPS" = success && test "$REFERENCE" = success && test "$SANDBOX" = success
+          jq -r '"| Check | Result |", "| --- | --- |", (to_entries[] | "| \(.key) | \(.value.result) |")' <<< "$JOBS" >> "$GITHUB_STEP_SUMMARY"
+          jq -e 'all(.[]; .result == "success")' <<< "$JOBS"

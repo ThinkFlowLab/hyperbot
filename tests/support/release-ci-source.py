@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 REQUIRED_ARTIFACTS = {
-    "base-test-results", "chat-e2e-results", "task-e2e-results",
+    "advanced-local-results", "base-test-results", "chat-e2e-results", "task-e2e-results",
     "desktop-release-acceptance", "gaia-sandbox-capability-evidence",
 }
 

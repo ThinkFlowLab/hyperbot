@@ -13,6 +13,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
+| Advanced acceptance | [SDK and product commands](../../../docs/browser-acceptance.md#advanced-product-e2e) and `python tests/support/ci-evidence.test.py` | HX-01 through HX-60 in the owning jobs, with the live model cases reported separately |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |

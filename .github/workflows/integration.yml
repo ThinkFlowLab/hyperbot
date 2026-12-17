@@ -63,7 +63,7 @@ jobs:
 
   advanced-e2e:
     name: Advanced SDK and Chat E2E
-    if: github.ref == 'refs/heads/main'
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.ci_evidence_run_id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/advanced-e2e
         with:
-          include-base: ${{ !inputs.ci_evidence_run_id }}
+          include-base: "true"
       - name: Save local case results for the integration report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -126,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           source_run="${CI_EVIDENCE_RUN:-$GITHUB_RUN_ID}"
-          gh run download "$GITHUB_RUN_ID" -n advanced-local-results -D .
+          gh run download "$source_run" -n advanced-local-results -D .
           gh run download "$source_run" -n chat-e2e-results -D .shared/chat
           args=()
           if [ -n "$CI_EVIDENCE_RUN" ]; then
@@ -166,7 +166,7 @@ jobs:
           LIVE_GROUP_AVAILABLE: ${{ needs.live-group.outputs.available }}
           EXCLUDE_LIVE_GROUP: ${{ inputs.exclude_live_group }}
           REFERENCE_E2E: ${{ needs.reference-e2e.result }}
-          ADVANCED_E2E: ${{ steps.hx_reports.outcome == 'failure' && 'failure' || needs.advanced-e2e.result }}
+          ADVANCED_E2E: ${{ steps.hx_reports.outcome != 'success' && 'failure' || (inputs.ci_evidence_run_id && 'success') || needs.advanced-e2e.result }}
           EARLIER_DESKTOP_TEST: ${{ inputs.desktop_already_verified }}
           EARLIER_REFERENCE_E2E: ${{ inputs.reference_e2e_already_verified }}
         run: |

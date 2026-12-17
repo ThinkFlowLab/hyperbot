@@ -108,7 +108,7 @@ For a local development pass, use `pnpm test:chat:quick`. It selects the first m
 
 Set `HYPERBOT_GAIA_MODEL_MODE=live` and supply `DEEPSEEK_API_KEY` for official inference. Live runs default to DeepSeek's `deepseek-flash` at `https://api.deepseek.com`. For a separate local evaluation against an explicitly configured compatible endpoint, use `HYPERBOT_GAIA_MODEL`, `HYPERBOT_GAIA_MODEL_URL`, and `HYPERBOT_GAIA_MODEL_KEY`. The default local command uses a scripted model. Live mode fails on a missing credential and uses the configured provider directly.
 
-The `Hyperbot trusted integration` workflow runs the 90 functional workflows in live mode nightly on `main` at 18:25 UTC and on manual runs from `main`. Set the repository secret `DEEPSEEK_API_KEY` for the official endpoint. A failed case fails the integration check. The `gaia-100-browser-results` artifact contains the JUnit report, case plan, videos, case results with model identity and observed usage when available, and screenshots for failed cases. Regular pull request CI runs the smaller Chat and Linux desktop suites.
+The `Hyperbot trusted integration` workflow runs the 90 functional workflows in live mode nightly on `main` at 18:25 UTC and on manual runs from `main`. Set the repository secret `DEEPSEEK_API_KEY` for the official endpoint. A failed case fails the integration check. The `gaia-100-browser-results` artifact contains the JUnit report, case plan, videos, case results with model identity and observed usage when available, and screenshots for failed cases. The Linux desktop job in PR CI runs `pnpm test:chat:quick` with local fixtures and requires all 13 workflow types, including desktop handback.
 
 The default local recording directory is `test-results/gaia-100/cases`. Recordings hold prompts and action cards before clicking, and hold verified replies and previews for 1.8 seconds. Assertions wait for application state independently of the recording holds. Set `HYPERBOT_GAIA_CASE='^HB-(081|091|098)$'` to repeat selected cases. If the desktop runs through a Docker wrapper, set `HYPERBOT_DOCKER_COMMAND` to its executable.
 
@@ -211,7 +211,7 @@ Nightly uploads JUnit and elapsed time as `advanced-sdk-e2e-results` and `deskto
 
 ## Advanced product E2E
 
-The [advanced case catalog](advanced-browser-benchmark.md) defines HX-01 through HX-48. Nightly runs the following suites.
+The [advanced case catalog](advanced-browser-benchmark.md) defines HX-01 through HX-48. PR CI and Nightly run the following suites.
 
 | Dashboard suite | Entries | Checks |
 | --- | --- | --- |
@@ -234,7 +234,7 @@ Nightly publishes separate JUnit, elapsed time, and Chromium recordings for each
 
 After building the server and Chat, run
 `node --test --test-name-pattern='^HX-08 ' apps/chat/test/advanced-product-sources.e2e.mjs`.
-PR CI runs this case separately. Nightly keeps it in the advanced product suite.
+PR CI and Nightly run this case in the advanced product suite.
 
 The scripted model sees 14 granted MCP names and no MCP schemas on
 the first turn. One Agent Core `tool_search` loads the four relevant
@@ -274,7 +274,7 @@ Run `node --test --test-name-pattern='^Composio Gmail' apps/chat/test/gaia.test.
 
 ## CI coverage
 
-Every PR runs the headless unit and SDK suite, Chromium Chat and reference app system tests, real Linux desktop tests, and an isolated Docker sandbox job. The required-check gate waits for all four jobs. CI artifacts contain JUnit reports, the Node V8 coverage report, and synthetic browser recordings.
+Every PR requires five jobs to pass. Headless, reference apps, advanced SDK and Chat, Linux desktops and Docker sandbox use fixture models and connectors. The jobs verify HX-01 through HX-60 in their own JUnit reports. Chat owns HX-01 and HX-05, headless owns HX-47, HX-54 and HX-56, and desktop acceptance checks HX-55 separately. The [shared action](../.github/actions/advanced-e2e/action.yml) runs the other SDK and product cases. Release reuses the reports from successful CI on the same commit. CI artifacts contain JUnit reports, the Node V8 coverage report, and synthetic browser recordings.
 
 | Capability | Deterministic coverage | End-to-end evidence |
 | --- | --- | --- |
@@ -291,7 +291,7 @@ The feature matrix tracks behavioral coverage. The V8 report measures exercised 
 
 The [GAIA capability matrix](../tests/support/gaia-capability-cases.json) maps each `GC-*` ID to its capability, covered outcomes, test source, exact JUnit case, and suite. Unit tests cover provider policy, research budgets and evidence accounting, sandbox validation, native reader boundaries, archive paths and cancellation. System tests use the public SDK or Chromium for native page extraction and scoped download, approval and Docker sandbox delivery, attachment authorization, long runs and recovery, and collaboration. The [Python reader suite](../tests/support/worker-readers.test.py) runs through the headless JUnit suite so its result is included in UT evidence.
 
-The PR gate verifies headless, Chromium, Docker sandbox, and Linux desktop evidence from the existing jobs. Trusted Nightly also checks selected advanced Chat workflows. Each report shows planned, executed, and passed counts by level. A matched assertion failure counts as executed and fails the gate. A missing, skipped, or duplicate required test also fails the gate. Each case must come from its registered file. The `gaia-capabilities-*.json` artifacts contain case metadata and verdicts without raw fixture or provider output.
+The PR gate verifies all five lanes, including the `nightly` fixture cases in the advanced job. Each report shows planned, executed, and passed counts by level. A matched assertion failure counts as executed and fails the gate. A missing, skipped, or duplicate required test also fails the gate. Each case must come from its registered file. The `gaia-capabilities-*.json` artifacts contain case metadata and verdicts without raw fixture or provider output.
 
 After installing the Worker dependencies and running `pnpm build` and `pnpm build:chat`, the CI commands and exact JUnit file names are in [CI](../.github/workflows/ci.yml), [Chromium E2E](../.github/workflows/reference-e2e.yml), [Linux desktops](../.github/workflows/desktops.yml), and [trusted Nightly](../.github/workflows/integration.yml). To validate one lane with collected reports, run:
 
