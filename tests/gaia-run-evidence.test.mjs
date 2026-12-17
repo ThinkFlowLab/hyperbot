@@ -112,6 +112,32 @@ test("search counts partition completed calls across DSH text and structured rep
   assert.doesNotMatch(JSON.stringify(result), /private|updated|example\.org/);
 });
 
+test("sandbox receipts distinguish dispatch from script success without exposing inputs or stderr", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters)");
+  const add = db.prepare("INSERT INTO tool_calls VALUES (?, ?, ?, ?, 'private script')");
+  const receipt = (exitCode, stderr, inputs = ["1-private.csv"]) =>
+    JSON.stringify({ status: "completed", exitCode, inputs, stderr, stdout: "private output" });
+  const path = "FileNotFoundError: [Errno 2] No such file or directory: 'inputs/private.csv'";
+  const missing = "ModuleNotFoundError: No module named ";
+  for (const content of [receipt(0, path), receipt(1, path, []), receipt(1, path), receipt(1, missing + "'PIL'"),
+    receipt(1, missing + "'openpyxl'"), receipt(1, missing + "'private'"), receipt(1, "private error"),
+    receipt(1, "FileNotFoundError: /tmp/private"), receipt("0", ""), "private text",
+    '{"status":"timed_out"}', '{"status":"package_install_failed"}', '{"status":"__proto__"}',
+    '{"status":"input_unavailable_or_too_large"}']) add.run("run", "sandbox_python", "complete", content);
+  add.run("run", "sandbox_python_file", "complete", "Artifact ID: private\n" + receipt(0, ""));
+  add.run("run", "sandbox_bash", "complete", receipt(1, "cat: inputs/private.csv: No such file or directory"));
+  add.run("run", "sandbox_python", "denied", receipt(0, ""));
+  add.run("other", "sandbox_python", "complete", receipt(0, ""));
+  add.run("run", "local_bash", "complete", receipt(0, ""));
+  const result = collectToolEvidence(db, { runId: "run", state: "failed" });
+  assert.deepEqual(result.evidence.sandboxOutcomes, { ok: 2, unstaged: 1, input_path: 2, image_import: 1,
+    sheet_import: 1, other_import: 1, nonzero: 2, timed_out: 1, install_failed: 1, tool_error: 1, unknown: 3 });
+  assert.equal(result.evidence.toolFailures.denied, 1);
+  assert.doesNotMatch(JSON.stringify(result), /private|__proto__|stderr|PIL/);
+});
+
 test("evidence distinguishes repeated research, provider failures and Chat delivery without storing tool content", () => {
   const reply = (name, data) => ({ name, status: "complete", content: JSON.stringify(data) });
   const result = evidenceOutcomes({ state: "succeeded", browserVerified: false }, [
@@ -123,6 +149,8 @@ test("evidence distinguishes repeated research, provider failures and Chat deliv
     { status: "unknown", name: "write_file", content: "private receipt" },
   ]);
   assert.deepEqual(result, {
+    sandboxOutcomes: { ok: 0, unstaged: 0, input_path: 0, image_import: 0, sheet_import: 0,
+      other_import: 0, nonzero: 0, timed_out: 0, install_failed: 0, tool_error: 0, unknown: 0 },
     searchOutcomes: { distinct: 0, repeated: 0, partial: 0, empty: 1, unavailable: 0,
       missing_credentials: 0, budget_exhausted: 0, unknown: 1 },
     research: { new: 2, repeated: 1, empty: 1, unavailable: 1, budgetExhausted: 1 },

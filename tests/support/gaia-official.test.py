@@ -14,6 +14,15 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_sandbox_counts_require_completed_receipts_and_keep_missing_counts_blank(self):
+        counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["sandbox_counts"]
+        row = dict(ok=3, unstaged=1, input_path=1, image_import=0, sheet_import=0, other_import=0,
+                   nonzero=0, timed_out=1, install_failed=0, tool_error=0, unknown=0)
+        self.assertEqual(list(counts(dict(sandboxOutcomes=row), 6).values()), list(row.values()))
+        for data in [None, {}, dict(row, unstaged=True), dict(row, ok=4, unknown=-1), dict(row, ok=2)]:
+            self.assertEqual(list(counts(dict(sandboxOutcomes=data), 6).values()), [None] * len(row))
+        self.assertIsNone(counts({}, 0)["ok_sandbox_calls"])
+
     def test_search_counts_require_a_complete_breakdown_per_task(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["search_counts"]
         row = dict(distinct=3, repeated=2, partial=1, empty=0, unavailable=1,
@@ -188,7 +197,13 @@ sys.exit({exit_code})
                     result["tools"] = [{"name": "read_artifact", "status": status}
                                        for status in ["complete"] * 6 + ["failed"]]
                     result["tools"] += [{"name": "web_search", "status": status} for status in ["complete"] * 3 + ["failed"]]
+                    result["tools"] += [dict(name=name, status="complete") for name in
+                                        ("sandbox_python", "sandbox_python_file", "sandbox_bash")]
+                    result["tools"].append(dict(name="sandbox_python", status="denied"))
                     result["evidence"] = {"delivery": "verified" if state == "succeeded" else "not_reached",
+                                          "sandboxOutcomes": dict(ok=1, unstaged=1, input_path=0, image_import=1,
+                                                                  sheet_import=0, other_import=0, nonzero=0, timed_out=0,
+                                                                  install_failed=0, tool_error=0, unknown=0, extra=private),
                                           "searchOutcomes": dict(distinct=1, repeated=1, partial=1, empty=0, unavailable=0,
                                                                  missing_credentials=0, budget_exhausted=0, unknown=0, extra=private),
                                           "webReads": {"fetch_webpage": {"ok": 7, "unavailable": 3}},
@@ -262,6 +277,12 @@ sys.exit({exit_code})
                 self.assertEqual(rows[1]["context_compaction_weighted_tokens"], "")
                 self.assertEqual(summary["search_diagnostics"]["cases_with_data"], 1)
                 self.assertEqual(summary["search_diagnostics"]["partial_web_searches"], 1)
+                self.assertEqual(summary["sandbox_diagnostics"]["cases_with_data"], 1)
+                self.assertEqual(summary["sandbox_diagnostics"]["image_import_sandbox_calls"], 1)
+                self.assertEqual(rows[0]["sandbox_calls"], "3")
+                self.assertEqual(rows[0]["unstaged_sandbox_calls"], "1")
+                self.assertEqual(rows[0]["nonzero_sandbox_calls"], "0")
+                self.assertEqual(rows[1]["ok_sandbox_calls"], "")
                 self.assertEqual(rows[0]["web_search_calls"], "3")
                 self.assertEqual(rows[0]["repeated_web_searches"], "1")
                 self.assertEqual(rows[1]["partial_web_searches"], "")

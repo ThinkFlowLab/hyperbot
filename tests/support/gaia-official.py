@@ -164,6 +164,12 @@ def search_counts(evidence, completed):
     return reconciled_counts(evidence.get("searchOutcomes"), fields, completed, "web_searches")
 
 
+def sandbox_counts(evidence, completed):
+    fields = ("ok", "unstaged", "input_path", "image_import", "sheet_import", "other_import",
+              "nonzero", "timed_out", "install_failed", "tool_error", "unknown")
+    return reconciled_counts(evidence.get("sandboxOutcomes"), fields, completed, "sandbox_calls")
+
+
 def page_counts(evidence):
     outcomes = evidence.get("webReads")
     successful = outcomes.get("fetch_webpage", {}).get("ok", 0) if isinstance(outcomes, dict) else None
@@ -226,6 +232,7 @@ def score(directory, partial=False, attempt=1):
     web_reads = {}
     diagnostics = Counter(cases_with_failures_data=0, cases_with_retries_data=0)
     search_diagnostics = Counter(cases_with_data=0)
+    sandbox_diagnostics = Counter(cases_with_data=0)
     measured_read_cases = 0
     rows = []
     with warnings.catch_warnings(), redirect_stdout(io.StringIO()):
@@ -267,6 +274,11 @@ def score(directory, partial=False, attempt=1):
                 delivery[evidence["delivery"]] += 1
             page_data = page_diagnostics(evidence)
             search_data = search_counts(evidence, calls["web_search"])
+            sandbox_calls = sum(calls[k] for k in ("sandbox_python", "sandbox_bash", "sandbox_python_file"))
+            sandbox_data = sandbox_counts(evidence, sandbox_calls)
+            if sandbox_data["ok_sandbox_calls"] is not None:
+                sandbox_diagnostics.update(sandbox_data)
+                sandbox_diagnostics["cases_with_data"] += 1
             if search_data["distinct_web_searches"] is not None:
                 search_diagnostics.update(search_data)
                 search_diagnostics["cases_with_data"] += 1
@@ -278,6 +290,7 @@ def score(directory, partial=False, attempt=1):
                          "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
                          **search_data,
+                         "sandbox_calls": sandbox_calls, **sandbox_data,
                          **page_counts(evidence),
                          **page_data,
                          **attachment_counts(evidence, calls["read_artifact"]),
@@ -300,6 +313,7 @@ def score(directory, partial=False, attempt=1):
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
                "page_diagnostics": diagnostics,
                "search_diagnostics": search_diagnostics,
+               "sandbox_diagnostics": sandbox_diagnostics,
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
                "with_model_calls": sum(row["model_calls"] > 0 for row in rows),
                "browser_verified": sum(row["browser_verified"] for row in rows),

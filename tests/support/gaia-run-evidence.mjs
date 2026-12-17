@@ -183,7 +183,35 @@ function searchOutcome(content, seen) {
   return "distinct";
 }
 
+const sandboxTools = new Set(["sandbox_python", "sandbox_bash", "sandbox_python_file"]);
+
+function sandboxOutcome(content) {
+  let data;
+  try {
+    data = JSON.parse(content.replace(/^Artifact ID: [^\n]+\n/, ""));
+  } catch { return "unknown"; }
+  if (data?.status === "timed_out") return "timed_out";
+  if (data?.status === "package_install_failed") return "install_failed";
+  if (["invalid_request", "invalid_packages", "invalid_artifact_ids", "input_unavailable_or_too_large",
+    "sandbox_unavailable", "output_too_large", "output_unavailable"].includes(data?.status)) return "tool_error";
+  if (data?.status !== "completed" || !Number.isInteger(data.exitCode)) return "unknown";
+  if (data.exitCode === 0) return "ok";
+  const error = typeof data.stderr === "string" ? data.stderr : "";
+  const missing = /^ModuleNotFoundError: No module named ['"]([^'"\r\n]+)['"]/m.exec(error);
+  if (missing) {
+    if (missing[1] === "PIL") return "image_import";
+    if (missing[1] === "openpyxl") return "sheet_import";
+    return "other_import";
+  }
+  if (Array.isArray(data.inputs) && error.includes("inputs/") && /FileNotFoundError:|No such file or directory/.test(error)) {
+    return data.inputs.length ? "input_path" : "unstaged";
+  }
+  return "nonzero";
+}
+
 export function evidenceOutcomes(result, receipts) {
+  const sandboxOutcomes = { ok: 0, unstaged: 0, input_path: 0, image_import: 0, sheet_import: 0,
+    other_import: 0, nonzero: 0, timed_out: 0, install_failed: 0, tool_error: 0, unknown: 0 };
   const searches = new Set();
   const searchOutcomes = { distinct: 0, repeated: 0, partial: 0, empty: 0,
     unavailable: 0, missing_credentials: 0, budget_exhausted: 0, unknown: 0 };
@@ -198,6 +226,9 @@ export function evidenceOutcomes(result, receipts) {
   const webReads = {};
   const failed = { failed: 0, denied: 0, unknown: 0 };
   for (const receipt of pageReceipts(receipts)) {
+    if (receipt.status === "complete" && sandboxTools.has(receipt.name)) {
+      sandboxOutcomes[sandboxOutcome(receipt.content)]++;
+    }
     if (receipt.name === "read_artifact" && receipt.status === "complete") {
       const location = attachmentLocation(receipt.parameters);
       if (!location) attachmentReads.unclassified++;
@@ -247,7 +278,7 @@ export function evidenceOutcomes(result, receipts) {
   }
   return {
     research,
-    searchOutcomes,
+    searchOutcomes, sandboxOutcomes,
     pageEvidence,
     pageFailures,
     pageRetries: retryCoverage ? pageRetries : null,
