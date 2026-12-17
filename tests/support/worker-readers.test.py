@@ -168,6 +168,70 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             extract_page(b"\x89PNG\r\n\x1a\n", "application/json", url, 200)
 
+    def test_table_spans_keep_column_positions_without_copying_totals(self):
+        body = b"""<main><table><caption>Sales <a href="/notes">USD</a></caption>
+            <thead><tr><th rowspan="2">Group</th><th colspan="2">Period</th></tr>
+            <tr><th>May</th><th>June</th></tr></thead>
+            <tbody><tr><th rowspan="0">A</th><td colspan="2">100</td></tr>
+            <tr><td>0</td><td></td></tr></tbody>
+            <tbody><tr><th>B</th><td>4</td><td>9</td></tr></tbody></table></main>"""
+        _, text = extract_page(body, "text/html", "https://example.org/", 200)
+        self.assertIn("[USD](https://example.org/notes)", text)
+        self.assertEqual(text.splitlines()[-5:], [
+            "Group | Period | ←", "↑ | May | June",
+            "A | 100 | ←", "↑ | 0 | [missing]", "B | 4 | 9",
+        ])
+
+    def test_table_spans_skip_occupied_columns_and_reset_between_tables(self):
+        body = b"""<table><tr><td>L</td><td rowspan="2" colspan="2">Pair</td><td>R</td></tr>
+            <tr><td>2</td><td>3</td></tr></table>
+            <table><tr><td>First</td><td>Second</td></tr></table>"""
+        _, text = extract_page(body, "text/html", "https://example.org/", 200)
+        self.assertIn("2 | [same as above] | [same as above] | 3", text)
+        self.assertTrue(text.endswith("First | Second"))
+
+    def test_table_slots_account_for_gaps_and_do_not_copy_hidden_content(self):
+        body = b"""<main><table><caption>Count<script>leak()</script></caption>
+            <tr><td>X</td><td>Y</td><td rowspan="2">Z</td></tr>
+            <tr><td>0</td></tr></table></main>"""
+        _, text = extract_page(body, "text/html", "https://example.org/", 200)
+        self.assertEqual(text.splitlines(), ["Count", "X | Y | Z", "0 | [missing] | [same as above]"])
+
+    def test_large_table_keeps_the_last_port_in_the_inline_preview(self):
+        rows = "".join(
+            f'<tr><td rowspan="2">R{i}</td><td>PORT-{i:04}</td><td>{i}</td></tr>'
+            f'<tr><td>PORT-{i+1:04}</td><td>{i+1}</td></tr>' for i in range(0, 500, 2)
+        )
+        body = f"<table><caption>Mass (kg)</caption>{rows}</table>".encode()
+        _, text, clipped = webpage_reader.bounded_text(body, "text/html", "https://example.org/", 200)
+        self.assertFalse(clipped)
+        self.assertIn("↑ same as above", text)
+        self.assertTrue(text.endswith("↑ | PORT-0499 | 499"))
+
+    def test_table_slot_budget_is_shared_across_the_page(self):
+        table = b'<table><tr><td colspan="3">One value</td></tr></table>'
+        with patch("webpage_reader._TABLE_SLOT_LIMIT", 3):
+            _, text = extract_page(table * 2, "text/html", "https://example.org/", 200)
+        self.assertEqual(text.count("[same as left]"), 2)
+        self.assertEqual(text.count("One value"), 2)
+        self.assertEqual(text.count("Table spans unresolved"), 1)
+
+    def test_invalid_or_excessive_spans_leave_no_partial_alignment(self):
+        for cells in (
+            '<tr><td colspan="1_9">X</td></tr>',
+            '<tr><td colspan="2">X</td><td rowspan="-1">Y</td></tr>',
+            '<tr><td>A</td><td rowspan="2">B</td></tr><tr><td colspan="2">X</td></tr>',
+            '<tr><td colspan="999999999">X</td></tr>',
+            '<tr><td colspan="1000" rowspan="6">X</td></tr>' + "<tr></tr>" * 5,
+        ):
+            with self.subTest(cells=cells):
+                body = f"<table>{cells}</table><p>Footer</p>".encode()
+                _, text = extract_page(body, "text/html", "https://example.org/", 200)
+                self.assertIn("Table spans unresolved", text)
+                self.assertNotIn("[same as", text)
+                self.assertIn("X", text)
+                self.assertTrue(text.endswith("Footer"))
+
     def test_parallel_notices_keep_links_and_context(self):
         url = "https://example.org/updates/"
         body = b"""<title>Bulletin</title><nav>Menu</nav><section>

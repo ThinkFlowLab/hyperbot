@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager, redirect_stdout
 import ipaddress
+from itertools import groupby, islice
 import json
 from pathlib import Path
 import sys
@@ -23,6 +24,7 @@ from aiohttp.abc import AbstractResolver
 _REDIRECT = {301, 302, 303, 307, 308}
 _LIMIT = 2 * 1024 * 1024
 _FILE_LIMIT = 32 * 1024 * 1024
+_TABLE_SLOT_LIMIT = 4096
 WEBPAGE_TIMEOUT = 22
 
 
@@ -68,15 +70,9 @@ class PublicResolver(AbstractResolver):
         return None
 
 
-def article_collection(source):
-    """Give the native reader a common candidate for a list of peer articles."""
-    if source.lower().count("<article") < 2:
-        return source
-    from openjiuwen.harness.tools.web._common import _parse_html
-
-    soup = _parse_html(source)
+def group_articles(soup):
     if soup.select_one("main, [role='main']"):
-        return source
+        return False
     # Agent Core selects the first match per selector. Group the articles
     # in place without promoting the rest of the body into the reading budget.
     changed = False
@@ -88,6 +84,85 @@ def article_collection(source):
         # Keep interleaved dates and section labels with the notices they qualify.
         group.extend(parent.contents[parent.index(group) + 1:parent.index(articles[-1]) + 1])
         changed = True
+    return changed
+
+
+def span_value(cell, name):
+    value = cell.get(name, "1").strip()
+    if not value.isascii() or not value.isdecimal():
+        raise ValueError("Invalid HTML table span")
+    return int(value)
+
+
+def table_slots(table):
+    """Plan placeholders before editing any rows. Row spans stop at row group boundaries."""
+    rows = table.select(":scope > tr, :scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr")
+    for _, group in groupby(rows, key=lambda row: id(row.parent)):
+        ends = {}
+        for index, row in enumerate(group):
+            ends = {col: end for col, end in ends.items() if end > index}
+            col = 0
+            for cell in row.find_all(["th", "td"], recursive=False):
+                while col in ends:
+                    yield cell.insert_before, "[same as above]"
+                    col += 1
+                width = span_value(cell, "colspan")
+                height = span_value(cell, "rowspan")
+                if not 1 <= width <= 1000 or not 0 <= height <= 65534:
+                    raise ValueError("Invalid HTML table span")
+                for position in range(col, col + width):
+                    if position in ends:
+                        raise ValueError("Overlapping HTML table spans")
+                    if height != 1:
+                        ends[position] = index + height if height else len(rows)
+                    if position > col:
+                        yield cell.insert_after, "[same as left]"
+                col += width
+            for position in range(col, max(ends, default=-1) + 1):
+                yield row.append, "[same as above]" if position in ends else "[missing]"
+
+
+def prepare_html(source):
+    """Keep article and table context through Agent Core's native text selection."""
+    lower = source.lower()
+    articles = lower.count("<article") >= 2
+    tables = "<table" in lower and any(token in lower for token in ("<caption", "rowspan", "colspan"))
+    if not articles and not tables:
+        return source
+    from openjiuwen.harness.tools.web._common import _parse_html
+
+    soup = _parse_html(source)
+    changed = articles and group_articles(soup)
+    if tables:
+        budget = _TABLE_SLOT_LIMIT
+        for table in soup.find_all("table"):
+            if table.find("table"):
+                continue
+            caption = table.find("caption", recursive=False)
+            if caption:
+                caption.name = "p"
+                table.insert_before(caption.extract())
+                changed = True
+            try:
+                slots = list(islice(table_slots(table), budget + 1))
+                if len(slots) > budget:
+                    raise ValueError("Page limit on generated table slots")
+            except ValueError:
+                table.insert_before("[Table spans unresolved. Check column positions.]")
+                changed = True
+                continue
+            # Four repeated labels cost more than a single legend.
+            symbols = {"[same as above]": "↑", "[same as left]": "←"} if len(slots) >= 4 else {}
+            if symbols:
+                legend = soup.new_tag("p")
+                legend.string = "Merged cells: ↑ same as above, ← same as left."
+                table.insert_before(legend)
+            for insert, label in slots:
+                marker = soup.new_tag("td")
+                marker.string = symbols.get(label, label)
+                insert(marker)
+            budget -= len(slots)
+            changed = changed or bool(slots)
     return str(soup) if changed else source
 
 
@@ -99,7 +174,7 @@ def extract_page(body, content_type, url, status):
     _require_text_response(body, content_type)
     source = _decode_response_text(body, content_type=content_type)
     if "html" in content_type:
-        title, content = WebFetchWebpageTool._extract_main_text_from_html(article_collection(source), url)
+        title, content = WebFetchWebpageTool._extract_main_text_from_html(prepare_html(source), url)
     else:
         title, content = "", source
     if not content.strip() or challenge_reason(source, title=title, status=status):

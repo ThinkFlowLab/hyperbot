@@ -202,6 +202,14 @@ without a truncation flag. Exercise the [reader limits](../../tests/support/work
 and [SDK delivery](../../tests/gaia-capability-system.test.mjs) together with
 `node --test tests/gaia-capability-system.test.mjs`.
 
+### Keep merged cells in their columns
+
+A shipping notice lost its mass unit and shifted a port under the region
+header. A sales report lost the second month under a merged heading.
+Check the [HTML grid](../../tests/support/worker-readers.test.py) and
+[SDK batch and inline reads](../../tests/gaia-capability-system.test.mjs)
+with `node --test tests/gaia-capability-system.test.mjs`.
+
 ### Recover after a failed transport
 
 Both a simulated timeout and a dropped HTTP body left a failed page cached
