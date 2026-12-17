@@ -68,6 +68,12 @@ book.active.append(['Name', 'Amount'])
 book.active.append(['Budget', 147])
 book.active['B2'].fill = PatternFill('solid', fgColor='FFFF0000')
 book.active['C2'].fill = PatternFill('solid', fgColor='FF00FF00')
+for title, code in [('East', 'OAK-421'), ('West', 'ELM-922')]:
+    sheet = book.create_sheet(title)
+    sheet.append(['Route', None, 'Count', '   '])
+    sheet.append(['Train', code, 3, 0])
+    sheet.append(['Bus', None, 2, False])
+book.create_sheet('No headers')['B2'] = 'column-only'
 book.save(folder / 'book.xlsx')
 deck = Presentation()
 slide = deck.slides.add_slide(deck.slide_layouts[0])
@@ -83,6 +89,7 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
     archive.writestr('long.txt', '🐬' * 100000 + 'OMITTED')
     archive.writestr('../outside.txt', 'must never be exposed')
     archive.write(folder / 'deck.pptx', 'folder/deck.pptx')
+    archive.write(folder / 'book.xlsx', 'folder/book.xlsx')
 `, folder]);
   const tools = [];
   let transcriptionCalls = 0;
@@ -172,6 +179,13 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   await read(xlsx);
   const [workbook] = tools.splice(0);
   assert.match(workbook.text, /Sheet: Planning\nName: Budget, Amount: 147/);
+  for (const [sheet, code] of [["East", "OAK-421"], ["West", "ELM-922"]]) {
+    assert.ok(workbook.text.includes(
+      `Sheet: ${sheet}\nRoute: Train, Count: 3, B2: ${code}, D2: 0\nRoute: Bus, Count: 2, D3: False`), workbook.text);
+    assert.equal(workbook.text.split(code).length, 2);
+  }
+  assert.match(workbook.text, /Column name: Column 2\. Values: column-only/);
+  assert.equal(workbook.text.split("column-only").length, 2);
   assert.match(workbook.text, /Solid cell fills in sheet 'Planning':\n#FF0000: B2\n#00FF00: C2$/);
   assert.equal(workbook.next_offset, null);
   await read(deck);
@@ -191,6 +205,8 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.equal(last.text, "🐬".repeat(1000));
   await read(zip, [zip.id], "folder/deck.pptx");
   assert.match(tools.shift().text, /PPT-492/);
+  await read(zip, [zip.id], "folder/book.xlsx");
+  assert.deepEqual(tools.shift(), workbook);
   await read(zip, [zip.id], "../outside.txt");
   assert.equal(tools.shift().text, "The selected ZIP member is unavailable.");
   const audio = await client.uploadArtifact("speech.wav", new Blob([await readFile(join(folder, "speech.wav"))]), randomUUID());

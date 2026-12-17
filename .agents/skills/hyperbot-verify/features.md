@@ -9,6 +9,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Personal SDK tutorial | `node --test tests/personal-server.test.mjs` | Separate operator, app scope, grant cleanup on client failure and same Bot after restart |
 | Resuming a run observer | `node --test tests/event-updates.test.mjs tests/steering.test.mjs` | Cursor replay, transient disconnect and a pending question across a cold restart |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
+| Spreadsheet data | `node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs` | Check cells under blank headers, column-only sheets and later sheets after the fill limit. Compare direct and archived reads. |
 | Native attachments | `node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs` | Exact and clipped Unicode extracts, ZIP member scope, cached pages and legacy Worker responses |
 | Private reviewer handoff | `node --test tests/subagents.test.mjs` | RA-27 assignment, role, spawn mode, exact result on the current attempt and final reply. Record only check outcomes. |
 | Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |
