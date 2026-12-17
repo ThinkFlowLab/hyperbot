@@ -42,6 +42,10 @@ Set `DEEPSEEK_API_KEY` in the local `.env` file. Run `pnpm bot:serve` in this te
 
 ## Send and resume a message
 
+On main, you can also [use the SDK with this running launcher](sdk-first-app.md)
+to approve and download a file in a separate tutorial account. Keep the
+personal session file private.
+
 In a second terminal, open the repository directory and run:
 
 ```sh

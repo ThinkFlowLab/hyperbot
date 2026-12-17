@@ -1,8 +1,19 @@
 # Build a conversation in a standalone Node application
 
-Use Node.js 24. Install the two [release archives](releases/v0.0.2.md) for `@hyperbot/sdk` and `@hyperbot/contracts` in your project using the [pnpm example](../examples/trusted-host/README.md). Start a Hyperbot server with the personal or application profile. Set `HYPERBOT_API_URL` to its address and `HYPERBOT_APP_TOKEN` to a server-side application credential with the `bots` scope. The [credential setup](getting-started.md#browser-applications) shows how to issue one.
+Use Node.js 24. Choose one connection method. Both examples can incur model charges.
 
-Save the following as `first-chat.mjs` and run `node first-chat.mjs`. It creates a Bot, writes an owner-authorized preference, sends a message and confirms that the finished reply belongs to the original conversation.
+* **Personal launcher on main.** Start `pnpm bot:serve` as in the
+  [quickstart](quickstart.md#start-the-personal-service), using the current
+  main branch. Follow [the client setup below](#approve-a-file-and-recover-a-lost-response)
+  to install the SDK in a temporary project. The local helper supplies the
+  running server's address and a temporary credential.
+* **Separate server.** Install the two [release archives](releases/v0.0.2.md)
+  for `@hyperbot/sdk` and `@hyperbot/contracts` using the
+  [pnpm example](../examples/trusted-host/README.md). Set `HYPERBOT_API_URL`
+  to the server address and `HYPERBOT_APP_TOKEN` to a human operator's
+  [application credential](getting-started.md#browser-applications) with the `bots` scope.
+
+Save the following as `first-chat.mjs` in the client project. For a separate server run `node first-chat.mjs` there. For the personal launcher run `node examples/personal-sdk.mjs "$project/first-chat.mjs"` from the repository root. The example creates a Bot, saves a preference, sends a message and confirms that the finished reply belongs to the original conversation.
 
 ```js
 import assert from "node:assert/strict";
@@ -30,14 +41,12 @@ The timeout above bounds this client's wait. The server maintains the run. Persi
 
 Use the [reviewed file example](../examples/reviewed-file.mjs) with a personal
 server and SDK built from the same current checkout. The server needs a
-tool-capable model. This example can incur model charges. Keep model credentials
-on the server. In the [credential setup](getting-started.md#browser-applications),
-use only `["bots"]` for the human operator's app. Export its token as
-`HYPERBOT_APP_TOKEN` and set `HYPERBOT_API_URL` to your server.
+tool-capable model. Keep model credentials on the server.
 
 From the repository root after `pnpm build`, create a separate client project.
 
 ```sh
+root="$PWD"
 project="$(mktemp -d)"
 pnpm --filter @hyperbot/contracts --filter @hyperbot/sdk -r pack --pack-destination "$project"
 cp examples/reviewed-file.mjs "$project/"
@@ -45,8 +54,28 @@ cd "$project"
 printf '{"name":"reviewed-file","private":true}\n' > package.json
 printf 'overrides:\n  "@hyperbot/contracts": "file:./%s"\n' hyperbot-contracts-*.tgz > pnpm-workspace.yaml
 pnpm add --ignore-scripts ./hyperbot-*.tgz
-node reviewed-file.mjs
+cd "$root"
 ```
+
+For the personal launcher, use the same `HYPERBOT_PERSONAL_DIR` as the
+server. Run these commands in the same terminal as the setup commands.
+
+```sh
+review() { node examples/personal-sdk.mjs "$project/reviewed-file.mjs" "$@"; }
+review
+```
+
+Replace `node reviewed-file.mjs` in each printed command with `review`.
+Keep the key, decision and action ID unchanged. Look for `handover.md` in
+`$project` after approval. For a separate server run `cd "$project"` and
+`node reviewed-file.mjs` and use the printed commands directly.
+
+Run only trusted code. The helper runs with your OS permissions. It creates
+a dedicated operator and a `bots` application on first use, storing their IDs
+in `sdk-tutorial.json` in the personal directory. Tutorial clients share that
+identity across restarts. The helper passes only the URL and an app token
+to the child environment and revokes the token on exit. If forcibly killed,
+it cleans up the previous grant on the next launch. Run one client at a time.
 
 1. Save the printed resume command. Running without a key creates a new Bot and task.
 2. Check the proposed `handover.md` contents. Copy the printed approval or

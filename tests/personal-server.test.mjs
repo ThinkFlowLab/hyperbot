@@ -116,6 +116,43 @@ exec "$HYPERBOT_TEST_WORKER_PYTHON" "$@"
   await assert.rejects(exec(process.execPath, ["examples/personal-server.mjs"], { env: { ...process.env, ...env }, timeout: 10_000 }),
     { code: 1, stderr: /This personal Bot is already running/ });
   await consoleMessage("Before the Worker exits");
+  const script = join(directory, "client.mjs");
+  await writeFile(script, `
+    import assert from "node:assert/strict";
+    import { HyperbotClient } from ${JSON.stringify(new URL("../packages/sdk/dist/index.js", import.meta.url).href)};
+    assert(!process.env.HYPERBOT_API_TOKEN && !process.env.HYPERBOT_MODEL_KEY);
+    const client = new HyperbotClient(process.env.HYPERBOT_API_URL, process.env.HYPERBOT_APP_TOKEN);
+    await assert.rejects(client.listApplications(), { status: 403 });
+    const bots = await client.listBots();
+    const bot = bots[0] ?? await client.createBot("Tutorial", "Help with the SDK.");
+    console.log(bot.id);
+    if (process.argv[2] === "fail") process.exitCode = 7;
+  `);
+  const tutorial = (...args) => exec(process.execPath, ["examples/personal-sdk.mjs", script, ...args], {
+    env: { ...process.env, ...env, HYPERBOT_API_TOKEN: "private" }, timeout: 10_000,
+  });
+  const { stdout } = await tutorial();
+  assert.notEqual(stdout.trim(), first.botId);
+  const registration = join(directory, "sdk-tutorial.json");
+  assert.equal((await stat(registration)).mode & 0o777, 0o600);
+  const ids = JSON.parse(await readFile(registration, "utf8"));
+  assert.deepEqual(Object.keys(ids).sort(), ["appId", "userId"]);
+  assert.notEqual(ids.userId, "local-owner");
+  assert.deepEqual((await owner.listApplications()).find(app => app.id === ids.appId).scopes, ["bots"]);
+  const checkGrants = async (admin, count) => {
+    const grants = await admin.listAppCredentials(ids.appId);
+    assert.equal(grants.length, count);
+    assert(grants.every(grant => grant.revokedAt));
+  };
+  await checkGrants(owner, 1);
+  await owner.createAppCredential(ids.appId, ids.userId, "Personal SDK tutorial");
+  await assert.rejects(tutorial("fail"), { code: 7 });
+  await checkGrants(owner, 3);
+  await writeFile(registration, JSON.stringify({ ...ids, userId: "local-owner" }));
+  await assert.rejects(tutorial(), { stderr: /Check the original SDK tutorial registration/ });
+  await checkGrants(owner, 3);
+  await writeFile(registration, JSON.stringify(ids));
+  assert.deepEqual((await owner.listBots()).map(({ id }) => id), [first.botId]);
 
   const originalWorker = await workerPid(supervisor.child);
   assert(Number.isInteger(originalWorker));
@@ -154,6 +191,8 @@ exec "$HYPERBOT_TEST_WORKER_PYTHON" "$@"
   await assert.rejects(new HyperbotClient(second.baseUrl, first.token).currentUser(), { status: 401 });
   await consoleMessage("After the launcher restarts");
   const restartedOwner = new HyperbotClient(second.baseUrl, second.token);
+  assert.equal((await tutorial()).stdout, stdout);
+  await checkGrants(restartedOwner, 4);
   const active = await restartedOwner.sendMessage(second.conversationId, drainingInput, randomUUID());
   await waitFor(() => drainingModelStarted);
   let cursor;
@@ -180,6 +219,7 @@ exec "$HYPERBOT_TEST_WORKER_PYTHON" "$@"
   } finally { releaseDrainingModel.resolve(); }
   assert.deepEqual(await stopped, [0, null]);
   await assert.rejects(readFile(sessionFile), { code: "ENOENT" });
+  await assert.rejects(tutorial(), { stderr: /Start pnpm bot:serve/ });
 
   const standaloneToken = "personal-test-standalone-owner";
   const standalone = await start(t, process.execPath, "apps/server/dist/main.js", {
