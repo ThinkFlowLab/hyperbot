@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { writeProfile } from "./support/profiles.mjs";
 import { maxUploadBytes } from "../packages/contracts/dist/index.js";
+import { AttachmentTools } from "../packages/execution/dist/task-materials.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { modelReply, startFakeModel } from "./support/openai.mjs";
 import { rgbPng } from "./support/png.mjs";
@@ -157,4 +158,88 @@ test("a large image tool result survives a cold PersistentAgent restart", { time
   assert.equal(requests.length, 3);
   assert(!JSON.stringify(requests.at(-1)).includes("data:image/"), "the model already saw those pixels before the pause");
   assert.equal(db.prepare("SELECT count(*) AS total FROM tool_result_images").get().total, 0);
+});
+
+test("a downloaded binary image reaches the vision model only on a scoped read", { timeout: 35_000 }, async t => {
+  const folder = await mkdtemp(join(tmpdir(), "hyperbot-web-image-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const extension = join(folder, "web-image.mjs");
+  await writeFile(extension, `
+    import { agentServices } from ${JSON.stringify(new URL("../packages/core/dist/index.js", import.meta.url).href)};
+    import { webSearchService, webSearchToolPlugin } from ${JSON.stringify(new URL("../packages/web-search/dist/index.js", import.meta.url).href)};
+    const web = webSearchToolPlugin();
+    const source = { async downloadPublicFile() {
+      return { status: "ok", name: "chart.PNG", bytes: Buffer.from("${png}", "base64") };
+    } };
+    export default { apiVersion: 1, id: "fixture-web-image", version: "1", plugins: [{
+      id: "fixture-search", version: "1", provides: [webSearchService],
+      activate(host) { host.provide(webSearchService, { id: "fixture", async search() { throw Error(); } }); }
+    }, { ...web, activate(host) {
+      return web.activate({ ...host, get: service => service.id === agentServices.runtime.id ? source : host.get(service) });
+    } }] };
+  `);
+  const images = [];
+  const { url } = await startFakeModel(t, (body, response) => {
+    const results = body.messages.filter(message => message.role === "tool");
+    images.push(body.messages.flatMap(({ content }) => Array.isArray(content)
+      ? content.flatMap(part => part.image_url?.url ? [part.image_url.url] : []) : []));
+    const call = (name, args) => ({ role: "assistant", content: null, tool_calls: [
+      { id: name, type: "function", function: { name, arguments: JSON.stringify(args) } },
+    ] });
+    const message = !results.length ? call("download_public_file", { url: "https://example.org/chart.png" })
+      : results.length === 1 ? call("read_artifact", { artifact_id: results[0].content.match(/^Artifact ID: ([a-f0-9-]{36})/)[1] })
+      : { role: "assistant", content: "Finished." };
+    modelReply(response, body, message, { id: randomUUID(), model: "download-fixture" });
+  });
+  const { client } = await launchStack(t, {
+    model: { name: "download-fixture", url }, database: ":memory:", profile: await writeProfile(folder, [extension]),
+    env: { worker: { HYPERBOT_MODEL_ACCEPTS_IMAGES: "1" } },
+  });
+  const bot = await client.createBot("Researcher", "Read the chart.", { enabledTools: ["web_search"] });
+  const note = await client.uploadArtifact("brief.txt", new Blob(["Inspect the linked chart."]), "brief");
+  const run = await client.createRun(bot.id, "Inspect the chart.", randomUUID(), { artifactIds: [note.id] });
+  const final = await client.waitForRun(run.id, undefined, AbortSignal.timeout(15_000));
+  assert.equal(final.state, "succeeded", final.error);
+  const [file] = await client.listArtifacts(run.id);
+  assert.deepEqual([file.name, file.mediaType], ["chart.PNG", "application/octet-stream"]);
+  assert.deepEqual(images, [[], [], ["data:image/png;base64," + png]]);
+  await assert.rejects(client.artifactImage(file.id), { status: 415 });
+});
+
+test("binary image inspection checks authorization, size and signature before returning bytes", async () => {
+  const id = randomUUID();
+  const file = { id, name: "figure.png", size: 0, mediaType: "application/octet-stream" };
+  let bytes = Buffer.from(png, "base64");
+  let reads = 0, authorized = false;
+  const store = {
+    authorizedInputArtifacts: () => authorized ? [file] : [],
+    inputArtifactContextAvailable: () => authorized,
+    tools: { artifacts: () => [], readContent() { reads++; return bytes; } },
+  };
+  const reader = new AttachmentTools(store, {});
+  const read = () => reader.execute({}, { artifact_id: id }, { runId: "run", signal: AbortSignal.timeout(5000) });
+  file.size = bytes.length;
+  await assert.rejects(read(), /unavailable to this task/);
+  authorized = true;
+  file.size = maxUploadBytes + 1;
+  assert.equal((await read()).image, undefined);
+  file.size = bytes.length;
+  file.name = "figure.bin";
+  assert.equal((await read()).image, undefined);
+  assert.equal(reads, 0);
+  for (const name of ["figure.JPG", "figure.jpeg", "figure.webp"]) {
+    file.name = name;
+    assert.equal((await read()).image, undefined);
+  }
+  file.name = "figure.PNG";
+  assert.deepEqual((await read()).image, bytes);
+  bytes = Buffer.from("not an image");
+  file.size = bytes.length;
+  assert.equal((await read()).image, undefined);
+  bytes = Buffer.from(png, "base64");
+  file.size = bytes.length;
+  const custom = new AttachmentTools(store, {}, { supports: () => true, read: async () => ({ text: "custom", nextOffset: null }) });
+  const result = await custom.execute({}, { artifact_id: id }, { runId: "run", signal: AbortSignal.timeout(5000) });
+  assert.equal(JSON.parse(result.content).text, "custom");
+  assert.equal(file.mediaType, "application/octet-stream");
 });

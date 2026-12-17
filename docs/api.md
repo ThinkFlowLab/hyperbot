@@ -235,7 +235,14 @@ Files remain private to eligible callers until published to a group or explicitl
 
 Upload local files through `uploadArtifact(name, blob, key, groupId?)`, then pass the returned IDs as `artifactIds` when posting a message or creating a standalone run. The upload endpoint accepts raw `application/octet-stream` bytes, a URL-encoded filename in `X-Hyperbot-File-Name` and an `Idempotency-Key`. A private upload is available to its owner in the uploading application. To attach it to a group message, upload it with that group's ID. Group members gain access when the message is sent. Uploaded artifacts have a null `runId`.
 
-Each file can be up to 8 MiB, with up to eight attachments per message or task. PNG, JPEG and WebP have inline previews and can be read by a vision-capable model at up to 1,500,000 bytes per image. The Bot can read supported UTF-8 text formats directly. Other file types remain downloadable and can be opened on the Bot's computer using the approved desktop staging tool.
+Each file can be up to 8 MiB, with up to eight attachments per message or task. PNG, JPEG and WebP uploads have inline previews. The built-in reader accepts images up to 8 MiB for a vision-capable model. The model provider may impose a smaller limit. The Bot can read supported UTF-8 text formats directly. Other file types remain downloadable and can be opened on the Bot's computer using the approved desktop staging tool.
+
+A file saved as `application/octet-stream` keeps that media type. On an
+authorized `read_artifact` call, the built-in reader can pass it to a vision
+model if its `.png`, `.jpg`, `.jpeg` or `.webp` suffix matches the image
+signature and it fits the size limit. The signature check does not decode
+the image. The binary receipt does not enable an inline preview or grant
+another task access. A configured reader that accepts the file takes priority.
 
 The built-in reader treats UTF-8 `.json`, `.jsonld`, `.geojson`, `.jsonl` and
 `.ndjson` files as text. It does not resolve remote contexts or interpret
