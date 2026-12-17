@@ -36,7 +36,12 @@ test("a submitted reader can claim read_artifact while a native reader handles t
 test("native batch attachments use read_artifact when the host names its project reader separately", { timeout: 30_000 },
   t => checkReaders(t, "read_project_artifact", "read_artifact"));
 
-async function checkReaders(t, hostReader, nativeReader) {
+test("a hosted report keeps the original result ID when page size exceeds the inline limit", { timeout: 30_000 },
+  t => checkReaders(t, "read_project_artifact", "read_artifact", true));
+
+async function checkReaders(t, hostReader, nativeReader, longReport = false) {
+  const report = longReport ? "Line: 💡\n".repeat(900) + "End of report." : "Host-side report.";
+  const pages = [];
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-batch-resume-"));
   const database = join(directory, "state.sqlite");
   const store = new Store(database);
@@ -65,6 +70,12 @@ async function checkReaders(t, hostReader, nativeReader) {
       reply = call("native-read", nativeReader, { artifact_id: artifactId });
     } else if (nth === 4) {
       reply = call("host-read", hostReader, { host_path: "report.md" });
+    } else if (longReport) {
+      const page = JSON.parse(result.content);
+      pages.push(page);
+      reply = page.next_offset && pages.length < 10
+        ? call("page-" + nth, "read_tool_result", { result_id: page.result_id, offset: page.next_offset })
+        : { role: "assistant", content: "Read both attachments." };
     } else {
       reply = { role: "assistant", content: "Read both attachments." };
     }
@@ -103,6 +114,7 @@ async function checkReaders(t, hostReader, nativeReader) {
   t.after(async () => { await api.close(); await rm(directory, { recursive: true, force: true }); });
   const client = new HyperbotClient(await api.listen({ host: "127.0.0.1", port: 0 }), token);
   const execution = await client.submitHostExecution({ version: 1, externalId: "batch-continue", input: "Read two pages and keep going.",
+    ...(longReport && { toolResultLimits: { inlineLimit: 2048, pageSize: 3000 } }),
     modelRoute: "fixture", model: { id: "fixture", acceptsImages: false }, toolCatalog: catalog,
     tools: [{ name: hostReader, description: "Read a host-only artifact.", parameters: {
       type: "object", properties: { host_path: { type: "string" } }, required: ["host_path"], additionalProperties: false,
@@ -116,18 +128,24 @@ async function checkReaders(t, hostReader, nativeReader) {
     const claim = await client.claimHostTool(execution.externalId, event.wait.callId, claimant);
     assert.equal(claim.name, hostReader);
     assert.deepEqual(claim.parameters, { host_path: "report.md" });
-    await client.resolveHostTool(execution.externalId, event.wait.callId, { claimant, ok: true, content: "Host-side report." });
+    await client.resolveHostTool(execution.externalId, event.wait.callId, { claimant, ok: true, content: report });
     claimCount += 1;
   }
   const result = await client.waitForRun(execution.run.id, undefined, AbortSignal.timeout(12_000));
   assert.equal(result.state, "succeeded", worker.diagnostics());
   assert.equal(result.output, "Read both attachments.");
   assert.equal(claimCount, 1);
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, longReport ? 4 + pages.length : 5);
   assert.ok(artifactId);
   const outputFor = (id) => requests.at(-1).messages.find(message => message.role === "tool" && message.tool_call_id === id)?.content;
   assert.match(outputFor("native-read"), /Web evidence/);
-  assert.equal(outputFor("host-read"), "Host-side report.");
+  if (longReport) {
+    assert(pages.length > 1);
+    assert.equal(new Set(pages.map(page => page.result_id)).size, 1);
+    assert.equal(pages.at(-1).next_offset, null);
+    assert.equal(pages.map(page => page.text).join(""), report);
+    assert(requests.slice(4).every(body => body.messages.findLast(m => m.role === "tool").content.length <= 2048));
+  } else assert.equal(outputFor("host-read"), report);
   for (const body of requests.slice(0, 4)) {
     const names = body.tools.map(tool => tool.function.name);
     assert.equal(names.filter(name => name === hostReader).length, 1);

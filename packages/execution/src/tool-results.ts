@@ -24,17 +24,26 @@ function endAt(text: string, offset: number) {
   return next >= 0xdc00 && next <= 0xdfff ? offset - 1 : offset;
 }
 
-function page(text: string, offset: number, limits?: ToolResultLimits) {
+function page(id: string, text: string, offset: number, limits?: ToolResultLimits, first = false) {
+  const inlineLimit = limits?.inlineLimit ?? defaultInlineLimit;
   const pageSize = limits?.pageSize ?? defaultPageSize;
-  const jsonGuard = pageSize <= defaultPageSize ? 7_500 : Math.min(28_000, pageSize * 2 + 1_000);
-  const fallbackSize = pageSize <= defaultPageSize ? 1_200 : Math.max(1_200, Math.floor(pageSize / 2));
-  let end = endAt(text, Math.min(text.length, offset + pageSize));
-  let value = text.slice(offset, end).toWellFormed();
-  if (JSON.stringify(value).length > jsonGuard) {
-    end = endAt(text, Math.min(text.length, offset + fallbackSize));
-    value = text.slice(offset, end).toWellFormed();
+  function encode(boundary: number) {
+    const end = endAt(text, boundary);
+    return JSON.stringify({ ...(first && { status: "partial" }), result_id: id,
+      text: text.slice(offset, end).toWellFormed(), next_offset: end < text.length ? end : null });
   }
-  return { text: value, next_offset: end < text.length ? end : null };
+  // A continuation passes through toolReply again. Fit the complete JSON envelope
+  // or it would be paged as a new result with a different ID and offset.
+  let high = Math.min(text.length, offset + pageSize, offset + inlineLimit);
+  const full = encode(high);
+  if (full.length <= inlineLimit) return full;
+  let low = offset;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (encode(mid).length <= inlineLimit) low = mid;
+    else high = mid;
+  }
+  return encode(low);
 }
 
 export function toolReply(call: ToolCallRecord, canPage: boolean, limits?: ToolResultLimits) {
@@ -42,7 +51,7 @@ export function toolReply(call: ToolCallRecord, canPage: boolean, limits?: ToolR
   const content = call.content ?? "The tool did not complete.";
   if (content.length <= inlineLimit) return content;
   if (canPage && call.status === "complete") {
-    return JSON.stringify({ status: "partial", result_id: call.id, ...page(content, 0, limits) });
+    return page(call.id, content, 0, limits, true);
   }
   return `${content.slice(0, inlineLimit - 72).toWellFormed()}\n[Output exceeded the inline limit; remaining text is unavailable.]`;
 }
@@ -61,8 +70,8 @@ export class ToolResultPages implements ScopedToolProvider {
     const offset = Number(parameters.offset);
     const limits = this.store.hostExecutionRequest?.(runId)?.toolResultLimits;
     const inlineLimit = limits?.inlineLimit ?? defaultInlineLimit;
-    return { content: JSON.stringify(result && result.length > inlineLimit && offset < result.length
-      ? { result_id: id, ...page(result, offset, limits) }
-      : { error: "tool_result_unavailable", message: "Use a result ID and offset reported by a tool in this task." }) };
+    return { content: result && result.length > inlineLimit && offset < result.length
+      ? page(id, result, offset, limits)
+      : JSON.stringify({ error: "tool_result_unavailable", message: "Use a result ID and offset reported by a tool in this task." }) };
   }
 }

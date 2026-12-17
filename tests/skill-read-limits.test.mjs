@@ -130,3 +130,33 @@ test("large native Skill results use ordinary run-scoped tool-result pages witho
   assert.match(denied.content, /tool_result_unavailable/);
   assert.equal(toolReply({ id, status: "complete", content: "e".repeat(18_000) }, true, resultLimits).length, 18_000);
 });
+
+test("encoded continuations never become new paged results", async () => {
+  const id = "00000000-0000-0000-0000-000000000001";
+  const runId = "owner";
+  const signal = AbortSignal.timeout(3000);
+  for (const [limits, content] of [
+    [{ inlineLimit: 1024, pageSize: 3000 }, "📕abc".repeat(2200)],
+    [{ inlineLimit: 24_576, pageSize: 12_000 }, "\u0001".repeat(26_000)],
+    [{ inlineLimit: 1024, pageSize: 512 }, "\n\\\"💡".repeat(3000)],
+    [undefined, "文💡".repeat(4000)],
+  ]) {
+    const reader = new ToolResultPages({ hostExecutionRequest: () => ({ toolResultLimits: limits }),
+      tools: { completedResult: (run, result) => run === runId && result === id ? content : undefined } });
+    const deliver = (id, value) => toolReply({ id, status: "complete", content: value }, true, limits);
+    let response = deliver(id, content);
+    let text = "";
+    while (true) {
+      assert(response.length <= (limits?.inlineLimit ?? 8192));
+      const page = JSON.parse(response);
+      assert.equal(page.result_id, id);
+      assert(page.text.length > 0 && page.text.length <= (limits?.pageSize ?? 3000));
+      text += page.text;
+      if (page.next_offset === null) break;
+      assert.equal(page.next_offset, text.length);
+      const next = await reader.execute(undefined, { result_id: id, offset: page.next_offset }, { runId, signal });
+      response = deliver("00000000-0000-0000-0000-000000000002", next.content);
+    }
+    assert.equal(text, content);
+  }
+});

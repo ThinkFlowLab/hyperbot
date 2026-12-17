@@ -81,6 +81,15 @@ keep future input out of the prompt. After building Chat, run
 fixture model. Confirm live behavior in the next trusted integration run.
 These browser cases retain their original scoring rules.
 
+## Result pages that exceed the inline limit
+
+A 3,000-unit page under a 1,024-unit inline limit and a control-heavy report
+under a 24,576-unit limit both produced a new result ID on continuation.
+Check the serialized page size and reconstruct the original report with
+`node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs`.
+The [host scenario](../../tests/host-attachment-tools.test.mjs) follows the
+offsets through Agent Core after a single claim.
+
 ## Failed model calls in GAIA
 
 [December 15](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49619181369)
