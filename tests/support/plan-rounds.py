@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 from contextlib import suppress
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock
 
 from review_skill import preview_skill, stage_skill
@@ -66,7 +67,7 @@ async def main():
         assert await accepted.get() == draft
         directory = Path(path).parent
         name = "region-totals"
-        staged = directory / "SKILL.md"
+        staged = directory.resolve(strict=True) / "SKILL.md"
         preview, approval = await preview_skill(session, name, directory)
         oversized = draft.model_copy(deep=True)
         oversized.tasks[0].content = "x" * 7168
@@ -87,7 +88,10 @@ async def main():
                 assert not staged.exists()
             else:
                 raise AssertionError("Unexpected Skill write")
-        assert await stage_skill(session, name, directory, approved_digest=approval) == staged
+        with TemporaryDirectory() as temporary:
+            alias = Path(temporary) / "reviewed"
+            alias.symlink_to(directory.resolve(strict=True), target_is_directory=True)
+            assert await stage_skill(session, name, alias, approved_digest=approval) == staged
         assert staged.read_text(encoding="utf-8") == preview
         with suppress(FileExistsError):
             await stage_skill(session, name, directory, approved_digest=approval)

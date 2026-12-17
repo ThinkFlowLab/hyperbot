@@ -7,6 +7,17 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Skill fixtures on systems with indirect temporary directories
+
+The Skill size tests and the Python plan recovery test both failed on
+macOS when the temporary directory used `/var` and the physical path used
+`/private/var`. Resolve the trusted fixture root before registering a
+Skill. Keep the candidate path unchanged so the catalog can reject links.
+Compare the reviewed export with its canonical destination.
+
+Run `node --test tests/skill-read-limits.test.mjs tests/python-plan.test.mjs`.
+Both tests create explicit aliases to exercise the boundary on Linux too.
+
 ## Scheduled job ownership
 
 - **Trigger.** Dashboard could not check out the upstream dashboard repository

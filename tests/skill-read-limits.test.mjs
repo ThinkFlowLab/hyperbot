@@ -1,6 +1,6 @@
 import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -12,7 +12,7 @@ const scope = { runId: "skill-run", botId: "bot", userId: "user", appId: null, g
 const limits = { documentBytes: 32_768, resourceBytes: 16_384 };
 
 async function fixture(t, bytes = 26_000) {
-  const root = await testDirectory(t, "skill-limits-");
+  const root = await realpath(await testDirectory(t, "skill-limits-"));
   const prefix = "---\nname: large-skill\ndescription: Large instructions\n---\n";
   const markdown = prefix + "x".repeat(bytes - prefix.length - 4) + "TAIL";
   await writeFile(join(root, "SKILL.md"), markdown);
@@ -28,6 +28,15 @@ async function fixture(t, bytes = 26_000) {
   };
   return { root, entry, provider, runtime, markdown, execute };
 }
+
+test("the Skill catalog rejects a directory alias even for an authorized file", async t => {
+  const f = await fixture(t, 1000);
+  assert.equal((await f.execute()).content, f.markdown);
+  const alias = join(await realpath(await testDirectory(t, "skill-alias-")), "linked");
+  await symlink(f.root, alias, "dir");
+  f.entry.file = pathToFileURL(join(alias, "SKILL.md"));
+  assert.deepEqual(f.provider.definitions(scope), []);
+});
 
 test("larger Skills require trusted opt-in and preserve Bot grants and revision binding", async t => {
   const f = await fixture(t);
