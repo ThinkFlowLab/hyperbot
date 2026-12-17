@@ -1,10 +1,12 @@
 # Hyperbot changelog
 
-## Unreleased
+## [v0.0.3](docs/releases/v0.0.3.md)
 
 - The SDK reports usage by model and measured cache reads. Private specialists can select a model by role.
 - Conversations can carry explicit constraints across compaction and delegation.
 - Hosts can opt in to bounded programs that call granted read tools.
+- Clients can resume interrupted streams and retry saved deliveries without rerunning the Bot.
+- The keyless SDK walkthrough verifies an approved download. SQLite upgrades add memory expiry and webhook conditions.
 
 ## [v0.0.2](docs/releases/v0.0.2.md)
 
