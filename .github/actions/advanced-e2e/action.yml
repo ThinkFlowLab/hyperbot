@@ -1,0 +1,67 @@
+name: Advanced SDK and Chat E2E
+description: Exercise the advanced fixture cases and verify GAIA capability evidence
+inputs:
+  include-base:
+    description: Run HX-47, HX-54 and HX-56 when there is no headless report
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: "24"
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: |
+          packages/agent-core/worker/requirements.txt
+          tests/support/nightly-office-requirements.txt
+    - shell: bash
+      run: npm install --global pnpm@11.25.0
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - shell: bash
+      run: python -m pip install -r packages/agent-core/worker/requirements.txt -r tests/support/nightly-office-requirements.txt
+    - shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui
+    - uses: ./.github/actions/chromium
+    - id: build_advanced
+      shell: bash
+      run: pnpm build && pnpm build:chat
+    - name: Run advanced SDK and Chat E2E cases
+      shell: bash
+      run: |
+        started=$(date +%s%3N)
+        trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > advanced-sdk-e2e-timing.json' EXIT
+        extra=()
+        if [ "$INCLUDE_BASE" = true ]; then extra=(tests/handoff.test.mjs tests/bot-profiles.test.mjs); fi
+        node --test --test-reporter=spec --test-reporter-destination=stdout \
+          --test-reporter=junit --test-reporter-destination=advanced-sdk-e2e-results.xml \
+          apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-runtime.e2e.mjs \
+          apps/chat/test/advanced-native.e2e.mjs "${extra[@]}"
+      env:
+        INCLUDE_BASE: ${{ inputs.include-base }}
+        HYPERBOT_TEST_PYTHON: python
+        HYPERBOT_BROWSER_RECORDINGS: test-results/advanced-sdk-e2e
+    - name: Run advanced product E2E cases
+      if: ${{ !cancelled() && steps.build_advanced.outcome == 'success' }}
+      shell: bash
+      run: |
+        started=$(date +%s%3N)
+        trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > advanced-product-e2e-timing.json' EXIT
+        extra=()
+        if [ "$INCLUDE_BASE" = true ]; then extra=(tests/server-extension.test.mjs); fi
+        node --test --test-concurrency=3 --test-name-pattern='^HX-' --test-reporter=spec --test-reporter-destination=stdout \
+          --test-reporter=junit --test-reporter-destination=advanced-product-e2e-results.xml \
+          apps/chat/test/advanced-product-*.e2e.mjs "${extra[@]}"
+      env:
+        INCLUDE_BASE: ${{ inputs.include-base }}
+        HYPERBOT_TEST_PYTHON: python
+        HYPERBOT_BROWSER_RECORDINGS: test-results/advanced-product-e2e
+    - name: Verify deterministic GAIA system test evidence
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: python tests/support/report-gaia-capabilities.py nightly --output test-results/gaia-capabilities-nightly.json --summary "$GITHUB_STEP_SUMMARY"

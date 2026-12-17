@@ -5,11 +5,13 @@ on:
     paths:
       - .github/workflows/dashboard.yml
       - dashboard/**
+      - tests/support/gaia-bench.test.py
   push:
     branches: [main]
     paths:
       - .github/workflows/dashboard.yml
       - dashboard/**
+      - tests/support/gaia-bench.test.py
   workflow_run:
     workflows: [Hyperbot CI, Hyperbot GAIA nightly, Hyperbot trusted integration]
     branches: [main]
@@ -27,7 +29,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -52,6 +54,7 @@ jobs:
       - name: Verify the GAIA benchmark collector
         run: PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py
       - name: Collect public repository data and build the site
+        if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |

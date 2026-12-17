@@ -129,6 +129,12 @@ can retain memory after work completes. A single increase cannot prove a leak.
 
 ### Workflow coverage
 
+Pull requests use local model, search and connector fixtures. The Dashboard
+tests its collector with synthetic responses and leaves live collection to
+trusted runs. CI discovers `tests/support/*.test.py` automatically. The
+Dashboard runs `gaia-bench.test.py` against its patched collector, and the
+headless Node suite records `worker-readers.test.py` in JUnit.
+
 | Workflow | Coverage |
 | --- | --- |
 | [CI](../.github/workflows/ci.yml) | Core and SDK contracts, browser workflows, Linux desktop isolation, and performance |

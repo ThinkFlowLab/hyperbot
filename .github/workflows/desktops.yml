@@ -16,6 +16,10 @@ permissions:
 
 jobs:
   desktops:
+    env:
+      HYPERBOT_LIVE_GROUP_ACCEPTANCE: "0"
+      HYPERBOT_LIVE_GROUP_CONNECTOR_READ: "0"
+      HYPERBOT_LIVE_GROUP_MODEL: "0"
     name: Isolation, persistence and group delivery
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.run_gaia100 && 40 || 17 }}

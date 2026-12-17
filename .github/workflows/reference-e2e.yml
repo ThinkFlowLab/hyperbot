@@ -8,6 +8,8 @@ permissions:
 
 jobs:
   reference:
+    env:
+      HYPERBOT_GAIA_LIVE_BROWSER_SEARCH: "0"
     name: Reference application browser flows
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -48,7 +50,6 @@ jobs:
       - name: Record simulated Gmail integration evidence
         if: ${{ !cancelled() }}
         run: |
-          python tests/support/report-integration-evidence.test.py
           python tests/support/report-integration-evidence.py gmail --output test-results/integration-gmail.json
       - name: Upload simulated Gmail integration evidence
         if: always()
