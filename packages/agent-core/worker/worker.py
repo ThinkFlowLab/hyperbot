@@ -267,6 +267,12 @@ class JiuwenRuntime:
         )
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name: tool for tool in request.tools if tool.name not in denied}
+        if "search_bot_memory" in offered:
+            system += (
+                " For a saved preference missing from the current notes, use search_bot_memory first."
+                " If results are unrelated, retry with the most distinctive name or term."
+                " A past reply may be outdated. Prefer the current saved note and respect user corrections."
+            )
         if "search_sessions" in offered:
             system += (
                 " When asked about an earlier private conversation, use search_sessions for distinctive phrases"

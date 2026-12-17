@@ -766,7 +766,9 @@ add("HX-73", "recall and apply a buried Bot preference in a new conversation", {
     assert.equal(run.output.trim(), marker);
     assert((await env.client.runContext(run.id)).memoryRecall.selectedCount > 0);
     const calls = env.sql("SELECT name, status, content FROM tool_calls WHERE run_id = ? AND name = 'search_bot_memory'", run.id);
-    assert(calls.some(call => call.status === "complete" && JSON.parse(call.content).matches.some(hit => hit.text.includes(marker))));
+    const hits = calls.filter(call => call.status === "complete").map(call => JSON.parse(call.content).matches);
+    assert(hits.some(matches => matches.some(hit => hit.text.includes(marker))),
+      JSON.stringify({ ui, searches: calls.length, completed: hits.length, matchCounts: hits.map(matches => matches.length) }));
   }
 
   const next = await env.client.createConversation(env.bot.id);

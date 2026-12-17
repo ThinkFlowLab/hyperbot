@@ -422,7 +422,8 @@ export class Queue {
     const input = specialist
       ? `You are the private ${specialist.role} specialist. ${specialist.role === "review"
         ? "Check claims against the evidence. Report contradictions and gaps."
-        : "Gather evidence, cite the source of each finding and flag uncertainty."} Return findings to the parent Bot.\n${run.input}`
+        : "Gather evidence, cite the source of each finding and flag uncertainty."} Return findings to the parent Bot.`
+        + ` Preserve exact identifiers and follow the assignment's requested output format.\n${run.input}`
       : delegatedInput ?? run.input;
     const greeting = !hosted && this.replyPacing === "adaptive-v1" && !run.groupId && !run.triggerSource
       && !context.quotedMessage && !context.inputArtifacts?.length && isStandaloneGreeting(input);

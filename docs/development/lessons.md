@@ -48,6 +48,11 @@ and a link to the check and the command that exercises it.
 - **Check.** Run `node --test tests/agent-capabilities.test.mjs` to check the
   shared archive against SQLite recall and focused search. The live case still
   requires the exact signature and completed search receipts in Chat and the SDK.
+- **Repeat.** The [December 16 run](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49872291324/job/153685471048)
+  delivered the expected value on the SDK follow-up but its note search
+  did not return the saved value. A historical turn was read. The fixture
+  above now also checks focused retrieval after the owner edits a note.
+  The live check reports search counts and result sizes without note text.
 
 ## Live code delivery and follow-up instructions
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
 import { recallMemories, semanticHits } from "../packages/memory/dist/index.js";
 import { cosineSearch, semanticMemoryPlugin } from "../packages/memory-semantic/dist/index.js";
 import { skillCatalogPlugin } from "../packages/skills/dist/index.js";
+import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 import { filesystemSkillsPlugin } from "../packages/skills-filesystem/dist/index.js";
 
 const scope = { botId: "bot", userId: "owner", conversationId: "private", runId: "run", appId: null,
@@ -136,4 +138,35 @@ test("HX-73 keeps the saved signature out of initial recall but available to foc
   assert(initial.length > 0);
   assert(!initial.some(entry => entry.id === saved.id));
   assert.equal(db.searchMemories(bot.id, "cobalt release brief signature")[0]?.id, saved.id);
+});
+
+test("saved preferences can be rechecked after a correction despite a stale private turn", { timeout: 45_000 }, async t => {
+  const prompts = [];
+  const { client } = await nativeProduct(t, body => {
+    const { results, call } = modelTurn(body);
+    if (!results.length) {
+      prompts.push(body.messages.filter(m => m.role === "system").map(m => m.content).join(" "));
+      return call("broad", "search_bot_memory", { query: "archive receipt" });
+    }
+    if (results.length === 1) {
+      assert.doesNotMatch(results[0].content, /LARK-/);
+      return call("focused", "search_bot_memory", { query: "cobalt" });
+    }
+    const signature = results[1].content.match(/LARK-[0-9]+/)?.[0];
+    return answer(signature ?? "missing");
+  });
+  const bot = await client.createBot("Writer", "Use saved preferences.");
+  const note = await client.addMemory(bot.id, "The cobalt release brief uses the signature LARK-1234.");
+  for (const text of archiveNotes) await client.addMemory(bot.id, text);
+  async function lookup() {
+    const chat = await client.createConversation(bot.id);
+    const run = await client.sendMessage(chat.id, signatureRequest, randomUUID());
+    return (await client.waitForRun(run.id, undefined, t.signal)).output;
+  }
+  assert.equal(await lookup(), "LARK-1234");
+  await client.updateMemory(bot.id, note.id, { text: "The cobalt release brief uses the signature LARK-9876.",
+    expectedVersion: note.version });
+  assert.equal(await lookup(), "LARK-9876");
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) assert.match(prompt, /search_bot_memory.*distinctive.*past reply/);
 });

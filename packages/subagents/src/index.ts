@@ -15,7 +15,7 @@ function tool(name: string, description: string, properties: Record<string, unkn
 }
 
 const definitions = [
-  tool("spawn_agent", "Start a private read-only specialist with a standalone assignment. Up to two can work in parallel. Use wait_agent for the result and synthesize the answer yourself.", assignment, ["name", "task"]),
+  tool("spawn_agent", "Start a private read-only specialist without conversation history. Include the required inputs, exact identifiers and output format in task. Up to two can work in parallel. Use wait_agent for the result and synthesize the answer yourself.", assignment, ["name", "task"]),
   tool("fork_agent", "Start a read-only specialist with prior completed conversation turns. Include the current assignment and any required attachment IDs.", assignment, ["name", "task"]),
   tool("list_agents", "List your private specialists and their current states.", {}),
   tool("wait_agent", "Wait for a named specialist and read its result. Avoid polling. After a failed read, if authorized and within budget, reassign only missing work once with spawn_agent under a new name. Respect cancellation and stop on uncertain effects.", { name }),
