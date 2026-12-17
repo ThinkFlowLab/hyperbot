@@ -135,6 +135,14 @@ trusted runs. CI discovers `tests/support/*.test.py` automatically. The
 Dashboard runs `gaia-bench.test.py` against its patched collector, and the
 headless Node suite records `worker-readers.test.py` in JUnit.
 
+The **Python sandbox system tests** job also installs the Python SDK,
+runs the remaining Python boundary suites and compares both history
+layouts against a local fixture. These checks run after the build even
+when a Docker test fails. Check the named step when diagnosing a failure.
+Only the Docker steps enable the real sandbox. **Headless base** runs
+the SDK reference check, release installs, V8 coverage and latency tests
+in parallel with this job. Both jobs must pass the required checks.
+
 | Workflow | Coverage |
 | --- | --- |
 | [CI](../.github/workflows/ci.yml) | Core and SDK contracts, browser workflows, Linux desktop isolation, and performance |

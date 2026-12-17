@@ -5,6 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
+| CI job allocation | `python tests/support/ci-workloads.test.py` in the Worker environment | Confirm both jobs gate the same SHA, compare first-attempt timings and check JUnit and coverage uploads |
 | Runtime, API or SDK | `pnpm test` and `pnpm docs:sdk` | Enabled and minimal profiles, generated reference diff and client-visible result |
 | Personal SDK tutorial | `node --test tests/personal-server.test.mjs` | Separate operator, app scope, grant cleanup on client failure and same Bot after restart |
 | Resuming a run observer | `node --test tests/event-updates.test.mjs tests/steering.test.mjs` | Cursor replay, transient disconnect and a pending question across a cold restart |

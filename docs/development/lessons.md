@@ -7,6 +7,15 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Headless job timeout
+
+The [#333 PR job](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50070986643/job/154366141183)
+ran out of time during coverage. The [#325 push job](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50071866624/job/154369196209)
+completed coverage and timed out during latency measurement. Both passed
+on retry. Keep the Python boundary suites and local history comparison on
+a separate required runner from coverage. Run the [workflow check](../../tests/support/ci-workloads.test.py)
+with `python tests/support/ci-workloads.test.py` in the Worker environment.
+
 ## Short PDF evidence
 
 The first tool result could show a page preview alongside only the first

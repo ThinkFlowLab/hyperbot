@@ -50,25 +50,7 @@ jobs:
             --test-reporter=junit --test-reporter-destination=minimal-results.xml tests/release/minimal-install.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
-      - name: Run Python boundary unit tests
-        run: |
-          node tests/support/sdk-reference.mjs --check
-          python -m pip install ./packages/python-sdk
-          failed=0
-          for suite in tests/support/*.test.py; do
-            case "$suite" in
-              # Dashboard needs its patched upstream. Readers run under Node for JUnit evidence.
-              */gaia-bench.test.py|*/worker-readers.test.py) continue ;;
-            esac
-            echo "Running $suite"
-            python "$suite" || failed=1
-          done
-          exit "$failed"
-      - name: Compare both history layouts against a local model
-        run: node --test tests/live/history-prefix.test.mjs
-        env:
-          HYPERBOT_TEST_PYTHON: python
-          HYPERBOT_LIVE_HISTORY_PREFIX: "0"
+      - run: node tests/support/sdk-reference.mjs --check
       - name: Run unit and SDK system tests with V8 coverage
         id: base-tests
         run: |
@@ -123,6 +105,9 @@ jobs:
     uses: ./.github/workflows/reference-e2e.yml
 
   sandbox:
+    env:
+      HYPERBOT_GAIA_LIVE_WEB: "0"
+      HYPERBOT_MINIMAL_LIVE: "0"
     name: Python sandbox system tests
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -141,8 +126,9 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: python -m pip install -r packages/agent-core/worker/requirements.txt
-      - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
       - run: pnpm build
+        id: build
+      - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
       - name: Verify sandbox against real Docker
         run: |
           node --test --test-reporter=spec --test-reporter-destination=stdout \
@@ -159,6 +145,27 @@ jobs:
       - name: Verify GAIA sandbox ST evidence
         if: ${{ !cancelled() }}
         run: python tests/support/report-gaia-capabilities.py sandbox --output test-results/gaia-capabilities-sandbox.json --summary "$GITHUB_STEP_SUMMARY"
+      # Keep fixture checks independent of Docker failures and off the coverage runner.
+      - name: Run Python boundary unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python -m pip install ./packages/python-sdk
+          failed=0
+          for suite in tests/support/*.test.py; do
+            case "$suite" in
+              # Dashboard needs its patched upstream. Readers run under Node for JUnit evidence.
+              */gaia-bench.test.py|*/worker-readers.test.py) continue ;;
+            esac
+            echo "Running $suite"
+            python "$suite" || failed=1
+          done
+          exit "$failed"
+      - name: Compare both history layouts against a local model
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node --test tests/live/history-prefix.test.mjs
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          HYPERBOT_LIVE_HISTORY_PREFIX: "0"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -187,6 +194,6 @@ jobs:
           REFERENCE: ${{ needs.reference-chat.result }}
           SANDBOX: ${{ needs.sandbox.result }}
         run: |
-          printf '| Check | Result |\n| --- | --- |\n| Base | %s |\n| Desktop | %s |\n| Reference apps | %s |\n| Isolated sandbox | %s |\n' \
+          printf '| Check | Result |\n| --- | --- |\n| Base | %s |\n| Desktop | %s |\n| Reference apps | %s |\n| Python and isolated sandbox | %s |\n' \
             "$BASE" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
           test "$BASE" = success && test "$DESKTOPS" = success && test "$REFERENCE" = success && test "$SANDBOX" = success
