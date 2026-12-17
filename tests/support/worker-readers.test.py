@@ -142,6 +142,45 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             extract_page(b"\x89PNG\r\n\x1a\n", "application/json", url, 200)
 
+    def test_parallel_notices_keep_links_and_context(self):
+        url = "https://example.org/updates/"
+        body = b"""<title>Bulletin</title><nav>Menu</nav><section>
+          <article>Original <a href="first">schedule</a></article>
+          <ARTICLE><header>Correction</header><table><tr><th>Dock</th><td>0</td></tr></table>
+          <script>ignored()</script></ARTICLE></section><aside>Promotion</aside>"""
+        title, text, clipped = webpage_reader.bounded_text(body, "text/html", url, 200)
+        self.assertEqual((title, clipped), ("Bulletin", False))
+        self.assertEqual(text.split(), ["Original", "[schedule](https://example.org/updates/first)",
+                                        "Correction", "Dock", "|", "0"])
+
+    def test_notices_do_not_promote_unrelated_body_text(self):
+        body = (b"<body><p>" + b"x" * 12000 + b"</p><article>East</article>"
+                b"<article>West</article><aside><article>Hidden</article></aside></body>")
+        _, text, clipped = webpage_reader.bounded_text(body, "text/html", "https://example.org/", 200)
+        self.assertEqual((text.split(), clipped), (["East", "West"], False))
+
+    def test_article_order_and_existing_content_boundaries(self):
+        url = "https://example.org/"
+        for markup, expected in (
+            ("<div class=content><article>A</article><h2>May</h2><article>B</article></div>", "A May B"),
+            ("<main>Primary</main><section><article>A</article><article>B</article></section>", "Primary"),
+            ("<div role=main><article>A</article><article>B</article></div>", "A B"),
+            ("<article>Primary<article>Detail</article></article>", "Primary Detail"),
+            ("<article>A</article><section class=related><article>B</article><article>C</article></section>", "A"),
+            ("<nav><div><article>A</article><article>B</article></div></nav><article>C</article>", "C"),
+        ):
+            with self.subTest(markup=markup):
+                _, text = extract_page(markup.encode(), "text/html", url, 200)
+                self.assertEqual(text.split(), expected.split())
+
+    def test_article_collection_respects_the_two_reader_limits(self):
+        body = b"<article>" + b"x" * 12000 + b"</article><article>Amendment</article>"
+        args = (body, "text/html", "https://example.org/", 200)
+        self.assertEqual(webpage_reader.bounded_text(*args), ("", "x" * 12000, True))
+        _, full, clipped = webpage_reader.bounded_text(*args, extended=True)
+        self.assertFalse(clipped)
+        self.assertTrue(full.endswith("Amendment"))
+
     async def test_html_parsers_release_cancelled_work_and_preserve_native_text(self):
         pool = HtmlParsers(size=1)
         self.addAsyncCleanup(pool.close)

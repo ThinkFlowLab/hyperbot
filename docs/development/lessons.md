@@ -101,6 +101,16 @@ for the redacted last-call aggregate.
 
 ## Temporary webpage failures
 
+### Distinguish missing text from a failed request
+
+The first article alone reached the downloaded batch on a shipping page.
+An inline notice that exactly filled the preview also hid a later amendment
+without a truncation flag. Exercise the [reader limits](../../tests/support/worker-readers.test.py)
+and [SDK delivery](../../tests/gaia-capability-system.test.mjs) together with
+`node --test tests/gaia-capability-system.test.mjs`.
+
+### Recover after a failed transport
+
 Both a simulated timeout and a dropped HTTP body left a failed page cached
 for the rest of the run. A second request could not collect evidence. Keep
 retry eligibility separate from page admission and DNS policy. Run

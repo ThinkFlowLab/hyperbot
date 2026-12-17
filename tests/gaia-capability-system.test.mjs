@@ -43,7 +43,10 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
         }
         if (req.url === "/page") {
           return res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
-            .end("<html><title>Public shipping notice</title><article><p>Verified shipping mark GAIA-407.</p></article></html>");
+            .end(`<html><title>Public shipping notice</title><body>
+              <article><p>Verified shipping mark GAIA-407.</p></article>
+              <article><p>Correction: route via <a href="/port">Alder Quay</a>.</p></article>
+              <aside><article>Unrelated route</article></aside></body></html>`);
         }
         if (req.url === "/data.pdf") {
           return res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="reference.pdf"' })
@@ -147,6 +150,11 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
       next.tool_calls[0].id = "attempt-" + replies.length;
       return next;
     }
+    if (input.includes("correction")) {
+      if (!replies.length) return call("fetch_webpage", { url: source + "/page" });
+      const { untrustedPage } = JSON.parse(replies.at(-1).content);
+      return answer(untrustedPage.text.match(/Correction: route via\s+\[([^\]]+)\]/)?.[1] ?? "Missing correction");
+    }
     if (replies.length) {
       receipts.push(replies[0].content);
       return answer("Checked the returned evidence.");
@@ -170,6 +178,8 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   const pages = await (await client.downloadArtifact(batch.id)).json();
   assert.equal(pages[0].status, "ok");
   assert.match(pages[0].untrustedPage.text, /GAIA-407/);
+  assert.match(pages[0].untrustedPage.text, /Correction: route via\s+\[Alder Quay\]/);
+  assert.doesNotMatch(pages[0].untrustedPage.text, /Unrelated route/);
   assert.deepEqual(pages.slice(1).map(({ status, reason, httpStatus, untrustedPage }) =>
     ({ status, reason, httpStatus, untrustedPage })), [
     { status: "unavailable", reason: "http_status", httpStatus: 429, untrustedPage: null },
@@ -186,6 +196,9 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   const interrupted = await client.createRun(granted.id, "Check the interrupted page.", randomUUID());
   assert.equal((await finish(client, interrupted)).output, "Complete shipping notice received.");
   assert.deepEqual(events.slice(3), ["/interrupted", "/interrupted"]);
+  const notice = await client.createRun(granted.id, "Check the route correction.", randomUUID());
+  assert.equal((await finish(client, notice)).output, "Alder Quay");
+  assert.deepEqual(events.slice(5), ["/page"]);
 });
 
 test("GAIA SDK delivers sandbox output once after approval and honors denial", {

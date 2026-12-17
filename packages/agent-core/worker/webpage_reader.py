@@ -68,6 +68,29 @@ class PublicResolver(AbstractResolver):
         return None
 
 
+def article_collection(source):
+    """Give the native reader a common candidate for a list of peer articles."""
+    if source.lower().count("<article") < 2:
+        return source
+    from openjiuwen.harness.tools.web._common import _parse_html
+
+    soup = _parse_html(source)
+    if soup.select_one("main, [role='main']"):
+        return source
+    # Agent Core selects the first match per selector. Group the articles
+    # in place without promoting the rest of the body into the reading budget.
+    changed = False
+    for parent in soup.find_all(["body", "div", "section"]):
+        articles = parent.find_all("article", recursive=False)
+        if len(articles) < 2 or parent.find_parent("article") is not None:
+            continue
+        group = articles[0].wrap(soup.new_tag("article"))
+        # Keep interleaved dates and section labels with the notices they qualify.
+        group.extend(parent.contents[parent.index(group) + 1:parent.index(articles[-1]) + 1])
+        changed = True
+    return str(soup) if changed else source
+
+
 def extract_page(body, content_type, url, status):
     from openjiuwen.harness.tools.web._decode import _decode_response_text
     from openjiuwen.harness.tools.web._quality import challenge_reason
@@ -76,7 +99,7 @@ def extract_page(body, content_type, url, status):
     _require_text_response(body, content_type)
     source = _decode_response_text(body, content_type=content_type)
     if "html" in content_type:
-        title, content = WebFetchWebpageTool._extract_main_text_from_html(source, url)
+        title, content = WebFetchWebpageTool._extract_main_text_from_html(article_collection(source), url)
     else:
         title, content = "", source
     if not content.strip() or challenge_reason(source, title=title, status=status):
