@@ -5,6 +5,7 @@ import type { RuntimeStore } from "@hyperbot/persistence";
 import type { Principal } from "@hyperbot/persistence/access";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import type { Queue } from "./run-queue.js";
+import { maxStoredToolResult } from "./tool-results.js";
 
 const reference = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,127}$/;
@@ -79,15 +80,18 @@ function parseRequest(value: unknown): HostExecutionRequest | undefined {
   }
   let parsedToolResultLimits: HostExecutionRequest["toolResultLimits"] | undefined;
   if (toolResultLimits !== undefined) {
-    if (!fields(toolResultLimits, ["inlineLimit", "pageSize"])) return;
-    const { inlineLimit, pageSize } = toolResultLimits;
+    if (!fields(toolResultLimits, ["inlineLimit", "hostInlineLimit", "pageSize"])) return;
+    const { inlineLimit, hostInlineLimit, pageSize } = toolResultLimits;
     if (inlineLimit !== undefined && (typeof inlineLimit !== "number" || !Number.isSafeInteger(inlineLimit)
       || inlineLimit < 1_024 || inlineLimit > 28_672)) return;
+    if (hostInlineLimit !== undefined && (typeof hostInlineLimit !== "number" || !Number.isSafeInteger(hostInlineLimit)
+      || hostInlineLimit < 1_024 || hostInlineLimit > maxStoredToolResult)) return;
     if (pageSize !== undefined && (typeof pageSize !== "number" || !Number.isSafeInteger(pageSize)
       || pageSize < 512 || pageSize > 24_576)) return;
-    if (inlineLimit !== undefined || pageSize !== undefined) {
+    if (inlineLimit !== undefined || hostInlineLimit !== undefined || pageSize !== undefined) {
       parsedToolResultLimits = {
         ...(inlineLimit !== undefined && { inlineLimit }),
+        ...(hostInlineLimit !== undefined && { hostInlineLimit }),
         ...(pageSize !== undefined && { pageSize }),
       };
     }

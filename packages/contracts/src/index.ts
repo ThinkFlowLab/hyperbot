@@ -344,7 +344,7 @@ export interface HostExecutionRequest {
     windowTokens?: number;
   };
   budget?: { maxModelCalls: number };
-  toolResultLimits?: { inlineLimit?: number; pageSize?: number };
+  toolResultLimits?: { inlineLimit?: number; hostInlineLimit?: number; pageSize?: number };
 }
 export interface HostExecution {
   externalId: string;
