@@ -14,6 +14,14 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_search_counts_require_a_complete_breakdown_per_task(self):
+        counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["search_counts"]
+        row = dict(distinct=3, repeated=2, partial=1, empty=0, unavailable=1,
+                   missing_credentials=0, budget_exhausted=0, unknown=0)
+        self.assertEqual(list(counts(dict(searchOutcomes=row), 7).values()), list(row.values()))
+        for data in [None, {}, dict(row, partial=True), dict(row, repeated=3, unavailable=-1), dict(row, distinct=2)]:
+            self.assertEqual(list(counts(dict(searchOutcomes=data), 7).values()), [None] * 8)
+
     def test_purpose_costs_require_complete_matching_sdk_buckets(self):
         costs = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["purpose_costs"]
         unit = dict(calls=1, measuredCalls=1, inputTokens=10, cachedInputTokens=3, outputTokens=2)
@@ -168,7 +176,10 @@ sys.exit({exit_code})
                     result["usageByPurpose"] = [dict(result["usage"], key=purpose, extra=private)]
                     result["tools"] = [{"name": "read_artifact", "status": status}
                                        for status in ["complete"] * 6 + ["failed"]]
+                    result["tools"] += [{"name": "web_search", "status": status} for status in ["complete"] * 3 + ["failed"]]
                     result["evidence"] = {"delivery": "verified" if state == "succeeded" else "not_reached",
+                                          "searchOutcomes": dict(distinct=1, repeated=1, partial=1, empty=0, unavailable=0,
+                                                                 missing_credentials=0, budget_exhausted=0, unknown=0, extra=private),
                                           "webReads": {"fetch_webpage": {"ok": 7, "unavailable": 3}},
                                           "pageFailures": dict(cached=1, timeout=1, transport_error=1, http_status=0,
                                                                invalid_source=0, parse_failed=0, unsupported=0, other=0, extra=private),
@@ -232,6 +243,11 @@ sys.exit({exit_code})
                 self.assertEqual(rows[0]["memory_capture_calls"], "0")
                 self.assertEqual(rows[1]["agent_calls"], "")
                 self.assertEqual(rows[1]["context_compaction_weighted_tokens"], "")
+                self.assertEqual(summary["search_diagnostics"]["cases_with_data"], 1)
+                self.assertEqual(summary["search_diagnostics"]["partial_web_searches"], 1)
+                self.assertEqual(rows[0]["web_search_calls"], "3")
+                self.assertEqual(rows[0]["repeated_web_searches"], "1")
+                self.assertEqual(rows[1]["partial_web_searches"], "")
                 pages = ("fresh_web_pages", "repeated_web_pages", "empty_web_pages", "unknown_web_pages")
                 self.assertEqual([rows[0][k] for k in pages], ["1", "2", "0", "4"])
                 self.assertEqual([rows[1][k] for k in pages], [""] * 4)

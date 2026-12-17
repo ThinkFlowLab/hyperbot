@@ -80,6 +80,38 @@ test("the desktop evaluator waits for capacity and approves staging only the aut
   assert.equal(approvals.length, 1);
 });
 
+test("search counts partition completed calls across DSH text and structured replies without retaining sources", async () => {
+  const { searchTool } = await import("../packages/web-search/dist/search-tool.js");
+  const fixture = { id: "local", async search(query) {
+    return { status: "ok", sources: query === "empty" ? [] : [
+      { url: "https://private.example.org/", title: "private", snippet: query, date: "" },
+    ] };
+  } };
+  const rows = [];
+  for (const native of [true, false]) {
+    const tool = searchTool(fixture, Infinity, native);
+    for (const query of ["private", "private", "updated", "empty"]) {
+      const { content } = await tool.execute([query], AbortSignal.timeout(1000));
+      rows.push({ name: "web_search", status: "complete", content });
+    }
+    const first = rows.at(-4);
+    rows.push({ ...first, content: native
+      ? "Partial web search. Unavailable query positions (1-based): 2.\n\n" + first.content
+      : JSON.stringify({ ...JSON.parse(first.content), unavailableQueries: [2] }) });
+  }
+  for (const status of ["unavailable", "missing_credentials", "retrieval_budget_exhausted", "private"]) {
+    rows.push({ name: "web_search", status: "complete", content: JSON.stringify({ status }) });
+  }
+  rows.push({ ...rows[0], status: "failed" }, { ...rows[0], content: "private" },
+    { ...rows[0], content: rows[0].content.slice(0, 60) }, { ...rows[0], content: null });
+  const result = evidenceOutcomes({ state: "failed" }, rows);
+  assert.deepEqual(result.searchOutcomes, { distinct: 4, repeated: 2, partial: 2, empty: 2,
+    unavailable: 1, missing_credentials: 1, budget_exhausted: 1, unknown: 4 });
+  assert.equal(result.toolFailures.failed, 1);
+  assert.equal(evidenceOutcomes({ state: "failed" }, [rows[0]]).searchOutcomes.distinct, 1);
+  assert.doesNotMatch(JSON.stringify(result), /private|updated|example\.org/);
+});
+
 test("evidence distinguishes repeated research, provider failures and Chat delivery without storing tool content", () => {
   const reply = (name, data) => ({ name, status: "complete", content: JSON.stringify(data) });
   const result = evidenceOutcomes({ state: "succeeded", browserVerified: false }, [
@@ -91,6 +123,8 @@ test("evidence distinguishes repeated research, provider failures and Chat deliv
     { status: "unknown", name: "write_file", content: "private receipt" },
   ]);
   assert.deepEqual(result, {
+    searchOutcomes: { distinct: 0, repeated: 0, partial: 0, empty: 1, unavailable: 0,
+      missing_credentials: 0, budget_exhausted: 0, unknown: 1 },
     research: { new: 2, repeated: 1, empty: 1, unavailable: 1, budgetExhausted: 1 },
     pageEvidence: { fresh: 0, repeated: 0, empty: 0, unknown: 1 },
     pageFailures: { cached: 0, timeout: 0, transport_error: 0, http_status: 0, invalid_source: 0,
