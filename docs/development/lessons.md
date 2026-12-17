@@ -18,6 +18,16 @@ Compare the reviewed export with its canonical destination.
 Run `node --test tests/skill-read-limits.test.mjs tests/python-plan.test.mjs`.
 Both tests create explicit aliases to exercise the boundary on Linux too.
 
+## First Worker launch in the local quickstart
+
+The local minimal check timed out at 60 seconds on a fresh macOS install.
+Delaying the same Worker by 61 seconds reproduced the failure. Time setup,
+Worker readiness and the verified reply separately. Keep the extra startup
+time specific to the local fixture with a new virtual environment.
+
+Run `node --test tests/headless.test.mjs` for the two bounded deadlines,
+then `pnpm try:minimal` for the actual fresh installation.
+
 ## Scheduled job ownership
 
 - **Trigger.** Dashboard could not check out the upstream dashboard repository

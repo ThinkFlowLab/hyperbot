@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { HyperbotClient, HyperbotHttpError } from "../packages/sdk/dist/index.js";
@@ -11,6 +12,25 @@ import { spawnWorker, testDirectory, start, stop } from "./support/process.mjs";
 const apiToken = "test-api-token-for-local-ci";
 const workerToken = "test-worker-token-for-local-ci";
 const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
+
+test("a fresh Worker can report readiness after the standard startup deadline", { timeout: 5_000 }, async t => {
+  const file = join(await testDirectory(t, "startup-"), "listen.mjs");
+  await writeFile(file, 'console.log("Ready at http://127.0.0.1:1234"); setInterval(() => {}, 1000);');
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const launch = startupTimeoutMs => start(t, process.execPath, file, {}, "Ready at ", {
+      includeDiagnostics: false, startupTimeoutMs,
+    });
+    const normal = launch();
+    const fresh = launch(120_000);
+    t.mock.timers.tick(61_000);
+    await assert.rejects(normal, /startup timed out after 60000ms/);
+    assert.equal((await fresh).address, "http://127.0.0.1:1234");
+    const stalled = launch(120_000);
+    t.mock.timers.tick(120_000);
+    await assert.rejects(stalled, /startup timed out after 120000ms/);
+  } finally { t.mock.timers.reset(); }
+});
 
 test("pure SDK deployment executes via Agent Core, isolates context and replays durable state", { timeout: 110_000 }, async (t) => {
   const folder = await testDirectory(t, "hyperbot-test-");

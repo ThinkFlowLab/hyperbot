@@ -21,6 +21,12 @@ needs access to the package registries. The deployed minimal profile omits
 optional adapters. An Agent Core Worker calls a local model fixture and the
 check compares the reply and terminal event with the expected result.
 
+The command reports installation and build time, then Worker startup time.
+First imports in a fresh Python environment can take over a minute. This
+local check waits up to two minutes for the Worker to start. If startup
+times out, confirm Python 3.12 is on your path and check local CPU and disk
+load before retrying. The reply check has its own deadline.
+
 Look for `Verified local fixture reply` followed by a random reference code.
 The check exits and removes the temporary deployment, Worker environment and
 test database. Workspace dependencies and build output remain. The command
