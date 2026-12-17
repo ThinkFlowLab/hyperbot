@@ -2,10 +2,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { withDeadline } from "@hyperbot/runtime";
 import { registerSearch } from "../upstream/dsh.mjs";
 import type { ResearchProgress } from "./research-progress.js";
-import type { WebSearchProvider } from "./service.js";
+import type { WebSearchProvider, WebSearchReply } from "./service.js";
 
 interface Turn {
   progress?: ResearchProgress;
+  failed: Set<string>;
   reused: number;
   omitted: number;
   admitted: number;
@@ -27,17 +28,25 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
         turn.omitted++;
         return { sources: [], truncated: true };
       }
-      reply = provider.search(query, structuredQueryLimit ?? maxResults, signal);
+      reply = Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return provider.search(query, structuredQueryLimit ?? maxResults, signal);
+      });
       cache?.set(key, reply);
     }
     turn.admitted++;
-    const response = await reply.catch(error => {
+    let response: WebSearchReply;
+    try {
+      response = await reply;
+      if (response.status !== "ok") throw new Error(response.status);
+    } catch (error) {
       if (cache?.get(key) === reply) cache?.delete(key);
-      throw error;
-    });
-    if (response.status !== "ok") {
-      if (cache?.get(key) === reply) cache?.delete(key);
-      throw new Error(response.status);
+      signal.throwIfAborted();
+      if (error instanceof Error && error.message === "missing_credentials") throw error;
+      // DSH cancels siblings on rejection. Keep independent reads in its merge
+      // and report the gap separately from a successful empty search.
+      turn.failed.add(query);
+      return { sources: [], truncated: false };
     }
     const seen = new Set<string>();
     const sources = response.sources.slice(0, structuredQueryLimit ?? maxResults).flatMap(source => {
@@ -53,15 +62,19 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
   return {
     definition: upstream.definition,
     async execute(queries: unknown, signal: AbortSignal, progress?: ResearchProgress) {
-      const turn: Turn = { progress, reused: 0, omitted: 0, admitted: 0 };
+      const turn: Turn = { progress, failed: new Set(), reused: 0, omitted: 0, admitted: 0 };
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
       try {
         const { result, rendered } = await turns.run(turn, () => withDeadline(upstream.execute(queries, deadline), deadline));
         if (!turn.admitted && turn.omitted) return { content: JSON.stringify({ status: "retrieval_budget_exhausted",
           next: "Use a source already found." }) };
+        const unavailableQueries = turn.failed.size && Array.isArray(queries)
+          ? queries.flatMap((query, i) => turn.failed.has(query) ? [i + 1] : []) : undefined;
+        if (unavailableQueries && !result.sources.length) return { content: JSON.stringify({ status: "unavailable", untrustedSources: [] }) };
         if (nativeOutput) {
           for (const source of result.sources) progress?.sources.add(source.url);
-          return { content: rendered };
+          const warning = unavailableQueries ? `Partial web search. Unavailable query positions (1-based): ${unavailableQueries.join(", ")}.\n\n` : "";
+          return { content: warning + rendered };
         }
         const sources = [];
         for (const item of result.sources) {
@@ -75,7 +88,8 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
         const newSources = sources.filter(s => !progress?.sources.has(s.url)).length;
         for (const source of sources) progress?.sources.add(source.url);
         return { content: JSON.stringify({
-          status: sources.length ? "ok" : "empty",
+          status: sources.length ? "ok" : unavailableQueries ? "unavailable" : "empty",
+          unavailableQueries,
           ...(progress && { research: { newSources, reusedQueries: turn.reused, omittedQueries: turn.omitted,
             ...(Number.isFinite(budget) && { remainingQueries: budget - progress.searches.size }) } }),
           untrustedSources: sources,

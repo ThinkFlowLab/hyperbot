@@ -295,6 +295,16 @@ Grant each Bot access with `client.setBotTool(botId, "web_search", true)`. Jiuwe
 
 The existing `deepSeekSearchPlugin` selects the direct Search API backend. Both providers use the same DSH tool. Set `dshOutput: true` for the upstream text presentation. Integrations consuming Hyperbot's structured result can keep the default JSON presentation.
 
+If one query fails but others return usable sources, `web_search` keeps those
+sources and marks the result as incomplete. In JSON, `status` remains `ok`
+and `unavailableQueries` lists the failed positions in the original array,
+starting at 1. DSH text shows the same positions before the sources. For
+example, `[2]` in a three-query search means the second lookup failed.
+Retry that lookup if its evidence matters. The plugin does not automatically
+repeat the batch. If a query failed and no sources survived, the result is
+`unavailable`. Cancellation, the search deadline and missing credentials
+still apply to the entire call.
+
 With the Jiuwen Agent Core runtime and persistence plugin, the same Bot grant offers `download_public_file`. It saves a direct public HTTP(S) download of up to 32 MiB to the task. The worker validates redirects and resolved addresses. For public research and files, the Bot uses the web tools first. Use the Bot computer for tasks that need its browser session, browser interactions, or desktop apps.
 
 To use a different backend, supply a plugin that provides `webSearchService`. Keep the same `webSearchToolPlugin()` and Bot grants. Provider IDs are stable identifiers of up to 53 characters. [DeepSeek Harness Web Access](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/web.md)

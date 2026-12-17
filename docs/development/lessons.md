@@ -50,6 +50,15 @@ Both tests create explicit aliases to exercise the boundary on Linux too.
   Exercise it in the reference and desktop CI jobs. Leave the full browser
   test suite enabled.
 
+## Partial search results
+
+One provider rejection cancelled independent DSH searches. Both a local
+HTTP 503 and a structured unavailable result hid valid sources from the
+same batch. Isolate individual lookup failures at the provider boundary
+and report their original positions. Run `node --test tests/web-search.test.mjs`
+to verify [successful siblings, explicit recovery, cancellation and Bot
+grants](../../tests/web-search.test.mjs).
+
 ## Active search in HX-73
 
 - **Trigger.** Automatic recall can retrieve indexed notes outside the recent
