@@ -144,6 +144,7 @@ sys.exit({exit_code})
                                     "cachedInputTokens": 10, "outputTokens": 3},
                           "error": private, "recording": private, "timings": [private]}
                 if index == 0:
+                    result["lastAgentCall"] = "model_http_402"
                     purpose = "agent" if destination == root else "context_compaction"
                     result["usageByPurpose"] = [dict(result["usage"], key=purpose, extra=private)]
                     result["tools"] = [{"name": "read_artifact", "status": status}
@@ -160,6 +161,13 @@ sys.exit({exit_code})
                                       text=True, capture_output=True)
 
             receipt(root, 0, "failed", None)
+            first = root / "outcomes" / f'{questions[0]["id"]}.json'
+            receipt_data = json.loads(first.read_text())
+            first.write_text(json.dumps({**receipt_data, "lastAgentCall": "model_http_402 " + private}))
+            partial = score("--partial")
+            self.assertEqual(json.loads(partial.stdout)["failed_run_last_agent_call"], {"unknown": 1})
+            self.assertNotIn(private, partial.stdout)
+            first.write_text(json.dumps(receipt_data))
             self.assertNotEqual(score().returncode, 0)
             self.assertEqual(score("--partial").returncode, 0)
             self.assertFalse((root / "summary.json").exists())
@@ -173,6 +181,7 @@ sys.exit({exit_code})
                 scored = score(*options)
                 self.assertEqual(scored.returncode, 0, scored.stderr)
                 summary = json.loads(scored.stdout)
+                self.assertEqual(summary["failed_run_last_agent_call"], {"model_http_402": 1} if attempt == 1 else {})
                 self.assertEqual(summary["performance"]["timed"], 165 if attempt == 1 else 1)
                 self.assertEqual(summary["performance"]["cached_input_share"], 0.5)
                 self.assertAlmostEqual(summary["efficiency"]["weighted_tokens_per_accepted"],

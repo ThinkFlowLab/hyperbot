@@ -1,5 +1,16 @@
 # Hyperbot GAIA 2023 validation results
 
+## Diagnose runs that failed before delivery
+
+For each run in the `failed` state, `summary.json` counts the final main
+Agent admission in `failed_run_last_agent_call`. A structured provider
+exception can yield `model_http_402`, `model_http_429`, another HTTP 4xx
+or 5xx code, `model_timeout`, or `model_transport`. The other buckets are
+`no_call`, `denied`, `unreported`, `missing_usage`, `measured` and `unknown`.
+Older receipts without this field count as unknown. A measured call can
+precede a later tool or execution failure. Check the run error counts and
+delivery totals separately. The score and cost gates still include failures.
+
 ## Attribute model usage by purpose
 
 For each task in `scores.csv`, compare `agent_calls` and

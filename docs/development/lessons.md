@@ -64,3 +64,12 @@ keep future input out of the prompt. After building Chat, run
 `HYPERBOT_GAIA_CASE='^HB-(078|080|083)$' pnpm test:chat:gaia100` with the
 fixture model. Confirm live behavior in the next trusted integration run.
 These browser cases retain their original scoring rules.
+
+## Failed model calls in GAIA
+
+[December 15](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49619181369)
+and [December 16](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49875153759)
+UTC both reported only `failed` for failed runs. Their underlying causes remain
+unknown. Run `node --test tests/usage.test.mjs` for the [local HTTP rejection
+fixture](../../tests/usage.test.mjs) and `python tests/support/gaia-official.test.py`
+for the redacted last-call aggregate.

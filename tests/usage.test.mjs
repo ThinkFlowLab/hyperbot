@@ -9,6 +9,28 @@ import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
 import { testDirectory, launchStack, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 import { usageProfile } from "./support/usage.mjs";
+import { lastAgentCall } from "./support/gaia-run-evidence.mjs";
+
+test("a rejected model call records a bounded reason without copying provider text", { timeout: 45_000 }, async t => {
+  const database = join(await testDirectory(t, "model-rejection-"), "usage.sqlite");
+  const upstream = await startFakeModel(t, (_body, response) => {
+    response.writeHead(402, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { message: "private provider text", type: "billing" } }));
+  });
+  const { client } = await launchStack(t, { model: { name: "fixture", url: upstream.url }, database });
+  const bot = await client.createBot("Analyst", "Answer briefly.");
+  const run = await client.createRun(bot.id, "Confirm", randomUUID());
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "failed");
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    const row = db.prepare("SELECT usage FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent'").get(run.id);
+    const usage = JSON.parse(row.usage);
+    assert.equal(usage.status, "unknown");
+    assert.equal(usage.reason, "model_http_402");
+    assert.equal(lastAgentCall(db, run.id), "model_http_402");
+    assert(!row.usage.includes("private provider text"));
+  } finally { db.close(); }
+});
 
 test("model caps reserve calls across concurrent runs and retain scoped usage after a restart", { timeout: 40_000 }, async (t) => {
   const folder = await testDirectory(t, "hyperbot-caps-");

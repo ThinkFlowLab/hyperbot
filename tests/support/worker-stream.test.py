@@ -16,6 +16,22 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    def test_model_failure_categories_use_structured_causes_only(self):
+        import httpx
+        from persistent import model_failure_reason
+
+        wrapper = RuntimeError("HTTP 402 and private text")
+        wrapper.__cause__ = wrapper
+        self.assertEqual(model_failure_reason(wrapper), "model call failed")
+        wrapper.__cause__ = httpx.ReadTimeout("private")
+        self.assertEqual(model_failure_reason(wrapper), "model_timeout")
+        wrapper.__cause__ = httpx.ConnectError("private")
+        self.assertEqual(model_failure_reason(wrapper), "model_transport")
+        for code in (429, 503):
+            wrapper.__cause__ = httpx.HTTPStatusError("private", request=httpx.Request("POST", "https://example.org"),
+                                                     response=httpx.Response(code))
+            self.assertEqual(model_failure_reason(wrapper), f"model_http_{code}")
+
     def test_deepseek_defaults_and_credential_scope(self):
         self.assertEqual(worker.model_settings({"DEEPSEEK_API_KEY": "official"}),
                          ("deepseek-flash", "https://api.deepseek.com", "official", True))
