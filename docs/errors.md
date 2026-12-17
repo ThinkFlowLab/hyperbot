@@ -16,6 +16,14 @@ An accepted task can fail later. Check its `state`, `error` and, where available
 
 Chat and Workbench render known codes as product guidance. Unknown HTTP errors use a status-based message and unknown run errors direct users to execution history. Provider-specific rejections can still share `execution_failed`; operators can correlate the run ID with the Worker diagnostics in [Operations](operations.md). Sandbox receipts include a `next` field for recoverable tool errors. The Bot may recover before the task ends. The automated coverage uses local provider responses and desktop fixtures for repeatability.
 
+## Model requests
+
+For `execution_failed`, check the [last model call](api.md#model-failure-diagnostics)
+in the original application. Check credentials for 401, billing for 402, model
+access for 403 and quota for 429. For a server error, timeout or disconnect,
+check provider availability and the connection. Inspect saved results and
+completed actions before retrying. Reading the run never repeats the request.
+
 ## Desktop file export
 
 | Tool result code | Recovery |

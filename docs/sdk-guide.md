@@ -279,6 +279,13 @@ Attach the returned file ID to the intended message. Check the selected model's 
 
 ## Handle failures
 
+A successful HTTP request can return a failed run. Read `const run = await client.getRun(runId)`
+and use `run.error` for recovery logic. For `execution_failed`, show a hint
+from [`run.lastModelFailure`](api.md#model-failure-diagnostics) when present.
+Keep a generic fallback and inspect completed actions before repeating a write.
+
+Handle failures of the HTTP request separately.
+
 ```ts
 import { HyperbotHttpError } from "@hyperbot/sdk";
 

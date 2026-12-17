@@ -1,4 +1,4 @@
-import { gmailSearchTool, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type RunFailureStage } from "@hyperbot/contracts";
+import { gmailSearchTool, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
 import { desktopButton } from "./desktop.js";
 import { $, ChatError, controls, errorMessage, h, readJson, request, segment, UserInputError } from "./view.js";
 
@@ -144,7 +144,20 @@ const runFailures: Record<string, string> = {
   app_connections_unavailable: "App connections are unavailable in this deployment. Ask an administrator to check the profile.",
 };
 
-export function failure(error: string) {
+const modelFailures: Record<NonNullable<Run["lastModelFailure"]>, string> = {
+  model_http_401: "The model provider rejected the credentials (401). Check the API key used by the Worker.",
+  model_http_402: "The model provider requested payment (402). Check the account balance and billing settings.",
+  model_http_403: "The model provider denied access (403). Check permissions for the selected model.",
+  model_http_429: "The model provider limited requests (429). Check the quota and wait before retrying.",
+  model_http_5xx: "The model service returned a server error. Check provider availability.",
+  model_timeout: "The model request timed out. Check the connection and provider availability.",
+  model_transport: "The connection to the model service failed. Check the network and model endpoint.",
+};
+
+export function failure(error: string, lastModelFailure?: Run["lastModelFailure"]) {
+  if (error === "execution_failed" && lastModelFailure && Object.hasOwn(modelFailures, lastModelFailure)) {
+    return modelFailures[lastModelFailure] + " Review completed actions before repeating the task.";
+  }
   return Object.hasOwn(runFailures, error)
     ? runFailures[error]
     : "The task ended unexpectedly. Check the execution history and saved results before starting another run.";

@@ -872,7 +872,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
         <button type="button" data-cmd="retry-delivery" data-id="${h(id)}" data-run="${h(run.id)}"
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
-    ${run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error))}</p>` : ""}
+    ${run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
@@ -1186,7 +1186,7 @@ async function openAction(id: string) {
       <div class="panel-heading"><h3>Request</h3><span class="status" data-state="${h(current.state)}">${h(labels[current.state])}</span></div>
       <p class="panel-text">${h(current.input)}</p>
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
-      ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(failure(current.error))}</p>` : ""}
+      ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(failure(current.error, current.lastModelFailure))}</p>` : ""}
       </section>
       ${actions.map((item) => actionCard(item, botName, { reviewGmail: true })).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}

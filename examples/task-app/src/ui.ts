@@ -329,7 +329,7 @@ function drawDetail(current: Selection) {
       <h3>Task output</h3>
       ${output ? `<p class="reading"${run.output === null ? " data-stream-output" : ""}>${h(output)}</p>` : ""}
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
-      ${run.error && run.state !== "cancelled" ? `<p class="failure">${h(failure(run.error))}</p>` : ""}
+      ${run.error && run.state !== "cancelled" ? `<p class="failure">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
       ${current.artifacts.map((item) => artifactLink(item, { ...fileActions,
         canPublish: canPublish && !!run.groupId && !pending.some(({ artifactId }) => artifactId === item.id) })).join("")}</section>` : ""}
     ${current.deliveryStatus === "unavailable" ? `<section class="panel"><h3>Delivery status</h3>

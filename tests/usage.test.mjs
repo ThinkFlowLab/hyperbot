@@ -17,11 +17,18 @@ test("a rejected model call records a bounded reason without copying provider te
     response.writeHead(402, { "content-type": "application/json" });
     response.end(JSON.stringify({ error: { message: "private provider text", type: "billing" } }));
   });
-  const { client } = await launchStack(t, { model: { name: "fixture", url: upstream.url }, database });
+  const { client, server } = await launchStack(t, { model: { name: "fixture", url: upstream.url }, database, profile: "application" });
   const bot = await client.createBot("Analyst", "Answer briefly.");
-  const run = await client.createRun(bot.id, "Confirm", randomUUID());
-  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "failed");
-  const db = new DatabaseSync(database, { readOnly: true });
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Confirm", randomUUID());
+  const done = await client.waitForRun(run.id, undefined, t.signal);
+  assert.deepEqual([done.state, done.error, done.lastModelFailure], ["failed", "execution_failed", "model_http_402"]);
+  assert.deepEqual((await client.runSummary(run.id)).run, done);
+  assert.deepEqual((await client.runs()).items[0].run, done);
+  assert.deepEqual((await client.listRuns(chat.id))[0], done);
+  assert.deepEqual((await client.conversationRunSnapshot(chat.id)).runs[0], done);
+  assert(!JSON.stringify(done).includes("private provider text"));
+  const db = new DatabaseSync(database);
   try {
     const row = db.prepare("SELECT usage FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent'").get(run.id);
     const usage = JSON.parse(row.usage);
@@ -29,7 +36,40 @@ test("a rejected model call records a bounded reason without copying provider te
     assert.equal(usage.reason, "model_http_402");
     assert.equal(lastAgentCall(db, run.id), "model_http_402");
     assert(!row.usage.includes("private provider text"));
+    const update = db.prepare("UPDATE agent_model_calls SET usage = ?, attempt = ?, purpose = ? WHERE run_id = ?");
+    for (const [reason, attempt, purpose, expected] of [
+      ["model_http_503", 0, "agent", "model_http_5xx"], ["model_http_429", 0, "agent", "model_http_429"],
+      ["model_transport", 0, "agent", "model_transport"], ["model_timeout", 0, "agent", "model_timeout"],
+      ["model_http_401 private", 0, "agent"], ["model_http_403", 1, "agent"], ["model_timeout", 0, "reply_opening"],
+    ]) {
+      update.run(JSON.stringify({ status: "unknown", reason }), attempt, purpose, run.id);
+      assert.equal((await client.getRun(run.id)).lastModelFailure, expected);
+    }
+    update.run(row.usage, 0, "agent", run.id);
+    db.prepare(`INSERT INTO agent_model_calls(run_id,execution_id,call_id,attempt,purpose,usage,started_at)
+      VALUES (?, 'new', 'new', 0, 'agent', '{"status":"known"}', ?)`).run(run.id, Date.now());
+    assert.equal((await client.getRun(run.id)).lastModelFailure, undefined);
+    db.prepare("UPDATE agent_model_calls SET usage = 'invalid' WHERE run_id = ? AND call_id = 'new'").run(run.id);
+    assert.equal((await client.getRun(run.id)).lastModelFailure, undefined);
   } finally { db.close(); }
+
+  const app = await client.createApplication("Room reader", ["groups"]);
+  const user = await client.createUser("Member");
+  const room = await client.createGroup("Research");
+  await client.addGroupMember(room.id, "bot", bot.id);
+  await client.addGroupMember(room.id, "user", user.id);
+  const { runs: [groupRun] } = await client.postMessage(room.id, { input: "Confirm", mentionedBotIds: [bot.id] }, randomUUID());
+  assert.equal((await client.waitForRun(groupRun.id, undefined, t.signal)).lastModelFailure, "model_http_402");
+  const member = new HyperbotClient(server.address, await client.issueAppCredential(app.id, user.id));
+  const otherApp = new HyperbotClient(server.address, await client.issueAppCredential(app.id, "local-owner"));
+  for (const reader of [member, otherApp]) {
+    assert.equal((await reader.getRun(groupRun.id)).lastModelFailure, undefined);
+    assert.equal((await reader.runSummary(groupRun.id)).run.lastModelFailure, undefined);
+    await assert.rejects(reader.runUsage(groupRun.id), { status: 404 });
+  }
+  const { runs: [peer] } = await member.postMessage(room.id, { input: "Confirm", mentionedBotIds: [bot.id] }, randomUUID());
+  assert.equal((await member.waitForRun(peer.id, undefined, t.signal)).lastModelFailure, "model_http_402");
+  assert.equal((await otherApp.getRun(peer.id)).lastModelFailure, undefined);
 });
 
 test("model caps reserve calls across concurrent runs and retain scoped usage after a restart", { timeout: 40_000 }, async (t) => {

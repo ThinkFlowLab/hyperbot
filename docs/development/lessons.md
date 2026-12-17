@@ -92,6 +92,11 @@ offsets through Agent Core after a single claim.
 
 ## Failed model calls in GAIA
 
+Local HTTP 401 and 402 responses produced usage records but left users with
+only a generic execution error. Check [owner and application scope](../../tests/usage.test.mjs)
+and [Chat after refresh](../../apps/chat/test/chat.test.mjs) with
+`node --test tests/usage.test.mjs apps/chat/test/chat.test.mjs` after building Chat.
+
 [December 15](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49619181369)
 and [December 16](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49875153759)
 UTC both reported only `failed` for failed runs. Their underlying causes remain

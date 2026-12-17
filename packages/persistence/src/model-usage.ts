@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { UsageCounts, UsageDimension, UsageReport } from "@hyperbot/contracts";
+import type { Run, UsageCounts, UsageDimension, UsageReport } from "@hyperbot/contracts";
+import type { Principal } from "./access.js";
 import type { ModelUsageLimit, ModelUsagePolicy, ModelUsageScope } from "@hyperbot/core";
 import { AgentStateConflict } from "./agent-state.js";
 import type { Sqlite } from "./database.js";
@@ -33,6 +34,24 @@ function validModelUsageLimit(limit: ModelUsageLimit): boolean {
 
 export class ModelUsageStore {
   constructor(private db: Sqlite, private policy?: ModelUsagePolicy) {}
+
+  withFailure(run: Run, principal?: Principal): Run {
+    if (!principal || run.state !== "failed" || run.error !== "execution_failed") return run;
+    // Inspect the latest call first. An older rejection can precede a successful retry.
+    const call = this.db.get<{ denied: number; status: string | null; reason: string | null }>(`
+      SELECT c.denied,
+        CASE WHEN json_valid(c.usage) THEN json_extract(c.usage, '$.status') END AS status,
+        CASE WHEN json_valid(c.usage) THEN json_extract(c.usage, '$.reason') END AS reason
+      FROM agent_model_calls c JOIN runs r ON r.id = c.run_id AND c.attempt = r.execution_attempt
+      WHERE c.run_id = ? AND c.attempt = ? AND c.purpose = 'agent' AND r.owner_id = ? AND r.application_id IS ?
+      ORDER BY c.rowid DESC LIMIT 1`, run.id, run.attempt ?? 0, principal.userId, principal.appId);
+    if (!call || call.denied || call.status !== "unknown" || typeof call.reason !== "string") return run;
+    switch (call.reason) {
+      case "model_http_401": case "model_http_402": case "model_http_403": case "model_http_429":
+      case "model_timeout": case "model_transport": return { ...run, lastModelFailure: call.reason };
+      default: return /^model_http_5[0-9]{2}$/.test(call.reason) ? { ...run, lastModelFailure: "model_http_5xx" } : run;
+    }
+  }
 
   admit(scope: ModelUsageScope, executionId: string, callId: string, now = Date.now(), auxiliary = false, hostAttemptLimit?: number): boolean {
     const identity = [scope.runId, executionId, callId] as const;
