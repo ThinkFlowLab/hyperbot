@@ -1,7 +1,55 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import test from "node:test";
+import { auditHandoff } from "./support/specialist-receipt.mjs";
 import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
+
+test("a correct parent reply alone cannot verify a private reviewer handoff", { timeout: 45_000 }, async t => {
+  const code = randomUUID();
+  let scenario;
+  const { client, directory } = await nativeProduct(t, async body => {
+    const { context, results, call } = modelTurn(body);
+    if (context.current_request.startsWith("You are the private")) {
+      return answer(scenario === "omitted" ? "No code." : code);
+    }
+    if (!results.length) return call("start", scenario === "fork" ? "fork_agent" : "spawn_agent", {
+      name: "audit", role: scenario === "role" ? "research" : "review",
+      task: scenario === "assignment" ? "Repeat the code." : "Repeat " + code,
+    });
+    if (results.length === 1) {
+      if (scenario === "skip" || scenario === "wrong") {
+        // Let the specialist finish independently. Even a perfect copy of the input
+        // in both replies must not substitute for returning this child's result.
+        const child = await client.waitForRun(JSON.parse(results[0].content).id, undefined, t.signal);
+        assert.equal(child.state, "succeeded");
+        if (scenario === "skip") return answer(code);
+        return call("wait", "wait_agent", { name: "other" });
+      }
+      return call("wait", "wait_agent", { name: "audit" });
+    }
+    return answer(scenario === "summary" ? "Done." : code);
+  }, { apiEnv: { HYPERBOT_MAX_ACTIVE_RUNS: "2" } });
+  const bot = await client.createBot("Coordinator", "Use a private reviewer.");
+  const db = join(directory, "state.sqlite");
+  for (const [mode, missing] of Object.entries({
+    valid: [], skip: ["matchingWait"], wrong: ["matchingWait"], fork: ["spawnedReviewer"],
+    role: ["spawnedReviewer"], assignment: ["codeInAssignment"], omitted: ["codeInSpecialistReply"],
+    summary: ["exactParentReply"],
+  })) {
+    scenario = mode;
+    const chat = await client.createConversation(bot.id);
+    const run = await client.sendMessage(chat.id, "Verify " + code, randomUUID());
+    const report = await client.waitForRun(run.id, undefined, t.signal);
+    const checks = await auditHandoff(client, db, report, code);
+    assert(Object.values(checks).every(value => typeof value === "boolean"));
+    assert.deepEqual(Object.keys(checks).filter(key => !checks[key]), missing, mode);
+    if (mode === "valid") {
+      const stale = await auditHandoff(client, db, { ...report, attempt: 1 }, code);
+      assert.equal(stale.matchingWait, false);
+    }
+  }
+});
 
 test("private specialists fork completed history, wait on one slot and return one answer", { timeout: 45_000 }, async t => {
   const seen = [];
