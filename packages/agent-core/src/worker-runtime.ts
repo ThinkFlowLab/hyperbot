@@ -406,7 +406,10 @@ export class WorkerRuntime implements AgentCoreRuntime {
     workerId?: string, executionId?: string, streaming = false, signal?: AbortSignal): Promise<Response> {
     if (!isWorkerMessage(REQUEST_SCHEMA[path], body)) throw new Error(`Invalid Worker ${path} request`);
     const headers = new Headers({ "content-type": "application/json", authorization: `Bearer ${this.token}` });
-    if (path === "read-attachment") headers.set("x-hyperbot-attachment-truncation", "1");
+    if (path === "read-attachment") {
+      headers.set("x-hyperbot-attachment-truncation", "1");
+      headers.set("x-hyperbot-complete-pdf", "1");
+    }
     const isStep = path === "execute" || path === "resume" || path === "execution-receipt";
     if (isStep) {
       headers.set("accept", WORKER_STREAM);

@@ -22,6 +22,7 @@ MAX_PDF = 32 * 1024 * 1024
 MAX_TEXT = 100_000
 MAX_SPREADSHEET_FILLS = 12_000
 PAGE_SIZE = 1000
+PDF_PAGE_SIZE = 6000
 PARSERS = asyncio.Semaphore(2)
 AUDIO_PARSERS = asyncio.Semaphore(2)
 AUDIO_PROCESS_TIMEOUT = 110
@@ -34,15 +35,20 @@ AUDIO_FAILED = "The audio provider could not transcribe this attachment."
 UNREADABLE = "Unable to extract text from this document. It may be invalid, encrypted, or outside the reader limits."
 
 
-async def read_attachment(request):
+async def read_attachment(request, *, complete_pdf=False):
     try:
         data = b64decode(request.data, validate=True)
     except ValueError:
         return {"text": UNREADABLE, "nextOffset": None}
     if not 0 < len(data) <= (MAX_PDF if request.format == "pdf" else MAX_FILE):
         return {"text": UNREADABLE, "nextOffset": None}
-    large_pdf = request.format == "pdf" and len(data) > MAX_FILE
-    page_size = 6000 if large_pdf else PAGE_SIZE
+
+    def page(extracted):
+        # Cache the extraction only. Older hosts and resumed offsets keep their original pages.
+        large_pdf = request.format == "pdf" and len(data) > MAX_FILE
+        short_pdf = complete_pdf and request.format == "pdf" and request.offset == 0 and fits_short_pdf(extracted)
+        return document_page(extracted, request.offset, PDF_PAGE_SIZE if large_pdf or short_pdf else PAGE_SIZE)
+
     env = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
     audio = request.format in AUDIO_FORMATS
     if audio:
@@ -58,7 +64,7 @@ async def read_attachment(request):
             EXTRACTION_CACHE.popitem(last=False)
         cached = EXTRACTION_CACHE.get(key)
         if cached is not None:
-            return document_page(cached[1], request.offset, page_size)
+            return page(cached[1])
         with TemporaryDirectory(prefix="hyperbot-attachment-") as directory:
             child = await asyncio.create_subprocess_exec(
                 sys.executable, "-I", str(Path(__file__).resolve()), request.format,
@@ -73,7 +79,7 @@ async def read_attachment(request):
                     EXTRACTION_CACHE[key] = monotonic() + EXTRACTION_TTL, extracted
                     while len(EXTRACTION_CACHE) > MAX_CACHED_DOCUMENTS:
                         EXTRACTION_CACHE.popitem(last=False)
-                    return document_page(extracted, request.offset, page_size)
+                    return page(extracted)
             except (TimeoutError, ValueError):
                 pass
             finally:
@@ -94,6 +100,15 @@ def bounded_text(content):
     partial = isinstance(content, PartialExtraction)
     text = (content.text if partial else content).strip()
     return text[:MAX_TEXT], partial or len(text) > MAX_TEXT
+
+
+def fits_short_pdf(extracted):
+    """Keep the escaped text within the existing PDF allowance in JS string units."""
+    text = extracted["text"]
+    if extracted.get("truncated") or not PAGE_SIZE < len(text) <= PDF_PAGE_SIZE:
+        return False
+    encoded = json.dumps(text, ensure_ascii=False)[1:-1].encode("utf-16-le", errors="surrogatepass")
+    return len(encoded) <= 2 * PDF_PAGE_SIZE
 
 
 def document_page(extracted, offset, page_size=PAGE_SIZE):

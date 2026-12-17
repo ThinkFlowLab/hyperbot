@@ -7,6 +7,16 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Short PDF evidence
+
+The first tool result could show a page preview alongside only the first
+1,000 characters of a longer report. A synthetic attachment split the
+final marker into a second read, and a multi-page control required five
+reads to obtain an extract that fit in a single PDF reply. Verify the
+[model-facing receipt](../../tests/pdf-visual-reader.test.mjs) with
+`node --test tests/pdf-visual-reader.test.mjs tests/gaia-capability-system.test.mjs`.
+Keep older hosts, cached reads and saved offsets in the same check.
+
 ## Skill fixtures on systems with indirect temporary directories
 
 The Skill size tests and the Python plan recovery test both failed on

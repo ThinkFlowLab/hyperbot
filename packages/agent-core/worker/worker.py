@@ -630,7 +630,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
             elif isinstance(request, AttachmentReadRequest):
                 from attachment_parser import AUDIO_FORMATS, AUDIO_PROCESS_TIMEOUT, read_attachment
                 timeout = AUDIO_PROCESS_TIMEOUT + 10 if request.format in AUDIO_FORMATS else 18
-                page = self.await_worker(asyncio.wait_for(read_attachment(request), timeout=timeout), timeout + 1)
+                read = read_attachment(request, complete_pdf=self.headers.get("x-hyperbot-complete-pdf") == "1")
+                page = self.await_worker(asyncio.wait_for(read, timeout=timeout), timeout + 1)
                 # Older hosts reject additional fields in protocol v1 replies.
                 if self.headers.get("x-hyperbot-attachment-truncation") != "1":
                     page.pop("truncated", None)
