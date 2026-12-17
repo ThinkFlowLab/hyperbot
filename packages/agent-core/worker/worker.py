@@ -631,6 +631,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 from attachment_parser import AUDIO_FORMATS, AUDIO_PROCESS_TIMEOUT, read_attachment
                 timeout = AUDIO_PROCESS_TIMEOUT + 10 if request.format in AUDIO_FORMATS else 18
                 page = self.await_worker(asyncio.wait_for(read_attachment(request), timeout=timeout), timeout + 1)
+                # Older hosts reject additional fields in protocol v1 replies.
+                if self.headers.get("x-hyperbot-attachment-truncation") != "1":
+                    page.pop("truncated", None)
                 response = AttachmentReadReply(protocol=1, runId=request.runId, **page)
             elif isinstance(request, McpDiscoverRequest):
                 from native_mcp import discover
@@ -667,7 +670,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             status, code = self.execution_error(error, request.runId, execution_id)
             self.send_error_reply(status, code)
             return
-        self.send_json(200, response.model_dump(exclude_unset=isinstance(response, (SkillLoadReply, MemoryReviewReply)),
+        self.send_json(200, response.model_dump(exclude_unset=isinstance(response, (SkillLoadReply, MemoryReviewReply, AttachmentReadReply)),
                                                 exclude_none=isinstance(response, McpCallReply)))
 
     def await_worker(self, operation, timeout=None):
