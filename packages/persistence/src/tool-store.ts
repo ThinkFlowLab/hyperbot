@@ -132,6 +132,15 @@ export class ToolStore {
     `, id, runId)?.content;
   }
 
+  completedCall(runId: string, id: string): { content: string; hostWait?: boolean } | undefined {
+    const row = this.db.get<{ content: string; hostWait: number }>(`
+      SELECT c.content, EXISTS (SELECT 1 FROM host_tool_waits w WHERE w.call_id = c.id) AS hostWait
+      FROM tool_calls c JOIN runs r ON r.id = c.run_id
+      WHERE c.id = ? AND c.run_id = ? AND c.attempt = r.execution_attempt AND c.status = 'complete'
+    `, id, runId);
+    return row ? { content: row.content, ...(row.hostWait ? { hostWait: true } : {}) } : undefined;
+  }
+
   *completedResultsWithArgument(runId: string, names: readonly string[], argument: string): Iterable<string> {
     if (!names.length) return;
     const placeholders = names.map(() => "?").join(", ");
