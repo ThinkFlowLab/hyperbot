@@ -126,6 +126,7 @@ export function casePrompt(entry, live) {
   const intro = `[${entry.id}] ${entry.prompt}`;
   if (!live) return intro;
   const guidance = {
+    document: "Use the attachment reader. Reply with only the field value, preserving its spelling and punctuation. Omit the field name, colon and commentary.",
     read: "Use the attachment reader. Return only the answer.",
     image: "Use the attachment reader to view the image. Respond in lowercase with the requested color or colors only.",
     web: `Use web_search and include ${entry.id} verbatim as the first word of its query. Copy the matching result's answer excerpt onto the first line and its URL onto the second. Use plain text without extra explanation. If there's no source, reply only “No verified source”.`,

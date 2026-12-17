@@ -31,3 +31,17 @@ test("initial approval prompts describe both forms without revealing a later ins
   }
   for (const entry of gaiaCases) assert.equal(casePrompt(entry, false), `[${entry.id}] ${entry.prompt}`);
 });
+
+test("live document prompts request only the field value without supplying it", () => {
+  const cases = gaiaCases.filter(entry => entry.kind === "document");
+  assert.equal(cases.length, 10);
+  assert(cases.some(entry => entry.id === "HB-026"));
+  for (const entry of cases) {
+    const prompt = casePrompt(entry, true);
+    assert.match(prompt, /only the field value/);
+    assert.match(prompt, /Omit the field name, colon/);
+    assert(!prompt.includes(entry.expected));
+    assert.equal(prompt, casePrompt({ ...entry, content: "other: hidden", expected: "hidden" }, true));
+    assert.equal(casePrompt(entry, false), `[${entry.id}] ${entry.prompt}`);
+  }
+});

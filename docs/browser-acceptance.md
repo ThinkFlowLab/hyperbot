@@ -115,6 +115,18 @@ The default local recording directory is `test-results/gaia-100/cases`. Recordin
 Set `HYPERBOT_GAIA_INCLUDE_REASONING=1` to run all 100 repository cases, including HB-001 through HB-010. Unset `HYPERBOT_GAIA_CASE` for an unfiltered run. The browser runner writes a case plan for the selected cases into the recording directory.
 
 
+### Document field values
+
+HB-021 through HB-030 ask for a single value from a PDF, Word document
+or spreadsheet. The live prompt names the field and asks the Bot to omit
+the label and separator. The value comes from the uploaded file. A reply
+that repeats the whole labeled line fails the existing comparison.
+
+Run `node --test tests/browser-prompts.test.mjs` to check that the live
+prompts reveal no answers. Use `HYPERBOT_GAIA_CASE='^HB-(02[1-9]|030)$'`
+with the browser runner to check the ten fixture journeys. The local fixture
+tests file handling and delivery. Scheduled integration checks live compliance.
+
 ### Code delivery receipts
 
 For HB-071 through HB-080 the live prompt asks for a verbatim receipt
