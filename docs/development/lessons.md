@@ -95,7 +95,16 @@ offsets through Agent Core after a single claim.
 [December 15](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49619181369)
 and [December 16](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49875153759)
 UTC both reported only `failed` for failed runs. Their underlying causes remain
-unknown. Run `node --test tests/usage.test.mjs` for the [local HTTP rejection
+unknown.
+
+All 165 tasks had model admissions in each run, yet 66 failed on
+December 15 and one failed the next day. Both reports lacked failure observation times.
+The [scoring tests](../../tests/support/gaia-official.test.py) distinguish
+clustered and scattered failures with identical totals. Run
+`python3 tests/support/check-gaia-gate.test.py` to verify that the job
+summary separates model admission from complete usage measurement.
+
+Run `node --test tests/usage.test.mjs` for the [local HTTP rejection
 fixture](../../tests/usage.test.mjs) and `python tests/support/gaia-official.test.py`
 for the redacted last-call aggregate.
 

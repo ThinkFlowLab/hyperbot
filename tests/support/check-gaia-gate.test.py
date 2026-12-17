@@ -240,6 +240,17 @@ class GaiaComparisonTest(unittest.TestCase):
             gate(1, "Comparison unavailable")
             write(missing=1)
             gate(1, "Comparison unavailable")
+            incident = json.loads(source.read_text())
+            incident.update(correct=81, states={"succeeded": 99, "failed": 66}, browser_verified=99,
+                            failure_timing={"timed": 66, "peak_60s": 64})
+            incident["efficiency"].update(accepted=81, incomplete_usage=66, weighted_tokens_per_accepted=None)
+            source.write_text(json.dumps(incident))
+            gate(1, "64 in a rolling minute")
+            self.assertIn("165 cases had an admitted model call", (root / "report").read_text())
+            self.assertIn("66 incomplete measurements", (root / "report").read_text())
+            incident["failure_timing"] = {"timed": 65, "peak_60s": None}
+            source.write_text(json.dumps(incident))
+            gate(1, "peak unavailable")
 
     def test_reject_unmatched_settings_and_incomplete_passes(self):
         for key in comparison["SETTINGS"]:
@@ -281,7 +292,7 @@ class OfficialGaiaGateTest(unittest.TestCase):
 
     def test_missing_model_usage_fails(self):
         for calls in [0, 164]:
-            with self.subTest(calls=calls), self.assertRaisesRegex(ValueError, "real model usage for all 165"):
+            with self.subTest(calls=calls), self.assertRaisesRegex(ValueError, "model admissions for all 165"):
                 check(dict(self.summary, with_model_calls=calls), 0)
 
     def test_browser_harness_failure_fails_even_with_a_passing_score(self):

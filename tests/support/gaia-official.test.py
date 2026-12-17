@@ -137,6 +137,16 @@ sys.exit({exit_code})
         row["browser_verified"] = False
         self.assertIsNone(scoring["efficiency"]([row])["weighted_tokens_per_accepted"])
 
+    def test_failed_observations_use_a_rolling_minute_and_require_complete_coverage(self):
+        window = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["failure_timing"]
+        self.assertEqual(window([]), {"timed": 0, "peak_60s": 0})
+        self.assertEqual(window([60_001, 1, 1]), {"timed": 3, "peak_60s": 2})
+        self.assertEqual(window([60_001, 59_999, 2]), {"timed": 3, "peak_60s": 3})
+        self.assertEqual(window([900_000 + i * 61_000 for i in range(66)])["peak_60s"], 1)
+        self.assertEqual(window([900_000 + i * 500 for i in range(66)])["peak_60s"], 66)
+        for bad in [None, True, -1, 1.5, "private"]:
+            self.assertEqual(window([101, bad]), {"timed": 1, "peak_60s": None})
+
     def test_partial_retry_cannot_replace_the_first_pass_or_disclose_private_values(self):
         private = "PRIVATE_REFERENCE_AND_QUESTION"
         with TemporaryDirectory() as directory:
@@ -161,7 +171,8 @@ sys.exit({exit_code})
                           "answer": answer, "elapsedMs": 1000, "browserVerified": state == "succeeded",
                           "usage": {"calls": 1, "measuredCalls": 1, "inputTokens": 20,
                                     "cachedInputTokens": 10, "outputTokens": 3},
-                          "error": private, "recording": private, "timings": [private]}
+                          "error": private, "recording": private, "timings": [private],
+                          "failureObservedMs": 1797351200123}
                 if index == 0:
                     result["lastAgentCall"] = "model_http_402"
                     purpose = "agent" if destination == root else "context_compaction"
@@ -185,8 +196,10 @@ sys.exit({exit_code})
             receipt(root, 0, "failed", None)
             first = root / "outcomes" / f'{questions[0]["id"]}.json'
             receipt_data = json.loads(first.read_text())
-            first.write_text(json.dumps({**receipt_data, "lastAgentCall": "model_http_402 " + private}))
+            first.write_text(json.dumps({**receipt_data, "lastAgentCall": "model_http_402 " + private,
+                                         "failureObservedMs": None}))
             partial = score("--partial")
+            self.assertEqual(json.loads(partial.stdout)["failure_timing"], {"timed": 0, "peak_60s": None})
             self.assertEqual(json.loads(partial.stdout)["failed_run_last_agent_call"], {"unknown": 1})
             self.assertNotIn(private, partial.stdout)
             first.write_text(json.dumps(receipt_data))
@@ -204,6 +217,9 @@ sys.exit({exit_code})
                 self.assertEqual(scored.returncode, 0, scored.stderr)
                 summary = json.loads(scored.stdout)
                 self.assertEqual(summary["failed_run_last_agent_call"], {"model_http_402": 1} if attempt == 1 else {})
+                expected = int(attempt == 1)
+                self.assertEqual(summary["failure_timing"], {"timed": expected, "peak_60s": expected})
+                self.assertNotIn("1797351200123", scored.stdout)
                 self.assertEqual(summary["performance"]["timed"], 165 if attempt == 1 else 1)
                 self.assertEqual(summary["performance"]["cached_input_share"], 0.5)
                 self.assertAlmostEqual(summary["efficiency"]["weighted_tokens_per_accepted"],
@@ -213,6 +229,7 @@ sys.exit({exit_code})
                                  (correct, attempt, finished))
                 for path in [output / "summary.json", output / "scores.csv"]:
                     self.assertNotIn(private, path.read_text())
+                    self.assertNotIn("1797351200123", path.read_text())
                 with (output / "scores.csv").open(newline="") as stream:
                     rows = list(csv.DictReader(stream))
                 self.assertEqual(len(rows), finished)

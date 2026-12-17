@@ -61,6 +61,7 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
     const run = await awaitOfficialRun(client, result.runId, runSignal, { computer, fileGrants: enabledTools,
       onApproval: action => result.approvals.push(action) });
     result.state = run.state;
+    if (run.state === "failed") result.failureObservedMs = Date.now();
     result.answer = run.output;
     result.error = run.error;
     if (run.state === "succeeded") {
