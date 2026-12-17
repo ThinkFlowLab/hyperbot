@@ -34,7 +34,11 @@ export interface SandboxRunner {
 export const sandboxRunnerService = pluginService<SandboxRunner>("task-sandbox-runner");
 export { hasDefaultSandboxImage } from "./docker.js";
 const maxCombinedInput = 16 * 1024 * 1024;
-const inputs = { type: "array", maxItems: 8, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 } };
+const inputs = {
+  type: "array", maxItems: 8, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 },
+  description: "Pass the required artifact IDs on each call. Files are numbered in this order. "
+    + "Use glob patterns inputs/1-*, inputs/2-* or list inputs/ to find the exact names.",
+};
 const code = { type: "string", minLength: 1, maxLength: 12_000 };
 const filename = "[A-Za-z0-9][A-Za-z0-9 _.()-]{0,119}";
 const outputName = new RegExp(`^${filename}$`);
@@ -146,7 +150,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
               ...(typeof output === "string" && { output }),
             }, signal);
             const next = result.status !== "completed" ? sandboxRecovery[result.status]
-              : result.exitCode !== 0 ? "Review stderr, correct the script, and verify its exit status." : undefined;
+              : result.exitCode === 0 ? undefined : scriptRecovery(result.stderr, staged.length);
             const receipt = { ...result, inputs: staged.map(item => item.name), ...(next && { next }),
               ...(packages && result.status !== "package_install_failed" && { installedPackages: packages }) };
             const content = JSON.stringify(receipt);
@@ -177,6 +181,15 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
       });
     },
   };
+}
+
+function scriptRecovery(stderr: string, inputCount: number) {
+  if (stderr.includes("inputs/") && /FileNotFoundError:|No such file or directory/.test(stderr)) {
+    return inputCount
+      ? "Check the numbered filenames in this receipt's inputs list. Use each name under inputs/ and pass the IDs again in the same order."
+      : "No inputs were staged. Pass the required artifact_ids on this call and list inputs/ to find their numbered filenames.";
+  }
+  return "Review stderr, correct the script, and verify its exit status.";
 }
 
 export { localBashToolsPlugin, localBashToolDefinition } from "./local-tools.js";

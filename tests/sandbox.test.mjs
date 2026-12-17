@@ -110,6 +110,41 @@ test("sandbox tools stage only authorized input, and file delivery uses a write 
   assert.equal(Buffer.from(exported.artifact.bytes).toString(), "answer");
 });
 
+test("sandbox advertises numbered inputs and distinguishes omitted IDs from a wrong path", async t => {
+  const calls = [];
+  const tools = await provider(t, {
+    id: "paths", version: "1", provides: [sandboxRunnerService],
+    activate(host) {
+      host.provide(sandboxRunnerService, {
+        id: "paths", supportsBash: true, supportsPackages: true,
+        async run({ inputs, code }) {
+          calls.push(inputs.map(item => item.name));
+          return { status: "completed", exitCode: 1, stdout: "", stderr: code };
+        },
+      });
+    },
+  });
+  const definitions = tools.definitions();
+  assert.equal(definitions.length, 3);
+  for (const tool of definitions) {
+    const hint = tool.parameters.properties.artifact_ids.description;
+    assert.match(hint, /inputs\/1-\*/);
+    assert.match(hint, /each call/i);
+  }
+  const missing = "FileNotFoundError: [Errno 2] No such file or directory: 'inputs/values.csv'";
+  const omitted = JSON.parse((await tools.execute("sandbox_python", { code: missing }, scope)).content);
+  assert.deepEqual(omitted.inputs, []);
+  assert.match(omitted.next, /artifact_ids/);
+  const wrong = JSON.parse((await tools.execute("sandbox_bash", { artifact_ids: [input],
+    code: "cat: inputs/values.csv: No such file or directory" }, scope)).content);
+  assert.deepEqual(wrong.inputs, ["1-values.csv"]);
+  assert.match(wrong.next, /inputs\//);
+  const failure = await tools.execute("sandbox_python_file", { filename: "report.txt", code: "ValueError" }, scope);
+  assert.match(JSON.parse(failure.content).next, /stderr/);
+  assert.equal(failure.artifact, undefined);
+  assert.deepEqual(calls, [[], ["1-values.csv"], []]);
+});
+
 test("sandbox rejects malformed input and never publishes failed, missing or excessive output", async t => {
   const calls = [];
   const runner = {
@@ -160,8 +195,19 @@ test("a real isolated Python container calculates from an uploaded CSV and retur
   const result = await tools.execute("sandbox_python_file", { artifact_ids: [input], filename: "report.txt", code: [
     "from pathlib import Path",
     "import csv",
-    "with Path('inputs/1-values.csv').open() as source:",
+    "from io import BytesIO",
+    "from openpyxl import Workbook, load_workbook",
+    "from PIL import Image",
+    "source_path, = Path('inputs').glob('1-*')",
+    "with source_path.open() as source:",
     "    total = sum(int(row['value']) for row in csv.DictReader(source))",
+    "book = Workbook()",
+    "book.active['A1'] = total",
+    "xlsx = BytesIO()",
+    "book.save(xlsx)",
+    "png = BytesIO()",
+    "Image.new('L', (2, 2), load_workbook(xlsx).active['A1'].value).save(png, 'PNG')",
+    "assert Image.open(png).getpixel((1, 1)) == total",
     "print(total)",
     "Path('output/report.txt').write_text(str(total))",
   ].join("\n") }, { ...scope, signal: AbortSignal.timeout(40_000) });
