@@ -17,6 +17,7 @@ import { usageProfile } from "../support/usage.mjs";
 import { conversationScheduleProfile, waitForScheduleApproval } from "../support/conversation-schedule.mjs";
 import { attachmentReaderProfile, pdfWithText } from "../support/attachment-reader.mjs";
 import { steeringFixture } from "../support/steering.mjs";
+import { auditHandoff } from "../support/specialist-receipt.mjs";
 import { promisify } from "node:util";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { Store } from "../../packages/persistence/dist/store.js";
@@ -788,21 +789,15 @@ test("DeepSeek verifies the personal Bot prompts through Hyperbot and Agent Core
     const specialist = await restartedClient.sendMessage(specialistChat.id,
       `Use spawn_agent with name audit and role review to have a private specialist repeat the code ${nonce}. Use wait_agent for audit, then return only the code from its result.`, randomUUID());
     const report = await restartedClient.waitForRun(specialist.id, undefined, AbortSignal.timeout(90_000));
-    const tasks = await restartedClient.listSubagents(specialist.id);
-    assert.equal(tasks.length, 1);
-    assert.equal(tasks[0].state, "succeeded");
-    const assignment = await restartedClient.getRun(tasks[0].id);
-    t.diagnostic(JSON.stringify({ codeInAssignment: assignment.input.includes(nonce),
-      codeInSpecialistReply: tasks[0].output?.includes(nonce) ?? false, exactParentReply: report.output?.trim() === nonce }));
-    assert(tasks[0].output?.includes(nonce));
-    assert.equal(report.output?.trim(), nonce);
-    t.diagnostic(JSON.stringify({ runId: specialist.id, childId: tasks[0].id, role: tasks[0].role, state: tasks[0].state }));
+    const checks = await auditHandoff(restartedClient, join(folder, "test.sqlite"), report, nonce);
+    t.diagnostic(JSON.stringify(checks));
+    for (const [stage, passed] of Object.entries(checks)) assert.equal(passed, true, stage);
 
     const past = await restartedClient.createConversation(bot.id);
     const lookup = await restartedClient.sendMessage(past.id,
       "Search prior private sessions for the exact phrase 'name audit' using search_sessions. Read the original turn with read_session_turn. Reply with only the hexadecimal code assigned to audit.", randomUUID());
     const recalled = await restartedClient.waitForRun(lookup.id, undefined, AbortSignal.timeout(90_000));
-    assert.equal(recalled.output?.trim(), nonce);
+    assert(recalled.output?.trim() === nonce, "Session lookup did not recover the assigned code");
     t.diagnostic(JSON.stringify({ sessionLookup: lookup.id }));
 
     await writePerformanceReport("test-results/performance/deepseek.json", {

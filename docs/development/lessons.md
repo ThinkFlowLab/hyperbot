@@ -36,6 +36,20 @@ Both tests create explicit aliases to exercise the boundary on Linux too.
   closure. Cancelled runs, manual reruns of other event types and pull request
   runs do not create incidents. No provider output is copied into an issue.
 
+## Verify the specialist result before crediting a handoff
+
+The RA-27 prompt gives the parent the same code it asks a reviewer to
+repeat. In separate local controls the parent skipped the wait or waited
+for an unknown name. In both cases the child succeeded and both replies
+contained the code. An unknown name even produced a completed tool call.
+
+Run `node --test tests/subagents.test.mjs`. The [handoff check](../../tests/support/specialist-receipt.mjs)
+uses the SDK and the test's read-only database connection to match the
+wait result to the child, parent and attempt. It also checks the assignment
+and reply. A matching receipt proves that the result was returned to the
+parent task. It cannot establish how the model chose its final text.
+Keep codes, tool payloads and private replies out of the diagnostics.
+
 ## Chromium setup on hosted Ubuntu runners
 
 - **Trigger.** Playwright refreshed all system package indexes on every job,
