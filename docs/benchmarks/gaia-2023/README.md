@@ -44,6 +44,27 @@ scores cannot supply it. An unreadable batch remains unclassified under
 search results and retain the URL reuse estimate for legacy pages without
 an evidence field. A fresh page does not establish relevance or correctness.
 
+## Inspect failed pages and explicit retries
+
+Use the per-task columns in `scores.csv` to separate availability from
+evidence quality. Each complete batch contributes one receipt per page.
+
+- `*_page_failures` partitions the `unavailable` receipts. A reused response
+  counts once under `cached`. Other buckets are `timeout`, `transport_error`,
+  `http_status`, `invalid_source`, `parse_failed`, `unsupported` (format or
+  encoding) and `other` (including missing reuse flags).
+- `fresh_page_retries` counts explicit rereads that added evidence.
+  `other_page_retries` counts successful rereads without verified new evidence.
+  `failed_page_retries` counts rereads that remained unavailable. These
+  counts overlap page outcomes. They describe a retry within one task.
+  A new evaluation attempt has a separate export.
+
+The `page_diagnostics` section of `summary.json` sums each set of available
+counts. Check `cases_with_failures_data` and `cases_with_retries_data` against
+`finished` before comparing totals. Blank fields indicate missing or
+inconsistent data, including unclassified batches. Older exports lack
+these fields. No URLs, page bodies or free-form errors enter these counts.
+
 ## Inspect repeated attachment reads
 
 For each task in `scores.csv`, compare `attachment_read_calls` with the sum

@@ -166,6 +166,26 @@ def page_counts(evidence):
                              successful, "web_pages")
 
 
+def page_diagnostics(evidence):
+    outcomes = evidence.get("webReads")
+    pages = outcomes.get("fetch_webpage", {}) if isinstance(outcomes, dict) else {}
+    complete = isinstance(outcomes, dict) and isinstance(pages, dict) and not pages.get("unclassified")
+    unavailable = pages.get("unavailable", 0) if complete else None
+    fields = ("cached", "timeout", "transport_error", "http_status", "invalid_source", "parse_failed", "unsupported", "other")
+    counts = reconciled_counts(evidence.get("pageFailures"), fields, unavailable, "page_failures")
+    retries = evidence.get("pageRetries")
+    keys = ("fresh", "other", "failed")
+    fresh = page_counts(evidence)["fresh_web_pages"] if complete else None
+    valid = (counts["cached_page_failures"] is not None and isinstance(retries, dict)
+             and all(type(retries.get(k)) is int and retries[k] >= 0 for k in keys)
+             and sum(retries[k] for k in keys) <= counts["timeout_page_failures"] + counts["transport_error_page_failures"]
+             and retries["failed"] <= unavailable - counts["cached_page_failures"]
+             and fresh is not None and retries["fresh"] <= fresh
+             and retries["other"] <= pages.get("ok", 0) - fresh)
+    counts.update({f"{k}_page_retries": retries[k] if valid else None for k in keys})
+    return counts
+
+
 def score(directory, partial=False, attempt=1):
     results = directory if attempt == 1 else directory / "attempts" / str(attempt)
     provenance_path = results / "provenance.json"
@@ -185,6 +205,7 @@ def score(directory, partial=False, attempt=1):
     failed_calls = Counter()
     research, tool_failures, delivery = Counter(), Counter(), Counter()
     web_reads = {}
+    diagnostics = Counter(cases_with_failures_data=0, cases_with_retries_data=0)
     measured_read_cases = 0
     rows = []
     with warnings.catch_warnings(), redirect_stdout(io.StringIO()):
@@ -223,11 +244,16 @@ def score(directory, partial=False, attempt=1):
             tool_failures.update(evidence.get("toolFailures", {}))
             if evidence:
                 delivery[evidence["delivery"]] += 1
+            page_data = page_diagnostics(evidence)
+            diagnostics.update({k: v for k, v in page_data.items() if v is not None})
+            diagnostics["cases_with_failures_data"] += int(page_data["cached_page_failures"] is not None)
+            diagnostics["cases_with_retries_data"] += int(page_data["failed_page_retries"] is not None)
             video = Path("browser") / identifier / "browser.webm"
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
                          "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
                          **page_counts(evidence),
+                         **page_data,
                          **attachment_counts(evidence, calls["read_artifact"]),
                          **token_cost(result.get("usage") or {}),
                          **purpose_costs(result.get("usage") or {}, result.get("usageByPurpose")),
@@ -245,6 +271,7 @@ def score(directory, partial=False, attempt=1):
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
                "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
+               "page_diagnostics": diagnostics,
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
                "with_model_calls": sum(row["model_calls"] > 0 for row in rows),
                "browser_verified": sum(row["browser_verified"] for row in rows),
