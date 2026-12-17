@@ -85,7 +85,7 @@ function* pageReceipts(receipts) {
       try {
         const { pages } = JSON.parse(receipt.content.slice(receipt.content.indexOf("\n") + 1));
         if (Array.isArray(pages) && pages.length && pages.every(page => readStatuses.has(page?.status))) {
-          for (const page of pages) yield { ...receipt, content: JSON.stringify(page) };
+          for (const page of pages) yield { ...receipt, batch: true, content: JSON.stringify(page) };
           continue;
         }
       } catch { /* A truncated receipt still counts as a call with an unknown outcome. */ }
@@ -110,7 +110,7 @@ export function lastAgentCall(db, runId) {
 export function collectToolEvidence(db, result) {
   const receipts = db.prepare(`
     SELECT name, status, content,
-      CASE WHEN name = 'read_artifact' AND status = 'complete' THEN parameters END AS parameters
+      CASE WHEN name IN ('read_artifact', 'fetch_webpage') AND status = 'complete' THEN parameters END AS parameters
     FROM tool_calls WHERE run_id = ? ORDER BY rowid
   `).all(result.runId);
   return {
@@ -127,6 +127,27 @@ function attachmentLocation(parameters) {
   if (member !== undefined && (typeof member !== "string" || !member)) return;
   if (!Number.isSafeInteger(offset) || offset < 0) return;
   return JSON.stringify([artifact_id, member, offset]);
+}
+
+// Match the requested URL before redirects, as in the web plugin. The set
+// lives only for this run. Export categories, never addresses or content.
+function pageExtract(receipt, data, clipped) {
+  if (data.reused === true) return "cached";
+  const truncated = receipt.batch ? data.truncated : data.untrustedPage?.truncated;
+  if (data.reused !== false || typeof truncated !== "boolean") return "unknown";
+  let requested;
+  try { requested = receipt.batch ? data.requestedUrl : JSON.parse(receipt.parameters)?.url; }
+  catch { return "unknown"; }
+  const url = typeof requested === "string" && URL.parse(requested);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return "unknown";
+  url.hash = "";
+  if (receipt.batch) {
+    if (clipped.delete(url.href)) return truncated ? "extended_clipped" : "extended";
+    return truncated ? "batch_clipped" : "batch";
+  }
+  if (truncated) clipped.add(url.href);
+  else clipped.delete(url.href);
+  return truncated ? "inline_clipped" : "inline";
 }
 
 function pageProgress(evidence) {
@@ -218,6 +239,9 @@ export function evidenceOutcomes(result, receipts) {
   const locations = new Set();
   const attachmentReads = { distinct: 0, repeated: 0, unclassified: 0 };
   const research = { new: 0, repeated: 0, empty: 0, unavailable: 0, budgetExhausted: 0 };
+  const clipped = new Set();
+  const pageExtracts = { inline: 0, inline_clipped: 0, batch: 0, batch_clipped: 0,
+    extended: 0, extended_clipped: 0, cached: 0, unknown: 0 };
   const pageEvidence = { fresh: 0, repeated: 0, empty: 0, unknown: 0 };
   const pageFailures = { cached: 0, timeout: 0, transport_error: 0, http_status: 0,
     invalid_source: 0, parse_failed: 0, unsupported: 0, other: 0 };
@@ -264,6 +288,7 @@ export function evidenceOutcomes(result, receipts) {
     else if (data.status === "empty") research.empty++;
     else if (data.status === "ok") {
       if (receipt.name === "fetch_webpage") {
+        pageExtracts[pageExtract(receipt, data, clipped)]++;
         const outcome = pageProgress(data.evidence);
         pageEvidence[outcome]++;
         if (outcome !== "unknown") research[outcome === "fresh" ? "new" : outcome]++;
@@ -280,6 +305,7 @@ export function evidenceOutcomes(result, receipts) {
     research,
     searchOutcomes, sandboxOutcomes,
     pageEvidence,
+    pageExtracts,
     pageFailures,
     pageRetries: retryCoverage ? pageRetries : null,
     attachmentReads,
