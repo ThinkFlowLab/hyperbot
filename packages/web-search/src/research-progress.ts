@@ -1,11 +1,17 @@
+import type { AgentCoreRuntime } from "@hyperbot/core";
 import type { WebSearchReply } from "./service.js";
 
 const retentionMs = 15 * 60_000;
 const maxRuns = 256;
 
+export interface CachedPage {
+  preview: ReturnType<NonNullable<AgentCoreRuntime["readWebpage"]>>;
+  retry?: "available" | "spent";
+}
+
 export interface ResearchProgress {
   searches: Map<string, Promise<WebSearchReply>>;
-  pages: Map<string, Promise<{ status: "ok" | "unavailable"; reason?: string | null; httpStatus?: number | null; url: string; title: string; text: string; truncated: boolean }>>;
+  pages: Map<string, CachedPage>;
   evidence: Set<string>;
   sources: Set<string>;
   updatedAt: number;

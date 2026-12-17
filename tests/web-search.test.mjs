@@ -289,6 +289,37 @@ test("batch webpage artifacts retain ordered extended evidence and respect the s
   assert.equal(JSON.parse(batch.content).remainingPages, 0);
 });
 
+test("page recovery coalesces explicit retries and respects shared budgets and permanent failures", async () => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const url = "https://example.test/article";
+  for (const reason of ["timeout", "transport_error", "invalid_source", "unsupported_content", "http_status", "parse_failed"]) {
+    const progress = new ResearchSessions().forRun("fixture");
+    const attempts = [];
+    const read = async (url, signal, extended) => {
+      attempts.push(extended);
+      return { status: "unavailable", reason, url, title: "", text: "", truncated: false,
+        ...(reason === "http_status" && { httpStatus: 429 }) };
+    };
+    const check = async (input, signal = AbortSignal.timeout(1000)) =>
+      JSON.parse((await fetchPages(read, progress, 1, input, signal)).content);
+    const retry = reason === "timeout" || reason === "transport_error";
+    const first = await check({ urls: Array.from({ length: 6 }, (_, index) => url + "#" + index) });
+    assert.deepEqual(attempts, [true], "a duplicate in a later batch slice must not start a retry");
+    assert(first.pages.every(page => page.reason === reason && !!page.retryable === retry));
+    await assert.rejects(check({ url }, AbortSignal.abort()), { name: "AbortError" });
+    const next = await Promise.all([check({ url }), check({ url }), check({ urls: [url] })]);
+    assert.equal(next[0].reused, !retry);
+    assert.equal(!!next[0].retried, retry);
+    assert.equal(next[0].retryable, false);
+    assert(next[1].reused && next[2].pages[0].reused);
+    assert(!next[1].retried && !next[2].pages[0].retried);
+    assert.equal((await check({ url })).reused, true);
+    assert.equal((await check({ url: url + "/other" })).status, "retrieval_budget_exhausted");
+    assert.deepEqual(attempts, retry ? [true, false] : [true]);
+  }
+});
+
 test("reader distinguishes overlap across pages, empty records and transport errors", async () => {
   const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
   const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");

@@ -13,6 +13,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Saved preferences and specialist assignments | `node --test tests/agent-capabilities.test.mjs tests/subagents.test.mjs` | Revision after a stale turn, focused retrieval, isolated assignment and identifier guidance |
 | Web research | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` and `python tests/support/tool-effect-policy.test.py` | Repeated and unavailable batches trigger a reminder, fresh evidence resets it and attachment receipts stay intact |
 | Record revisions | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` | Updated JSON values reset a stall even with the same ID. Reordered keys remain duplicates. |
+| Webpage recovery | `node --test tests/web-search.test.mjs tests/web-read-progress.test.mjs tests/gaia-capability-system.test.mjs` | Recover a broken body once. Retain refusals, shared budgets and duplicate suppression. |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |

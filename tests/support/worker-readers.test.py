@@ -169,6 +169,9 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         with patch.object(loop, "getaddrinfo", new=AsyncMock(return_value=[good, private])):
             with self.assertRaisesRegex(OSError, "Non-public DNS"):
                 await resolver.resolve("example.com", 443)
+            self.assertEqual((await read_webpage("https://example.test/"))["reason"], "invalid_source")
+        with patch.object(loop, "getaddrinfo", new=AsyncMock(side_effect=socket.gaierror("temporary failure"))):
+            self.assertEqual((await read_webpage("https://example.test/"))["reason"], "transport_error")
         with patch.object(loop, "getaddrinfo", new=AsyncMock(return_value=[good])):
             result = await resolver.resolve("example.com", 443)
         self.assertEqual([(item["host"], item["port"]) for item in result], [("8.8.8.8", 443)])

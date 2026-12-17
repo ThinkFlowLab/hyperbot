@@ -50,11 +50,15 @@ def public_url(url):
         raise ValueError("Non-public address")
 
 
+class NonPublicResolution(OSError):
+    """DNS policy refusal, including mixed public and private answers."""
+
+
 class PublicResolver(AbstractResolver):
     async def resolve(self, host, port=0, family=socket.AF_INET):
         addresses = await asyncio.get_running_loop().getaddrinfo(host, port, family=family, type=socket.SOCK_STREAM)
         if not addresses or any(not public_address(address[0]) for _, _, _, _, address in addresses):
-            raise OSError("Non-public DNS result")
+            raise NonPublicResolution("Non-public DNS result")
         return [
             {"hostname": host, "host": address[0], "port": address[1], "family": af, "proto": proto, "flags": 0}
             for af, _, proto, _, address in addresses
@@ -219,6 +223,10 @@ async def read_webpage(url, extended=False):
         reason, status_code = error.reason, error.status
     except TimeoutError:
         reason = "timeout"
+    except NonPublicResolution:
+        reason = "invalid_source"
+    except aiohttp.ClientConnectorError as error:
+        reason = "invalid_source" if isinstance(error.os_error, NonPublicResolution) else "transport_error"
     except (OSError, aiohttp.ClientError):
         reason = "transport_error"
     except ValueError:
