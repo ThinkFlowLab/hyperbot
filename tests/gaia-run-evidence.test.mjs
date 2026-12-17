@@ -4,7 +4,23 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, collectToolEvidence, evidenceOutcomes, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, evidenceOutcomes, lastAgentCall, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+
+test("failed-run evidence follows the last main call, excluding helpers and unrelated runs", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE agent_model_calls (run_id, purpose, denied, usage)");
+  const add = db.prepare("INSERT INTO agent_model_calls VALUES (?, ?, ?, ?)");
+  assert.equal(lastAgentCall(db, "a"), "no_call");
+  for (const [usage, expected] of [[null, "unreported"], [{ status: "unknown", reason: "private" }, "unknown"],
+    [{ status: "unknown", reason: "model_http_429" }, "model_http_429"], [{ status: "known" }, "measured"]]) {
+    add.run("a", "agent", 0, JSON.stringify(usage));
+    add.run("a", "memory_capture", 1, null);
+    add.run("b", "agent", 1, null);
+    assert.equal(lastAgentCall(db, "a"), expected);
+  }
+  assert.equal(lastAgentCall(db, "b"), "denied");
+});
 
 test("GAIA first-pass receipts survive a restart and retries have a separate destination", async t => {
   const root = await testDirectory(t, "gaia-attempt-");

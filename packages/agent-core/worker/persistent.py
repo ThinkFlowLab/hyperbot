@@ -201,6 +201,25 @@ def measured_cache(metadata):
     return {}
 
 
+def model_failure_reason(error):
+    """Retain a bounded category through Agent Core wrappers, never provider text."""
+    seen = set()
+    while isinstance(error, BaseException) and id(error) not in seen:
+        seen.add(id(error))
+        status = getattr(error, "status_code", None)
+        if isinstance(error, httpx.HTTPStatusError):
+            status = error.response.status_code
+        if type(status) is int and 400 <= status <= 599:
+            return f"model_http_{status}"
+        if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+            return "model_timeout"
+        if isinstance(error, httpx.TransportError):
+            return "model_transport"
+        error = error.__cause__ or getattr(error, "cause", None) or (
+            None if error.__suppress_context__ else error.__context__)
+    return "model call failed"
+
+
 class CacheUsageRail(DeepAgentRail):
     # Capture provider metadata before PersistentModelCallRail reduces it to input/output.
     priority = 100
@@ -219,7 +238,12 @@ class CacheUsageRail(DeepAgentRail):
     async def after_model_call(self, ctx):
         call = ctx.extra.get("_persistent_model_call_id")
         if call:
-            self.host.cache_usage[call] = measured_cache(getattr(ctx.inputs.response, "usage_metadata", None))
+            self.host.usage_details[call] = measured_cache(getattr(ctx.inputs.response, "usage_metadata", None))
+
+    async def on_model_exception(self, ctx):
+        call = ctx.extra.get("_persistent_model_call_id")
+        if call:
+            self.host.usage_details[call] = {"reason": model_failure_reason(ctx.exception)}
 
 
 register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(context))
@@ -251,7 +275,7 @@ class HostPorts:
         self.url = url
         self.spec = spec
         self.pause_calls = None
-        self.cache_usage = {}
+        self.usage_details = {}
 
     async def call(self, operation: str, **body):
         request = {"operation": operation, **body}
@@ -283,10 +307,12 @@ class HostPorts:
                                   {"status": "denied", "reason": "Hyperbot model call limit reached"}))
 
     async def report(self, execution, model_call_id, usage):
-        details = self.cache_usage.pop(model_call_id, {})
+        details = self.usage_details.pop(model_call_id, {})
         receipt = usage.model_dump(mode="json")
-        if usage.status == "known":
+        if usage.status == "known" and "reason" not in details:
             receipt.update(details)
+        elif usage.status == "unknown" and "reason" in details:
+            receipt["reason"] = details["reason"]
         await self.call("report", modelCallId=model_call_id, usage=receipt)
         return BudgetReport(**InvocationRef.from_execution(execution).model_dump(), model_call_id=model_call_id,
                             status="confirmed", receipt_ref=model_call_id)

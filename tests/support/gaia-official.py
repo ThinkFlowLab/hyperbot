@@ -16,8 +16,11 @@ import warnings
 LEVEL_COUNTS = {1: 53, 2: 86, 3: 26}
 STATES = {"succeeded", "failed", "cancelled", "interrupted", "timed_out", "harness_error"}
 ERROR_CODES = {"run_deadline", "run_cancelled", "waiting_user", "waiting_computer",
+               "execution_failed", "agent_context_unfit", "agent_iteration_limit", "model_budget_exceeded",
+               "continuation_unavailable", "worker_timeout", "worker_disconnected", "tool_outcome_unknown",
                "TimeoutError", "attachment_over_upload_limit", "invalid_attachment_path",
                "unexpected_dispatch_count"}
+LAST_CALL = re.compile(r"model_(?:http_[45][0-9]{2}|timeout|transport)|no_call|denied|unreported|measured|missing_usage")
 
 
 def prepare(directory):
@@ -179,6 +182,7 @@ def score(directory, partial=False, attempt=1):
         raise ValueError("Question IDs and answer IDs do not match the official validation split")
     levels = {level: {"correct": 0, "total": total, "finished": 0} for level, total in LEVEL_COUNTS.items()}
     states, errors, tools = Counter(), Counter(), Counter()
+    failed_calls = Counter()
     research, tool_failures, delivery = Counter(), Counter(), Counter()
     web_reads = {}
     measured_read_cases = 0
@@ -205,6 +209,9 @@ def score(directory, partial=False, attempt=1):
             if state != "succeeded":
                 error = result.get("error")
                 errors[error if error in ERROR_CODES else state] += 1
+            if state == "failed":
+                call = result.get("lastAgentCall")
+                failed_calls[call if isinstance(call, str) and LAST_CALL.fullmatch(call) else "unknown"] += 1
             calls = Counter(tool["name"] for tool in result.get("tools", []) if tool["status"] == "complete")
             tools.update(calls)
             evidence = result.get("evidence", {})
@@ -236,7 +243,7 @@ def score(directory, partial=False, attempt=1):
     summary = {"efficiency": efficiency(scored), "performance": performance(scored),
                "infrastructure": efficiency([row for row in rows if row["state"] in infrastructure]),
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
-               "states": states, "errors": errors, "completed_tools": tools,
+               "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
                "with_model_calls": sum(row["model_calls"] > 0 for row in rows),

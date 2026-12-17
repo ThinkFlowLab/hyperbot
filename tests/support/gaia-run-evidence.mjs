@@ -94,6 +94,19 @@ function* pageReceipts(receipts) {
   }
 }
 
+export function lastAgentCall(db, runId) {
+  const call = db.prepare(`
+    SELECT denied, json_extract(usage, '$.status') AS status, json_extract(usage, '$.reason') AS reason
+    FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent' ORDER BY rowid DESC LIMIT 1
+  `).get(runId);
+  if (!call) return "no_call";
+  if (call.denied) return "denied";
+  if (!call.status) return "unreported";
+  if (call.status === "known") return "measured";
+  if (call.reason === "model returned no usage") return "missing_usage";
+  return /^model_(http_[45][0-9]{2}|timeout|transport)$/.test(call.reason) ? call.reason : "unknown";
+}
+
 export function collectToolEvidence(db, result) {
   const receipts = db.prepare(`
     SELECT name, status, content,
