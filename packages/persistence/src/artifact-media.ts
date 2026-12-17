@@ -9,10 +9,14 @@ export function imageMediaType(bytes: Uint8Array) {
       && buffer.toString("ascii", 8, 12) === "WEBP") return "image/webp";
 }
 
+export function isJsonTextName(name: string) {
+  return /\.(json|jsonld|geojson|jsonl|ndjson)$/i.test(name);
+}
+
 export function uploadMediaType(name: string, bytes: Uint8Array): ArtifactMediaType {
   const image = imageMediaType(bytes);
   if (image) return image;
-  if (/\.(txt|md|markdown|csv|tsv|json|log|xml|yaml|yml)$/i.test(name) && !bytes.includes(0)) {
+  if ((isJsonTextName(name) || /\.(txt|md|markdown|csv|tsv|log|xml|yaml|yml)$/i.test(name)) && !bytes.includes(0)) {
     try {
       new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       return /\.(md|markdown)$/i.test(name) ? "text/markdown" : "text/plain";

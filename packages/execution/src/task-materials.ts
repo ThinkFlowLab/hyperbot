@@ -1,7 +1,8 @@
 import { isArtifactImage, maxUploadBytes, type ToolDefinition } from "@hyperbot/contracts";
 import type { ArtifactStore, AttachmentTextReader, BoundTool, ScopedToolProvider, ToolContext, ToolResult, ToolScope } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence";
-import { imageMediaType } from "@hyperbot/persistence/artifact-media";
+import { imageMediaType, isJsonTextName, uploadMediaType } from "@hyperbot/persistence/artifact-media";
+import { effectiveInlineLimit } from "./tool-results.js";
 
 const artifactId = { type: "string", pattern: "^[a-f0-9-]{36}$" };
 const maxOffset = 100_000;
@@ -105,11 +106,14 @@ export class AttachmentTools implements ScopedToolProvider {
     if (member !== undefined && (!reader || !name.toLowerCase().endsWith(".zip"))) {
       return { content: "The member parameter requires a supported ZIP attachment." };
     }
-    if (!reader && mediaType === "application/octet-stream") return { content: JSON.stringify({
+    // Older uploads keep their original binary receipt. Recheck bytes before treating them as text.
+    const binary = !reader && mediaType === "application/octet-stream";
+    const json = isJsonTextName(name);
+    const bytes = !binary || json ? this.store.tools.readContent(this.artifacts, file) : undefined;
+    if (binary && (!bytes || uploadMediaType(name, bytes) !== "text/plain")) return { content: JSON.stringify({
       media_type: file.mediaType, size: file.size, message: "Binary attachment. Pass this artifact ID to an available sandbox tool to inspect its contents. Stage it on the Bot desktop if a visual application is required.",
     }) };
     const offset = (parameters.offset ?? 0) as number;
-    const bytes = this.store.tools.readContent(this.artifacts, file);
     if (!bytes) throw new Error("The artifact file could not be read");
     if (reader) {
       const page = await reader.read(reference, bytes, offset, context.signal, member, context.runId);
@@ -135,6 +139,16 @@ export class AttachmentTools implements ScopedToolProvider {
       if (imageMediaType(bytes) !== file.mediaType) throw new Error("Invalid image content");
       if (bytes.byteLength > maxUploadBytes) return { content: "This image exceeds the 8 MiB inspection limit. Ask the user for a smaller image." };
       return { content: `Attached image: ${file.name}`, image: bytes };
+    }
+    // Keep short JSON records intact when their escaped envelope fits the caller's budget.
+    const recordLimit = 6000;
+    if (json && offset === 0 && bytes.length <= 3 + 4 * recordLimit) {
+      const text = new TextDecoder().decode(bytes);
+      if (Array.from(text).length <= recordLimit) {
+        const content = JSON.stringify({ text, next_offset: null });
+        const limits = this.store.hostExecutionRequest?.(context.runId)?.toolResultLimits;
+        if (content.length <= effectiveInlineLimit(limits)) return { content };
+      }
     }
     // A UTF-8 code point takes at most four bytes. Allow a BOM and one
     // extra code point to tell an exact final page from a truncated one.

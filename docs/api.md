@@ -237,6 +237,15 @@ Upload local files through `uploadArtifact(name, blob, key, groupId?)`, then pas
 
 Each file can be up to 8 MiB, with up to eight attachments per message or task. PNG, JPEG and WebP have inline previews and can be read by a vision-capable model at up to 1,500,000 bytes per image. The Bot can read supported UTF-8 text formats directly. Other file types remain downloadable and can be opened on the Bot's computer using the approved desktop staging tool.
 
+The built-in reader treats UTF-8 `.json`, `.jsonld`, `.geojson`, `.jsonl` and
+`.ndjson` files as text. It does not resolve remote contexts or interpret
+embedded instructions. For a direct read at offset zero, a document of up to
+6,000 characters is returned together when the escaped result fits the
+inline budget. For larger files or ZIP entries, follow `next_offset` until
+it is null and check `truncated`. Previously uploaded binary receipts keep
+their original media type. The reader checks the bytes before returning
+text from them. Files with invalid UTF-8 or NUL bytes are not read as JSON text.
+
 The API checks the submitted attachments before starting or resuming a run. If the execution principal loses access to a required attachment, the API interrupts the run with `input_artifact_context_unavailable` before invoking the model.
 
 See the [contracts source](../packages/contracts/src/index.ts) for payload types and the [SDK implementation](../packages/sdk/src/index.ts) for complete method signatures.

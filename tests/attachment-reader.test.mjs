@@ -85,6 +85,8 @@ with wave.open(str(folder / 'speech.wav'), 'wb') as audio:
     audio.writeframes(b'\\0' * 1600)
 with ZipFile(folder / 'materials.zip', 'w') as archive:
     archive.writestr('folder/report.txt', 'ZIP-MEMBER-931')
+    archive.writestr('folder/graph.JSONLD', '{"@id":"zip-record"}')
+    archive.writestr('invalid.jsonl', bytes([255]))
     archive.writestr('exact.txt', '🐬' * 100000)
     archive.writestr('long.txt', '🐬' * 100000 + 'OMITTED')
     archive.writestr('../outside.txt', 'must never be exposed')
@@ -167,6 +169,15 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.deepEqual(tools, []);
   await read(pdf, [docx.id]);
   assert.equal(tools.shift().error, "tool_read_failed");
+  const graph = JSON.stringify({ "@context": "https://example.invalid/terms", label: "湖".repeat(2600), last: "end" });
+  const data = new Blob([graph]);
+  const linked = await client.uploadArtifact("graph.jsonld", data, "graph-once");
+  assert.equal(linked.mediaType, "text/plain");
+  assert.deepEqual(await client.uploadArtifact("graph.jsonld", data, "graph-once"), linked);
+  await read(linked, [pdf.id]);
+  assert.equal(tools.shift().error, "tool_read_failed");
+  await read(linked);
+  assert.deepEqual(tools.splice(0), [{ text: graph, next_offset: null }]);
   await read(pdf);
   assert.deepEqual(tools.splice(0), [{ text: "PDF-NATIVE-407", next_offset: null }]);
   await read(docx);
@@ -196,6 +207,10 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.doesNotMatch(index, /outside/);
   await read(zip, [zip.id], "folder/report.txt");
   assert.equal(tools.shift().text, "ZIP-MEMBER-931");
+  await read(zip, [zip.id], "folder/graph.JSONLD");
+  assert.deepEqual(tools.shift(), { text: '{"@id":"zip-record"}', next_offset: null });
+  await read(zip, [zip.id], "invalid.jsonl");
+  assert.match(tools.shift().text, /not valid UTF-8 text/);
   await read(zip, [zip.id], "exact.txt");
   assert.deepEqual(tools.shift(), { text: "🐬".repeat(1000), next_offset: null });
   await read(zip, [zip.id], "long.txt");
