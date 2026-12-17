@@ -142,13 +142,17 @@ installation run concurrently on the same runner. The desktop job passes
 successfully before the tests start. Check the preparation log for the
 elapsed time and exit status of each command.
 
-The **Python sandbox system tests** job also installs the Python SDK,
-runs the remaining Python boundary suites and compares both history
-layouts against a local fixture. These checks run after the build even
-when a Docker test fails. Check the named step when diagnosing a failure.
-Only the Docker steps enable the real sandbox. **Headless base** runs
-the SDK reference check, release installs, V8 coverage and latency tests
-in parallel with this job. Both jobs must pass the required checks.
+**Headless base** checks the SDK reference, release installs and V8
+coverage. In parallel, **Python sandbox system tests** measures headless
+latency before building the Docker image. Download the
+`headless-performance-baseline` artifact from that job. A missing report
+or failed benchmark fails CI.
+
+Only the Docker steps enable the real sandbox. Once the image builds,
+the sandbox and public SDK delivery tests each run even if the benchmark
+or an earlier test fails. The Python SDK install, remaining Python
+boundary suites and local history comparison require only a successful
+build of TypeScript and Worker dependencies. Both jobs must pass.
 
 The **Python sandbox system tests** job runs
 `python tests/support/recovery-matrix.py` after the build.
