@@ -25,6 +25,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Paged webpage reads | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs tests/tool-results.test.mjs` | Cached previews and new page IDs cannot reset a stall. A change beyond the first slice does. |
 | Record revisions | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` | Updated JSON values reset a stall even with the same ID. Reordered keys remain duplicates. |
 | HTML table evidence | `node --test tests/gaia-capability-system.test.mjs` | Caption units, row groups, merged headings, zeros and invalid span warnings reach the reader. Verify the SDK reply and downloaded attachment. |
+| Image labels in HTML | `node --test tests/gaia-capability-system.test.mjs` | Check the linked destination and status cell in both the inline SDK reply and batch file. Keep visible text and exclude hidden labels and image URLs. |
 | HTML article collections | `node --test tests/gaia-capability-system.test.mjs` | A correction in a later article reaches both the inline answer and the downloaded batch. Preserve the main region, links, order and clipping flags. |
 | Webpage recovery | `node --test tests/web-search.test.mjs tests/web-read-progress.test.mjs tests/gaia-capability-system.test.mjs` | Recover a broken body once. Retain refusals, shared budgets and duplicate suppression. |
 | Partial web search | `node --test tests/web-search.test.mjs` | A failed query preserves independent sources in DSH text and SDK results. Missing credentials and cancellation still stop the batch. |

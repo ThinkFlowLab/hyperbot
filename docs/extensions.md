@@ -577,6 +577,13 @@ main text. This keeps later updates and intervening labels in reading order.
 The truncation flag describes the size limits on the selected text and
 response body. A page can still contain other sections outside the selection.
 
+When a link or table cell has no text, the Worker preserves nonempty
+`alt` labels on its images. This lets Agent Core resolve a linked icon to
+its destination and retain a status such as `Closed` in a table. The labels
+come from the page author and may be wrong. The reader does not request
+the image, inspect its pixels or open the link. Images marked as decorative
+or hidden with `hidden` or `aria-hidden="true"` add no label.
+
 For non-nested HTML tables the Worker keeps the caption and marks merged
 positions with `[same as above]` or `[same as left]`. Follow those markers
 to the original cell. Tables with four or more placeholders use a legend

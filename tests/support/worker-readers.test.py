@@ -203,6 +203,30 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             extract_page(b"\x89PNG\r\n\x1a\n", "application/json", url, 200)
 
+    def test_image_labels_survive_only_in_otherwise_empty_links_and_cells(self):
+        body = b"""<main><a href="data.csv"><span><img alt="Audited  &amp;  final" src="icon.svg"></span></a>
+            <a href="notes"><img alt="redundant">Notes</a>
+            <table><tr><th><img alt="Flag"></th><td><img alt="0"></td>
+            <td><img alt="overridden">7</td><td><img alt=" "></td></tr></table>
+            <img alt="decoration"></main>"""
+        _, text = extract_page(body, "text/html", "https://example.org/reports/", 200)
+        self.assertIn("[Audited & final](https://example.org/reports/data.csv)", text)
+        self.assertIn("[Notes](https://example.org/reports/notes)", text)
+        self.assertIn("Flag | 0 | 7 | [missing]", text)
+        self.assertNotRegex(text, "redundant|overridden|decoration|icon.svg")
+
+    def test_image_labels_skip_hidden_decorative_and_removed_nodes(self):
+        body = b"""<nav><a href="/menu"><img alt="menu"></a></nav><main>
+            <a href="/data"><img role="presentation" alt="ignore"><img alt="Open">
+            <span aria-hidden="true"><img alt="old"></span><img hidden alt="gone"></a>
+            <table><tr><td><img alt="A"><img alt="B"></td><td><img role="none" alt="skip"></td></tr></table>
+            <a href="/record"><img alt="&lt;b&gt;Text&lt;/b&gt;"></a></main>"""
+        _, text = extract_page(body, "text/html", "https://example.org/", 200)
+        self.assertIn("[Open](https://example.org/data)", text)
+        self.assertIn("A B | [missing]", text)
+        self.assertIn("[<b>Text</b>](https://example.org/record)", text)
+        self.assertNotRegex(text, "menu|ignore|old|gone|skip")
+
     def test_table_spans_keep_column_positions_without_copying_totals(self):
         body = b"""<main><table><caption>Sales <a href="/notes">USD</a></caption>
             <thead><tr><th rowspan="2">Group</th><th colspan="2">Period</th></tr>

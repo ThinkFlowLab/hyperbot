@@ -49,7 +49,9 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
               <article><table><caption>Cargo (kg)</caption>
                 <tr><th>Region</th><th>Port</th><th>Mass</th></tr>
                 <tr><td rowspan="2">North</td><td>Pine</td><td>0</td></tr>
-                <tr><td>Alder</td><td>84</td></tr></table></article>
+                <tr><td>Alder</td><td>84</td></tr></table>
+                <a href="${source}/inventory"><img src="/report.svg" alt="Berths"></a>
+                <table><tr><th>Pine</th><td><img alt="Closed" src="/red.png"></td></tr></table></article>
               <aside><article>Unrelated route</article></aside></body></html>`);
         }
         if (req.url === "/cargo.csv") {
@@ -207,7 +209,9 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
       const row = text.split("\n").find(line => line.includes("Alder |"));
       const mass = row?.split(" | ")[2];
       const unit = text.match(/Cargo \((\w+)\)/)?.[1];
-      return answer(mass && unit ? mass + " " + unit : "Missing cargo data");
+      const status = text.match(/Pine \| (Closed|Open)/)?.[1];
+      const link = text.match(/\[Berths\]\(([^)]*)\)/)?.[1];
+      return answer(mass && unit ? [mass + " " + unit, status, link].join(", ") : "Missing cargo data");
     }
     if (input.includes("correction")) {
       if (!replies.length) return call("fetch_webpage", { url: source + "/page" });
@@ -239,6 +243,9 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   assert.match(pages[0].untrustedPage.text, /GAIA-407/);
   assert.match(pages[0].untrustedPage.text, /Cargo \(kg\)\s+Region \| Port \| Mass\s+North \| Pine \| 0\s+\[same as above\] \| Alder \| 84/);
   assert.match(pages[0].untrustedPage.text, /Correction: route via\s+\[Alder Quay\]/);
+  assert.ok(pages[0].untrustedPage.text.includes("[Berths](" + source + "/inventory)"));
+  assert.match(pages[0].untrustedPage.text, /Pine \| Closed/);
+  assert.doesNotMatch(pages[0].untrustedPage.text, /report\.svg|red\.png/);
   assert.doesNotMatch(pages[0].untrustedPage.text, /Unrelated route/);
   assert.deepEqual(pages.slice(1).map(({ status, reason, httpStatus, untrustedPage }) =>
     ({ status, reason, httpStatus, untrustedPage })), [
@@ -259,8 +266,8 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   const notice = await client.createRun(granted.id, "Check the route correction.", randomUUID());
   assert.equal((await finish(client, notice)).output, "Alder Quay");
   assert.deepEqual(events.slice(5), ["/page"]);
-  const cargo = await client.createRun(granted.id, "Find the Alder cargo mass and unit.", randomUUID());
-  assert.equal((await finish(client, cargo)).output, "84 kg");
+  const cargo = await client.createRun(granted.id, "Find the Alder cargo mass and unit, Pine status and berths link.", randomUUID());
+  assert.equal((await finish(client, cargo)).output, "84 kg, Closed, " + source + "/inventory");
   assert.deepEqual(events.slice(6), ["/page"]);
 
   priorFile = batch.id;

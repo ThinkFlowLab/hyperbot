@@ -7,6 +7,15 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Links and cells without text
+
+The native HTML reader dropped a download link whose only label was an
+image and marked an icon-only status cell as missing. Exercise both
+[reader controls](../../tests/support/worker-readers.test.py) and the
+[SDK round trip](../../tests/gaia-capability-system.test.mjs) with
+`node --test tests/gaia-capability-system.test.mjs`. Check the link target,
+adjacent labels, visible text, hidden images and source request count.
+
 ## Download names and file readers
 
 An extensionless API path lost the server's JSON type. A long CSV export

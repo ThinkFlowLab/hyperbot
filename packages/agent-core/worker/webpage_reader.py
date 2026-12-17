@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager, redirect_stdout
 import ipaddress
-from itertools import groupby, islice
+from itertools import chain, groupby, islice
 import json
 from pathlib import Path
 import sys
@@ -122,17 +122,47 @@ def table_slots(table):
                 yield row.append, "[same as above]" if position in ends else "[missing]"
 
 
+def image_labels(soup):
+    """Supply text for image-only links and table cells before native extraction."""
+    changed = False
+    empty = {}
+    for image in soup.find_all("img", alt=True):
+        label = " ".join(image["alt"].split())
+        if not label or image.get("role", "").lower() in {"presentation", "none"}:
+            continue
+        target = image.find_parent(["a", "td", "th"])
+        if target is None or (target.name == "a" and not target.get("href")):
+            continue
+        # Decide once per element so a second icon survives beside the first.
+        if id(target) not in empty:
+            empty[id(target)] = not target.get_text(strip=True)
+        if not empty[id(target)]:
+            continue
+        if any(node.has_attr("hidden") or node.get("aria-hidden", "").lower() == "true"
+               for node in chain((image,), image.parents)):
+            continue
+        # Keep adjacent labels separate when the native reader parses the HTML.
+        image.name = "span"
+        image.attrs.clear()
+        image.string = label
+        changed = True
+    return changed
+
+
 def prepare_html(source):
-    """Keep article and table context through Agent Core's native text selection."""
+    """Keep link, article and table context through Agent Core's native text selection."""
     lower = source.lower()
     articles = lower.count("<article") >= 2
     tables = "<table" in lower and any(token in lower for token in ("<caption", "rowspan", "colspan"))
-    if not articles and not tables:
+    images = "<img" in lower and "alt" in lower and ("<a" in lower or "<table" in lower)
+    if not articles and not tables and not images:
         return source
     from openjiuwen.harness.tools.web._common import _parse_html
 
     soup = _parse_html(source)
     changed = articles and group_articles(soup)
+    if images and image_labels(soup):
+        changed = True
     if tables:
         budget = _TABLE_SLOT_LIMIT
         for table in soup.find_all("table"):
