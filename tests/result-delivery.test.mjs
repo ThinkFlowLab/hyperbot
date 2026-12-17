@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
@@ -144,10 +146,54 @@ test("local publication rolls back partial effects and replays the saved result 
   } finally {
     await writeFile(contentPath, document);
   }
+  async function retryFileFromPython() {
+    const { stdout } = await promisify(execFile)(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
+      ["-c", `
+import asyncio, json, os, sys
+import httpx
+from hyperbot import Client, HyperbotError
+
+class LoseResponse(httpx.AsyncHTTPTransport):
+    async def handle_async_request(self, request):
+        response = await super().handle_async_request(request)
+        await response.aread()
+        assert response.status_code == 200
+        raise httpx.ReadError("Lost delivery response")
+
+async def replay():
+    url, run, delivery = sys.argv[1:]
+    async with Client(url, os.environ["GUEST_TOKEN"]) as guest:
+        for operation in (guest.list_result_deliveries(run), guest.retry_result_delivery(run, delivery)):
+            try:
+                await operation
+            except HyperbotError as error:
+                assert error.status == 404
+            else:
+                raise AssertionError("Guest accessed a private delivery")
+    token = os.environ["OWNER_TOKEN"]
+    async with Client(url, token, transport=LoseResponse()) as owner:
+        try:
+            await owner.retry_result_delivery(run, delivery)
+        except httpx.ReadError:
+            pass
+        else:
+            raise AssertionError("Expected a lost response")
+    async with Client(url, token) as owner:
+        saved = next(row for row in await owner.list_result_deliveries(run) if row["id"] == delivery)
+        assert saved["status"] == "published"
+        assert await owner.retry_result_delivery(run, delivery) == saved
+        print(json.dumps(saved))
+
+asyncio.run(replay())
+`, address, run.id, file.id], { timeout: 8000,
+        env: { ...process.env, PYTHONPATH: resolve("packages/python-sdk"), OWNER_TOKEN: ownerKey, GUEST_TOKEN: guestKey } });
+    return JSON.parse(stdout);
+  }
   const repeats = await Promise.all([
     owner.retryResultDelivery(run.id, reply.id), owner.retryResultDelivery(run.id, reply.id),
-    owner.retryResultDelivery(run.id, file.id),
+    retryFileFromPython(),
   ]);
+  assert.deepEqual(await owner.retryResultDelivery(run.id, file.id), repeats[2]);
   assert.deepEqual(repeats[0], repeats[1]);
   const published = await owner.publishArtifact(artifact.id);
   assert.equal(published.published, true);

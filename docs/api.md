@@ -341,6 +341,32 @@ If the client stops before saving the cursor, the same event
 can arrive again. Make the handler idempotent. Closing the iterator
 leaves the server task running.
 
+### Retry group delivery from Python
+
+A run can succeed while a reply or file still awaits publication. Use the
+run owner's credential and the original run ID. List receipts and select
+the specific publication the user wants to retry. An empty list means
+there are no saved receipts for that run.
+
+```python
+receipts = await api.list_result_deliveries(run_id)
+receipt = next(item for item in receipts if item["id"] == delivery_id)
+if receipt["status"] == "pending":
+    receipt = await api.retry_result_delivery(run_id, delivery_id)
+if receipt["status"] == "published":
+    print(receipt["messageId"])
+else:
+    print("Publication still pending", receipt["attempts"])
+```
+
+After a lost response, list receipts again before retrying the same ID.
+A published receipt returns the original message ID. Retrying delivery
+uses the saved output without another model call. A successful HTTP
+response can still report `pending`. If the destination is unavailable
+(409) or the file cannot be verified (503), restore access or the original
+file before retrying. Other group members cannot inspect or retry the
+owner's deliveries. This API covers local group publication only.
+
 ## Temporary Bot memories
 
 Only the owner can create a temporary private note. Send `text` (up to 1,000

@@ -23,7 +23,7 @@ def _segment(value: str) -> str:
     return quote(value, safe="")
 
 
-def _decode(response: httpx.Response) -> dict:
+def _payload(response: httpx.Response) -> object:
     try:
         data = response.json()
     except ValueError:
@@ -33,9 +33,26 @@ def _decode(response: httpx.Response) -> dict:
         if not isinstance(code, str) or not re.fullmatch("[a-z][a-z0-9_]{0,95}", code):
             code = "request_failed"
         raise HyperbotError(response.status_code, code)
+    return data
+
+
+def _decode(response: httpx.Response) -> dict:
+    data = _payload(response)
     if not isinstance(data, dict):
         raise HyperbotError(502, "invalid_response")
     return data
+
+
+def _delivery(data: object, run_id: str, delivery_id: str | None = None) -> dict:
+    if (not isinstance(data, dict) or data.get("runId") != run_id
+            or not isinstance(data.get("id"), str) or not data["id"]
+            or (delivery_id is not None and data["id"] != delivery_id)):
+        raise HyperbotError(502, "invalid_response")
+    if data.get("status") == "pending" and "messageId" in data and data["messageId"] is None:
+        return data
+    if data.get("status") == "published" and isinstance(data.get("messageId"), str) and data["messageId"]:
+        return data
+    raise HyperbotError(502, "invalid_response")
 
 
 class Client:
@@ -73,6 +90,18 @@ class Client:
 
     async def run_usage(self, run_id: str) -> dict:
         return _decode(await self._http.get(f"v1/runs/{_segment(run_id)}/usage"))
+
+    async def list_result_deliveries(self, run_id: str) -> list[dict]:
+        """List the run owner's saved group publication receipts."""
+        data = _payload(await self._http.get(f"v1/runs/{_segment(run_id)}/deliveries"))
+        if not isinstance(data, list):
+            raise HyperbotError(502, "invalid_response")
+        return [_delivery(row, run_id) for row in data]
+
+    async def retry_result_delivery(self, run_id: str, delivery_id: str) -> dict:
+        """Retry a saved publication once. Inspect status before reporting success."""
+        path = f"v1/runs/{_segment(run_id)}/deliveries/{_segment(delivery_id)}/retry"
+        return _delivery(_decode(await self._http.post(path)), run_id, delivery_id)
 
     async def cancel_run(self, run_id: str, expected_attempt: int) -> dict:
         if type(expected_attempt) is not int or not 0 <= expected_attempt < 2**53:
