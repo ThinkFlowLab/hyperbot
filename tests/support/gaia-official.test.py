@@ -14,6 +14,28 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_partial_usage_distinguishes_missing_receipts_from_missing_cache_counts(self):
+        module = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))
+        usage = dict(calls=13, measuredCalls=13, unknownCalls=0, unreportedCalls=0, deniedCalls=2,
+                     inputTokens=40, cachedInputTokens=0, outputTokens=3)
+        for changes, gap in [
+            ({}, ""), (dict(cachedInputTokens=None), "missing_cache"),
+            (dict(measuredCalls=12, unknownCalls=1, cachedInputTokens=None), "unknown"),
+            (dict(measuredCalls=12, unreportedCalls=1), "unreported"),
+            (dict(measuredCalls=11, unreportedCalls=1, unknownCalls=1), "mixed"),
+            (dict(measuredCalls=12, unknownCalls=True), "inconsistent"),
+            (dict(measuredCalls=12, unknownCalls=2), "inconsistent"),
+            (dict(measuredCalls=14), "inconsistent"), (dict(cachedInputTokens=41), "inconsistent"),
+            (dict(outputTokens=None), "inconsistent"),
+        ]:
+            with self.subTest(gap=gap, changes=changes):
+                report = {**usage, **changes}
+                cost = module["token_cost"](report)
+                self.assertEqual(module["usage_gap"](report, cost), gap)
+                self.assertEqual(cost["weighted_tokens"] is None, bool(gap))
+        for report, gap in [({}, "missing_report"), (dict(calls=1, measuredCalls=0), "unclassified")]:
+            self.assertEqual(module["usage_gap"](report, module["token_cost"](report)), gap)
+
     def test_sandbox_counts_require_completed_receipts_and_keep_missing_counts_blank(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["sandbox_counts"]
         row = dict(ok=3, unstaged=1, input_path=1, image_import=0, sheet_import=0, other_import=0,
@@ -295,6 +317,25 @@ sys.exit({exit_code})
                 self.assertEqual([rows[1][k] for k in columns], ["", "", ""])
             self.assertEqual(json.loads((root / "summary.json").read_text())["correct"], 164)
             self.assertNotEqual(score("--attempt", "3").returncode, 0)
+
+            # A delivered answer can have incomplete usage. Keep its score and reject partial costs.
+            path = root / "outcomes" / f'{questions[1]["id"]}.json'
+            delivered = json.loads(path.read_text())
+            delivered["usage"].update(calls=13, measuredCalls=12, unknownCalls=1,
+                                      unreportedCalls=0, cachedInputTokens=None, reason=private)
+            path.write_text(json.dumps(delivered))
+            partial = json.loads(score().stdout)
+            self.assertEqual(partial["correct"], 164)
+            self.assertEqual(partial["usage_gaps"], {"unknown": 1})
+            self.assertEqual(partial["efficiency"]["incomplete_usage"], 1)
+            self.assertIsNone(partial["efficiency"]["weighted_tokens_per_accepted"])
+            with (root / "scores.csv").open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual((rows[0]["usage_gap"], rows[1]["usage_gap"]), ("", "unknown"))
+            self.assertEqual(rows[1]["weighted_tokens"], "")
+            self.assertNotIn(private, (root / "summary.json").read_text())
+            self.assertNotIn(private, (root / "scores.csv").read_text())
+            self.assertEqual(json.loads((retry / "summary.json").read_text())["usage_gaps"], {})
 
 
 if __name__ == "__main__":

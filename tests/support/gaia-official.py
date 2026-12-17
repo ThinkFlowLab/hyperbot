@@ -69,6 +69,31 @@ def token_cost(usage):
             "output_tokens": outputs, "weighted_tokens": weighted}
 
 
+def usage_gap(usage, cost):
+    """Explain a missing task cost with existing SDK counters, even after successful delivery."""
+    if cost["weighted_tokens"] is not None:
+        return ""
+    if not usage:
+        return "missing_report"
+    calls, measured = cost["requests"], usage.get("measuredCalls")
+    if calls is None or type(measured) is not int or not 0 <= measured <= calls:
+        return "inconsistent"
+    if measured < calls:
+        if "unknownCalls" not in usage or "unreportedCalls" not in usage:
+            return "unclassified"
+        unknown, unreported = usage["unknownCalls"], usage["unreportedCalls"]
+        if (any(type(n) is not int or n < 0 for n in (unknown, unreported))
+                or measured + unknown + unreported != calls):
+            return "inconsistent"
+        if unknown and unreported:
+            return "mixed"
+        return "unknown" if unknown else "unreported"
+    if (usage.get("cachedInputTokens") is None and type(usage.get("inputTokens")) is int
+            and usage["inputTokens"] >= 0 and cost["output_tokens"] is not None):
+        return "missing_cache"
+    return "inconsistent"
+
+
 def purpose_costs(usage, buckets):
     purposes = ("agent", "context_compaction", "memory_capture", "reply_opening")
     missing = {f"{key}_{metric}": None for key in purposes for metric in ("calls", "weighted_tokens")}
@@ -285,6 +310,8 @@ def score(directory, partial=False, attempt=1):
             diagnostics.update({k: v for k, v in page_data.items() if v is not None})
             diagnostics["cases_with_failures_data"] += int(page_data["cached_page_failures"] is not None)
             diagnostics["cases_with_retries_data"] += int(page_data["failed_page_retries"] is not None)
+            usage = result.get("usage") or {}
+            cost = token_cost(usage)
             video = Path("browser") / identifier / "browser.webm"
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
                          "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
@@ -294,10 +321,10 @@ def score(directory, partial=False, attempt=1):
                          **page_counts(evidence),
                          **page_data,
                          **attachment_counts(evidence, calls["read_artifact"]),
-                         **token_cost(result.get("usage") or {}),
-                         **purpose_costs(result.get("usage") or {}, result.get("usageByPurpose")),
-                         "model_calls": (result.get("usage") or {}).get("calls", 0), "browser_verified": result.get("browserVerified", False),
-                         "recorded": (results / video).is_file()})
+                         **cost,
+                         **purpose_costs(usage, result.get("usageByPurpose")),
+                         "model_calls": usage.get("calls", 0), "browser_verified": result.get("browserVerified", False),
+                         "recorded": (results / video).is_file(), "usage_gap": usage_gap(usage, cost)})
     if not partial and attempt == 1 and len(rows) != len(questions):
         raise ValueError(f"Missing {len(questions) - len(rows)} result receipts")
     if not partial and not rows:
@@ -308,6 +335,7 @@ def score(directory, partial=False, attempt=1):
     summary = {"efficiency": efficiency(scored), "performance": performance(scored),
                "infrastructure": efficiency([row for row in rows if row["state"] in infrastructure]),
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
+               "usage_gaps": Counter(row["usage_gap"] for row in scored if row["usage_gap"]),
                "failure_timing": failure_timing(failed_at),
                "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
