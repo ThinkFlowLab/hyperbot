@@ -1,6 +1,6 @@
 # Run your first Bot
 
-This tutorial starts a single-user Bot from the v0.0.2 source on macOS or Linux. You will send a message, continue the same conversation and locate the next integration point. For the prebuilt Linux x64 server, follow the [release installation procedure](releases/v0.0.2.md).
+This tutorial starts a single-user Bot from the v0.0.3 source on macOS or Linux. You will send a message, continue the same conversation and locate the next integration point. For the prebuilt Linux x64 server, follow the [release installation procedure](releases/v0.0.3.md).
 
 ## Prerequisites
 
@@ -38,7 +38,7 @@ To practice a tool approval with a local fixture, follow the
 ## Start the personal service
 
 ```sh
-git clone --branch v0.0.2 https://github.com/ThinkFlowLab/hyperbot.git
+git clone --branch v0.0.3 https://github.com/ThinkFlowLab/hyperbot.git
 cd hyperbot
 pnpm install --frozen-lockfile
 pnpm build
