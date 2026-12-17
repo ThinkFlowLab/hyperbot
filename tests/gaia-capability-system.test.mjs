@@ -41,6 +41,10 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
           }
           return res.writeHead(200, { "content-type": "text/plain" }).end("Complete shipping notice received.");
         }
+        if (req.url === "/update") {
+          return res.writeHead(200, { "content-type": "text/plain; charset=utf-8" })
+            .end("Provisional route: Pine Quay.\n" + '🚢 "Route"\n'.repeat(1400) + "Final correction: Cedar Quay.");
+        }
         if (req.url === "/page") {
           return res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
             .end(`<html><title>Public shipping notice</title><body>
@@ -114,7 +118,7 @@ import webpage_reader
 from worker import main
 
 original = webpage_reader.public_response
-routes = ${JSON.stringify(["/page", "/limited", "/data.pdf", "/interrupted", "/station.jsonld", "/cargo.csv",
+routes = ${JSON.stringify(["/page", "/update", "/limited", "/data.pdf", "/interrupted", "/station.jsonld", "/cargo.csv",
   "/inventory", "/manifest"].map(path => source + path))}
 
 @asynccontextmanager
@@ -335,4 +339,29 @@ test("GAIA SDK delivers sandbox output once after approval and honors denial", {
       assert.equal(await (await client.downloadArtifact(files[0].id)).text(), "10");
     }
   }
+});
+
+test("the SDK can read a later source's final correction in one native attachment call", { timeout: 35_000 }, async t => {
+  let reads = 0;
+  const { client, events } = await nativeSystem(t, ({ replies }) => {
+    if (!replies.length) return call("fetch_webpage", { urls: [source + "/page", source + "/update"] });
+    if (replies.length === 1) {
+      const receipt = replies[0].content;
+      const artifact_id = receipt.match(/^Artifact ID: ([a-f0-9-]{36})/)[1];
+      const { pages } = JSON.parse(receipt.slice(receipt.indexOf("\n") + 1));
+      if (pages[1].truncated || !pages[1].tail_offset) return answer("Missing final window");
+      reads++;
+      const next = call("read_artifact", { artifact_id, offset: pages[1].tail_offset });
+      next.tool_calls[0].id = "read-update";
+      return next;
+    }
+    const last = JSON.parse(replies.at(-1).content);
+    return answer(last.next_offset === null ? last.text.match(/Final correction: ([^.]+)/)?.[1] : "Incomplete");
+  }, { webpageFixture: true });
+  const bot = await client.createBot("Notices", "Use the saved updates.");
+  await client.setBotTool(bot.id, "fetch_webpage", true);
+  const run = await client.createRun(bot.id, "Check the end of the second notice.", randomUUID());
+  assert.equal((await finish(client, run)).output, "Cedar Quay");
+  assert.equal(reads, 1);
+  assert.deepEqual(events.sort(), ["/page", "/update"]);
 });

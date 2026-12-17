@@ -65,7 +65,8 @@ async function checkReaders(t, hostReader, nativeReader, longReport = false) {
   store.close();
 
   const requests = [];
-  let artifactId;
+  const seek = nativeReader === "read_hyperbot_artifact";
+  let artifactId, tail;
   const model = await startFakeModel(t, (body, res) => {
     requests.push(body);
     const result = body.messages.filter(message => message.role === "tool").at(-1);
@@ -78,9 +79,11 @@ async function checkReaders(t, hostReader, nativeReader, longReport = false) {
       reply = call("batch-read", "fetch_webpage", { urls: ["https://example.net/a", "https://example.net/b"] });
     } else if (nth === 2) {
       artifactId = result?.content.match(/^Artifact ID: ([a-f0-9-]{36})/)?.[1];
+      const summary = JSON.parse(result.content.slice(result.content.indexOf("\n") + 1));
+      tail = summary.pages[1].tail_offset;
       reply = call("after-batch", "web_search", { queries: ["Find the next source"] });
     } else if (nth === 3) {
-      reply = call("native-read", nativeReader, { artifact_id: artifactId });
+      reply = call("native-read", nativeReader, { artifact_id: artifactId, offset: tail });
     } else if (nth === 4) {
       reply = call("host-read", hostReader, { host_path: "report.md" });
     } else if (longReport) {
@@ -108,7 +111,8 @@ async function checkReaders(t, hostReader, nativeReader, longReport = false) {
   };
   const pagePlugin = webSearchToolPlugin({ nativeReader: true });
   const reader = { async readWebpage(url) {
-    return { status: "ok", url, title: "Fixture", text: "Web evidence", truncated: false };
+    const text = seek ? "Earlier text. ".repeat(600) + "Web evidence " + url : "Web evidence";
+    return { status: "ok", url, title: "Fixture", text, truncated: false };
   } };
   const webTools = { ...pagePlugin, activate(host) {
     return pagePlugin.activate({ ...host, get: (service) => service.id === agentServices.runtime.id ? reader : host.get(service) });
@@ -152,6 +156,10 @@ async function checkReaders(t, hostReader, nativeReader, longReport = false) {
   assert.ok(artifactId);
   const outputFor = (id) => requests.at(-1).messages.find(message => message.role === "tool" && message.tool_call_id === id)?.content;
   assert.match(outputFor("native-read"), /Web evidence/);
+  if (seek) {
+    assert(tail > 12_000);
+    assert(JSON.parse(outputFor("native-read")).text.includes("Web evidence https://example.net/b"));
+  } else assert.equal(tail, undefined);
   if (longReport) {
     assert(pages.length > 1);
     assert.equal(new Set(pages.map(page => page.result_id)).size, 1);

@@ -579,6 +579,21 @@ the native result when offered. Each read still checks task access. Follow
 `next_offset` for additional text and check each source's status and truncation
 flag. Use an available sandbox for calculations that need code.
 
+Long batch receipts can include positions in the saved JSON file. To
+read a specific source, pass its `pages[i].offset` as the attachment
+reader's `offset`. To inspect the last 1,000 characters of that entry,
+pass its `tail_offset` instead. The final entry's window includes the
+closing bracket. For example, a notice might put a route correction at
+the end. Verify the requested URL and check `truncated` before treating
+the saved ending as the end of the source.
+
+Positions count Unicode code points in the serialized file, including
+JSON escapes. The reader can return fragments of a JSON record. For
+the entire file, start at zero and follow `next_offset`. Failed sources
+have no positions. The receipt omits starts beyond 100,000 and redundant
+tail positions. If a position is absent, use ordinary paging or pass the
+file ID to an authorized sandbox for a full-file calculation.
+
 On HTML pages without an explicit main region, the Worker groups sibling
 articles in the same body, section or div before Agent Core selects the
 main text. This keeps later updates and intervening labels in reading order.

@@ -13,7 +13,10 @@ A long inline webpage hid its truncation flag after the text. Reading the
 cached preview again suggested changing sources even when a longer read
 was available. Exercise both paths and a complete paged control with the
 [web reader regression](../../tests/web-search.test.mjs) using
-`node --test tests/web-search.test.mjs`.
+`node --test tests/web-search.test.mjs`. A second issue appeared when
+a later notice required reading every preceding record. Verify that
+the [SDK](../../tests/gaia-capability-system.test.mjs) can reach the end
+of the second entry in one native read, including escaped Unicode text.
 
 ## Keep usage coverage separate from execution status
 

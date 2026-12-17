@@ -491,3 +491,32 @@ test("record versions track nested fields, retain array order and stay scoped to
   assert.equal(await check([before], "other"), 1);
   assert.equal(await check([after], "feed", "second"), 1);
 });
+
+test("batch offsets address serialized Unicode records within the native reader limit", async () => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const urls = ["one", "missing", "two", "huge", "beyond"].map(path => "https://example.net/" + path);
+  const read = async url => {
+    if (url === urls[1]) return { status: "unavailable", reason: "timeout", text: "" };
+    const text = url === urls[3] ? "a".repeat(100_000) : '🌲"\\\n湖'.repeat(1200) + url;
+    return { status: "ok", url, title: "📚", text, truncated: url === urls[2] };
+  };
+  const batch = await fetchPages(read, new ResearchSessions().forRun("fixture"), 5, { urls }, AbortSignal.timeout(2000));
+  const { pages, next } = JSON.parse(batch.content);
+  const raw = batch.artifact.bytes.toString();
+  const rows = JSON.parse(raw);
+  assert.equal(raw, JSON.stringify(rows));
+  assert.match(next, /tail_offset/);
+  for (const i of [0, 2]) {
+    const { offset, tail_offset } = pages[i];
+    const chars = [...raw];
+    assert.equal(chars.slice(offset, tail_offset + 1000).join(""), JSON.stringify(rows[i]));
+    assert(chars.slice(tail_offset, tail_offset + 1000).join("").includes(urls[i]));
+  }
+  assert.equal(pages[2].truncated, true);
+  assert.equal(pages[1].offset, undefined);
+  assert(pages[3].offset < 100_000);
+  assert.equal(pages[3].tail_offset, undefined);
+  assert.equal(pages[4].offset, undefined);
+  assert.equal(pages[4].tail_offset, undefined);
+});
