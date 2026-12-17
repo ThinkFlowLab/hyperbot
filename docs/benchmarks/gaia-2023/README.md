@@ -11,6 +11,20 @@ Older receipts without this field count as unknown. A measured call can
 precede a later tool or execution failure. Check the run error counts and
 delivery totals separately. The score and cost gates still include failures.
 
+Use `failure_timing.peak_60s` to compare a burst of failures with isolated
+failures. It counts the largest number of failed runs observed by the
+browser harness in any half-open 60-second window within this attempt.
+Two observations exactly 60 seconds apart fall in separate windows.
+The counter excludes incorrect replies, cancellations and harness errors.
+Individual observation times stay in private receipts.
+
+`failure_timing.timed` counts failures with valid observation times.
+The peak is zero when nothing failed and null if any failure lacks a time.
+Older summaries may omit the object entirely. A high peak identifies
+temporal concentration. Check the last-call categories before attributing
+a cause. `with_model_calls` counts tasks with at least one admitted model
+call. See `efficiency.incomplete_usage` for gaps in cost measurement.
+
 ## Attribute model usage by purpose
 
 For each task in `scores.csv`, compare `agent_calls` and

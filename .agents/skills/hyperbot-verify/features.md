@@ -31,6 +31,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GAIA search diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Reconcile DSH and JSON outcomes with completed calls. Separate partial evidence from repeats and keep private sources out of exports. |
 | GAIA | `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
 | GAIA failure diagnostics | `node --test tests/usage.test.mjs tests/gaia-run-evidence.test.mjs`, `python tests/support/worker-stream.test.py`, `python tests/support/gaia-official.test.py` | Provider rejection category, last Agent call scope and redacted totals |
+| GAIA failure timing | `python3 tests/support/gaia-official.test.py` and `python3 tests/support/check-gaia-gate.test.py` | Concurrent completions, rolling windows, unknown legacy timing, private observations and separate admission and cost counts |
 | Agent Core windows | `.venv/bin/python tests/support/tool-effect-policy.test.py` and `node --test tests/persistent-agent.test.mjs` | Concurrent read and write retention, window rollover and cold resume |
 | Fresh local install | `node --test tests/headless.test.mjs` and `pnpm try:minimal` | Standard and fresh readiness deadlines, setup duration, Worker startup and verified fixture reply |
 | Distribution | `python3 tests/support/release-docs.test.py` | Check the [release matrix](../../../tests/support/release-acceptance.json) against CI for the exact commit |

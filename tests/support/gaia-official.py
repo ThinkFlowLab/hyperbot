@@ -191,6 +191,19 @@ def page_diagnostics(evidence):
     return counts
 
 
+def failure_timing(observations):
+    """Only publish counts. Concurrent tasks may finish out of manifest order."""
+    times = sorted(t for t in observations if type(t) is int and t > 0)
+    if len(times) != len(observations):
+        return {"timed": len(times), "peak_60s": None}
+    start = peak = 0
+    for end, time in enumerate(times):
+        while time - times[start] >= 60_000:
+            start += 1
+        peak = max(peak, end - start + 1)
+    return {"timed": len(times), "peak_60s": peak}
+
+
 def score(directory, partial=False, attempt=1):
     results = directory if attempt == 1 else directory / "attempts" / str(attempt)
     provenance_path = results / "provenance.json"
@@ -208,6 +221,7 @@ def score(directory, partial=False, attempt=1):
     levels = {level: {"correct": 0, "total": total, "finished": 0} for level, total in LEVEL_COUNTS.items()}
     states, errors, tools = Counter(), Counter(), Counter()
     failed_calls = Counter()
+    failed_at = []
     research, tool_failures, delivery = Counter(), Counter(), Counter()
     web_reads = {}
     diagnostics = Counter(cases_with_failures_data=0, cases_with_retries_data=0)
@@ -237,6 +251,7 @@ def score(directory, partial=False, attempt=1):
                 error = result.get("error")
                 errors[error if error in ERROR_CODES else state] += 1
             if state == "failed":
+                failed_at.append(result.get("failureObservedMs"))
                 call = result.get("lastAgentCall")
                 failed_calls[call if isinstance(call, str) and LAST_CALL.fullmatch(call) else "unknown"] += 1
             calls = Counter(tool["name"] for tool in result.get("tools", []) if tool["status"] == "complete")
@@ -280,6 +295,7 @@ def score(directory, partial=False, attempt=1):
     summary = {"efficiency": efficiency(scored), "performance": performance(scored),
                "infrastructure": efficiency([row for row in rows if row["state"] in infrastructure]),
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
+               "failure_timing": failure_timing(failed_at),
                "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
                "page_diagnostics": diagnostics,

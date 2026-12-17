@@ -13,7 +13,7 @@ def check(summary, floor):
     if summary["total"] != 165 or summary["finished"] != 165:
         raise ValueError("GAIA did not finish all 165 questions")
     if summary["with_model_calls"] != 165:
-        raise ValueError("GAIA did not record real model usage for all 165 questions")
+        raise ValueError("GAIA did not record model admissions for all 165 questions")
     if summary["states"].get("harness_error", 0):
         raise ValueError("The GAIA browser harness recorded errors")
     if summary.get("browser_verified") != summary["states"].get("succeeded", 0):
@@ -39,7 +39,14 @@ if __name__ == "__main__":
     floor = int(os.environ.get("HYPERBOT_GAIA_MIN_CORRECT") or "0")
     label = (f'GAIA 2023 validation scored **{result["correct"]}/{result["total"]}**. '
              f'{result["browser_verified"]} replies were verified in Chromium. '
-             f'{result["with_model_calls"]} cases recorded model usage.\n')
+             f'{result["with_model_calls"]} cases had an admitted model call.\n')
+    if failures := result["states"].get("failed", 0):
+        timing = result.get("failure_timing", {})
+        peak = timing.get("peak_60s")
+        observed = "peak unavailable"
+        if timing.get("timed") == failures and type(peak) is int and 1 <= peak <= failures:
+            observed = f"peak of {peak} in a rolling minute"
+        label += f"Failed runs observed by the browser harness: {failures} ({observed}).\n"
     if cost := result.get("efficiency"):
         ratio = cost["weighted_tokens_per_accepted"]
         value = "unavailable" if ratio is None else f"{ratio:,.2f}"
