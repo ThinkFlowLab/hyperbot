@@ -165,6 +165,18 @@ Unicode character. Keep the original `result_id` and pass each returned
 `next_offset` to `read_tool_result` until the offset is null. Offsets count
 UTF-16 code units. The server checks access against the current run.
 
+To locate a passage without another provider call, pass a literal phrase
+to `read_tool_result`, for example
+`{ "result_id": "<returned ID>", "offset": 0, "find": "Batch [7]" }`.
+Search is case insensitive and accepts 1 to 80 characters, including
+at least one non-whitespace character. Start at zero to include matches
+across a page boundary. The returned page includes up to 64 preceding
+UTF-16 units of context, adjusted at a surrogate pair. Pass its
+`next_offset` without `find` to continue reading, or with `find` to search
+the remaining text. A `not_found` status covers only the stored text from
+that offset. The original source may contain more. The same run, attempt,
+completion and size checks apply to both modes.
+
 For a directory of bundles, register this plugin in the same extension. Each direct subdirectory must match its Skill name.
 
 ```js

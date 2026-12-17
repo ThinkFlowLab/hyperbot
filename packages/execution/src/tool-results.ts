@@ -12,10 +12,11 @@ export type ToolResultLimits = { inlineLimit?: number; hostInlineLimit?: number;
 
 const definition = {
   name, version: "1", effect: "read",
-  description: "Read the next page of a long result from this task. Use the exact result_id and next_offset returned by the previous tool, and stop when next_offset is null.",
+  description: "Page a long result from this task using result_id and next_offset as offset. Stop at null. For a known label or identifier, set find to its literal text (case insensitive) and offset to 0 or a later position. This searches stored text only.",
   parameters: { type: "object", additionalProperties: false, required: ["result_id", "offset"], properties: {
     result_id: { type: "string", pattern: "^[a-f0-9-]{36}$" },
     offset: { type: "integer", minimum: 0, maximum: maxStoredToolResult },
+    find: { type: "string", minLength: 1, maxLength: 80, pattern: "\\S" },
   } },
 } satisfies ToolDefinition;
 
@@ -83,11 +84,21 @@ export class ToolResultPages implements ScopedToolProvider {
     const id = String(parameters.result_id);
     const completed = this.store.tools.completedCall?.(runId, id);
     const result = completed ? completed.content : this.store.tools.completedResult(runId, id);
-    const offset = Number(parameters.offset);
+    let offset = Number(parameters.offset);
     const limits = this.store.hostExecutionRequest?.(runId)?.toolResultLimits;
     const inlineLimit = effectiveInlineLimit(limits, Boolean(completed?.hostWait));
-    return { content: result && result.length > inlineLimit && offset < result.length
-      ? page(id, result, offset, limits)
-      : JSON.stringify({ error: "tool_result_unavailable", message: "Use a result ID and offset reported by a tool in this task." }) };
+    if (!result || result.length <= inlineLimit || offset >= result.length) {
+      return { content: JSON.stringify({ error: "tool_result_unavailable", message: "Use a result ID and offset reported by a tool in this task." }) };
+    }
+    if (typeof parameters.find === "string") {
+      // Match on the original string. Lowercasing can change UTF-16 offsets.
+      const literal = parameters.find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const hit = result.slice(offset).search(new RegExp(literal, "iu"));
+      if (hit < 0) return { content: JSON.stringify({ status: "not_found", result_id: id,
+        message: "No match in the stored text from this offset. Try another term or continue paging." }) };
+      // Even with JSON control escapes, the prefix and match must fit a 1 KiB reply.
+      offset = endAt(result, offset + Math.max(0, hit - 64));
+    }
+    return { content: page(id, result, offset, limits) };
   }
 }

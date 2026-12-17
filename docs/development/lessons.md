@@ -115,6 +115,16 @@ grants](../../tests/web-search.test.mjs).
   to check both queries, shared visibility, provider exclusions and the
   original ordering for automatic recall.
 
+## Locating a passage in a stored result
+
+A long report hid its final receipt behind multiple pages. A second fixture
+placed similar station labels far apart with punctuation in both labels.
+Verify that a literal search finds the intended passage while ordinary
+pagination stays intact. Run
+`node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs`
+for [offset and size controls](../../tests/tool-results.test.mjs) and
+[approval and run isolation](../../tests/tool-discovery.test.mjs).
+
 ## Live code delivery and follow-up instructions
 
 The final code delivery receipt ended with a full-width period in

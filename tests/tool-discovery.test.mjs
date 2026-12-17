@@ -11,6 +11,7 @@ test("Agent Core discovers authorized app tools and retains write approval and r
   const directory = await testDirectory(t, "hyperbot-search-tools-");
   const name = "workspace_export_report";
   const requests = [];
+  let previousResult;
   const { url } = await startFakeModel(t, (body, response) => {
     const tools = body.tools?.map(tool => tool.function.name) ?? [];
     const replies = body.messages.filter(message => message.role === "tool");
@@ -19,7 +20,10 @@ test("Agent Core discovers authorized app tools and retains write approval and r
     }] });
     requests.push({ tools, replies });
     let message;
-    if (!replies.length) message = call("tool_search", { query: name, limit: 1 });
+    if (previousResult) {
+      message = !replies.length ? call("read_tool_result", { result_id: previousResult, offset: 0, find: "Batch" })
+        : { role: "assistant", content: "Checked result access." };
+    } else if (!replies.length) message = call("tool_search", { query: name, limit: 1 });
     else if (replies.length === 1) message = call(name, {});
     else if (replies.length === 2) {
       const content = replies.at(-1).content;
@@ -27,8 +31,12 @@ test("Agent Core discovers authorized app tools and retains write approval and r
         const { result_id, next_offset } = JSON.parse(content);
         message = call("read_tool_result", { result_id, offset: next_offset });
       } else message = { role: "assistant", content: "Could not page the result." };
+    } else if (replies.length === 3) {
+      const { result_id, next_offset } = JSON.parse(replies.at(-1).content);
+      message = call("read_tool_result", { result_id, offset: next_offset, find: "Batch [7]" });
     } else {
-      const found = replies.at(-1).content.includes("continuation sentinel");
+      const found = replies.at(-2).content.includes("continuation sentinel")
+        && replies.at(-1).content.includes("batch [7] delivered");
       message = { role: "assistant", content: found ? "Read the rest of the result." : "Missing continuation." };
     }
     modelReply(response, body, message, { id: `discovery-${requests.length}`, model: "test-model" });
@@ -47,7 +55,7 @@ test("Agent Core discovers authorized app tools and retains write approval and r
               discovery: "deferred", effect: name === target ? "write" : "read", parameters: { type: "object", properties: {}, additionalProperties: false },
             }}));
           },
-          async execute() { return { content: "x".repeat(3100) + "continuation sentinel" + "x".repeat(7100) }; },
+          async execute() { return { content: "x".repeat(3100) + "continuation sentinel" + "x".repeat(7100) + "batch [7] delivered" }; },
         });
       },
     }] };
@@ -86,6 +94,10 @@ test("Agent Core discovers authorized app tools and retains write approval and r
   await client.resolveAction(approval.id, { decision: "approve" });
   const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(12_000));
   assert.equal(result.output, "Read the rest of the result.", worker.diagnostics());
+  assert.equal(requests.length, 5);
+  const receipts = requests.at(-1).replies.slice(1).map(reply => JSON.parse(reply.content));
+  assert.equal(new Set(receipts.map(page => page.result_id)).size, 1);
+  assert.equal(receipts.at(-1).next_offset, null);
   assert(requests[2].tools.includes(name), "the discovered tool should survive a host-tool resume");
   assert(!requests[2].tools.includes("workspace_read_field_0"));
   assert.equal((await Array.fromAsync(client.events(run.id))).filter(({ type }) => type === "action.required").length, 1);
@@ -95,6 +107,12 @@ test("Agent Core discovers authorized app tools and retains write approval and r
   assert.equal(afterApproval.at(-1)?.state, "succeeded");
   assert.deepEqual(await Array.fromAsync(client.executionEvents(run.id)), [...beforeApproval, ...afterApproval]);
   assert(!JSON.stringify(afterApproval).includes("continuation sentinel"), "execution metadata must exclude tool output");
+  previousResult = receipts[0].result_id;
+  const other = await client.createRun(bot.id, "Check a previous result.", "check-previous-result");
+  const checked = await client.waitForRun(other.id, undefined, AbortSignal.timeout(12_000));
+  assert.equal(checked.output, "Checked result access.");
+  assert.match(requests.at(-1).replies.at(-1).content, /tool_result_unavailable/);
+  assert.doesNotMatch(requests.at(-1).replies.at(-1).content, /delivered/);
 });
 
 test("one Agent Core search selects MCP, app and local schemas in a mixed catalog", { timeout: 40_000 }, async t => {
