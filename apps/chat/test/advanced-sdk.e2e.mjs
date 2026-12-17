@@ -80,6 +80,14 @@ test("HX-49 lost SDK response keeps one handover run and artifact across restart
   t.diagnostic(JSON.stringify({ runId: accepted.id, messageId: replay.message.id, artifactId: artifact.id }));
 });
 
+async function beforeTruncation(events) {
+  const complete = [];
+  await assert.rejects(async () => {
+    for await (const event of events) complete.push(event);
+  }, { status: 502, code: "incomplete_event" });
+  return complete;
+}
+
 test("HX-50 interrupted UTF-8 and action streams replay from independent cursors", { timeout: 25_000 }, async (t) => {
   const preview = "Packing 📦 the report";
   const { address, client } = await fixture(t, {
@@ -106,9 +114,9 @@ test("HX-50 interrupted UTF-8 and action streams replay from independent cursors
   ]));
   const first = await client.sendMessage(conversation.id, "Approve the report", randomUUID());
   const action = await pendingAction(client, first.id);
-  const truncated = await Array.fromAsync(proxy.conversationEvents(conversation.id, snapshot.eventCursor, AbortSignal.timeout(8_000)));
+  const truncated = await beforeTruncation(proxy.conversationEvents(conversation.id, snapshot.eventCursor, AbortSignal.timeout(8_000)));
   assert.deepEqual(truncated.map(({ state }) => state), ["queued", "running"]);
-  const truncatedInbox = await Array.fromAsync(proxy.actionEvents(inbox.eventCursor, AbortSignal.timeout(8_000)));
+  const truncatedInbox = await beforeTruncation(proxy.actionEvents(inbox.eventCursor, AbortSignal.timeout(8_000)));
   assert.deepEqual(truncatedInbox, []);
 
   const reopened = new HyperbotClient(address, token);
@@ -121,7 +129,7 @@ test("HX-50 interrupted UTF-8 and action streams replay from independent cursors
 
   const last = truncated.at(-1).id;
   // Simulate the workbench restoring a cursor saved one event before the disconnect.
-  const interrupted = await Array.fromAsync(proxy.conversationEvents(conversation.id, last - 1, AbortSignal.timeout(8_000)));
+  const interrupted = await beforeTruncation(proxy.conversationEvents(conversation.id, last - 1, AbortSignal.timeout(8_000)));
   assert.equal(interrupted[0].id, last);
   assert(!interrupted.some(({ state }) => state === "succeeded"));
   const ended = ({ runId, state }) => runId === second.id && state === "succeeded";

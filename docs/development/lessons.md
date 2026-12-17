@@ -7,6 +7,17 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Advanced fixtures after contract changes
+
+[The scheduled run](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50126457881/job/154561988695)
+caught two stale assumptions. HX-50 expected a clean end after an incomplete
+frame. HX-36 relied on file padding to force pagination after the reader began
+returning complete short extracts. The [reference job](../../.github/workflows/reference-e2e.yml)
+now checks both on pull requests and main pushes. After building Chat, run
+`node --test --test-name-pattern='^HX-(36|50) ' apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-product-office.e2e.mjs`.
+Verify both cursors against uninterrupted streams and the exported page against
+the original PDF.
+
 ## Links and cells without text
 
 The native HTML reader dropped a download link whose only label was an
