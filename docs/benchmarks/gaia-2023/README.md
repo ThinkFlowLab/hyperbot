@@ -115,6 +115,30 @@ can be deliberate and does not establish that the tool returned identical
 content. Blank columns mean the breakdown is missing or inconsistent with
 the completed call count. Earlier runs cannot be classified from totals alone.
 
+## Inspect sandbox results
+
+A completed tool call can return a failed script. For each task,
+`sandbox_calls` in `scores.csv` counts completed `sandbox_python`,
+`sandbox_python_file` and `sandbox_bash` receipts. Each contributes to one
+column ending in `_sandbox_calls`.
+
+| Prefix | Observation |
+| --- | --- |
+| `ok` | The script exited with zero. Check the delivered answer separately. |
+| `image_import`, `sheet_import`, `other_import` | A nonzero exit reported a missing PIL, openpyxl or other Python module. |
+| `unstaged`, `input_path` | A nonzero exit reported a missing input path with zero or at least one staged file, respectively. |
+| `nonzero` | Another unsuccessful script exit. |
+| `timed_out`, `install_failed`, `tool_error` | The sandbox reported a timeout, package installation failure or another known tool error. |
+| `unknown` | A receipt could not be classified. |
+
+The counters use exit codes and bounded error messages as diagnostic
+signals. Truncation or script-generated text can affect the classification.
+The export contains no filenames, scripts, package names or stderr in these
+fields. Denied and failed dispatches stay in the existing tool failure counts.
+Blank breakdowns indicate missing or inconsistent data. Check
+`sandbox_diagnostics.cases_with_data` in `summary.json` against `finished`
+before comparing attempts. A measured task can have zero sandbox calls.
+
 ## Cost per accepted answer
 
 For each attempt, `scores.csv` reports admitted requests, uncached input,
