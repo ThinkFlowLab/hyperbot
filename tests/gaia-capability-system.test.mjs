@@ -46,6 +46,10 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
             .end(`<html><title>Public shipping notice</title><body>
               <article><p>Verified shipping mark GAIA-407.</p></article>
               <article><p>Correction: route via <a href="/port">Alder Quay</a>.</p></article>
+              <article><table><caption>Cargo (kg)</caption>
+                <tr><th>Region</th><th>Port</th><th>Mass</th></tr>
+                <tr><td rowspan="2">North</td><td>Pine</td><td>0</td></tr>
+                <tr><td>Alder</td><td>84</td></tr></table></article>
               <aside><article>Unrelated route</article></aside></body></html>`);
         }
         if (req.url === "/data.pdf") {
@@ -150,6 +154,14 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
       next.tool_calls[0].id = "attempt-" + replies.length;
       return next;
     }
+    if (input.includes("cargo")) {
+      if (!replies.length) return call("fetch_webpage", { url: source + "/page" });
+      const { text } = JSON.parse(replies.at(-1).content).untrustedPage;
+      const row = text.split("\n").find(line => line.includes("Alder |"));
+      const mass = row?.split(" | ")[2];
+      const unit = text.match(/Cargo \((\w+)\)/)?.[1];
+      return answer(mass && unit ? mass + " " + unit : "Missing cargo data");
+    }
     if (input.includes("correction")) {
       if (!replies.length) return call("fetch_webpage", { url: source + "/page" });
       const { untrustedPage } = JSON.parse(replies.at(-1).content);
@@ -178,6 +190,7 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   const pages = await (await client.downloadArtifact(batch.id)).json();
   assert.equal(pages[0].status, "ok");
   assert.match(pages[0].untrustedPage.text, /GAIA-407/);
+  assert.match(pages[0].untrustedPage.text, /Cargo \(kg\)\s+Region \| Port \| Mass\s+North \| Pine \| 0\s+\[same as above\] \| Alder \| 84/);
   assert.match(pages[0].untrustedPage.text, /Correction: route via\s+\[Alder Quay\]/);
   assert.doesNotMatch(pages[0].untrustedPage.text, /Unrelated route/);
   assert.deepEqual(pages.slice(1).map(({ status, reason, httpStatus, untrustedPage }) =>
@@ -199,6 +212,9 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   const notice = await client.createRun(granted.id, "Check the route correction.", randomUUID());
   assert.equal((await finish(client, notice)).output, "Alder Quay");
   assert.deepEqual(events.slice(5), ["/page"]);
+  const cargo = await client.createRun(granted.id, "Find the Alder cargo mass and unit.", randomUUID());
+  assert.equal((await finish(client, cargo)).output, "84 kg");
+  assert.deepEqual(events.slice(6), ["/page"]);
 });
 
 test("GAIA SDK delivers sandbox output once after approval and honors denial", {

@@ -514,6 +514,13 @@ main text. This keeps later updates and intervening labels in reading order.
 The truncation flag describes the size limits on the selected text and
 response body. A page can still contain other sections outside the selection.
 
+For non-nested HTML tables the Worker keeps the caption and marks merged
+positions with `[same as above]` or `[same as left]`. Follow those markers
+to the original cell. Count a merged total only once. Row spans end at the
+row group boundary. The Worker inserts at most 4,096 placeholders per page.
+If spans overlap, are invalid or exceed the remaining allowance, the reader
+warns that column positions are unresolved and leaves that table unexpanded.
+
 An unavailable page with `retryable: true` had a timeout or transport failure.
 If the source matters, request the same URL again. The plugin allows one
 explicit retry per cached URL. It reports `retried: true` on that attempt.
