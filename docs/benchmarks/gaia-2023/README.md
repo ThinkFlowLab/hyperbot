@@ -25,6 +25,29 @@ temporal concentration. Check the last-call categories before attributing
 a cause. `with_model_calls` counts tasks with at least one admitted model
 call. See `efficiency.incomplete_usage` for gaps in cost measurement.
 
+## Diagnose incomplete cost measurements
+
+An accepted reply can still lack a complete cost. Check `summary.json` for
+`usage_gaps`. Each affected scored task counts once. The sum equals
+`efficiency.incomplete_usage`. The appended `usage_gap` column in `scores.csv`
+also covers infrastructure rows. It is empty for a measured cost. Older
+exports may lack both fields.
+
+| Task classification | Evidence from the SDK usage totals |
+| --- | --- |
+| `missing_report` | No usage report was available. |
+| `unknown` | At least one admitted call reported unknown usage. This can include a failed request. |
+| `unreported` | At least one admitted call has no usage receipt. |
+| `mixed` | Both unknown and unreported calls occurred. |
+| `missing_cache` | All calls have measurements and token totals, but the cache count is absent. |
+| `unclassified` | The report lacks the counters needed to separate the two kinds of missing usage. |
+| `inconsistent` | Counts do not reconcile or required values are invalid. |
+
+Check missing calls before cache counts. The SDK can omit the cache total
+when an admitted call lacks a measurement. Denied calls are outside that
+denominator. A zero cache count is valid. A missing cost still blocks the
+comparison. These categories do not identify a specific provider error.
+
 ## Attribute model usage by purpose
 
 For each task in `scores.csv`, compare `agent_calls` and

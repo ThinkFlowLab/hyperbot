@@ -7,6 +7,15 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Keep usage coverage separate from execution status
+
+[Dec 15](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49619181369)
+had 66 incomplete measurements, while the [Dec 17 first pass](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50129211995)
+had one on a correct, delivered task. A failed-run diagnostic cannot cover
+both. Exercise the [usage gap checks](../../tests/support/gaia-official.test.py)
+with `python3 tests/support/gaia-official.test.py` and the unchanged
+comparison gate with `python3 tests/support/check-gaia-gate.test.py`.
+
 ## State the expected shape of a document reply
 
 HB-076 previously returned a paraphrase after a successful save.
