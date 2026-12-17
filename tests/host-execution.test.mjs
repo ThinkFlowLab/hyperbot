@@ -638,6 +638,25 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   await client.resolveHostTool(serial.externalId, secondSerial.wait.callId, { ok: true, content: "Serial two", claimant: serialClaimant });
   assert.equal((await client.waitForRun(serial.run.id, undefined, AbortSignal.timeout(8_000))).output, "Serial one | Serial two");
 
+  await assert.rejects(client.submitHostExecution({
+    ...parallelRequest, externalId: "bad-host-inline-limit",
+    toolResultLimits: { inlineLimit: 24_576, hostInlineLimit: 512 },
+  }), { status: 400 });
+  const hostInline = await client.submitHostExecution({
+    ...parallelRequest, externalId: "host-inline-limit", input: "Run two serial host tools.",
+    toolResultLimits: { inlineLimit: 1_024, hostInlineLimit: 32_768, pageSize: 1_024 },
+  });
+  const largeHostPayload = Array.from({ length: 300 }, (_, index) => `rec-${String(index).padStart(3, "0")}`).join(" ");
+  const firstInlineWait = await waiting(client, hostInline.externalId);
+  await client.claimHostTool(hostInline.externalId, firstInlineWait.wait.callId, serialClaimant);
+  await client.resolveHostTool(hostInline.externalId, firstInlineWait.wait.callId, { ok: true, content: largeHostPayload, claimant: serialClaimant });
+  const secondInlineWait = await waiting(client, hostInline.externalId, firstInlineWait.id);
+  await client.claimHostTool(hostInline.externalId, secondInlineWait.wait.callId, serialClaimant);
+  await client.resolveHostTool(hostInline.externalId, secondInlineWait.wait.callId, { ok: true, content: largeHostPayload, claimant: serialClaimant });
+  const hostInlineRun = await client.waitForRun(hostInline.run.id, undefined, AbortSignal.timeout(8_000));
+  assert.equal(hostInlineRun.state, "succeeded", hostInlineRun.error ?? undefined);
+  assert.equal(hostInlineRun.output, `${largeHostPayload} | ${largeHostPayload}`);
+
   const finalized = await client.submitHostExecution({
     ...parallelRequest, externalId: "host-budget-finalization", input: "Finalize when host budget ends.",
     budget: { maxModelCalls: 5 },
