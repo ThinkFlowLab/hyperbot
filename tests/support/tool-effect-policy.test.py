@@ -26,6 +26,16 @@ def read_scope(*names):
 
 
 class BatchReadTests(unittest.TestCase):
+    def test_paged_read_keeps_the_exact_envelope_and_scopes_the_hint(self):
+        for tool, flag, expected in (("fetch_webpage", True, "no_new_evidence"),
+                                     ("fetch_webpage", 1, "returned_content"),
+                                     ("other_reader", True, "returned_content")):
+            text = json.dumps({"status": "partial", "result_id": "id", "text": "📕", "next_offset": 2,
+                               "noNewEvidence": flag}, ensure_ascii=False)
+            message = read_evidence.read_receipt_message("run", tool, "call", True, text)
+            self.assertEqual(message.content, text)
+            self.assertEqual(message.metadata[read_evidence.RECEIPT_KEY]["status"], expected)
+
     def test_only_complete_web_batches_mark_a_stall(self):
         header = "Artifact ID: 12345678-1234-1234-1234-123456789abc\n"
         stale = {"status": "ok", "evidence": {"new": 0}}

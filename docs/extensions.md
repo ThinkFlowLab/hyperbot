@@ -488,6 +488,13 @@ A single fresh page breaks the streak. An incomplete summary cannot
 establish that a batch made no progress. The model still receives the
 original attachment ID and JSON, and can inspect the saved pages.
 
+For a long result, the webpage plugin evaluates the full read before
+pagination. The first page carries `noNewEvidence: true` when the entire
+read added nothing. A cached preview of a longer batch response also adds
+nothing. A change beyond the first slice can reset the reminder. Continue
+reading with `read_tool_result` using the returned ID and offset. Reading
+the next slice never counts as another lookup.
+
 For JSON arrays and the `notes`, `results` and `items` collections,
 `evidence.new` counts newly observed record versions at the same origin
 and path within a run. Reordering object keys or repeating an overlapping

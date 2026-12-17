@@ -12,6 +12,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |
 | Saved preferences and specialist assignments | `node --test tests/agent-capabilities.test.mjs tests/subagents.test.mjs` | Revision after a stale turn, focused retrieval, isolated assignment and identifier guidance |
 | Web research | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` and `python tests/support/tool-effect-policy.test.py` | Repeated and unavailable batches trigger a reminder, fresh evidence resets it and attachment receipts stay intact |
+| Paged webpage reads | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs tests/tool-results.test.mjs` | Cached previews and new page IDs cannot reset a stall. A change beyond the first slice does. |
 | Record revisions | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` | Updated JSON values reset a stall even with the same ID. Reordered keys remain duplicates. |
 | Webpage recovery | `node --test tests/web-search.test.mjs tests/web-read-progress.test.mjs tests/gaia-capability-system.test.mjs` | Recover a broken body once. Retain refusals, shared budgets and duplicate suppression. |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |

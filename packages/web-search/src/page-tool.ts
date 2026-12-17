@@ -20,7 +20,7 @@ function recordKey(record: unknown) {
   });
 }
 
-function evidenceDelta(text: string, route: string, progress: ResearchProgress) {
+function evidenceDelta(text: string, route: string, progress: ResearchProgress, reused: boolean) {
   let records: string[] | undefined;
   try {
     const value = JSON.parse(text);
@@ -28,6 +28,9 @@ function evidenceDelta(text: string, route: string, progress: ResearchProgress) 
     records = rows?.map(recordKey);
   } catch { /* Compare HTML, truncated JSON and excessively nested records as text. */ }
   const keys = records ?? (text.trim() ? [text.trim()] : []);
+  // A cached preview may have a different digest from its full batch body.
+  const kind = records ? "records" : "body";
+  if (reused) return { kind, observed: keys.length, new: 0 };
   let added = 0;
   for (const key of keys) {
     const digest = createHash("sha256").update(route).update(records ? "\0record\0" : "\0body\0").update(key).digest("hex");
@@ -36,7 +39,7 @@ function evidenceDelta(text: string, route: string, progress: ResearchProgress) 
     progress.evidence.add(digest);
     added++;
   }
-  return { kind: records ? "records" : "body", observed: keys.length, new: added };
+  return { kind, observed: keys.length, new: added };
 }
 
 export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWebpage"]>, progress: ResearchProgress,
@@ -81,7 +84,7 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     }
     const page = await pending;
     signal.throwIfAborted();
-    const evidence = page.status === "ok" ? evidenceDelta(page.text, source.origin + source.pathname, progress) : undefined;
+    const evidence = page.status === "ok" ? evidenceDelta(page.text, source.origin + source.pathname, progress, !!earlier) : undefined;
     return { status: page.status, reason: page.reason ?? undefined, httpStatus: page.httpStatus ?? undefined, evidence,
       ...(page.status === "unavailable" && { retryable: progress.pages.get(key)?.retry === "available" }),
       ...(retried && { retried: true }),
@@ -91,7 +94,10 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   }
 
   const { url, urls } = parameters;
-  if (urls === undefined) return { content: JSON.stringify(await read(url)) };
+  if (urls === undefined) {
+    const page = await read(url);
+    return { content: JSON.stringify({ ...page, ...(page.evidence?.new === 0 && { noNewEvidence: true }) }) };
+  }
   if (url !== undefined || !Array.isArray(urls) || !urls.length || urls.length > 16 || urls.some(value => typeof value !== "string")) {
     return { content: JSON.stringify({ status: "invalid_request" }) };
   }
@@ -102,6 +108,9 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   }
   const summary = pages.map(({ requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried, untrustedPage }) =>
     ({ requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried, truncated: untrustedPage?.truncated ?? false }));
-  return { content: JSON.stringify({ pages: summary, next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. For structured analysis, pass the ID in artifact_ids to sandbox_python or sandbox_bash and read inputs/1-web-pages.json. Each entry has requestedUrl, status and untrustedPage.text.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
+  const stale = summary.every(page => page.status === "ok" ? page.evidence?.new === 0
+    : ["invalid_url", "unavailable", "retrieval_budget_exhausted"].includes(page.status));
+  return { content: JSON.stringify({ pages: summary, ...(stale && { noNewEvidence: true }),
+    next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. For structured analysis, pass the ID in artifact_ids to sandbox_python or sandbox_bash and read inputs/1-web-pages.json. Each entry has requestedUrl, status and untrustedPage.text.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
     artifact: { name: "web-pages.json", mediaType: "text/plain", bytes: Buffer.from(JSON.stringify(pages)) } };
 }

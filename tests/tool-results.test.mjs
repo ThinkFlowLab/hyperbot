@@ -27,3 +27,22 @@ test("toolReply keeps 8192/3000 defaults and honors host toolResultLimits", () =
   assert.equal(customPaged.text.length, 12_000);
   assert.equal(customPaged.next_offset, 12_000);
 });
+
+test("only complete top-level read hints survive paging within the encoded limit", () => {
+  const text = "\u0001📕".repeat(1600);
+  const limits = { inlineLimit: 1024, pageSize: 3000 };
+  const page = (content, effect = "read") => {
+    const reply = toolReply({ ...completedCall(content), effect }, true, limits);
+    assert.ok(reply.length <= limits.inlineLimit);
+    const result = JSON.parse(reply);
+    assert.equal(result.text, content.slice(0, result.next_offset));
+    return result;
+  };
+  const data = JSON.stringify({ text, noNewEvidence: true });
+  assert.equal(page(data).noNewEvidence, true);
+  assert.equal(page(data, "write").noNewEvidence, undefined);
+  for (const other of [data.slice(0, -1), JSON.stringify({ untrustedPage: JSON.parse(data) }),
+    JSON.stringify({ text, noNewEvidence: "true" }), "Artifact ID: broken\n" + data]) {
+    assert.equal(page(other).noNewEvidence, undefined);
+  }
+});

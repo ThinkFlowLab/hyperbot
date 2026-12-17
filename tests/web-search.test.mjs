@@ -287,6 +287,10 @@ test("batch webpage artifacts retain ordered extended evidence and respect the s
   assert(peak <= 4);
   assert.equal(calls.length, 7);
   assert.equal(JSON.parse(batch.content).remainingPages, 0);
+  const preview = JSON.parse((await tool.execute("fetch_webpage", { url: urls[2] }, scope)).content);
+  assert.equal(preview.untrustedPage.truncated, true);
+  assert.equal(preview.evidence.new, 0, "a cached prefix cannot add to the full batch response");
+  assert.equal(calls.length, 7);
 });
 
 test("page recovery coalesces explicit retries and respects shared budgets and permanent failures", async () => {

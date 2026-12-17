@@ -24,12 +24,22 @@ function endAt(text: string, offset: number) {
   return next >= 0xdc00 && next <= 0xdfff ? offset - 1 : offset;
 }
 
-function page(id: string, text: string, offset: number, limits?: ToolResultLimits, first = false) {
+// A provider can report progress for the complete read. Never infer it from
+// the visible prefix or copy arbitrary provider fields into a page envelope.
+function progressHint(content: string) {
+  const json = content.replace(/^Artifact ID: [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\n/, "");
+  if (!json.startsWith("{") || !json.includes('"noNewEvidence"')) return;
+  try {
+    if (JSON.parse(json).noNewEvidence === true) return { noNewEvidence: true };
+  } catch { /* Plain text and truncated results have no structured hint. */ }
+}
+
+function page(id: string, text: string, offset: number, limits?: ToolResultLimits, first?: { status: "partial"; noNewEvidence?: boolean }) {
   const inlineLimit = limits?.inlineLimit ?? defaultInlineLimit;
   const pageSize = limits?.pageSize ?? defaultPageSize;
   function encode(boundary: number) {
     const end = endAt(text, boundary);
-    return JSON.stringify({ ...(first && { status: "partial" }), result_id: id,
+    return JSON.stringify({ ...first, result_id: id,
       text: text.slice(offset, end).toWellFormed(), next_offset: end < text.length ? end : null });
   }
   // A continuation passes through toolReply again. Fit the complete JSON envelope
@@ -51,7 +61,7 @@ export function toolReply(call: ToolCallRecord, canPage: boolean, limits?: ToolR
   const content = call.content ?? "The tool did not complete.";
   if (content.length <= inlineLimit) return content;
   if (canPage && call.status === "complete") {
-    return page(call.id, content, 0, limits, true);
+    return page(call.id, content, 0, limits, { status: "partial", ...(call.effect === "read" && progressHint(content)) });
   }
   return `${content.slice(0, inlineLimit - 72).toWellFormed()}\n[Output exceeded the inline limit; remaining text is unavailable.]`;
 }
