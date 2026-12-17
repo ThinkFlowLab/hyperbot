@@ -37,9 +37,10 @@ test("the model receives a progress warning after unavailable or duplicate webpa
       const stalled = body.messages.some(entry => entry.role === "user" && entry.content.includes("Hyperbot read progress:"));
       const query = queries[step];
       const batch = Array.isArray(query);
-      const params = batch ? { urls: query.map(path => `https://example.net/${path}`) } : { queries: [query] };
+      const params = batch ? { urls: query.map(path => `https://example.net/${path}`) }
+        : query?.url ? query : { queries: [query] };
       const message = query && !stalled ? { role: "assistant", content: null, tool_calls: [{
-        id: `search-${step}`, type: "function", function: { name: batch ? "fetch_webpage" : "web_search",
+        id: `search-${step}`, type: "function", function: { name: batch || query.url ? "fetch_webpage" : "web_search",
           arguments: JSON.stringify(params) },
       }] } : { role: "assistant", content: stalled ? "Stop repeated lookups." : "No notice." };
       modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
@@ -70,6 +71,9 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   const pagePlugin = webSearchToolPlugin({ nativeReader: true, fetchedPages: 3 });
   let attempts = 0;
   const reader = { async readWebpage(url) {
+    if (new URL(url).pathname === "/large") {
+      return { status: "ok", url, title: "", text: "x".repeat(11000) + new URL(url).search, truncated: false };
+    }
     if (new URL(url).pathname === "/recover") {
       if (++attempts === 1) return { status: "unavailable", url, reason: "timeout", title: "", text: "", truncated: false };
       return { status: "ok", url, title: "", text: "Recovered evidence.", truncated: false };
@@ -172,4 +176,18 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   assert.equal(pages[0].retryable, true);
   assert.deepEqual(pages.map(page => !!page.retried), [false, true, false, false]);
   assert.equal(attempts, 2);
+
+  const first = { url: "https://example.net/large?v=1" };
+  const second = { url: "https://example.net/large?v=2" };
+  const paged = await checkSearch([first, first, second, second, second]);
+  assert.equal(paged.length, 5);
+  assert.ok(paged.every(page => page.status === "partial" && page.next_offset > 0));
+  assert.equal(new Set(paged.map(page => page.result_id)).size, 5);
+  assert.deepEqual(paged.map(page => !!page.noNewEvidence), [false, true, false, true, true]);
+  const long = "large?" + "q".repeat(1800);
+  const batch = [long, long, long, long, long];
+  const pagedBatches = await checkSearch([batch, batch, [...batch, "body"], batch, batch]);
+  assert.equal(pagedBatches.length, 5, "a fresh page beyond the first slice resets the stall");
+  assert.ok(pagedBatches.every(page => page.status === "partial" && page.text.startsWith("Artifact ID: ")));
+  assert.deepEqual(pagedBatches.map(page => !!page.noNewEvidence), [false, true, false, true, true]);
 });

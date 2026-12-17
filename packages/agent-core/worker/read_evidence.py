@@ -78,6 +78,8 @@ def classify_receipt(ok, text, tool=None):
                     return "empty", None
                 data = {"results": sources}
         if tool == "fetch_webpage":
+            if status == "partial" and data.get("noNewEvidence") is True:
+                return "no_new_evidence", None
             if status in ("unavailable", "invalid_url", "invalid_request"):
                 return "read_failed", None
             if status == "retrieval_budget_exhausted":
@@ -115,7 +117,9 @@ def read_receipt_message(run_id, tool, call_id, ok, text):
             text = f"{text}\n\n{notice}"
         else:
             # Keep structured tool results parseable and preserve their fields.
-            if isinstance(payload, dict) and RECEIPT_KEY not in payload:
+            # A bounded page already carries the provider's hint. Re-encoding
+            # it with an extra notice can exceed the inline limit.
+            if isinstance(payload, dict) and RECEIPT_KEY not in payload and payload.get("status") != "partial":
                 text = json.dumps({**payload, RECEIPT_KEY: notice})
     return ToolMessage(
         tool_call_id=call_id,

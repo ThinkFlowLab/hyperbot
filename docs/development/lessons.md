@@ -150,6 +150,15 @@ Check the serialized page size and reconstruct the original report with
 The [host scenario](../../tests/host-attachment-tools.test.mjs) follows the
 offsets through Agent Core after a single claim.
 
+## Paged webpage evidence
+
+Repeated long reads received fresh result IDs. A cached preview of a batch
+body also had a different digest from the original text. Both cases reset
+the progress reminder. Decide whether evidence changed before slicing it.
+Run `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs`
+to check duplicate reads against [changes outside the first
+slice](../../tests/web-read-progress.test.mjs) and cached previews.
+
 ## Failed model calls in GAIA
 
 Local HTTP 401 and 402 responses produced usage records but left users with
