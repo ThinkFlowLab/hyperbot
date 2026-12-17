@@ -30,7 +30,8 @@ Each Bot has its own instructions, memory, tools, and Computer. In chat it can s
 With Node.js 24, pnpm 11.25.0 and Python 3.12 on macOS or Linux, run
 `pnpm try:minimal` from a fresh checkout to verify a first Bot reply without
 an API key. This [installation check](docs/quickstart.md#verify-a-source-checkout)
-uses a local model fixture and exits.
+uses a local model fixture and exits. To try a real approval and file
+download with the same local setup, run [`pnpm try:sdk`](docs/sdk-first-app.md#practice-a-file-approval).
 
 For an interactive Bot, use an OpenAI-compatible endpoint with tool calling.
 

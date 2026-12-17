@@ -1,6 +1,34 @@
 # Build a conversation in a standalone Node application
 
-Use Node.js 24. Choose one connection method. Both examples can incur model charges.
+## Practice a file approval
+
+On macOS or Linux, start at the root of a fresh **main** checkout with Node.js 24,
+pnpm 11.25.0 and Python 3.12 on your path. No model account is needed.
+
+```sh
+pnpm try:sdk
+```
+
+1. Wait for the installation time and `Local fixture reply: Kestrel`. Setup
+   downloads packages, builds the SDK and server, and starts a temporary
+   Agent Core Worker and local API. Only the model replies are scripted.
+2. Inspect the requested filename and text. Type `approve` and press Enter
+   to download the file. Look for `Verified download handover.md`. Open
+   `handover.md` in the checkout root and check for `Ready for review.`
+3. Move the file aside before another run. Press Enter without typing to
+   decline instead. Expect `The write was denied` and no file.
+
+The [rehearsal](../examples/try-sdk.mjs) gives a temporary user a credential
+with the `bots` scope. The [file client](../examples/reviewed-file.mjs) grants
+its Bot only `save_text_artifact`, checks the exact request and verifies the
+download. The temporary database and credential disappear on normal exit.
+Workspace dependencies, builds and an approved download remain.
+
+## Connect to a model
+
+Use Node.js 24. Choose one connection method. Both can incur model charges.
+Use the same file client [below](#approve-a-file-and-recover-a-lost-response)
+to practice resuming a pending approval across restarts.
 
 * **Personal launcher on main.** Start `pnpm bot:serve` as in the
   [quickstart](quickstart.md#start-the-personal-service), using the current
