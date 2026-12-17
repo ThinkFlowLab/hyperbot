@@ -3,11 +3,14 @@
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
+
+import yaml
 
 
 def load(name):
@@ -78,6 +81,48 @@ class EvidenceTests(unittest.TestCase):
             with patch.object(ci, "api", return_value={"workflow_runs": [{**run, "conclusion": "failure"}]}):
                 with self.assertRaises(SystemExit):
                     ci.main()
+
+    def test_pr_gate_requires_all_jobs_and_passes_no_provider_secrets(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        jobs = yaml.safe_load((workflows / "ci.yml").read_text())["jobs"]
+        gate = jobs.pop("required-checks")
+        self.assertCountEqual(gate["needs"], jobs)
+        self.assertIn("advanced", jobs)
+        for job in jobs.values():
+            self.assertNotIn("secrets", job)
+            self.assertNotIn("secrets.", json.dumps(job))
+        self.assertFalse(jobs["desktops"].get("with", {}).get("run_gaia100", False))
+        for status in ("success", "failure", "cancelled", "skipped"):
+            results = {job: {"result": "success"} for job in jobs}
+            results["advanced"]["result"] = status
+            env = dict(os.environ, JOBS=json.dumps(results), GITHUB_STEP_SUMMARY=str(self.root / "summary"))
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", gate["steps"][0]["run"]],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, status == "success", result.stderr)
+
+    def test_pr_reports_partition_the_catalog_and_require_each_pass(self):
+        lanes = ["local-product", "local-sdk", "desktop", "base", "chat"]
+        self.assertCountEqual([n for lane in lanes for n in hx.LANES[lane]] + [55], range(1, 61))
+        report = self.root / "report.xml"
+        for lane in lanes:
+            with self.subTest(lane=lane):
+                root = ET.Element("testsuites")
+                if lane in hx.SHARED:
+                    ET.SubElement(root, "testcase", name="unrelated")
+                for number in hx.LANES[lane]:
+                    case = ET.SubElement(root, "testcase", name=f"HX-{number:02} case", file=hx.OWNERS.get(number, "local"))
+
+                def verify():
+                    ET.ElementTree(root).write(report)
+                    hx.complete(report, hx.LANES[lane], [], shared=lane in hx.SHARED)
+
+                verify()
+                ET.SubElement(case, "skipped")
+                with self.assertRaisesRegex(ValueError, "did not pass"):
+                    verify()
+                root.remove(case)
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    verify()
 
     def test_junit_join_and_rejections(self):
         target = self.root / "advanced.xml"

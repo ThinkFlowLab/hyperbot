@@ -22,7 +22,7 @@ jobs:
       HYPERBOT_LIVE_GROUP_MODEL: "0"
     name: Isolation, persistence and group delivery
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.run_gaia100 && 40 || 17 }}
+    timeout-minutes: ${{ inputs.run_gaia100 && 40 || 21 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -114,6 +114,15 @@ jobs:
           name: advanced-desktop-recordings
           path: test-results/advanced-desktop-e2e/
           if-no-files-found: ignore
+      - name: Exercise all 13 browser workflow types with local fixtures
+        if: ${{ !cancelled() && !inputs.run_gaia100 && steps.build_chat.outcome == 'success' }}
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          HYPERBOT_GAIA_MODEL_MODE: fixture
+          HYPERBOT_BROWSER_RECORDINGS: test-results/browser-fixtures
+        run: |
+          pnpm test:chat:quick
+          jq -e 'map(.kind) | unique | length == 13' test-results/browser-fixtures/case-plan.json
       - name: Check official DeepSeek configuration for live browser evidence
         id: availability
         if: >-
@@ -168,6 +177,7 @@ jobs:
             desktop-results.xml
             test-results/desktops/
             test-results/desktop-e2e/
+            test-results/browser-fixtures/
             test-results/performance/desktops.json
             test-results/diagnostics/desktop-isolation.json
             test-results/diagnostics/desktop-group-fixture.json
