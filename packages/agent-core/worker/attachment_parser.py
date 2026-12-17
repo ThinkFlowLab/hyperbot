@@ -154,21 +154,32 @@ def pdf_preview(page):
     return b64encode(data).decode("ascii") if len(data) <= 1_500_000 else None
 
 
-def spreadsheet_fills(path):
-    """Keep the color and coordinates of directly filled cells, including empty cells."""
+def spreadsheet_details(path, sheets_with_rows):
+    """Supplement Agent Core rows and collect direct fills in the same scan."""
     from openpyxl import load_workbook
 
     book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
     remaining = MAX_SPREADSHEET_FILLS
     sections = []
+    unnamed = {}
     try:
         for sheet in book.worksheets:
             sheet.reset_dimensions()
             coordinates = {}
-            for row in sheet.iter_rows():
+            named = set()
+            supplement = sheet.title in sheets_with_rows
+            for index, row in enumerate(sheet.iter_rows(), start=1):
                 for cell in row:
+                    # ExcelParser omits cells with no header from row documents.
+                    # Sheets with only column documents already include these values.
+                    if supplement and cell.value is not None and cell.column not in named:
+                        value = str(cell.value).strip()
+                        if index == 1 and value:
+                            named.add(cell.column)
+                        elif index > 1 and value:
+                            unnamed.setdefault((sheet.title, index), []).append(f"{cell.coordinate}: {value}")
                     fill = getattr(cell, "fill", None)
-                    if getattr(fill, "patternType", None) != "solid":
+                    if remaining < 0 or getattr(fill, "patternType", None) != "solid":
                         continue
                     color = fill.fgColor
                     if color.type == "rgb":
@@ -190,12 +201,13 @@ def spreadsheet_fills(path):
                     if excerpt.startswith(f"{label}: "):
                         sections.append(excerpt)
                     sections.append("[Solid cell fill listing reached the reader limit.]")
-                    return sections
+                    remaining = -1  # Stop listing fills, but keep collecting values on later sheets.
+                    break
                 sections.append(line)
                 remaining -= len(line) + 1
     finally:
         book.close()
-    return sections
+    return unnamed, sections
 
 
 async def parse(kind, path):
@@ -239,6 +251,7 @@ async def parse(kind, path):
     sheets = set()
     sheets_with_rows = {document.metadata.get("sheet_name") for document in documents
                         if document.metadata.get("source_type") == "row"}
+    unnamed, fills = spreadsheet_details(path, sheets_with_rows)
     for document in documents:
         sheet = document.metadata.get("sheet_name")
         if document.metadata.get("source_type") != "row" and sheet in sheets_with_rows:
@@ -246,8 +259,8 @@ async def parse(kind, path):
         if sheet not in sheets:
             rows.append(f"Sheet: {sheet}")
             sheets.add(sheet)
-        rows.append(document.text)
-    fills = spreadsheet_fills(path)
+        extra = unnamed.get((sheet, document.metadata.get("row_index")), ())
+        rows.append(", ".join([document.text, *extra]))
     if fills:
         rows.extend(["", *fills])
     return "\n".join(rows)

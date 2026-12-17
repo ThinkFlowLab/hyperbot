@@ -81,6 +81,16 @@ keep future input out of the prompt. After building Chat, run
 fixture model. Confirm live behavior in the next trusted integration run.
 These browser cases retain their original scoring rules.
 
+## Workbook rows with missing labels
+
+The East and West fixtures both lost their station codes when the native
+reader kept row documents and discarded column summaries. A whitespace
+header also hid zero and false values. Check the actual rows delivered to
+the model, including cell coordinates and sheet scope. Run
+`node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs`
+for the [SDK fixture](../../tests/attachment-reader.test.mjs) and the
+[fill limit control](../../tests/support/worker-readers.test.py).
+
 ## Result pages that exceed the inline limit
 
 A 3,000-unit page under a 1,024-unit inline limit and a control-heavy report

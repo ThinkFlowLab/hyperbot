@@ -23,6 +23,23 @@ from webpage_reader import HtmlParsers, PublicResolver, download_public_file, ex
 
 
 class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
+    def test_fill_limit_does_not_hide_values_on_later_sheets(self):
+        from attachment_parser import spreadsheet_details
+        from openpyxl import Workbook
+        from openpyxl.styles import PatternFill
+
+        book = Workbook()
+        book.active["A1"].fill = PatternFill("solid", fgColor="FFFF0000")
+        mixed = book.create_sheet("Mixed")
+        mixed.append(["Line", None])
+        mixed.append([4, "later-value"])
+        with TemporaryDirectory() as folder, patch("attachment_parser.MAX_SPREADSHEET_FILLS", 1):
+            path = Path(folder) / "report.xlsx"
+            book.save(path)
+            extra, fills = spreadsheet_details(path, {"Mixed"})
+        self.assertIn("[Solid cell fill listing reached the reader limit.]", fills)
+        self.assertEqual(extra, {("Mixed", 2): ["B2: later-value"]})
+
     def test_partial_extraction_is_independent_of_page_continuation(self):
         body = "🐬" * MAX_TEXT
         self.assertEqual(bounded_text(body + "\n"), (body, False))
