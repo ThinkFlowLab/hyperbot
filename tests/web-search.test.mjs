@@ -306,3 +306,27 @@ test("reader distinguishes overlap across pages, empty records and transport err
   assert.equal((await check(2)).evidence.observed, 0);
   assert.equal((await check(3)).httpStatus, 429);
 });
+
+test("record versions track nested fields, retain array order and stay scoped to the endpoint and run", async () => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  let page = 0;
+  const check = async (rows, path = "feed", run = "first") => {
+    const url = `https://example.test/${path}?page=${++page}`;
+    const text = JSON.stringify({ items: rows });
+    const read = async () => ({ status: "ok", url, text, title: "", truncated: false });
+    const result = await fetchPages(read, sessions.forRun(run), Infinity, { url }, AbortSignal.timeout(1000));
+    const receipt = JSON.parse(result.content);
+    assert.equal(receipt.untrustedPage.text, text);
+    return receipt.evidence.new;
+  };
+  const before = { id: 1, data: { order: [1, 2], title: "First" } };
+  const after = { id: 1, data: { order: [2, 1], title: "First" } };
+  assert.equal(await check([before, before]), 1);
+  assert.equal(await check([{ data: { title: "First", order: [1, 2] }, id: 1 }]), 0);
+  assert.equal(await check([before, after]), 1);
+  assert.equal(await check([after, before]), 0);
+  assert.equal(await check([before], "other"), 1);
+  assert.equal(await check([after], "feed", "second"), 1);
+});

@@ -69,6 +69,11 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   };
   const pagePlugin = webSearchToolPlugin({ nativeReader: true, fetchedPages: 3 });
   const reader = { async readWebpage(url) {
+    if (new URL(url).pathname === "/records") {
+      const row = url.endsWith("draft") ? { id: 7, state: "draft" }
+        : url.endsWith("reordered") ? { state: "approved", id: 7 } : { id: 7, state: "approved" };
+      return { status: "ok", url, title: "", text: JSON.stringify({ results: [row] }), truncated: false };
+    }
     return url.endsWith("/body")
       ? { status: "ok", url, title: "Known evidence", text: "One distinct result.", truncated: false }
       : { status: "unavailable", url, reason: "http_status", httpStatus: 403, title: "", text: "", truncated: false };
@@ -147,4 +152,11 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   assert.equal(ids.size, 4);
   assert.deepEqual(summaries.map(pages => pages[0].evidence?.new), [undefined, 1, 0, 0]);
   assert.deepEqual(summaries.at(-1).map(page => page.status), ["ok", "unavailable", "retrieval_budget_exhausted"]);
+
+  const revisions = await checkSearch([
+    ["records?v=draft"], ["records?v=draft"], ["records?v=published"],
+    ["records?v=reordered"], ["records?v=published"], ["unnecessary"],
+  ], lastContent);
+  assert.deepEqual(revisions.map(value => JSON.parse(value.split("\n")[1]).pages[0].evidence.new),
+    [1, 0, 1, 0, 0], "a changed record resets the stall, a different key order does not");
 });
