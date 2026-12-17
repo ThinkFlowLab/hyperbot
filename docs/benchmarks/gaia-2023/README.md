@@ -26,6 +26,27 @@ duplicated, unrecognized or inconsistent with the task totals. Compare high
 usage with page and attachment counts. Purpose totals alone cannot identify
 the cause of a wrong answer or the order of individual calls.
 
+## Inspect search results
+
+The eight `*_web_searches` columns in `scores.csv` partition each task's
+completed `web_search_calls`. One batch is one tool call, even when it
+dispatches several provider requests.
+
+- `distinct` counts the first occurrence of a complete source list within
+  the task. `repeated` counts later identical lists. The comparison uses the
+  rendered DSH body or the serialized JSON source array. A different order,
+  snippet or rendering can count as distinct.
+- `partial` counts batches that explicitly identify failed queries alongside
+  results. They stay separate from the repeat comparison.
+- `empty`, `unavailable`, `missing_credentials` and `budget_exhausted` reflect
+  tool reports. `unknown` covers unrecognized receipts.
+
+Compare `search_diagnostics.cases_with_data` in `summary.json` with
+`finished` before using its totals. Missing or inconsistent breakdowns
+leave the task columns blank. Earlier exports cannot distinguish partial
+success from an entire batch reported as unavailable. These counts contain
+no search text or URLs and do not measure relevance or provider costs.
+
 ## Inspect page evidence
 
 In `scores.csv`, compare each task's model usage with its successful
@@ -40,9 +61,10 @@ status `ok`. These columns contain counts only.
 The four counts must add up to the number of successful pages for that
 task. Blank columns indicate a missing or inconsistent breakdown. Previous
 scores cannot supply it. An unreadable batch remains unclassified under
-`web_read_outcomes`. The combined `research_evidence` totals also include
-search results and retain the URL reuse estimate for legacy pages without
-an evidence field. A fresh page does not establish relevance or correctness.
+`web_read_outcomes`. The older `research_evidence` counters recognize JSON
+search receipts and omit native DSH text. They retain the URL reuse
+estimate for legacy pages without an evidence field. A fresh page does
+not establish relevance or correctness.
 
 ## Inspect failed pages and explicit retries
 

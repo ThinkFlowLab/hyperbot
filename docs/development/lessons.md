@@ -99,6 +99,16 @@ unknown. Run `node --test tests/usage.test.mjs` for the [local HTTP rejection
 fixture](../../tests/usage.test.mjs) and `python tests/support/gaia-official.test.py`
 for the redacted last-call aggregate.
 
+## Search coverage in GAIA exports
+
+The research counters parsed JSON, so the DSH text for both successful
+and empty searches disappeared from the breakdown. Compare completed
+search calls with the new per-task totals. Run
+`node --test tests/gaia-run-evidence.test.mjs` for the
+[renderer control](../../tests/gaia-run-evidence.test.mjs) and
+`python3 tests/support/gaia-official.test.py` for missing and inconsistent
+telemetry in first-pass and retry exports.
+
 ## Temporary webpage failures
 
 Both a simulated timeout and a dropped HTTP body left a failed page cached

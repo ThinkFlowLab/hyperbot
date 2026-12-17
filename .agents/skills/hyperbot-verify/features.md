@@ -23,6 +23,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |
 | GAIA read diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Split cache reuse, source failures and explicit rereads. Omit private data and leave inconsistent counts blank. |
+| GAIA search diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Reconcile DSH and JSON outcomes with completed calls. Separate partial evidence from repeats and keep private sources out of exports. |
 | GAIA | `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
 | GAIA failure diagnostics | `node --test tests/usage.test.mjs tests/gaia-run-evidence.test.mjs`, `python tests/support/worker-stream.test.py`, `python tests/support/gaia-official.test.py` | Provider rejection category, last Agent call scope and redacted totals |
 | Agent Core windows | `.venv/bin/python tests/support/tool-effect-policy.test.py` and `node --test tests/persistent-agent.test.mjs` | Concurrent read and write retention, window rollover and cold resume |

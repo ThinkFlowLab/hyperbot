@@ -159,6 +159,11 @@ def attachment_counts(evidence, completed):
                              completed, "attachment_reads")
 
 
+def search_counts(evidence, completed):
+    fields = ("distinct", "repeated", "partial", "empty", "unavailable", "missing_credentials", "budget_exhausted", "unknown")
+    return reconciled_counts(evidence.get("searchOutcomes"), fields, completed, "web_searches")
+
+
 def page_counts(evidence):
     outcomes = evidence.get("webReads")
     successful = outcomes.get("fetch_webpage", {}).get("ok", 0) if isinstance(outcomes, dict) else None
@@ -206,6 +211,7 @@ def score(directory, partial=False, attempt=1):
     research, tool_failures, delivery = Counter(), Counter(), Counter()
     web_reads = {}
     diagnostics = Counter(cases_with_failures_data=0, cases_with_retries_data=0)
+    search_diagnostics = Counter(cases_with_data=0)
     measured_read_cases = 0
     rows = []
     with warnings.catch_warnings(), redirect_stdout(io.StringIO()):
@@ -245,6 +251,10 @@ def score(directory, partial=False, attempt=1):
             if evidence:
                 delivery[evidence["delivery"]] += 1
             page_data = page_diagnostics(evidence)
+            search_data = search_counts(evidence, calls["web_search"])
+            if search_data["distinct_web_searches"] is not None:
+                search_diagnostics.update(search_data)
+                search_diagnostics["cases_with_data"] += 1
             diagnostics.update({k: v for k, v in page_data.items() if v is not None})
             diagnostics["cases_with_failures_data"] += int(page_data["cached_page_failures"] is not None)
             diagnostics["cases_with_retries_data"] += int(page_data["failed_page_retries"] is not None)
@@ -252,6 +262,7 @@ def score(directory, partial=False, attempt=1):
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
                          "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
+                         **search_data,
                          **page_counts(evidence),
                          **page_data,
                          **attachment_counts(evidence, calls["read_artifact"]),
@@ -272,6 +283,7 @@ def score(directory, partial=False, attempt=1):
                "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
                "page_diagnostics": diagnostics,
+               "search_diagnostics": search_diagnostics,
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
                "with_model_calls": sum(row["model_calls"] > 0 for row in rows),
                "browser_verified": sum(row["browser_verified"] for row in rows),
