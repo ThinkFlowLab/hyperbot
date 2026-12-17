@@ -106,11 +106,14 @@ export class AttachmentTools implements ScopedToolProvider {
     if (member !== undefined && (!reader || !name.toLowerCase().endsWith(".zip"))) {
       return { content: "The member parameter requires a supported ZIP attachment." };
     }
-    // Older uploads keep their original binary receipt. Recheck bytes before treating them as text.
+    // Keep binary receipts unchanged. Inspect only supported names after the task access check.
     const binary = !reader && mediaType === "application/octet-stream";
     const json = isJsonTextName(name);
-    const bytes = !binary || json ? this.store.tools.readContent(this.artifacts, file) : undefined;
-    if (binary && (!bytes || uploadMediaType(name, bytes) !== "text/plain")) return { content: JSON.stringify({
+    const suffix = binary && size <= maxUploadBytes ? /\.(png|jpe?g|webp)$/i.exec(name)?.[1]?.toLowerCase() : undefined;
+    const bytes = !binary || json || suffix ? this.store.tools.readContent(this.artifacts, file) : undefined;
+    const detected = binary && bytes ? uploadMediaType(name, bytes) : undefined;
+    const binaryImage = suffix !== undefined && detected === "image/" + (suffix === "jpg" ? "jpeg" : suffix);
+    if (binary && !binaryImage && detected !== "text/plain") return { content: JSON.stringify({
       media_type: file.mediaType, size: file.size, message: "Binary attachment. Pass this artifact ID to an available sandbox tool to inspect its contents. Stage it on the Bot desktop if a visual application is required.",
     }) };
     const offset = (parameters.offset ?? 0) as number;
@@ -135,8 +138,8 @@ export class AttachmentTools implements ScopedToolProvider {
         imageFallbackContent: JSON.stringify({ ...result, preview: "The selected model cannot see the PDF page preview. Use the extracted text or explain that a vision-capable model is needed." }),
       };
     }
-    if (isArtifactImage(file.mediaType)) {
-      if (imageMediaType(bytes) !== file.mediaType) throw new Error("Invalid image content");
+    if (binaryImage || isArtifactImage(file.mediaType)) {
+      if (!binaryImage && imageMediaType(bytes) !== file.mediaType) throw new Error("Invalid image content");
       if (bytes.byteLength > maxUploadBytes) return { content: "This image exceeds the 8 MiB inspection limit. Ask the user for a smaller image." };
       return { content: `Attached image: ${file.name}`, image: bytes };
     }

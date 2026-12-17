@@ -16,6 +16,15 @@ on retry. Keep the Python boundary suites and local history comparison on
 a separate required runner from coverage. Run the [workflow check](../../tests/support/ci-workloads.test.py)
 with `python tests/support/ci-workloads.test.py` in the Worker environment.
 
+## Image inspection with a binary receipt
+
+A public image download and a previously stored input can both have a
+binary media type. In both cases an explicit read could return a binary
+hint even for a small PNG. Check [attachment handling](../../tests/uploads.test.mjs)
+with `node --test tests/uploads.test.mjs`. Verify the model request before
+and after the read, the stored type, task authorization, filename and
+signature mismatches, oversized data and custom reader precedence.
+
 ## Short PDF evidence
 
 The first tool result could show a page preview alongside only the first
