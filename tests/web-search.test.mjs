@@ -111,6 +111,53 @@ test("independent search queries share a bounded result without losing their low
   assert(four.length > 10 && four.length < 20 && JSON.stringify(four).length <= 8000);
 });
 
+test("partial searches retain healthy sources, evict failed queries and respect cancellation", async t => {
+  const calls = [];
+  const host = await activatePlugins([{
+    id: "partial-search", version: "1", provides: [agentServices.runtime, webSearchService],
+    activate(services) {
+      services.provide(agentServices.runtime, { async readWebpage() { throw Error("not used"); } });
+      services.provide(webSearchService, { id: "fixture", async search(query, _limit, signal) {
+        calls.push(query);
+        if (query === "offline" && calls.filter(q => q === query).length === 1) return { status: "unavailable", sources: [] };
+        if (query === "broken") throw Error("private diagnostic");
+        if (query === "auth") return { status: "missing_credentials", sources: [] };
+        if (query === "empty") return { status: "ok", sources: [] };
+        if (query === "wait") await new Promise((_, reject) => {
+          signal.throwIfAborted();
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+        await new Promise(resolve => setImmediate(resolve));
+        signal.throwIfAborted();
+        return { status: "ok", sources: [{ url: "https://example.org/" + query, title: query, snippet: "", date: "" }] };
+      } });
+    },
+  }, webSearchToolPlugin({ nativeReader: true, searchQueries: 3 })]);
+  t.after(() => host.close());
+  const [{ value: tool }] = host.collect(toolServices.registered);
+  const run = randomUUID();
+  const search = async (queries, runId = run, signal = t.signal) =>
+    JSON.parse((await tool.execute("web_search", { queries }, { runId, signal })).content);
+  const partial = await search(["offline", "good", "offline", "broken"]);
+  assert.equal(partial.status, "ok");
+  assert.deepEqual(partial.unavailableQueries, [1, 3, 4]);
+  assert.deepEqual(partial.untrustedSources.map(source => source.title), ["good"]);
+  assert.doesNotMatch(JSON.stringify(partial), /private diagnostic/);
+  assert.deepEqual(calls, ["offline", "good", "broken"]);
+  const recovered = await search(["good", "offline"]);
+  assert.equal(recovered.unavailableQueries, undefined);
+  assert.deepEqual(recovered.untrustedSources.map(source => source.title), ["good", "offline"]);
+  assert.deepEqual(calls, ["offline", "good", "broken", "offline"]);
+  assert.equal((await search(["broken", "empty"], randomUUID())).status, "unavailable");
+  assert.equal((await search(["empty"], randomUUID())).status, "empty");
+  assert.equal((await search(["broken", "broken"], randomUUID())).status, "unavailable");
+  assert.equal((await search(["good", "auth"], randomUUID())).status, "missing_credentials");
+  const stop = new AbortController();
+  const pending = search(["good", "wait"], randomUUID(), stop.signal);
+  setImmediate(() => stop.abort(new Error("stop search")));
+  await assert.rejects(pending, /stop search/);
+});
+
 test("native webpage reader refuses non-public URLs before extraction", { timeout: 15_000 }, async t => {
   const token = randomUUID();
   const worker = await spawnWorker(t, token, { name: "fixture", url: "https://example.com" });
@@ -172,6 +219,7 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
       id: "fixture",
       async search(query, limit, signal) {
         signal.throwIfAborted();
+        if (query === "offline") return { status: "unavailable", sources: [] };
         if (query !== "TaskGroup" || limit !== 5) throw new Error("Unexpected search request");
         const source = { title: "Task groups", url: "https://example.org/task-groups", snippet: "Search result excerpt", date: "" };
         return { status: "ok", sources: [source, { ...source, url: source.url + "#examples" },
@@ -192,11 +240,13 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
     exposed.push(offered);
     let message = { role: "assistant", content: "Search unavailable." };
     if (reply) {
-      toolReplies.push(JSON.parse(reply.content));
-      message.content = "https://example.org/task-groups";
+      const parsed = JSON.parse(reply.content);
+      toolReplies.push(parsed);
+      message.content = parsed.untrustedSources[0]?.url ?? "No sources.";
     } else if (offered) {
+      const queries = toolReplies.length ? ["TaskGroup", "TaskGroup", "offline"] : ["TaskGroup", "TaskGroup"];
       message = { role: "assistant", content: null, tool_calls: [{
-        id: "search-task-groups", type: "function", function: { name: "web_search", arguments: '{"queries":["TaskGroup","TaskGroup"]}' },
+        id: "search-task-groups", type: "function", function: { name: "web_search", arguments: JSON.stringify({ queries }) },
       }] };
     }
     modelReply(res, body, message, { id: randomUUID(), model: "search-fixture" });
@@ -219,11 +269,13 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
   assert.equal(await run(bot.id), "Search unavailable.");
   await client.setBotTool(bot.id, "web_search", true);
   assert.equal(await run(bot.id), "https://example.org/task-groups");
+  assert.equal(await run(bot.id), "https://example.org/task-groups");
   assert.equal(await run(other.id), "Search unavailable.");
-  assert.deepEqual(exposed, [false, true, true, false]);
-  assert.deepEqual(toolReplies, [{ status: "ok", untrustedSources: [
+  assert.deepEqual(exposed, [false, true, true, true, true, false]);
+  const expected = { status: "ok", untrustedSources: [
     { title: "Task groups", url: "https://example.org/task-groups", snippet: "Search result excerpt", date: "" },
-  ] }]);
+  ] };
+  assert.deepEqual(toolReplies, [expected, { ...expected, unavailableQueries: [3] }]);
 });
 
 test("the published DSH tool merges native DeepSeek searches and renders results for the Bot", async t => {
@@ -236,6 +288,11 @@ test("the published DSH tool merges native DeepSeek searches and renders results
     assert.equal(body.tools[0].type, "web_search_20250305");
     const q = body.messages[0].content[0].text.split(" ").at(-1);
     queries.push(q);
+    if (q === "offline") {
+      res.writeHead(503);
+      res.end(JSON.stringify({ error: "private diagnostic" }));
+      return;
+    }
     res.end(JSON.stringify({ content: [{ type: "web_search_tool_result",
       content: [{ type: "web_search_result", title: q, url: "https://example.org/" + q, snippet: "fixture" }] }] }));
   });
@@ -254,6 +311,10 @@ test("the published DSH tool merges native DeepSeek searches and renders results
   assert.match(out.content, /^External web content/);
   assert.doesNotMatch(out.content, /Cite the relevant URLs/);
   assert.match(out.content, /https:\/\/example\.org\/beta/);
+  const partial = await tool.execute("web_search", { queries: ["alpha", "offline", "beta"] }, scope);
+  assert.match(partial.content, /Unavailable query positions \(1-based\): 2\./);
+  assert.match(partial.content, /External web content[\s\S]*example\.org\/alpha[\s\S]*example\.org\/beta/);
+  assert.doesNotMatch(partial.content, /private diagnostic|native-fixture/);
 });
 
 test("batch webpage artifacts retain ordered extended evidence and respect the shared page budget", async t => {
