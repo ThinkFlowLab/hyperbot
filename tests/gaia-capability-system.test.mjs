@@ -55,6 +55,13 @@ async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
         if (req.url === "/cargo.csv") {
           return res.writeHead(200, { "content-type": "application/octet-stream" }).end("port,mass\nPine,42");
         }
+        if (req.url === "/inventory") {
+          return res.writeHead(200, { "content-type": "application/json; charset=utf-8" }).end('{"berths":7}');
+        }
+        if (req.url === "/manifest") {
+          return res.writeHead(200, { "content-type": "application/octet-stream",
+            "content-disposition": 'attachment; filename="' + "shipping-".repeat(8) + 'data.csv"' }).end("port,mass\nFir,37");
+        }
         if (req.url === "/station.jsonld") {
           return res.writeHead(200, { "content-type": "application/ld+json" })
             .end(JSON.stringify({ name: "Alder", berths: 0 }));
@@ -105,7 +112,8 @@ import webpage_reader
 from worker import main
 
 original = webpage_reader.public_response
-routes = ${JSON.stringify(["/page", "/limited", "/data.pdf", "/interrupted", "/station.jsonld", "/cargo.csv"].map(path => source + path))}
+routes = ${JSON.stringify(["/page", "/limited", "/data.pdf", "/interrupted", "/station.jsonld", "/cargo.csv",
+  "/inventory", "/manifest"].map(path => source + path))}
 
 @asynccontextmanager
 async def fixture_response(url, timeout):
@@ -167,8 +175,10 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
       if (!replies.length) {
         const reader = catalog?.find(tool => tool.function.name === "read_artifact");
         readerHints.push(reader?.function.description);
-        return batch ? call("fetch_webpage", { urls: [source + "/page"] })
-          : call("download_public_file", { url: source + (csv ? "/cargo.csv" : "/station.jsonld") });
+        if (batch) return call("fetch_webpage", { urls: [source + "/page"] });
+        const path = input.includes("inventory") ? "/inventory" : input.includes("manifest") ? "/manifest"
+          : csv ? "/cargo.csv" : "/station.jsonld";
+        return call("download_public_file", { url: source + path });
       }
       if (!offered.includes("read_artifact")) return answer("Missing reader");
       if (replies.length === 1) {
@@ -257,15 +267,16 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
   const separate = await client.createRun(granted.id, "Read the batch from a different task.", randomUUID());
   assert.equal((await finish(client, separate)).output, "tool_read_failed");
   const results = [];
-  for (const [tool, request] of [["fetch_webpage", "batch"], ["web_search", "download"], ["web_search", "CSV"]]) {
+  for (const [tool, request] of [["fetch_webpage", "batch"], ["web_search", "download"], ["web_search", "CSV"],
+    ["web_search", "inventory"], ["web_search", "CSV manifest"]]) {
     const bot = await client.createBot("Read " + request, "Inspect the file in the original task.");
     await client.setBotTool(bot.id, tool, true);
     const run = await client.createRun(bot.id, `Read the ${request} in the same task.`, randomUUID());
     results.push((await finish(client, run)).output);
   }
-  assert.deepEqual(events.slice(7), ["/page", "/station.jsonld", "/cargo.csv"]);
-  assert.deepEqual(results, ["Alder Quay", "0", "42"]);
-  assert.equal(readerHints.length, 3);
+  assert.deepEqual(events.slice(7), ["/page", "/station.jsonld", "/cargo.csv", "/inventory", "/manifest"]);
+  assert.deepEqual(results, ["Alder Quay", "0", "42", "7", "37"]);
+  assert.equal(readerHints.length, 5);
   for (const text of readerHints) {
     assert.match(text, /JSON-LD/);
     assert.match(text, /Artifact ID/);

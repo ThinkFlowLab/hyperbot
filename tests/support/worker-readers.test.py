@@ -99,6 +99,41 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
                 with patch("webpage_reader._FILE_LIMIT", 128):
                     self.assertEqual(await download_public_file(file_url), ("too_large", None))
 
+    async def test_download_names_preserve_suffix_and_use_only_known_data_types_for_unnamed_exports(self):
+        body = b"record\x00"
+
+        async def file(request):
+            headers = {"Content-Type": request.query["type"]}
+            if "name" in request.query:
+                headers["Content-Disposition"] = 'attachment; filename="' + request.query["name"] + '"'
+            return web.Response(body=body, headers=headers)
+
+        app = web.Application()
+        app.router.add_get("/{path:.*}", file)
+        async with TestServer(app) as fixture:
+            async def check(path, mime, expected, name=None):
+                query = {"type": mime}
+                if name:
+                    query["name"] = name
+                url = str(fixture.make_url(path).with_query(query))
+                with self.subTest(path=path, mime=mime, name=name), patch("webpage_reader.public_url"):
+                    self.assertEqual(await download_public_file(url), (expected, body))
+
+            await check("/export", "application/json; charset=utf-8", "export.json")
+            await check("/", "text/csv", "download.csv")
+            await check("/list", "text/tab-separated-values", "list.tsv")
+            await check("/map", "application/geo+json", "map.geojson")
+            await check("/links", "application/ld+json", "links.jsonld")
+            await check("/rows", "application/x-ndjson", "rows.ndjson")
+            await check("/export", "application/octet-stream", "export")
+            await check("/export", "text/csv", "custom", "custom")
+            await check("/export.bin", "text/csv", "export.bin")
+            await check("/export", "application/json", "x" * 56 + ".CSV", "x" * 80 + ".CSV")
+            await check("/" + "港" * 60 + ".pdf", "application/pdf", "港" * 56 + ".pdf")
+            await check("/" + "y" * 60, "application/json", "y" * 55 + ".json")
+            await check("/bin", "image/png", "bin")
+            await check("/" + "a" * 56 + ".csv" + "b" * 60, "text/csv", "a" * 56 + "_csv")
+
     async def test_extended_page_preserves_the_tail_and_reports_truncation(self):
         async def article(request):
             return web.Response(text="a" * 20000 + "end")
