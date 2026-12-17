@@ -351,3 +351,12 @@ reproduced with one web grant and no sandbox or desktop. Exercise the
 `node --test tests/gaia-capability-system.test.mjs tests/host-attachment-tools.test.mjs`.
 Check that the model receives the reader before the file exists and can use
 the returned ID to answer without fetching the source again.
+
+## Missing Docker exit codes
+
+A [GC-48 failure](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50176521731/job/154737962749)
+and simulated container startup and receipt failures all lacked an exit
+code. The original Docker operation remains unknown. Confirm the
+[stage diagnostics](../sandbox.md#diagnose-an-unavailable-docker-sandbox)
+with `node --test tests/sandbox.test.mjs`. GC-48 reports the stage on
+failure. Keep command text and raw host diagnostics out of this report.

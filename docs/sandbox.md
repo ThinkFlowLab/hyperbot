@@ -43,6 +43,26 @@ The Docker provider installs named Debian packages and PyPI wheels in a separate
 
 The Docker provider uses an already installed Python image with networking disabled, a read-only root filesystem, a bounded temporary working directory, and resource limits. It copies only files authorized for the current run. Inputs are available under `inputs/`, and generated files must be written under `output/`. The container is removed at completion or cancellation.
 
+### Diagnose an unavailable Docker sandbox
+
+Inspect the saved tool receipt. With `status` set to `sandbox_unavailable`,
+the Docker runner can include a `docker` object. Older receipts and other
+runners can omit it. Continue to use `status` and `next` in either case.
+
+| Stage | Where to check |
+| --- | --- |
+| `inspect` | Verify that the Docker CLI can resolve the installed base image. |
+| `create` | Check the daemon, container limits and available resources. |
+| `start` | Check whether the attached Docker process started and finished within its deadline. |
+| `receipt` | Check the runner output format and response size. |
+
+The fixed `reason` values are `missing_cli`, `command_failed`, `timeout`,
+`invalid_image`, `invalid_receipt` and `size_limit`. The `elapsedMs` field
+measures the failed operation. For receipt errors, it includes the attached
+process and output collection. The diagnostic excludes command arguments,
+host stderr and task data. A missing receipt can occur after the task
+started. Check for existing results before repeating work.
+
 An application can register a different provider through `sandboxRunnerService`.
 
 For official GAIA evaluation, select `examples/gaia-python-sandbox-plugin.mjs` with `HYPERBOT_GAIA_OFFICIAL_EXTENSION`. This preset adds calculation to the existing search baseline. The evaluation runner keeps the file-export tool disabled.

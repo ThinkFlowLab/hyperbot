@@ -4,7 +4,7 @@ import { imageMediaType } from "@hyperbot/persistence/artifact-media";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 import { defaultOutputBytes, outputLimit } from "./output.js";
-import { dockerPythonRunner } from "./docker.js";
+import { DockerFailure, dockerPythonRunner } from "./docker.js";
 import { packageParameter, parsePackages, type SandboxPackages } from "./packages.js";
 
 export interface SandboxRequest {
@@ -52,8 +52,9 @@ const sandboxRecovery = {
   package_install_failed: "Check the package names and versions, or use already installed packages.",
 };
 
-function sandboxFailure(status: keyof typeof sandboxRecovery) {
-  return { content: JSON.stringify({ status, next: sandboxRecovery[status] }) };
+function sandboxFailure(status: keyof typeof sandboxRecovery, error?: unknown) {
+  const docker = error instanceof DockerFailure ? error.diagnostic : undefined;
+  return { content: JSON.stringify({ status, next: sandboxRecovery[status], docker }) };
 }
 const calculate = {
   name: "sandbox_python", version: "3", effect: "read",
@@ -166,9 +167,9 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
               next: "Write a regular file under output/ with the exact requested filename." }) };
             return { content, artifact: { name: output, mediaType: image || "application/octet-stream", bytes: data,
               ...((name === calculate.name || parameters.delivery !== "conversation") && { intermediate: true }) } };
-          } catch {
+          } catch (error) {
             signal.throwIfAborted();
-            return sandboxFailure("sandbox_unavailable");
+            return sandboxFailure("sandbox_unavailable", error);
           }
         },
       };
