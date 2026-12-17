@@ -16,6 +16,15 @@ on retry. Keep the Python boundary suites and local history comparison on
 a separate required runner from coverage. Run the [workflow check](../../tests/support/ci-workloads.test.py)
 with `python tests/support/ci-workloads.test.py` in the Worker environment.
 
+## Numbered sandbox inputs
+
+Python scripts opened an original filename even though the staged copy
+had a numeric prefix. Other calls looked in an empty input directory after
+omitting the IDs. Check the input schema and both failure receipts in
+[sandbox tests](../../tests/sandbox.test.mjs). The Docker job reads a staged
+CSV by prefix, verifies an XLSX and PNG round trip offline and checks that
+the SDK exposes the path convention to the model before file delivery.
+
 ## Image inspection with a binary receipt
 
 A public image download and a previously stored input can both have a

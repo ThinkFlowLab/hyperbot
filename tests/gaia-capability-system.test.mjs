@@ -276,9 +276,11 @@ test("GAIA SDK delivers sandbox output once after approval and honors denial", {
   timeout: 80_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async (t) => {
   let artifactId;
-  const { client } = await nativeSystem(t, ({ offered, replies }) => {
+  const { client } = await nativeSystem(t, ({ offered, replies, tools }) => {
     if (replies.length) return answer(replies[0].content.includes("Artifact ID:") ? "Report prepared." : "Report declined.");
     assert(offered.includes("sandbox_python_file"));
+    const fileTool = tools.find(tool => tool.function.name === "sandbox_python_file");
+    assert.match(fileTool.function.parameters.properties.artifact_ids.description, /inputs\/1-\*/);
     return call("sandbox_python_file", { artifact_ids: [artifactId], filename: "total.txt", delivery: "conversation", code: [
       "import csv, os",
       "from pathlib import Path",

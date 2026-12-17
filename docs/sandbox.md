@@ -6,7 +6,32 @@ When local tools are enabled and the installed Docker image `hyperbot-sandbox:py
 - Use `sandbox_bash` for offline command-line processing over the same scoped inputs. The default image includes curl. For example, `curl --silent --show-error "file://$PWD/inputs/1-values.csv"` reads a staged file. Use `set -o pipefail` when a pipeline must report a curl error. For public URLs, use a web tool or an authorized Bot computer shell.
 - Use `sandbox_python_file` to deliver one generated file after approval. The resulting file appears in the original run.
 
-Build the default image from the repository root with `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image`. Then start the platform so it can discover the image.
+## Reading attached files
+
+Pass `artifact_ids` on each call. The sandbox stages one file per ID in
+the order supplied. Names start with a number and a hyphen. The remaining
+filename can be shortened or have characters replaced. Use the numbered
+prefix to select a file without guessing its full path.
+
+```python
+from pathlib import Path
+
+first, = Path("inputs").glob("1-*")
+print(first.name, first.stat().st_size)
+```
+
+The receipt lists the staged filenames under `inputs`. A later call gets a
+fresh working directory. To reuse a generated file, request its artifact
+ID and pass it on the next call.
+
+## Default Docker image
+
+Build or rebuild the default image from the repository root with `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image`. Then start the platform so it can discover the image.
+
+The default image includes Pillow for image operations and openpyxl for XLSX
+workbooks. Import them with `from PIL import Image` and `from openpyxl import load_workbook`.
+They require no installation during a task. The host and custom sandbox
+images do not gain these dependencies.
 
 The image includes Bash, curl, jq, ripgrep, file, SQLite, ZIP utilities and Poppler tools such as pdftotext. For additional tools, the Bot can pass an optional `packages` argument to any of the three sandbox tools. For example, a `sandbox_python` call can request:
 
