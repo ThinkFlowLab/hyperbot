@@ -209,6 +209,14 @@ def page_diagnostics(evidence):
     unavailable = pages.get("unavailable", 0) if complete else None
     fields = ("cached", "timeout", "transport_error", "http_status", "invalid_source", "parse_failed", "unsupported", "other")
     counts = reconciled_counts(evidence.get("pageFailures"), fields, unavailable, "page_failures")
+    keys = ("inline", "inline_clipped", "batch", "batch_clipped", "extended", "extended_clipped", "cached", "unknown")
+    extracts = reconciled_counts(evidence.get("pageExtracts"), keys, pages.get("ok", 0) if complete else None,
+                                 "page_extracts")
+    if (extracts["inline_clipped_page_extracts"] is not None and
+            extracts["extended_page_extracts"] + extracts["extended_clipped_page_extracts"] >
+            extracts["inline_clipped_page_extracts"]):
+        extracts = dict.fromkeys(extracts)
+    counts.update(extracts)
     retries = evidence.get("pageRetries")
     keys = ("fresh", "other", "failed")
     fresh = page_counts(evidence)["fresh_web_pages"] if complete else None
@@ -255,7 +263,7 @@ def score(directory, partial=False, attempt=1):
     failed_at = []
     research, tool_failures, delivery = Counter(), Counter(), Counter()
     web_reads = {}
-    diagnostics = Counter(cases_with_failures_data=0, cases_with_retries_data=0)
+    diagnostics = Counter(cases_with_failures_data=0, cases_with_retries_data=0, cases_with_extract_data=0)
     search_diagnostics = Counter(cases_with_data=0)
     sandbox_diagnostics = Counter(cases_with_data=0)
     measured_read_cases = 0
@@ -308,6 +316,7 @@ def score(directory, partial=False, attempt=1):
                 search_diagnostics.update(search_data)
                 search_diagnostics["cases_with_data"] += 1
             diagnostics.update({k: v for k, v in page_data.items() if v is not None})
+            diagnostics["cases_with_extract_data"] += int(page_data["inline_page_extracts"] is not None)
             diagnostics["cases_with_failures_data"] += int(page_data["cached_page_failures"] is not None)
             diagnostics["cases_with_retries_data"] += int(page_data["failed_page_retries"] is not None)
             usage = result.get("usage") or {}

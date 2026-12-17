@@ -157,6 +157,8 @@ test("evidence distinguishes repeated research, provider failures and Chat deliv
     pageEvidence: { fresh: 0, repeated: 0, empty: 0, unknown: 1 },
     pageFailures: { cached: 0, timeout: 0, transport_error: 0, http_status: 0, invalid_source: 0,
       parse_failed: 0, unsupported: 0, other: 1 },
+    pageExtracts: { inline: 0, inline_clipped: 0, batch: 0, batch_clipped: 0,
+      extended: 0, extended_clipped: 0, cached: 1, unknown: 0 },
     pageRetries: null,
     attachmentReads: { distinct: 0, repeated: 0, unclassified: 0 },
     webReads: { fetch_webpage: { ok: 1, unavailable: 1, retrieval_budget_exhausted: 1 } },
@@ -244,6 +246,32 @@ test("official evaluation resolves granted file approvals for the same run and r
       onApproval: a => approvals.push(a) })).state, "succeeded");
     assert.deepEqual(approvals, [{ id: "action", tool }]);
   }
+});
+
+test("GAIA distinguishes clipped extracts from later batch reads without retaining sources", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters)");
+  const insert = db.prepare("INSERT INTO tool_calls VALUES (?, 'fetch_webpage', 'complete', ?, ?)");
+  const url = "https://private.example/a?q=private";
+  const inline = (run, url, truncated, reused = false) => insert.run(run,
+    JSON.stringify({ status: "ok", reused, untrustedPage: { url: "private redirect", truncated } }), JSON.stringify({ url }));
+  const page = (requestedUrl, truncated) => ({ requestedUrl, status: "ok", reused: false, truncated });
+  const batch = (...pages) => insert.run("run", "Artifact ID: private\n" + JSON.stringify({ pages }),
+    JSON.stringify({ urls: pages.map(p => p.requestedUrl) }));
+  inline("other", url + "2", true);
+  inline("run", url + "#notice", true);
+  inline("run", url, true, true);
+  inline("run", url + "3", false);
+  inline("run", url + "4", true);
+  inline("run", url + "5", "true");
+  batch(page(url + "2", false), page(url + "3", true), page(url, false), page(url + "4", true),
+    { ...page(url, false), reused: true }, { requestedUrl: url, status: "unavailable" });
+  batch(page(url, false));
+  const result = collectToolEvidence(db, { runId: "run" });
+  assert.deepEqual(result.evidence.pageExtracts, { inline: 1, inline_clipped: 2, batch: 2, batch_clipped: 1,
+    extended: 1, extended_clipped: 1, cached: 2, unknown: 1 });
+  assert.doesNotMatch(JSON.stringify(result), /private|redirect|notice|requestedUrl/);
 });
 
 test("GAIA counts completed attachment locations per run without exporting request data", t => {

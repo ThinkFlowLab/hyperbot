@@ -103,6 +103,27 @@ search receipts and omit native DSH text. They retain the URL reuse
 estimate for legacy pages without an evidence field. A fresh page does
 not establish relevance or correctness.
 
+## Check whether a truncated source was read again
+
+The `*_page_extracts` columns partition successful page receipts in each task.
+A long tool result can require paging even when its source fits.
+
+- `inline` and `inline_clipped` count new single-URL reads.
+- `extended` and `extended_clipped` count the first successful uncached batch
+  read of the same requested URL after a clipped inline read. Matching uses
+  tool call order, ignores fragments and retains the query. A new uncached
+  inline read replaces the previous observation.
+- `batch` and `batch_clipped` count other new batch results. In each pair the
+  second category means the reader reported truncation.
+- `cached` counts reused results, including previews. `unknown` counts receipts
+  without enough metadata to classify a new read.
+
+Check `cases_with_extract_data` in `page_diagnostics` before comparing totals.
+Older exports, inconsistent totals and unclassified batches leave this group
+blank. Failed reads stay in the failure counters below. A successful reread
+does not prove that the text grew, the Bot opened the file or the source
+contained the answer. Only counts leave the run.
+
 ## Inspect failed pages and explicit retries
 
 Use the per-task columns in `scores.csv` to separate availability from

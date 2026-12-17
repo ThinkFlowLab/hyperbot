@@ -72,6 +72,18 @@ class OfficialGaiaScoringTest(unittest.TestCase):
             self.assertEqual(list(costs(totals, invalid).values()), [None] * 8)
         self.assertEqual(list(costs(dict(totals, cachedInputTokens=None), buckets).values()), [None] * 8)
 
+    def test_page_extracts_need_complete_consistent_coverage(self):
+        counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["page_diagnostics"]
+        fields = dict(inline=0, inline_clipped=1, batch=0, batch_clipped=0, extended=1, extended_clipped=0,
+                      cached=0, unknown=0)
+        evidence = dict(webReads={"fetch_webpage": {"ok": 2}}, pageExtracts=fields)
+        self.assertEqual(counts(evidence)["extended_page_extracts"], 1)
+        for invalid in [{}, dict(evidence, pageExtracts=dict(fields, batch=False)),
+                        dict(evidence, pageExtracts=dict(fields, unknown=1)),
+                        dict(evidence, webReads={"fetch_webpage": {"ok": 2, "unclassified": 1}}),
+                        dict(evidence, pageExtracts=dict(fields, extended=2, inline_clipped=0))]:
+            self.assertIsNone(counts(invalid)["extended_page_extracts"])
+
     def test_page_counts_reconcile_with_ok_pages_and_preserve_missing_telemetry(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["page_counts"]
         empty = dict(fresh=0, repeated=0, empty=0, unknown=0)
@@ -232,6 +244,8 @@ sys.exit({exit_code})
                                           "pageFailures": dict(cached=1, timeout=1, transport_error=1, http_status=0,
                                                                invalid_source=0, parse_failed=0, unsupported=0, other=0, extra=private),
                                           "pageRetries": dict(fresh=1, other=0, failed=0, extra=private),
+                                          "pageExtracts": dict(inline=1, inline_clipped=2, batch=1, batch_clipped=0,
+                                                               extended=1, extended_clipped=1, cached=1, unknown=0, extra=private),
                                           "pageEvidence": dict(fresh=1, repeated=2, empty=0, unknown=4, extra=private),
                                           "attachmentReads": dict(distinct=3, repeated=2, unclassified=1, extra=private)}
                 (destination / "outcomes" / f'{entry["id"]}.json').write_text(json.dumps(result))
@@ -282,6 +296,10 @@ sys.exit({exit_code})
                     rows = list(csv.DictReader(stream))
                 self.assertEqual(len(rows), finished)
                 self.assertEqual(rows[0]["correct"], str(attempt == 2))
+                self.assertEqual(rows[0]["inline_clipped_page_extracts"], "2")
+                self.assertEqual(rows[1]["extended_page_extracts"], "")
+                self.assertEqual(summary["page_diagnostics"]["extended_clipped_page_extracts"], 1)
+                self.assertEqual(summary["page_diagnostics"]["cases_with_extract_data"], 1)
                 self.assertEqual(rows[0]["fresh_page_retries"], "1")
                 self.assertEqual(rows[0]["cached_page_failures"], "1")
                 self.assertEqual(rows[1]["timeout_page_failures"], "")
