@@ -15,6 +15,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Record revisions | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` | Updated JSON values reset a stall even with the same ID. Reordered keys remain duplicates. |
 | Webpage recovery | `node --test tests/web-search.test.mjs tests/web-read-progress.test.mjs tests/gaia-capability-system.test.mjs` | Recover a broken body once. Retain refusals, shared budgets and duplicate suppression. |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
+| Tool result pagination | `node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs tests/tool-discovery.test.mjs` | Follow the original result ID to the end of a large response. Bound escaped JSON and preserve Unicode across pages. |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |

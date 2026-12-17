@@ -158,6 +158,13 @@ For a trusted source that needs larger instructions, set `readLimits` on its `Sk
 
 File admission and model context are separate budgets. Expanded files are still delivered through the ordinary run-scoped tool-result paging rail and the PersistentAgent context window/compaction policy. They do not reserve context or guarantee that many large Skills fit together. Host `toolResultLimits` controls inline and page sizes; defaults remain 8,192 and 3,000 characters. With `inlineLimit: 24_576, pageSize: 12_000`, an 18,000-character result is inline and a 26,000-character result takes three pages. Read all required instructions before acting and load optional references only when needed. Do not remove the context-window budget or silently truncate required instructions to accommodate a long Skill.
 
+For long tool results, `pageSize` sets the maximum text length. The complete
+JSON page must also fit `inlineLimit`, including the result ID, offsets and
+escaped characters. Pages may be shorter to fit that limit or preserve a
+Unicode character. Keep the original `result_id` and pass each returned
+`next_offset` to `read_tool_result` until the offset is null. Offsets count
+UTF-16 code units. The server checks access against the current run.
+
 For a directory of bundles, register this plugin in the same extension. Each direct subdirectory must match its Skill name.
 
 ```js
