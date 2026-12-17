@@ -160,6 +160,16 @@ jobs:
             python "$suite" || failed=1
           done
           exit "$failed"
+      - name: Verify three rounds of recovery faults
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python tests/support/recovery-matrix.py
+      - name: Upload recovery outcomes
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: recovery-outcomes
+          path: test-results/recovery.json
+          if-no-files-found: error
       - name: Compare both history layouts against a local model
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node --test tests/live/history-prefix.test.mjs
