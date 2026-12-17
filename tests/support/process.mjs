@@ -18,7 +18,9 @@ export async function stop(child) {
   }
 }
 
-export async function start(testContext, executable, file, env, label, { includeDiagnostics = true, cwd, expectedAddress } = {}) {
+export async function start(testContext, executable, file, env, label, {
+  includeDiagnostics = true, cwd, expectedAddress, startupTimeoutMs = 60_000,
+} = {}) {
   const child = spawn(executable, [file], {
     cwd,
     env: { ...process.env, ...env },
@@ -29,7 +31,9 @@ export async function start(testContext, executable, file, env, label, { include
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-8_000); });
   const address = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`${label} startup timed out: ${includeDiagnostics ? stdout + stderr : ""}`)), 60_000);
+    const timeout = setTimeout(() => reject(new Error(
+      `${file} startup timed out after ${startupTimeoutMs}ms${includeDiagnostics ? ": " + stdout + stderr : ""}`,
+    )), startupTimeoutMs);
     child.on("error", (error) => {
       clearTimeout(timeout);
       reject(error);

@@ -12,7 +12,7 @@ import { deepSeekSettings } from "./live-dependencies.mjs";
 import { modelReply } from "./openai.mjs";
 import { start, stop } from "./process.mjs";
 
-export async function verifyMinimalInstallation(t, { directory, application, live = false }) {
+export async function verifyMinimalInstallation(t, { directory, application, live = false, startupTimeoutMs }) {
   assert(directory, "Install @hyperbot/platform with --no-optional and set HYPERBOT_MINIMAL_DIR");
   const deployed = join(directory, "dist", "index.js");
   const entrypoint = await realpath(existsSync(deployed) ? deployed : createRequire(join(directory, "package.json")).resolve("@hyperbot/platform"));
@@ -40,10 +40,12 @@ export async function verifyMinimalInstallation(t, { directory, application, liv
     settings = { key: "fixture", model: "minimal-fixture", url: `http://127.0.0.1:${model.address().port}/v1` };
   }
   const token = randomUUID();
+  const started = performance.now();
   const worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
     HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: token,
     HYPERBOT_MODEL: settings.model, HYPERBOT_MODEL_KEY: settings.key, HYPERBOT_MODEL_URL: settings.url.toString(),
-  }, "Hyperbot worker listening at ", { includeDiagnostics: false });
+  }, "Hyperbot worker listening at ", { includeDiagnostics: false, startupTimeoutMs });
+  if (startupTimeoutMs) t.diagnostic(`Worker ready in ${Math.ceil(performance.now() - started)}ms.`);
   const state = await mkdtemp(join(tmpdir(), "hyperbot-profile-data-"));
   t.after(() => rm(state, { recursive: true, force: true }));
   const options = { database: join(state, "state.sqlite"), worker: { url: worker.address, token } };

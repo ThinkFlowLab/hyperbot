@@ -28,7 +28,8 @@ try {
   env.HYPERBOT_MINIMAL_DIR = directory;
   env.HYPERBOT_TEST_PYTHON = python;
   env.HYPERBOT_MINIMAL_LIVE = "0";
-  run(process.execPath, "--test", "tests/release/minimal-install.test.mjs");
+  console.log(`Installed and built in ${Math.ceil((performance.now() - start) / 1000)}s. Starting the Worker in a fresh Python environment…`);
+  run(process.execPath, "tests/release/minimal-install.test.mjs", "--fresh-venv");
   console.log(`Verified a minimal Bot with a local model fixture in ${Math.ceil((performance.now() - start) / 1000)}s.`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
