@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { verifyMinimalInstallation } from "../support/minimal-install.mjs";
+import { verifyReviewedFile } from "../support/reviewed-file.mjs";
 
 const run = promisify(execFile);
 const workspacePackages = fileURLToPath(new URL("../../packages/", import.meta.url));
@@ -92,4 +93,7 @@ test("the release archives form an installable TypeScript distribution outside t
   const platform = "@hyperbot/platform";
   const minimal = await installConsumer({ [platform]: dependencies[platform] }, ["--no-optional"]);
   await verifyMinimalInstallation(t, { directory: minimal, application: consumer });
+  const sdk = "@hyperbot/sdk";
+  const project = await installConsumer({ [sdk]: dependencies[sdk], "@hyperbot/contracts": dependencies["@hyperbot/contracts"] });
+  await verifyReviewedFile(t, project, (await load(sdk)).HyperbotClient);
 });

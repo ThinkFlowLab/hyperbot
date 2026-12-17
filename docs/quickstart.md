@@ -57,6 +57,7 @@ Both commands use the same private conversation. The second answer should use th
 | --- | --- | --- |
 | Open Chat or Task Workbench | [Register the application and issue its credential](getting-started.md#browser-applications). | Sign in with the app's access key and open a conversation. |
 | Build a custom client | [Run the SDK tutorial](sdk-first-app.md). | The example reads its finished reply from the conversation snapshot. |
+| Review a tool request on current main | [Approve a file](sdk-first-app.md#approve-a-file-and-recover-a-lost-response). | Resume with the printed key and verify the downloaded Markdown file. |
 | Use Bot memory | [Save a note or enable capture](sdk-guide.md#memory-and-context). | Open a new conversation with the same Bot and inspect the recalled context. |
 | Add members and Bots to a group | Start the API with the application profile and follow [Group routing](api.md#groups-and-handoffs). | Observe each Bot's reply under its own identity. |
 | Enable code execution | Build the [Sandbox image](sandbox.md) before starting the service. | Run a calculation with the desktop asleep. |

@@ -26,6 +26,40 @@ console.log(done.output);
 
 The timeout above bounds this client's wait. The server maintains the run. Persist the Bot, conversation, run and request IDs when adding this flow to your application. Reuse the same idempotency key for retries of one user submission. Start another conversation for the same Bot to keep its granted memory and begin a new chat history.
 
+## Approve a file and recover a lost response
+
+Use the [reviewed file example](../examples/reviewed-file.mjs) with a personal
+server and SDK built from the same current checkout. The server needs a
+tool-capable model. This example can incur model charges. Keep model credentials
+on the server. In the [credential setup](getting-started.md#browser-applications),
+use only `["bots"]` for the human operator's app. Export its token as
+`HYPERBOT_APP_TOKEN` and set `HYPERBOT_API_URL` to your server.
+
+From the repository root after `pnpm build`, create a separate client project.
+
+```sh
+project="$(mktemp -d)"
+pnpm --filter @hyperbot/contracts --filter @hyperbot/sdk -r pack --pack-destination "$project"
+cp examples/reviewed-file.mjs "$project/"
+cd "$project"
+printf '{"name":"reviewed-file","private":true}\n' > package.json
+printf 'overrides:\n  "@hyperbot/contracts": "file:./%s"\n' hyperbot-contracts-*.tgz > pnpm-workspace.yaml
+pnpm add --ignore-scripts ./hyperbot-*.tgz
+node reviewed-file.mjs
+```
+
+1. Save the printed resume command. Running without a key creates a new Bot and task.
+2. Check the proposed `handover.md` contents. Copy the printed approval or
+   denial command. Each decision names one pending action. Unexpected tool
+   arguments stop the example for manual review.
+3. Approval saves one artifact. The client verifies its bytes before writing
+   a private local copy. Denial skips the download.
+4. If the connection drops or the 90-second client wait expires, run the saved
+   resume command with the same credential. It reuses the original Bot and
+   task, even if the server response was lost. After success it downloads
+   the existing artifact without running the model again. Move the first copy
+   aside before repeating the download. An existing file causes `EEXIST`.
+
 ## Extend this flow
 
 | User interaction | SDK behavior |
