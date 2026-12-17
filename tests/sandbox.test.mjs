@@ -1,6 +1,6 @@
 import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { toolServices } from "../packages/core/dist/index.js";
@@ -260,6 +260,69 @@ test("the default offline Bash image provides curl for staged files and reports 
   assert.match(remote.stderr, /curl: \(7\)/);
 });
 
+test("Docker failures identify the failing stage without disclosing task or host data", async t => {
+  const dir = await testDirectory(t, "sandbox-stages-");
+  const cli = join(dir, "docker");
+  await writeFile(cli, `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+step=$(cat mode)
+echo "$1" >> calls
+echo "private-host-error" >&2
+case "$1" in
+  image)
+    [ "$step" != inspect ] || exit 1
+    [ "$step" != malformed ] || { echo private-image; exit 0; }
+    echo 'sha256:${"b".repeat(64)}' ;;
+  create) [ "$step" != create ] ;;
+  start)
+    cat >/dev/null
+    [ "$step" != start ] || exit 1
+    [ "$step" != timeout ] || exec sleep 4
+    [ "$step" != overflow ] || { head -c 512000 /dev/zero; exit 0; }
+    echo private-receipt ;;
+  rm) exit 0 ;;
+esac
+`, { mode: 0o700 });
+  const tools = await provider(t, dockerPythonSandboxPlugin({ cli }));
+  const nativeTimeout = AbortSignal.timeout;
+  let expire = false;
+  t.mock.method(AbortSignal, "timeout", ms => nativeTimeout(expire && ms === 24_000 ? 30 : ms));
+  for (const [mode, stage, reason] of [
+    ["inspect", "inspect", "command_failed"], ["malformed", "inspect", "invalid_image"],
+    ["create", "create", "command_failed"], ["start", "start", "command_failed"],
+    ["broken", "receipt", "invalid_receipt"], ["overflow", "receipt", "size_limit"],
+    ["timeout", "start", "timeout"],
+  ]) {
+    expire = mode === "timeout";
+    await writeFile(join(dir, "mode"), mode);
+    await writeFile(join(dir, "calls"), "");
+    const { content } = await tools.execute("sandbox_bash", {
+      code: "echo private-code", artifact_ids: [input],
+    }, { ...scope, signal: AbortSignal.timeout(10_000) });
+    const data = JSON.parse(content);
+    assert.equal(data.status, "sandbox_unavailable");
+    assert.equal(data.exitCode, undefined);
+    assert.match(data.next, /sandbox/);
+    assert.doesNotMatch(content, /private-|values.csv|sha256/);
+    const elapsedMs = data.docker?.elapsedMs;
+    assert.deepEqual(data.docker, { stage, reason, elapsedMs });
+    assert(Number.isSafeInteger(elapsedMs) && elapsedMs >= 0);
+    const calls = (await readFile(join(dir, "calls"), "utf8")).trim().split("\n");
+    if (expire) {
+      assert.equal(calls.at(-1), "rm");
+      continue;
+    }
+    assert.deepEqual(calls, stage === "inspect" ? ["image"]
+      : stage === "create" ? ["image", "create", "rm"] : ["image", "create", "start", "rm"]);
+  }
+  expire = false;
+  await assert.rejects(tools.execute("sandbox_python", { code: "pass" },
+    { ...scope, signal: AbortSignal.timeout(50) }), { name: "TimeoutError" });
+  const absent = await provider(t, dockerPythonSandboxPlugin({ cli: join(dir, "missing") }));
+  const missing = await absent.execute("sandbox_python", { code: "pass" }, { ...scope, signal: AbortSignal.timeout(10_000) });
+  assert.equal(JSON.parse(missing.content).docker.reason, "missing_cli");
+});
+
 test("the Bot can request Debian tools and Python wheels for offline calculations", {
   timeout: 240_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {
@@ -276,8 +339,10 @@ test("the Bot can request Debian tools and Python wheels for offline calculation
     const { content } = await scoped.execute(offer, parameters, {
       ...scope, runId, signal: AbortSignal.timeout(145_000),
     });
+    const result = JSON.parse(content);
+    if (result.status === "sandbox_unavailable") assert.fail(JSON.stringify(result.docker ?? result.status));
     if (parameters.packages) receipts.set(runId, [content, ...(receipts.get(runId) ?? [])]);
-    return JSON.parse(content);
+    return result;
   };
   const packages = { apt: ["tree"], pip: ["six==1.17.0"] };
   const tools = await execute("sandbox_bash", { packages, artifact_ids: [input],

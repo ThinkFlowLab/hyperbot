@@ -9,12 +9,33 @@ import { parsePackages, type SandboxPackages } from "./packages.js";
 const exec = promisify(execFile);
 const defaultSandboxImage = "hyperbot-sandbox:python3.12";
 
+type DockerStage = "inspect" | "create" | "start" | "receipt";
+type DockerReason = "command_failed" | "timeout" | "missing_cli" | "invalid_image" | "invalid_receipt" | "size_limit";
+
+// Keep CLI arguments, process errors and untrusted response bytes out of receipts.
+export class DockerFailure extends Error {
+  readonly diagnostic;
+  constructor(stage: DockerStage, reason: DockerReason, started: number) {
+    super("Docker sandbox unavailable");
+    this.diagnostic = { stage, reason, elapsedMs: Math.round(performance.now() - started) };
+  }
+}
+
+function commandFailure(stage: DockerStage, started: number, error: unknown) {
+  const failure = error as { code?: string; killed?: boolean };
+  const reason = failure.code === "ENOENT" ? "missing_cli"
+    : failure.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "size_limit"
+    : failure.killed || failure.code === "ETIMEDOUT" ? "timeout" : "command_failed";
+  return new DockerFailure(stage, reason, started);
+}
+
 async function installedImage(cli: string, image: string, signal?: AbortSignal): Promise<string> {
+  const started = performance.now();
   const { stdout } = await exec(cli, ["image", "inspect", "--format", "{{.Id}}", image], {
     signal, timeout: 5000, maxBuffer: 1024,
   });
   const id = stdout.trim();
-  if (!/^sha256:[a-f0-9]{64}$/.test(id)) throw new Error("Unable to resolve installed sandbox image");
+  if (!/^sha256:[a-f0-9]{64}$/.test(id)) throw new DockerFailure("inspect", "invalid_image", started);
   return id;
 }
 
@@ -52,7 +73,12 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
     supportsPackages: image === defaultSandboxImage,
     async run(request, signal) {
       const name = `hyperbot-sandbox-${randomUUID()}`;
-      let imageId = await installedImage(cli, image, signal);
+      const inspecting = performance.now();
+      let imageId = await installedImage(cli, image, signal).catch(error => {
+        signal.throwIfAborted();
+        if (error instanceof DockerFailure) throw error;
+        throw commandFailure("inspect", inspecting, error);
+      });
       const { packages, ...task } = request;
       if (packages !== undefined) {
         const validated = parsePackages(packages);
@@ -69,6 +95,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
           }
         }
       }
+      const started = performance.now();
       try {
         await exec(cli, [
           "create", "-i", "--name", name, "--pull=never", "--network=none", "--read-only",
@@ -76,7 +103,9 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
           "--memory-swap=160m", "--cpus=1", "--pids-limit=24", "--cap-drop=ALL",
           "--security-opt=no-new-privileges", "--user=10001:10001", "--workdir=/work",
           "--entrypoint=python3", imageId, "-I", "-c", launcher,
-        ], { timeout: 8000, maxBuffer: 2048 });
+        ], { timeout: 8000, maxBuffer: 2048 }).catch(error => {
+          throw commandFailure("create", started, error);
+        });
         signal.throwIfAborted();
         return await runContainer(cli, name, task, signal);
       } finally {
@@ -90,6 +119,7 @@ function runContainer(cli: string, name: string, input: SandboxRequest, signal: 
   // Base64 expansion plus JSON-escaped stdout and stderr. The decoded artifact is validated by the plugin.
   const limit = outputLimit(input.output);
   const maxReceipt = 4 * Math.ceil(limit / 3) + 48_000;
+  const started = performance.now();
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(24_000)]);
   return new Promise((resolve, reject) => {
     const child = spawn(cli, ["start", "-a", "-i", name], { signal: deadline, stdio: ["pipe", "pipe", "ignore"] });
@@ -101,9 +131,11 @@ function runContainer(cli: string, name: string, input: SandboxRequest, signal: 
       else output.push(chunk);
     });
     child.stdin.on("error", () => {});
-    child.once("error", reject);
+    child.once("error", error => reject(signal.aborted ? signal.reason : deadline.aborted
+      ? new DockerFailure("start", "timeout", started) : commandFailure("start", started, error)));
     child.once("close", code => {
-      if (code !== 0 || bytes > maxReceipt) return reject(new Error("Sandbox did not return a bounded receipt"));
+      if (bytes > maxReceipt) return reject(new DockerFailure("receipt", "size_limit", started));
+      if (code !== 0) return reject(new DockerFailure("start", "command_failed", started));
       try {
         const reply: SandboxResult = JSON.parse(Buffer.concat(output).toString("utf8"));
         if (!["completed", "timed_out"].includes(reply.status) || typeof reply.stdout !== "string"
@@ -113,7 +145,7 @@ function runContainer(cli: string, name: string, input: SandboxRequest, signal: 
           throw new Error("Invalid sandbox receipt");
         }
         resolve(reply);
-      } catch (error) { reject(error); }
+      } catch { reject(new DockerFailure("receipt", "invalid_receipt", started)); }
     });
     child.stdin.end(JSON.stringify({ ...input, outputLimit: limit }));
   });
