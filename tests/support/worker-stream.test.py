@@ -16,6 +16,46 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_interrupted_usage_reports_retry(self):
+        import httpx
+        from persistent import HostPorts
+
+        report = {"modelCallId": "mc_fixture", "usage": {"status": "unknown", "reason": "model returned no usage"}}
+        for failure in (httpx.ReadTimeout, httpx.ConnectError, httpx.RemoteProtocolError):
+            sent = []
+
+            def interrupt(request):
+                sent.append(request.content)
+                if len(sent) == 1:
+                    raise failure("interrupted")
+                return httpx.Response(200, json={"value": None})
+
+            async with httpx.AsyncClient(transport=httpx.MockTransport(interrupt)) as client:
+                await HostPorts(client, "http://127.0.0.1").call("report", **report)
+            self.assertEqual(len(sent), 2)
+            self.assertEqual(sent[0], sent[1])
+
+        for operation, failure, expected in [
+            ("admit", httpx.ReadError("interrupted"), httpx.ReadError),
+            ("report", asyncio.CancelledError(), asyncio.CancelledError),
+            ("report", 401, httpx.HTTPStatusError),
+            ("report", 409, httpx.HTTPStatusError),
+            ("report", 500, httpx.HTTPStatusError),
+        ]:
+            sent = []
+
+            def reject(request):
+                sent.append(request.content)
+                if isinstance(failure, int):
+                    return httpx.Response(failure)
+                raise failure
+
+            async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as client:
+                with self.assertRaises(expected):
+                    await HostPorts(client, "http://127.0.0.1").call(
+                        operation, **(report if operation == "report" else {"modelCallId": "mc_fixture"}))
+            self.assertEqual(len(sent), 1)
+
     def test_model_failure_categories_use_structured_causes_only(self):
         import httpx
         from persistent import model_failure_reason

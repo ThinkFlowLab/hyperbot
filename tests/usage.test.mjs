@@ -6,7 +6,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
+import { serveFixture, startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
 import { testDirectory, launchStack, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 import { usageProfile } from "./support/usage.mjs";
 import { lastAgentCall } from "./support/gaia-run-evidence.mjs";
@@ -242,4 +242,71 @@ test("a monthly user token limit stops a second Bot after reported usage", { tim
   assert.equal(totals.inputTokens + totals.outputTokens, 6);
   assert.equal(totals.deniedCalls, 1);
   assert.equal(upstream.requests.length, 1);
+});
+
+test("an interrupted usage report recovers once without repeating inference", { timeout: 45_000 }, async t => {
+  const database = join(await testDirectory(t, "usage-interruption-"), "usage.sqlite");
+  const model = await startFakeModel(t, (body, response) => {
+    const stream = startModelStream(response, { id: randomUUID(), model: "fixture" });
+    stream.write({ content: "Done." });
+    stream.finish("stop", { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10, prompt_cache_hit_tokens: 3 });
+  });
+  const tokens = { api: randomUUID(), worker: randomUUID() };
+  const worker = await spawnWorker(t, tokens.worker, { name: "fixture", url: model.url });
+  const reports = [];
+  let host, fault;
+  // Forward the original grant to the real host, cutting only the usage report.
+  const callback = await serveFixture(t, async (request, response) => {
+    const body = Buffer.concat(await Array.fromAsync(request));
+    const reporting = JSON.parse(body).operation === "report";
+    if (reporting) {
+      reports.push(body.toString());
+      if (fault === "persistent" || (fault === "before" && reports.length === 1)) return response.destroy();
+    }
+    const result = await fetch(host, { method: "POST", body,
+      headers: { authorization: request.headers.authorization, "content-type": "application/json" } });
+    const data = await result.text();
+    if (reporting && fault === "after" && reports.length === 1) return response.destroy();
+    response.writeHead(result.status, { "content-type": "application/json" }).end(data);
+  });
+  const address = await serveFixture(t, async (request, response) => {
+    const headers = new Headers();
+    for (const key of ["authorization", "content-type", "accept", "x-hyperbot-execution-id", "x-hyperbot-worker-id"]) {
+      if (request.headers[key]) headers.set(key, request.headers[key]);
+    }
+    let body = request.method === "POST" ? Buffer.concat(await Array.fromAsync(request)) : undefined;
+    if (request.url === "/internal/v1/execute") {
+      const payload = JSON.parse(body);
+      host = payload.agentHost.url;
+      payload.agentHost.url = callback + "/internal/v1/agent-state";
+      body = JSON.stringify(payload);
+    }
+    const result = await fetch(new URL(request.url, worker.address), { method: request.method, headers, body });
+    response.writeHead(result.status, { "content-type": result.headers.get("content-type") });
+    for await (const chunk of result.body) response.write(chunk);
+    response.end();
+  });
+  const server = await spawnApi(t, { address }, tokens, database);
+  const client = new HyperbotClient(server.address, tokens.api);
+  const bot = await client.createBot("Reporter", "Answer briefly.");
+  for (fault of ["none", "before", "after", "persistent"]) {
+    reports.length = 0;
+    const calls = model.requests.length;
+    const run = await client.createRun(bot.id, "Return only Done.", randomUUID());
+    const done = await client.waitForRun(run.id, undefined, t.signal);
+    assert.deepEqual([done.state, done.output], ["succeeded", "Done."], fault);
+    assert.equal(model.requests.length - calls, 1, fault);
+    assert.equal(reports.length, fault === "none" ? 1 : 2, fault);
+    assert.equal(new Set(reports).size, 1, "the call ID and receipt must stay identical");
+    const { calls: admitted, measuredCalls, unreportedCalls, inputTokens, cachedInputTokens, outputTokens }
+      = (await client.runUsage(run.id)).totals;
+    assert.equal(admitted, 1, fault);
+    assert.deepEqual([measuredCalls, unreportedCalls, inputTokens, cachedInputTokens, outputTokens],
+      fault === "persistent" ? [0, 1, 0, null, 0] : [1, 0, 8, 3, 2], fault);
+    const db = new DatabaseSync(database, { readOnly: true });
+    try {
+      const timings = db.prepare("SELECT COUNT(*) AS n FROM step_timing WHERE kind = 'model' AND run_id = ?").get(run.id);
+      assert.equal(timings.n, fault === "persistent" ? 0 : 1, fault);
+    } finally { db.close(); }
+  }
 });

@@ -280,7 +280,14 @@ class HostPorts:
     async def call(self, operation: str, **body):
         request = {"operation": operation, **body}
         HostRequest.model_validate(request)
-        response = await self.http.post(self.url, json=request)
+        try:
+            response = await self.http.post(self.url, json=request)
+        except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
+            # The host accepts the same receipt once per execution and model call,
+            # including when the first write committed but its response was lost.
+            if operation != "report":
+                raise
+            response = await self.http.post(self.url, json=request)
         response.raise_for_status()
         reply = response.json()
         HOST_REPLIES[operation].model_validate(reply)
