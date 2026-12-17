@@ -8,6 +8,34 @@ from hyperbot import Client, HyperbotError
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_delivery_receipts_stay_bound_to_run_and_delivery(self):
+        pending = dict(runId="r", id="d", status="pending", messageId=None)
+        replies = iter([[], [pending], pending, None, [None], [dict(pending, runId="other")],
+                        dict(pending, id="other"), dict(pending, status="published"),
+                        dict(pending, messageId="m"), dict(pending, status="invalid")])
+        seen = []
+
+        def handle(request):
+            self.assertEqual(request.headers["authorization"], "Bearer fixture")
+            seen.append((request.method, request.url.path))
+            return httpx.Response(200, json=next(replies))
+
+        async with Client("https://example.test/proxy", "fixture", transport=httpx.MockTransport(handle)) as api:
+            self.assertEqual(await api.list_result_deliveries("r"), [])
+            self.assertEqual(await api.list_result_deliveries("r"), [pending])
+            self.assertEqual(await api.retry_result_delivery("r", "d"), pending)
+            for _ in range(3):
+                with self.assertRaisesRegex(HyperbotError, "502 invalid_response"):
+                    await api.list_result_deliveries("r")
+            for _ in range(4):
+                with self.assertRaisesRegex(HyperbotError, "502 invalid_response"):
+                    await api.retry_result_delivery("r", "d")
+            for run, delivery in [("..", "d"), ("r", "a/b"), ("r", "")]:
+                with self.assertRaises(ValueError):
+                    await api.retry_result_delivery(run, delivery)
+        self.assertEqual(seen.count(("GET", "/proxy/v1/runs/r/deliveries")), 5)
+        self.assertEqual(seen.count(("POST", "/proxy/v1/runs/r/deliveries/d/retry")), 5)
+
     async def test_run_requests_keep_identity_prefix_and_attempt(self):
         seen = []
 
