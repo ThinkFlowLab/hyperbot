@@ -56,6 +56,54 @@ class EvidenceTests(unittest.TestCase):
                     release, "download", return_value=[score, {**source, **change}]):
                 self.assertIn("unavailable", release.benchmark("org/repo", "abc"))
 
+    def test_release_distinguishes_delivery_cost_and_quality_on_the_same_commit(self):
+        sha = "a" * 40
+        run = dict(id=14, event="schedule", head_branch="main", head_sha=sha, head_repository={"full_name": "org/repo"},
+                   path=".github/workflows/gaia-nightly.yml", status="completed", conclusion="failure", run_attempt=1)
+        source = dict(attempt=1, modified=False, commit=sha, model="fixture", model_url="private-endpoint",
+                      enabled_tools=["web_search"], profile="private-profile", desktop_image="", profile_sha256="profile",
+                      concurrency=4, run_timeout_ms=None, agent_core_version="fixture", dataset_revision="dataset",
+                      scorer_revision="revision", scorer_sha256="scorer", questions_sha256="questions")
+        cost = dict(tasks=165, accepted=142, incomplete_usage=0, weighted_tokens=14200, weighted_tokens_per_accepted=100)
+        score = dict(attempt=1, total=165, finished=165, correct=142, with_model_calls=165,
+                     states={"succeeded": 163, "failed": 2}, browser_verified=163, infrastructure={"tasks": 0},
+                     efficiency=cost, performance={"timed": 165, "p95_ms": 12005})
+
+        def render():
+            with patch.object(release, "gh", return_value=json.dumps({"workflow_runs": [run]})), patch.object(
+                    release, "download", return_value=[score, source]):
+                text = release.benchmark("org/repo", sha)
+                self.assertNotIn("private", text)
+                return text
+
+        baseline = self.root / "baseline.json"
+        pinned = load("compare-gaia").pin(score, source)
+        with patch.object(release, "BASELINE", baseline):
+            for correct, units, quality, usage in [(143, 143000, "lower", "within"), (142, 141999, "maintained", "higher")]:
+                baseline.write_text(json.dumps(dict(pinned, correct=correct, weighted_tenths=units)))
+                text = render()
+                self.assertIn("142/165", text)
+                self.assertIn("verified 163 replies (21 incorrect). 2 failed during execution", text)
+                self.assertIn("p95 12.005 s", text)
+                self.assertIn("100.00 weighted tokens", text)
+                self.assertIn(f"quality {quality}, unit cost {usage}", text)
+                self.assertIn("workflow failed", text)
+            source["concurrency"] = 5
+            self.assertIn("comparison unavailable", render())
+            self.assertIn("100.00 weighted tokens", render())
+            source["concurrency"] = 4
+            cost["incomplete_usage"] = 1
+            score["performance"]["p95_ms"] = "private"
+            self.assertIn("142/165", render())
+            self.assertIn("unit cost unavailable", render())
+            self.assertIn("comparison unavailable", render())
+            self.assertIn("p95 unavailable", render())
+            score["states"]["failed"] = 1
+            self.assertIn("first pass unavailable", render())
+            score["states"]["timed_out"] = 1
+            self.assertIn("1 encountered infrastructure errors", render())
+            self.assertIn("comparison unavailable", render())
+
     def test_release_source(self):
         run = dict(id=14, event="push", head_branch="main", head_sha="abc", head_repository={"full_name": "org/repo"},
                    path=".github/workflows/ci.yml", html_url="https://example.test/run/14",

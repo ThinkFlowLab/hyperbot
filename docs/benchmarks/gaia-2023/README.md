@@ -251,6 +251,20 @@ weighted cost per accepted answer. Equal ratios pass. Missing files,
 incomplete usage or unmatched settings fail the comparison. Passing this
 gate alone does not establish either roadmap target.
 
+## Read the release evidence
+
+The release notes use a completed first-attempt GAIA workflow on the
+candidate commit. A valid score can come from a failed workflow, for
+example when the first pass missed the pinned quality target. Check the
+workflow outcome, verified replies, incorrect replies, execution failures
+and infrastructure cases separately.
+
+The notes show p95 when all scored tasks have timings. They report unit
+cost only for a complete measurement. The comparison uses unrounded costs
+and requires the pinned settings. A missing measurement or mismatched
+profile leaves the comparison unavailable. The candidate's release checks
+and live integration results remain separate.
+
 ## Diagnose an interrupted Nightly run
 
 The browser step prints a receipt count, free disk space and available

@@ -8,11 +8,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-check = runpy.run_path(str(Path(__file__).with_name("check-gaia-gate.py")))["check"]
+comparison = runpy.run_path(str(Path(__file__).with_name("compare-gaia.py")))
+STATES = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["STATES"]
+BASELINE = Path(__file__).resolve().parents[2] / "docs/benchmarks/gaia-2023/baseline.json"
 labels = {"reference_e2e": "Reference apps (fixture)", "advanced_e2e": "SDK and Chat (fixture)",
           "desktops": "Linux desktops", "model": "DeepSeek (live)", "connector": "Composio (live)",
           "live_group": "Group briefing (live)"}
-errors = (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError, StopIteration)
+errors = (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError, subprocess.SubprocessError, StopIteration)
 
 
 def gh(*args):
@@ -23,6 +25,38 @@ def download(identifier, artifact, *files):
     with TemporaryDirectory() as directory:
         gh("run", "download", str(identifier), "-n", artifact, "-D", directory)
         return [json.loads((Path(directory) / file).read_text()) for file in files]
+
+
+def metrics(summary, source):
+    states = summary["states"]
+    score, verified = summary["correct"], summary["browser_verified"]
+    if (type(score) is not int or type(verified) is not int or not 0 <= score <= verified <= 165
+            or any(type(n) is not int or n < 0 for n in states.values()) or sum(states.values()) != 165
+            or set(states) - STATES):
+        raise ValueError("Invalid first-pass counts")
+    failed = states.get("failed", 0)
+    infra = 165 - verified - failed
+    timing = summary.get("performance")
+    latency = "p95 unavailable"
+    if isinstance(timing, dict) and type(timing.get("timed")) is int and timing["timed"] == 165 - infra > 0:
+        ms = timing.get("p95_ms")
+        if type(ms) is int and ms >= 0:
+            latency = f"p95 {ms // 1000}.{ms % 1000:03d} s"
+    cost = "unit cost unavailable"
+    verdict = "Pinned comparison unavailable."
+    try:
+        unit = comparison["measurement"](summary, source)
+        cost = f"{float(unit):,.2f} weighted tokens per accepted answer"
+        baseline = json.loads(BASELINE.read_text())
+        lower, higher = comparison["regression_check"](baseline, summary, source)
+        verdict = (f"Compared with `{baseline['commit'][:12]}`, quality {'lower' if lower else 'maintained'}, "
+                   f"unit cost {'higher' if higher else 'within baseline'}.")
+    except errors:
+        # Preserve verified delivery counts on older runs or unmatched profiles.
+        pass
+    return (f"Chromium verified {verified} replies ({verified - score} incorrect). "
+            f"{failed} failed during execution and {infra} encountered infrastructure errors. "
+            f"First pass · {latency} · {cost}. {verdict}")
 
 
 def benchmark(repo, sha):
@@ -37,11 +71,12 @@ def benchmark(repo, sha):
         summary, source = download(identifier, "gaia-validation-aggregate", "summary.json", "provenance.json")
         if source["commit"] != sha or source["modified"] is not False or source["attempt"] != 1 or summary["attempt"] != 1:
             raise ValueError()
-        check(summary, 0)
-        score = summary["correct"]
-        if type(score) is not int or not 0 <= score <= summary["browser_verified"] <= 165:
-            raise ValueError()
-        return f"[GAIA first pass](https://github.com/{repo}/actions/runs/{identifier}) scored {score}/165."
+        comparison["check"](summary, 0)
+        details = metrics(summary, source)
+        outcome = {"success": "passed", "failure": "failed", "cancelled": "cancelled"}.get(
+            run.get("conclusion"), "outcome unknown")
+        return (f"[GAIA first pass](https://github.com/{repo}/actions/runs/{identifier}) scored "
+                f"{summary['correct']}/165 (workflow {outcome}). {details}")
     except errors:
         return "GAIA first pass unavailable for this commit."
 
