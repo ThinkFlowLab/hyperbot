@@ -791,6 +791,9 @@ test("DeepSeek verifies the personal Bot prompts through Hyperbot and Agent Core
     const tasks = await restartedClient.listSubagents(specialist.id);
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0].state, "succeeded");
+    const assignment = await restartedClient.getRun(tasks[0].id);
+    t.diagnostic(JSON.stringify({ codeInAssignment: assignment.input.includes(nonce),
+      codeInSpecialistReply: tasks[0].output?.includes(nonce) ?? false, exactParentReply: report.output?.trim() === nonce }));
     assert(tasks[0].output?.includes(nonce));
     assert.equal(report.output?.trim(), nonce);
     t.diagnostic(JSON.stringify({ runId: specialist.id, childId: tasks[0].id, role: tasks[0].role, state: tasks[0].state }));

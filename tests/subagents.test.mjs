@@ -5,9 +5,11 @@ import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-pro
 
 test("private specialists fork completed history, wait on one slot and return one answer", { timeout: 45_000 }, async t => {
   const seen = [];
+  let assignmentGuidance;
   const { client } = await nativeProduct(t, body => {
     const { context, call, results } = modelTurn(body);
     const input = context.current_request;
+    assignmentGuidance ??= body.tools?.find(({ function: tool }) => tool.name === "spawn_agent")?.function.description;
     if (input === "Seed") return answer("Previous fact K87");
     if (input.includes("private research") || input.includes("private review")) {
       const fork = input.includes("private review");
@@ -37,7 +39,12 @@ test("private specialists fork completed history, wait on one slot and return on
   const final = await send("Research and check");
   assert.equal(final.output, "Final K87 and 42", JSON.stringify(final));
   assert.equal(seen.length, 2);
-  assert.deepEqual((await client.listSubagents(final.id)).map(task => task.state), ["succeeded", "succeeded"]);
+  assert.match(assignmentGuidance, /exact identifiers.*output format/);
+  assert(seen.every(input => input.includes("Preserve exact identifiers")));
+  assert(seen.some(input => input.endsWith("Check prior fact.")));
+  const children = await client.listSubagents(final.id);
+  assert.deepEqual(children.map(task => task.state), ["succeeded", "succeeded"]);
+  assert.equal((await client.getRun(children[0].id)).input, "Find the number.");
   assert.equal((await client.listRuns(conversation.id)).length, 2);
   const total = (await client.runUsage(final.id)).totals.calls;
   assert(total >= 7, `Root usage should include all five parent and both specialist calls, got ${total}`);

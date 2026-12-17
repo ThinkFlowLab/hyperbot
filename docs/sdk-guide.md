@@ -203,6 +203,8 @@ keep tool execution times separate.
 
 The `personal` and `application` profiles let the model call `spawn_agent`, `fork_agent`, `list_agents`, `send_message`, `interrupt_agent` and `wait_agent` in private chat. The `minimal` profile disables specialists and previous-session search. Operators can also disable `subagents` or `session-search` independently.
 
+A spawned specialist receives a standalone assignment. Include any required identifiers, inputs and output format in the task. Use a fork when the specialist also needs completed turns from the parent conversation.
+
 ```ts
 const root = await client.sendMessage(conversation.id,
   "Use a research specialist and a review specialist. Compare their findings and report gaps.",
@@ -243,6 +245,8 @@ await writeFile("notes.json", JSON.stringify(notes, null, 2), { mode: 0o600, fla
 `addMemory`, `listMemories`, `updateMemory`, `deleteMemory` and `memoryHistory` manage Bot-owned notes. Supply `expectedVersion` when editing concurrently. Use `setMemoryCapture(bot.id, true)` to enable extraction for that Bot. An authorized Bot can actively recall notes with `search_bot_memory`. Group requests only receive notes eligible for the shared context.
 
 In an owner’s private conversation `read_bot_memory` returns a current note and revision provenance. `search_sessions` looks up literal text in up to five matching turns from other private conversations for the same caller, application and Bot. `read_session_turn` accepts the returned turn ID and provides up to 4,000 characters per side. These tools require conversation history and local tools.
+
+For a saved preference missing from the current context, the Worker prompts the Bot to search its notes first and narrow unrelated results using a distinctive term. An older conversation may contain a superseded preference.
 
 Use `runContext(run.id, attempt)` to inspect the selected history, compaction policy and recalled notes for an attempt. Applications providing their own history should follow the [trusted host execution contract](api.md#trusted-host-execution).
 

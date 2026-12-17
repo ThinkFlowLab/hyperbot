@@ -9,6 +9,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Resuming a run observer | `node --test tests/event-updates.test.mjs tests/steering.test.mjs` | Cursor replay, transient disconnect and a pending question across a cold restart |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
 | Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |
+| Saved preferences and specialist assignments | `node --test tests/agent-capabilities.test.mjs tests/subagents.test.mjs` | Revision after a stale turn, focused retrieval, isolated assignment and identifier guidance |
 | Web research | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` and `python tests/support/tool-effect-policy.test.py` | Repeated and unavailable batches trigger a reminder, fresh evidence resets it and attachment receipts stay intact |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
