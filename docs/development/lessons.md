@@ -107,3 +107,15 @@ retry eligibility separate from page admission and DNS policy. Run
 `node --test tests/web-search.test.mjs tests/gaia-capability-system.test.mjs`
 for [deduplication and retry limits](../../tests/web-search.test.mjs) and
 [end-to-end transport recovery](../../tests/gaia-capability-system.test.mjs).
+
+## Recovering a file decision in a separate SDK process
+
+Both a normal denial followed by a resume and a disconnect after an accepted
+denial produced an unexpected missing-file error in the example. Resuming
+after an accepted approval downloaded the original file. Check the saved
+run's current attempt before interpreting an empty file list. An omitted
+tool call must still fail verification.
+
+Run the [external client check](../../tests/support/reviewed-file.mjs) via
+`node --test tests/release/package-bundle.test.mjs` with the release archive
+directory specified in [CI](../../.github/workflows/ci.yml).

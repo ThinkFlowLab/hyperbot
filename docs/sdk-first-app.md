@@ -54,11 +54,23 @@ node reviewed-file.mjs
    arguments stop the example for manual review.
 3. Approval saves one artifact. The client verifies its bytes before writing
    a private local copy. Denial skips the download.
-4. If the connection drops or the 90-second client wait expires, run the saved
-   resume command with the same credential. It reuses the original Bot and
-   task, even if the server response was lost. After success it downloads
-   the existing artifact without running the model again. Move the first copy
-   aside before repeating the download. An existing file causes `EEXIST`.
+
+### Recover the original task
+
+Save the command printed after `Resume with`. It includes a request key.
+Keep the same server data, application and human identity. Running without
+the key starts a separate task and can incur another model charge.
+
+| What happened | What to do | What to check |
+| --- | --- | --- |
+| Missing settings or rejected credential | Check the API address and restore the original human credential with the `bots` scope. If there is a saved key, reuse it. | The client prints a run ID. Missing settings stop the client before submission. |
+| Lost response or client wait expired | Run the saved command with the key alone, including after a lost approval response. | The original run ID appears. Review a pending action again if shown. A completed approval downloads the existing file without another model call. |
+| Write denied | Resume with the key alone to check the outcome. | A single denied write produces no file. Starting a new request requires a new decision. |
+| Existing file (`EEXIST`) | Move the local copy aside and run the saved command. | The downloaded bytes match the approved text. The client never overwrites a local file. |
+
+If execution succeeded without a file, the example checks the current
+attempt's tool events. It reports denial only for a single denied save.
+For any other missing result, inspect the run before submitting further work.
 
 ## Extend this flow
 

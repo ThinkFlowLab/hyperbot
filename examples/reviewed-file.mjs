@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { HyperbotClient } from "@hyperbot/sdk";
+import { HyperbotClient, HyperbotHttpError } from "@hyperbot/sdk";
 
 const { HYPERBOT_API_URL: url, HYPERBOT_APP_TOKEN: token } = process.env;
 if (!url || !token) throw new Error("Set HYPERBOT_API_URL and HYPERBOT_APP_TOKEN for a human with the bots scope.");
@@ -16,18 +16,19 @@ const client = new HyperbotClient(url, token);
 const tool = "save_text_artifact";
 const name = "handover.md";
 const text = "# Handover\nReady for review.";
-const bot = await client.createBot("Handover", "Use the requested file tool once. Respect refusal.", {
-  enabledTools: [tool], idempotencyKey: key,
-});
-const task = await client.createRun(bot.id,
-  `Call ${tool} once with these exact parameters: ${JSON.stringify({ name, format: "markdown", text })}`, key);
-console.log("Run", task.id);
 
 async function follow() {
+  const bot = await client.createBot("Handover", "Use the requested file tool once. Respect refusal.", {
+    enabledTools: [tool], idempotencyKey: key,
+  });
+  const task = await client.createRun(bot.id,
+    `Call ${tool} once with these exact parameters: ${JSON.stringify({ name, format: "markdown", text })}`, key);
+  console.log("Run", task.id);
   const signal = AbortSignal.timeout(90_000);
   let decided = false;
+  let run;
   while (true) {
-    const run = await client.getRun(task.id, signal);
+    run = await client.getRun(task.id, signal);
     if (run.state === "succeeded") break;
     if (run.state === "waiting_user") {
       const actions = (await client.listActions(run.id, signal)).filter(item => item.status === "pending");
@@ -52,6 +53,18 @@ async function follow() {
   }
   if (decision && !decided) throw new Error("No matching pending action. Resume without a decision to retrieve the result.");
   const files = await client.listArtifacts(task.id);
+  if (!files.length) {
+    // A lost decision response leaves no pending action. Check the original attempt.
+    const writes = new Map();
+    for await (const event of client.executionEvents(task.id, 0, signal)) {
+      if (event.type === "tool.state_changed" && event.name === tool && event.attempt === (run.attempt ?? 0)) {
+        writes.set(event.callId, event.status);
+      }
+    }
+    if (writes.size === 1 && [...writes.values()][0] === "denied") {
+      return console.log("The write was denied. No file to download.");
+    }
+  }
   if (files.length !== 1 || files[0].name !== name) throw new Error("Expected one approved handover file.");
   const bytes = Buffer.from(await (await client.downloadArtifact(files[0].id)).arrayBuffer());
   if (!bytes.equals(Buffer.from(text))) throw new Error("Download differs from the requested file.");
@@ -59,4 +72,15 @@ async function follow() {
   console.log("Verified download", name);
 }
 
-await follow();
+try {
+  await follow();
+} catch (error) {
+  if (error instanceof HyperbotHttpError && [401, 403].includes(error.status)) {
+    console.error("Check the original human credential and bots scope. Resume with the same request key.");
+  } else if (error.name === "TimeoutError" || error.name === "AbortError" || error.message === "fetch failed") {
+    console.error("Response interrupted. Reconnect to the same server and resume without a decision.");
+  } else {
+    throw error;
+  }
+  process.exitCode = 1;
+}
