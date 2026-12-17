@@ -1,12 +1,12 @@
 import { isArtifactImage, maxUploadBytes, type ToolDefinition } from "@hyperbot/contracts";
+import { artifactTextLimits } from "@hyperbot/core";
 import type { ArtifactStore, AttachmentTextReader, BoundTool, ScopedToolProvider, ToolContext, ToolResult, ToolScope } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence";
 import { imageMediaType, isJsonTextName, uploadMediaType } from "@hyperbot/persistence/artifact-media";
 import { effectiveInlineLimit } from "./tool-results.js";
 
 const artifactId = { type: "string", pattern: "^[a-f0-9-]{36}$" };
-const maxOffset = 100_000;
-const pageSize = 1_000;
+const { maxOffset, pageSize, recordLimit } = artifactTextLimits;
 export const hostedAttachmentToolName = "read_hyperbot_artifact";
 const readArtifact = {
   name: "read_artifact", version: "1", effect: "read", discovery: "eager",
@@ -146,7 +146,6 @@ export class AttachmentTools implements ScopedToolProvider {
       return { content: `Attached image: ${file.name}`, image: bytes };
     }
     // Keep short JSON records intact when their escaped envelope fits the caller's budget.
-    const recordLimit = 6000;
     if (json && offset === 0 && bytes.length <= 3 + 4 * recordLimit) {
       const text = new TextDecoder().decode(bytes);
       if (Array.from(text).length <= recordLimit) {

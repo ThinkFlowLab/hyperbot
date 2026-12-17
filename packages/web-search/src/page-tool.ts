@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { AgentCoreRuntime } from "@hyperbot/core";
+import { artifactTextLimits, type AgentCoreRuntime } from "@hyperbot/core";
 import type { CachedPage, ResearchProgress } from "./research-progress.js";
 
 const urlParameter = { type: "string", minLength: 1, maxLength: 2048 };
@@ -115,11 +115,32 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     pages.push(...await Promise.all(urls.slice(index, index + 4).map(async requestedUrl =>
       ({ requestedUrl, ...await read(requestedUrl) }))));
   }
-  const summary = pages.map(({ requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried, untrustedPage }) =>
-    ({ requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried, truncated: untrustedPage?.truncated ?? false }));
+  // Count serialized characters, including JSON escapes and separators. Keep the
+  // index in the receipt so the downloadable file keeps its original shape.
+  const { pageSize, maxOffset, recordLimit } = artifactTextLimits;
+  const entries = pages.map(page => JSON.stringify(page));
+  const json = "[" + entries.join(",") + "]";
+  const longBatch = json.length > recordLimit;
+  let cursor = 1;
+  const summary = pages.map(({ requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried, untrustedPage }, i) => {
+    const start = cursor;
+    if (longBatch && start <= maxOffset) {
+      for (const _ of entries[i]!) cursor++;
+      cursor++; // Skip the comma or closing bracket.
+    }
+    // Include the final bracket on the last page so next_offset is null at EOF.
+    const tail = cursor - pageSize - (i === pages.length - 1 ? 0 : 1);
+    const indexed = longBatch && status === "ok" && start <= maxOffset;
+    return { requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried,
+      truncated: untrustedPage?.truncated ?? false,
+      offset: indexed ? start : undefined,
+      tail_offset: indexed && tail > start && tail <= maxOffset ? tail : undefined };
+  });
   const stale = summary.every(page => page.status === "ok" ? page.evidence?.new === 0
     : ["invalid_url", "unavailable", "retrieval_budget_exhausted"].includes(page.status));
   return { content: JSON.stringify({ pages: summary, ...(stale && { noNewEvidence: true }),
-    next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. Each entry has requestedUrl, status and untrustedPage.text. For calculations with an available sandbox, pass the ID in artifact_ids and read inputs/1-web-pages.json.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
-    artifact: { name: "web-pages.json", mediaType: "text/plain", bytes: Buffer.from(JSON.stringify(pages)) } };
+    next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. Each entry has requestedUrl, status and untrustedPage.text. "
+      + (longBatch ? "Pass a listed offset to start at that entry or its tail_offset as offset for the end of the saved extract. Check truncated. " : "")
+      + "For calculations with an available sandbox, pass the ID in artifact_ids and read inputs/1-web-pages.json.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
+    artifact: { name: "web-pages.json", mediaType: "text/plain", bytes: Buffer.from(json) } };
 }
