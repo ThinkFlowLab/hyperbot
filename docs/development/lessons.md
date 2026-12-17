@@ -7,6 +7,16 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Download names and file readers
+
+An extensionless API path lost the server's JSON type. A long CSV export
+lost its extension when the Worker shortened its name. Both downloads
+returned valid file IDs but yielded no text on a subsequent read. Check
+the [Worker names](../../tests/support/worker-readers.test.py) and the
+[SDK round trip](../../tests/gaia-capability-system.test.mjs) together.
+Verify the returned cell values and keep the binary controls in
+[web search](../../tests/web-search.test.mjs).
+
 ## Headless job timeout
 
 The [#333 PR job](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50070986643/job/154366141183)

@@ -557,6 +557,15 @@ upload, fetch a batch, then use the returned artifact ID to read `web-pages.json
 in the same run. The `download_public_file` tool uses the same checks as uploads for supported
 text files, including CSV and JSON-LD. Invalid UTF-8, embedded NUL bytes
 and unrecognized formats keep the binary media type.
+
+The Worker keeps the final file extension when shortening long download
+names to 60 characters, provided the extension fits. If the server supplies
+no filename and the URL has no extension, the Worker uses a recognized
+response type to name JSON, JSON-LD, GeoJSON, NDJSON, CSV or TSV exports.
+For example, `/inventory` with `Content-Type: application/json` becomes
+`inventory.json`. The hint does not change the bytes or override an explicit
+filename. Other extensionless downloads keep their original handling.
+
 If the host supplies its own `read_artifact`, use `read_hyperbot_artifact` for
 the native result when offered. Each read still checks task access. Follow
 `next_offset` for additional text and check each source's status and truncation

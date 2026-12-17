@@ -333,6 +333,34 @@ async def read_webpage(url, extended=False):
             "reason": reason, **({"httpStatus": status_code} if status_code is not None else {})}
 
 
+_DATA_SUFFIXES = {
+    "application/json": ".json",
+    "application/geo+json": ".geojson",
+    "application/ld+json": ".jsonld",
+    "application/x-ndjson": ".ndjson",
+    "text/csv": ".csv",
+    "text/tab-separated-values": ".tsv",
+}
+
+
+def download_name(response):
+    disposition = response.content_disposition
+    supplied = disposition.filename if disposition else None
+    raw = supplied or unquote(response.url.raw_path.rsplit("/", 1)[-1])
+    name = "".join("_" if c in "/\\:" or ord(c) < 32 or ord(c) == 127 else c for c in raw).strip(" .") or "download"
+    # A type hint can name an API export. The host still checks the actual bytes.
+    if not supplied and "." not in name:
+        name += _DATA_SUFFIXES.get(response.content_type, "")
+    # Limit the stem so the host sees the same suffix even for long names.
+    if len(name) <= 60:
+        return name
+    suffix = Path(name).suffix
+    if len(suffix) >= 60:
+        # Cutting through a suffix could invent a different file type.
+        return name[:60].replace(".", "_")
+    return name[:60 - len(suffix)] + suffix
+
+
 async def download_public_file(url):
     try:
         async with public_response(url, 20) as response:
@@ -340,16 +368,13 @@ async def download_public_file(url):
                 return "webpage", None
             if response.content_length is not None and response.content_length > _FILE_LIMIT:
                 return "too_large", None
-            disposition = response.content_disposition
-            filename = (disposition.filename if disposition else None) or unquote(response.url.raw_path.rsplit("/", 1)[-1])
-            filename = "".join("_" if c in "/\\:" or ord(c) < 32 or ord(c) == 127 else c for c in filename).strip(" .")[:60]
             body = bytearray()
             async for chunk in response.content.iter_chunked(64 * 1024):
                 if len(body) + len(chunk) > _FILE_LIMIT:
                     return "too_large", None
                 body.extend(chunk)
             if body:
-                return filename or "download", body
+                return download_name(response), body
     except (ValueError, OSError, aiohttp.ClientError, TimeoutError):
         pass
     return "unavailable", None
