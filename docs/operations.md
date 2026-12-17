@@ -143,6 +143,25 @@ Only the Docker steps enable the real sandbox. **Headless base** runs
 the SDK reference check, release installs, V8 coverage and latency tests
 in parallel with this job. Both jobs must pass the required checks.
 
+The **Python sandbox system tests** job runs
+`python tests/support/recovery-matrix.py` after the build.
+Three fresh Node test processes each check four fault categories. Inspect
+the step summary or the `recovery-outcomes` artifact for all 12 outcomes.
+A missing, duplicate, skipped or failing check fails its category. A runner
+error fails the gate even if the named cases passed. Later rounds cannot
+erase a failure. To debug, run the named test file with `node --test` after
+setting `HYPERBOT_TEST_PYTHON` to the Worker interpreter.
+
+| Category | What the fixture verifies |
+| --- | --- |
+| Disconnect | Resume an SDK event stream and retry an incomplete final frame from the last saved cursor. |
+| Worker restart | Keep approval state and queued work. Block side effects if the checkpoint is missing. |
+| Approval replay | Verify one goal file after a lost response. Preserve an uncertain write as blocked after one provider attempt. |
+| Delivery retry | Roll back local publication, replace the publisher and recover the same receipts without new execution or resume calls. |
+
+These tests use local model and write fixtures. They do not verify a
+remote provider's idempotency or replace scheduled integration.
+
 | Workflow | Coverage |
 | --- | --- |
 | [CI](../.github/workflows/ci.yml) | Core and SDK contracts, browser workflows, Linux desktop isolation, and performance |
