@@ -66,12 +66,12 @@ class GaiaComparisonTest(unittest.TestCase):
             del summary["efficiency"]
             rows = [f"private-{i},succeeded,True,{i < 149},{i},2" for i in range(165)]
 
-            def write(path, cases, metadata):
+            def write(path, cases, metadata, columns=""):
                 path.mkdir(exist_ok=True)
                 (path / "summary.json").write_text(json.dumps(summary))
                 (path / "provenance.json").write_text(json.dumps(metadata))
                 (path / "scores.csv").write_text(
-                    "task_id,state,browser_verified,correct,elapsed_ms,model_calls\n" + "\n".join(cases))
+                    "task_id,state,browser_verified,correct,elapsed_ms,model_calls" + columns + "\n" + "\n".join(cases))
 
             def run(expected):
                 result = subprocess.run([sys.executable, tool.with_name("gaia-stability.py"), before, after],
@@ -81,6 +81,7 @@ class GaiaComparisonTest(unittest.TestCase):
                 return result.stdout
 
             write(before, rows, source)
+            original = rows.copy()
             rows[0] = rows[0].replace("True,True", "True,False")
             rows[-1] = rows[-1].replace("True,False", "True,True")
             write(after, reversed(rows), source)
@@ -94,6 +95,36 @@ class GaiaComparisonTest(unittest.TestCase):
                             rows[0].replace("False", "True"), rows[0].replace(",0,", ",-1,")]:
                 write(after, [invalid, *rows[1:]], source)
                 self.assertEqual(run(1), "")
+            write(after, rows[:-1], source)
+            self.assertEqual(run(1), "")
+
+            columns = ",level,attachment"
+            groups = [f",{level},{i < 38}" for i, level in enumerate([1] * 53 + [2] * 86 + [3] * 26)]
+            current = [row + group for row, group in zip(rows, groups)]
+            baseline = [row + group for row, group in zip(original, groups)]
+            write(before, baseline, source, columns)
+            write(after, rows, source)
+            self.assertEqual(run(1), "")
+            current[0] = current[0].replace("succeeded,True", "failed,False")
+            summary.update(states={"failed": 1, "succeeded": 164}, browser_verified=164)
+            write(after, reversed(current), source, columns)
+            report = json.loads(run(0))[1]
+            self.assertEqual(report["lost_failed"], 1)
+            for dimension, lost, gained in [("by_level", "1", "3"), ("by_attachment", "True", "False")]:
+                groups = report[dimension]
+                self.assertEqual(sum(group["total"] for group in groups.values()), 165)
+                self.assertEqual(groups[lost]["lost_failed"], 1)
+                self.assertEqual(groups[gained]["gained"], 1)
+                for field in ("gained", "lost", "correct", "failed"):
+                    self.assertEqual(sum(group[field] for group in groups.values()), report[field])
+            for suffix in [",1,False", ",2,True", ",private-tag,True", ",1,", ",1,private-tag"]:
+                write(after, [current[0].rsplit(",", 2)[0] + suffix, *current[1:]], source, columns)
+                self.assertEqual(run(1), "")
+            swapped = current.copy()
+            swapped[0] = current[0].rsplit(",", 2)[0] + ",3,False"
+            swapped[-1] = current[-1].rsplit(",", 2)[0] + ",1,True"
+            write(after, swapped, source, columns)
+            self.assertEqual(run(1), "")
 
     def test_history_requires_comparable_first_passes(self):
         with TemporaryDirectory() as directory:
