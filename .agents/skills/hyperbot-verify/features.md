@@ -17,6 +17,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Saved preferences and specialist assignments | `node --test tests/agent-capabilities.test.mjs tests/memory.test.mjs tests/subagents.test.mjs` | Revision after a stale turn, full request and focused retrieval, group isolation, isolated assignment and identifier guidance |
 | Web research | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` and `python tests/support/tool-effect-policy.test.py` | Repeated and unavailable batches trigger a reminder, fresh evidence resets it and attachment receipts stay intact |
 | Record revisions | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` | Updated JSON values reset a stall even with the same ID. Reordered keys remain duplicates. |
+| HTML article collections | `node --test tests/gaia-capability-system.test.mjs` | A correction in a later article reaches both the inline answer and the downloaded batch. Preserve the main region, links, order and clipping flags. |
 | Webpage recovery | `node --test tests/web-search.test.mjs tests/web-read-progress.test.mjs tests/gaia-capability-system.test.mjs` | Recover a broken body once. Retain refusals, shared budgets and duplicate suppression. |
 | Partial web search | `node --test tests/web-search.test.mjs` | A failed query preserves independent sources in DSH text and SDK results. Missing credentials and cancellation still stop the batch. |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
