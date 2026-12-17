@@ -61,6 +61,13 @@ admitted request lacks cache data, the aggregate is null. Older servers may
 omit the field. `calls` counts admitted requests, including unknown and
 unreported calls. Denied calls consume no tokens.
 
+If the local connection breaks or times out while reporting usage, the
+Agent Core Worker retries the same receipt once under the original grant.
+The host counts it once for the run, execution and model call. This retry
+does not repeat inference or admission. HTTP errors, including an expired
+grant or a conflicting receipt, stop the retry. If neither request reaches
+the host, the call stays unreported even when the answer was delivered.
+
 ## Conditional webhooks
 
 Before sending a `condition` to `POST /v1/webhooks` or the webhook spec in

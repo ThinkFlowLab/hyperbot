@@ -23,6 +23,10 @@ had one on a correct, delivered task. A failed-run diagnostic cannot cover
 both. Exercise the [usage gap checks](../../tests/support/gaia-official.test.py)
 with `python3 tests/support/gaia-official.test.py` and the unchanged
 comparison gate with `python3 tests/support/check-gaia-gate.test.py`.
+The archived counters cannot identify which receipt was missing. A local
+[fault test](../../tests/usage.test.mjs) independently reproduces a lost
+report before commit and a lost acknowledgement after commit. Check both
+cases and a persistent outage with `node --test tests/usage.test.mjs`.
 
 ## State the expected shape of a document reply
 
