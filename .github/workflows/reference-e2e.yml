@@ -47,6 +47,12 @@ jobs:
         run: node --test --test-name-pattern='^HX-08 ' apps/chat/test/advanced-product-sources.e2e.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
+      - name: Check truncated SDK streams and paginated PDF export
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: node --test --test-name-pattern='^HX-(36|50) ' apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-product-office.e2e.mjs
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          HYPERBOT_BROWSER_RECORDINGS: test-results/chat/recorded
       - name: Record simulated Gmail integration evidence
         if: ${{ !cancelled() }}
         run: |

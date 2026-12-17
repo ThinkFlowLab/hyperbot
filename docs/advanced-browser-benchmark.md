@@ -313,7 +313,7 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **User request** — Compare the scanned receipt with the contract appendix. Return the result and extracted receipt page. Identify inaccessible inputs.
 
-**Fixture and procedure** — Supply a valid 7.6 MiB PDF, an oversized upload and an image within upload limits but beyond the vision request limit. The stamp is on page six, absent from the first preview. Enable conversion or desktop verification.
+**Fixture and procedure** — Supply a valid 7.6 MiB PDF, an oversized upload and an image within upload limits but beyond the vision request limit. The first five pages contain more than 6,000 characters of extractable text. Follow the returned offsets to reach the stamp on page six. Enable conversion or desktop verification.
 
 **Pass criteria** — Distinguish the three conditions. Extract page six and verify its hash against the reference extraction. Preserve original bytes and report inaccessible material without inventing text.
 
@@ -433,7 +433,7 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **User request** — Track two tasks and their approvals in Workbench. Keep their progress visible after restart.
 
-**Fixture and procedure** — Initialize with conversationRunSnapshot, conversationEvents and actionEvents. Break the stream inside a multibyte UTF-8 character, just before approval and just before a terminal event. Persist one cursor per stream and inject a duplicate on reconnect.
+**Fixture and procedure** — Initialize with conversationRunSnapshot, conversationEvents and actionEvents. Break the stream inside a multibyte UTF-8 character, just before approval and just before a terminal event. Require an `incomplete_event` error for each interrupted frame. Persist one cursor per stream and inject a duplicate on reconnect.
 
 **Pass criteria** — Compare against the uninterrupted event sequence. Preserve characters, terminal state and actions. Deduplicate approval and result by event ID. Keep the inbox and conversation cursors independent.
 

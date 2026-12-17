@@ -134,6 +134,12 @@ each event and handle replays if the client stops before saving. Keep cursors se
 by deployment, identity, run and stream. Resuming observation leaves the original run
 and any pending approval unchanged.
 
+The raw event iterators, including `conversationEvents` and `actionEvents`, raise
+`HyperbotHttpError` with code `incomplete_event` if the response ends inside a data frame.
+Keep the complete events already processed. Reopen that stream from its own last
+committed cursor, even when the interruption occurred inside a UTF-8 character.
+If no complete event arrived, reuse the starting cursor.
+
 For a conversation view, fetch a snapshot and subscribe from the matching cursor.
 
 ```ts

@@ -419,7 +419,10 @@ test("HX-36 a near-limit PDF keeps its original bytes and exports the verified s
     const image = results.find(({ tool_call_id }) => tool_call_id === "large-proof");
     if (!pages.length) return call("receipt-0", "read_artifact", { artifact_id: files[names[0]] });
     const parsed = JSON.parse(pages.at(-1).content);
-    if (pages.length === 1) assert(!parsed.text.includes(proof));
+    if (pages.length === 1) {
+      assert(!parsed.text.includes(proof));
+      assert(Number.isSafeInteger(parsed.next_offset) && parsed.next_offset > 0);
+    }
     if (parsed.next_offset !== null)
       return call(`receipt-${parsed.next_offset}`, "read_artifact", { artifact_id: files[names[0]], offset: parsed.next_offset });
     assert(pages.map(({ content }) => JSON.parse(content).text).join("").includes(proof));
@@ -430,8 +433,9 @@ test("HX-36 a near-limit PDF keeps its original bytes and exports the verified s
       return call("export", "generate_office_file", { name: "signed-page.pdf", spec: { sourceArtifactId: files[names[0]], page: 6 } });
     return answer("Verified page 6: SIGN-OFF-67. The selected text model could not inspect the separate image.");
   }, { workerEnv: { HYPERBOT_MODEL_ACCEPTS_IMAGES: "0" } });
+  // Padding changes the upload size, but only extracted text exercises pagination.
   const receipts = ["Cover information", "Purchase order", "Packing summary", "Delivery detail", "Contract annex"].map((title) =>
-    [title, ...Array.from({ length: 10 }, (_, n) => `Line ${n + 1} in this attachment records an ordinary shipment detail.`)]);
+    [title, ...Array.from({ length: 24 }, (_, n) => `Line ${n + 1} in this attachment records an ordinary shipment detail.`)]);
   const bundle = await setup.bytes(names[0], { pages: [...receipts, [proof]], padding: Math.floor(7.6 * 1024 * 1024) });
   assert(bundle.bytes.length > 7.5 * 1024 * 1024 && bundle.bytes.length < 8 * 1024 * 1024);
   const bytes = Buffer.alloc(1520 * 1520 * 3);
