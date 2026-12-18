@@ -644,18 +644,19 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   }), { status: 400 });
   const hostInline = await client.submitHostExecution({
     ...parallelRequest, externalId: "host-inline-limit", input: "Run two serial host tools.",
-    toolResultLimits: { inlineLimit: 1_024, hostInlineLimit: 32_768, pageSize: 1_024 },
+    toolResultLimits: { inlineLimit: 1_024, hostInlineLimit: 57_344, pageSize: 1_024 },
   });
-  const largeHostPayload = Array.from({ length: 300 }, (_, index) => `rec-${String(index).padStart(3, "0")}`).join(" ");
+  const largeHostPayload = Array.from({ length: 5_000 }, (_, index) => `rec-${String(index).padStart(5, "0")}`).join(" ");
+  assert(largeHostPayload.length > 32_768 && largeHostPayload.length <= 57_344);
   const firstInlineWait = await waiting(client, hostInline.externalId);
   await client.claimHostTool(hostInline.externalId, firstInlineWait.wait.callId, serialClaimant);
   await client.resolveHostTool(hostInline.externalId, firstInlineWait.wait.callId, { ok: true, content: largeHostPayload, claimant: serialClaimant });
   const secondInlineWait = await waiting(client, hostInline.externalId, firstInlineWait.id);
   await client.claimHostTool(hostInline.externalId, secondInlineWait.wait.callId, serialClaimant);
-  await client.resolveHostTool(hostInline.externalId, secondInlineWait.wait.callId, { ok: true, content: largeHostPayload, claimant: serialClaimant });
+  await client.resolveHostTool(hostInline.externalId, secondInlineWait.wait.callId, { ok: true, content: "tail-inline", claimant: serialClaimant });
   const hostInlineRun = await client.waitForRun(hostInline.run.id, undefined, AbortSignal.timeout(8_000));
   assert.equal(hostInlineRun.state, "succeeded", hostInlineRun.error ?? undefined);
-  assert.equal(hostInlineRun.output, `${largeHostPayload} | ${largeHostPayload}`);
+  assert.equal(hostInlineRun.output, `${largeHostPayload} | tail-inline`);
 
   const finalized = await client.submitHostExecution({
     ...parallelRequest, externalId: "host-budget-finalization", input: "Finalize when host budget ends.",
