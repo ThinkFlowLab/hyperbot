@@ -3870,7 +3870,7 @@
           "type": "boolean"
         },
         "content": {
-          "maxLength": 32768,
+          "maxLength": 128000,
           "title": "Content",
           "type": "string"
         },
