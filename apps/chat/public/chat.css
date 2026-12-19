@@ -367,3 +367,27 @@ dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { widt
   [data-gmail-search] { display: grid; align-items: stretch; }
   [data-gmail-search] > button { justify-self: start; }
 }
+
+.schedule-chat-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface, transparent);
+}
+.schedule-chat-setup-copy { flex: 1 1 200px; min-width: 0; }
+.schedule-chat-setup-copy strong { display: block; margin-bottom: 2px; }
+.schedule-chat-setup-copy small { display: block; color: var(--muted); }
+.schedule-chat-setup-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.schedule-editor, .schedule-delete-confirm { width: 100%; margin-top: 8px; }
+.schedule-edit-form, .schedule-confirm-box {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.schedule-confirm-box p { margin: 0 0 10px; }
