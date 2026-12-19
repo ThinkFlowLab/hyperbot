@@ -271,47 +271,169 @@ function filterConnectorOptions(input: HTMLInputElement, select: HTMLSelectEleme
   update();
 }
 
+type CatalogApp = ConnectorToolkit & { description?: unknown; categories?: unknown };
+
+function appCategories(item: CatalogApp): string[] {
+  if (!Array.isArray(item.categories)) return [];
+  const labels: string[] = [];
+  for (const category of item.categories as unknown[]) {
+    const label = typeof category === "string" ? category
+      : category && typeof category === "object" && typeof (category as { name?: unknown }).name === "string"
+        ? (category as { name: string }).name : "";
+    if (label.trim() && !labels.includes(label.trim())) labels.push(label.trim());
+  }
+  return labels;
+}
+
+function appName(item: CatalogApp) {
+  return typeof item.name === "string" && item.name ? item.name : item.slug === "github" ? "GitHub" : item.slug;
+}
+
+const normalizeAppText = (value: string) => value.toLowerCase().replace(/[_-]+/g, " ").trim();
+
 export function connections(bots: Bot[], groups: Group[]) {
-  const dialog = controls("Connected apps", `<div class="sheet-body" data-connection-view>
-    <div data-authorization hidden></div>
-    <section class="settings-section" aria-labelledby="connected-accounts-title">
-      <h3 id="connected-accounts-title">Connected accounts</h3>
-      <div data-accounts><p role="status">Loading connected accounts…</p></div>
-    </section>
-    <section class="settings-section panel-section" aria-labelledby="add-app-title">
-    <h3 id="add-app-title">Add an app</h3>
-    <form id="connect-toolkit" class="inline-form"><label>Find an app<input type="search" id="filter-toolkit"></label>
-      <label>Connect an app<select name="toolkit" required disabled></select></label>
-      <button type="submit" class="primary" disabled>Get authorization link</button></form>
-    <p role="status" class="muted" data-catalog-status>Loading the Composio app catalog…</p>
-    <button type="button" data-catalog-retry hidden>Retry loading apps</button>
-    </section>
-  </div>`);
+  const dialog = controls("Connected apps", '<div class="sheet-body apps-sheet" data-connection-view>'
+    + '<div data-authorization hidden></div>'
+    + '<section class="apps-browse" data-apps-browse aria-label="App catalog">'
+    + '<label class="apps-search">Find an app<input type="search" id="filter-toolkit" autocomplete="off" placeholder="Search apps"></label>'
+    + '<div class="apps-categories" data-app-categories role="group" aria-label="Filter apps by category" hidden></div>'
+    + '<p role="status" class="muted" data-catalog-status>Loading the Composio app catalog…</p>'
+    + '<button type="button" data-catalog-retry hidden>Retry loading apps</button>'
+    + '<ul class="apps-grid" data-app-grid></ul>'
+    + '</section>'
+    + '<section class="settings-section apps-accounts" data-apps-accounts aria-labelledby="connected-accounts-title" hidden>'
+    + '<div class="apps-accounts-bar"><button type="button" data-show-catalog aria-label="Back to apps">‹ Back to apps</button></div>'
+    + '<h3 id="connected-accounts-title">Connected accounts</h3>'
+    + '<div data-accounts><p role="status">Loading connected accounts…</p></div>'
+    + '</section>'
+    + '</div>');
+  dialog.classList.add("apps-dialog");
+  const heading = $(".sheet-heading", dialog);
+  const connectedToggle = document.createElement("button");
+  connectedToggle.type = "button";
+  connectedToggle.className = "apps-connected-toggle";
+  connectedToggle.dataset.showAccounts = "";
+  heading.insertBefore(connectedToggle, $("[data-close]", heading));
   const view = $("[data-connection-view]", dialog);
   const authorization = $("[data-authorization]", view);
   const accounts = $("[data-accounts]", view);
-  const form = $<HTMLFormElement>("#connect-toolkit", view);
-  const filter = $<HTMLInputElement>("#filter-toolkit", form);
-  const select = $<HTMLSelectElement>("select", form);
+  const browse = $("[data-apps-browse]", view);
+  const accountsView = $("[data-apps-accounts]", view);
+  const filter = $<HTMLInputElement>("#filter-toolkit", view);
+  const categoryBar = $("[data-app-categories]", view);
+  const grid = $("[data-app-grid]", view);
   const catalogStatus = $("[data-catalog-status]", view);
   const retryCatalog = $<HTMLButtonElement>("[data-catalog-retry]", view);
   let pending: ConnectionLink | undefined;
   let accountRevision = 0;
+  let catalog: CatalogApp[] | undefined;
+  let connectedToolkits = new Set<string>();
+  let connectedCount: number | undefined;
+  let category = "";
+  let connecting: string | undefined;
   const isOpen = () => dialog.open && view.isConnected;
   dialog.addEventListener("close", () => {
-    if (!dialog.open) view.remove();
+    if (!dialog.open) { view.remove(); connectedToggle.remove(); dialog.classList.remove("apps-dialog"); }
   }, { once: true });
 
+  function updateConnectedToggle() {
+    connectedToggle.textContent = connectedCount === undefined ? "Connected accounts ›" : connectedCount + " connected ›";
+    connectedToggle.setAttribute("aria-label", connectedCount === undefined ? "Show connected accounts"
+      : "Show connected accounts, " + connectedCount + " connected");
+  }
+  updateConnectedToggle();
+
+  function showView(next: "browse" | "accounts", focus = true) {
+    const accountsShown = next === "accounts";
+    browse.hidden = accountsShown;
+    accountsView.hidden = !accountsShown;
+    connectedToggle.hidden = accountsShown;
+    view.dataset.appsView = next;
+    if (focus) (accountsShown ? $<HTMLButtonElement>("[data-show-catalog]", view) : connectedToggle).focus();
+  }
+  connectedToggle.onclick = () => showView("accounts");
+  $<HTMLButtonElement>("[data-show-catalog]", view).onclick = () => showView("browse");
+  showView("browse", false);
+
+  function renderCategories(items: CatalogApp[]) {
+    const labels = [...new Set(items.flatMap(appCategories))].sort((a, b) => a.localeCompare(b));
+    if (category && !labels.includes(category)) category = "";
+    categoryBar.hidden = labels.length === 0;
+    categoryBar.innerHTML = labels.length ? ["", ...labels].map((label) => '<button type="button" class="apps-category"'
+      + ' data-app-category="' + h(label) + '" aria-pressed="' + (label === category) + '">' + h(label || "All") + "</button>").join("") : "";
+    for (const pill of categoryBar.querySelectorAll<HTMLButtonElement>("[data-app-category]")) pill.onclick = () => {
+      category = pill.dataset.appCategory ?? "";
+      renderCategories(items);
+      applyCatalogFilter();
+      categoryBar.querySelector<HTMLButtonElement>('[data-app-category="' + CSS.escape(category) + '"]')?.focus();
+    };
+  }
+
+  function applyCatalogFilter() {
+    if (!catalog) return;
+    const query = normalizeAppText(filter.value);
+    let visible = 0;
+    for (const row of grid.querySelectorAll<HTMLElement>("[data-app]")) {
+      const matches = (!query || (row.dataset.appSearch ?? "").includes(query))
+        && (!category || (row.dataset.appCategories ?? "").split("\n").includes(category));
+      row.hidden = !matches;
+      if (matches) visible++;
+    }
+    const empty = catalog.length === 0 ? "No apps are available." : visible === 0 ? "No matching apps." : "";
+    if (empty || catalogStatus.dataset.state === "empty") {
+      catalogStatus.textContent = empty;
+      catalogStatus.hidden = !empty;
+      catalogStatus.dataset.state = empty ? "empty" : "";
+    }
+  }
+  filter.oninput = applyCatalogFilter;
+
   function renderCatalog(toolkits: ConnectorToolkit[]) {
-    const selected = select.value;
-    select.innerHTML = toolkits.map(({ slug, name }) =>
-      `<option value="${h(slug)}">${h(name ?? (slug === "github" ? "GitHub" : slug))}</option>`).join("");
-    if (toolkits.some(({ slug }) => slug === selected)) select.value = selected;
-    filterConnectorOptions(filter, select, catalogStatus, "No matching apps.");
+    catalog = Array.isArray(toolkits) ? toolkits.filter((item) => item && typeof item.slug === "string") : [];
+    renderCategories(catalog);
+    grid.innerHTML = catalog.map((item) => {
+      const name = appName(item);
+      const description = typeof item.description === "string" ? item.description.trim() : "";
+      const categories = appCategories(item);
+      const connected = connectedToolkits.has(item.slug);
+      return '<li class="app-row" data-app="' + h(item.slug) + '" data-app-categories="' + h(categories.join("\n")) + '"'
+        + ' data-app-search="' + h(normalizeAppText([name, item.slug, description].join(" "))) + '">'
+        + avatar(name) + '<span class="app-copy"><strong class="app-name">' + h(name) + "</strong>"
+        + (description ? '<small class="app-description" title="' + h(description) + '">' + h(description) + "</small>" : "")
+        + '</span><button type="button" class="app-connect' + (connected ? " is-connected" : "") + '" data-connect-app="' + h(item.slug) + '"'
+        + ' aria-label="' + (connected ? "Connected: " : "Connect ") + h(name) + '"'
+        + (connected || connecting !== undefined ? " disabled" : "") + ">" + (connected ? "Connected" : "Connect") + "</button></li>";
+    }).join("");
+    for (const button of grid.querySelectorAll<HTMLButtonElement>("[data-connect-app]")) button.onclick = () => void connectApp(button);
+    if (catalogStatus.dataset.state !== "empty") { catalogStatus.textContent = ""; catalogStatus.hidden = true; }
+    applyCatalogFilter();
+  }
+
+  async function connectApp(button: HTMLButtonElement) {
+    const slug = button.dataset.connectApp!;
+    if (connecting !== undefined) return;
+    connecting = slug;
+    for (const other of grid.querySelectorAll<HTMLButtonElement>("[data-connect-app]")) other.disabled = true;
+    try {
+      const link = await api<ConnectionLink>("/api/connections", { toolkit: slug });
+      if (!isOpen()) return;
+      if (!link.url) {
+        notice("App connected.");
+        await showAccounts();
+        return;
+      }
+      showAuthorization(link, "pending");
+      authorization.querySelector<HTMLElement>("a")?.focus();
+    } catch (error) { if (isOpen()) noticeError(error); }
+    finally {
+      connecting = undefined;
+      if (isOpen() && catalog) renderCatalog(catalog);
+    }
   }
 
   async function showCatalog() {
     catalogStatus.hidden = false;
+    catalogStatus.dataset.state = "";
     catalogStatus.textContent = "Loading the Composio app catalog…";
     retryCatalog.hidden = true;
     try {
@@ -337,7 +459,7 @@ export function connections(bots: Bot[], groups: Group[]) {
     if (refresh) refresh.onclick = async () => {
       refresh.disabled = true;
       try {
-        const next = await api<ConnectionLinkStatus>(`/api/connections/link/${segment(link.id)}`);
+        const next = await api<ConnectionLinkStatus>("/api/connections/link/" + segment(link.id));
         if (!isOpen() || pending !== link) return;
         showAuthorization(link, next.status);
         if (next.status === "active") await showAccounts();
@@ -359,38 +481,42 @@ export function connections(bots: Bot[], groups: Group[]) {
     if (!isOpen() || accountRevision !== revision) return;
     const active = list.filter(({ status }) => status === "active");
     const unconfirmed = list.filter(({ status, remoteRevocation }) => status === "revoked" && remoteRevocation === "pending");
-    accounts.innerHTML = `${active.length ? active.map((account) => `<section class="settings-section" data-account="${h(account.id)}">
-      <div class="desktop-bar"><h3>${h(account.toolkit)}</h3>
-      <button type="button" data-disconnect="${h(account.id)}">Disconnect account</button></div>
-      <ul class="settings-list" data-grants></ul>
-      ${bots.length ? `<details><summary>Grant Bot tool access</summary><form data-grant="${h(account.id)}">
-        <div class="form-row"><label>Bot<select name="botId" required>${choiceOptions(bots)}</select></label>
-        <label>Scope<select name="groupId">${choiceOptions(groups, '<option value="">Private</option>')}</select></label></div>
-        <label>Find a tool<input type="search" data-filter-tool></label>
-        <label>Tools<select name="tool" required disabled></select></label>
-        <p role="status" class="muted" data-tool-status>Loading available tools…</p>
-        <button type="button" data-tool-retry hidden>Retry loading tools</button>
-        <label>Fixed arguments (JSON, optional)<input name="args" placeholder='{"owner":"team","repo":"example"}'></label>
-        <button type="submit" disabled>Authorize</button></form></details>` : ""}</section>`).join("")
-      : '<p class="panel-empty">No connected accounts yet.</p>'}
-      ${unconfirmed.length ? `<section class="settings-section"><h3>Pending remote revocations</h3>
-        <ul class="settings-list">${unconfirmed.map((account) => `<li><strong>${h(account.toolkit)}</strong>
-          <button type="button" data-disconnect="${h(account.id)}">Retry remote revocation</button></li>`).join("")}</ul></section>` : ""}`;
+    connectedToolkits = new Set(active.map(({ toolkit }) => toolkit));
+    connectedCount = active.length;
+    updateConnectedToggle();
+    if (catalog) renderCatalog(catalog);
+    accounts.innerHTML = (active.length ? active.map((account) => '<section class="settings-section" data-account="' + h(account.id) + '">'
+      + '<div class="desktop-bar"><h3>' + h(account.toolkit) + '</h3>'
+      + '<button type="button" data-disconnect="' + h(account.id) + '">Disconnect account</button></div>'
+      + '<ul class="settings-list" data-grants></ul>'
+      + (bots.length ? '<details><summary>Grant Bot tool access</summary><form data-grant="' + h(account.id) + '">'
+        + '<div class="form-row"><label>Bot<select name="botId" required>' + choiceOptions(bots) + '</select></label>'
+        + '<label>Scope<select name="groupId">' + choiceOptions(groups, '<option value="">Private</option>') + '</select></label></div>'
+        + '<label>Find a tool<input type="search" data-filter-tool></label>'
+        + '<label>Tools<select name="tool" required disabled></select></label>'
+        + '<p role="status" class="muted" data-tool-status>Loading available tools…</p>'
+        + '<button type="button" data-tool-retry hidden>Retry loading tools</button>'
+        + '<label>Fixed arguments (JSON, optional)<input name="args" placeholder=\'{"owner":"team","repo":"example"}\'></label>'
+        + '<button type="submit" disabled>Authorize</button></form></details>' : "") + "</section>").join("")
+      : '<p class="panel-empty">No connected accounts yet.</p>')
+      + (unconfirmed.length ? '<section class="settings-section"><h3>Pending remote revocations</h3>'
+        + '<ul class="settings-list">' + unconfirmed.map((account) => '<li><strong>' + h(account.toolkit) + '</strong>'
+          + '<button type="button" data-disconnect="' + h(account.id) + '">Retry remote revocation</button></li>').join("") + "</ul></section>" : "");
     for (const section of accounts.querySelectorAll<HTMLElement>("[data-account]")) {
       const id = section.dataset.account!;
-      const path = `/api/connections/${segment(id)}`;
+      const path = "/api/connections/" + segment(id);
       const grants = $("[data-grants]", section);
       async function showGrants() {
         try {
           const items = await api<ConnectionGrant[]>(path + "/grants");
           if (!isOpen() || !section.isConnected) return;
-          grants.innerHTML = items.map((grant) => `<li><span><strong>${h(grant.tool)}</strong>
-            <small>${h(bots.find(({ id }) => id === grant.botId)?.name ?? "Bot")}${grant.groupId
-              ? ` · ${h(groups.find(({ id }) => id === grant.groupId)?.name ?? "Group chat")}` : ""}</small></span>
-            <button type="button" data-revoke="${h(grant.id)}">Revoke tool</button></li>`).join("");
+          grants.innerHTML = items.map((grant) => '<li><span><strong>' + h(grant.tool) + '</strong>'
+            + '<small>' + h(bots.find(({ id }) => id === grant.botId)?.name ?? "Bot") + (grant.groupId
+              ? " · " + h(groups.find(({ id }) => id === grant.groupId)?.name ?? "Group chat") : "") + '</small></span>'
+            + '<button type="button" data-revoke="' + h(grant.id) + '">Revoke tool</button></li>').join("");
           for (const button of grants.querySelectorAll<HTMLButtonElement>("[data-revoke]")) button.onclick = async () => {
             button.disabled = true;
-            try { await api(path + `/grants/${segment(button.dataset.revoke!)}`, undefined, "DELETE"); await showGrants(); }
+            try { await api(path + "/grants/" + segment(button.dataset.revoke!), undefined, "DELETE"); await showGrants(); }
             catch (error) { if (isOpen()) noticeError(error); }
             finally { button.disabled = false; }
           };
@@ -415,7 +541,7 @@ export function connections(bots: Bot[], groups: Group[]) {
         try {
           const slugs = await api<string[]>(path + "/tools");
           if (!isOpen() || !section.isConnected) return;
-          tools.innerHTML = slugs.map((slug) => `<option value="${h(slug)}">${h(slug)}</option>`).join("");
+          tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(slug) + "</option>").join("");
           filterConnectorOptions($<HTMLInputElement>("[data-filter-tool]", grant!), tools, toolStatus, "No matching tools.");
         } catch {
           if (!isOpen() || !section.isConnected) return;
@@ -437,7 +563,7 @@ export function connections(bots: Bot[], groups: Group[]) {
             || Object.values(fixedArguments).some((item) => typeof item !== "string"))) {
             throw new ChatError(400, "invalid_fixed_arguments");
           }
-          await api(`${path}/grants`, { botId: value("botId"), tool: value("tool"),
+          await api(path + "/grants", { botId: value("botId"), tool: value("tool"),
             groupId: value("groupId") || undefined, fixedArguments });
           await showGrants();
         });
@@ -447,7 +573,7 @@ export function connections(bots: Bot[], groups: Group[]) {
       button.disabled = true;
       try {
         let unconfirmed = false;
-        try { await api(`/api/connections/${segment(button.dataset.disconnect!)}`, undefined, "DELETE"); }
+        try { await api("/api/connections/" + segment(button.dataset.disconnect!), undefined, "DELETE"); }
         catch (error) {
           if (!(error instanceof ChatError) || error.code !== "connection_revoked_locally") throw error;
           unconfirmed = true;
@@ -461,16 +587,6 @@ export function connections(bots: Bot[], groups: Group[]) {
     };
   }
 
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    void submitted(form, async () => {
-      const link = await api<ConnectionLink>("/api/connections", { toolkit: select.value });
-      if (!isOpen()) return;
-      if (!link.url) { await showAccounts(); return; }
-      showAuthorization(link, "pending");
-      $("a", authorization).focus();
-    });
-  };
   void showAccounts();
   void showCatalog();
 }

@@ -90,7 +90,20 @@ export class ComposioProvider implements ConnectorGateway {
 
   toolkits(options?: { fresh?: boolean }): ConnectorToolkit[] | Promise<ConnectorToolkit[]> {
     if (this.discovery && this.transport.listToolkits) return this.transport.listToolkits(options).then((items) =>
-      items.map(({ slug, name }) => ({ slug, name, tools: [], triggers: [] })));
+      items.map((item) => {
+        const { slug, name } = item;
+        // Optional metadata is passed through when a transport supplies it; custom transports may omit it.
+        const description = typeof item.description === "string" && item.description.trim() ? item.description.trim() : undefined;
+        const categories = Array.isArray(item.categories)
+          ? item.categories.flatMap((category: unknown) => {
+            const label = typeof category === "string" ? category
+              : category && typeof category === "object" && typeof (category as { name?: unknown }).name === "string"
+                ? (category as { name: string }).name : "";
+            return label.trim() ? [label.trim()] : [];
+          }) : [];
+        return { slug, name, tools: [], triggers: [], ...(description ? { description } : {}),
+          ...(categories.length ? { categories: [...new Set(categories)] } : {}) };
+      }));
     return Array.from(this.policy, ([slug, config]) => ({ slug, tools: Object.keys(config.tools), triggers: config.triggers }));
   }
 

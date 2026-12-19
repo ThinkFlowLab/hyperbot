@@ -1,0 +1,333 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright";
+import { ComposioProvider, readConnectorPolicy } from "../../../packages/composio/dist/gateway.js";
+import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
+import { createApi } from "../../../packages/http/dist/api.js";
+import { Store } from "../../../packages/persistence/dist/store.js";
+import { publicConnectorAuthConfigId } from "../../../packages/persistence/dist/index.js";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
+import { createChatApp } from "../dist/server.js";
+
+const token = "catalog-api-fixture";
+const accessKey = "catalog-access-fixture";
+const modelCatalog = { async list() { return { defaultModelId: "fixture", models: [{ id: "fixture", acceptsImages: false }] }; } };
+const finish = (runId, output) => ({ protocol: 1, runId, output });
+const runtime = { async execute({ runId, input }) { return finish(runId, "Completed: " + input); },
+  async resume(runId, _continuation, [result]) { return finish(runId, "Tool result: " + result.content); } };
+
+const discovered = [
+  { slug: "github", name: "GitHub", noAuth: false, description: "Host code, issues and pull requests",
+    categories: [{ id: "developer-tools", name: "Developer Tools" }] },
+  { slug: "gmail", name: "Gmail", noAuth: false, description: "Send and read email", categories: ["Email", "Productivity"] },
+  { slug: "hackernews", name: "Hacker News", noAuth: true, description: "Public technology stories", categories: ["News"] },
+  { slug: "slack", name: "Slack", noAuth: false, description: "Team messaging channels", categories: ["Productivity"] },
+];
+
+async function fixture(t, { discovery = true } = {}) {
+  const store = new Store(":memory:");
+  let callback;
+  let counter = 0;
+  const remote = {
+    async link(userId, config, url) {
+      const remoteId = "fixture-" + config + "-" + ++counter;
+      callback = { remoteId, url, userId };
+      return { remoteId, url: "https://example.test/authorize" };
+    },
+    async isActive({ remoteId }) { return remoteId === callback?.remoteId; },
+    async loadTool(slug) { return { toolkit: slug.split("_")[0].toLowerCase(), description: slug,
+      parameters: { type: "object", properties: {} } }; },
+    async disableAccount() { if (remote.failDisable) throw new Error("remote unavailable"); },
+    failDisable: false,
+  };
+  let connector;
+  if (discovery) {
+    connector = new ComposioProvider(store, { ...remote,
+      async listToolkits() { return structuredClone(discovered); },
+      async resolveToolkitAuth(toolkit) {
+        if (toolkit === "hackernews") return publicConnectorAuthConfigId;
+        return discovered.some((item) => item.slug === toolkit) ? "ac_" + toolkit : undefined;
+      },
+      async listToolkitTools(toolkit) { return [toolkit.toUpperCase() + "_LOOKUP"]; },
+    }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true);
+  } else {
+    connector = new ComposioProvider(store, remote, readConnectorPolicy(JSON.stringify({
+      gmail: { authConfigId: "fixture-gmail", tools: { GMAIL_FETCH_EMAILS: "read" } },
+      github: { authConfigId: "fixture-github", tools: { GITHUB_GET_A_REPOSITORY: "read" } },
+      google_calendar: { authConfigId: "fixture-calendar", tools: { GOOGLE_CALENDAR_LIST_EVENTS: "read" } },
+    })), new URL("http://127.0.0.1"));
+  }
+  const api = createApi({ store, token, connector, runtime, modelCatalog, memories: store, retriever: new KeywordMemories(),
+    compressor: new RecentTurns(), logger: false });
+  t.after(() => api.close());
+  const baseUrl = await api.listen({ host: "127.0.0.1", port: 0 });
+  const sdk = new HyperbotClient(baseUrl, token);
+  const applyLink = async () => {
+    const url = new URL(new URL(callback.url).search, baseUrl + "/v1/connections/callback");
+    url.searchParams.set("status", "success");
+    url.searchParams.set("connected_account_id", callback.remoteId);
+    const result = await fetch(url);
+    assert.equal(result.status, 200);
+    await result.body.cancel();
+  };
+  await sdk.createBot("Atlas", "Help with reports.");
+  const app = createChatApp({ baseUrl, credential: token, accessKey });
+  t.after(() => app.close());
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  return { sdk, address, applyLink, remote };
+}
+
+async function openBrowser(t, viewport) {
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const context = await browser.newContext(viewport ? { viewport } : {});
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  return { page, errors };
+}
+
+async function signIn(page, address) {
+  await page.goto(address);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#workspace").waitFor();
+}
+
+const dialog = (page) => page.getByRole("dialog", { name: "Connected apps" });
+const openDialog = async (page) => {
+  await page.getByRole("button", { name: "Connected apps" }).click();
+  return dialog(page);
+};
+const row = (panel, slug) => panel.locator('[data-app="' + slug + '"]');
+const shown = (panel) => panel.locator("[data-app-grid] [data-app]:not([hidden])").evaluateAll((rows) => rows.map((item) => item.dataset.app));
+const catalogReady = (panel) => panel.locator("[data-app-grid] [data-app]").first().waitFor({ state: "attached" });
+const columns = (panel) => panel.locator(".apps-grid").evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
+const noOverflow = async (panel) => assert.equal(await panel.locator(".sheet-body").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+const toggleText = (panel) => panel.locator("[data-show-accounts]").textContent();
+
+test("Connected apps catalog: two-column browse, search, categories, direct OAuth and no-auth Connect, accounts controls", { timeout: 90_000 }, async (t) => {
+  const state = await fixture(t);
+  const { page, errors } = await openBrowser(t);
+  const response = await page.goto(state.address);
+  assert.match(response.headers()["content-security-policy"] ?? "", /img-src 'self' blob:/);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#workspace").waitFor();
+  const panel = await openDialog(page);
+  await catalogReady(panel);
+
+  // Wide browse view without the old select + submit flow.
+  assert(await panel.evaluate((node) => node.getBoundingClientRect().width > 700));
+  assert.equal(await columns(panel), 2);
+  assert.equal(await panel.locator('select[name="toolkit"]').count(), 0);
+  assert.equal(await panel.getByRole("button", { name: "Get authorization link" }).count(), 0);
+  assert.deepEqual((await shown(panel)).sort(), ["github", "gmail", "hackernews", "slack"]);
+  assert.equal(await panel.locator("[data-app] img").count(), 0, "monogram tiles only; no external logos");
+  assert.equal(await row(panel, "github").locator(".avatar").textContent(), "G");
+  assert.equal(await row(panel, "github").locator(".app-description").textContent(), "Host code, issues and pull requests");
+  assert.equal(await row(panel, "github").locator(".app-description").evaluate((node) => getComputedStyle(node).whiteSpace), "nowrap");
+  assert.equal(await toggleText(panel), "0 connected ›");
+  await noOverflow(panel);
+
+  // Search matches name, slug and description.
+  const search = panel.getByLabel("Find an app");
+  await search.fill("pull requests");
+  assert.deepEqual(await shown(panel), ["github"]);
+  await search.fill("hacker_news");
+  assert.deepEqual(await shown(panel), ["hackernews"]);
+  await search.fill("messaging");
+  assert.deepEqual(await shown(panel), ["slack"]);
+  await search.fill("");
+  assert.equal((await shown(panel)).length, 4);
+
+  // Category pills filter the grid and combine with search.
+  const pills = panel.locator("[data-app-category]");
+  assert.deepEqual(await pills.allTextContents(), ["All", "Developer Tools", "Email", "News", "Productivity"]);
+  await panel.locator('[data-app-category="Productivity"]').click();
+  assert.equal(await panel.locator('[data-app-category="Productivity"]').getAttribute("aria-pressed"), "true");
+  assert.deepEqual((await shown(panel)).sort(), ["gmail", "slack"]);
+  await search.fill("email");
+  assert.deepEqual(await shown(panel), ["gmail"]);
+  await search.fill("stories");
+  assert.deepEqual(await shown(panel), []);
+  await panel.getByText("No matching apps.", { exact: true }).waitFor();
+  await search.fill("");
+  await panel.locator('[data-app-category=""]').click();
+  assert.equal((await shown(panel)).length, 4);
+
+  // Direct Connect on an OAuth app shows the pending authorization panel.
+  const posted = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/connections") posted.push(request.postDataJSON());
+  });
+  await row(panel, "github").getByRole("button", { name: "Connect GitHub" }).click();
+  await panel.getByRole("link", { name: "Open authorization page" }).waitFor();
+  await panel.getByText("Waiting for authorization.", { exact: true }).waitFor();
+  assert.deepEqual(posted, [{ toolkit: "github" }]);
+  await state.applyLink();
+  await panel.getByRole("button", { name: "Refresh after authorizing" }).click();
+  await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
+  await row(panel, "github").getByRole("button", { name: "Connected: GitHub" }).waitFor();
+  assert.equal(await row(panel, "github").locator("[data-connect-app]").isDisabled(), true);
+  await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
+
+  // Direct Connect on a no-auth app activates immediately.
+  await row(panel, "hackernews").getByRole("button", { name: "Connect Hacker News" }).click();
+  await row(panel, "hackernews").getByRole("button", { name: "Connected: Hacker News" }).waitFor();
+  assert.deepEqual(posted, [{ toolkit: "github" }, { toolkit: "hackernews" }]);
+  assert.equal(await panel.getByRole("link", { name: "Open authorization page" }).count(), 0);
+  await panel.locator("[data-show-accounts]").filter({ hasText: "2 connected" }).waitFor();
+  assert.equal((await state.sdk.listConnections()).filter(({ status }) => status === "active").length, 2);
+
+  // "N connected ›" opens Connected accounts; Back returns to the catalog.
+  await panel.locator("[data-show-accounts]").click();
+  await panel.locator("[data-apps-accounts]").waitFor();
+  assert.equal(await panel.locator("[data-apps-browse]").isVisible(), false);
+  assert.equal(await panel.locator("[data-account]").count(), 2);
+  const githubAccount = panel.locator("[data-account]").filter({ has: page.getByRole("heading", { name: "github", exact: true }) });
+
+  // Grant Bot tool access fetches /tools only after expanding, then Revoke tool.
+  let toolRequests = 0;
+  page.on("request", (request) => { if (/\/api\/connections\/[^/]+\/tools$/.test(new URL(request.url()).pathname)) toolRequests++; });
+  assert.equal(toolRequests, 0);
+  await githubAccount.getByText("Grant Bot tool access").click();
+  await githubAccount.locator('select[name="tool"]:enabled').waitFor();
+  assert.equal(toolRequests, 1);
+  await githubAccount.locator('select[name="tool"]').selectOption("GITHUB_LOOKUP");
+  await githubAccount.getByRole("button", { name: "Authorize", exact: true }).click();
+  await githubAccount.getByRole("button", { name: "Revoke tool" }).waitFor();
+  await githubAccount.getByRole("button", { name: "Revoke tool" }).click();
+  await githubAccount.getByRole("button", { name: "Revoke tool" }).waitFor({ state: "hidden" });
+
+  // Disconnect with a failed remote revocation keeps the retry control.
+  state.remote.failDisable = true;
+  await githubAccount.getByRole("button", { name: "Disconnect account" }).click();
+  await panel.getByText("Pending remote revocations", { exact: true }).waitFor();
+  await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor({ state: "attached" });
+  state.remote.failDisable = false;
+  await panel.getByRole("button", { name: "Retry remote revocation" }).click();
+  await panel.getByRole("button", { name: "Retry remote revocation" }).waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "Back to apps", exact: true }).click();
+  await panel.locator("[data-apps-browse]").waitFor();
+  await row(panel, "github").getByRole("button", { name: "Connect GitHub" }).waitFor();
+  assert.equal(await toggleText(panel), "1 connected ›");
+  await panel.getByRole("button", { name: "Close" }).click();
+
+  // Reopening reflects the persisted accounts and Connected state.
+  const again = await openDialog(page);
+  await catalogReady(again);
+  await again.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
+  await row(again, "hackernews").getByRole("button", { name: "Connected: Hacker News" }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("Connected apps catalog: progressive loading, retry, fresh refresh keeps search, and narrow viewport", { timeout: 90_000 }, async (t) => {
+  const state = await fixture(t);
+  const { page, errors } = await openBrowser(t, { width: 390, height: 844 });
+  await page.goto(state.address);
+
+  // Catalog fails on first load while accounts stay usable; retry recovers.
+  let failCatalog = true;
+  await page.route(/\/api\/connectors(\?.*)?$/, async (route) => {
+    if (failCatalog) return route.fulfill({ status: 502, json: { error: "connector_catalog_unavailable" } });
+    return route.continue();
+  });
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#workspace").waitFor();
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  let panel = await openDialog(page);
+  await panel.getByText("Could not load the Composio app catalog.", { exact: true }).waitFor();
+  await panel.locator("[data-show-accounts]").click();
+  await panel.getByText("No connected accounts yet.", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Back to apps", exact: true }).click();
+  failCatalog = false;
+  await panel.getByRole("button", { name: "Retry loading apps" }).click();
+  await catalogReady(panel);
+  assert.equal(await panel.getByRole("button", { name: "Retry loading apps" }).isVisible(), false);
+
+  // Narrow viewport: single column and no horizontal overflow in browse or accounts.
+  assert.equal(await columns(panel), 1);
+  await noOverflow(panel);
+  await panel.locator("[data-show-accounts]").click();
+  await panel.locator("[data-apps-accounts]").waitFor();
+  await noOverflow(panel);
+  await panel.getByRole("button", { name: "Back to apps", exact: true }).click();
+  await panel.getByRole("button", { name: "Close" }).click();
+  assert.deepEqual(errors, []);
+});
+
+test("Connected apps catalog: slow catalog never blocks accounts and ?fresh=1 keeps the search query", { timeout: 90_000 }, async (t) => {
+  const state = await fixture(t);
+  const { page, errors } = await openBrowser(t);
+  await page.goto(state.address);
+  const slow = Promise.withResolvers();
+  const fresh = Promise.withResolvers();
+  const freshSeen = Promise.withResolvers();
+  let catalogCalls = 0;
+  await page.route(/\/api\/connectors(\?.*)?$/, async (route) => {
+    if (new URL(route.request().url()).searchParams.get("fresh") === "1") {
+      freshSeen.resolve();
+      await fresh.promise;
+      return route.fulfill({ json: [...discovered.map(({ slug, name, description }) => ({ slug, name, description, tools: [], triggers: [], })),
+      { slug: "notion", name: "Notion", description: "Docs and databases", tools: [], triggers: [] }] });
+    }
+    catalogCalls++;
+    await slow.promise;
+    return route.continue();
+  });
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#workspace").waitFor();
+  const panel = await openDialog(page);
+  await panel.getByText("Loading the Composio app catalog…", { exact: true }).waitFor();
+  await panel.locator("[data-show-accounts]").click();
+  await panel.getByText("No connected accounts yet.", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Back to apps", exact: true }).click();
+  const search = panel.getByLabel("Find an app");
+  await search.fill("git");
+  slow.resolve();
+  await catalogReady(panel);
+  assert.deepEqual(await shown(panel), ["github"]);
+
+  await freshSeen.promise;
+  await search.fill("git");
+  fresh.resolve();
+  await row(panel, "notion").waitFor({ state: "attached" });
+  assert.equal(await search.inputValue(), "git");
+  assert.deepEqual((await shown(panel)).sort(), ["github"]);
+  assert.equal(catalogCalls, 1);
+  // Fresh data without categories hides the pills instead of leaving stale ones.
+  assert.equal(await panel.locator(".apps-categories").isVisible(), false);
+  await panel.getByRole("button", { name: "Close" }).click();
+  assert.deepEqual(errors, []);
+});
+
+test("Connected apps catalog: static policy mode renders slug-only apps without descriptions or categories", { timeout: 90_000 }, async (t) => {
+  const state = await fixture(t, { discovery: false });
+  const { page, errors } = await openBrowser(t);
+  await signIn(page, state.address);
+  const panel = await openDialog(page);
+  await catalogReady(panel);
+  assert.equal(await columns(panel), 2);
+  assert.deepEqual((await shown(panel)).sort(), ["github", "gmail", "google_calendar"]);
+  assert.equal(await panel.locator(".app-description").count(), 0);
+  assert.equal(await panel.locator(".apps-categories").isVisible(), false);
+  assert.equal(await row(panel, "github").locator(".app-name").textContent(), "GitHub");
+  assert.equal(await row(panel, "google_calendar").locator(".app-name").textContent(), "google_calendar");
+  const search = panel.getByLabel("Find an app");
+  await search.fill("google calendar");
+  assert.deepEqual(await shown(panel), ["google_calendar"]);
+  await search.fill("");
+  await row(panel, "gmail").getByRole("button", { name: "Connect Gmail" }).click();
+  await panel.getByRole("link", { name: "Open authorization page" }).waitFor();
+  await state.applyLink();
+  await panel.getByRole("button", { name: "Refresh after authorizing" }).click();
+  await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
+  await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
+  await row(panel, "gmail").getByRole("button", { name: "Connected: Gmail" }).waitFor();
+  await noOverflow(panel);
+  assert.deepEqual(errors, []);
+});

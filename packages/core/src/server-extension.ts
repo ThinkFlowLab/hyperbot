@@ -87,7 +87,11 @@ export interface VerifiedTriggerEvent {
 }
 
 export interface ConnectorTransport {
-  listToolkits?(options?: { fresh?: boolean }): Promise<{ slug: string; name: string; noAuth: boolean }[]>;
+  listToolkits?(options?: { fresh?: boolean }): Promise<{
+    slug: string; name: string; noAuth: boolean;
+    /** Optional catalog metadata; custom transports may omit it. */
+    description?: string; categories?: string[];
+  }[]>;
   listToolkitTools?(toolkit: string, authConfigId?: string): Promise<string[]>;
   resolveToolkitAuth?(toolkit: string): Promise<string | undefined>;
   /** Stable receipt binding when the provider can resume an uncertain trigger upsert. */

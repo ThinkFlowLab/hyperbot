@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { ComposioProvider, readConnectorPolicy } from "../packages/composio/dist/gateway.js";
+import { ComposioSdkTransport } from "../packages/composio/dist/index.js";
+import { catalogMetadata, toolkitCatalogFile } from "../packages/composio/dist/catalog-cache.js";
+import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
+import { createApi } from "../packages/http/dist/api.js";
+import { Store } from "../packages/persistence/dist/store.js";
+import { HyperbotClient } from "../packages/sdk/dist/index.js";
+import { testDirectory } from "./support/process.mjs";
+
+const token = "catalog-metadata-owner-fixture";
+
+test("catalog metadata normalizes Composio meta fields and drops malformed values", () => {
+  assert.deepEqual(catalogMetadata({ meta: { description: "  Host code  ",
+    categories: [{ id: "dev", name: "Developer Tools" }, "Open Source", { id: "dev", name: "Developer Tools" }, 3, null] } }),
+  { description: "Host code", categories: ["Developer Tools", "Open Source"] });
+  assert.deepEqual(catalogMetadata({ description: "Direct", categories: ["Email"] }), { description: "Direct", categories: ["Email"] });
+  assert.deepEqual(catalogMetadata({ slug: "gmail", name: "Gmail", noAuth: false }), {});
+  assert.deepEqual(catalogMetadata({ description: "   ", categories: "Email", meta: { description: 4 } }), {});
+  assert.deepEqual(catalogMetadata(null), {});
+});
+
+test("Composio transport keeps optional description and categories and restores older v1 cache snapshots", async (t) => {
+  const directory = await testDirectory(t, "hyperbot-composio-metadata-");
+  const catalogPath = join(directory, "catalog.json");
+  const apiKey = "fixture-metadata-key";
+  const transport = (key, list) => {
+    const result = new ComposioSdkTransport(key, { catalogPath });
+    t.mock.method(result.client, "getClient", () => ({ toolkits: { list } }));
+    return result;
+  };
+
+  const live = transport(apiKey, async () => ({ items: [
+    { slug: "github", name: "GitHub", no_auth: false, meta: { description: "Host code", logo: "https://logos.example/github.png",
+      categories: [{ id: "developer-tools", name: "Developer Tools" }] } },
+    { slug: "hackernews", name: "Hacker News", no_auth: true },
+  ] }));
+  assert.deepEqual(await live.listToolkits(), [
+    { slug: "github", name: "GitHub", noAuth: false, description: "Host code", categories: ["Developer Tools"] },
+    { slug: "hackernews", name: "Hacker News", noAuth: true },
+  ]);
+  const saved = JSON.parse(await readFile(catalogPath, "utf8"));
+  assert.equal(saved.version, 1);
+  assert.deepEqual(saved.toolkits[0].categories, ["Developer Tools"]);
+
+  // A snapshot written before metadata existed still loads, without inventing fields.
+  const legacyPath = join(directory, "legacy.json");
+  await writeFile(legacyPath, JSON.stringify({ version: 1, project: createHash("sha256").update(apiKey).digest("hex"),
+    toolkits: [{ slug: "gmail", name: "Gmail", noAuth: false },
+      { slug: "slack", name: "Slack", noAuth: false, description: 7, categories: [{ nope: true }, "Team Chat"] }] }));
+  const legacy = new ComposioSdkTransport(apiKey, { catalogPath: legacyPath });
+  const offline = t.mock.fn(async () => { throw new Error("connector unavailable"); });
+  t.mock.method(legacy.client, "getClient", () => ({ toolkits: { list: offline } }));
+  assert.deepEqual(await legacy.listToolkits(), [
+    { slug: "gmail", name: "Gmail", noAuth: false },
+    { slug: "slack", name: "Slack", noAuth: false, categories: ["Team Chat"] },
+  ]);
+});
+
+async function serve(t, connectorFor) {
+  const store = new Store(":memory:");
+  const connector = connectorFor(store);
+  const runtime = { async execute({ runId }) { return { protocol: 1, runId, output: "ok" }; } };
+  const api = createApi({ store, token, connector, runtime, memories: store, retriever: new KeywordMemories(),
+    compressor: new RecentTurns(), logger: false });
+  t.after(() => api.close());
+  const baseUrl = await api.listen({ host: "127.0.0.1", port: 0 });
+  return new HyperbotClient(baseUrl, token);
+}
+
+const remote = {
+  async link() { return { remoteId: "remote", url: "https://example.test/authorize" }; },
+  async isActive() { return false; },
+  async loadTool(slug) { return { toolkit: slug, description: slug, parameters: { type: "object", properties: {} } }; },
+  async disableAccount() {},
+};
+
+test("GET /v1/connectors and sdk.connectorToolkits expose optional catalog metadata", async (t) => {
+  const sdk = await serve(t, (store) => new ComposioProvider(store, { ...remote,
+    async listToolkits() { return [
+      { slug: "github", name: "GitHub", noAuth: false, description: "Host code", categories: [{ name: "Developer Tools" }, "Developer Tools"] },
+      { slug: "gmail", name: "Gmail", noAuth: false },
+    ]; },
+  }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true));
+  const expected = [
+    { slug: "github", name: "GitHub", tools: [], triggers: [], description: "Host code", categories: ["Developer Tools"] },
+    { slug: "gmail", name: "Gmail", tools: [], triggers: [] },
+  ];
+  assert.deepEqual(await sdk.connectorToolkits(), expected);
+  assert.deepEqual(await sdk.connectorToolkits({ fresh: true }), expected);
+});
+
+test("custom transports without metadata and static toolkit policy stay backward compatible", async (t) => {
+  const custom = await serve(t, (store) => new ComposioProvider(store, { ...remote,
+    async listToolkits() { return [{ slug: "public", name: "Public Tools", noAuth: true }, { slug: "custom", name: "Custom App", noAuth: false }]; },
+  }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true));
+  assert.deepEqual(await custom.connectorToolkits(), [
+    { slug: "public", name: "Public Tools", tools: [], triggers: [] },
+    { slug: "custom", name: "Custom App", tools: [], triggers: [] },
+  ]);
+
+  const policy = readConnectorPolicy(JSON.stringify({
+    github: { authConfigId: "fixture-github", tools: { GITHUB_GET_A_REPOSITORY: "read" } },
+  }));
+  const fixed = await serve(t, (store) => new ComposioProvider(store, remote, policy, new URL("http://127.0.0.1")));
+  assert.deepEqual(await fixed.connectorToolkits(), [{ slug: "github", tools: ["GITHUB_GET_A_REPOSITORY"], triggers: [] }]);
+});
