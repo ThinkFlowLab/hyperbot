@@ -1,5 +1,5 @@
 import type { BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleSpec, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
-import { bytes, mountActions, mountAssets, mountDesktop, mountPrivateConversations, memberKind, openLocalApp, resourceId, stream, validKey,
+import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
 export function createChatApp(options: LocalAppOptions): LocalApp {
@@ -99,6 +99,25 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
     stream(request, reply, (cursor, signal) => request.localClient.groupEvents(request.params.id, cursor, signal, { includeMembers: true, includeDeliveries: true })));
 
   mountActions(app);
+  mountEventMultiplexer(app, (request, channel) => {
+    const action = resolveActionStream(request, channel);
+    if (action) return action;
+    const conversation = /^\/api\/conversations\/([^/]+)\/events$/.exec(channel);
+    if (conversation) {
+      let id: string;
+      try { id = decodeURIComponent(conversation[1]); } catch { return undefined; }
+      return resourceId(id) ? (cursor, signal) => request.localClient.conversationEvents(id, cursor, signal) : undefined;
+    }
+    const group = /^\/api\/groups\/([^/]+)\/events$/.exec(channel);
+    if (group) {
+      let id: string;
+      try { id = decodeURIComponent(group[1]); } catch { return undefined; }
+      return resourceId(id)
+        ? (cursor, signal) => request.localClient.groupEvents(id, cursor, signal, { includeMembers: true, includeDeliveries: true })
+        : undefined;
+    }
+    return undefined;
+  });
   mountDesktop(app);
 
   app.get<Id>("/api/bots/:id/automation-destinations", ({ params, localClient: client }) => client.automationDestinations(params.id));

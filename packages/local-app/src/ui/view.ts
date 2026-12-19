@@ -350,10 +350,570 @@ export function choiceOptions(items: { id: string; name: string }[], initial = "
 }
 
 export type EventFeed = { close(): void };
-type FeedStatus = "connected" | "reconnecting" | "offline" | "unavailable";
+export type FeedStatus = "connected" | "reconnecting" | "offline" | "unavailable";
+
+type LocalSub = {
+  path: string;
+  cursor: number;
+  receive: (event: { id: number }) => void;
+  status: (state: FeedStatus, reconnected?: boolean) => void;
+  open: boolean;
+  connectedBefore: boolean;
+  lastStatus?: FeedStatus;
+};
+
+type HubMessage =
+  | { type: "hello"; tabId: string }
+  | { type: "leader"; tabId: string; state: "connected" | "reconnecting" | "offline"; ping?: boolean }
+  | { type: "pong"; tabId: string }
+  | { type: "request_sync"; tabId: string }
+  | { type: "sync"; tabId: string; subs: { path: string; cursor: number }[] }
+  | { type: "event"; tabId: string; path: string; event: { id: number } }
+  | { type: "status"; tabId: string; to?: string; status: "connected" | "reconnecting" | "offline"; reconnected: boolean; paths?: string[] }
+  | { type: "unavailable"; tabId: string; path: string }
+  | { type: "bye"; tabId: string };
+
+export type EventHubEnv = {
+  EventSource?: typeof EventSource;
+  BroadcastChannel?: typeof BroadcastChannel;
+  origin?: string;
+  isOnline?: () => boolean;
+  onOnline?: (fn: () => void) => () => void;
+  onOffline?: (fn: () => void) => () => void;
+  onPageHide?: (fn: () => void) => () => void;
+  onVisibilityVisible?: (fn: () => void) => () => void;
+  tabId?: string;
+  discoveryMs?: number;
+  debounceMs?: number;
+  heartbeatMs?: number;
+  leaderTimeoutMs?: number;
+  followerTimeoutMs?: number;
+};
+
+export type EventHub = {
+  observe<T extends { id: number }>(
+    path: string,
+    after: number,
+    receive: (event: T) => void,
+    status: (state: FeedStatus, reconnected?: boolean) => void,
+  ): EventFeed;
+  isLeader(): boolean;
+  destroy(): void;
+};
+
+function tabHash(id: string): number {
+  let value = 0;
+  for (let i = 0; i < id.length; i++) value = (value * 31 + id.charCodeAt(i)) >>> 0;
+  return value;
+}
+
+export function createEventHub(muxPath: string, env: EventHubEnv = {}): EventHub {
+  const ES = env.EventSource ?? globalThis.EventSource;
+  const BC = env.BroadcastChannel ?? (typeof BroadcastChannel === "function" ? BroadcastChannel : undefined);
+  const origin = env.origin ?? (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1");
+  const isOnline = env.isOnline ?? (() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+  const tabId = env.tabId ?? (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const discoveryMs = env.discoveryMs ?? 60;
+  const debounceMs = env.debounceMs ?? 20;
+  const heartbeatMs = env.heartbeatMs ?? 1500;
+  const leaderTimeoutMs = env.leaderTimeoutMs ?? 4500;
+  const followerTimeoutMs = env.followerTimeoutMs ?? 15000;
+
+  let destroyed = false;
+  let leader = false;
+  let leaderId: string | null = null;
+  let leaderLastSeen = 0;
+  let currentSource: EventSource | undefined;
+  let sourceConnected = false;
+  let needsReconnectNotify = false;
+  let failedOpens = 0;
+  let heartbeatCount = 0;
+
+  let electionTimer: ReturnType<typeof setTimeout> | undefined;
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+
+  const localSubs = new Map<string, Set<LocalSub>>();
+  const remoteTabs = new Map<string, { subs: Map<string, number>; lastSeen: number }>();
+  const activeChannels = new Map<string, number>();
+
+  const channel = BC ? new BC(`hyperbot:events:${muxPath}`) : undefined;
+
+  function post(message: HubMessage) {
+    if (!channel || destroyed) return;
+    try { channel.postMessage(message); } catch { /* Channel may already be closed during unload. */ }
+  }
+
+  function emitStatus(sub: LocalSub, next: FeedStatus, reconnected = false) {
+    if (!sub.open) return;
+    if (next === "connected") {
+      if (!reconnected && sub.connectedBefore && sub.lastStatus === "connected") return;
+      sub.connectedBefore = true;
+      sub.lastStatus = "connected";
+      sub.status("connected", reconnected);
+      return;
+    }
+    if (next === "unavailable") {
+      sub.lastStatus = "unavailable";
+      sub.status("unavailable");
+      return;
+    }
+    if (sub.lastStatus === next) return;
+    sub.lastStatus = next;
+    sub.status(next);
+  }
+
+  function localSummary(): { path: string; cursor: number }[] {
+    const result: { path: string; cursor: number }[] = [];
+    for (const [path, subs] of localSubs) {
+      let min = Infinity;
+      for (const sub of subs) if (sub.open && sub.cursor < min) min = sub.cursor;
+      if (min !== Infinity) result.push({ path, cursor: min });
+    }
+    return result;
+  }
+
+  function currentLeaderState(): "connected" | "reconnecting" | "offline" {
+    if (!isOnline()) return "offline";
+    return sourceConnected ? "connected" : "reconnecting";
+  }
+
+  function closeSource() {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    const old = currentSource;
+    currentSource = undefined;
+    sourceConnected = false;
+    activeChannels.clear();
+    old?.close();
+  }
+
+  function desiredChannels(): Map<string, number> {
+    const desired = new Map<string, number>();
+    for (const { path, cursor } of localSummary()) {
+      const prev = desired.get(path);
+      if (prev === undefined || cursor < prev) desired.set(path, cursor);
+    }
+    for (const { subs } of remoteTabs.values()) {
+      for (const [path, cursor] of subs) {
+        const prev = desired.get(path);
+        if (prev === undefined || cursor < prev) desired.set(path, cursor);
+      }
+    }
+    return desired;
+  }
+
+  function notifyLocalStatus(state: "connected" | "reconnecting" | "offline", reconnected: boolean, paths?: readonly string[]) {
+    const allowed = paths ? new Set(paths) : undefined;
+    for (const [path, subs] of localSubs) {
+      if (allowed && !allowed.has(path)) continue;
+      for (const sub of [...subs]) emitStatus(sub, state, reconnected);
+    }
+  }
+
+  function deliverLocalEvent(path: string, event: { id: number }) {
+    const subs = localSubs.get(path);
+    if (!subs) return;
+    for (const sub of [...subs]) {
+      if (!sub.open || event.id <= sub.cursor) continue;
+      sub.cursor = event.id;
+      sub.receive(event);
+    }
+  }
+
+  function markLocalUnavailable(path: string) {
+    const subs = localSubs.get(path);
+    if (!subs) return;
+    for (const sub of [...subs]) {
+      if (!sub.open) continue;
+      sub.open = false;
+      subs.delete(sub);
+      emitStatus(sub, "unavailable");
+    }
+    if (!subs.size) localSubs.delete(path);
+  }
+
+  function openSource(desired: Map<string, number>) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    if (destroyed || !leader || !isOnline()) return;
+    if (!desired.size) {
+      closeSource();
+      return;
+    }
+    const old = currentSource;
+    currentSource = undefined;
+    sourceConnected = false;
+    old?.close();
+
+    const sorted = [...desired.entries()].sort(([a], [b]) => a.localeCompare(b));
+    const url = new URL(muxPath, origin);
+    for (const [path, cursor] of sorted) url.searchParams.append("sub", `${path}|${cursor}`);
+
+    activeChannels.clear();
+    for (const [path, cursor] of sorted) activeChannels.set(path, cursor);
+
+    const source = new ES(url);
+    currentSource = source;
+
+    source.onopen = () => {
+      if (currentSource !== source) return;
+      const reconnected = needsReconnectNotify || failedOpens > 0;
+      needsReconnectNotify = false;
+      failedOpens = 0;
+      sourceConnected = true;
+      const paths = [...activeChannels.keys()];
+      notifyLocalStatus("connected", reconnected, paths);
+      post({ type: "status", tabId, status: "connected", reconnected, paths });
+    };
+
+    source.onerror = () => {
+      if (currentSource !== source) return;
+      sourceConnected = false;
+      needsReconnectNotify = true;
+      notifyLocalStatus("reconnecting", false);
+      post({ type: "status", tabId, status: "reconnecting", reconnected: false });
+      if (currentSource === source && source.readyState === ES.CLOSED) {
+        retryTimer = setTimeout(() => {
+          if (!destroyed && leader && isOnline()) openSource(desiredChannels());
+        }, 500 * 2 ** Math.min(failedOpens++, 4));
+      }
+    };
+
+    source.addEventListener("channel_unavailable", (raw) => {
+      if (currentSource !== source) return;
+      const { channel: unavailablePath } = JSON.parse((raw as MessageEvent).data) as { channel: string };
+      activeChannels.delete(unavailablePath);
+      for (const tab of remoteTabs.values()) tab.subs.delete(unavailablePath);
+      markLocalUnavailable(unavailablePath);
+      post({ type: "unavailable", tabId, path: unavailablePath });
+    });
+
+    source.onmessage = ({ data }) => {
+      if (currentSource !== source) return;
+      const { channel: eventPath, event } = JSON.parse(data) as { channel: string; event: { id: number } };
+      const known = activeChannels.get(eventPath) ?? 0;
+      if (event.id > known) activeChannels.set(eventPath, event.id);
+      for (const tab of remoteTabs.values()) {
+        const remoteCursor = tab.subs.get(eventPath);
+        if (remoteCursor !== undefined && event.id > remoteCursor) tab.subs.set(eventPath, event.id);
+      }
+      deliverLocalEvent(eventPath, event);
+      post({ type: "event", tabId, path: eventPath, event });
+    };
+  }
+
+  function reconcileSource(force = false, notifyFollower?: { tabId: string; paths: string[] }) {
+    clearTimeout(syncTimer);
+    syncTimer = undefined;
+    if (destroyed || !leader) return;
+    if (!isOnline()) {
+      closeSource();
+      return;
+    }
+    const desired = desiredChannels();
+    if (!desired.size) {
+      closeSource();
+      return;
+    }
+    let changed = force || !currentSource || desired.size !== activeChannels.size;
+    if (!changed) {
+      for (const [path, cursor] of desired) {
+        const activeCursor = activeChannels.get(path);
+        if (activeCursor === undefined || cursor < activeCursor) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      openSource(desired);
+      return;
+    }
+    if (sourceConnected) {
+      notifyLocalStatus("connected", false, [...desired.keys()]);
+      if (notifyFollower) {
+        post({ type: "status", tabId, to: notifyFollower.tabId, status: "connected", reconnected: false, paths: notifyFollower.paths });
+      }
+    }
+  }
+
+  function scheduleReconcile(force = false, notifyFollower?: { tabId: string; paths: string[] }) {
+    if (destroyed || !leader) return;
+    if (force) {
+      reconcileSource(true);
+      return;
+    }
+    if (!syncTimer) {
+      syncTimer = setTimeout(() => reconcileSource(false, notifyFollower), debounceMs);
+    }
+  }
+
+  function becomeLeader(fromFailover = false) {
+    if (destroyed || leader) return;
+    clearTimeout(electionTimer);
+    electionTimer = undefined;
+    leader = true;
+    leaderId = tabId;
+    leaderLastSeen = Date.now();
+    if (fromFailover) needsReconnectNotify = true;
+    post({ type: "leader", tabId, state: currentLeaderState() });
+    post({ type: "request_sync", tabId });
+    scheduleReconcile();
+  }
+
+  function stepDown(newLeaderId: string) {
+    leader = false;
+    leaderId = newLeaderId;
+    leaderLastSeen = Date.now();
+    remoteTabs.clear();
+    clearTimeout(syncTimer);
+    syncTimer = undefined;
+    closeSource();
+    post({ type: "sync", tabId, subs: localSummary() });
+  }
+
+  function scheduleElection(delayMs: number, fromFailover = false) {
+    if (destroyed || leader) return;
+    clearTimeout(electionTimer);
+    electionTimer = setTimeout(() => {
+      electionTimer = undefined;
+      if (!destroyed && !leader && !leaderId) becomeLeader(fromFailover);
+    }, delayMs);
+  }
+
+  function startDiscovery(fromFailover = false) {
+    if (destroyed || leader) return;
+    if (!channel) {
+      becomeLeader(fromFailover);
+      return;
+    }
+    post({ type: "hello", tabId });
+    const delay = fromFailover ? Math.max(15, Math.min(60, Math.round(discoveryMs / 2))) + (tabHash(tabId) % 40) : discoveryMs;
+    scheduleElection(delay, fromFailover);
+  }
+
+  function pushFollowerSync() {
+    if (destroyed || leader) return;
+    if (leaderId) {
+      post({ type: "sync", tabId, subs: localSummary() });
+    } else if (localSubs.size > 0 && !electionTimer) {
+      startDiscovery(false);
+    }
+  }
+
+  if (channel) {
+    channel.onmessage = ({ data }: MessageEvent<HubMessage>) => {
+      if (destroyed || !data || data.tabId === tabId) return;
+      switch (data.type) {
+        case "hello":
+          if (leader) {
+            post({ type: "leader", tabId, state: currentLeaderState() });
+          }
+          break;
+        case "leader":
+          if (leader) {
+            if (data.tabId < tabId) stepDown(data.tabId);
+            else post({ type: "leader", tabId, state: currentLeaderState() });
+          } else {
+            const changedLeader = leaderId !== data.tabId;
+            leaderId = data.tabId;
+            leaderLastSeen = Date.now();
+            clearTimeout(electionTimer);
+            electionTimer = undefined;
+            if (changedLeader) post({ type: "sync", tabId, subs: localSummary() });
+            if (data.ping) post({ type: "pong", tabId });
+            if (data.state === "offline" && !isOnline()) notifyLocalStatus("offline", false);
+          }
+          break;
+        case "pong":
+          if (leader) {
+            const entry = remoteTabs.get(data.tabId);
+            if (entry) entry.lastSeen = Date.now();
+          }
+          break;
+        case "request_sync":
+          if (!leader && data.tabId === leaderId) {
+            post({ type: "sync", tabId, subs: localSummary() });
+          }
+          break;
+        case "sync":
+          if (leader) {
+            const next = new Map<string, number>();
+            for (const { path, cursor } of data.subs) next.set(path, cursor);
+            if (next.size) remoteTabs.set(data.tabId, { subs: next, lastSeen: Date.now() });
+            else remoteTabs.delete(data.tabId);
+            scheduleReconcile(false, next.size ? { tabId: data.tabId, paths: [...next.keys()] } : undefined);
+          }
+          break;
+        case "event":
+          if (!leader) deliverLocalEvent(data.path, data.event);
+          break;
+        case "status":
+          if (!leader && (!data.to || data.to === tabId)) {
+            notifyLocalStatus(data.status, data.reconnected, data.paths);
+          }
+          break;
+        case "unavailable":
+          if (!leader) markLocalUnavailable(data.path);
+          break;
+        case "bye":
+          if (leader) {
+            if (remoteTabs.delete(data.tabId)) scheduleReconcile();
+          } else if (leaderId === data.tabId) {
+            leaderId = null;
+            if (localSubs.size > 0) startDiscovery(true);
+          }
+          break;
+      }
+    };
+  }
+
+  heartbeatTimer = setInterval(() => {
+    if (destroyed) return;
+    const now = Date.now();
+    if (leader) {
+      heartbeatCount += 1;
+      const ping = remoteTabs.size > 0 && heartbeatCount % 3 === 0;
+      post({ type: "leader", tabId, state: currentLeaderState(), ping });
+      let pruned = false;
+      for (const [remoteId, info] of remoteTabs) {
+        if (now - info.lastSeen > followerTimeoutMs) {
+          remoteTabs.delete(remoteId);
+          pruned = true;
+        }
+      }
+      if (pruned) scheduleReconcile();
+    } else if (leaderId && now - leaderLastSeen > leaderTimeoutMs) {
+      leaderId = null;
+      if (localSubs.size > 0) startDiscovery(true);
+    }
+  }, heartbeatMs);
+
+  function handleOffline() {
+    needsReconnectNotify = true;
+    if (leader) closeSource();
+    notifyLocalStatus("offline", false);
+  }
+
+  function handleOnline() {
+    if (leader) scheduleReconcile(true);
+    else if (!leaderId && localSubs.size > 0) startDiscovery(true);
+  }
+
+  function handleVisible() {
+    if (!leader && leaderId && Date.now() - leaderLastSeen > leaderTimeoutMs && localSubs.size > 0) {
+      leaderId = null;
+      startDiscovery(true);
+    }
+  }
+
+  const cleanups: (() => void)[] = [];
+  if (env.onOffline) cleanups.push(env.onOffline(handleOffline));
+  else if (typeof window !== "undefined") {
+    window.addEventListener("offline", handleOffline);
+    cleanups.push(() => window.removeEventListener("offline", handleOffline));
+  }
+  if (env.onOnline) cleanups.push(env.onOnline(handleOnline));
+  else if (typeof window !== "undefined") {
+    window.addEventListener("online", handleOnline);
+    cleanups.push(() => window.removeEventListener("online", handleOnline));
+  }
+  if (env.onPageHide) cleanups.push(env.onPageHide(() => destroy()));
+  else if (typeof window !== "undefined") {
+    const onHide = () => destroy();
+    window.addEventListener("pagehide", onHide);
+    cleanups.push(() => window.removeEventListener("pagehide", onHide));
+  }
+  if (env.onVisibilityVisible) cleanups.push(env.onVisibilityVisible(handleVisible));
+  else if (typeof document !== "undefined") {
+    const onVis = () => { if (document.visibilityState === "visible") handleVisible(); };
+    document.addEventListener("visibilitychange", onVis);
+    cleanups.push(() => document.removeEventListener("visibilitychange", onVis));
+  }
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    clearTimeout(electionTimer);
+    clearTimeout(syncTimer);
+    clearTimeout(retryTimer);
+    clearInterval(heartbeatTimer);
+    closeSource();
+    if (channel) {
+      try { channel.postMessage({ type: "bye", tabId } satisfies HubMessage); } catch { /* ignore */ }
+      try { channel.close(); } catch { /* ignore */ }
+    }
+    for (const cleanup of cleanups) cleanup();
+    cleanups.length = 0;
+    localSubs.clear();
+    remoteTabs.clear();
+  }
+
+  function observe<T extends { id: number }>(
+    path: string,
+    after: number,
+    receive: (event: T) => void,
+    status: (state: FeedStatus, reconnected?: boolean) => void,
+  ): EventFeed {
+    const sub: LocalSub = {
+      path,
+      cursor: after,
+      receive: receive as (event: { id: number }) => void,
+      status,
+      open: true,
+      connectedBefore: false,
+    };
+    let set = localSubs.get(path);
+    if (!set) {
+      set = new Set();
+      localSubs.set(path, set);
+    }
+    set.add(sub);
+
+    if (!isOnline()) {
+      emitStatus(sub, "offline");
+    } else if (leader) {
+      scheduleReconcile();
+    } else {
+      pushFollowerSync();
+    }
+
+    return {
+      close() {
+        if (!sub.open) return;
+        sub.open = false;
+        const current = localSubs.get(path);
+        if (current) {
+          current.delete(sub);
+          if (!current.size) localSubs.delete(path);
+        }
+        if (leader) scheduleReconcile();
+        else pushFollowerSync();
+      },
+    };
+  }
+
+  return { observe, isLeader: () => leader, destroy };
+}
+
+let defaultEventHub: EventHub | undefined;
+let defaultMuxPath: string | undefined;
+
+export function configureEventStream(muxPath: string) {
+  if (defaultMuxPath === muxPath && defaultEventHub) return;
+  defaultEventHub?.destroy();
+  defaultMuxPath = muxPath;
+  defaultEventHub = createEventHub(muxPath);
+}
 
 export function observeEvents<T extends { id: number }>(path: string, after: number,
   receive: (event: T) => void, status: (state: FeedStatus, reconnected?: boolean) => void): EventFeed {
+  if (defaultEventHub) return defaultEventHub.observe(path, after, receive, status);
+
   let open = true;
   let connectedBefore = false;
   let cursor = after;

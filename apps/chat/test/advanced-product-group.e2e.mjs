@@ -116,10 +116,16 @@ test("HX-42 wide and narrow Chat restore a preview, approval and file across dis
   await send(desktop, "Prepare the project handover");
   await Promise.all([desktop, phone].map((page) => page.getByText(preview, { exact: true }).waitFor()));
   const [run] = await client.listRuns(conversation.id);
+  const convChannel = `/api/conversations/${conversation.id}/events`;
   async function reconnect() {
-    const request = phone.waitForRequest((request) => new URL(request.url()).pathname === `/api/conversations/${conversation.id}/events`);
+    const request = phone.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === "/api/events/stream"
+        && url.searchParams.getAll("sub").some((item) => item.startsWith(`${convChannel}|`));
+    });
     await mobile.setOffline(false);
-    const cursor = new URL((await request).url()).searchParams.get("cursor");
+    const entry = new URL((await request).url()).searchParams.getAll("sub").find((item) => item.startsWith(`${convChannel}|`));
+    const cursor = entry?.slice(entry.lastIndexOf("|") + 1);
     assert(Number(cursor) > 0, "A reconnect must supply the last delivered event cursor");
   }
   await mobile.setOffline(true);
@@ -140,8 +146,8 @@ test("HX-42 wide and narrow Chat restore a preview, approval and file across dis
   assert.equal((await finish(client, run.id)).state, "succeeded");
   const events = await Array.fromAsync(client.events(run.id));
   const settled = events.find(({ type, state }) => type === "run.state_changed" && state === "succeeded");
-  const frame = `id: ${settled.id}\ndata: ${JSON.stringify(settled)}\n\n`;
-  await phone.route(`**/api/conversations/${conversation.id}/events?*`, (route) =>
+  const frame = `data: ${JSON.stringify({ channel: convChannel, event: settled })}\n\n`;
+  await phone.route("**/api/events/stream?*", (route) =>
     route.fulfill({ contentType: "text/event-stream; charset=utf-8", body: frame + frame }), { times: 1 });
   await reconnect();
   for (const page of [desktop, phone]) {
