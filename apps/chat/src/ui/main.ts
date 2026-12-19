@@ -7,6 +7,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, fai
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
 import { reviewGmail } from "./gmail.js";
 import { renderMarkdown } from "./markdown.js";
+import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
@@ -902,6 +903,13 @@ function updateOutputPreview(current: Thread, run: Run) {
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
+/** Drops registry entries whose Copy buttons are no longer rendered. */
+function pruneCopyTexts() {
+  if (!copyTexts.size) return;
+  const live = new Set([...document.querySelectorAll<HTMLElement>("[data-copy-key]")].map((node) => node.dataset.copyKey));
+  for (const key of copyTexts.keys()) if (!live.has(key)) copyTexts.delete(key);
+}
+
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   const log = $("#chat-log");
@@ -927,6 +935,7 @@ function drawLog(current: Thread, forceScroll = false) {
     .find((button) => Object.entries(focusKey).every(([key, value]) => button.dataset[key] === value))?.focus({ preventScroll: true });
   else if (focused?.dataset.messageId) messageElement(focused.dataset.messageId)?.focus({ preventScroll: true });
   else if (focused?.dataset.runAnchor) runAnchor(focused.dataset.runAnchor)?.focus({ preventScroll: true });
+  pruneCopyTexts();
 }
 
 function quoteText({ authorName, text }: MessageQuote) {
@@ -946,6 +955,29 @@ function renderQuote(current: Thread, quote?: MessageQuote) {
 function quoteAction(message?: Message | GroupMessage) {
   return message && has("message-quotes") ? `<button class="quote-action" type="button" data-cmd="quote-message"
     data-id="${h(message.id)}">Quote message</button>` : "";
+}
+
+// Copy buttons (issue #367). The raw message text is kept in a registry keyed by the rendered button
+// rather than in the DOM, so the visible message text never includes button labels or hidden copies.
+const copyTexts = new Map<string, string>();
+// Keys are stable across redraws so keyboard focus can return to the same Copy button.
+function copyAction(key: string, text: string | null | undefined, label = "Copy message") {
+  if (!text) return "";
+  copyTexts.set(key, text);
+  return `<button class="copy-action" type="button" data-cmd="copy-message" data-copy-key="${key}"
+    aria-label="${h(label)}">Copy</button>`;
+}
+
+function messageActions(...actions: string[]) {
+  const content = actions.filter(Boolean).join("");
+  return content ? `<div class="message-actions">${content}</div>` : "";
+}
+
+async function copyFromButton(button: HTMLButtonElement, text: string | undefined, what: string) {
+  const result = text === undefined ? "failed" : await copyText(text);
+  showCopyFeedback(button, result, "Copy");
+  notice(result === "copied" ? `${what} copied to the clipboard.`
+    : `Could not copy the ${what.toLowerCase()}. Your browser blocked clipboard access; select the text and copy it manually.`);
 }
 
 function messageAnchor(message?: Message | GroupMessage) {
@@ -983,11 +1015,11 @@ function renderPrivate(current: Thread) {
         ${run.triggerSource ? `<div class="byline">${h(automationLabel(run))}</div>` : ""}
         ${renderQuote(current, source?.replyTo)}
         <div class="message-text">${h(run.input)}</div>
-        ${source?.artifacts?.map((file) => fileLink(file, has("run-input-artifacts"))).join("") ?? ""}${quoteAction(source)}</div></div>
+        ${source?.artifacts?.map((file) => fileLink(file, has("run-input-artifacts"))).join("") ?? ""}${messageActions(copyAction(`input:${run.id}`, run.input), quoteAction(source))}</div></div>
       ${instructions.map((update) => `<div class="line own"><div class="message-content" ${messageAnchor(update)}>
-        <div class="byline">Task instruction</div><div class="message-text">${h(update.text)}</div>${quoteAction(update)}</div></div>`).join("")}
+        <div class="byline">Task instruction</div><div class="message-text">${h(update.text)}</div>${messageActions(copyAction(`message:${update.id}`, update.text), quoteAction(update))}</div></div>`).join("")}
       <div class="line answer">${threadAvatar(current)}<div class="message-content" ${messageAnchor(reply)}>
-        ${run.output ? `<div class="byline">${h(current.name)}</div><div class="message-text markdown">${renderMarkdown(run.output)}</div>${quoteAction(reply)}` :
+        ${run.output ? `<div class="byline">${h(current.name)}</div><div class="message-text markdown">${renderMarkdown(run.output)}</div>${messageActions(copyAction(`output:${run.id}`, run.output), quoteAction(reply))}` :
           outputPreview(run, current.name)}
         ${replyFiles.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
         ${runCard(current, run, true, replyFiles)}
@@ -1016,7 +1048,7 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
         ${renderQuote(current, quote)}
         ${message.text ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${message.authorKind === "bot" ? renderMarkdown(message.text) : h(message.text)}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
-        ${quoteAction(message)}
+        ${messageActions(copyAction(`message:${message.id}`, message.text), quoteAction(message))}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
         ${runs.map((run) => runCard(current, run, mine)).join("")}</div></div></article>`;
@@ -1315,6 +1347,15 @@ async function perform(button: HTMLButtonElement) {
     case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user, profileChanged); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
+    case "copy-message": {
+      await copyFromButton(button, copyTexts.get(button.dataset.copyKey ?? ""), "Message");
+      break;
+    }
+    case "copy-code": {
+      const code = button.closest(".md-code-block")?.querySelector("pre > code");
+      await copyFromButton(button, code ? codeBlockText(code) : undefined, "Code");
+      break;
+    }
     case "quote-message": {
       const message = current && threadMessage(current, id);
       if (current && message) {
