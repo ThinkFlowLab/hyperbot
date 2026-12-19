@@ -564,12 +564,20 @@ test("the chat preview updates in place and catches up while PersistentAgent is 
     assert.deepEqual([resumed.state, resumed.output], ["running", null]);
 
     const expectedCursor = store.eventsAfter(run.id, 0).at(-1).id;
-    const returnedPage = await context.newPage();
+    const returnedContext = await browser.newContext();
+    t.after(() => returnedContext.close());
+    await returnedContext.addCookies(await context.cookies());
+    const returnedPage = await returnedContext.newPage();
     const openingCursor = Promise.withResolvers();
     const connect = Promise.withResolvers();
-    await returnedPage.route(`**/api/conversations/${conversation.id}/events?*`, async (route) => {
-      openingCursor.resolve(Number(new URL(route.request().url()).searchParams.get("cursor")));
-      await connect.promise;
+    const convChannel = `/api/conversations/${conversation.id}/events`;
+    await returnedPage.route("**/api/events/stream?*", async (route) => {
+      const subs = new URL(route.request().url()).searchParams.getAll("sub");
+      const entry = subs.find((item) => item.startsWith(`${convChannel}|`));
+      if (entry) {
+        openingCursor.resolve(Number(entry.slice(entry.lastIndexOf("|") + 1)));
+        await connect.promise;
+      }
       await route.continue();
     });
     try {
@@ -1182,10 +1190,13 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await context.setOffline(true);
   await page.getByText("Disconnected", { exact: true }).waitFor();
   await page.unroute(snapshotPath);
-  const eventsPath = `**/api/conversations/${conversation.id}/events?*`;
+  const eventsPath = "**/api/events/stream?*";
+  const convChannel = `/api/conversations/${conversation.id}/events`;
   const reconnectCursors = [];
   await page.route(eventsPath, async (route) => {
-    reconnectCursors.push(new URL(route.request().url()).searchParams.get("cursor"));
+    const subs = new URL(route.request().url()).searchParams.getAll("sub");
+    const entry = subs.find((item) => item.startsWith(`${convChannel}|`));
+    if (entry) reconnectCursors.push(entry.slice(entry.lastIndexOf("|") + 1));
     if (reconnectCursors.length === 1) {
       await route.fulfill({ status: 502, contentType: "text/plain", body: "temporary gateway failure" });
     } else {

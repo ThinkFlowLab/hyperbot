@@ -261,6 +261,109 @@ export async function bytes(reply: FastifyReply, response: Response) {
   return reply.send(Buffer.from(await response.arrayBuffer()));
 }
 
+export type EventStreamSource = (cursor: number, signal: AbortSignal) => AsyncGenerator<{ id: number }>;
+export type EventStreamResolver = (request: FastifyRequest, channel: string) => EventStreamSource | undefined;
+
+export function resolveActionStream(request: FastifyRequest, channel: string): EventStreamSource | undefined {
+  if (channel === "/api/actions/events") {
+    return (cursor, signal) => request.localClient.actionEvents(cursor, signal);
+  }
+  const url = URL.parse(channel, "http://local.invalid");
+  if (!url) return undefined;
+  const runMatch = /^\/api\/runs\/([^/]+)\/events$/.exec(url.pathname);
+  if (!runMatch) return undefined;
+  let id: string;
+  try { id = decodeURIComponent(runMatch[1]); } catch { return undefined; }
+  if (!resourceId(id)) return undefined;
+  const follow = url.searchParams.get("follow") === "1";
+  return (cursor, signal) => request.localClient.events(id, cursor, signal, { follow });
+}
+
+async function* mergeEventStreams(
+  channels: readonly { channel: string; cursor: number; source: EventStreamSource }[],
+  signal: AbortSignal,
+): AsyncGenerator<string> {
+  yield "retry: 900\n\n";
+  const queue: string[] = [];
+  let wake: (() => void) | undefined;
+  let remaining = channels.length;
+  let fatal = false;
+  const local = new AbortController();
+  const combined = AbortSignal.any([signal, local.signal]);
+
+  const notify = () => {
+    const fn = wake;
+    wake = undefined;
+    fn?.();
+  };
+  const push = (frame: string) => {
+    queue.push(frame);
+    notify();
+  };
+  const onAbort = () => notify();
+  combined.addEventListener("abort", onAbort, { once: true });
+
+  const pumps = channels.map(async ({ channel, cursor, source }) => {
+    try {
+      for await (const event of source(cursor, combined)) {
+        if (combined.aborted) return;
+        push(`data: ${JSON.stringify({ channel, event })}\n\n`);
+      }
+    } catch (error) {
+      if (combined.aborted) return;
+      if (error instanceof HyperbotHttpError && [401, 403, 404].includes(error.status)) {
+        push(`event: channel_unavailable\ndata: ${JSON.stringify({ channel })}\n\n`);
+      } else {
+        fatal = true;
+        local.abort();
+      }
+    } finally {
+      remaining -= 1;
+      notify();
+    }
+  });
+
+  try {
+    while (!signal.aborted) {
+      while (queue.length > 0) yield queue.shift()!;
+      if (fatal || remaining === 0) break;
+      await new Promise<void>((resolve) => { wake = resolve; });
+    }
+  } finally {
+    local.abort();
+    combined.removeEventListener("abort", onAbort);
+    await Promise.allSettled(pumps);
+  }
+}
+
+export function mountEventMultiplexer(app: FastifyInstance, resolve: EventStreamResolver, path = "/api/events/stream") {
+  app.get<{ Querystring: { sub?: string | string[] } }>(path, (request, reply) => {
+    const raw = request.query.sub;
+    const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+    if (!list.length || list.length > 64) return reply.code(400).send({ error: "invalid_request" });
+    const dedup = new Map<string, { channel: string; cursor: number; source: EventStreamSource }>();
+    for (const entry of list) {
+      const split = entry.lastIndexOf("|");
+      if (split <= 0) return reply.code(400).send({ error: "invalid_request" });
+      const channel = entry.slice(0, split);
+      const rawCursor = entry.slice(split + 1);
+      const cursor = Number(rawCursor);
+      if (!/^\d+$/.test(rawCursor) || !Number.isSafeInteger(cursor)) {
+        return reply.code(400).send({ error: "invalid_cursor" });
+      }
+      const source = resolve(request, channel);
+      if (!source) return reply.code(400).send({ error: "invalid_request" });
+      const existing = dedup.get(channel);
+      if (!existing || cursor < existing.cursor) dedup.set(channel, { channel, cursor, source });
+    }
+    const controller = new AbortController();
+    reply.raw.once("close", () => controller.abort());
+    const signal = AbortSignal.any([controller.signal, request.localSessionSignal]);
+    return reply.type("text/event-stream; charset=utf-8").header("X-Accel-Buffering", "no")
+      .send(Readable.from(mergeEventStreams([...dedup.values()], signal)));
+  });
+}
+
 export function stream(request: FastifyRequest<{ Querystring: Cursor["Querystring"] }>, reply: FastifyReply,
                        events: (cursor: number, signal: AbortSignal) => AsyncGenerator<{ id: number }>) {
   const rawCursor = request.headers["last-event-id"] || request.query.cursor || "0";

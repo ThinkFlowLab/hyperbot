@@ -9,7 +9,7 @@ import { reviewGmail } from "./gmail.js";
 import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
-import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOptions, controls, errorMessage, formValues, h, isDone, labels, mergeRunPreview, notice, noticeError, observeEvents,
+import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOptions, configureEventStream, controls, errorMessage, formValues, h, isDone, labels, mergeRunPreview, notice, noticeError, observeEvents,
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
 
@@ -34,6 +34,7 @@ const brand = '<div class="brand"><img class="brand-mark" src="/hyperbot-icon.pn
 let overview: Overview;
 let thread: Thread | undefined;
 let inbox: ActionRequest[] = [];
+configureEventStream("/api/events/stream");
 let inboxFeed: EventFeed | undefined;
 let inboxRefresh: ReturnType<typeof setTimeout> | undefined;
 let inboxVersion = 0;
@@ -614,6 +615,8 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       if (!inboxFeed) void refreshInbox();
     }, 55);
   }
+  current.events?.close();
+  current.events = undefined;
   current.events = observeEvents<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent | RunEvent>(path, cursor, (event) => {
     if (thread !== current) return;
     if (event.type === "group.members.changed") {
@@ -821,8 +824,8 @@ async function startInbox() {
   inboxFeed = undefined;
   if (!has("action-inbox-events")) return refreshInbox();
   const snapshot = await api<ActionInboxSnapshot>("/api/actions/inbox").catch(() => undefined);
-  if (navigation !== document.querySelector("#nav-items")) return;
-  if (snapshot && version === inboxVersion) updateInbox(snapshot.items);
+  if (version !== inboxVersion || navigation !== document.querySelector("#nav-items")) return;
+  if (snapshot) updateInbox(snapshot.items);
   const refresh = () => {
     if (inboxRefresh) return;
     inboxRefresh = setTimeout(() => {
@@ -1533,3 +1536,9 @@ window.addEventListener("popstate", () => {
   if (next) void select(next);
 });
 void start();
+
+window.addEventListener("pagehide", () => {
+  thread?.events?.close();
+  inboxFeed?.close();
+  inboxFeed = undefined;
+});
