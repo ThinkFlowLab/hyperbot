@@ -27,7 +27,9 @@ Use `setScheduleEnabled` to pause or resume and `scheduleHistory` for recent occ
 
 ### Follow-ups from a conversation
 
-Add `conversationSchedulesPlugin` to a profile with schedules and local tools enabled. Grant it to the Bots allowed to propose follow-ups.
+The default, personal, and full-local profiles load `conversationSchedulesPlugin` without `botIds` when schedules and local tools are enabled. Any Bot whose tool grants enable `schedule_follow_up` can then propose a follow-up. The personal launcher grants it to a new Bot, and the full-local launcher enables it on its Bot. An existing personal Bot keeps its grants, so enable `schedule_follow_up` for it in the Bot tool settings. An extension that registers its own `conversation-schedules` plugin replaces this default.
+
+To offer follow-ups only to specific Bots, add `conversationSchedulesPlugin` with their IDs to a profile with schedules and local tools enabled. Listed Bots can propose follow-ups without a `schedule_follow_up` grant.
 
 ```js
 import { conversationSchedulesPlugin } from "@hyperbot/automation";
