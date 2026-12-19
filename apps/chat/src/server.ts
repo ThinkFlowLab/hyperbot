@@ -14,6 +14,7 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
     "/gmail.js": [new URL("./ui/gmail.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
   });
 
   app.get<{ Querystring: UsageQuery }>("/api/usage", ({ query, localClient }) => localClient.usage(query));

@@ -367,3 +367,46 @@ dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { widt
   [data-gmail-search] { display: grid; align-items: stretch; }
   [data-gmail-search] > button { justify-self: start; }
 }
+
+/* Message actions (issue #370) */
+.message-content { position: relative; }
+.message-content:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 8px; }
+.message-actions { position: relative; display: flex; gap: 2px; align-items: center; margin: 3px 0 0; width: fit-content; max-width: 100%; }
+.line.own .message-actions { margin-left: auto; }
+.message-action { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; min-height: 28px; border-color: transparent;
+  background: transparent; color: var(--muted); font-size: .75rem; border-radius: 6px; }
+.message-action:hover, .message-action[aria-expanded="true"] { background: #eeecfa; color: #3b3480; }
+.message-menu { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 190px; max-width: min(260px, calc(100vw - 32px));
+  display: grid; gap: 1px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--paper);
+  box-shadow: 0 10px 28px #27345726; }
+.message-menu[hidden] { display: none; }
+.line.own .message-menu { left: auto; right: 0; }
+.message-menu button { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; border-color: transparent;
+  background: transparent; padding: 7px 10px; min-height: 34px; font-size: .84rem; border-radius: 7px; }
+.message-menu button:hover, .message-menu button:focus-visible { background: #f1effb; }
+.message-menu button.danger { color: #b42318; }
+.message-submenu { top: 0; left: calc(100% + 4px); right: auto; }
+.line.own .message-submenu { left: auto; right: calc(100% + 4px); }
+.message-flag { display: inline-block; margin: 2px 4px 0 0; color: var(--muted); font-size: .7rem; }
+.line.own .message-flag { float: right; }
+.message-content.pinned > .message-text { box-shadow: inset 3px 0 0 #d7a628; }
+.message-content.reported > .message-text { border-style: dashed; }
+.message-content.quote-highlight { animation: quote-highlight 2.2s ease-out; border-radius: 10px; }
+@keyframes quote-highlight { 0%, 60% { background: #fff3bf; box-shadow: 0 0 0 4px #fff3bf; } 100% { background: transparent; box-shadow: 0 0 0 4px transparent; } }
+.composer-quote .quote span, .message-content .quote span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.message-confirm .actions { justify-content: flex-end; }
+button.danger { color: #b42318; border-color: #f0b4ae; }
+@media (hover: hover) and (pointer: fine) {
+  .message-actions { opacity: 0; }
+  .line:hover .message-actions, .line:focus-within .message-actions, .message-actions.menu-open { opacity: 1; }
+}
+@media (max-width: 730px) {
+  .message-action { min-height: 36px; min-width: 36px; justify-content: center; }
+  .message-menu { position: fixed; top: auto; bottom: 0; left: 0 !important; right: 0 !important; max-width: none; width: 100%;
+    border-radius: 14px 14px 0 0; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .message-submenu { position: static; width: auto; box-shadow: none; border: 0; padding: 0 0 0 14px; }
+  .message-menu button { min-height: 44px; }
+}
+@media (max-width: 730px) {
+  .message-actions { opacity: 1; }
+}

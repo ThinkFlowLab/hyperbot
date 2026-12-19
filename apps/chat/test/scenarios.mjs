@@ -191,7 +191,7 @@ scenario("18-conversation-picker", "The history picker can return to a previous 
 scenario("19-quote-message", "A quoted message survives submission and is navigable", async (page) => {
   await send(page, "Quote this original");
   await text(page, "Completed: Quote this original").waitFor();
-  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Quote this original") }).first(), "Quote message").click();
+  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Quote this original") }).first(), "Quote reply").click();
   await send(page, "Follow-up on quote");
   await button(page, "Go to quoted message").click();
   await text(page, "Completed: Follow-up on quote").waitFor();
@@ -199,7 +199,7 @@ scenario("19-quote-message", "A quoted message survives submission and is naviga
 scenario("20-remove-quote", "Removing a quote leaves the draft text intact", async (page) => {
   await send(page, "Original message");
   await text(page, "Completed: Original message").waitFor();
-  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Original message") }).first(), "Quote message").click();
+  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Original message") }).first(), "Quote reply").click();
   await message(page).fill("Keep this draft");
   await button(page, "Remove quote").click();
   await expectValue(message(page), "Keep this draft");
