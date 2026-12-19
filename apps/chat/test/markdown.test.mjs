@@ -1,0 +1,121 @@
+// Browser regression test for issue #364: Markdown tables, links, code and XSS safety in the Chat UI.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright";
+import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
+import { createApi } from "../../../packages/http/dist/api.js";
+import { Store } from "../../../packages/persistence/dist/store.js";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
+import { createChatApp } from "../dist/server.js";
+
+const adminToken = "hyperbot-markdown-owner-fixture";
+const accessKey = "hyperbot-markdown-access-fixture";
+
+const columns = ["#", "Link", "Title", "Author", "Labels", "Updated", "Comments", "Milestone"];
+const reply = [
+  "Here are the **open** issues with `priority:P0` and *details*:",
+  "",
+  `| ${columns.join(" | ")} |`,
+  `| ${columns.map(() => "---").join(" | ")} |`,
+  ...Array.from({ length: 6 }, (_, index) => `| ${index + 1} | [issue ${index + 1}](https://github.com/ThinkFlowLab/hyperbot/issues/${364 + index})`
+    + `| A deliberately long issue title number ${index + 1} that keeps the table wide | hsliuustc0106 | priority:P0, bug | 2026-12-19 | ${index} | none |`),
+  "",
+  "Bare link: https://example.com/issues/123 and unsafe [click](javascript:alert(1)).",
+  "",
+  "```ts",
+  "const answer = \"<b>not bold</b>\";",
+  "```",
+  "",
+  "- first item",
+  "- second item",
+  "",
+  '<script>window.xssFlag = 1</script> <img src=x onerror="window.xssFlag = 2">',
+].join("\n");
+const userText = "Show **issues** | a | b | https://example.com <b>mine</b>";
+
+test("Chat renders Markdown tables, links, code and lists in assistant replies while keeping HTML escaped", { timeout: 60_000 }, async (t) => {
+  const store = new Store(":memory:");
+  const base = createApi({ store, token: adminToken, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    runtime: { async execute({ runId }) { return { protocol: 1, runId, output: reply }; } } });
+  t.after(() => base.close());
+  const address = await base.listen({ port: 0, host: "127.0.0.1" });
+  const admin = new HyperbotClient(address, adminToken);
+  const bot = await admin.createBot("Reader", "Reply with Markdown.");
+  const conversation = await admin.createConversation(bot.id);
+  const chat = createChatApp({ baseUrl: address, credential: adminToken, accessKey });
+  t.after(() => chat.close());
+  const website = await chat.listen({ port: 0, host: "127.0.0.1" });
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  page.setDefaultTimeout(15_000);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const scriptResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/markdown.js");
+  await page.goto(`${website}/#bot/${bot.id}/${conversation.id}`);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  assert.equal((await scriptResponse).status(), 200, "Chat serves /markdown.js");
+  await page.getByRole("textbox", { name: "Message" }).fill(userText);
+  await page.getByRole("button", { name: "Send", exact: false }).click();
+
+  const answer = page.locator(".line.answer .message-text.markdown").filter({ has: page.locator("table") }).last();
+  await answer.waitFor();
+
+  // GFM table rendered inside a horizontally scrollable wrapper.
+  const wrapper = answer.locator(".md-table-wrap");
+  assert.equal(await wrapper.locator("table").count(), 1);
+  assert.equal(await answer.locator("thead th").count(), columns.length);
+  assert.equal(await answer.locator("tbody tr").count(), 6);
+  const scroll = await wrapper.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { overflowX: style.overflowX, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth,
+      padding: getComputedStyle(node.querySelector("td")).paddingLeft };
+  });
+  assert.equal(scroll.overflowX, "auto");
+  assert.ok(scroll.scrollWidth > scroll.clientWidth, `wide table scrolls horizontally: ${JSON.stringify(scroll)}`);
+  assert.equal(scroll.padding, "8px");
+  const logOverflow = await page.locator("#chat-log").evaluate((node) => node.scrollWidth - node.clientWidth);
+  assert.ok(logOverflow <= 1, `the table does not widen the chat log (overflow ${logOverflow})`);
+  await wrapper.evaluate((node) => { node.scrollLeft = 200; });
+  assert.ok(await wrapper.evaluate((node) => node.scrollLeft) > 0, "the table wrapper can be scrolled");
+
+  // Links are clickable and open safely in a new tab.
+  const links = answer.locator("a");
+  const hrefs = await links.evaluateAll((nodes) => nodes.map((node) => [node.getAttribute("href"), node.getAttribute("target"), node.getAttribute("rel")]));
+  assert.ok(hrefs.length >= 7, `expected table links and the bare URL, got ${JSON.stringify(hrefs)}`);
+  for (const [href, target, rel] of hrefs) {
+    assert.match(href, /^https?:\/\//);
+    assert.equal(target, "_blank");
+    assert.equal(rel, "noopener noreferrer");
+  }
+  assert.ok(hrefs.some(([href]) => href === "https://example.com/issues/123"));
+  assert.ok(hrefs.some(([href]) => href === "https://github.com/ThinkFlowLab/hyperbot/issues/364"));
+  assert.equal(await answer.locator('a[href^="javascript"]').count(), 0);
+  assert.match(await answer.innerText(), /\[click\]\(javascript:alert\(1\)\)/);
+
+  // Inline code, fenced code block, emphasis and lists.
+  assert.equal(await answer.locator("p code", { hasText: "priority:P0" }).first().evaluate((node) => node.tagName), "CODE");
+  const codeBlock = answer.locator(".md-code-block > pre > code.language-ts");
+  assert.equal((await codeBlock.textContent()).trim(), 'const answer = "<b>not bold</b>";');
+  assert.equal(await answer.locator("strong", { hasText: "open" }).count(), 1);
+  assert.equal(await answer.locator("em", { hasText: "details" }).count(), 1);
+  assert.deepEqual(await answer.locator("ul > li").allTextContents(), ["first item", "second item"]);
+
+  // XSS payloads stay visible text and never execute.
+  assert.equal(await answer.locator("script, img").count(), 0);
+  assert.match(await answer.innerText(), /<script>window.xssFlag = 1<\/script>/);
+  assert.equal(await page.evaluate(() => window.xssFlag), undefined);
+
+  // User messages stay plain escaped text.
+  const own = page.locator(".line.own .message-text").last();
+  assert.equal((await own.innerText()).trim(), userText);
+  assert.equal(await own.locator("strong, table, a, code").count(), 0);
+
+  // The persisted reply still renders Markdown after a reload.
+  await page.reload();
+  const reloaded = page.locator(".line.answer .message-text.markdown .md-table-wrap table").last();
+  await reloaded.waitFor();
+  assert.equal(await page.evaluate(() => window.xssFlag), undefined);
+  assert.deepEqual(pageErrors, []);
+});

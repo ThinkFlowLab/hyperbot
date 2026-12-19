@@ -6,6 +6,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, fai
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
 import { reviewGmail } from "./gmail.js";
+import { renderMarkdown } from "./markdown.js";
 import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
@@ -867,7 +868,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     ${run.teamProgress ? `<p class="muted" data-team-progress>${run.teamProgress.completed} of ${run.teamProgress.total} drafts ready${run.teamProgress.unavailable ? ` · ${run.teamProgress.unavailable} unavailable` : ""}</p>` : ""}
     ${current.kind === "group" ? outputPreview(run) : ""}
     ${run.output && pending.some(({ artifactId }) => artifactId === null)
-      ? `<p class="message-text" data-pending-reply>${h(run.output)}</p>` : ""}
+      ? `<div class="message-text markdown" data-pending-reply>${renderMarkdown(run.output)}</div>` : ""}
     ${pending.map(({ id, artifactId }) => {
       const file = artifacts.find((item) => item.id === artifactId);
       const label = artifactId ? file?.name ?? "Group file" : "Group reply";
@@ -885,7 +886,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
 function outputPreview(run: Run, botName?: string) {
   return `<div data-stream-preview="${h(run.id)}"${run.outputPreview ? "" : " hidden"}>
     ${botName ? `<div class="byline">${h(botName)}</div>` : ""}
-    <div class="message-text" data-stream-output>${h(run.outputPreview ?? "")}</div></div>`;
+    <div class="message-text markdown" data-stream-output>${renderMarkdown(run.outputPreview ?? "")}</div></div>`;
 }
 
 function updateOutputPreview(current: Thread, run: Run) {
@@ -895,7 +896,7 @@ function updateOutputPreview(current: Thread, run: Run) {
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   for (const preview of previews) {
     const text = preview.querySelector<HTMLElement>("[data-stream-output]");
-    if (text) text.textContent = run.outputPreview ?? "";
+    if (text) text.innerHTML = renderMarkdown(run.outputPreview ?? "");
     preview.hidden = !run.outputPreview;
   }
   if (nearBottom) log.scrollTop = log.scrollHeight;
@@ -986,7 +987,7 @@ function renderPrivate(current: Thread) {
       ${instructions.map((update) => `<div class="line own"><div class="message-content" ${messageAnchor(update)}>
         <div class="byline">Task instruction</div><div class="message-text">${h(update.text)}</div>${quoteAction(update)}</div></div>`).join("")}
       <div class="line answer">${threadAvatar(current)}<div class="message-content" ${messageAnchor(reply)}>
-        ${run.output ? `<div class="byline">${h(current.name)}</div><div class="message-text">${h(run.output)}</div>${quoteAction(reply)}` :
+        ${run.output ? `<div class="byline">${h(current.name)}</div><div class="message-text markdown">${renderMarkdown(run.output)}</div>${quoteAction(reply)}` :
           outputPreview(run, current.name)}
         ${replyFiles.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
         ${runCard(current, run, true, replyFiles)}
@@ -1013,7 +1014,7 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
         ${message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
         <time datetime="${h(message.at)}">${time(message.at)}</time></div>
         ${renderQuote(current, quote)}
-        ${message.text ? `<div class="message-text">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${h(message.text)}</div>` : ""}
+        ${message.text ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${message.authorKind === "bot" ? renderMarkdown(message.text) : h(message.text)}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
         ${quoteAction(message)}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
