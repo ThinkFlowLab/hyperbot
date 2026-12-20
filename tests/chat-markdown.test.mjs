@@ -99,7 +99,7 @@ test("Markdown renderer renders inline code, fenced code blocks, bold, italic, l
   assert.match(renderMarkdown("Use `priority:P0` here"), /Use <code>priority:P0<\/code> here/);
   assert.match(renderMarkdown("``a ` b``"), /<code>a ` b<\/code>/);
   const fenced = renderMarkdown("```ts\nconst x = 1 < 2;\n```");
-  assert.match(fenced, /<div class="md-code-block" data-language="ts"><pre><code class="language-ts">const x = 1 &lt; 2;\n<\/code><\/pre>\n<\/div>/);
+  assert.match(fenced, /<div class="md-code-block" data-language="ts"><div class="md-code-header"><span class="md-code-lang">ts<\/span><button class="copy-code" type="button" data-cmd="copy-code" aria-label="Copy code">Copy<\/button><\/div>\n<pre><code class="language-ts">const x = 1 &lt; 2;\n<\/code><\/pre>\n<\/div>/);
   assert.match(renderMarkdown("```\nplain\n```"), /<pre><code>plain\n<\/code><\/pre>/);
   assert.match(renderMarkdown("```\"><script>\nx\n```"), /<pre><code>x\n<\/code><\/pre>/);
   assert.match(renderMarkdown("**bold** and *italic* and _em_"), /<strong>bold<\/strong> and <em>italic<\/em> and <em>em<\/em>/);

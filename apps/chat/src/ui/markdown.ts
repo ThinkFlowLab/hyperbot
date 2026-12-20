@@ -253,7 +253,12 @@ function renderBlocks(lines: string[]): string {
       }
       const langClass = /^[\w+#.\-]{1,32}$/.test(language) ? ' class="language-' + escapeHtml(language) + '"' : "";
       const langAttr = langClass ? ' data-language="' + escapeHtml(language) + '"' : "";
-      out.push('<div class="md-code-block"' + langAttr + "><pre><code" + langClass + ">"
+      // The header holds the language label and a Copy button (issue #367); it sits outside <pre><code>,
+      // so the code text itself stays exact.
+      const langLabel = langClass ? '<span class="md-code-lang">' + escapeHtml(language) + "</span>" : "";
+      out.push('<div class="md-code-block"' + langAttr + '><div class="md-code-header">' + langLabel
+        + '<button class="copy-code" type="button" data-cmd="copy-code" aria-label="Copy code">Copy</button></div>'
+        + "<pre><code" + langClass + ">"
         + escapeHtml(body.join("\n")) + (body.length ? "\n" : "") + "</code></pre></div>");
       continue;
     }
