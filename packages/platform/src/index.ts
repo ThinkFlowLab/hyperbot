@@ -104,6 +104,12 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
       if (schedules) replaceable.push(scheduleRunnerPlugin, sqliteScheduleDispatch);
     }
     if (schedules) builtins.push(sqliteScheduleCandidates, sqliteConversationSchedules);
+    // Bots may propose approved follow-up schedules when their grants enable schedule_follow_up.
+    // An extension that registers its own "conversation-schedules" plugin replaces this default.
+    if (schedules && features.enabled("local-tools") && !plugins.has("conversation-schedules")) {
+      const { conversationSchedulesPlugin } = await import("@hyperbot/automation");
+      replaceable.push(conversationSchedulesPlugin());
+    }
     builtins.push(...replaceable);
   }
   replaceable.push(sqliteRuntimeStorePlugin);
