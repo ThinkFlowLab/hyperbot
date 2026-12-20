@@ -254,6 +254,11 @@ dialog textarea { resize: vertical; }
 .inbox-entry p { color: var(--muted); font-size: .87rem; margin-top: 3px; }
 #notice { position: fixed; bottom: 22px; right: 22px; max-width: min(380px, calc(100vw - 44px)); padding: 12px 15px; background: #25304e; color: white; z-index: 10; border-radius: 9px; font-size: .87rem; }
 dialog #notice { position: sticky; bottom: 0; margin: 0 12px 12px auto; }
+/* In the Connected apps dialog the toast is an in-flow footer strip, so it never
+   overlays the catalog or account cards and keeps clear of the rounded bottom edge. */
+dialog.apps-dialog #notice {
+  position: static; width: auto; max-width: none; margin: 0 20px 18px; border-radius: 10px;
+}
 
 @media (max-width: 730px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
@@ -366,6 +371,41 @@ dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { widt
   .panel-section .inline-form > button { justify-self: start; }
   [data-gmail-search] { display: grid; align-items: stretch; }
   [data-gmail-search] > button { justify-self: start; }
+}
+
+/* Connected apps catalog */
+dialog.apps-dialog { width: min(850px, calc(100vw - 24px)); }
+dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
+.apps-connected-toggle {
+  flex: none; min-height: 32px; padding: 4px 12px; border-radius: 999px;
+  background: var(--accent-light); border-color: transparent; color: var(--accent-hover); font-weight: 640; white-space: nowrap;
+}
+.apps-connected-toggle:not(:disabled):hover { background: #e2e0ff; border-color: transparent; }
+.apps-sheet { gap: 14px; }
+.apps-browse { display: grid; gap: 12px; min-width: 0; }
+.apps-search { display: grid; gap: 4px; font-size: .87rem; }
+.apps-categories { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.apps-category { min-height: 30px; padding: 3px 12px; border-radius: 999px; font-size: .8rem; }
+.apps-category[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: white; }
+.apps-category[aria-pressed="true"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.apps-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.app-row {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--paper);
+}
+.app-row .avatar { width: 36px; height: 36px; flex-basis: 36px; }
+.app-copy { flex: 1; min-width: 0; display: grid; }
+.app-name, .app-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-name { font-size: .9rem; }
+.app-description { color: var(--muted); font-size: .8rem; }
+.app-connect { flex: none; min-height: 30px; padding: 3px 14px; border-radius: 999px; font-size: .82rem; font-weight: 640; color: var(--accent-hover); }
+.app-connect.is-connected { background: var(--soft); color: var(--muted); }
+.apps-accounts-bar { display: flex; }
+.apps-accounts-bar button { min-height: 32px; padding: 4px 10px; font-size: .84rem; }
+[data-catalog-retry] { justify-self: start; }
+@media (max-width: 640px) {
+  .apps-grid { grid-template-columns: minmax(0, 1fr); }
+  dialog.apps-dialog .sheet-heading { padding: 10px 12px; }
 }
 
 /* Markdown rendered in assistant messages (issue #364). */
