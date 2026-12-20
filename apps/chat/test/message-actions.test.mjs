@@ -230,9 +230,13 @@ test("Message menu actions copy text, request IDs and deep links; pin, edit, del
   await menu.getByRole("menuitem", { name: /More actions/ }).click();
   await ownAgain.locator(".message-submenu").getByRole("menuitem", { name: "Edit", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "Edit message" });
-  await edit.getByLabel("Message").fill("First own message (edited)");
+  const editText = "First own message (edited) **literal** <em>plain</em>";
+  await edit.getByLabel("Message").fill(editText);
   await edit.getByRole("button", { name: "Save" }).click();
-  await bubble(page, "First own message (edited)").locator('[data-flag="edited"]').waitFor();
+  const edited = bubble(page, "First own message (edited)");
+  await edited.locator('[data-flag="edited"]').waitFor();
+  assert.equal(await edited.locator(":scope > .message-text").textContent(), editText);
+  assert.equal(await edited.locator(":scope > .message-text *").count(), 0);
 
   // Report requires confirmation; cancelling does nothing.
   let target = bubble(page, "Ack: First own message");
@@ -313,9 +317,18 @@ test("Message actions are keyboard operable and usable at mobile widths, includi
   await page.setViewportSize({ width: 390, height: 760 });
   await page.goto(website + "/#group/" + group.id);
   await page.locator('#connection-state[data-status="connected"]').waitFor();
-  await send(page, "@Keys group question");
+  await page.getByPlaceholder("Message the group").waitFor();
+  await send(page, "@Keys group question **emphasis** <em>plain</em>");
   const groupMessage = bubble(page, "group question");
   await groupMessage.waitFor();
+  const groupText = groupMessage.locator(":scope > .message-text");
+  assert.match(await groupText.textContent(), /group question \*\*emphasis\*\* <em>plain<\/em>/);
+  assert.equal(await groupText.locator("strong, em").count(), 0);
+  const answer = page.locator(".message-text.markdown").filter({ hasText: "group question" }).last();
+  await answer.locator("strong").waitFor();
+  assert.equal(await answer.locator("strong").textContent(), "emphasis");
+  assert.match(await answer.textContent(), /<em>plain<\/em>/);
+  assert.equal(await answer.locator("em").count(), 0);
   const groupId = await groupMessage.getAttribute("data-message-id");
   const toolbar = groupMessage.locator(":scope > .message-actions");
   assert.equal(await toolbar.evaluate((node) => getComputedStyle(node).opacity), "1", "touch layout shows the toolbar");
