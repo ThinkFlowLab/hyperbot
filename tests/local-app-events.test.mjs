@@ -94,6 +94,28 @@ function createFakeTransport() {
   return { FakeBroadcastChannel, FakeEventSource, openedSources, activeSources };
 }
 
+test("EventHub acknowledges every tab joining an already open stream in the same batch", async (t) => {
+  const { FakeBroadcastChannel, FakeEventSource, openedSources } = createFakeTransport();
+  const connected = [];
+  function join(tabId) {
+    const hub = createEventHub("/api/events/stream", {
+      EventSource: FakeEventSource, BroadcastChannel: FakeBroadcastChannel, tabId,
+      discoveryMs: 20, debounceMs: 10, isOnline: () => true,
+    });
+    t.after(() => hub.destroy());
+    hub.observe("/api/actions/events", 0, () => {}, (status) => {
+      if (status === "connected") connected.push(tabId);
+    });
+  }
+
+  join("leader");
+  await t.waitFor(() => assert.deepEqual(connected, ["leader"]));
+  join("second");
+  join("third");
+  await t.waitFor(() => assert.deepEqual([...connected].sort(), ["leader", "second", "third"]));
+  assert.equal(openedSources.length, 1);
+});
+
 test("EventHub multiplexes per-tab streams and shares one EventSource across 5 tabs with leader failover", async (t) => {
   const { FakeBroadcastChannel, FakeEventSource, openedSources, activeSources } = createFakeTransport();
   const hubs = [];

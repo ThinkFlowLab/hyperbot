@@ -1,4 +1,4 @@
-import type { BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -16,6 +16,7 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
     "/gmail.js": [new URL("./ui/gmail.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/trajectory.js": [new URL("./ui/trajectory.js", import.meta.url), "text/javascript; charset=utf-8"],
   });
 
@@ -144,6 +145,15 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
   });
   app.get<Id>("/api/schedules/:id/history", ({ params, localClient: client }) => client.scheduleHistory(params.id));
   app.put<WithBody<{ enabled: boolean }>>("/api/schedules/:id", ({ params, body, localClient: client }) => client.setScheduleEnabled(params.id, body.enabled));
+  app.patch<WithBody<ScheduleEdit & { key?: string }>>("/api/schedules/:id", ({ params, body: { key, ...edit }, localClient: client }, reply) => {
+    if (key !== undefined && !validKey(key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
+    return client.updateSchedule(params.id, edit, key);
+  });
+  app.delete<{ Params: { id: string }; Querystring: { key?: string } }>("/api/schedules/:id", async ({ params, query, localClient: client }, reply) => {
+    if (query.key !== undefined && !validKey(query.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
+    await client.deleteSchedule(params.id, query.key);
+    return reply.code(204).send();
+  });
   app.post<WithBody<Key>>("/api/schedules/:id/run", ({ params, body, localClient: client }) => client.runScheduleNow(params.id, body.key));
   app.get("/api/webhooks", ({ localClient: client }) => client.listWebhooks({ includeLatest: true }));
   app.post<{ Body: WebhookSpec & { key?: string } }>("/api/webhooks", ({ body: { key, ...spec }, localClient: client }, reply) => {

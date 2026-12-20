@@ -90,7 +90,11 @@ export function parseApplicationOrigin(value: unknown): string | undefined {
   try { return new URL(value).origin; } catch { return undefined; }
 }
 
-export interface ConnectorToolkit { slug: string; name?: string; tools: string[]; triggers: string[] }
+/** Optional catalog metadata. Categories holds display labels; providers may omit either field. */
+export interface ConnectorToolkit {
+  slug: string; name?: string; tools: string[]; triggers: string[];
+  description?: string; categories?: string[];
+}
 export interface AppConnection {
   id: string; toolkit: string; status: "active" | "revoked"; connectedAt: string;
   remoteRevocation?: "pending" | "confirmed";
@@ -205,6 +209,16 @@ export interface ScheduleSpec extends AutomationDestination {
   startAtLocal: string;
   timeZone: string;
   cadence: ScheduleCadence;
+}
+export interface ScheduleEdit {
+  name?: string;
+  instruction?: string;
+  startAtLocal?: string;
+  timeZone?: string;
+  cadence?: ScheduleCadence;
+  conversationId?: string | null;
+  groupId?: string | null;
+  handoffBotId?: string | null;
 }
 export interface Schedule extends Omit<ScheduleSpec, keyof AutomationDestination>, SavedAutomationDestination {
   id: string;

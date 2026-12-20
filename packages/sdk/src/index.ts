@@ -9,7 +9,7 @@ import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmis
   GroupChatPage, GroupDeliveryEvent, GroupDispatch, GroupEvent, GroupMember, GroupRunContext, GroupMembershipEvent, GroupMessage, GroupMessageInput, IssuedApplicationCredential, LocalUser,
   MemberKind, Message, MessageDispatch, MessageEvent, ServicePrincipal } from "@hyperbot/contracts";
 import type { AutomationDelivery, AutomationDestinations, AutomationRegistrations, AutomationSource, AutomationSpecs, WebhookCreation, WebhookRegistration, WebhookRotation, WebhookRule, WebhookSpec } from "@hyperbot/contracts";
-import type { AcceptedWorkspaceInvitation, IssuedWorkspaceInvitation, Schedule, ScheduleOccurrence, ScheduleSpec,
+import type { AcceptedWorkspaceInvitation, IssuedWorkspaceInvitation, Schedule, ScheduleEdit, ScheduleOccurrence, ScheduleSpec,
   Workspace, WorkspaceInvitation, WorkspaceMember, WorkspaceProfile, WorkspaceRole } from "@hyperbot/contracts";
 
 export class HyperbotHttpError extends Error {
@@ -265,6 +265,21 @@ export class HyperbotClient {
 
   listSchedules(options?: { includeLatest?: boolean }): Promise<Schedule[]> {
     return this.request(options?.includeLatest ? "/v1/schedules?includeLatest=1" : "/v1/schedules");
+  }
+
+  async updateSchedule(id: string, edit: ScheduleEdit, key?: string): Promise<Schedule> {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (key !== undefined) headers["idempotency-key"] = key;
+    const response = await this.fetch(`/v1/schedules/${encodeURIComponent(id)}`, {
+      method: "PATCH", headers, body: JSON.stringify(edit),
+    });
+    return await this.readJson<Schedule>(response);
+  }
+
+  async deleteSchedule(id: string, key?: string): Promise<void> {
+    const headers: Record<string, string> = {};
+    if (key !== undefined) headers["idempotency-key"] = key;
+    await this.fetch(`/v1/schedules/${encodeURIComponent(id)}`, { method: "DELETE", headers });
   }
 
   async setScheduleEnabled(id: string, enabled: boolean): Promise<Schedule> {

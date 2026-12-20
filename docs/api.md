@@ -43,7 +43,12 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Owner memory export | `GET /v1/bots/:id/memories/export?cursor=...` | `exportMemories` |
 | Automatic Bot memory | `GET/PUT /v1/bots/:id/memory-capture` | `memoryCapture`, `setMemoryCapture` |
 | Actions | `GET /v1/actions/inbox`, `POST /v1/actions/:id/resolve` | `listActions`, `actionInbox`, `resolveAction` |
+| Schedules | `GET/POST /v1/schedules`, `PATCH/DELETE /v1/schedules/:id`, `PUT /v1/schedules/:id/state`, `POST /v1/schedules/:id/run` | `listSchedules`, `createSchedule`, `updateSchedule`, `deleteSchedule`, `setScheduleEnabled`, `scheduleHistory`, `runScheduleNow` |
 | Files and delivery | `POST /v1/artifacts/uploads`, `GET /v1/artifacts/:id/image`, `/download`, `GET /v1/runs/:id/artifacts`, `/deliveries` | `uploadArtifact`, `artifactImage`, `downloadArtifact`, `listArtifacts`, `publishArtifact`, `retryResultDelivery` |
+
+### Connected app catalog
+
+`GET /v1/connectors` and `client.connectorToolkits()` return the apps that can be connected, as `ConnectorToolkit` entries: `slug`, optional `name`, and the `tools` and `triggers` allowed by a static toolkit policy (`HYPERBOT_COMPOSIO_TOOLKITS`). When the Composio project catalog is discovered instead, entries can also carry optional display metadata: `description` (a short summary) and `categories` (display labels). Providers, older catalog caches and static policy mode may omit either field, so clients should treat both as optional. Pass `?fresh=1` or `{ fresh: true }` to refresh a cached catalog.
 
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 
@@ -275,6 +280,20 @@ Possible values are `model_http_401`, `model_http_402`, `model_http_403`,
 `model_http_429`, `model_http_5xx`, `model_timeout` and `model_transport`.
 The field is absent when the latest call lacks a recognized failure or the
 reader lacks usage access. Shared events omit it. Provider text stays private.
+
+## Run trajectory
+
+Check for the `run-trajectory` capability before displaying diagnostics.
+`GET /v1/trajectory` lists the caller's visible runs in the current
+application, most recent activity first. Filter by `conversationId`,
+`groupId` or `botId`. The default limit is 50 and the maximum is 100.
+The SDK equivalent is `client.trajectory({ conversationId, limit: 10 })`.
+
+Use `GET /v1/runs/:id/trajectory` or `client.runTrajectory(id)` for a
+single run. Omit `attempt` to select the current attempt. Pass a specific
+attempt to inspect its model and tool calls. The endpoint returns 404
+for a missing or inaccessible run. Treat diagnostic summaries as private
+even when recognized credentials are masked.
 
 ## Model usage by run
 

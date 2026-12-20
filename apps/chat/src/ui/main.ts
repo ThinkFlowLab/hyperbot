@@ -11,13 +11,14 @@ import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
+import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
 import { formatActiveStepBadge, formatActiveStepMeta, showTrajectory } from "./trajectory.js";
 import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOptions, configureEventStream, controls, errorMessage, formValues, h, isDone, labels, mergeRunPreview, notice, noticeError, observeEvents,
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
 
 type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[] };
-type Selection = { kind: "bot" | "group"; id: string; conversationId?: string };
+type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
 type Draft = { input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
@@ -29,6 +30,7 @@ type Thread = Selection & {
   references: Map<string, ArtifactReference>;
   upload?: AbortController;
   quote?: MessageQuote;
+  pendingLinkedMessageId?: string;
   events?: EventFeed; reload?: ReturnType<typeof setTimeout>; privateRefresh: number;
   activeSteps: Map<string, TrajectoryActiveStep>; liveStepTimer?: ReturnType<typeof setTimeout>; liveStepFetching: Set<string>;
 };
@@ -137,11 +139,11 @@ function defaultSelection(): Selection | undefined {
 }
 
 function selectionFromHash(): Selection | undefined {
-  const match = /^#(bot|group)\/([a-zA-Z0-9-]+)(?:\/([a-zA-Z0-9-]+))?$/.exec(location.hash);
-  if (!match) return undefined;
-  const kind = match[1] as Selection["kind"];
+  const route = parseChatRoute(location.hash);
+  if (!route) return undefined;
+  const { kind, id } = route;
   const list = kind === "bot" ? overview.bots : overview.groups;
-  if (list.some(({ id }) => id === match[2])) return { kind, id: match[2], conversationId: match[3] };
+  if (list.some((item) => item.id === id)) return { kind, id, conversationId: route.conversationId, messageId: route.messageId };
 }
 
 function filterNavigation() {
@@ -219,12 +221,20 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
       else drafts.delete(draftId(thread));
     }
   }
-  const target = (selection.kind === "bot" ? overview.bots : overview.groups).find(({ id }) => id === selection.id);
+  let target = (selection.kind === "bot" ? overview.bots : overview.groups).find(({ id }) => id === selection.id);
+  if (!target) {
+    try {
+      overview = await api<Overview>("/api/overview");
+    } catch { /* keep cached overview */ }
+    if (epoch !== generation) return;
+    target = (selection.kind === "bot" ? overview.bots : overview.groups).find(({ id }) => id === selection.id);
+  }
   if (!target) return emptyWorkspace();
   const current: Thread = {
     ...selection, name: target.name, conversations: [], members: [], mentions: new Set(), handoff: "", before: null,
     messages: new Map(), runs: new Map(), source: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
-    refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(), privateRefresh: 0,
+    refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
+    pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     activeSteps: new Map(), liveStepFetching: new Set(),
   };
   thread = current;
@@ -276,6 +286,11 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
       updateSendButton(current);
       const attach = document.querySelector<HTMLButtonElement>("#attach-files");
       if (attach) attach.disabled = false;
+      if (current.pendingLinkedMessageId) {
+        const linkedId = current.pendingLinkedMessageId;
+        current.pendingLinkedMessageId = undefined;
+        await openLinkedMessage(current, linkedId);
+      }
     }
   } catch (error) {
     if (thread === current) {
@@ -285,11 +300,14 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
   }
 }
 
+let lastHashNavigation = "";
+
 function applyHistory(current: Thread, mode: "push" | "replace") {
-  const next = `#${current.kind}/${current.id}${current.conversationId ? `/${current.conversationId}` : ""}`;
-  if (next === location.hash) return;
+  const next = chatRouteHash(current, current.pendingLinkedMessageId);
+  if (next === location.hash) { lastHashNavigation = next; return; }
   if (mode === "push") history.pushState(null, "", next);
   else history.replaceState(null, "", next);
+  lastHashNavigation = next;
 }
 
 function drawWorkspace(current: Thread) {
@@ -975,6 +993,7 @@ function drawLog(current: Thread, forceScroll = false) {
   const focused = log.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
   if (focused?.matches("input")) return;
   const focusKey = focused instanceof HTMLButtonElement ? { ...focused.dataset } : undefined;
+  const openMenuState = captureOpenMessageMenu(log, focused);
   const recent = current.kind === "bot" ? renderPrivate(current) : renderGroup(current);
   const located = current.located ? [current.located.source, current.located.reply]
     .filter((message): message is GroupMessage => !!message && !current.messages.has(message.id)) : [];
@@ -987,7 +1006,8 @@ function drawLog(current: Thread, forceScroll = false) {
       <p>${current.kind === "group" ? "Send a message or mention a Bot." : "Send a message to start the conversation."}</p></div>`}</div>`;
   if (forceScroll || nearBottom || oldHeight === 0) log.scrollTop = log.scrollHeight;
   else log.scrollTop = oldTop;
-  if (focusKey?.cmd) [...log.querySelectorAll<HTMLButtonElement>("button[data-cmd]")]
+  if (openMenuState) restoreOpenMessageMenu(openMenuState);
+  else if (focusKey?.cmd) [...log.querySelectorAll<HTMLButtonElement>("button[data-cmd]")]
     .find((button) => Object.entries(focusKey).every(([key, value]) => button.dataset[key] === value))?.focus({ preventScroll: true });
   else if (focused?.dataset.messageId) messageElement(focused.dataset.messageId)?.focus({ preventScroll: true });
   else if (focused?.dataset.runAnchor) runAnchor(focused.dataset.runAnchor)?.focus({ preventScroll: true });
@@ -1009,9 +1029,13 @@ function renderQuote(current: Thread, quote?: MessageQuote) {
     : `<blockquote class="quote">${content}</blockquote>`;
 }
 
-function quoteAction(message?: Message | GroupMessage) {
-  return message && has("message-quotes") ? `<button class="quote-action" type="button" data-cmd="quote-message"
-    data-id="${h(message.id)}">Quote message</button>` : "";
+function quoteAction(message: Message | GroupMessage | undefined, own: boolean, copy = "") {
+  if (!message) return "";
+  // Without message quotes the #370 toolbar is not offered, but the #367 Copy button still is.
+  if (!has("message-quotes")) return copy ? `<div class="message-actions">${copy}</div>` : "";
+  const state = messageState();
+  return messageFlags(message) + messageActions({ id: message.id, own, pinned: state.pinned.has(message.id),
+    edited: state.edited.has(message.id), hasRequestId: !!message.runId || message.authorKind === "user" }, copy);
 }
 
 // Copy buttons (issue #367). The raw message text is kept in a registry keyed by the rendered button
@@ -1025,11 +1049,6 @@ function copyAction(key: string, text: string | null | undefined, label = "Copy 
     aria-label="${h(label)}">Copy</button>`;
 }
 
-function messageActions(...actions: string[]) {
-  const content = actions.filter(Boolean).join("");
-  return content ? `<div class="message-actions">${content}</div>` : "";
-}
-
 async function copyFromButton(button: HTMLButtonElement, text: string | undefined, what: string) {
   const result = text === undefined ? "failed" : await copyText(text);
   showCopyFeedback(button, result, "Copy");
@@ -1038,7 +1057,27 @@ async function copyFromButton(button: HTMLButtonElement, text: string | undefine
 }
 
 function messageAnchor(message?: Message | GroupMessage) {
-  return message ? `data-message-id="${h(message.id)}" tabindex="-1"` : "";
+  if (!message) return 'class="message-content"';
+  const state = messageState();
+  const classes = ["message-content", state.pinned.has(message.id) ? "pinned" : "", state.reported.has(message.id) ? "reported" : "",
+    highlightedMessage?.id === message.id ? "quote-highlight" : ""].filter(Boolean);
+  return `class="${classes.join(" ")}" data-message-id="${h(message.id)}" tabindex="0"`;
+}
+
+/** Text shown for a message, honoring a local edit made from the message menu. */
+function shownText(message: Message | GroupMessage | undefined, fallback: string) {
+  return (message && messageState().edited.get(message.id)) ?? fallback;
+}
+
+function isHidden(message?: Message | GroupMessage) {
+  return !!message && messageState().hidden.has(message.id);
+}
+
+function messageFlags(message: Message | GroupMessage) {
+  const state = messageState();
+  return `${state.pinned.has(message.id) ? '<span class="message-flag" data-flag="pinned">📌 Pinned</span>' : ""}`
+    + `${state.edited.has(message.id) ? '<span class="message-flag" data-flag="edited">Edited</span>' : ""}`
+    + `${state.reported.has(message.id) ? '<span class="message-flag" data-flag="reported">Reported</span>' : ""}`;
 }
 
 function threadMessage(current: Thread, id: string) {
@@ -1067,16 +1106,18 @@ function renderPrivate(current: Thread) {
     const reply = replies.get(run.id);
     const replyFiles = reply?.artifacts ?? [];
     const instructions = (source && updates.get(source.id)) ?? [];
+    const ownSource = !source || source.authorKind === "user";
     return `<article class="turn" data-run-anchor="${h(run.id)}" tabindex="-1">
-      <div class="line own"><div class="message-content" ${messageAnchor(source)}>
+      ${isHidden(source) ? "" : `<div class="line own"><div ${messageAnchor(source)}>
         ${run.triggerSource ? `<div class="byline">${h(automationLabel(run))}</div>` : ""}
         ${renderQuote(current, source?.replyTo)}
-        <div class="message-text">${h(run.input)}</div>
-        ${source?.artifacts?.map((file) => fileLink(file, has("run-input-artifacts"))).join("") ?? ""}${messageActions(copyAction(`input:${run.id}`, run.input), quoteAction(source))}</div></div>
-      ${instructions.map((update) => `<div class="line own"><div class="message-content" ${messageAnchor(update)}>
-        <div class="byline">Task instruction</div><div class="message-text">${h(update.text)}</div>${messageActions(copyAction(`message:${update.id}`, update.text), quoteAction(update))}</div></div>`).join("")}
-      <div class="line answer">${threadAvatar(current)}<div class="message-content" ${messageAnchor(reply)}>
-        ${run.output ? `<div class="byline">${h(current.name)}</div><div class="message-text markdown">${renderMarkdown(run.output)}</div>${messageActions(copyAction(`output:${run.id}`, run.output), quoteAction(reply))}` :
+        <div class="message-text">${h(shownText(source, run.input))}</div>
+        ${source?.artifacts?.map((file) => fileLink(file, has("run-input-artifacts"))).join("") ?? ""}${quoteAction(source, ownSource, copyAction(`input:${run.id}`, shownText(source, run.input)))}</div></div>`}
+      ${instructions.filter((update) => !isHidden(update)).map((update) => `<div class="line own"><div ${messageAnchor(update)}>
+        <div class="byline">Task instruction</div><div class="message-text">${h(shownText(update, update.text))}</div>${quoteAction(update, true, copyAction(`message:${update.id}`, shownText(update, update.text)))}</div></div>`).join("")}
+      <div class="line answer">${threadAvatar(current)}<div ${messageAnchor(reply)}>
+        ${isHidden(reply) ? '<div class="message-text muted" data-deleted-reply>Message deleted</div>'
+          : run.output ? `<div class="byline">${h(current.name)}</div>${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
           outputPreview(run, current.name)}
         ${replyFiles.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
         ${runCard(current, run, true, replyFiles)}
@@ -1096,16 +1137,17 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
     const runs = byMessage.get(message.id) ?? [];
     const origin = message.authorKind === "bot" && message.runId
       ? threadMessage(current, current.source.get(message.runId) ?? "") : undefined;
+    if (isHidden(message)) return "";
     const quote = message.replyTo ?? (origin && { messageId: origin.id, authorName: origin.authorName, text: origin.text });
     return `<article class="turn"><div class="line ${mine ? "own" : "answer"}">
       ${mine ? "" : avatar(message.authorName, message.authorKind, memberAvatarUrl(current, message.authorId))}
-      <div class="message-content" ${messageAnchor(message)}><div class="byline"><strong>${h(message.authorName)}</strong>
+      <div ${messageAnchor(message)}><div class="byline"><strong>${h(message.authorName)}</strong>
         ${message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
         <time datetime="${h(message.at)}">${time(message.at)}</time></div>
         ${renderQuote(current, quote)}
-        ${message.text ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${message.authorKind === "bot" ? renderMarkdown(message.text) : h(message.text)}</div>` : ""}
+        ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
-        ${messageActions(copyAction(`message:${message.id}`, message.text), quoteAction(message))}
+        ${quoteAction(message, mine, copyAction(`message:${message.id}`, shownText(message, message.text)))}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
         ${runs.map((run) => runCard(current, run, mine)).join("")}</div></div></article>`;
@@ -1363,6 +1405,12 @@ async function showModelUsage() {
 async function perform(button: HTMLButtonElement) {
   const { cmd, id = "" } = button.dataset;
   const current = thread;
+  // The #367 Copy button shares data-cmd="copy-message" with the #370 toolbar/menu item; it keeps its own "Copied" feedback.
+  if (cmd === "copy-message" && button.classList.contains("copy-action")) {
+    await copyFromButton(button, copyTexts.get(button.dataset.copyKey ?? ""), "Message");
+    return;
+  }
+  if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
     case "navigation": {
@@ -1405,23 +1453,9 @@ async function perform(button: HTMLButtonElement) {
     case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user, profileChanged); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
-    case "copy-message": {
-      await copyFromButton(button, copyTexts.get(button.dataset.copyKey ?? ""), "Message");
-      break;
-    }
     case "copy-code": {
       const code = button.closest(".md-code-block")?.querySelector("pre > code");
       await copyFromButton(button, code ? codeBlockText(code) : undefined, "Code");
-      break;
-    }
-    case "quote-message": {
-      const message = current && threadMessage(current, id);
-      if (current && message) {
-        const { authorName, text } = message;
-        current.quote = { messageId: id, authorName, text: text.slice(0, 480).toWellFormed() };
-        drawReferences(current);
-        $("#message-text").focus();
-      }
       break;
     }
     case "remove-quote":
@@ -1432,9 +1466,13 @@ async function perform(button: HTMLButtonElement) {
       }
       break;
     case "jump-to-quote": {
-      const target = messageElement(id);
-      target?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: "nearest" });
+      if (!current) break;
+      if (messageState().hidden.has(id)) {
+        messageState().hidden.delete(id);
+        saveMessageState();
+        drawLog(current);
+      }
+      if (!(await revealMessage(current, id))) notice("The quoted message is not available in this chat.");
       break;
     }
     case "reference-artifact": {
@@ -1488,13 +1526,35 @@ async function perform(button: HTMLButtonElement) {
         await reload();
         if (pending) pendingDispatches.complete(pending);
       },
+      async updateSchedule(scheduleId, edit, reload) {
+        const pending = await pendingDispatches.prepare([overview.user.id, "update-schedule", scheduleId, edit]);
+        await api(`/api/schedules/${segment(scheduleId)}`, { ...edit, key: pending.key }, "PATCH");
+        await reload();
+        pendingDispatches.complete(pending);
+      },
+      async deleteSchedule(scheduleId, reload) {
+        const pending = await pendingDispatches.prepare([overview.user.id, "delete-schedule", scheduleId]);
+        await api(`/api/schedules/${segment(scheduleId)}?key=${encodeURIComponent(pending.key)}`, undefined, "DELETE");
+        await reload();
+        pendingDispatches.complete(pending);
+      },
+      async setupScheduleInChat(botId, prompt) {
+        await select({ kind: "bot", id: botId }, "push");
+        if (thread?.kind === "bot" && thread.id === botId) {
+          const field = $<HTMLTextAreaElement>("#message-text");
+          field.value = prompt;
+          saveDraft(thread, prompt);
+          updateSendButton(thread);
+          field.focus();
+        }
+      },
       async runSchedule(scheduleId) {
         const pending = await pendingDispatches.prepare([overview.user.id, "schedule-run", scheduleId]);
         const receipt = await api<ScheduleOccurrence>(`/api/schedules/${segment(scheduleId)}/run`, { key: pending.key });
         pendingDispatches.complete(pending);
         return receipt;
       },
-    });
+    }, undefined, undefined, current?.kind === "bot" ? current.id : undefined);
     case "connections": return has("app-connections")
       ? connections(ownedBots(), overview.groups)
       : controls("Connected apps", `<div class="sheet-body"><p>No connector provider is configured.</p>
@@ -1616,6 +1676,412 @@ async function perform(button: HTMLButtonElement) {
   }
 }
 
+
+// ---- Message actions (issue #370) ----------------------------------------------------------------
+// Pin, local edit, local delete and report are per-browser view preferences kept in localStorage, keyed by the
+// signed-in user. The stored chat history and the message model are unchanged, so other clients see the original chat.
+type MessageState = { pinned: Set<string>; hidden: Set<string>; reported: Set<string>; edited: Map<string, string> };
+let messageStates: { user: string; state: MessageState } | undefined;
+
+function messageState(): MessageState {
+  const user = overview?.user.id ?? "anonymous";
+  if (messageStates?.user === user) return messageStates.state;
+  const state: MessageState = { pinned: new Set(), hidden: new Set(), reported: new Set(), edited: new Map() };
+  try {
+    const saved = JSON.parse(localStorage.getItem("hyperbot.chat.message-actions." + user) ?? "{}") as
+      { pinned?: string[]; hidden?: string[]; reported?: string[]; edited?: Record<string, string> };
+    for (const id of saved.pinned ?? []) state.pinned.add(id);
+    for (const id of saved.hidden ?? []) state.hidden.add(id);
+    for (const id of saved.reported ?? []) state.reported.add(id);
+    for (const [id, text] of Object.entries(saved.edited ?? {})) if (typeof text === "string") state.edited.set(id, text);
+  } catch { /* Unreadable or unavailable storage starts from the unmodified chat. */ }
+  messageStates = { user, state };
+  return state;
+}
+
+function saveMessageState() {
+  const state = messageState();
+  try {
+    localStorage.setItem("hyperbot.chat.message-actions." + messageStates!.user, JSON.stringify({
+      pinned: [...state.pinned], hidden: [...state.hidden], reported: [...state.reported], edited: Object.fromEntries(state.edited),
+    }));
+  } catch { /* The change still applies to this page when storage is unavailable. */ }
+}
+
+function messageRun(current: Thread, message: Message | GroupMessage) {
+  if (message.runId && current.runs.has(message.runId)) return current.runs.get(message.runId);
+  const runId = [...current.source].find(([, source]) => source === message.id)?.[0];
+  return runId ? current.runs.get(runId) : undefined;
+}
+
+/** The text displayed for a message (local edits included), read from the rendered bubble. */
+function displayedMessageText(current: Thread, id: string) {
+  const rendered = messageElement(id)?.querySelector<HTMLElement>(":scope > .message-text");
+  if (rendered && !rendered.hasAttribute("data-deleted-reply")) return rendered.innerText.trim();
+  const message = threadMessage(current, id);
+  return message ? shownText(message, message.text) : "";
+}
+
+function requestIdFor(current: Thread, message: Message | GroupMessage) {
+  return messageRun(current, message)?.id ?? message.runId ?? message.id;
+}
+
+function messageLink(current: Thread, id: string) {
+  const url = new URL(location.href);
+  url.hash = chatRouteHash(current, id);
+  return url.href;
+}
+
+async function copyTextWithNotice(text: string, done: string) {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+    await navigator.clipboard.writeText(text);
+    notice(done);
+  } catch {
+    notice("Could not copy automatically. Select the text and copy it manually.");
+  }
+}
+
+type OpenMessageMenu = { id: string; submenu: boolean; cmd?: string; inSubmenu: boolean };
+
+/** An open message menu should survive background log redraws (new replies, delivery updates). */
+function captureOpenMessageMenu(log: HTMLElement, focused: HTMLElement | null): OpenMessageMenu | undefined {
+  const menu = log.querySelector<HTMLElement>(".message-actions > .message-menu:not([hidden])");
+  const id = menu?.parentElement?.parentElement?.dataset.messageId;
+  if (!menu || !id) return undefined;
+  const item = focused?.closest(".message-menu") ? focused : null;
+  return { id, submenu: !menu.querySelector<HTMLElement>(":scope > .message-submenu")!.hidden,
+    cmd: item?.dataset.cmd, inSubmenu: !!item?.closest(".message-submenu") };
+}
+
+function restoreOpenMessageMenu({ id, submenu, cmd, inSubmenu }: OpenMessageMenu) {
+  const content = messageElement(id);
+  const toggle = content?.querySelector<HTMLButtonElement>(':scope > .message-actions > [data-cmd="message-menu"]');
+  const menu = content?.querySelector<HTMLElement>(":scope > .message-actions > .message-menu");
+  if (!toggle || !menu) return;
+  menu.hidden = false;
+  toggle.setAttribute("aria-expanded", "true");
+  toggle.parentElement?.classList.add("menu-open");
+  const sub = menu.querySelector<HTMLElement>(":scope > .message-submenu")!;
+  sub.hidden = !submenu;
+  menu.querySelector('[data-cmd="message-submenu"]')?.setAttribute("aria-expanded", String(submenu));
+  placeMessageMenus(menu);
+  if (cmd) {
+    const scope = inSubmenu ? sub : menu;
+    [...scope.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]')].find((item) => item.dataset.cmd === cmd)?.focus({ preventScroll: true });
+  }
+}
+
+function closeMessageMenus(restoreFocus = false) {
+  for (const menu of document.querySelectorAll<HTMLElement>(".message-menu:not([hidden])")) {
+    if (menu.classList.contains("message-submenu")) { menu.hidden = true; continue; }
+    menu.hidden = true;
+    const toggle = menu.parentElement?.querySelector<HTMLButtonElement>('[data-cmd="message-menu"]');
+    toggle?.setAttribute("aria-expanded", "false");
+    menu.parentElement?.classList.remove("menu-open");
+    if (restoreFocus) toggle?.focus({ preventScroll: true });
+  }
+  for (const toggle of document.querySelectorAll<HTMLElement>('[data-cmd="message-submenu"][aria-expanded="true"]')) toggle.setAttribute("aria-expanded", "false");
+}
+
+function menuItems(menu: HTMLElement) {
+  return [...menu.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]')];
+}
+
+/**
+ * Desktop placement for the ⋯ menu and its "More actions" submenu (issue #370).
+ * The ⋯ menu stays anchored to its toolbar (below it, aligned with the toolbar edge next to the ⋯ button);
+ * it flips above the toolbar only when it would overflow the bottom of #chat-log, and is clamped horizontally
+ * only to stay inside #chat-log. The submenu opens beside the ⋯ menu (right for Bot messages, left for the
+ * user's own), flips to the other side near the edge of #chat-log, and is bottom-aligned with the ⋯ menu so it
+ * sits next to the "More actions" row and never rises over the Quote reply / Copy toolbar.
+ * Mobile (<= 730px) keeps the CSS bottom-sheet layout untouched.
+ */
+function placeMessageMenus(menu: HTMLElement) {
+  const sub = menu.querySelector<HTMLElement>(":scope > .message-submenu");
+  for (const el of [menu, sub]) {
+    if (!el) continue;
+    for (const prop of ["left", "right", "top", "bottom"]) el.style.removeProperty(prop);
+  }
+  if (matchMedia("(max-width: 730px)").matches) return;
+  const log = $("#chat-log").getBoundingClientRect();
+  const bounds = { left: log.left + 4, right: log.right - 4, top: log.top + 4, bottom: log.bottom - 4 };
+  const setLeft = (el: HTMLElement, left: number) => {
+    const parent = el.offsetParent as HTMLElement | null;
+    if (!parent) return;
+    const base = parent.getBoundingClientRect().left + parent.clientLeft;
+    el.style.left = `${Math.round(left - base)}px`;
+    el.style.right = "auto";
+  };
+
+  // Vertical: below the toolbar by default; above it only if the menu would run past the bottom of the log.
+  const toolbar = (menu.parentElement ?? menu).getBoundingClientRect();
+  let rect = menu.getBoundingClientRect();
+  if (rect.bottom > bounds.bottom && toolbar.top - 4 - rect.height >= bounds.top) {
+    menu.style.top = "auto";
+    menu.style.bottom = "calc(100% + 4px)";
+  }
+  // Horizontal: keep the CSS anchor; only shift when the menu would leave #chat-log.
+  rect = menu.getBoundingClientRect();
+  if (rect.right > bounds.right) setLeft(menu, bounds.right - rect.width);
+  if (menu.getBoundingClientRect().left < bounds.left) setLeft(menu, bounds.left);
+
+  if (!sub || sub.hidden) return;
+  const m = menu.getBoundingClientRect();
+  const sw = sub.getBoundingClientRect().width;
+  const fitsRight = m.right + 4 + sw <= bounds.right;
+  const fitsLeft = m.left - 4 - sw >= bounds.left;
+  const preferRight = !menu.closest(".line.own");
+  const sideRight = preferRight ? fitsRight || !fitsLeft : !(fitsLeft || !fitsRight);
+  if (sideRight) {
+    sub.style.left = "calc(100% + 4px)";
+    sub.style.right = "auto";
+  } else {
+    sub.style.left = "auto";
+    sub.style.right = "calc(100% + 4px)";
+  }
+  // Bottom-align with the ⋯ menu (the "More actions" row is its last item).
+  sub.style.top = "auto";
+  sub.style.bottom = "0px";
+  const sr = sub.getBoundingClientRect();
+  if (sr.top < bounds.top) {
+    // Taller than the space above the menu bottom: keep the submenu inside the log.
+    sub.style.bottom = `${Math.round(sr.top - bounds.top)}px`;
+  }
+}
+
+function openMessageMenu(toggle: HTMLButtonElement) {
+  const menu = toggle.parentElement?.querySelector<HTMLElement>(":scope > .message-menu");
+  if (!menu) return;
+  const wasOpen = !menu.hidden;
+  closeMessageMenus();
+  if (wasOpen) return;
+  menu.hidden = false;
+  toggle.setAttribute("aria-expanded", "true");
+  toggle.parentElement?.classList.add("menu-open");
+  placeMessageMenus(menu);
+  menuItems(menu)[0]?.focus({ preventScroll: true });
+}
+
+let highlightedMessage: { id: string; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function highlightMessage(target: HTMLElement) {
+  const id = target.dataset.messageId;
+  if (highlightedMessage) {
+    clearTimeout(highlightedMessage.timer);
+    messageElement(highlightedMessage.id)?.classList.remove("quote-highlight");
+    highlightedMessage = undefined;
+  }
+  target.classList.remove("quote-highlight");
+  void target.offsetWidth;
+  target.classList.add("quote-highlight");
+  if (id) {
+    highlightedMessage = {
+      id,
+      timer: setTimeout(() => {
+        if (highlightedMessage?.id === id) highlightedMessage = undefined;
+        messageElement(id)?.classList.remove("quote-highlight");
+      }, 2200),
+    };
+  }
+}
+
+/** Scrolls to a message, loading earlier pages when the deep link points above the loaded history. */
+async function revealMessage(current: Thread, id: string) {
+  let target = messageElement(id);
+  for (let guard = 0; !target && current.before && guard < 50 && thread === current; guard++) {
+    const conversation = current.kind === "group" ? "groups/" + segment(current.id) : "conversations/" + segment(current.conversationId!);
+    const page = await api<GroupChatPage | ConversationPage>("/api/" + conversation + "/chat?before=" + segment(current.before));
+    if (thread !== current) return false;
+    loadPage(current, page, true);
+    drawLog(current);
+    target = messageElement(id);
+  }
+  if (!target || thread !== current) return false;
+  target.scrollIntoView({ block: "center" });
+  target.focus({ preventScroll: true });
+  highlightMessage(target);
+  return true;
+}
+
+async function openLinkedMessage(current: Thread, id: string) {
+  if (thread !== current) return;
+  if (!(await revealMessage(current, id)) && thread === current) notice("The linked message is not available in this chat.");
+}
+
+function confirmSheet(title: string, body: string, confirmLabel: string, danger = false) {
+  return new Promise<boolean>((resolve) => {
+    const dialog = controls(title, '<div class="sheet-body message-confirm"><p>' + h(body) + '</p>'
+      + '<div class="actions"><button type="button" data-confirm class="' + (danger ? "danger" : "primary") + '">' + h(confirmLabel) + '</button>'
+      + '<button type="button" data-cancel>Cancel</button></div></div>');
+    let result = false;
+    dialog.querySelector("[data-confirm]")!.addEventListener("click", () => { result = true; dialog.close(); });
+    dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => resolve(result), { once: true });
+    dialog.querySelector<HTMLButtonElement>("[data-cancel]")!.focus();
+  });
+}
+
+function editSheet(text: string) {
+  return new Promise<string | undefined>((resolve) => {
+    const dialog = controls("Edit message", '<form class="sheet-body" id="edit-message-form">'
+      + '<label>Message<textarea name="text" rows="5" required maxlength="' + hostExecutionInputLimit + '">' + h(text) + '</textarea></label>'
+      + '<p class="muted">The edit changes how this message is shown in this browser.</p>'
+      + '<div class="actions"><button type="submit" class="primary">Save</button><button type="button" data-cancel>Cancel</button></div></form>');
+    let result: string | undefined;
+    const form = dialog.querySelector<HTMLFormElement>("#edit-message-form")!;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const value = form.querySelector("textarea")!.value.trim();
+      if (!value) return;
+      result = value;
+      dialog.close();
+    });
+    dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => resolve(result), { once: true });
+    form.querySelector("textarea")!.focus();
+  });
+}
+
+function startQuote(current: Thread, id: string) {
+  const message = threadMessage(current, id);
+  if (!message) return;
+  const text = displayedMessageText(current, id) || message.text;
+  current.quote = { messageId: id, authorName: message.authorName, text: text.slice(0, 480).toWellFormed() };
+  drawReferences(current);
+  $("#message-text").focus();
+}
+
+async function messageAction(cmd: string, current: Thread, id: string, button: HTMLButtonElement) {
+  const message = threadMessage(current, id);
+  if (!message) return;
+  const state = messageState();
+  const text = displayedMessageText(current, id);
+  switch (cmd) {
+    case "message-menu": openMessageMenu(button); return;
+    case "message-submenu": {
+      const submenu = button.nextElementSibling as HTMLElement | null;
+      if (!submenu) return;
+      const open = submenu.hidden;
+      submenu.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+      const parentMenu = button.closest<HTMLElement>(".message-menu");
+      if (parentMenu) placeMessageMenus(parentMenu);
+      if (open) menuItems(submenu)[0]?.focus({ preventScroll: true });
+      return;
+    }
+    case "quote-message": case "reply-message": closeMessageMenus(); startQuote(current, id); return;
+    case "copy-message": closeMessageMenus(true); await copyTextWithNotice(text, "Copied message text."); return;
+    case "copy-request-id": closeMessageMenus(true); await copyTextWithNotice(requestIdFor(current, message), "Copied request ID."); return;
+    case "copy-message-link": closeMessageMenus(true); await copyTextWithNotice(messageLink(current, id), "Copied link to message."); return;
+    case "read-aloud": {
+      closeMessageMenus(true);
+      if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") { notice("Read aloud is not supported by this browser."); return; }
+      speechSynthesis.cancel();
+      speechSynthesis.speak(new SpeechSynthesisUtterance(text || message.text));
+      notice("Reading message aloud.");
+      return;
+    }
+    case "share-message": {
+      closeMessageMenus(true);
+      const url = messageLink(current, id);
+      if (navigator.share) {
+        try { await navigator.share({ title: "Message from " + message.authorName, text, url }); }
+        catch (error) { if (!(error instanceof DOMException && error.name === "AbortError")) noticeError(error); }
+      } else await copyTextWithNotice(message.authorName + ": " + text + "\n" + url, "Sharing is not available here, so the message and its link were copied.");
+      return;
+    }
+    case "pin-message": {
+      closeMessageMenus();
+      if (state.pinned.has(id)) { state.pinned.delete(id); notice("Message unpinned."); }
+      else { state.pinned.add(id); notice("Message pinned."); }
+      saveMessageState();
+      drawLog(current);
+      return;
+    }
+    case "edit-message": {
+      closeMessageMenus();
+      if (message.authorKind !== "user" || message.authorId !== overview.user.id) { notice("Only your own messages can be edited."); return; }
+      const next = await editSheet(text || message.text);
+      if (next === undefined || thread !== current) return;
+      if (next === message.text) state.edited.delete(id); else state.edited.set(id, next);
+      saveMessageState();
+      drawLog(current);
+      messageElement(id)?.focus({ preventScroll: true });
+      notice("Message edited.");
+      return;
+    }
+    case "delete-message": {
+      closeMessageMenus();
+      if (!(await confirmSheet("Delete message", "Delete this message from your view of this chat? The stored conversation history is kept.", "Delete", true))) return;
+      state.hidden.add(id);
+      state.pinned.delete(id);
+      saveMessageState();
+      if (current.quote?.messageId === id) { current.quote = undefined; drawReferences(current); }
+      if (thread === current) drawLog(current);
+      notice("Message deleted from your view.");
+      return;
+    }
+    case "report-message": {
+      closeMessageMenus();
+      if (!(await confirmSheet("Report message", "Report this message as inappropriate or incorrect?", "Report"))) return;
+      state.reported.add(id);
+      saveMessageState();
+      if (thread === current) drawLog(current);
+      notice("Message reported.");
+      return;
+    }
+  }
+}
+
+const MESSAGE_ACTION_COMMANDS = new Set(["message-menu", "message-submenu", "quote-message", "reply-message", "copy-message", "copy-request-id",
+  "copy-message-link", "read-aloud", "share-message", "pin-message", "edit-message", "delete-message", "report-message"]);
+
+document.addEventListener("click", (event) => {
+  if (event.target instanceof Element && event.target.closest(".message-menu, [data-cmd='message-menu']")) return;
+  closeMessageMenus();
+});
+
+document.addEventListener("keydown", (event) => {
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (!target) return;
+  const menu = target.closest<HTMLElement>(".message-menu");
+  if (menu && target.getAttribute("role") === "menuitem") {
+    const items = menuItems(menu);
+    const index = items.indexOf(target as HTMLButtonElement);
+    const focus = (next: number) => items[(next + items.length) % items.length]?.focus({ preventScroll: true });
+    if (event.key === "ArrowDown") { event.preventDefault(); focus(index + 1); }
+    else if (event.key === "ArrowUp") { event.preventDefault(); focus(index - 1); }
+    else if (event.key === "Home") { event.preventDefault(); focus(0); }
+    else if (event.key === "End") { event.preventDefault(); focus(items.length - 1); }
+    else if (event.key === "ArrowRight" && target.dataset.cmd === "message-submenu") { event.preventDefault(); target.click(); }
+    else if (event.key === "ArrowLeft" || event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menu.classList.contains("message-submenu")) {
+        menu.hidden = true;
+        const parent = menu.previousElementSibling as HTMLElement | null;
+        parent?.setAttribute("aria-expanded", "false");
+        parent?.focus({ preventScroll: true });
+      } else closeMessageMenus(true);
+    } else if (event.key === "Tab") closeMessageMenus();
+    return;
+  }
+  const content = target.matches(".message-content[data-message-id]") ? target : null;
+  if (!content || !thread) return;
+  const toggle = content.querySelector<HTMLButtonElement>('[data-cmd="message-menu"]');
+  if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && toggle) {
+    event.preventDefault();
+    openMessageMenu(toggle);
+  } else if ((event.key === "r" || event.key === "R") && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    startQuote(thread, content.dataset.messageId!);
+  } else if ((event.key === "c" || event.key === "C") && !event.ctrlKey && !event.metaKey && !event.altKey && !getSelection()?.toString()) {
+    event.preventDefault();
+    void copyTextWithNotice(displayedMessageText(thread, content.dataset.messageId!), "Copied message text.");
+  }
+}, true);
+
 document.addEventListener("click", (event) => {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-cmd]") : null;
   if (!button || button.disabled) return;
@@ -1641,11 +2107,30 @@ document.addEventListener("submit", (event) => {
     await resolveAction(form.dataset.id!, "answer", text);
   });
 });
-window.addEventListener("popstate", () => {
+function navigateFromHash() {
   if (!overview || !document.querySelector("#workspace")) return;
-  const next = selectionFromHash() ?? defaultSelection();
-  if (next) void select(next);
-});
+  const hash = location.hash;
+  if (hash === lastHashNavigation) return;
+  lastHashNavigation = hash;
+  const route = parseChatRoute(hash);
+  if (!route) {
+    const fallback = defaultSelection();
+    if (fallback) void select(fallback);
+    return;
+  }
+  const same = thread && thread.kind === route.kind && thread.id === route.id
+    && (route.kind === "group" || !route.conversationId || thread.conversationId === route.conversationId);
+  if (same && thread) {
+    if (route.messageId) {
+      if (thread.pendingLinkedMessageId !== undefined) thread.pendingLinkedMessageId = route.messageId;
+      else void openLinkedMessage(thread, route.messageId);
+    }
+    return;
+  }
+  void select(route);
+}
+window.addEventListener("popstate", navigateFromHash);
+window.addEventListener("hashchange", navigateFromHash);
 void start();
 
 window.addEventListener("pagehide", () => {

@@ -1,5 +1,5 @@
 import type { AppConnection, AutomationDelivery, AutomationDestination, AutomationDestinations, AutomationLatestResult, Bot, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec, Conversation,
-  Group, GroupMember, ResultDelivery, RunFailureStage, RunState, Schedule, ScheduleCadence, ScheduleOccurrence, ScheduleSpec, WebhookAuthentication, WebhookCreation,
+  Group, GroupMember, ResultDelivery, RunFailureStage, RunState, Schedule, ScheduleCadence, ScheduleEdit, ScheduleOccurrence, ScheduleSpec, WebhookAuthentication, WebhookCreation,
   WebhookRule, WebhookSpec } from "@hyperbot/contracts";
 import { failure, failureStageName } from "@hyperbot/local-app/actions";
 import { $, api, ChatError, choiceOptions, controls, formValues, h, labels, notice, noticeError, privateConversationLabel, segment, submitted } from "@hyperbot/local-app/view";
@@ -8,9 +8,14 @@ import { bindPanelTabs, panelTabBar } from "./panel-tabs.js";
 
 type WebhookDialogReceipt = { id: string; authentication?: WebhookAuthentication } &
   ({ secret: string; rotated?: true } | { replayed: true; enabled: boolean });
+const scheduleChatPrompt = "Help me set up a scheduled task. Ask me what should run, when, how often, and where to deliver the results.";
+
 type AutomationActions = {
   createConnectorTrigger(spec: ConnectorTriggerSpec, reload: () => Promise<void>): Promise<void>;
   createSchedule(spec: ScheduleSpec, reload: () => Promise<void>): Promise<void>;
+  updateSchedule(id: string, edit: ScheduleEdit, reload: () => Promise<void>): Promise<void>;
+  deleteSchedule(id: string, reload: () => Promise<void>): Promise<void>;
+  setupScheduleInChat(botId: string, prompt: string): Promise<void>;
   runSchedule(id: string): Promise<ScheduleOccurrence>;
   createWebhook(spec: WebhookSpec, reveal: (result: WebhookCreation) => Promise<void>): Promise<void>;
 };
@@ -29,7 +34,7 @@ function webhookReceipt(issued: WebhookDialogReceipt) {
 
 export async function automations(bots: Bot[], groups: Group[], features: readonly string[],
                                   actions: AutomationActions, issued?: WebhookDialogReceipt,
-                                  previousView?: HTMLElement): Promise<void> {
+                                  previousView?: HTMLElement, selectedBotId?: string): Promise<void> {
   const schedulesEnabled = features.includes("schedules");
   const webhooksEnabled = features.includes("webhooks");
   const bearerEnabled = features.includes("webhook-bearer");
@@ -46,6 +51,9 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
   const triggerChoices = (toolkit: string) => toolkits.find(({ slug }) => slug === toolkit)?.triggers ?? [];
   const triggerAccounts = accounts.filter(({ status, toolkit }) => status === "active" && triggerChoices(toolkit).length > 0);
   const botOptions = choiceOptions(bots, '<option value="">Select a Bot</option>');
+  const defaultBotId = bots.find(({ id }) => id === selectedBotId)?.id ?? (bots.length === 1 ? bots[0].id : "");
+  const chatSetupBotId = defaultBotId || bots[0]?.id || "";
+  const cadenceLabel = (cadence: ScheduleCadence) => ({ once: "Once", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly" })[cadence];
   const destinationOptions = (conversations: Conversation[] = [], eligibleGroups: Group[] = authorizedDestinations ? [] : groups) => choiceOptions([
     ...conversations.map(({ id, preview }) => ({ id: `private:${id}`, name: privateConversationLabel(id, preview) })),
     ...eligibleGroups.map(({ id, name }) => ({ id: `group:${id}`, name })),
@@ -75,12 +83,27 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     ])}
     <div data-webhook-receipt ${issued ? "" : "hidden"}>${issued ? webhookReceipt(issued) : ""}</div>
     ${schedulesEnabled ? `<section class="settings-section panel-section" id="schedule-panel"><h3>Schedules</h3>
-    ${schedules.length ? `<ul class="settings-list panel-list">${schedules.map((schedule) => `<li class="stacked"><strong>${h(schedule.name)}</strong>
-      <small>${h(botName(schedule.botId))} · ${h(destination(schedule))} · ${schedule.enabled ? h(localSchedule(schedule)) : "Paused"}</small>
+    ${bots.length ? `<div class="schedule-chat-setup" data-schedule-chat-setup>
+      <div class="schedule-chat-setup-copy">
+        <strong>Set up in chat</strong>
+        <small>Describe what should run and when, and let a Bot configure it with your approval.</small>
+      </div>
+      <div class="schedule-chat-setup-controls">
+        ${bots.length > 1 ? `<select name="chatSetupBotId" aria-label="Bot for chat setup">${choiceOptions(bots)}</select>` : ""}
+        <button type="button" class="primary" data-setup-schedule-in-chat>Set up in chat</button>
+      </div>
+    </div>` : ""}
+    ${schedules.length ? `<ul class="settings-list panel-list">${schedules.map((schedule) => `<li class="stacked" data-schedule-row="${h(schedule.id)}"><strong>${h(schedule.name)}</strong>
+      <small>${h(botName(schedule.botId))} · ${h(destination(schedule))} · ${h(cadenceLabel(schedule.cadence))}</small>
+      <small data-next-run>Next run · ${schedule.enabled ? h(localSchedule(schedule)) : "Paused"}</small>
       ${latestSummary(schedule.latestResult)}
       <div class="actions"><button type="button" data-schedule="${h(schedule.id)}" data-mode="toggle" data-enabled="${schedule.enabled}">
         ${schedule.enabled ? "Pause" : "Resume"}</button><button type="button" data-schedule="${h(schedule.id)}" data-mode="run">Run now</button>
+        <button type="button" data-schedule="${h(schedule.id)}" data-mode="edit">Edit</button>
+        <button type="button" data-schedule="${h(schedule.id)}" data-mode="delete">Delete</button>
         <button type="button" data-schedule="${h(schedule.id)}" data-mode="history">Run history</button>${privateLink(schedule)}</div>
+      <div class="schedule-editor" data-schedule-editor hidden></div>
+      <div class="schedule-delete-confirm" data-schedule-delete-confirm hidden></div>
       <div class="history" hidden></div></li>`).join("")}</ul>` : '<p class="panel-empty">No schedules yet.</p>'}
     ${bots.length ? `<details class="panel-disclosure"><summary>New schedule</summary><form id="new-schedule">${common}
       <div class="form-row"><label>Start time<input name="startAtLocal" type="datetime-local" required></label>
@@ -124,7 +147,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
   bindPanelTabs(view, issued ? "webhook-panel" : previousView?.dataset.activePanel);
   const receipt = $("[data-webhook-receipt]", view);
   const active = () => dialog.open && view.isConnected;
-  const reload = (webhook?: WebhookDialogReceipt) => automations(bots, groups, features, actions, webhook, view);
+  const reload = (webhook?: WebhookDialogReceipt) => automations(bots, groups, features, actions, webhook, view, selectedBotId);
   dialog.onclose = () => {
     if (dialog.open) return;
     receipt.replaceChildren();
@@ -149,9 +172,9 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     await retry();
   }
 
-  function bindDestinations(form: HTMLFormElement | null) {
+  function bindDestinations(form: HTMLFormElement | null, initial?: { destination?: string; handoffBotId?: string }) {
     if (!form) return;
-    const bot = $<HTMLSelectElement>('select[name="botId"]', form);
+    const bot = $<HTMLSelectElement | HTMLInputElement>('[name="botId"]', form);
     const target = $<HTMLSelectElement>('select[name="destination"]', form);
     const handoffField = form.querySelector<HTMLElement>("[data-handoff]");
     const submit = $<HTMLButtonElement>('button[type="submit"]', form);
@@ -159,11 +182,11 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     let handoffRevision = 0;
     let destinations: AutomationDestinations | undefined;
     if (authorizedDestinations) target.disabled = true;
-    async function refreshHandoff() {
+    async function refreshHandoff(preferredHandoff?: string) {
       if (!handoffField) return;
       const current = ++handoffRevision;
       const selection = $<HTMLSelectElement>("select", handoffField);
-      const previous = selection.value;
+      const previous = preferredHandoff ?? selection.value;
       const value = target.value;
       selection.innerHTML = emptyHandoff;
       handoffField.hidden = true;
@@ -181,10 +204,9 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
         if (current === handoffRevision && form?.isConnected) noticeError(error);
       }
     }
-    target.onchange = () => void refreshHandoff();
-    bot.onchange = async () => {
+    async function refreshDestinations(preferred?: { destination?: string; handoffBotId?: string }) {
       const current = ++revision;
-      const group = target.value.startsWith("group:") ? target.value : "";
+      const desired = preferred?.destination ?? (target.value.startsWith("group:") ? target.value : "");
       if (authorizedDestinations) {
         destinations = undefined;
         target.innerHTML = bot.value ? '<option value="">Loading destinations…</option>' : destinationOptions();
@@ -194,36 +216,50 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
         if (!bot.value) return;
         try {
           const options = await api<AutomationDestinations>(`/api/bots/${segment(bot.value)}/automation-destinations`);
-          if (current !== revision || !form.isConnected) return;
+          if (current !== revision || !form?.isConnected) return;
           destinations = options;
           target.innerHTML = destinationOptions(options.conversations, options.groups);
-          if (options.groups.some(({ id }) => `group:${id}` === group)) target.value = group;
+          if (desired && Array.from(target.options).some(({ value }) => value === desired)) target.value = desired;
           target.disabled = false;
-          void refreshHandoff();
+          void refreshHandoff(preferred?.handoffBotId);
         } catch (error) {
-          if (current !== revision || !form.isConnected) return;
+          if (current !== revision || !form?.isConnected) return;
           target.innerHTML = destinationOptions();
           target.disabled = false;
           noticeError(error);
         } finally {
-          if (current === revision && form.isConnected) submit.disabled = false;
+          if (current === revision && form?.isConnected) submit.disabled = false;
         }
         return;
       }
       target.innerHTML = destinationOptions();
-      target.value = group;
-      void refreshHandoff();
+      if (desired && Array.from(target.options).some(({ value }) => value === desired)) target.value = desired;
+      void refreshHandoff(preferred?.handoffBotId);
       if (!bot.value || !features.includes("automation-private-destination")) return;
       try {
         const conversations = await api<Conversation[]>(`/api/bots/${segment(bot.value)}/conversations`);
-        if (current !== revision || !form.isConnected) return;
-        const previous = target.value;
+        if (current !== revision || !form?.isConnected) return;
+        const previous = preferred?.destination ?? target.value;
         target.innerHTML = destinationOptions(conversations);
-        target.value = previous;
+        if (previous && Array.from(target.options).some(({ value }) => value === previous)) target.value = previous;
+        void refreshHandoff(preferred?.handoffBotId);
       } catch (error) {
-        if (current === revision && form.isConnected) noticeError(error);
+        if (current === revision && form?.isConnected) noticeError(error);
       }
-    };
+    }
+    target.onchange = () => void refreshHandoff();
+    if (bot instanceof HTMLSelectElement) {
+      bot.onchange = () => void refreshDestinations();
+    }
+    if (bot.value) void refreshDestinations(initial);
+    const disclosure = form.closest("details");
+    if (disclosure) {
+      disclosure.addEventListener("toggle", () => {
+        if (disclosure.open && bot.value && !destinations && authorizedDestinations) {
+          void refreshDestinations(initial);
+        }
+      });
+    }
   }
 
   function deliveryTarget(value: ReturnType<typeof formValues>): AutomationDestination {
@@ -237,7 +273,26 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     name: value("name"), botId: value("botId"), ...deliveryTarget(value), instruction: value("instruction"),
   });
   const payloadFields = (input: string) => input.split(/[,\uff0c]/).map((field) => field.trim()).filter(Boolean);
+  const chatSetup = dialog.querySelector<HTMLElement>("[data-schedule-chat-setup]");
+  if (chatSetup) {
+    const botPicker = chatSetup.querySelector<HTMLSelectElement>('select[name="chatSetupBotId"]');
+    if (botPicker && chatSetupBotId) botPicker.value = chatSetupBotId;
+    const setupButton = $<HTMLButtonElement>("[data-setup-schedule-in-chat]", chatSetup);
+    setupButton.onclick = async () => {
+      const targetBotId = botPicker?.value || chatSetupBotId;
+      if (!targetBotId) return;
+      setupButton.disabled = true;
+      try {
+        dialog.close();
+        await actions.setupScheduleInChat(targetBotId, scheduleChatPrompt);
+      } catch (error) { noticeError(error); }
+      finally { setupButton.disabled = false; }
+    };
+  }
   const scheduleForm = dialog.querySelector<HTMLFormElement>("#new-schedule");
+  if (scheduleForm && defaultBotId) {
+    $<HTMLSelectElement>('select[name="botId"]', scheduleForm).value = defaultBotId;
+  }
   bindDestinations(scheduleForm);
   if (scheduleForm) scheduleForm.onsubmit = (event) => {
     event.preventDefault();
@@ -291,16 +346,121 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       });
     };
   }
+  const scheduleMap = new Map(schedules.map((item) => [item.id, item]));
+  function openScheduleEditor(row: HTMLElement, schedule: Schedule) {
+    const slot = row.querySelector<HTMLElement>("[data-schedule-editor]");
+    const confirmSlot = row.querySelector<HTMLElement>("[data-schedule-delete-confirm]");
+    if (confirmSlot) { confirmSlot.hidden = true; confirmSlot.replaceChildren(); }
+    if (!slot) return;
+    if (!slot.hidden) {
+      slot.hidden = true;
+      slot.replaceChildren();
+      return;
+    }
+    const currentDest = schedule.conversationId ? `private:${schedule.conversationId}`
+      : schedule.groupId ? `group:${schedule.groupId}` : "";
+    slot.innerHTML = `<form class="schedule-edit-form" data-edit-schedule="${h(schedule.id)}">
+      <input type="hidden" name="botId" value="${h(schedule.botId)}">
+      <label>Name<input name="name" required maxlength="100" value="${h(schedule.name)}"></label>
+      <label>Deliver to<select name="destination">${destinationOptions()}</select></label>
+      ${features.includes("bot-handoff") ? `<label data-handoff hidden>Handoff Bot<select name="handoffBotId">${emptyHandoff}</select></label>` : ""}
+      <label>Task instructions<textarea name="instruction" rows="3" required maxlength="8000">${h(schedule.instruction)}</textarea></label>
+      <div class="form-row"><label>Start time<input name="startAtLocal" type="datetime-local" required value="${h(schedule.startAtLocal)}"></label>
+      <label>Time zone<input name="timeZone" required value="${h(schedule.timeZone)}"></label></div>
+      <label>Repeat<select name="cadence">
+        <option value="once"${schedule.cadence === "once" ? " selected" : ""}>Once</option>
+        <option value="daily"${schedule.cadence === "daily" ? " selected" : ""}>Daily</option>
+        <option value="weekdays"${schedule.cadence === "weekdays" ? " selected" : ""}>Weekdays</option>
+        <option value="weekly"${schedule.cadence === "weekly" ? " selected" : ""}>Weekly</option>
+      </select></label>
+      <div class="actions">
+        <button type="submit" class="primary">Save changes</button>
+        <button type="button" data-cancel-edit>Cancel</button>
+      </div>
+    </form>`;
+    slot.hidden = false;
+    const editForm = $<HTMLFormElement>("form", slot);
+    bindDestinations(editForm, { destination: currentDest, handoffBotId: schedule.handoffBotId ?? undefined });
+    $<HTMLButtonElement>("[data-cancel-edit]", editForm).onclick = () => {
+      slot.hidden = true;
+      slot.replaceChildren();
+    };
+    editForm.onsubmit = (event) => {
+      event.preventDefault();
+      void submitted(editForm, async () => {
+        const value = formValues(editForm);
+        const dest = value("destination");
+        const destinationPatch: Pick<ScheduleEdit, "conversationId" | "groupId" | "handoffBotId"> = dest.startsWith("private:")
+          ? { conversationId: dest.slice("private:".length), groupId: null, handoffBotId: null }
+          : dest.startsWith("group:")
+            ? { conversationId: null, groupId: dest.slice("group:".length), handoffBotId: value("handoffBotId") || null }
+            : { conversationId: null, groupId: null, handoffBotId: null };
+        await actions.updateSchedule(schedule.id, {
+          name: value("name"),
+          instruction: value("instruction"),
+          startAtLocal: value("startAtLocal"),
+          timeZone: value("timeZone"),
+          cadence: value("cadence") as ScheduleCadence,
+          ...destinationPatch,
+        }, reload);
+      });
+    };
+  }
+
+  function openScheduleDeleteConfirm(row: HTMLElement, schedule: Schedule) {
+    const slot = row.querySelector<HTMLElement>("[data-schedule-delete-confirm]");
+    const editorSlot = row.querySelector<HTMLElement>("[data-schedule-editor]");
+    if (editorSlot) { editorSlot.hidden = true; editorSlot.replaceChildren(); }
+    if (!slot) return;
+    if (!slot.hidden) {
+      slot.hidden = true;
+      slot.replaceChildren();
+      return;
+    }
+    slot.innerHTML = `<div class="schedule-confirm-box" role="alertdialog" aria-label="Confirm delete schedule">
+      <p>Delete <strong>${h(schedule.name)}</strong>? This stops future runs and removes its run history.</p>
+      <div class="actions">
+        <button type="button" class="danger" data-confirm-delete-schedule>Confirm delete</button>
+        <button type="button" data-cancel-delete-schedule>Cancel</button>
+      </div>
+    </div>`;
+    slot.hidden = false;
+    const cancel = $<HTMLButtonElement>("[data-cancel-delete-schedule]", slot);
+    const confirm = $<HTMLButtonElement>("[data-confirm-delete-schedule]", slot);
+    cancel.onclick = () => { slot.hidden = true; slot.replaceChildren(); };
+    confirm.onclick = async () => {
+      confirm.disabled = true;
+      cancel.disabled = true;
+      try { await actions.deleteSchedule(schedule.id, reload); }
+      catch (error) { noticeError(error); }
+      finally {
+        if (confirm.isConnected) confirm.disabled = false;
+        if (cancel.isConnected) cancel.disabled = false;
+      }
+    };
+  }
+
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("button[data-schedule]")) button.onclick = async () => {
-    button.disabled = true;
     const id = button.dataset.schedule!;
+    const mode = button.dataset.mode;
+    const row = button.closest<HTMLElement>("li");
+    const rule = scheduleMap.get(id);
+    if (mode === "edit") {
+      if (row && rule) openScheduleEditor(row, rule);
+      return;
+    }
+    if (mode === "delete") {
+      if (row && rule) openScheduleDeleteConfirm(row, rule);
+      return;
+    }
+    button.disabled = true;
     const path = `/api/schedules/${segment(id)}`;
     try {
-      if (button.dataset.mode === "toggle") {
+      if (mode === "toggle") {
         await api(path, { enabled: button.dataset.enabled !== "true" }, "PUT");
         await reload();
       } else {
-        const receipt = button.dataset.mode === "run" ? await actions.runSchedule(id) : undefined;
+        const receipt = mode === "run" ? await actions.runSchedule(id) : undefined;
         await showAutomationHistory(button, async () => {
           const history = await api<ScheduleOccurrence[]>(`${path}/history`).catch((error: unknown) => {
             if (!receipt) throw error;
