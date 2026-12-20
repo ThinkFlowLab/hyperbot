@@ -254,6 +254,11 @@ dialog textarea { resize: vertical; }
 .inbox-entry p { color: var(--muted); font-size: .87rem; margin-top: 3px; }
 #notice { position: fixed; bottom: 22px; right: 22px; max-width: min(380px, calc(100vw - 44px)); padding: 12px 15px; background: #25304e; color: white; z-index: 10; border-radius: 9px; font-size: .87rem; }
 dialog #notice { position: sticky; bottom: 0; margin: 0 12px 12px auto; }
+/* In the Connected apps dialog the toast is an in-flow footer strip, so it never
+   overlays the catalog or account cards and keeps clear of the rounded bottom edge. */
+dialog.apps-dialog #notice {
+  position: static; width: auto; max-width: none; margin: 0 20px 18px; border-radius: 10px;
+}
 
 @media (max-width: 730px) {
   .layout { grid-template-columns: minmax(0, 1fr); }

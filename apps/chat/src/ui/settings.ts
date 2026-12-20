@@ -343,8 +343,20 @@ export function connections(bots: Bot[], groups: Group[]) {
   }
   updateConnectedToggle();
 
+  // Transient feedback belongs to the view it was raised in: switching between the
+  // catalog and Connected accounts drops a finished authorization banner and any toast.
+  function clearTransientFeedback() {
+    if (!authorization.hidden && pending === undefined) {
+      authorization.hidden = true;
+      authorization.replaceChildren();
+    }
+    const toast = dialog.querySelector<HTMLElement>("#notice");
+    if (toast) toast.hidden = true;
+  }
+
   function showView(next: "browse" | "accounts", focus = true) {
     const accountsShown = next === "accounts";
+    if (view.dataset.appsView !== undefined && view.dataset.appsView !== next) clearTransientFeedback();
     browse.hidden = accountsShown;
     accountsView.hidden = !accountsShown;
     connectedToggle.hidden = accountsShown;
@@ -418,6 +430,11 @@ export function connections(bots: Bot[], groups: Group[]) {
       const link = await api<ConnectionLink>("/api/connections", { toolkit: slug });
       if (!isOpen()) return;
       if (!link.url) {
+        // A finished OAuth banner from an earlier app would duplicate this confirmation.
+        if (!authorization.hidden && pending === undefined) {
+          authorization.hidden = true;
+          authorization.replaceChildren();
+        }
         notice("App connected.");
         await showAccounts();
         return;

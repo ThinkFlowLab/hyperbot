@@ -181,11 +181,26 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await panel.locator("[data-show-accounts]").filter({ hasText: "2 connected" }).waitFor();
   assert.equal((await state.sdk.listConnections()).filter(({ status }) => status === "active").length, 2);
 
+  // The "App connected." toast sits in flow inside the dialog, clear of its bottom edge,
+  // and the earlier finished OAuth banner does not linger beside it.
+  const toast = panel.locator("#notice");
+  await toast.getByText("App connected.", { exact: true }).waitFor();
+  assert.equal(await panel.locator("[data-authorization]").isVisible(), false);
+  const [toastBox, dialogBox] = await Promise.all([toast.boundingBox(), panel.boundingBox()]);
+  assert.ok(toastBox && dialogBox);
+  assert.ok(toastBox.y + toastBox.height <= dialogBox.y + dialogBox.height - 12,
+    `toast bottom ${toastBox.y + toastBox.height} must stay clear of dialog bottom ${dialogBox.y + dialogBox.height}`);
+  const lastRow = await panel.locator("[data-app-grid] [data-app]:not([hidden])").last().boundingBox();
+  assert.ok(lastRow && toastBox.y >= lastRow.y + lastRow.height, "toast does not overlay catalog rows");
+
   // "N connected ›" opens Connected accounts; Back returns to the catalog.
   await panel.locator("[data-show-accounts]").click();
   await panel.locator("[data-apps-accounts]").waitFor();
   assert.equal(await panel.locator("[data-apps-browse]").isVisible(), false);
   assert.equal(await panel.locator("[data-account]").count(), 2);
+  // Switching to Connected accounts clears the transient toast and finished authorization banner.
+  assert.equal(await panel.locator("#notice").isVisible(), false);
+  assert.equal(await panel.getByText("Authorization complete. Account connected.", { exact: true }).isVisible(), false);
   const githubAccount = panel.locator("[data-account]").filter({ has: page.getByRole("heading", { name: "github", exact: true }) });
 
   // Grant Bot tool access fetches /tools only after expanding, then Revoke tool.
