@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { chromium } from "playwright";
+import { modelReply } from "../../../tests/support/openai.mjs";
+import { launchStack, testDirectory } from "../../../tests/support/process.mjs";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
+import { createChatApp } from "../dist/server.js";
+
+const adminToken = "hyperbot-traj-owner-fixture";
+const workerToken = "hyperbot-traj-worker-fixture";
+const accessKey = "hyperbot-traj-access-fixture";
+
+function startEchoModel(t) {
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    const system = body.messages.find(({ role }) => role === "system")?.content ?? "";
+    if (system.startsWith("Write a brief opening line")) {
+      modelReply(response, body, { role: "assistant", content: "" }, { id: "opening", model: body.model });
+      return;
+    }
+    modelReply(response, body, { role: "assistant", content: "Ready for trajectory inspection." }, {
+      id: "reply",
+      model: "traj-ui-fixture",
+      usage: { prompt_tokens: 90, completion_tokens: 30, total_tokens: 120 },
+    });
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () =>
+    resolve(`http://127.0.0.1:${server.address().port}/v1`)));
+}
+
+test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redaction, and live active step metadata", { timeout: 60_000 }, async (t) => {
+  const modelBase = await startEchoModel(t);
+  const directory = await testDirectory(t, "hyperbot-chat-trajectory-");
+  const database = join(directory, "hyperbot.db");
+  const { client: admin, server } = await launchStack(t, {
+    model: { name: "traj-ui-fixture", url: modelBase, key: "test-key" },
+    database,
+    profile: "application",
+    tokens: { api: adminToken, worker: workerToken },
+  });
+
+  const user = await admin.createUser("Trajectory Tester");
+  const entry = await admin.createApplication("Chat Trajectory Test", ["bots", "groups"]);
+  const credential = await admin.issueAppCredential(entry.id, user.id);
+  const client = new HyperbotClient(server.address, credential);
+
+  const bot = await client.createBot("Tracer", "Reply concisely.");
+  const conv = await client.createConversation(bot.id);
+
+  // Run 1: Fast normal run
+  const fastRun = await client.sendMessage(conv.id, "Fast baseline turn", randomUUID());
+  assert.equal((await client.waitForRun(fastRun.id, undefined, t.signal)).state, "succeeded");
+
+  // Run 2: Seeded diagnostic run with Slow (>10s), Loops (>6 tools), Compaction, Steering, Subagent + redacted secret
+  const slowRun = await client.sendMessage(conv.id, "Heavy diagnostic run", randomUUID());
+  assert.equal((await client.waitForRun(slowRun.id, undefined, t.signal)).state, "succeeded");
+
+  const activeRunId = `run-live-${randomUUID().slice(0, 8)}`;
+  const childRunId = `run-sub-${randomUUID().slice(0, 8)}`;
+  const db = new DatabaseSync(database);
+  try {
+    const baseMs = Date.now() - 18_000;
+    db.prepare("DELETE FROM events WHERE run_id = ?").run(slowRun.id);
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'running', ?, 'run.state_changed')").run(slowRun.id, new Date(baseMs).toISOString());
+    db.prepare("INSERT INTO events(run_id, state, at, kind, payload) VALUES (?, '', ?, 'run.output_changed', ?)")
+      .run(slowRun.id, new Date(baseMs + 2_200).toISOString(), JSON.stringify({ kind: "append", text: "Hello" }));
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'succeeded', ?, 'run.state_changed')").run(slowRun.id, new Date(baseMs + 13_500).toISOString());
+
+    db.prepare(`INSERT INTO agent_model_calls(run_id, execution_id, call_id, usage, attempt, purpose, model_id, started_at, denied)
+      VALUES (?, 'exec-ui', 'compact-ui', ?, 0, 'context_compaction', 'traj-ui-fixture', ?, 0)`)
+      .run(slowRun.id, JSON.stringify({ status: "known", input_tokens: 1200, output_tokens: 200 }), baseMs + 150);
+    db.prepare("INSERT OR REPLACE INTO step_timing(run_id, kind, step_id, started_ms, finished_ms) VALUES (?, 'model', 'exec-ui/compact-ui', ?, ?)")
+      .run(slowRun.id, baseMs + 150, baseMs + 4_150);
+
+    for (let i = 0; i < 7; i++) {
+      const tcId = `ui-tc-${i}-${randomUUID().slice(0, 6)}`;
+      const start = baseMs + 4_300 + i * 900;
+      db.prepare(`INSERT INTO tool_calls(id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, content, attempt, effect)
+        VALUES (?, ?, 'cont', ?, ?, 'local_bash', '1', ?, 'complete', 'ok', 0, 'write')`)
+        .run(tcId, slowRun.id, `ui-int-${i}`, `ui-mc-${i}`, JSON.stringify({ cmd: `rg -n pattern_${i}`, api_key: "sk-ui-secret-do-not-show" }));
+      db.prepare("INSERT OR REPLACE INTO step_timing(run_id, kind, step_id, started_ms, finished_ms) VALUES (?, 'tool', ?, ?, ?)")
+        .run(slowRun.id, tcId, start, start + 750);
+    }
+
+    db.prepare(`INSERT INTO run_steering(id, run_id, attempt, request_key, text, created_at, received_at)
+      VALUES (?, ?, 0, ?, 'Skip slow tests', ?, ?)`)
+      .run(`ui-steer-${randomUUID().slice(0, 6)}`, slowRun.id, randomUUID(), new Date(baseMs + 6_000).toISOString(), new Date(baseMs + 6_200).toISOString());
+
+    db.prepare(`INSERT INTO runs(id, bot_id, conversation_id, input, state, request_key, owner_id, application_id, parent_run_id)
+      VALUES (?, ?, ?, 'Delegated check', 'succeeded', ?, ?, ?, ?)`)
+      .run(childRunId, bot.id, conv.id, randomUUID(), user.id, entry.id, slowRun.id);
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'running', ?, 'run.state_changed')").run(childRunId, new Date(baseMs + 10_500).toISOString());
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'succeeded', ?, 'run.state_changed')").run(childRunId, new Date(baseMs + 13_000).toISOString());
+
+    // Active running run for live step metadata badge test
+    const liveStart = Date.now() - 2_500;
+    db.prepare(`INSERT INTO runs(id, bot_id, conversation_id, input, state, request_key, owner_id, application_id)
+      VALUES (?, ?, ?, 'Live build task', 'running', ?, ?, ?)`)
+      .run(activeRunId, bot.id, conv.id, randomUUID(), user.id, entry.id);
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'running', ?, 'run.state_changed')").run(activeRunId, new Date(liveStart).toISOString());
+    const liveTc = `ui-live-tc-${randomUUID().slice(0, 6)}`;
+    db.prepare(`INSERT INTO tool_calls(id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, attempt, effect)
+      VALUES (?, ?, 'cont', 'live-int', 'live-mc', 'local_bash', '1', ?, 'executing', 0, 'write')`)
+      .run(liveTc, activeRunId, JSON.stringify({ cmd: "pnpm test" }));
+    db.prepare("INSERT OR REPLACE INTO step_timing(run_id, kind, step_id, started_ms, finished_ms) VALUES (?, 'tool', ?, ?, NULL)")
+      .run(activeRunId, liveTc, liveStart + 300);
+  } finally {
+    db.close();
+  }
+
+  const chat = createChatApp({ baseUrl: server.address, accessKey, credential });
+  t.after(() => chat.close());
+  const website = await chat.listen({ host: "127.0.0.1", port: 0 });
+
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10_000);
+
+  await page.goto(`${website}/#bot/${bot.id}/${conv.id}`);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator('#connection-state[data-status="connected"]').waitFor();
+
+  // 1. Live integration: active run card shows compact active step metadata instead of bare "Running"
+  const liveBadge = page.locator(`[data-live-status="${activeRunId}"]`);
+  await liveBadge.waitFor();
+  await page.waitForFunction(
+    (id) => {
+      const el = document.querySelector(`[data-live-status="${id}"]`);
+      return !!el && /Running · local_bash \(/.test(el.textContent ?? "");
+    },
+    activeRunId,
+  );
+
+  // 2. Open opt-in Trajectory dialog from nav utility button
+  await page.locator("#nav-utilities").getByRole("button", { name: "Trajectory", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Trajectory" });
+  await dialog.waitFor();
+
+  // Summary KPIs & Time by category bars
+  await dialog.locator(".trajectory-kpis").waitFor();
+  await dialog.getByText("Time by category", { exact: true }).waitFor();
+  assert(await dialog.locator(".cat-row").count() >= 2, "Expected cumulative time-by-category bars");
+
+  // 3. Test all 5 filters
+  for (const label of ["Slow (>10s)", "Loops (>6 tools)", "Compaction", "Steering", "Subagents"]) {
+    const chip = dialog.getByRole("button", { name: new RegExp(`^${label.replace(/[.*+?^$()|[\]\\]/g, "\\$&")}`) });
+    await chip.waitFor();
+  }
+
+  // Toggle "Slow (>10s)" filter -> narrows down to slowRun
+  const slowChip = dialog.locator('[data-traj-filter="slow"]');
+  await slowChip.click();
+  assert.equal(await slowChip.getAttribute("aria-pressed"), "true");
+  assert.equal(await dialog.locator(".trajectory-run").count(), 1);
+  assert.equal(await dialog.locator(`.trajectory-run[data-traj-run="${slowRun.id}"]`).count(), 1);
+
+  // Combine with "Loops (>6 tools)" and "Compaction" -> still matches slowRun
+  await dialog.locator('[data-traj-filter="loops"]').click();
+  await dialog.locator('[data-traj-filter="compaction"]').click();
+  assert.equal(await dialog.locator(".trajectory-run").count(), 1);
+
+  // 4. Interactive waterfall & click-to-inspect step details with secret redaction
+  const toolRow = dialog.locator(".wf-row", { hasText: "local_bash" }).first();
+  await toolRow.waitFor();
+  await toolRow.click();
+  const inspector = dialog.locator(".trajectory-inspector");
+  await inspector.waitFor();
+  const inspectorText = await inspector.textContent();
+  assert(inspectorText?.includes("local_bash"), "Expected inspector to show selected tool");
+  assert(inspectorText?.includes("rg -n pattern_0"), "Expected inspector to show safe tool argument");
+  assert(inspectorText?.includes("[REDACTED]"), "Expected inspector to show redacted marker");
+  assert(!inspectorText?.includes("sk-ui-secret-do-not-show"), "Raw secret must never appear in UI inspector");
+
+  // Step inspector stays beside the waterfall and fully in view on a 1280x800 desktop viewport
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const inViewport = (locator) => locator.evaluate((n) => {
+    const r = n.getBoundingClientRect();
+    const d = n.closest("dialog");
+    return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && d.scrollTop === 0;
+  });
+  assert(await dialog.locator(".trajectory-split").evaluate((n) => getComputedStyle(n).gridTemplateColumns.split(" ").length === 2),
+    "Expected waterfall and step inspector side by side on desktop");
+  assert(await inViewport(inspector), "Expected step inspector fully visible without scrolling the dialog at 1280x800");
+  assert(await inViewport(toolRow), "Expected clicked span to stay visible at 1280x800");
+  for (const sel of [".trajectory-kpis", ".trajectory-categories", ".trajectory-filters"]) {
+    assert(await inViewport(dialog.locator(sel)), `Expected ${sel} visible at 1280x800`);
+  }
+  const inspectorBox = await inspector.boundingBox();
+  const rowsBox = await dialog.locator(".wf-rows").boundingBox();
+  assert(inspectorBox.x >= rowsBox.x + rowsBox.width, "Expected inspector to the right of the waterfall");
+
+  // Clear filters restores all runs in conversation
+  await dialog.locator("[data-traj-clear]").click();
+  assert(await dialog.locator(".trajectory-run").count() >= 3, "Expected all runs restored after clearing filters");
+});

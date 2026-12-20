@@ -1,7 +1,7 @@
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
   type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
-  type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
+  type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type TrajectoryQuery, type TrajectoryReport, type TrajectoryRun, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
   Artifact, ArtifactPreview, ArtifactShare, BotComputer, BotCreateOptions, BotModelCatalog, BotShare, BotTool,
   ComputerInput, ComputerLease, ComputerTakeoverTarget, ConnectionGrant, ConnectionGrantSpec, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec,
@@ -595,6 +595,20 @@ export class HyperbotClient {
   runUsage(id: string, attempt?: number): Promise<UsageReport> {
     const query = attempt === undefined ? "" : `?attempt=${encodeURIComponent(String(attempt))}`;
     return this.request(`/v1/runs/${encodeURIComponent(id)}/usage${query}`);
+  }
+
+  trajectory({ conversationId, groupId, botId, limit }: TrajectoryQuery = {}): Promise<TrajectoryReport> {
+    const query = new URLSearchParams();
+    if (conversationId !== undefined) query.set("conversationId", conversationId);
+    if (groupId !== undefined) query.set("groupId", groupId);
+    if (botId !== undefined) query.set("botId", botId);
+    if (limit !== undefined) query.set("limit", String(limit));
+    return this.request(`/v1/trajectory${query.size ? `?${query}` : ""}`);
+  }
+
+  runTrajectory(id: string, attempt?: number): Promise<TrajectoryRun> {
+    const query = attempt === undefined ? "" : `?attempt=${encodeURIComponent(String(attempt))}`;
+    return this.request(`/v1/runs/${encodeURIComponent(id)}/trajectory${query}`);
   }
 
   steerRun(runId: string, text: string, key: string, expectedAttempt?: number): Promise<RunSteeringReceipt> {

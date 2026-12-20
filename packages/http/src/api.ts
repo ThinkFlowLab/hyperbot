@@ -6,6 +6,7 @@ import { registerWorkspaceApi } from "./workspace-api.js";
 import { registerBotApi } from "./bot-api.js";
 import { attachmentMessageInput, isConversationResourceId, readArtifactIds, registerGroupApi, submitGroupMessage } from "./group-api.js";
 import { registerUsageApi } from "./usage-api.js";
+import { registerTrajectoryApi } from "./trajectory-api.js";
 import { registerSteeringApi, steerMessage } from "./steering-api.js";
 import { registerTaskApi } from "./task-api.js";
 import { registerConnectionApi } from "./connection-api.js";
@@ -138,7 +139,10 @@ export function createApi(options: Options) {
   else registerUnavailable(app, "group-chat", "/v1/groups");
   registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector);
   if (hostExecutions) registerHostExecutionApi(app, hostExecutions, store, authorize);
-  if (resumable) registerUsageApi(app, store);
+  if (resumable) {
+    registerUsageApi(app, store);
+    registerTrajectoryApi(app, store);
+  }
   if (steeringPolicy && resumable) registerSteeringApi(app, store, (run) => queue.canSteer(run));
   registerComputerApi(app, store, computers, () => queue.wake());
   if (memoryEnabled) registerMemoryApi(app, store, memories, capturesMemory);
@@ -218,7 +222,7 @@ export function createApi(options: Options) {
     apiVersion: 1, execution: "openjiuwen", features: [
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(hostExecutions?.canSubmit(principal) ? ["host-executions"] : []),
-      ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage"] : []),
+      ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage", "run-trajectory"] : []),
       ...(resumable && steeringPolicy && store.access.isHuman(principal.userId)
         && (principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))) ? ["run-steering"] : []),
       ...(principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat")) ? ["run-event-feed"] : []),

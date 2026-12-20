@@ -1,7 +1,7 @@
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
 import type { SubagentCommand } from "@hyperbot/core";
-import type { Subagent, GroupRouteDecision } from "@hyperbot/contracts";
+import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, TrajectoryRun } from "@hyperbot/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
@@ -26,6 +26,7 @@ import { ScheduleStore, nextScheduledAt, validWallClock, type ScheduleRecord } f
 import { ToolStore, type PreparedCall, type SavedArtifact, type ToolPause } from "./tool-store.js";
 import { openForSteering, RunSteeringStore } from "./run-steering.js";
 import { ModelUsageStore } from "./model-usage.js";
+import { TrajectoryStore } from "./trajectory.js";
 import { WorkspaceStore } from "./workspaces.js";
 import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResolution, type Artifact, type ArtifactReference, type AutomationLatestResult, type AutomationSource,
   type AutomationDelivery, type Bot, type BotEdit, type ContextSource, type ContextStrategy, type Conversation, type ConversationPage, type ConversationRunSnapshot,
@@ -178,6 +179,7 @@ export class Store implements MemoryStore {
   private readonly memories: SqliteMemories;
   private readonly steering: RunSteeringStore;
   private readonly modelUsage: ModelUsageStore;
+  private readonly trajectory: TrajectoryStore;
   private readonly agentState: ReturnType<StateFactories["agentSession"]>;
   private readonly deliveries: ResultDeliveries;
   readonly access: AccessStore;
@@ -214,6 +216,7 @@ export class Store implements MemoryStore {
       this.agentState = factories.agentSession(this.db);
       this.steering = new RunSteeringStore(this.db);
       this.modelUsage = new ModelUsageStore(this.db, policies.usagePolicy);
+      this.trajectory = new TrajectoryStore(this.db);
       this.access = new AccessStore(this.db, policies.authorization);
       this.workspaces = new WorkspaceStore(this.db, this.access);
       this.conversations = factories.conversation(this.db);
@@ -2362,6 +2365,20 @@ export class Store implements MemoryStore {
 
   usageForOwner(principal: Principal, from: number, to: number, botId?: string, groupBy?: UsageDimension) {
     return this.modelUsage.forOwner(principal.userId, principal.appId, from, to, botId, groupBy, {
+      where: `${visibleRunFilter} AND (? OR runs.group_id IS NULL)`,
+      bindings: [...visibility(principal), Number(this.features.enabled("group-chat"))],
+    });
+  }
+
+  trajectoryForRun(id: string, principal: Principal, attempt?: number): TrajectoryRun | undefined {
+    const run = this.runRecord(id);
+    if (!run || (run.groupId && !this.features.enabled("group-chat"))
+      || run.ownerId !== principal.userId || run.appId !== principal.appId || !this.visibleRun(id, principal)) return;
+    return this.trajectory.forRun(id, attempt);
+  }
+
+  trajectoryForOwner(principal: Principal, query: TrajectoryQuery): TrajectoryReport {
+    return this.trajectory.forOwner(principal.userId, principal.appId, query, {
       where: `${visibleRunFilter} AND (? OR runs.group_id IS NULL)`,
       bindings: [...visibility(principal), Number(this.features.enabled("group-chat"))],
     });

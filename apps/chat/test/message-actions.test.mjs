@@ -331,7 +331,12 @@ test("Message actions are keyboard operable and usable at mobile widths, includi
   assert.equal(await answer.locator("em").count(), 0);
   const groupId = await groupMessage.getAttribute("data-message-id");
   const toolbar = groupMessage.locator(":scope > .message-actions");
-  assert.equal(await toolbar.evaluate((node) => getComputedStyle(node).opacity), "1", "touch layout shows the toolbar");
+  // Chat replaces the log on live updates. Resolve and measure the current node in one browser task.
+  const opacity = await page.evaluate((id) => {
+    const node = document.querySelector(`#chat-log [data-message-id="${CSS.escape(id)}"] > .message-actions`);
+    return node && getComputedStyle(node).opacity;
+  }, groupId);
+  assert.equal(opacity, "1", "touch layout shows the toolbar");
   await toolbar.getByRole("button", { name: "Quote reply", exact: true }).click();
   await chip.waitFor({ state: "visible" });
   await chip.getByRole("button", { name: "Remove quote" }).click();

@@ -1,4 +1,4 @@
-import type { BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -17,9 +17,23 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/trajectory.js": [new URL("./ui/trajectory.js", import.meta.url), "text/javascript; charset=utf-8"],
   });
 
   app.get<{ Querystring: UsageQuery }>("/api/usage", ({ query, localClient }) => localClient.usage(query));
+  app.get<{ Querystring: TrajectoryQuery & { limit?: string } }>("/api/trajectory", ({ query, localClient }) => {
+    const limit = query.limit === undefined ? undefined : /^\d+$/.test(String(query.limit)) ? Number(query.limit) : undefined;
+    return localClient.trajectory({
+      ...(query.conversationId ? { conversationId: query.conversationId } : {}),
+      ...(query.groupId ? { groupId: query.groupId } : {}),
+      ...(query.botId ? { botId: query.botId } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+  });
+  app.get<{ Params: { id: string }; Querystring: { attempt?: string } }>("/api/runs/:id/trajectory", ({ params, query, localClient }) => {
+    const attempt = query.attempt === undefined ? undefined : /^\d+$/.test(query.attempt) ? Number(query.attempt) : undefined;
+    return localClient.runTrajectory(params.id, attempt);
+  });
 
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features }] = await Promise.all([client.currentUser(), client.capabilities()]);

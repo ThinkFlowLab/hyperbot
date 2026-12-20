@@ -699,3 +699,101 @@ export interface UsageQuery {
   botId?: string;
   groupBy?: UsageDimension;
 }
+
+export type TrajectorySpanKind = "model" | "tool" | "steering" | "subagent" | "worker_reconnect";
+
+export interface TrajectoryTokens {
+  status: "known" | "unknown" | "unreported";
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+}
+
+export interface TrajectorySpan {
+  id: string;
+  runId: string;
+  kind: TrajectorySpanKind;
+  category: string;
+  label: string;
+  status: string;
+  startOffsetMs: number;
+  durationMs: number;
+  tokens?: TrajectoryTokens;
+  effect?: "read" | "write" | "user_input" | "desktop" | "handoff" | null;
+  modelId?: string | null;
+  childRunId?: string | null;
+  summary?: string | null;
+}
+
+export interface TrajectoryActiveStep {
+  kind: TrajectorySpanKind;
+  category: string;
+  label: string;
+  status: string;
+  elapsedMs: number;
+  toolCount: number;
+  modelCalls: number;
+  summary?: string | null;
+}
+
+export interface TrajectoryRun {
+  runId: string;
+  botId: string;
+  botName?: string;
+  conversationId: string | null;
+  groupId: string | null;
+  parentRunId: string | null;
+  state: RunState;
+  attempt: number;
+  inputPreview: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number;
+  ttftMs: number | null;
+  modelCalls: number;
+  toolCalls: number;
+  compactionCalls: number;
+  steeringCount: number;
+  subagentCount: number;
+  tokens: { inputTokens: number; outputTokens: number; totalTokens: number };
+  childRunIds: string[];
+  activeStep: TrajectoryActiveStep | null;
+  spans: TrajectorySpan[];
+}
+
+export interface TrajectoryCategorySummary {
+  category: string;
+  kind: TrajectorySpanKind;
+  count: number;
+  durationMs: number;
+  share: number;
+}
+
+export interface TrajectorySummary {
+  runCount: number;
+  totalDurationMs: number;
+  measuredSpanMs: number;
+  avgDurationMs: number;
+  avgTtftMs: number | null;
+  totalModelCalls: number;
+  totalToolCalls: number;
+  totalCompactions: number;
+  totalSteering: number;
+  totalSubagents: number;
+  totalTokens: number;
+  slowRuns: number;
+  loopRuns: number;
+  categories: TrajectoryCategorySummary[];
+}
+
+export interface TrajectoryReport {
+  summary: TrajectorySummary;
+  runs: TrajectoryRun[];
+}
+
+export interface TrajectoryQuery {
+  conversationId?: string;
+  groupId?: string;
+  botId?: string;
+  limit?: number;
+}

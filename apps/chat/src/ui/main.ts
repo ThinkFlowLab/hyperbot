@@ -1,6 +1,6 @@
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
-  RunSummary, ScheduleOccurrence, UsageReport, WebhookCreation } from "@hyperbot/contracts";
+  RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, UsageReport, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
@@ -12,6 +12,7 @@ import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
 import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
+import { formatActiveStepBadge, formatActiveStepMeta, showTrajectory } from "./trajectory.js";
 import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOptions, configureEventStream, controls, errorMessage, formValues, h, isDone, labels, mergeRunPreview, notice, noticeError, observeEvents,
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
@@ -31,6 +32,7 @@ type Thread = Selection & {
   quote?: MessageQuote;
   pendingLinkedMessageId?: string;
   events?: EventFeed; reload?: ReturnType<typeof setTimeout>; privateRefresh: number;
+  activeSteps: Map<string, TrajectoryActiveStep>; liveStepTimer?: ReturnType<typeof setTimeout>; liveStepFetching: Set<string>;
 };
 
 const root = $("#app");
@@ -190,6 +192,7 @@ function drawNav() {
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button"><span aria-hidden="true">◷</span>Automations</button>` : ""}
       ${has("model-usage") ? '<button class="nav-item utility" data-cmd="usage" type="button"><span aria-hidden="true">∑</span>Model usage</button>' : ""}
+  ${has("run-trajectory") ? '<button class="nav-item utility" data-cmd="trajectory" type="button"><span aria-hidden="true">▤</span>Trajectory</button>' : ""}
       ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button"><span aria-hidden="true">⎋</span>Connected apps</button>` : ""}
     `;
   filterNavigation();
@@ -232,6 +235,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     messages: new Map(), runs: new Map(), source: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
     refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
+    activeSteps: new Map(), liveStepFetching: new Set(),
   };
   thread = current;
   const mobileSelection = $(".layout").classList.contains("nav-open");
@@ -863,6 +867,54 @@ async function startInbox() {
   });
 }
 
+function updateLiveStepDOM(current: Thread, runId: string) {
+  const step = current.activeSteps.get(runId);
+  const badge = document.querySelector<HTMLElement>(`[data-live-status="${CSS.escape(runId)}"]`);
+  if (badge) {
+    badge.textContent = step ? formatActiveStepBadge(step) : labels.running;
+    if (step) badge.dataset.activeStep = step.category;
+    else delete badge.dataset.activeStep;
+  }
+  const metaEl = document.querySelector<HTMLElement>(`[data-live-meta="${CSS.escape(runId)}"]`);
+  if (metaEl) {
+    const meta = step ? formatActiveStepMeta(step) : "";
+    metaEl.textContent = meta;
+    metaEl.hidden = !meta;
+  }
+}
+
+function syncLiveSteps(current: Thread) {
+  if (!has("run-trajectory") || thread !== current) return;
+  const active = [...current.runs.values()].filter((run) => run.state === "running");
+  const activeIds = new Set(active.map((r) => r.id));
+  for (const id of [...current.activeSteps.keys()]) {
+    if (!activeIds.has(id)) current.activeSteps.delete(id);
+  }
+  if (!active.length) {
+    clearTimeout(current.liveStepTimer);
+    current.liveStepTimer = undefined;
+    return;
+  }
+  for (const run of active) {
+    if (current.liveStepFetching.has(run.id)) continue;
+    current.liveStepFetching.add(run.id);
+    void api<TrajectoryRun>(`/api/runs/${segment(run.id)}/trajectory`)
+      .then((traj) => {
+        if (thread !== current || current.runs.get(run.id)?.state !== "running") return;
+        if (traj.activeStep) current.activeSteps.set(run.id, traj.activeStep);
+        else current.activeSteps.delete(run.id);
+        updateLiveStepDOM(current, run.id);
+      })
+      .catch(() => {})
+      .finally(() => { current.liveStepFetching.delete(run.id); });
+  }
+  clearTimeout(current.liveStepTimer);
+  current.liveStepTimer = setTimeout(() => {
+    current.liveStepTimer = undefined;
+    syncLiveSteps(current);
+  }, 1000);
+}
+
 function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly ArtifactReference[] = []) {
   const waiting = current.kind === "bot" && run.state === "waiting_child";
   const progress = waiting ? current.specialists?.get(run.id)?.map(s => `${s.name} (${s.role}) · ${labels[s.state]}`).join(" · ") : "";
@@ -871,10 +923,13 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
   const artifacts = (current.artifacts.get(run.id) ?? []).filter((file) => !replyFiles.some(({ id }) => id === file.id));
   const pending = owned ? current.pendingDeliveries.get(run.id) ?? [] : [];
   if (current.kind === "bot" && run.state === "succeeded" && !artifacts.length) return "";
+  const liveStep = run.state === "running" ? current.activeSteps.get(run.id) : undefined;
+  const liveMeta = liveStep ? formatActiveStepMeta(liveStep) : "";
   return `<section class="run-card" data-run-id="${h(run.id)}"><div class="run-header">
     <span class="run-stage">${h(current.kind === "group" ? nameOf(run.botId) : progress ?? "")}${stage ? ` <span class="muted">· ${stage}</span>` : ""}</span>
-    <span class="status" data-state="${h(run.state)}">${h(waiting ? "Waiting for specialist" : labels[run.state])}</span>
+    <span class="status" data-state="${h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(waiting ? "Waiting for specialist" : liveStep ? formatActiveStepBadge(liveStep) : labels[run.state])}</span>
     <div class="actions">
+      ${has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
       ${current.kind === "group" && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
         ? desktopButton(run.botId, nameOf(run.botId), run.id, undefined, runAttempt(run)) : ""}
       ${owned && has("run-steering") && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
@@ -884,6 +939,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
         ? `<button type="button" data-cmd="retry-handoff" data-id="${h(run.id)}" data-attempt="${h(run.attempt ?? 0)}">Retry handoff</button>` : ""}
       ${current.kind === "group" ? `<button type="button" data-cmd="artifacts" data-id="${h(run.id)}">Files</button>` : ""}
     </div></div>
+    ${run.state === "running" ? `<p class="muted run-live-meta" data-live-meta="${h(run.id)}"${liveMeta ? "" : " hidden"}>${h(liveMeta)}</p>` : ""}
     ${run.teamProgress ? `<p class="muted" data-team-progress>${run.teamProgress.completed} of ${run.teamProgress.total} drafts ready${run.teamProgress.unavailable ? ` · ${run.teamProgress.unavailable} unavailable` : ""}</p>` : ""}
     ${current.kind === "group" ? outputPreview(run) : ""}
     ${run.output && pending.some(({ artifactId }) => artifactId === null)
@@ -956,6 +1012,7 @@ function drawLog(current: Thread, forceScroll = false) {
   else if (focused?.dataset.messageId) messageElement(focused.dataset.messageId)?.focus({ preventScroll: true });
   else if (focused?.dataset.runAnchor) runAnchor(focused.dataset.runAnchor)?.focus({ preventScroll: true });
   pruneCopyTexts();
+  syncLiveSteps(current);
 }
 
 function quoteText({ authorName, text }: MessageQuote) {
@@ -1364,6 +1421,7 @@ async function perform(button: HTMLButtonElement) {
     case "sign-out":
       current?.upload?.abort();
       await api("/api/sign-out", {});
+      clearTimeout(current?.liveStepTimer);
       current?.events?.close();
       inboxFeed?.close();
       inboxFeed = undefined;
@@ -1435,6 +1493,17 @@ async function perform(button: HTMLButtonElement) {
       }
       break;
     case "usage": return showModelUsage();
+    case "trajectory": return showTrajectory({
+      conversationId: current?.conversationId,
+      groupId: current?.kind === "group" ? current.id : undefined,
+      botNameOf: nameOf,
+    });
+    case "run-trajectory": return showTrajectory({
+      conversationId: current?.conversationId,
+      groupId: current?.kind === "group" ? current.id : undefined,
+      focusRunId: id,
+      botNameOf: nameOf,
+    });
     case "automations": return automations(ownedBots(), overview.groups, overview.features, {
       async createConnectorTrigger(spec, reload) {
         const pending = has("connector-trigger-creation-idempotency")
@@ -2065,6 +2134,7 @@ window.addEventListener("hashchange", navigateFromHash);
 void start();
 
 window.addEventListener("pagehide", () => {
+  clearTimeout(thread?.liveStepTimer);
   thread?.events?.close();
   inboxFeed?.close();
   inboxFeed = undefined;

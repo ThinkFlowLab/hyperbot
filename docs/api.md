@@ -281,6 +281,20 @@ Possible values are `model_http_401`, `model_http_402`, `model_http_403`,
 The field is absent when the latest call lacks a recognized failure or the
 reader lacks usage access. Shared events omit it. Provider text stays private.
 
+## Run trajectory
+
+Check for the `run-trajectory` capability before displaying diagnostics.
+`GET /v1/trajectory` lists the caller's visible runs in the current
+application, most recent activity first. Filter by `conversationId`,
+`groupId` or `botId`. The default limit is 50 and the maximum is 100.
+The SDK equivalent is `client.trajectory({ conversationId, limit: 10 })`.
+
+Use `GET /v1/runs/:id/trajectory` or `client.runTrajectory(id)` for a
+single run. Omit `attempt` to select the current attempt. Pass a specific
+attempt to inspect its model and tool calls. The endpoint returns 404
+for a missing or inaccessible run. Treat diagnostic summaries as private
+even when recognized credentials are masked.
+
 ## Model usage by run
 
 `GET /v1/runs/:id/usage?attempt=0` returns totals, purpose buckets and
