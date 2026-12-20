@@ -1241,12 +1241,12 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   });
 
   const priorReply = page.locator(".message-content").filter({ has: page.getByText("The briefing was delivered.", { exact: true }) });
-  await priorReply.getByRole("button", { name: "Quote message", exact: true }).click();
+  await priorReply.getByRole("button", { name: "Quote reply", exact: true }).click();
   const composer = page.locator("#composer");
   await composer.getByText("The briefing was delivered.", { exact: true }).waitFor();
   await composer.getByRole("button", { name: "Remove quote" }).click();
   assert.equal(await composer.getByText("The briefing was delivered.", { exact: true }).count(), 0);
-  await priorReply.getByRole("button", { name: "Quote message", exact: true }).click();
+  await priorReply.getByRole("button", { name: "Quote reply", exact: true }).click();
   await message(page, "Save this reply");
   await page.getByRole("button", { name: "Go to quoted message" }).click();
   await page.waitForFunction(() => document.activeElement?.querySelector(".message-text")?.textContent === "The briefing was delivered.");
@@ -1567,7 +1567,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await inlineFile.getByRole("button", { name: `Reference ${published.name}`, exact: true }).press("Enter");
   await removeReference.waitFor();
   assert(await page.locator("#message-text").evaluate((input) => document.activeElement === input));
-  await serviceMessage.getByRole("button", { name: "Quote message", exact: true }).click();
+  await serviceMessage.getByRole("button", { name: "Quote reply", exact: true }).click();
   await composer.getByText("Message from the test service principal", { exact: true }).waitFor();
   await message(page, "Review this briefing");
   await page.getByText("Review this briefing", { exact: true }).waitFor();

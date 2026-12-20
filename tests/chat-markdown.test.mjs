@@ -115,15 +115,12 @@ test("Markdown renderer renders inline code, fenced code blocks, bold, italic, l
   assert.match(renderMarkdown("encoding\nhttps://docs.python.org/3.12/library/pathlib.html"), /encoding\n<br><a /);
 });
 
-test("Chat serves the Markdown renderer and uses it for every assistant message surface", async () => {
+test("Chat serves the Markdown renderer and renders pending and streaming replies", async () => {
   const main = await readFile(new URL("../apps/chat/src/ui/main.ts", import.meta.url), "utf8");
   const server = await readFile(new URL("../apps/chat/src/server.ts", import.meta.url), "utf8");
   assert.match(server, /"\/markdown\.js": \[new URL\("\.\/ui\/markdown\.js"/);
   assert.match(main, /data-pending-reply>\$\{renderMarkdown\(run\.output\)\}/);
   assert.match(main, /data-stream-output>\$\{renderMarkdown\(run\.outputPreview \?\? ""\)\}/);
   assert.match(main, /text\.innerHTML = renderMarkdown\(run\.outputPreview \?\? ""\)/);
-  assert.match(main, /<div class="message-text markdown">\$\{renderMarkdown\(run\.output\)\}<\/div>/);
-  assert.match(main, /message\.authorKind === "bot" \? renderMarkdown\(message\.text\) : h\(message\.text\)/);
-  // User input stays plain escaped text.
-  assert.match(main, /<div class="message-text">\$\{h\(run\.input\)\}<\/div>/);
+  // Persisted content is checked in Chromium by markdown.test.mjs and message-actions.test.mjs.
 });
