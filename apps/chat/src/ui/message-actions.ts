@@ -19,12 +19,13 @@ function item(cmd: string, id: string, label: string, extra = "") {
 }
 
 /** Hover/focus toolbar: Quote reply, Copy and the expanded ⋯ menu. `#367` can add its Copy button beside these. */
-export function messageActions(target: MessageActionTarget) {
+export function messageActions(target: MessageActionTarget, copyButton = "") {
   const id = escape(target.id);
   const menuId = `message-menu-${id}`;
   return `<div class="message-actions" role="toolbar" aria-label="Message actions" data-actions-for="${id}">
     <button class="message-action" type="button" data-cmd="quote-message" data-id="${id}" aria-label="Quote reply" title="Quote reply"><span aria-hidden="true">❝</span><span class="message-action-label">Quote reply</span></button>
     <button class="message-action" type="button" data-cmd="copy-message" data-id="${id}" aria-label="Copy text" title="Copy text"><span aria-hidden="true">⧉</span></button>
+    ${copyButton}
     <button class="message-action" type="button" data-cmd="message-menu" data-id="${id}" aria-label="More message actions" title="More actions"
       aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}"><span aria-hidden="true">⋯</span></button>
     <div class="message-menu" id="${menuId}" role="menu" aria-label="Message actions" hidden>

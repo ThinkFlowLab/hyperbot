@@ -6,6 +6,8 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, fai
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
 import { reviewGmail } from "./gmail.js";
+import { renderMarkdown } from "./markdown.js";
+import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
@@ -885,7 +887,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     ${run.teamProgress ? `<p class="muted" data-team-progress>${run.teamProgress.completed} of ${run.teamProgress.total} drafts ready${run.teamProgress.unavailable ? ` · ${run.teamProgress.unavailable} unavailable` : ""}</p>` : ""}
     ${current.kind === "group" ? outputPreview(run) : ""}
     ${run.output && pending.some(({ artifactId }) => artifactId === null)
-      ? `<p class="message-text" data-pending-reply>${h(run.output)}</p>` : ""}
+      ? `<div class="message-text markdown" data-pending-reply>${renderMarkdown(run.output)}</div>` : ""}
     ${pending.map(({ id, artifactId }) => {
       const file = artifacts.find((item) => item.id === artifactId);
       const label = artifactId ? file?.name ?? "Group file" : "Group reply";
@@ -903,7 +905,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
 function outputPreview(run: Run, botName?: string) {
   return `<div data-stream-preview="${h(run.id)}"${run.outputPreview ? "" : " hidden"}>
     ${botName ? `<div class="byline">${h(botName)}</div>` : ""}
-    <div class="message-text" data-stream-output>${h(run.outputPreview ?? "")}</div></div>`;
+    <div class="message-text markdown" data-stream-output>${renderMarkdown(run.outputPreview ?? "")}</div></div>`;
 }
 
 function updateOutputPreview(current: Thread, run: Run) {
@@ -913,10 +915,17 @@ function updateOutputPreview(current: Thread, run: Run) {
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   for (const preview of previews) {
     const text = preview.querySelector<HTMLElement>("[data-stream-output]");
-    if (text) text.textContent = run.outputPreview ?? "";
+    if (text) text.innerHTML = renderMarkdown(run.outputPreview ?? "");
     preview.hidden = !run.outputPreview;
   }
   if (nearBottom) log.scrollTop = log.scrollHeight;
+}
+
+/** Drops registry entries whose Copy buttons are no longer rendered. */
+function pruneCopyTexts() {
+  if (!copyTexts.size) return;
+  const live = new Set([...document.querySelectorAll<HTMLElement>("[data-copy-key]")].map((node) => node.dataset.copyKey));
+  for (const key of copyTexts.keys()) if (!live.has(key)) copyTexts.delete(key);
 }
 
 function drawLog(current: Thread, forceScroll = false) {
@@ -946,6 +955,7 @@ function drawLog(current: Thread, forceScroll = false) {
     .find((button) => Object.entries(focusKey).every(([key, value]) => button.dataset[key] === value))?.focus({ preventScroll: true });
   else if (focused?.dataset.messageId) messageElement(focused.dataset.messageId)?.focus({ preventScroll: true });
   else if (focused?.dataset.runAnchor) runAnchor(focused.dataset.runAnchor)?.focus({ preventScroll: true });
+  pruneCopyTexts();
 }
 
 function quoteText({ authorName, text }: MessageQuote) {
@@ -962,11 +972,31 @@ function renderQuote(current: Thread, quote?: MessageQuote) {
     : `<blockquote class="quote">${content}</blockquote>`;
 }
 
-function quoteAction(message: Message | GroupMessage | undefined, own: boolean) {
-  if (!message || !has("message-quotes")) return "";
+function quoteAction(message: Message | GroupMessage | undefined, own: boolean, copy = "") {
+  if (!message) return "";
+  // Without message quotes the #370 toolbar is not offered, but the #367 Copy button still is.
+  if (!has("message-quotes")) return copy ? `<div class="message-actions">${copy}</div>` : "";
   const state = messageState();
   return messageFlags(message) + messageActions({ id: message.id, own, pinned: state.pinned.has(message.id),
-    edited: state.edited.has(message.id), hasRequestId: !!message.runId || message.authorKind === "user" });
+    edited: state.edited.has(message.id), hasRequestId: !!message.runId || message.authorKind === "user" }, copy);
+}
+
+// Copy buttons (issue #367). The raw message text is kept in a registry keyed by the rendered button
+// rather than in the DOM, so the visible message text never includes button labels or hidden copies.
+const copyTexts = new Map<string, string>();
+// Keys are stable across redraws so keyboard focus can return to the same Copy button.
+function copyAction(key: string, text: string | null | undefined, label = "Copy message") {
+  if (!text) return "";
+  copyTexts.set(key, text);
+  return `<button class="copy-action" type="button" data-cmd="copy-message" data-copy-key="${key}"
+    aria-label="${h(label)}">Copy</button>`;
+}
+
+async function copyFromButton(button: HTMLButtonElement, text: string | undefined, what: string) {
+  const result = text === undefined ? "failed" : await copyText(text);
+  showCopyFeedback(button, result, "Copy");
+  notice(result === "copied" ? `${what} copied to the clipboard.`
+    : `Could not copy the ${what.toLowerCase()}. Your browser blocked clipboard access; select the text and copy it manually.`);
 }
 
 function messageAnchor(message?: Message | GroupMessage) {
@@ -1025,12 +1055,12 @@ function renderPrivate(current: Thread) {
         ${run.triggerSource ? `<div class="byline">${h(automationLabel(run))}</div>` : ""}
         ${renderQuote(current, source?.replyTo)}
         <div class="message-text">${h(shownText(source, run.input))}</div>
-        ${source?.artifacts?.map((file) => fileLink(file, has("run-input-artifacts"))).join("") ?? ""}${quoteAction(source, ownSource)}</div></div>`}
+        ${source?.artifacts?.map((file) => fileLink(file, has("run-input-artifacts"))).join("") ?? ""}${quoteAction(source, ownSource, copyAction(`input:${run.id}`, shownText(source, run.input)))}</div></div>`}
       ${instructions.filter((update) => !isHidden(update)).map((update) => `<div class="line own"><div ${messageAnchor(update)}>
-        <div class="byline">Task instruction</div><div class="message-text">${h(shownText(update, update.text))}</div>${quoteAction(update, true)}</div></div>`).join("")}
+        <div class="byline">Task instruction</div><div class="message-text">${h(shownText(update, update.text))}</div>${quoteAction(update, true, copyAction(`message:${update.id}`, shownText(update, update.text)))}</div></div>`).join("")}
       <div class="line answer">${threadAvatar(current)}<div ${messageAnchor(reply)}>
         ${isHidden(reply) ? '<div class="message-text muted" data-deleted-reply>Message deleted</div>'
-          : run.output ? `<div class="byline">${h(current.name)}</div>${renderQuote(current, reply?.replyTo)}<div class="message-text">${h(shownText(reply, run.output))}</div>${quoteAction(reply, false)}` :
+          : run.output ? `<div class="byline">${h(current.name)}</div>${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
           outputPreview(run, current.name)}
         ${replyFiles.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
         ${runCard(current, run, true, replyFiles)}
@@ -1058,9 +1088,9 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
         ${message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
         <time datetime="${h(message.at)}">${time(message.at)}</time></div>
         ${renderQuote(current, quote)}
-        ${message.text || shownText(message, "") ? `<div class="message-text">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${h(shownText(message, message.text))}</div>` : ""}
+        ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
-        ${quoteAction(message, mine)}
+        ${quoteAction(message, mine, copyAction(`message:${message.id}`, shownText(message, message.text)))}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
         ${runs.map((run) => runCard(current, run, mine)).join("")}</div></div></article>`;
@@ -1318,6 +1348,11 @@ async function showModelUsage() {
 async function perform(button: HTMLButtonElement) {
   const { cmd, id = "" } = button.dataset;
   const current = thread;
+  // The #367 Copy button shares data-cmd="copy-message" with the #370 toolbar/menu item; it keeps its own "Copied" feedback.
+  if (cmd === "copy-message" && button.classList.contains("copy-action")) {
+    await copyFromButton(button, copyTexts.get(button.dataset.copyKey ?? ""), "Message");
+    return;
+  }
   if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
@@ -1360,6 +1395,11 @@ async function perform(button: HTMLButtonElement) {
     case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user, profileChanged); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
+    case "copy-code": {
+      const code = button.closest(".md-code-block")?.querySelector("pre > code");
+      await copyFromButton(button, code ? codeBlockText(code) : undefined, "Code");
+      break;
+    }
     case "remove-quote":
       if (current) {
         current.quote = undefined;
@@ -1601,7 +1641,7 @@ function messageLink(current: Thread, id: string) {
   return url.href;
 }
 
-async function copyText(text: string, done: string) {
+async function copyTextWithNotice(text: string, done: string) {
   try {
     if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
     await navigator.clipboard.writeText(text);
@@ -1634,6 +1674,7 @@ function restoreOpenMessageMenu({ id, submenu, cmd, inSubmenu }: OpenMessageMenu
   const sub = menu.querySelector<HTMLElement>(":scope > .message-submenu")!;
   sub.hidden = !submenu;
   menu.querySelector('[data-cmd="message-submenu"]')?.setAttribute("aria-expanded", String(submenu));
+  placeMessageMenus(menu);
   if (cmd) {
     const scope = inSubmenu ? sub : menu;
     [...scope.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]')].find((item) => item.dataset.cmd === cmd)?.focus({ preventScroll: true });
@@ -1656,6 +1697,68 @@ function menuItems(menu: HTMLElement) {
   return [...menu.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]')];
 }
 
+/**
+ * Desktop placement for the ⋯ menu and its "More actions" submenu (issue #370).
+ * The ⋯ menu stays anchored to its toolbar (below it, aligned with the toolbar edge next to the ⋯ button);
+ * it flips above the toolbar only when it would overflow the bottom of #chat-log, and is clamped horizontally
+ * only to stay inside #chat-log. The submenu opens beside the ⋯ menu (right for Bot messages, left for the
+ * user's own), flips to the other side near the edge of #chat-log, and is bottom-aligned with the ⋯ menu so it
+ * sits next to the "More actions" row and never rises over the Quote reply / Copy toolbar.
+ * Mobile (<= 730px) keeps the CSS bottom-sheet layout untouched.
+ */
+function placeMessageMenus(menu: HTMLElement) {
+  const sub = menu.querySelector<HTMLElement>(":scope > .message-submenu");
+  for (const el of [menu, sub]) {
+    if (!el) continue;
+    for (const prop of ["left", "right", "top", "bottom"]) el.style.removeProperty(prop);
+  }
+  if (matchMedia("(max-width: 730px)").matches) return;
+  const log = $("#chat-log").getBoundingClientRect();
+  const bounds = { left: log.left + 4, right: log.right - 4, top: log.top + 4, bottom: log.bottom - 4 };
+  const setLeft = (el: HTMLElement, left: number) => {
+    const parent = el.offsetParent as HTMLElement | null;
+    if (!parent) return;
+    const base = parent.getBoundingClientRect().left + parent.clientLeft;
+    el.style.left = `${Math.round(left - base)}px`;
+    el.style.right = "auto";
+  };
+
+  // Vertical: below the toolbar by default; above it only if the menu would run past the bottom of the log.
+  const toolbar = (menu.parentElement ?? menu).getBoundingClientRect();
+  let rect = menu.getBoundingClientRect();
+  if (rect.bottom > bounds.bottom && toolbar.top - 4 - rect.height >= bounds.top) {
+    menu.style.top = "auto";
+    menu.style.bottom = "calc(100% + 4px)";
+  }
+  // Horizontal: keep the CSS anchor; only shift when the menu would leave #chat-log.
+  rect = menu.getBoundingClientRect();
+  if (rect.right > bounds.right) setLeft(menu, bounds.right - rect.width);
+  if (menu.getBoundingClientRect().left < bounds.left) setLeft(menu, bounds.left);
+
+  if (!sub || sub.hidden) return;
+  const m = menu.getBoundingClientRect();
+  const sw = sub.getBoundingClientRect().width;
+  const fitsRight = m.right + 4 + sw <= bounds.right;
+  const fitsLeft = m.left - 4 - sw >= bounds.left;
+  const preferRight = !menu.closest(".line.own");
+  const sideRight = preferRight ? fitsRight || !fitsLeft : !(fitsLeft || !fitsRight);
+  if (sideRight) {
+    sub.style.left = "calc(100% + 4px)";
+    sub.style.right = "auto";
+  } else {
+    sub.style.left = "auto";
+    sub.style.right = "calc(100% + 4px)";
+  }
+  // Bottom-align with the ⋯ menu (the "More actions" row is its last item).
+  sub.style.top = "auto";
+  sub.style.bottom = "0px";
+  const sr = sub.getBoundingClientRect();
+  if (sr.top < bounds.top) {
+    // Taller than the space above the menu bottom: keep the submenu inside the log.
+    sub.style.bottom = `${Math.round(sr.top - bounds.top)}px`;
+  }
+}
+
 function openMessageMenu(toggle: HTMLButtonElement) {
   const menu = toggle.parentElement?.querySelector<HTMLElement>(":scope > .message-menu");
   if (!menu) return;
@@ -1665,10 +1768,7 @@ function openMessageMenu(toggle: HTMLButtonElement) {
   menu.hidden = false;
   toggle.setAttribute("aria-expanded", "true");
   toggle.parentElement?.classList.add("menu-open");
-  menu.style.left = menu.style.right = "";
-  const log = $("#chat-log").getBoundingClientRect();
-  if (menu.getBoundingClientRect().right > log.right - 4) { menu.style.right = "0"; menu.style.left = "auto"; }
-  if (menu.getBoundingClientRect().left < log.left + 4) { menu.style.left = "0"; menu.style.right = "auto"; }
+  placeMessageMenus(menu);
   menuItems(menu)[0]?.focus({ preventScroll: true });
 }
 
@@ -1774,13 +1874,15 @@ async function messageAction(cmd: string, current: Thread, id: string, button: H
       const open = submenu.hidden;
       submenu.hidden = !open;
       button.setAttribute("aria-expanded", String(open));
+      const parentMenu = button.closest<HTMLElement>(".message-menu");
+      if (parentMenu) placeMessageMenus(parentMenu);
       if (open) menuItems(submenu)[0]?.focus({ preventScroll: true });
       return;
     }
     case "quote-message": case "reply-message": closeMessageMenus(); startQuote(current, id); return;
-    case "copy-message": closeMessageMenus(true); await copyText(text, "Copied message text."); return;
-    case "copy-request-id": closeMessageMenus(true); await copyText(requestIdFor(current, message), "Copied request ID."); return;
-    case "copy-message-link": closeMessageMenus(true); await copyText(messageLink(current, id), "Copied link to message."); return;
+    case "copy-message": closeMessageMenus(true); await copyTextWithNotice(text, "Copied message text."); return;
+    case "copy-request-id": closeMessageMenus(true); await copyTextWithNotice(requestIdFor(current, message), "Copied request ID."); return;
+    case "copy-message-link": closeMessageMenus(true); await copyTextWithNotice(messageLink(current, id), "Copied link to message."); return;
     case "read-aloud": {
       closeMessageMenus(true);
       if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") { notice("Read aloud is not supported by this browser."); return; }
@@ -1795,7 +1897,7 @@ async function messageAction(cmd: string, current: Thread, id: string, button: H
       if (navigator.share) {
         try { await navigator.share({ title: "Message from " + message.authorName, text, url }); }
         catch (error) { if (!(error instanceof DOMException && error.name === "AbortError")) noticeError(error); }
-      } else await copyText(message.authorName + ": " + text + "\n" + url, "Sharing is not available here, so the message and its link were copied.");
+      } else await copyTextWithNotice(message.authorName + ": " + text + "\n" + url, "Sharing is not available here, so the message and its link were copied.");
       return;
     }
     case "pin-message": {
@@ -1885,7 +1987,7 @@ document.addEventListener("keydown", (event) => {
     startQuote(thread, content.dataset.messageId!);
   } else if ((event.key === "c" || event.key === "C") && !event.ctrlKey && !event.metaKey && !event.altKey && !getSelection()?.toString()) {
     event.preventDefault();
-    void copyText(displayedMessageText(thread, content.dataset.messageId!), "Copied message text.");
+    void copyTextWithNotice(displayedMessageText(thread, content.dataset.messageId!), "Copied message text.");
   }
 }, true);
 

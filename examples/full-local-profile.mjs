@@ -10,6 +10,7 @@ export const fullLocalTools = [
   "generate_pptx",
   "sandbox_python_file",
   "computer_shell",
+  "schedule_follow_up",
 ];
 
 export async function openFullLocalBot(client, botId) {
