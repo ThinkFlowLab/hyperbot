@@ -55,7 +55,7 @@ test("HX-41 parallel Bot replies and quote routing respect current membership an
   assert.equal(prior.authorId, analyst.id);
   const open = await browserHarness(t, address);
   const { page } = await open("HX-41", `/#group/${group.id}`);
-  const quote = () => page.locator(`[data-message-id="${prior.id}"]`).getByRole("button", { name: "Quote message" });
+  const quote = () => page.locator(`[data-message-id="${prior.id}"]`).getByRole("button", { name: "Quote reply" });
   await quote().click();
   await send(page, "What supported the estimate?");
   const baseline = await eventually(async () => (await client.listGroupMessages(group.id)).find(({ text }) => text === "What supported the estimate?"));

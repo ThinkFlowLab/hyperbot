@@ -960,19 +960,22 @@ test("chat adapts when schedules and Bot memory are disabled separately from web
   await automations.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Connected apps" }).click();
   const connections = page.getByRole("dialog", { name: "Connected apps" });
+  await connections.locator("[data-show-accounts]").click();
   await connections.getByRole("button", { name: "Disconnect account" }).click();
   await connections.getByText("No connected accounts yet.", { exact: true }).waitFor();
   await connections.getByText("Local access was revoked. Check Composio to confirm the remote account was disconnected.", { exact: true }).waitFor();
   assert.equal((await sdk.listConnections())[0].status, "revoked");
   await connections.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Connected apps" }).click();
+  await connections.locator("[data-show-accounts]").click();
   const retryRevocation = connections.getByRole("button", { name: "Retry remote revocation", exact: true });
   await retryRevocation.click();
   await retryRevocation.waitFor({ state: "hidden" });
   await connections.getByText("Account disconnected. Remote revocation confirmed.", { exact: true }).waitFor();
   assert.equal(remoteRevocationAttempts, 2);
   assert.equal((await sdk.listConnections())[0].remoteRevocation, "confirmed");
-  await connections.getByRole("button", { name: "Get authorization link", exact: true }).click();
+  await connections.getByRole("button", { name: "Back to apps", exact: true }).click();
+  await connections.locator('[data-app] [data-connect-app]:not(:disabled)').first().click();
   const authorizeLink = connections.getByRole("link", { name: "Open authorization page", exact: true });
   assert.equal(await authorizeLink.getAttribute("href"), "https://connect.example.test/browser-authorization");
   const refreshLink = connections.getByRole("button", { name: "Refresh after authorizing", exact: true });
@@ -987,6 +990,7 @@ test("chat adapts when schedules and Bot memory are disabled separately from web
   assert.equal((await fetch(new URL(callback.pathname + callback.search, address))).status, 200);
   await refreshLink.click();
   await connections.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
+  await connections.locator("[data-show-accounts]").click();
   await connections.getByRole("button", { name: "Disconnect account", exact: true }).waitFor();
   assert.equal(await authorizeLink.count(), 0);
   assert.equal((await sdk.listConnections()).filter(({ status }) => status === "active").length, 1);
@@ -1237,12 +1241,12 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   });
 
   const priorReply = page.locator(".message-content").filter({ has: page.getByText("The briefing was delivered.", { exact: true }) });
-  await priorReply.getByRole("button", { name: "Quote message", exact: true }).click();
+  await priorReply.getByRole("button", { name: "Quote reply", exact: true }).click();
   const composer = page.locator("#composer");
   await composer.getByText("The briefing was delivered.", { exact: true }).waitFor();
   await composer.getByRole("button", { name: "Remove quote" }).click();
   assert.equal(await composer.getByText("The briefing was delivered.", { exact: true }).count(), 0);
-  await priorReply.getByRole("button", { name: "Quote message", exact: true }).click();
+  await priorReply.getByRole("button", { name: "Quote reply", exact: true }).click();
   await message(page, "Save this reply");
   await page.getByRole("button", { name: "Go to quoted message" }).click();
   await page.waitForFunction(() => document.activeElement?.querySelector(".message-text")?.textContent === "The briefing was delivered.");
@@ -1563,7 +1567,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await inlineFile.getByRole("button", { name: `Reference ${published.name}`, exact: true }).press("Enter");
   await removeReference.waitFor();
   assert(await page.locator("#message-text").evaluate((input) => document.activeElement === input));
-  await serviceMessage.getByRole("button", { name: "Quote message", exact: true }).click();
+  await serviceMessage.getByRole("button", { name: "Quote reply", exact: true }).click();
   await composer.getByText("Message from the test service principal", { exact: true }).waitFor();
   await message(page, "Review this briefing");
   await page.getByText("Review this briefing", { exact: true }).waitFor();

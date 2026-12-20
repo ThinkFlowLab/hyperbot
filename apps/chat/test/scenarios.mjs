@@ -44,6 +44,15 @@ async function setting(page) {
   await heading(page, "Atlas").waitFor();
   return sheet(page, "Settings", "Atlas settings");
 }
+const catalogReady = (panel) => panel.locator("[data-app-grid] [data-app]").first().waitFor({ state: "attached" });
+const appRow = (panel, slug) => panel.locator('[data-app="' + slug + '"]');
+const visibleApps = (panel) => panel.locator("[data-app-grid] [data-app]:not([hidden])");
+async function connectedAccounts(panel) {
+  const toggle = panel.locator("[data-show-accounts]");
+  if (await toggle.isVisible()) await toggle.click();
+  await panel.locator("[data-apps-accounts]").waitFor();
+  return panel;
+}
 async function expectValue(locator, expected) {
   await locator.waitFor();
   assert.equal(await locator.inputValue(), expected);
@@ -191,7 +200,7 @@ scenario("18-conversation-picker", "The history picker can return to a previous 
 scenario("19-quote-message", "A quoted message survives submission and is navigable", async (page) => {
   await send(page, "Quote this original");
   await text(page, "Completed: Quote this original").waitFor();
-  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Quote this original") }).first(), "Quote message").click();
+  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Quote this original") }).first(), "Quote reply").click();
   await send(page, "Follow-up on quote");
   await button(page, "Go to quoted message").click();
   await text(page, "Completed: Follow-up on quote").waitFor();
@@ -199,7 +208,7 @@ scenario("19-quote-message", "A quoted message survives submission and is naviga
 scenario("20-remove-quote", "Removing a quote leaves the draft text intact", async (page) => {
   await send(page, "Original message");
   await text(page, "Completed: Original message").waitFor();
-  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Original message") }).first(), "Quote message").click();
+  await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Original message") }).first(), "Quote reply").click();
   await message(page).fill("Keep this draft");
   await button(page, "Remove quote").click();
   await expectValue(message(page), "Keep this draft");
@@ -452,34 +461,38 @@ scenario("52-connectors-unconfigured", "Connected apps explains how to configure
 });
 scenario("53-filter-app", "App catalog filtering selects the matching toolkit", async (page) => {
   const panel = await sheet(page, "Connected apps");
-  await panel.locator('select[name="toolkit"]:enabled').waitFor();
+  await catalogReady(panel);
+  assert.equal(await panel.locator('select[name="toolkit"]').count(), 0);
+  assert.equal(await button(panel, "Get authorization link").count(), 0);
   await panel.getByLabel("Find an app").fill("git");
-  await expectValue(panel.getByLabel("Connect an app"), "github");
+  await appRow(panel, "github").waitFor();
+  assert.deepEqual(await visibleApps(panel).evaluateAll((rows) => rows.map((row) => row.dataset.app)), ["github"]);
 }, linked);
 scenario("54-filter-no-apps", "No matching apps disables link creation", async (page) => {
   const panel = await sheet(page, "Connected apps");
   await panel.getByLabel("Find an app").fill("no such connector");
   await text(panel, "No matching apps.").waitFor();
-  assert.equal(await button(panel, "Get authorization link").isEnabled(), false);
+  assert.equal(await visibleApps(panel).count(), 0);
+  assert.equal(await panel.locator("[data-connect-app]:visible").count(), 0);
 }, linked);
 scenario("55-composio-link", "A pending authorization updates to a verified connected account", async (page, { applyLink }) => {
   const panel = await sheet(page, "Connected apps");
-  await panel.getByLabel("Connect an app").selectOption("gmail");
-  await button(panel, "Get authorization link").click();
+  await catalogReady(panel);
+  await appRow(panel, "gmail").locator("[data-connect-app]").click();
   await panel.getByRole("link", { name: "Open authorization page" }).waitFor();
   await applyLink();
   await button(panel, "Refresh after authorizing").click();
   await text(panel, "Authorization complete. Account connected.").waitFor();
 }, { connector: true });
 scenario("56-filter-tools", "Search within a connected account's available tools", async (page) => {
-  const panel = await sheet(page, "Connected apps");
+  const panel = await connectedAccounts(await sheet(page, "Connected apps"));
   await text(panel, "Grant Bot tool access").click();
   await panel.locator('select[name="tool"]:enabled').waitFor();
   await panel.getByLabel("Find a tool").fill("fetch emails");
   await expectValue(panel.locator('select[name="tool"]'), "GMAIL_FETCH_EMAILS");
 }, linked);
 scenario("57-disconnect-app", "Disconnecting the account removes its tools", async (page) => {
-  const panel = await sheet(page, "Connected apps");
+  const panel = await connectedAccounts(await sheet(page, "Connected apps"));
   await button(panel, "Disconnect account").click();
   await text(panel, "No connected accounts yet.").waitFor();
 }, linked);
@@ -529,7 +542,7 @@ scenario("62-file-send-clears-chips", "Submitting an attachment clears the chip 
   assert.equal(await sendButton(page).isEnabled(), false);
 });
 scenario("63-no-tool-results", "No tools match, then clearing search restores authorization controls", async (page) => {
-  const panel = await sheet(page, "Connected apps");
+  const panel = await connectedAccounts(await sheet(page, "Connected apps"));
   await text(panel, "Grant Bot tool access").click();
   const filter = panel.getByLabel("Find a tool");
   await panel.locator('select[name="tool"]:enabled').waitFor();
@@ -570,10 +583,10 @@ scenario("66-mobile-connector", "App search and its empty-state guidance fit a n
   await button(page, "Open navigation").click();
   const panel = await sheet(page, "Connected apps");
   const filter = panel.getByLabel("Find an app");
-  const select = panel.getByLabel("Connect an app");
-  const filterBox = await filter.boundingBox();
-  const selectBox = await select.boundingBox();
-  assert(selectBox.y >= filterBox.y + filterBox.height);
+  await catalogReady(panel);
+  assert.equal(await panel.locator(".apps-grid").evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 1);
+  const rows = await visibleApps(panel).evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().x)));
+  assert(rows.every((x) => x === rows[0]));
   await filter.fill("unknown connector");
   await text(panel, "No matching apps.").waitFor();
   assert.equal(await panel.locator(".sheet-body").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
@@ -594,15 +607,17 @@ scenario("67-accounts-before-catalog", "Slow app catalog never blocks connected 
   let panel;
   try {
     panel = await sheet(page, "Connected apps");
-    await button(panel, "Disconnect account").waitFor();
     await text(panel, "Loading the Composio app catalog…").waitFor();
+    await connectedAccounts(panel);
+    await button(panel, "Disconnect account").waitFor();
+    await button(panel, "Back to apps").click();
     await panel.getByLabel("Find an app").fill("git");
   } finally { release.resolve(); }
-  await panel.locator('select[name="toolkit"]:enabled').waitFor();
-  await expectValue(panel.getByLabel("Connect an app"), "github");
+  await catalogReady(panel);
+  assert.deepEqual(await visibleApps(panel).evaluateAll((rows) => rows.map((row) => row.dataset.app)), ["github"]);
   await button(panel, "Close").click();
   panel = await sheet(page, "Connected apps");
-  await panel.locator('select[name="toolkit"]:enabled').waitFor();
+  await catalogReady(panel);
   assert.equal(calls, 1);
 }, { ...linked, ...signIn });
 
@@ -613,8 +628,9 @@ scenario("68-tools-on-demand", "An account only fetches available tools after op
     return route.continue();
   });
   const panel = await sheet(page, "Connected apps");
+  await catalogReady(panel);
+  await connectedAccounts(panel);
   await button(panel, "Disconnect account").waitFor();
-  await panel.locator('select[name="toolkit"]:enabled').waitFor();
   assert.equal(requests, 0);
   await text(panel, "Grant Bot tool access").click();
   await panel.locator('select[name="tool"]:enabled').waitFor();
@@ -631,10 +647,12 @@ scenario("69-catalog-failure-isolated", "A catalog error leaves existing account
   let panel;
   try {
     panel = await sheet(page, "Connected apps");
+    await connectedAccounts(panel);
     await button(panel, "Disconnect account").waitFor();
+    await button(panel, "Back to apps").click();
   } finally { release.resolve(); }
   await button(panel, "Retry loading apps").click();
-  await panel.locator('select[name="toolkit"]:enabled').waitFor();
+  await catalogReady(panel);
 }, { ...linked, ...signIn });
 
 scenario("70-catalog-background-refresh", "Cached apps stay searchable until a fresh catalog updates the open sheet", async (page, { accessKey }) => {
@@ -650,17 +668,17 @@ scenario("70-catalog-background-refresh", "Cached apps stay searchable until a f
   await submitLogin(page, accessKey);
   const panel = await sheet(page, "Connected apps");
   const filter = panel.getByLabel("Find an app");
-  const toolkits = panel.locator('select[name="toolkit"]');
+  const shown = () => visibleApps(panel).evaluateAll((rows) => rows.map((row) => row.dataset.app));
   try {
-    await panel.locator('select[name="toolkit"]:enabled').waitFor();
+    await catalogReady(panel);
     await filter.fill("git");
-    await expectValue(toolkits, "github");
-    assert.equal(await toolkits.getByRole("option", { name: "Slack" }).count(), 0);
+    assert.deepEqual(await shown(), ["github"]);
   } finally { release.resolve(); }
+  await appRow(panel, "slack").waitFor({ state: "attached" });
   await expectValue(filter, "git");
+  assert.deepEqual(await shown(), ["github"]);
   await filter.fill("slack");
-  await toolkits.getByRole("option", { name: "Slack" }).waitFor({ state: "attached" });
-  await expectValue(toolkits, "slack");
+  assert.deepEqual(await shown(), ["slack"]);
 }, { ...linked, ...signIn });
 scenario("71-navigation-search", "Navigation search filters Bots and groups and Enter opens one match", async (page) => {
   const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
@@ -722,8 +740,12 @@ scenario("75-visual-desktop", "Desktop conversation keeps message and composer c
 }, { viewport: { width: 1320, height: 900 }, screenshot: true });
 scenario("76-visual-connected-apps", "Connected apps shows accounts and a readable catalog without clipping", async (page) => {
   const panel = await sheet(page, "Connected apps");
+  await catalogReady(panel);
+  assert.equal(await panel.locator(".apps-grid").evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 2);
+  assert(await panel.evaluate((node) => node.getBoundingClientRect().width > 700));
+  assert.equal(await panel.locator(".sheet-body").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+  await connectedAccounts(panel);
   await button(panel, "Disconnect account").waitFor();
-  await panel.locator('select[name="toolkit"]:enabled').waitFor();
   assert.equal(await panel.locator(".sheet-body").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
 }, { ...linked, screenshot: true });
 

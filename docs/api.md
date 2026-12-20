@@ -46,6 +46,10 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Schedules | `GET/POST /v1/schedules`, `PATCH/DELETE /v1/schedules/:id`, `PUT /v1/schedules/:id/state`, `POST /v1/schedules/:id/run` | `listSchedules`, `createSchedule`, `updateSchedule`, `deleteSchedule`, `setScheduleEnabled`, `scheduleHistory`, `runScheduleNow` |
 | Files and delivery | `POST /v1/artifacts/uploads`, `GET /v1/artifacts/:id/image`, `/download`, `GET /v1/runs/:id/artifacts`, `/deliveries` | `uploadArtifact`, `artifactImage`, `downloadArtifact`, `listArtifacts`, `publishArtifact`, `retryResultDelivery` |
 
+### Connected app catalog
+
+`GET /v1/connectors` and `client.connectorToolkits()` return the apps that can be connected, as `ConnectorToolkit` entries: `slug`, optional `name`, and the `tools` and `triggers` allowed by a static toolkit policy (`HYPERBOT_COMPOSIO_TOOLKITS`). When the Composio project catalog is discovered instead, entries can also carry optional display metadata: `description` (a short summary) and `categories` (display labels). Providers, older catalog caches and static policy mode may omit either field, so clients should treat both as optional. Pass `?fresh=1` or `{ fresh: true }` to refresh a cached catalog.
+
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 
 ### Bot models
