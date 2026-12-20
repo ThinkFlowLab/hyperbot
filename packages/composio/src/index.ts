@@ -3,7 +3,7 @@ import { Ajv } from "ajv";
 import type { ConnectorAccount, ConnectorTransport } from "@hyperbot/core";
 import { publicConnectorAuthConfigId } from "@hyperbot/persistence/connector-gateway";
 
-import { toolkitCatalogFile, type CatalogToolkit } from "./catalog-cache.js";
+import { catalogMetadata, toolkitCatalogFile, type CatalogToolkit } from "./catalog-cache.js";
 
 export class ComposioSdkTransport implements ConnectorTransport {
   readonly triggerUpsertBinding = "composio-trigger-upsert-v1";
@@ -56,7 +56,7 @@ export class ComposioSdkTransport implements ConnectorTransport {
     let cursor: string | undefined;
     do {
       const page = await this.client.getClient().toolkits.list({ limit: 1000, cursor, sort_by: "alphabetically" }, { signal });
-      for (const item of page.items) items.set(item.slug, { slug: item.slug, name: item.name, noAuth: item.no_auth === true });
+      for (const item of page.items) items.set(item.slug, { slug: item.slug, name: item.name, noAuth: item.no_auth === true, ...catalogMetadata(item) });
       if (cursor && page.next_cursor === cursor) throw new Error("Composio did not advance the toolkit cursor");
       cursor = page.next_cursor ?? undefined;
     } while (cursor);
