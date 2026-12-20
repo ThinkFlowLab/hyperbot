@@ -606,7 +606,7 @@ export function createEventHub(muxPath: string, env: EventHubEnv = {}): EventHub
     };
   }
 
-  function reconcileSource(force = false, notifyFollower?: { tabId: string; paths: string[] }) {
+  function reconcileSource(force = false) {
     clearTimeout(syncTimer);
     syncTimer = undefined;
     if (destroyed || !leader) return;
@@ -634,21 +634,22 @@ export function createEventHub(muxPath: string, env: EventHubEnv = {}): EventHub
       return;
     }
     if (sourceConnected) {
-      notifyLocalStatus("connected", false, [...desired.keys()]);
-      if (notifyFollower) {
-        post({ type: "status", tabId, to: notifyFollower.tabId, status: "connected", reconnected: false, paths: notifyFollower.paths });
-      }
+      // One debounce window can contain multiple tabs joining existing channels.
+      // Each tab filters by path and ignores duplicate connected notifications.
+      const paths = [...desired.keys()];
+      notifyLocalStatus("connected", false, paths);
+      if (remoteTabs.size) post({ type: "status", tabId, status: "connected", reconnected: false, paths });
     }
   }
 
-  function scheduleReconcile(force = false, notifyFollower?: { tabId: string; paths: string[] }) {
+  function scheduleReconcile(force = false) {
     if (destroyed || !leader) return;
     if (force) {
       reconcileSource(true);
       return;
     }
     if (!syncTimer) {
-      syncTimer = setTimeout(() => reconcileSource(false, notifyFollower), debounceMs);
+      syncTimer = setTimeout(() => reconcileSource(), debounceMs);
     }
   }
 
@@ -746,7 +747,7 @@ export function createEventHub(muxPath: string, env: EventHubEnv = {}): EventHub
             for (const { path, cursor } of data.subs) next.set(path, cursor);
             if (next.size) remoteTabs.set(data.tabId, { subs: next, lastSeen: Date.now() });
             else remoteTabs.delete(data.tabId);
-            scheduleReconcile(false, next.size ? { tabId: data.tabId, paths: [...next.keys()] } : undefined);
+            scheduleReconcile();
           }
           break;
         case "event":
