@@ -371,3 +371,12 @@ also prevented SDK delivery testing. Run latency on the parallel Linux
 runner before the image build and gate both Docker tests on that image.
 Verify the [workflow checks](../../tests/support/ci-workloads.test.py)
 with `python tests/support/ci-workloads.test.py`.
+
+## Joining an existing Chat event stream
+
+The five-tab Chromium test timed out both in the full Chat suite and
+on its own. Two tabs subscribing to the same open channel in one
+debounce window reproduced the failure. Only the first received a
+connection status. Exercise the [shared-channel regression](../../tests/local-app-events.test.mjs)
+and browser failover with
+`node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs`.

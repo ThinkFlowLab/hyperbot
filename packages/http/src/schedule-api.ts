@@ -10,6 +10,23 @@ function isCadence(input: unknown): input is ScheduleCadence {
   return input === "once" || input === "daily" || input === "weekly" || input === "weekdays";
 }
 
+const scheduleEditFields = new Set([
+  "name", "instruction", "startAtLocal", "timeZone", "cadence", "conversationId", "groupId", "handoffBotId",
+]);
+
+function parseEditableDestination(body: object, botId: string): { conversationId?: string; groupId?: string; handoffBotId?: string } | undefined {
+  const keys = ["conversationId", "groupId", "handoffBotId"] as const;
+  for (const key of keys) {
+    const raw = value(body, key);
+    if (raw !== undefined && raw !== null && !field(body, key, 64)) return undefined;
+  }
+  const conversationId = field(body, "conversationId", 64);
+  const groupId = field(body, "groupId", 64);
+  const handoffBotId = field(body, "handoffBotId", 64);
+  if ((conversationId && groupId) || (handoffBotId && (!groupId || handoffBotId === botId))) return undefined;
+  return { conversationId, groupId, handoffBotId };
+}
+
 export function registerScheduleApi(app: FastifyInstance, store: RuntimeStore, wake: () => void, clock: () => number) {
   const { schedules } = store;
 
@@ -51,6 +68,57 @@ export function registerScheduleApi(app: FastifyInstance, store: RuntimeStore, w
     return reply.code(accepted.created ? 201 : 200).send(accepted.schedule);
   }
   app.post("/v1/schedules", create);
+  app.patch<{ Params: { id: string } }>("/v1/schedules/:id", async (request, reply) => {
+    const { id } = request.params;
+    const rule = owned(id, request);
+    if (!rule) return issue(reply, 404, "schedule_not_found");
+    const key = request.headers["idempotency-key"];
+    if (key !== undefined && !requestKey(key)) return issue(reply, 400, "invalid_idempotency_key");
+    const { body, principal } = request;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return issue(reply, 400, "invalid_schedule");
+    const keys = Object.keys(body);
+    if (!keys.length || keys.some((entry) => !scheduleEditFields.has(entry))) return issue(reply, 400, "invalid_schedule");
+    const name = Object.hasOwn(body, "name") ? field(body, "name", 100) : rule.name;
+    const instruction = Object.hasOwn(body, "instruction") ? field(body, "instruction", 8_000) : rule.instruction;
+    const startAtLocal = Object.hasOwn(body, "startAtLocal") ? field(body, "startAtLocal", 16) : rule.startAtLocal;
+    const timeZone = Object.hasOwn(body, "timeZone") ? field(body, "timeZone", 64) : rule.timeZone;
+    const rawCadence = Object.hasOwn(body, "cadence") ? value(body, "cadence") : rule.cadence;
+    const hasDestination = Object.hasOwn(body, "conversationId") || Object.hasOwn(body, "groupId") || Object.hasOwn(body, "handoffBotId");
+    const target = hasDestination ? parseEditableDestination(body, rule.botId) : {
+      conversationId: rule.conversationId ?? undefined,
+      groupId: rule.groupId ?? undefined,
+      handoffBotId: rule.handoffBotId ?? undefined,
+    };
+    if (!name || !instruction || !startAtLocal || !timeZone || !isCadence(rawCadence)
+      || !validWallClock(startAtLocal, timeZone) || !target) {
+      return issue(reply, 400, "invalid_schedule");
+    }
+    const disabled = store.features.destination(target.groupId, target.handoffBotId);
+    if (disabled) return featureUnavailable(reply, disabled);
+    if (!store.canConfigureAutomation(principal, rule.botId, target)) {
+      return issue(reply, 404, "automation_destination_unavailable");
+    }
+    const updated = schedules.update(id, {
+      name, instruction, startAtLocal, timeZone, cadence: rawCadence, ...target,
+    }, principal, clock(), key);
+    if (!updated) return issue(reply, 404, "schedule_not_found");
+    if (updated === "future") return issue(reply, 400, "schedule_must_be_in_future");
+    if (updated === "conflict") return issue(reply, 409, "idempotency_conflict");
+    return updated;
+  });
+  app.delete<{ Params: { id: string } }>("/v1/schedules/:id", async (request, reply) => {
+    if (!request.principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");
+    const key = request.headers["idempotency-key"];
+    if (key !== undefined && !requestKey(key)) return issue(reply, 400, "invalid_idempotency_key");
+    const { id } = request.params;
+    const rule = owned(id, request);
+    if (!rule) {
+      if (key !== undefined && schedules.wasDeleted(id, request.principal, key)) return reply.code(204).send();
+      return issue(reply, 404, "schedule_not_found");
+    }
+    schedules.delete(id, request.principal, key);
+    return reply.code(204).send();
+  });
   app.put<{ Params: { id: string } }>("/v1/schedules/:id/state", async (request, reply) => {
     const { id } = request.params;
     const rule = owned(id, request);

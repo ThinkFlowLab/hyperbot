@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
-import type { Schedule, ScheduleOccurrence, ScheduleSpec } from "@hyperbot/contracts";
+import type { Schedule, ScheduleCadence, ScheduleOccurrence, ScheduleSpec } from "@hyperbot/contracts";
 import type { ScheduleSource } from "@hyperbot/core";
 import type { Principal } from "./access.js";
 import type { Sqlite } from "./database.js";
@@ -84,8 +84,44 @@ function recentMissedOccurrences(spec: WallClock, firstDue: number, before: numb
   return missed;
 }
 
+export interface ScheduleUpdateSpec {
+  name: string;
+  instruction: string;
+  startAtLocal: string;
+  timeZone: string;
+  cadence: ScheduleCadence;
+  conversationId?: string;
+  groupId?: string;
+  handoffBotId?: string;
+}
+
+const receiptLimit = 1000;
+
 export class ScheduleStore implements ScheduleSource {
+  private readonly updateReceipts = new Map<string, { hash: string; schedule: Schedule }>();
+  private readonly deleteReceipts = new Set<string>();
+
   constructor(private db: Sqlite) {}
+
+  private receiptKey(principal: Pick<Principal, "userId" | "appId">, id: string, key: string): string {
+    return `${principal.userId}\0${principal.appId ?? ""}\0${id}\0${key}`;
+  }
+
+  private rememberUpdate(key: string, entry: { hash: string; schedule: Schedule }): void {
+    if (this.updateReceipts.size >= receiptLimit) {
+      const oldest = this.updateReceipts.keys().next().value;
+      if (oldest !== undefined) this.updateReceipts.delete(oldest);
+    }
+    this.updateReceipts.set(key, entry);
+  }
+
+  private rememberDelete(key: string): void {
+    if (this.deleteReceipts.size >= receiptLimit) {
+      const oldest = this.deleteReceipts.values().next().value;
+      if (oldest !== undefined) this.deleteReceipts.delete(oldest);
+    }
+    this.deleteReceipts.add(key);
+  }
 
   create(spec: ScheduleSpec, principal: Pick<Principal, "userId" | "appId">, nextDue: number, catchUp = false): Schedule {
     const id = randomUUID();
@@ -142,6 +178,60 @@ export class ScheduleStore implements ScheduleSource {
 
   setEnabled(id: string, enabled: boolean): void {
     this.db.prepare("UPDATE schedules SET enabled = ? WHERE id = ?").run(Number(enabled), id);
+  }
+
+  update(id: string, spec: ScheduleUpdateSpec, principal: Pick<Principal, "userId" | "appId">,
+         now: number, key?: string): Schedule | "future" | "conflict" | undefined {
+    const receiptId = key !== undefined ? this.receiptKey(principal, id, key) : undefined;
+    const hash = receiptId ? createHash("sha256").update(JSON.stringify([
+      spec.name, spec.instruction, spec.conversationId ?? null, spec.groupId ?? null,
+      spec.handoffBotId ?? null, spec.startAtLocal, spec.timeZone, spec.cadence,
+    ])).digest("hex") : undefined;
+    return this.db.transaction(() => {
+      const rule = this.get(id);
+      if (!rule) return undefined;
+      if (receiptId && hash) {
+        const prior = this.updateReceipts.get(receiptId);
+        if (prior) return prior.hash === hash ? this.view(rule) : "conflict";
+      }
+      const timingChanged = spec.startAtLocal !== rule.startAtLocal
+        || spec.timeZone !== rule.timeZone
+        || spec.cadence !== rule.cadence;
+      let nextDue = rule.nextDue;
+      if (timingChanged) {
+        const next = nextScheduledAt(spec, now);
+        if (next === null) return "future";
+        nextDue = next;
+      }
+      const catchUp = spec.cadence === "once" ? rule.catchUp : 0;
+      this.db.prepare(`
+        UPDATE schedules
+        SET name = ?, conversation_id = ?, group_id = ?, handoff_bot_id = ?, instruction = ?,
+            start_at_local = ?, time_zone = ?, cadence = ?, next_due = ?, catch_up = ?
+        WHERE id = ?
+      `).run(
+        spec.name, spec.conversationId ?? null, spec.groupId ?? null, spec.handoffBotId ?? null,
+        spec.instruction, spec.startAtLocal, spec.timeZone, spec.cadence, nextDue, catchUp, id,
+      );
+      const updated = this.view(this.get(id)!);
+      if (receiptId && hash) this.rememberUpdate(receiptId, { hash, schedule: updated });
+      return updated;
+    });
+  }
+
+  wasDeleted(id: string, principal: Pick<Principal, "userId" | "appId">, key: string): boolean {
+    return this.deleteReceipts.has(this.receiptKey(principal, id, key));
+  }
+
+  delete(id: string, principal?: Pick<Principal, "userId" | "appId">, key?: string): boolean {
+    return this.db.transaction(() => {
+      const rule = this.get(id);
+      if (!rule) return false;
+      this.db.prepare("DELETE FROM schedule_occurrences WHERE schedule_id = ?").run(id);
+      const deleted = Number(this.db.prepare("DELETE FROM schedules WHERE id = ?").run(id).changes) > 0;
+      if (deleted && principal && key !== undefined) this.rememberDelete(this.receiptKey(principal, id, key));
+      return deleted;
+    });
   }
 
   hasActiveRun(id: string): boolean {

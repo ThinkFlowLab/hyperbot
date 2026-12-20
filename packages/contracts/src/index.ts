@@ -210,6 +210,16 @@ export interface ScheduleSpec extends AutomationDestination {
   timeZone: string;
   cadence: ScheduleCadence;
 }
+export interface ScheduleEdit {
+  name?: string;
+  instruction?: string;
+  startAtLocal?: string;
+  timeZone?: string;
+  cadence?: ScheduleCadence;
+  conversationId?: string | null;
+  groupId?: string | null;
+  handoffBotId?: string | null;
+}
 export interface Schedule extends Omit<ScheduleSpec, keyof AutomationDestination>, SavedAutomationDestination {
   id: string;
   enabled: boolean;

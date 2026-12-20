@@ -1457,13 +1457,35 @@ async function perform(button: HTMLButtonElement) {
         await reload();
         if (pending) pendingDispatches.complete(pending);
       },
+      async updateSchedule(scheduleId, edit, reload) {
+        const pending = await pendingDispatches.prepare([overview.user.id, "update-schedule", scheduleId, edit]);
+        await api(`/api/schedules/${segment(scheduleId)}`, { ...edit, key: pending.key }, "PATCH");
+        await reload();
+        pendingDispatches.complete(pending);
+      },
+      async deleteSchedule(scheduleId, reload) {
+        const pending = await pendingDispatches.prepare([overview.user.id, "delete-schedule", scheduleId]);
+        await api(`/api/schedules/${segment(scheduleId)}?key=${encodeURIComponent(pending.key)}`, undefined, "DELETE");
+        await reload();
+        pendingDispatches.complete(pending);
+      },
+      async setupScheduleInChat(botId, prompt) {
+        await select({ kind: "bot", id: botId }, "push");
+        if (thread?.kind === "bot" && thread.id === botId) {
+          const field = $<HTMLTextAreaElement>("#message-text");
+          field.value = prompt;
+          saveDraft(thread, prompt);
+          updateSendButton(thread);
+          field.focus();
+        }
+      },
       async runSchedule(scheduleId) {
         const pending = await pendingDispatches.prepare([overview.user.id, "schedule-run", scheduleId]);
         const receipt = await api<ScheduleOccurrence>(`/api/schedules/${segment(scheduleId)}/run`, { key: pending.key });
         pendingDispatches.complete(pending);
         return receipt;
       },
-    });
+    }, undefined, undefined, current?.kind === "bot" ? current.id : undefined);
     case "connections": return has("app-connections")
       ? connections(ownedBots(), overview.groups)
       : controls("Connected apps", `<div class="sheet-body"><p>No connector provider is configured.</p>

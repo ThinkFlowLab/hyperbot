@@ -43,6 +43,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Owner memory export | `GET /v1/bots/:id/memories/export?cursor=...` | `exportMemories` |
 | Automatic Bot memory | `GET/PUT /v1/bots/:id/memory-capture` | `memoryCapture`, `setMemoryCapture` |
 | Actions | `GET /v1/actions/inbox`, `POST /v1/actions/:id/resolve` | `listActions`, `actionInbox`, `resolveAction` |
+| Schedules | `GET/POST /v1/schedules`, `PATCH/DELETE /v1/schedules/:id`, `PUT /v1/schedules/:id/state`, `POST /v1/schedules/:id/run` | `listSchedules`, `createSchedule`, `updateSchedule`, `deleteSchedule`, `setScheduleEnabled`, `scheduleHistory`, `runScheduleNow` |
 | Files and delivery | `POST /v1/artifacts/uploads`, `GET /v1/artifacts/:id/image`, `/download`, `GET /v1/runs/:id/artifacts`, `/deliveries` | `uploadArtifact`, `artifactImage`, `downloadArtifact`, `listArtifacts`, `publishArtifact`, `retryResultDelivery` |
 
 ### Connected app catalog

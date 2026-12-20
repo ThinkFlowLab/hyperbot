@@ -71,6 +71,8 @@ disableWebhook(id: string): Promise<void>;
 rotateWebhookSecret(id: string, rotation?: WebhookRotation): Promise<string>;
 createSchedule(spec: ScheduleSpec, key?: string): Promise<Schedule>;
 listSchedules(options?: { includeLatest?: boolean; }): Promise<Schedule[]>;
+updateSchedule(id: string, edit: ScheduleEdit, key?: string): Promise<Schedule>;
+deleteSchedule(id: string, key?: string): Promise<void>;
 setScheduleEnabled(id: string, enabled: boolean): Promise<Schedule>;
 scheduleHistory(id: string): Promise<ScheduleOccurrence[]>;
 runScheduleNow(id: string, key: string): Promise<ScheduleOccurrence>;
