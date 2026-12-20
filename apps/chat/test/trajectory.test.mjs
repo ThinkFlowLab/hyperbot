@@ -180,6 +180,24 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   assert(inspectorText?.includes("[REDACTED]"), "Expected inspector to show redacted marker");
   assert(!inspectorText?.includes("sk-ui-secret-do-not-show"), "Raw secret must never appear in UI inspector");
 
+  // Step inspector stays beside the waterfall and fully in view on a 1280x800 desktop viewport
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const inViewport = (locator) => locator.evaluate((n) => {
+    const r = n.getBoundingClientRect();
+    const d = n.closest("dialog");
+    return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && d.scrollTop === 0;
+  });
+  assert(await dialog.locator(".trajectory-split").evaluate((n) => getComputedStyle(n).gridTemplateColumns.split(" ").length === 2),
+    "Expected waterfall and step inspector side by side on desktop");
+  assert(await inViewport(inspector), "Expected step inspector fully visible without scrolling the dialog at 1280x800");
+  assert(await inViewport(toolRow), "Expected clicked span to stay visible at 1280x800");
+  for (const sel of [".trajectory-kpis", ".trajectory-categories", ".trajectory-filters"]) {
+    assert(await inViewport(dialog.locator(sel)), `Expected ${sel} visible at 1280x800`);
+  }
+  const inspectorBox = await inspector.boundingBox();
+  const rowsBox = await dialog.locator(".wf-rows").boundingBox();
+  assert(inspectorBox.x >= rowsBox.x + rowsBox.width, "Expected inspector to the right of the waterfall");
+
   // Clear filters restores all runs in conversation
   await dialog.locator("[data-traj-clear]").click();
   assert(await dialog.locator(".trajectory-run").count() >= 3, "Expected all runs restored after clearing filters");

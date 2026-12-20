@@ -115,7 +115,6 @@ function renderWaterfall(run: TrajectoryRun, selectedSpanId: string | null): str
         </button>`;
       }).join("")}
     </div>
-    ${renderInspector(selectedSpan)}
   </div>`;
 }
 
@@ -221,7 +220,8 @@ export async function showTrajectory(options: {
         </div>
       </section>
 
-      <section class="trajectory-section" aria-label="Runs waterfall">
+      <div class="trajectory-split">
+      <section class="trajectory-section trajectory-runs" aria-label="Runs waterfall">
         ${!filteredRuns.length
           ? `<p class="muted">${runs.length ? "No runs match the active filters." : "No runs recorded in this scope yet."}</p>`
           : `<div class="trajectory-run-list">
@@ -248,6 +248,11 @@ export async function showTrajectory(options: {
               }).join("")}
             </div>`}
       </section>
+      ${filteredRuns.length ? `<aside class="trajectory-inspector-pane" aria-label="Step details">
+        <h3>Step details</h3>
+        ${renderInspector(activeRun?.spans.find((span) => span.id === selectedSpanId) ?? activeRun?.spans[0])}
+      </aside>` : ""}
+      </div>
     `;
 
     for (const btn of body.querySelectorAll<HTMLButtonElement>("[data-traj-scope]")) {
