@@ -1,5 +1,6 @@
 import { automationServices, conversationScheduleTool, toolServices, ToolNotDispatched,
-  type BoundTool, type ToolScope } from "@hyperbot/core";
+  type BoundTool, type ToolProvider, type ToolScope } from "@hyperbot/core";
+import { persistenceServices } from "@hyperbot/persistence/ports";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 
 const offer: BoundTool = {
@@ -25,19 +26,40 @@ const offer: BoundTool = {
   },
 };
 
-export function conversationSchedulesPlugin({ botIds }: { botIds: readonly string[] }): HyperbotPlugin {
+/**
+ * Offer approved conversation follow-up schedules.
+ *
+ * With `botIds`, the listed Bots may propose follow-ups (an extension opts specific Bots in).
+ * Without `botIds`, every Bot that has `schedule_follow_up` enabled in its tool grants may propose one.
+ * The default profiles load this plugin without `botIds`.
+ */
+export function conversationSchedulesPlugin({ botIds }: { botIds?: readonly string[] } = {}): HyperbotPlugin {
   const { conversationSchedules, scheduleRunner } = automationServices;
+  const granted = botIds === undefined;
   return {
     id: "conversation-schedules", version: "1",
-    requires: [conversationSchedules, scheduleRunner],
-    contributes: [toolServices.scoped],
+    requires: granted ? [conversationSchedules, scheduleRunner, persistenceServices.store]
+      : [conversationSchedules, scheduleRunner],
+    contributes: granted ? [toolServices.scoped, toolServices.registered] : [toolServices.scoped],
     activate(host) {
-      if (!Array.isArray(botIds) || !botIds.length || botIds.some((id) => typeof id !== "string" || !/^[\w-]{1,64}$/.test(id))) {
+      if (!granted && (!Array.isArray(botIds) || !botIds.length || botIds.some((id) => typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)))) {
         throw new Error("Conversation schedules require one or more Bot IDs");
       }
-      const allowedBots = new Set(botIds);
+      const allowedBots = granted ? undefined : new Set(botIds);
       const schedules = host.require(conversationSchedules);
-      const permits = (scope: ToolScope) => allowedBots.has(scope.botId) && schedules.accepts(scope);
+      const store = granted ? host.require(persistenceServices.store) : undefined;
+      const permits = (scope: ToolScope) => (allowedBots ? allowedBots.has(scope.botId)
+        : !!store?.tools.enabled(scope.botId).has(conversationScheduleTool)) && schedules.accepts(scope);
+      if (granted) {
+        // Catalog entry only: it lists schedule_follow_up in capabilities and Bot tool grants.
+        // The scoped provider below offers and executes the tool, gated by the same grant.
+        const catalog: ToolProvider = {
+          definitions: () => [offer.definition],
+          available: () => false,
+          async execute() { throw new ToolNotDispatched("The schedule is no longer authorized."); },
+        };
+        host.contribute(toolServices.registered, catalog);
+      }
       host.contribute(toolServices.scoped, {
         definitions: (scope) => permits(scope) ? [offer] : [],
         async execute(tool, _parameters, context) {

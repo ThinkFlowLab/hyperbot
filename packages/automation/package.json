@@ -10,6 +10,7 @@
   ],
   "dependencies": {
     "@hyperbot/runtime": "workspace:*",
-    "@hyperbot/core": "workspace:*"
+    "@hyperbot/core": "workspace:*",
+    "@hyperbot/persistence": "workspace:*"
   }
 }
