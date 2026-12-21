@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { chromium } from "playwright";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
+import { launchStack } from "../../../tests/support/process.mjs";
+import { createChatApp } from "../dist/server.js";
+
+test("private settings grant one saved location and isolate shared preferences", { timeout: 60000 }, async t => {
+  const { client: admin, server } = await launchStack(t, {
+    database: ":memory:", profile: "application", model: { name: "fixture", url: "http://127.0.0.1:1/v1", key: "fixture" },
+  });
+  const user = await admin.createUser("Tester");
+  async function credentialFor(name) {
+    return admin.issueAppCredential((await admin.createApplication(name, ["bots", "groups"])).id, user.id);
+  }
+  const credential = await credentialFor("Chat");
+  const client = new HyperbotClient(server.address, credential);
+  const peer = new HyperbotClient(server.address, await credentialFor("Other app"));
+  await peer.updateOwnerMemory({ preference: "Keep separate" });
+  const bot = await client.createBot("Guide", "Assist.");
+  const conv = await client.createConversation(bot.id);
+  const accessKey = randomUUID();
+  const app = createChatApp({ baseUrl: server.address, accessKey, credential });
+  t.after(() => app.close());
+  const website = await app.listen({ host: "127.0.0.1", port: 0 });
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ geolocation: { latitude: 12, longitude: 34, accuracy: 80 } });
+  page.setDefaultTimeout(7500);
+  await page.goto(website + "/#bot/" + bot.id + "/" + conv.id);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator('#connection-state[data-status="connected"]').waitFor();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByText("Location · Off").click();
+  assert.equal(await client.botLocation(bot.id), null);
+  const locate = page.getByText("Use my current location");
+  await page.context().grantPermissions([], { origin: website });
+  await locate.click();
+  await page.getByText(/Location permission denied/).waitFor();
+  assert.equal(await client.botLocation(bot.id), null);
+  await page.getByLabel("City or place").fill("Lisbon");
+  await page.getByText("Save place", { exact: true }).click();
+  await page.getByText("Location · On").waitFor();
+  assert.equal((await client.botLocation(bot.id)).place, "Lisbon");
+  await page.context().grantPermissions(["geolocation"], { origin: website });
+  await locate.click();
+  await page.getByText(/Saved coordinates/).waitFor();
+  const saved = await client.botLocation(bot.id);
+  assert.equal(saved.precision, "coordinates");
+  assert.equal(saved.latitude, 12);
+  assert.equal(saved.accuracyMeters, 80);
+  assert.equal(await peer.botLocation(bot.id), null);
+  await assert.rejects(client.setBotLocation(bot.id, { ...saved, latitude: 91 }), { status: 400 });
+  await page.getByText("Remove location").click();
+  await page.getByText("Location · Off").waitFor();
+  assert.equal(await client.botLocation(bot.id), null);
+  await page.evaluate(() => Object.defineProperty(navigator, "geolocation", { value: undefined }));
+  await locate.click();
+  await page.getByText(/Location unavailable/).waitFor();
+  await page.getByRole("tab", { name: "Memory" }).click();
+  await page.getByText("My private Bots", { exact: true }).click();
+  await page.locator("#owner-capture").check();
+  await page.getByLabel("Preference shared with my private Bots").fill("Use metric units.");
+  await page.getByText("Save shared preference").click();
+  await page.getByText("Shared preference saved.").waitFor();
+  assert.deepEqual(await client.ownerMemory(), { capture: true, preference: "Use metric units." });
+  assert.equal((await peer.ownerMemory()).preference, "Keep separate");
+});

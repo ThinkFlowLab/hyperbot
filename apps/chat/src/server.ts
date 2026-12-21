@@ -1,4 +1,4 @@
-import type { OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -14,6 +14,7 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
     "/copy.js": [new URL("./ui/copy.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/steering.js": [new URL("./ui/steering.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/gmail.js": [new URL("./ui/gmail.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/location.js": [new URL("./ui/location.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -56,6 +57,18 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
   app.put<WithBody<{ name: string; enabled: boolean }>>("/api/bots/:id/tools", async ({ params, body, localClient: client }, reply) => {
     await client.setBotTool(params.id, body.name, body.enabled);
     return reply.code(204).send();
+  });
+  app.get<Id>("/api/bots/:id/location", async ({ params, localClient }, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return { location: await localClient.botLocation(params.id) };
+  });
+  app.put<WithBody<LocationInput>>("/api/bots/:id/location", async ({ params, localClient, body }) => {
+    await localClient.setBotLocation(params.id, body);
+    return { location: await localClient.botLocation(params.id) };
+  });
+  app.delete<Id>("/api/bots/:id/location", async ({ params, localClient }) => {
+    await localClient.setBotLocation(params.id, null);
+    return { location: null };
   });
   app.get("/api/me/memory", ({ localClient }) => localClient.ownerMemory());
   app.patch<{ Body: OwnerMemoryEdit }>("/api/me/memory", ({ body, localClient }) => localClient.updateOwnerMemory(body));
