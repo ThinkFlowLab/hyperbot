@@ -1006,3 +1006,18 @@ or pinned notes per scope. New versions replace stale vectors on subsequent
 lookups. Cold indexes fill incrementally. The lexical path stays available
 during warmup, on provider failure and after the 1.5 second search deadline.
 Restarting discards vectors. Use the external index adapter for larger stores.
+
+### Incremental idle memory capture
+
+A host can replace the default memory capture runner with
+`idleMemoryCapturePlugin(60_000)` from `@hyperbot/execution`. Register it in
+the platform override list in place of the default runner. Install a memory
+adapter and the normal Agent Core capture plugin as usual.
+
+The plugin processes new eligible owner messages after a quiet interval
+(1 ms to one day). It waits while that Bot has active runs or a recent reply.
+It uses the existing SQLite job, lease, retry policy, model budget, exact
+statement validation and conflict checker. It does not rescan old chats,
+copy tool output or reprocess deleted notes. Pausing memory cancels pending
+capture jobs. An already dispatched model request can finish, but its lease
+must still be valid before a write. The default runner remains immediate.

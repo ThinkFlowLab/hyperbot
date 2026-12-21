@@ -2101,7 +2101,7 @@ export class Store implements MemoryStore {
     this.memoryCaptureImplementation = JSON.stringify([implementation.id, implementation.version]);
   }
 
-  claimMemoryCapture(): MemoryCaptureJob | undefined {
+  claimMemoryCapture(idleMs = 0): MemoryCaptureJob | undefined {
     if (!this.memoryCaptureImplementation) return undefined;
     const now = Date.now();
     return this.db.get<MemoryCaptureJob>(`
@@ -2112,10 +2112,14 @@ export class Store implements MemoryStore {
           SELECT 1 FROM memory_capture_jobs active JOIN runs owner ON owner.id = active.run_id
           WHERE owner.bot_id = run.bot_id AND active.lease IS NOT NULL AND active.available_at > ?
         )
+        AND (? = 0 OR NOT EXISTS (
+          SELECT 1 FROM runs recent LEFT JOIN messages response ON response.run_id = recent.id
+          WHERE recent.bot_id = run.bot_id AND (recent.state IN ('queued', 'running') OR response.at > ?)
+        ))
         ORDER BY candidate.available_at, candidate.rowid LIMIT 1
       )
       RETURNING run_id AS runId, lease, attempts
-    `, randomUUID(), now + 45_000, this.memoryCaptureImplementation, now, now);
+    `, randomUUID(), now + 45_000, this.memoryCaptureImplementation, now, now, idleMs, new Date(now - idleMs).toISOString());
   }
 
   memoryCaptureSource(runId: string) {
