@@ -2295,28 +2295,40 @@ export class Store implements MemoryStore {
     return { history, previous };
   }
 
-  previousTurns(runId: string, filter: ({ query: string } | { id: string; offset?: number }) & { current?: boolean }) {
+  previousTurns(runId: string, filter: ({ query?: string; tool?: string; since?: string; until?: string } | { id: string; offset?: number }) & { current?: boolean }) {
     const scope = this.toolScope(runId);
     if (!scope?.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution) return [];
     const detail = "id" in filter;
-    const value = (detail ? filter.id : filter.query).trim();
-    if (!value || value.length > 256) return [];
+    const value = (detail ? filter.id : filter.query ?? "").trim();
+    const tool = detail ? null : filter.tool?.trim() || null;
+    const bound = (s?: string) => s === undefined ? null
+      : /^\d{4}-\d\d-\d\d(?:T.*(?:Z|[+-]\d\d:\d\d))?$/.test(s) ? Date.parse(s) : NaN;
+    const since = detail ? null : bound(filter.since), until = detail ? null : bound(filter.until);
+    if ((!value && !tool && since === null && until === null) || value.length > 256 || (tool && tool.length > 128)
+      || Number.isNaN(since) || Number.isNaN(until) || (since !== null && until !== null && since >= until)) return [];
     const offset = detail ? filter.offset ?? 0 : 0;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 64_000) return [];
-    const rows = this.db.all<Turn & { id: string }>(`
-      SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output
+    const rows = this.db.all<Turn & { id: string; at: string; attempt: number }>(`
+      SELECT r.id, request.at, r.execution_attempt AS attempt, request.text AS input, COALESCE(reply.text, r.output) AS output
       FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
       WHERE r.owner_id = ? AND r.application_id IS ? AND r.bot_id = ? AND r.conversation_id ${filter.current ? "=" : "<>"} ?
         AND r.group_id IS NULL AND r.trigger_source IS NULL AND r.state = 'succeeded' AND r.output IS NOT NULL
         AND r.memory_command = 0 AND r.rowid < (SELECT rowid FROM runs WHERE id = ?)
+        AND (? IS NULL OR request.at >= ?) AND (? IS NULL OR request.at < ?)
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM tool_calls c WHERE c.run_id = r.id
+          AND c.attempt = r.execution_attempt AND c.name = ?))
         AND ${detail ? "r.id = ?" : "instr(lower(request.text || char(10) || COALESCE(reply.text, r.output)), lower(?)) > 0"}
-      ORDER BY r.rowid DESC LIMIT 5`, scope.userId, scope.appId, scope.botId, scope.conversationId, runId, value);
+      ORDER BY r.rowid DESC LIMIT 5`, scope.userId, scope.appId, scope.botId, scope.conversationId, runId,
+      since, since === null ? null : new Date(since).toISOString(),
+      until, until === null ? null : new Date(until).toISOString(), tool, tool, value);
     function excerpt(text: string) {
       const start = Math.max(0, text.toLowerCase().indexOf(value.toLowerCase()) - 80);
       return text.slice(start, start + 320);
     }
-    return rows.map(({ id, input, output }) => {
-      if (!detail) return { id, input: excerpt(input), output: excerpt(output) };
+    return rows.map(({ id, input, output, at, attempt }) => {
+      const steps = tool ? this.db.all<{ name: string; status: string }>(
+        "SELECT name, status FROM tool_calls WHERE run_id = ? AND attempt = ? ORDER BY rowid LIMIT 32", id, attempt) : undefined;
+      if (!detail) return { id, at, input: excerpt(input), output: excerpt(output), ...(steps && { steps }) };
       const end = offset + 4000;
       const prompt = Array.from(input), reply = Array.from(output);
       return { id, input: prompt.slice(offset, end).join(""), output: reply.slice(offset, end).join(""),
