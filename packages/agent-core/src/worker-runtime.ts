@@ -38,9 +38,14 @@ function controlBudgetMs(): number {
   return seconds * 1000;
 }
 
+function readWindow(headers: Headers, id: string | null) {
+  const tokens = Number(headers.get("x-hyperbot-context-tokens"));
+  return id && headers.get("x-hyperbot-context-model") === id && Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+}
+
 export class WorkerRuntime implements AgentCoreRuntime {
   readonly usesPersistentAgent = true;
-  private workerModel?: { workerId: string; protocol: number; agentCore?: string; toolCatalog?: 1; acceptsImages?: boolean; model?: BotModel };
+  private workerModel?: { window?: number; workerId: string; protocol: number; agentCore?: string; toolCatalog?: 1; acceptsImages?: boolean; model?: BotModel };
 
   constructor(private baseUrl: URL, private token: string, private streamIdleMs = Math.max(95_000, controlBudgetMs() + 2_000)) {}
 
@@ -60,7 +65,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
       const toolCatalog = response.headers.get("x-hyperbot-tool-catalog");
       const acceptsImages = images === "0" || images === "1" ? images === "1" : undefined;
       const candidate = { id: response.headers.get("x-hyperbot-model-id"), acceptsImages };
-      this.workerModel = { workerId: state.workerId, protocol: state.protocol, acceptsImages,
+      this.workerModel = { window: readWindow(response.headers, candidate.id), workerId: state.workerId, protocol: state.protocol, acceptsImages,
         agentCore: version && /^[a-zA-Z0-9._+-]{1,64}$/.test(version) ? version : undefined,
         toolCatalog: toolCatalog === "1" ? 1 : undefined,
         model: isWorkerMessage("ModelSelection", candidate) ? candidate : undefined };
@@ -82,6 +87,22 @@ export class WorkerRuntime implements AgentCoreRuntime {
 
   defaultModel(workerId: string | undefined): BotModel | undefined {
     return this.workerModel?.workerId === workerId ? this.workerModel?.model : undefined;
+  }
+
+  async contextWindow(model: BotModel, signal: AbortSignal) {
+    const current = this.workerModel;
+    if (current?.model?.id === model.id) return current.window;
+    try {
+      const response = await fetch(new URL("/internal/v1/health", this.baseUrl), {
+        headers: { authorization: `Bearer ${this.token}`, "X-Hyperbot-Context-Model": model.id },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(1200)]), redirect: "error",
+      });
+      const state: unknown = await response.json();
+      if (response.ok && isWorkerMessage("HealthReply", state) && (!current || current.workerId === state.workerId)) {
+        return readWindow(response.headers, model.id);
+      }
+    } catch { signal.throwIfAborted(); }
+    return undefined;
   }
 
   async listModels(signal: AbortSignal): Promise<BotModelCatalog> {
