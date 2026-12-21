@@ -990,3 +990,19 @@ keep credentials server-side. Memory tags do not enforce access control.
 After building, run `node --test tests/project-memory.test.mjs`. The test
 restarts the server and Worker and checks the notes delivered to a local
 model fixture in two fresh conversations.
+
+### Managed in-process embedding index
+
+As an alternative to managing vector refresh externally, install
+`indexedSemanticMemoryPlugin(persistenceServices.memories, embedBatch)`
+from `@hyperbot/memory-semantic` with the port from `@hyperbot/persistence/ports`.
+Use a trusted local batch encoder accepting an ordered array of texts and
+an abort signal. It sees the query and up to 32 authorized notes per lookup.
+Embeddings must use one fixed dimension up to 4096. Never send text to a
+remote encoder without owner consent. No external service is enabled by default.
+
+The index caches eight visibility scopes and considers the latest 512 active
+or pinned notes per scope. New versions replace stale vectors on subsequent
+lookups. Cold indexes fill incrementally. The lexical path stays available
+during warmup, on provider failure and after the 1.5 second search deadline.
+Restarting discards vectors. Use the external index adapter for larger stores.
