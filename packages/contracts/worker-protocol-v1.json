@@ -2951,6 +2951,114 @@
       "title": "McpStdioEndpoint",
       "type": "object"
     },
+    "MemoryConsolidationReply": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "title": "Protocol",
+          "type": "integer"
+        },
+        "runId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/$defs/MemoryObservation"
+          },
+          "maxItems": 5,
+          "title": "Observations",
+          "type": "array"
+        }
+      },
+      "required": [
+        "protocol",
+        "runId",
+        "observations"
+      ],
+      "title": "MemoryConsolidationReply",
+      "type": "object"
+    },
+    "MemoryConsolidationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "title": "Protocol",
+          "type": "integer"
+        },
+        "runId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "usageHost": {
+          "$ref": "#/$defs/ModelBudgetGrant"
+        },
+        "topic": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Topic",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/MemoryEvidence"
+          },
+          "maxItems": 12,
+          "minItems": 2,
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "protocol",
+        "runId",
+        "usageHost",
+        "topic",
+        "evidence"
+      ],
+      "title": "MemoryConsolidationRequest",
+      "type": "object"
+    },
+    "MemoryEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "mentionedAt": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Mentionedat",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 640,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mentionedAt",
+        "text"
+      ],
+      "title": "MemoryEvidence",
+      "type": "object"
+    },
     "MemoryExtractionReply": {
       "additionalProperties": false,
       "properties": {
@@ -3052,6 +3160,45 @@
         "statements"
       ],
       "title": "MemoryExtractionRequest",
+      "type": "object"
+    },
+    "MemoryObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "relation": {
+          "enum": [
+            "repeated",
+            "change",
+            "conflict",
+            "related"
+          ],
+          "title": "Relation",
+          "type": "string"
+        },
+        "summary": {
+          "maxLength": 280,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "maximum": 11,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 12,
+          "minItems": 2,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "relation",
+        "summary",
+        "sources"
+      ],
+      "title": "MemoryObservation",
       "type": "object"
     },
     "MemoryRecallReply": {

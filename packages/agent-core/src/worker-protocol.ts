@@ -1,4 +1,4 @@
-import type { ModelBudgetGrant, McpConnection, McpCatalogTool, McpCatalogResource, McpCallReply, SkillResource } from "@hyperbot/core";
+import type { MemoryEvidence, MemoryObservation, ModelBudgetGrant, McpConnection, McpCatalogTool, McpCatalogResource, McpCallReply, SkillResource } from "@hyperbot/core";
 import type { BotModel, BotModelCatalog, ExecutionRequest, GroupMessage, NativeToolResume, ToolCatalogEntry, ToolDefinition, WorkerToolCall, WorkerToolReply } from "@hyperbot/contracts";
 import schema from "@hyperbot/contracts/worker-protocol-v1.json" with { type: "json" };
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -87,6 +87,8 @@ export interface WorkerMessages {
   MemoryExtractionReply: RunEnvelope & { indices: number[]; aliases?: string[][] };
   MemoryReviewRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; text: string; existing: string[] };
   MemoryReviewReply: RunEnvelope & { kind: "add" | "skip" | "replace"; index?: number };
+  MemoryConsolidationRequest: RunEnvelope & { model?: BotModel; usageHost: ModelBudgetGrant; topic: string; evidence: MemoryEvidence[] };
+  MemoryConsolidationReply: RunEnvelope & { observations: MemoryObservation[] };
   MemoryRecallRequest: RunEnvelope & { query: string; documents: string[] };
   MemoryRecallReply: RunEnvelope & { indices: number[] };
   McpDiscoverRequest: RunEnvelope & { server: McpConnection; names: readonly string[] };

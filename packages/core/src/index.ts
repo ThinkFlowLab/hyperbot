@@ -23,7 +23,16 @@ export interface ExecutionTarget {
   onOutput?(text: string, phase?: "opening"): void;
 }
 
+export type MemoryEvidence = { mentionedAt: string; text: string };
+export type MemoryObservation = {
+  relation: "repeated" | "change" | "conflict" | "related";
+  summary: string;
+  sources: number[];
+};
+
 export interface AgentRuntime {
+  consolidateMemory?(topic: string, evidence: MemoryEvidence[], signal: AbortSignal, model: BotModel | undefined,
+                     usageHost: ModelBudgetGrant): Promise<MemoryObservation[]>;
   readonly usesPersistentAgent?: boolean;
   workerId?(): Promise<string | null>;
   workerVersion?(workerId: string): { protocol: number; agentCore?: string; toolCatalog?: 1 } | undefined;
@@ -241,6 +250,8 @@ export const steeringServices = Object.freeze({
 });
 
 export interface ToolContext extends ToolScope {
+  /** Available only to opted-in private reads. The host retains the budget credentials. */
+  consolidateMemory?(topic: string, evidence: MemoryEvidence[]): Promise<MemoryObservation[]>;
   callId: string;
   signal: AbortSignal;
 }
@@ -322,6 +333,7 @@ export function toolSchemaDigest(schema: ToolDefinition["parameters"]): string {
 }
 
 export interface ScopedToolProvider {
+  readonly usesMemoryConsolidation?: boolean;
   timeoutMs?(name: string, parameters: Readonly<Record<string, unknown>>, runId: string): number | undefined;
   readonly implementation?: Readonly<ContextStrategy>;
   definitions(scope: ToolScope): readonly BoundTool[];

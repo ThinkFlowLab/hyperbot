@@ -92,6 +92,7 @@ function modelLabel(purpose: string): string {
     case "agent": return "Model (agent)";
     case "context_compaction": return "Context compaction";
     case "reply_opening": return "Reply opening";
+    case "memory_consolidation": return "Memory consolidation";
     case "memory_capture": return "Memory capture";
     default: return `Model (${purpose})`;
   }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BotModel, BotModelCatalog, ExecutionRequest, ExecutionResult, WorkerToolReply } from "@hyperbot/contracts";
-import type { AgentCoreRuntime, ExecutionTarget, ModelBudgetGrant, McpConnection, McpCatalogTool, McpCatalogResource, McpCallReply, SkillResource, SummarizeContext } from "@hyperbot/core";
+import type { AgentCoreRuntime, MemoryEvidence, ExecutionTarget, ModelBudgetGrant, McpConnection, McpCatalogTool, McpCatalogResource, McpCallReply, SkillResource, SummarizeContext } from "@hyperbot/core";
 import { ContinuationUnavailable, maxDownloadedArtifactBytes, WorkerInterrupted, WorkerUnavailable } from "@hyperbot/core";
 import { isWorkerMessage, type WorkerMessages } from "./worker-protocol.js";
 
@@ -10,6 +10,7 @@ const REQUEST_SCHEMA = {
   "history-cost": "ExecutionRequest",
   "compact-context": "CompactContextRequest",
   "extract-memory": "MemoryExtractionRequest",
+  "consolidate-memory": "MemoryConsolidationRequest",
   "review-memory": "MemoryReviewRequest",
   "recall-memory": "MemoryRecallRequest",
   "discover-skills": "SkillDiscoveryRequest",
@@ -153,6 +154,20 @@ export class WorkerRuntime implements AgentCoreRuntime {
     }
     if (result.index !== undefined) throw new Error("Unexpected Agent Core memory review target");
     return { kind: result.kind };
+  }
+
+  async consolidateMemory(topic: string, evidence: MemoryEvidence[], signal: AbortSignal, model: BotModel | undefined,
+                          usageHost: ModelBudgetGrant) {
+    const runId = randomUUID();
+    const response = await this.send("consolidate-memory", { protocol: 1, runId, topic, evidence, usageHost,
+      ...(model && { model }) }, undefined, undefined, false, signal);
+    await this.check(response);
+    const result: unknown = await response.json();
+    if (!isWorkerMessage("MemoryConsolidationReply", result) || result.runId !== runId
+      || result.observations.some(o => o.sources.some(index => index >= evidence.length))) {
+      throw new Error("Invalid Agent Core consolidation reply");
+    }
+    return result.observations;
   }
 
   async rankMemory(query: string, documents: string[], signal?: AbortSignal): Promise<number[]> {
@@ -455,7 +470,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
     const json = JSON.stringify(body);
     const audio = path === "read-attachment" && "format" in body && (body.format === "mp3" || body.format === "wav");
     const startedAt = Date.now();
-    const deadline = isStep ? undefined : AbortSignal.timeout(path === "review-memory" ? 20_000 : path === "extract-memory" ? 27_000 : path === "compact-context" ? 258_000 : path === "read-webpage" ? 24_000 : path === "download-public-file" ? 23_000 : audio ? 124_000 : path === "read-attachment" ? 21_000 : path === "load-skill" ? 7_000
+    const deadline = isStep ? undefined : AbortSignal.timeout((path === "review-memory" || path === "consolidate-memory") ? 20_000 : path === "extract-memory" ? 27_000 : path === "compact-context" ? 258_000 : path === "read-webpage" ? 24_000 : path === "download-public-file" ? 23_000 : audio ? 124_000 : path === "read-attachment" ? 21_000 : path === "load-skill" ? 7_000
         : path === "mcp-call" || path === "mcp-read-resource" ? 23_000
         : path === "mcp-discover" || path === "mcp-discover-resources" ? 13_000
         : path === "continuation" && executionId ? Math.max(8_000, controlBudgetMs() + 2_000) : 2_000);
