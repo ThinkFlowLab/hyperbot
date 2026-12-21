@@ -80,7 +80,7 @@ export function localBashToolsPlugin(options: {
             mode: mode as LocalBashMode,
             signal,
           });
-          return { content: JSON.stringify(result) };
+          return { content: shellReceipt(result) };
         },
       };
       host.contribute(toolServices.scoped, provider);
@@ -89,3 +89,33 @@ export function localBashToolsPlugin(options: {
 }
 
 export { localBash as localBashToolDefinition };
+
+// Budget the escaped envelope in bytes, including truncation metadata. Keep
+// both channels useful when a verbose command also emits diagnostics.
+function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>>): string {
+  const { stdout, stderr, ...metadata } = result;
+  const encode = (out: string, err: string) => JSON.stringify({
+    ...metadata, stdout: out, stderr: err,
+    truncation: {
+      stdout: out.length < stdout.length || stdout.endsWith("\n...[stdout truncated]"),
+      stderr: err.length < stderr.length || stderr.endsWith("\n...[stderr truncated]"),
+    },
+  });
+  const full = encode(stdout, stderr);
+  if (Buffer.byteLength(full) <= 128_000) return full;
+  const out = Array.from(stdout);
+  const err = Array.from(stderr);
+  let low = 0;
+  let high = Math.max(out.length, err.length);
+  let receipt = encode("", "");
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = encode(out.slice(0, mid).join(""), err.slice(0, mid).join(""));
+    if (Buffer.byteLength(candidate) > 128_000) high = mid - 1;
+    else {
+      receipt = candidate;
+      low = mid;
+    }
+  }
+  return receipt;
+}

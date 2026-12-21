@@ -172,3 +172,23 @@ test("model shell isolates runs, server data, environment and loopback", async t
   t.after(() => server.close());
   assert.notEqual((await run("echo test > /dev/tcp/127.0.0.1/" + server.address().port)).exitCode, 0);
 });
+
+test("oversized local_bash receipts preserve JSON and both channels", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const { content } = await provider.execute(provider.definitions()[0], {
+    command: `for ((i=0;i<14000;i++)); do printf '📚"\\n'; printf '错误\\t' >&2; done`,
+  }, { runId: "long", signal: AbortSignal.timeout(20000) });
+  assert.ok(Buffer.byteLength(content) <= 128000);
+  const receipt = JSON.parse(content);
+  if (process.platform === "linux" && receipt.status === "sandbox_unavailable") {
+    assert.match(receipt.stderr, /bubblewrap/);
+    return;
+  }
+  assert.equal(receipt.exitCode, 0);
+  assert.deepEqual(receipt.truncation, { stdout: true, stderr: true });
+  assert.match(receipt.stdout, /^📚"\n/);
+  assert.match(receipt.stderr, /^错误\t/);
+  assert.ok(receipt.stdout.isWellFormed() && receipt.stderr.isWellFormed());
+});
