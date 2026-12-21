@@ -7,6 +7,7 @@ from openjiuwen.core.session.agent import create_agent_session
 from openjiuwen.core.session.checkpointer import NoopCheckpointer
 from openjiuwen.core.single_agent import AgentCard
 
+from model_window import model_window
 from model_budget import HelperBudgetDenied, helper_model
 from reply_pacing import fast_model_config
 
@@ -14,15 +15,16 @@ from reply_pacing import fast_model_config
 PROCESSOR = "FullCompactProcessor"
 
 
-async def compact_history(request, model_name: str, api_base: str, api_key: str, *, custom_headers=None) -> str:
+async def compact_history(request, model_name: str, api_base: str, api_key: str, *, custom_headers=None, capacity=None) -> str:
     connection = request.usageHost.modelConnection if request.usageHost else None
     client_config = ModelClientConfig(client_id="hyperbot-context-compaction", client_provider="OpenAI",
                                       api_key=connection.apiKey if connection else api_key,
                                       api_base=connection.baseUrl if connection else api_base, verify_ssl=True,
                                       custom_headers=custom_headers)
     request_config = fast_model_config(model_name, max_tokens=max(2048, request.budget))
+    window = capacity or model_window(model_name)
     processor = FullCompactProcessor(FullCompactProcessorConfig(
-        messages_to_keep=0, session_memory_enabled=False, compression_call_max_tokens=24_000,
+        messages_to_keep=0, session_memory_enabled=False, compression_call_max_tokens=window * 4 // 5 if window else 24_000,
     ))
     messages = [
         (UserMessage if entry.role == "user" else AssistantMessage)(content=entry.text)

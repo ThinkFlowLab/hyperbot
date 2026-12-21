@@ -21,16 +21,26 @@ export function isContextStrategy(value: unknown): value is ContextStrategy {
 export class ContextBuilder {
   private readonly strategy: ContextStrategy;
   private readonly tokenBudget: number;
+  readonly historyLimit: number;
 
   constructor(private compressor: ContextCompressor, enabled = true) {
     if (!isContextStrategy(compressor) || typeof compressor.compact !== "function") {
       throw new Error("Context compressor requires a stable ID, version and compact implementation");
     }
     this.tokenBudget = enabled ? compressor.tokenBudget ?? 12_000 : 0;
-    if (!Number.isSafeInteger(this.tokenBudget) || this.tokenBudget < 0 || this.tokenBudget > 32_000) {
-      throw new Error("Context token budget must be an integer from 0 to 32000");
+    this.historyLimit = compressor.historyLimit ?? 32;
+    if (!Number.isSafeInteger(this.historyLimit) || this.historyLimit < 8 || this.historyLimit > 1024) {
+      throw new Error("Invalid private history limit");
+    }
+    if (!Number.isSafeInteger(this.tokenBudget) || this.tokenBudget < 0 || this.tokenBudget > 2_400_000) {
+      throw new Error("Invalid context history budget");
     }
     this.strategy = { id: compressor.id, version: compressor.version };
+  }
+
+  async forModel(model: BotModel, signal: AbortSignal, limit?: number) {
+    if (!this.tokenBudget || !this.compressor.forModel) return this;
+    return new ContextBuilder(await this.compressor.forModel(model, signal, limit));
   }
 
   get rollingStrategy(): ContextStrategy | undefined {

@@ -125,7 +125,7 @@ test("a context policy can compose the installed Agent Core summarizer", async (
   const composition = new Map(agentPlugins(() => ({
     listModels() {},
     compactContext({ sources, budget }, signal) {
-      assert.deepEqual(sources.map(({ id }) => id), history.slice(0, 6).map(({ id }) => id));
+      assert.deepEqual(sources.map(({ id }) => id), history.slice(0, -2).map(({ id }) => id));
       assert.equal(budget, 1_000);
       assert.equal(signal, control.signal);
       return "Agent Core summary";
@@ -138,7 +138,7 @@ test("a context policy can compose the installed Agent Core summarizer", async (
   assert.equal(compressor.id, "bounded-agent-core");
   const fragments = await compressor.compact(history, 5_000, control.signal);
   assert.equal(fragments[0].text, "Agent Core summary");
-  assert.deepEqual(fragments[0].sourceIds, history.slice(0, 6).map(({ id }) => id));
+  assert.deepEqual(fragments[0].sourceIds, history.slice(0, -2).map(({ id }) => id));
   assert.deepEqual(await compressor.compact(history, 5_000, control.signal, fragments[0]), fragments);
 });
 

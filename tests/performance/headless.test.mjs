@@ -292,7 +292,7 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
       change: { api: change("api"), worker: change("worker") } };
     // Keep the pressure probe outside the timed short-message workload.
     if (pairs === 5) assert.equal(provider.compactions(), 0);
-    const long = await client.sendMessage(conversations[0].id, "Baseline notes " + "x".repeat(12_000), randomUUID());
+    const long = await client.sendMessage(conversations[0].id, "Baseline notes " + "長".repeat(11_000), randomUUID());
     assert.equal((await client.waitForRun(long.id, undefined, signal)).output, expectedAnswer);
     const beforePressure = provider.compactions();
     const followup = await submit(conversations[0]);

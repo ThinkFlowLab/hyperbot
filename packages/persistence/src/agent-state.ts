@@ -1,3 +1,4 @@
+import { packSnapshot, readSnapshot, snapshotLimit } from "./agent-snapshot.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentHostEvent, AgentHostRequest, AgentHostWindowRequest } from "@hyperbot/agent-core";
@@ -87,7 +88,7 @@ export class AgentState {
     const window = this.db.get<{ value: string }>("SELECT value FROM agent_windows WHERE run_id = ? AND attempt = ? AND key = ?",
       run.id, run.attempt ?? 0, key);
     if (!window) return false;
-    const data = value(JSON.parse(window.value), "data");
+    const data = value(readSnapshot(window.value), "data");
     if (typeof data !== "string") return false;
     try {
       const ending = value(JSON.parse(data), "ending");
@@ -153,17 +154,18 @@ export class AgentState {
     switch (request.operation) {
       case "get": {
         const row = this.db.get<{ value: string }>(`SELECT value FROM agent_windows WHERE ${match}`, ...identity, key);
-        return row ? JSON.parse(row.value) : null;
+        return row ? readSnapshot(row.value) : null;
       }
       case "scan": return Object.fromEntries(this.db.all<{ key: string; value: string }>(`SELECT key, value FROM agent_windows WHERE ${prefix}`,
-        ...identity, key, key).map((row) => [row.key, JSON.parse(row.value)]));
+        ...identity, key, key).map((row) => [row.key, readSnapshot(row.value)]));
       case "delete": return Number(this.db.prepare(`DELETE FROM agent_windows WHERE ${match}`).run(...identity, key).changes);
       case "deletePrefix": return Number(this.db.prepare(`DELETE FROM agent_windows WHERE ${prefix}`).run(...identity, key, key).changes);
       case "put": case "reserve": {
         const { data, expiresIn } = request;
+        const json = encoded(data, data.encoding === "base64" ? 1_500_000 : snapshotLimit);
         const onConflict = request.operation === "put" ? "UPDATE SET value = excluded.value, expires_at = excluded.expires_at" : "NOTHING";
         const result = this.db.prepare(`INSERT INTO agent_windows VALUES (?, ?, ?, ?, ?) ON CONFLICT DO ${onConflict}`)
-          .run(...identity, key, encoded(data, 1_500_000), expiresIn == null ? null : Date.now() + expiresIn * 1_000);
+          .run(...identity, key, key.endsWith(":state") ? packSnapshot(json) : json, expiresIn == null ? null : Date.now() + expiresIn * 1_000);
         return result.changes === 1;
       }
     }

@@ -55,6 +55,10 @@ export class AgentStateBridge {
     return { grant, close: () => { this.grants.delete(token); } };
   }
 
+  hasExecutionGrant(authorization?: string): boolean {
+    return !!authorization?.startsWith("Bearer ") && this.grants.has(authorization.slice(7));
+  }
+
   apply(authorization: string | undefined, body: unknown): unknown {
     if (!authorization?.startsWith("Bearer ")) return;
     const token = authorization.slice(7);

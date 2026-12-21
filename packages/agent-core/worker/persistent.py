@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import httpx
 from openjiuwen.core.context_engine.context.context_utils import ContextUtils
+from model_window import model_window
+from openjiuwen.harness.persistent_agent.schema.protocol import TEXT_MAX_CHARS
 from openjiuwen.core.foundation.llm import (
     OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA, ModelClientConfig, ModelRequestConfig, ToolMessage, UserMessage,
 )
@@ -433,7 +435,7 @@ class HostWindowStore(BaseKVStore):
         return BasedKVStorePipeline(execute)
 
 
-def persistent_spec(request, system, model_name, api_base, api_key, native_group):
+def persistent_spec(request, system, model_name, api_base, api_key, native_group, capacity=None):
     paced = request.replyPacing == "adaptive-v1" and supports_thinking_switch(model_name) and not request.triggerSource
     card = AgentCard(id=request.bot.id, name=request.bot.name, description="Hyperbot task")
     model = TeamModelConfig(
@@ -472,7 +474,8 @@ def persistent_spec(request, system, model_name, api_base, api_key, native_group
         rails.append(RailSpec(type=HOST_HISTORY, params={}))
     if request.nativeWindowTokens is not None:
         rails.append(RailSpec(type=RESUME_WINDOW, params={}))
-        limit = (ContextUtils.resolve_context_max(model_name) if request.nativeWindowTokens == "auto"
+        limit = ((capacity or model_window(model_name) or ContextUtils.resolve_context_max(model_name))
+                 if request.nativeWindowTokens == "auto"
                  else request.nativeWindowTokens)
         window = {
             "enabled_features": {"construction", "window_management"},
@@ -613,10 +616,14 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 PermissionResponse(tool_call_id=call_id, choice="approve" if result.ok else "reject")
                 for call_id, result in results.items()))
         prefix = None
-        if (confirmation is None and group is None and os.environ.get("HYPERBOT_WORKER_HISTORY_PREFIX") == "1"
-                and request.nativeWindowTokens in (None, "auto") and request.hostHistory is None
-                and (request.history or request.historySummaries) and not is_conversation_followup(request, False)
-                and not (request.groupHistory or request.triggerSource or request.handoff or request.teamDrafts)):
+        split = (os.environ.get("HYPERBOT_WORKER_HISTORY_PREFIX") == "1"
+                 and request.nativeWindowTokens in (None, "auto")
+                 and not (request.groupHistory or request.triggerSource or request.handoff or request.teamDrafts))
+        # RequestInput bounds a single user message. Put large history in Agent
+        # Core's session instead of expanding that message or clipping history.
+        if (confirmation is None and group is None and request.hostHistory is None
+                and (split or len(query) > TEXT_MAX_CHARS)
+                and (request.history or request.historySummaries) and not is_conversation_followup(request, False)):
             # Keep volatile execution metadata intact, after the authorized history.
             data = json.loads(query)
             history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}

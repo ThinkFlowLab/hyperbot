@@ -2,12 +2,13 @@ import type { ModelBudgetGrant } from "./usage.js";
 import type { BotModel, ContextFragment, ContextModelInput, ContextSource, ContextStrategy, GroupHistoryMessage, Turn } from "@hyperbot/contracts";
 
 const maximumFragments = 8;
-const privateTurnLimit = 32;
+const privateTurnLimit = 1024;
 function fragmentLimit(history: readonly ContextSource[]): number {
   return history.every(s => s.kind === "turn") ? privateTurnLimit : maximumFragments;
 }
 const utf8 = new TextEncoder();
-export const maxRollingSummarySources = 256;
+// Raw turns per helper request. An already compacted prefix costs one message.
+export const maxRollingSummarySources = 1024;
 
 export type ContextSummary = Extract<ContextFragment, { kind: "summary" }>;
 export type SummarizeContext = (input: Readonly<{
@@ -20,6 +21,8 @@ export type SummarizeContext = (input: Readonly<{
 
 export interface ContextCompressor extends ContextStrategy {
   readonly reuseSummary?: true;
+  readonly historyLimit?: number;
+  forModel?(model: BotModel, signal: AbortSignal, limit?: number): Promise<ContextCompressor>;
   readonly tokenBudget?: number;
   compact(history: readonly ContextSource[], tokenBudget: number, signal?: AbortSignal,
           previous?: ContextSummary, model?: BotModel, usageHost?: ModelBudgetGrant): readonly ContextFragment[] | Promise<readonly ContextFragment[]>;
@@ -66,9 +69,21 @@ export class RecentTurns implements ContextCompressor {
   readonly id = "recent-turns";
   readonly version = "1";
 
-  constructor(readonly tokenBudget?: number) {}
+  constructor(readonly tokenBudget?: number, private limit = 32) {}
 
   compact(history: readonly ContextSource[], tokenBudget: number): ContextFragment[] {
+    // Account for the JSON array once. Re-encoding every prefix is quadratic
+    // on large native windows.
+    if (history.every(s => s.kind === "turn")) {
+      let size = utf8.encode('{"prior_turns":[]}').length;
+      let first = history.length;
+      while (first > 0 && history.length - first < this.limit) {
+        size += utf8.encode(JSON.stringify(history[first - 1].value)).length + Number(first < history.length);
+        if (size > tokenBudget) break;
+        first--;
+      }
+      return history.slice(first).map(({ id }) => ({ kind: "source", sourceId: id }));
+    }
     let selected: ContextFragment[] = [];
     for (const source of history.slice(-fragmentLimit(history)).reverse()) {
       const candidate: ContextFragment[] = [{ kind: "source", sourceId: source.id }, ...selected];
@@ -82,10 +97,12 @@ export class RecentTurns implements ContextCompressor {
 /** Selects authorized history for the engine and keeps the source-linked result. */
 export class RollingSummary implements ContextCompressor {
   readonly reuseSummary = true as const;
-  private readonly recent = new RecentTurns();
+  private readonly recent: RecentTurns;
 
   constructor(private summarize: SummarizeContext, readonly id = "rolling-summary", readonly version = "1",
-              readonly tokenBudget?: number, readonly minimumRecentTurns = 2) {
+              readonly tokenBudget?: number, readonly minimumRecentTurns = 2, readonly historyLimit = 32,
+              private readonly retainBytes?: number) {
+    this.recent = new RecentTurns(undefined, historyLimit);
     if (!Number.isInteger(minimumRecentTurns) || minimumRecentTurns < 1 || minimumRecentTurns > maximumFragments - 4) {
       throw new Error("Minimum recent turns must be an integer from 1 to 4");
     }
@@ -98,40 +115,52 @@ export class RollingSummary implements ContextCompressor {
     if (exact.length === history.length) return exact;
     const summaryBudget = Math.min(4_000, Math.floor(budget / 3));
     if (summaryBudget < 80) return exact;
-    if (previous && previous.sourceIds.every((id, index) => history[index]?.id === id)) {
-      const newer = history.slice(previous.sourceIds.length);
-      if (newer.length < fragmentLimit(history)) {
-        const reused: ContextFragment[] = [previous, ...newer.map(({ id }) => ({ kind: "source" as const, sourceId: id }))];
-        if (estimateContextTokens(materializeContext(history, reused)) <= budget) return reused;
-      }
+    if (!previous?.sourceIds.length || !previous.sourceIds.every((id, index) => history[index]?.id === id)) {
+      previous = undefined;
+    }
+    const newer = previous ? history.slice(previous.sourceIds.length) : history;
+    const limit = Math.min(this.historyLimit, fragmentLimit(history));
+    if (previous && newer.length < limit) {
+      const reused: ContextFragment[] = [previous, ...newer.map(({ id }) => ({ kind: "source" as const, sourceId: id }))];
+      if (estimateContextTokens(materializeContext(history, reused)) <= budget) return reused;
     }
     // Keep at least 16% of the history allowance verbatim, rounded up to
     // complete turns, while reserving space for the next three exchanges.
     const softTarget = budget - Math.floor(budget / 5);
-    const tail = history.slice(-(fragmentLimit(history) - 4));
-    const usual = this.recent.compact(tail, softTarget - summaryBudget);
-    const floor = Math.ceil(budget * 0.16);
-    const protectedTail = this.recent.compact(tail, budget - 128);
-    while (usual.length < protectedTail.length && estimateContextTokens(materializeContext(history, usual)) < floor) {
-      usual.unshift(protectedTail[protectedTail.length - usual.length - 1]!);
+    const tail = newer.slice(-(limit - 4));
+    // A fragment overflow alone should not force a lossy summary. First
+    // try the smallest prefix that leaves three free slots after packing.
+    if (exact.length === limit && history.every(s => s.kind === "turn")) {
+      const prefix = history.slice(0, history.length - tail.length);
+      if (prefix.reduce((n, s) => n + s.value.input.length + s.value.output.length, 0) <= summaryBudget) {
+        const text = "User/assistant pairs " + JSON.stringify(prefix.map(s => [s.value.input, s.value.output]));
+        const packed: ContextSummary = { kind: "summary", text, sourceIds: prefix.map(s => s.id) };
+        const selection = [packed, ...exact.slice(-tail.length)];
+        const before = estimateContextTokens({
+          history: prefix.slice(previous?.sourceIds.length ?? 0).map(s => s.value),
+          ...(previous && { historySummaries: [previous.text] }),
+        });
+        if (text.length <= summaryBudget && estimateContextTokens({ history: [], historySummaries: [text] }) < before &&
+            estimateContextTokens(materializeContext(history, selection)) <= softTarget) return selection;
+      }
     }
-    // Reclaim the summary reservation before sacrificing an entire recent turn.
+    const keep: ContextFragment[] = [];
+    const floor = this.retainBytes ?? Math.ceil(budget * 0.16);
+    const protectedTail = this.recent.compact(tail, budget - 128);
+    while (keep.length < protectedTail.length && (keep.length < this.minimumRecentTurns ||
+        estimateContextTokens(materializeContext(tail, keep)) < floor)) {
+      keep.unshift(protectedTail[protectedTail.length - keep.length - 1]!);
+    }
     // Prefer a complete exchange over a digest when even the header cannot fit.
-    const minimum = this.recent.compact(history.slice(-this.minimumRecentTurns), budget - 128);
-    const keep = minimum.length > usual.length ? minimum : usual;
     if (!keep.length && exact.length) return exact;
     const retained = estimateContextTokens(materializeContext(history, keep));
     const target = retained + 128 <= softTarget ? softTarget : budget;
-    let older = history.slice(0, history.length - keep.length).slice(-maxRollingSummarySources);
-    const covered = previous?.sourceIds.length ?? 0;
-    if (!covered || covered > older.length || !previous?.sourceIds.every((id, index) => older[index].id === id)) {
-      previous = undefined;
-      older = older.slice(-maxRollingSummarySources);
-    }
-    const sources = older.slice(previous?.sourceIds.length ?? 0);
+    // Validate the entire saved prefix before bounding the raw helper batch.
+    // A verified digest remains one message even after hundreds of exchanges.
+    const sources = newer.slice(0, newer.length - keep.length).slice(-maxRollingSummarySources);
     // Only compact the old prefix. A saved digest replaces its original
     // sources in the comparison, just as it does in the helper request.
-    const sourceIds = older.map(({ id }) => id);
+    const sourceIds = [...(previous?.sourceIds ?? []), ...sources.map(({ id }) => id)];
     const before = estimateContextTokens({
       history: sources.flatMap(s => s.kind === "turn" ? [s.value] : []),
       ...(previous && { historySummaries: [previous.text] }),
@@ -140,17 +169,6 @@ export class RollingSummary implements ContextCompressor {
       }),
     });
     const digestCost = (text: string) => estimateContextTokens({ history: [], historySummaries: [text] });
-    // If only the wire fragment count overflowed, pack a lossless transcript
-    // of the authorized prefix before spending a helper call. Never nest it.
-    if (older.every(s => s.kind === "turn") && older.reduce((n, s) => n + s.value.input.length + s.value.output.length, 0) <= summaryBudget) {
-      const pairs = older.map(s => [s.value.input, s.value.output]);
-      const text = "User/assistant pairs " + JSON.stringify(pairs);
-      const packed: ContextSummary = { kind: "summary", text, sourceIds };
-      if (text.length <= summaryBudget && digestCost(text) < before &&
-          estimateContextTokens(materializeContext(history, [packed, ...keep])) <= target) {
-        return [packed, ...keep];
-      }
-    }
     const input = { previous, sources, budget: Math.min(summaryBudget, target - retained - 32),
       ...(model && { model }), ...(usageHost && { usageHost }) };
     const text = (!sources.length && previous ? previous.text : await this.summarize(input, signal)).trim();

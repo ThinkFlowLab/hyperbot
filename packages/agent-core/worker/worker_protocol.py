@@ -126,7 +126,7 @@ class CompactContextRequest(RunRequest):
     model: ModelSelection | None = None
     usageHost: ModelBudgetGrant | None = None
     budget: int = Field(ge=80, le=4_000)
-    messages: list[CompactContextMessage] = Field(min_length=1, max_length=513)
+    messages: list[CompactContextMessage] = Field(min_length=1, max_length=2049)
 
 
 class CompactContextReply(RunRequest):
@@ -337,7 +337,7 @@ class ExecutionRequest(RunRequest):
     input: str = Field(min_length=1, max_length=64000)
     protectedInstructions: str | None = Field(default=None, min_length=1, max_length=96000)
     triggerSource: Literal["schedule", "webhook", "composio"] | None = None
-    history: list[Turn] = Field(max_length=32)
+    history: list[Turn] = Field(max_length=1024)
     historySummaries: list[Annotated[str, Field(min_length=1, max_length=4_000)]] = Field(default_factory=list, max_length=8)
     memories: list[str] = Field(max_length=5)
     groupHistory: list[GroupMessage] = Field(default_factory=list, max_length=8)
@@ -593,7 +593,7 @@ class HostSteeringReply(ProtocolModel):
 
 class HostTextWindow(ProtocolModel):
     encoding: Literal["text"]
-    data: str = Field(max_length=1_500_000)
+    data: str = Field(max_length=4_000_000)
 
 
 class HostBinaryWindow(ProtocolModel):
