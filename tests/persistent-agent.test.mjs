@@ -348,8 +348,8 @@ test("native group handoff keeps scoped context and resumes after both processes
   });
   const apiToken = "native-group-host-token-local";
   const workerToken = "native-group-worker-token-local";
-  const openWorker = () => spawnWorker(t, workerToken, { name: fixture, url: model.url, key: "loopback-fixture" });
-  let worker = await openWorker();
+  const openWorker = (python) => spawnWorker(t, workerToken, { name: fixture, url: model.url, key: "loopback-fixture" }, undefined, python);
+  let worker = await openWorker(process.env.HYPERBOT_PREVIOUS_PYTHON);
   const committedChild = Promise.withResolvers();
   const releaseFinal = Promise.withResolvers();
   let dropFinalFor;
@@ -549,8 +549,8 @@ test("native approval and attachment access are rechecked after a cold Worker an
   t.after(sendReceipt.resolve);
   const apiToken = "native-tools-base-key-local";
   const workerToken = "native-tools-worker-key-local";
-  const startWorker = () => spawnWorker(t, workerToken, { name: "persistent-tools-fixture", url: model.url, key: "loopback-fixture" });
-  let worker = await startWorker();
+  const startWorker = (python) => spawnWorker(t, workerToken, { name: "persistent-tools-fixture", url: model.url, key: "loopback-fixture" }, undefined, python);
+  let worker = await startWorker(process.env.HYPERBOT_PREVIOUS_PYTHON);
   const firstResume = Promise.withResolvers();
   const releaseResume = Promise.withResolvers();
   let block = true;

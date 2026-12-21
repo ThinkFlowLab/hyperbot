@@ -3,12 +3,27 @@
 import json
 from pathlib import Path
 import re
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class DistributionDocs(unittest.TestCase):
+    def test_worker_and_python_goals_share_one_stable_agent_core_pin(self):
+        requirements = (ROOT / "packages/agent-core/worker/requirements.txt").read_text().splitlines()
+        sdk = tomllib.loads((ROOT / "packages/python-sdk/pyproject.toml").read_text())
+        goals = sdk["project"]["optional-dependencies"]["goals"]
+
+        def pin(lines):
+            pins = [line.strip() for line in lines if re.match(r"^openjiuwen\b", line.strip(), re.I)]
+            self.assertEqual(len(pins), 1, pins)
+            dependency = pins[0]
+            self.assertRegex(dependency, r"^openjiuwen==\d+\.\d+\.\d+$")
+            return dependency
+
+        self.assertEqual(pin(requirements), pin(goals))
+
     def test_workspace_versions_match_release_and_sdk_install_example(self):
         version = json.loads((ROOT / "package.json").read_text())["version"]
         for pattern in ("packages/*/package.json", "apps/*/package.json", "examples/*/package.json"):

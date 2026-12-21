@@ -11,4 +11,4 @@ dependencies = ["httpx>=0.27,<1"]
 license = "Apache-2.0"
 
 [project.optional-dependencies]
-goals = ["openjiuwen==0.1.21"]
+goals = ["openjiuwen==0.1.23"]

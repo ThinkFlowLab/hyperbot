@@ -342,6 +342,7 @@ class HostWindowStore(BaseKVStore):
         self.run_id = run_id
         self.images = {}
         self.references = {}
+        self.resume_state = None
 
     async def image_url(self, digest):
         if digest not in self.images:
@@ -410,7 +411,12 @@ class HostWindowStore(BaseKVStore):
         return await self.host.call("reserve", key=key, data=self.pack(value), expiresIn=expiry)
 
     async def get(self, key, *, restore_images=True):
-        return await self.unpack(await self.host.call("get", key=key), restore_images=restore_images)
+        value = await self.host.call("get", key=key)
+        if self.resume_state and value and value["encoding"] == "text":
+            state_key, original, upgraded = self.resume_state
+            if key == state_key and value["data"] == original:
+                value = dict(value, data=upgraded)
+        return await self.unpack(value, restore_images=restore_images)
 
     async def exists(self, key):
         return await self.get(key) is not None
@@ -502,21 +508,50 @@ def host_client(grant):
                              follow_redirects=False, trust_env=False)
 
 
+def matches_agent_core_0_1_21(spec, fingerprint):
+    # Reconstruct the entire 0.1.21 publication only for unchanged 0.1.23 defaults.
+    defaults = {
+        "enable_model_anomaly_detection_rail": True,
+        "event_tool_types": None, "event_subagent_types": None,
+        "tool_registration_mode": "legacy", "subagent_registration_mode": "legacy",
+        "tool_call_timeouts": {"mcp": {}, "tools": {}}, "subagent_timeouts": {},
+    }
+    data = spec.model_dump(mode="json")
+    for key, default in defaults.items():
+        if key not in data or data.pop(key) != default:
+            return False
+    data["enabled_features"] = sorted(data["enabled_features"])
+    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return sha256(encoded.encode()).hexdigest() == fingerprint
+
+
 async def paused_tools(window, session_id, run_id, spec, previous_execution_id):
-    raw = await window.get(f"pa:{spec.card.id}:{session_id}:state", restore_images=False)
+    key = f"pa:{spec.card.id}:{session_id}:state"
+    raw = await window.get(key, restore_images=False)
     if raw is None:
         raise CheckpointUnavailable()
     record = SessionStateRecord.model_validate_json(raw)
     ending = record.ending
-    if ending and ending.spec_fingerprint != spec.fingerprint():
-        # A pre-telemetry continuation must match its entire original publication.
-        rails = [rail for rail in spec.rails or () if rail.type != CACHE_USAGE]
-        spec = spec.model_copy(update={"rails": rails or None})
     if (record.agent_id != spec.card.id or record.session_id != session_id or ending is None
             or ending.request_id != run_id or ending.execution_id != previous_execution_id
-            or ending.outcome != "awaiting_confirmation" or ending.spec_fingerprint != spec.fingerprint()
-            or record.interruption is None):
+            or ending.outcome != "awaiting_confirmation" or record.interruption is None):
         raise CheckpointUnavailable()
+    if ending.spec_fingerprint != spec.fingerprint():
+        # A pre-telemetry continuation must match its entire original publication.
+        rails = [rail for rail in spec.rails or () if rail.type != CACHE_USAGE]
+        for candidate in (spec, spec.model_copy(update={"rails": rails or None})):
+            if ending.spec_fingerprint == candidate.fingerprint():
+                spec = candidate
+                break
+            if matches_agent_core_0_1_21(candidate, ending.spec_fingerprint):
+                # Translate only this exact read. Native execution owns the next durable commit.
+                state = json.loads(raw)
+                state["ending"]["spec_fingerprint"] = candidate.fingerprint()
+                window.resume_state = (key, raw, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
+                spec = candidate
+                break
+        else:
+            raise CheckpointUnavailable()
     interrupted = decode_interruption(record.interruption)
     calls = []
     allowed_names = {tool.name for tool in spec.tools or ()}

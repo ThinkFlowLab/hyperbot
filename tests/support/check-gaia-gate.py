@@ -66,6 +66,8 @@ if __name__ == "__main__":
             provenance = json.loads(Path(sys.argv[1]).with_name("provenance.json").read_text())
             quality_down, cost_up = compare(baseline, result, provenance)
             failed = cost_up
+            if provenance["agent_core_version"] == "0.1.23":
+                label += "Agent Core 0.1.23. The gate accepts the 0.1.21 reference with the equivalent unlimited tool budget.\n"
             label += (f'Baseline `{baseline["commit"]}`. Fewer correct answers: {quality_down}. '
                       f'Higher weighted cost per accepted task: {cost_up}.\n')
     except (OSError, KeyError, TypeError, AttributeError, ValueError, OverflowError):

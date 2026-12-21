@@ -66,7 +66,8 @@ async def load_skill(name, markdown, resources):
 def discover_skills(query, summaries):
     """Build a bounded Symphony view over authorized metadata only."""
     from openjiuwen.core.context_engine.processor.forked.compressor.recall import BM25Index
-    from openjiuwen.symphony.discovery import DiscoverySettings, SkillFS, SkillRecord
+    from openjiuwen.symphony.config import RetrievalConfig
+    from openjiuwen.symphony.discovery import SkillFS, SkillRecord
 
     from hashlib import sha256
 
@@ -77,8 +78,11 @@ def discover_skills(query, summaries):
     ), reverse=True)
     names = tuple(summaries[i].name for i in order[:5]
                   if scores[i] > 0 or query.casefold() in documents[i].casefold())
-    settings = DiscoverySettings(context_window_tokens=4096, candidate_budget_ratio=0.125,
-                                 prompt_preferred_skills=names, max_list_entries=5)
+    settings = RetrievalConfig(
+        prompt={"context_window_tokens": 4096, "candidate_budget_ratio": 0.125,
+                "preferred_capability_ids": list(names)},
+        output={"max_list_entries": 5},
+    )
     with TemporaryDirectory(prefix="hyperbot-discovery-") as root:
         # SkillFS validates backing paths. Stage one summary manifest without mounting any operator files.
         manifest = Path(root) / "summaries.txt"

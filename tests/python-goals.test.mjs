@@ -27,11 +27,12 @@ test("a Python goal recovers verified work and completes two more rounds after r
       modelReply(response, body, { role: "assistant", content }, options);
     }
   });
-  const launch = () => launchStack(t, { model: { name: model, url: fixture.url }, database, tokens });
-  let stack = await launch();
+  const launch = (python) => launchStack(t, { python, model: { name: model, url: fixture.url }, database, tokens });
+  let stack = await launch(process.env.HYPERBOT_PREVIOUS_PYTHON);
   const bot = await stack.client.createBot("Reporter", "Calculate and report totals.");
   async function execute(mode) {
-    const { stdout } = await promisify(execFile)(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
+    const previous = mode === "start" ? process.env.HYPERBOT_PREVIOUS_PYTHON : undefined;
+    const { stdout } = await promisify(execFile)(previous ?? process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
       ["tests/support/goal-rounds.py", stack.server.address, bot.id, join(folder, "client.sqlite"), mode],
       { timeout: 38_000, env: { ...process.env, TEST_TOKEN: tokens.api, PYTHONPATH: resolve("packages/python-sdk") } });
     return JSON.parse(stdout.trim().split("\n").at(-1));

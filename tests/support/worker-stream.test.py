@@ -16,6 +16,23 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    def test_upgrade_requires_the_entire_previous_publication(self):
+        from types import SimpleNamespace
+        from persistent import matches_agent_core_0_1_21, persistent_spec
+
+        tool = SimpleNamespace(name="search", description="example tool", parameters={"type": "object"}, discovery="auto")
+        request = SimpleNamespace(bot=SimpleNamespace(name="Bot", id="bot"), replyPacing=None, runId="run",
+                                  tools=[tool], toolCatalog=None, runHooks=None, steeringRevision=None,
+                                  hostHistory=None, nativeWindowTokens="auto", nativeToolIterations=3,
+                                  nativeFinalization=None, triggerSource=None)
+        spec = persistent_spec(request, "fixture", "test", "http://127.0.0.1:1234/v1", "fixture", True)
+        # Native spec.fingerprint() for the same fixture under openjiuwen==0.1.21.
+        previous = "6148d7c8429823aeb8e38b792a217b158aa43195fef2475e20c6c236c07db320"
+        self.assertTrue(matches_agent_core_0_1_21(spec, previous))
+        for change in (dict(tools=[]), dict(system_prompt="changed"), dict(tool_registration_mode="event"),
+                       dict(enable_model_anomaly_detection_rail=False)):
+            self.assertFalse(matches_agent_core_0_1_21(spec.model_copy(update=change), previous), change)
+
     def test_native_corrections_require_a_unique_submitted_profile_reference(self):
         from memory_extraction import profile_indices
         records = ["I now use dark mode.", "I switched to email."]

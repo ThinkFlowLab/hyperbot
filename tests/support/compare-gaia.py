@@ -95,7 +95,13 @@ def regression_check(baseline, summary, provenance):
             or type(correct) is not int or not 1 <= correct <= 165 or type(units) is not int or units <= 0):
         raise ValueError("Invalid baseline")
     if baseline["settings_sha256"] != current["settings_sha256"]:
-        raise ValueError("Unmatched settings")
+        # Nightly only. b6dac42 made the existing unlimited tool budget explicit.
+        reference = dict(provenance, agent_core_version="0.1.21")
+        if reference["profile_sha256"] == "90dfcdadc3dc461c5b09e1f17c5099c027c2b41194e833984d6aafc3c2c2b31b":
+            reference["profile_sha256"] = "1249bead038f309add945061a5c9fc1b57f8bb9b1cac8a35ad62154385a91360"
+        if (provenance["agent_core_version"] != "0.1.23"
+                or pin(summary, reference)["settings_sha256"] != baseline["settings_sha256"]):
+            raise ValueError("Unmatched settings")
     # Compare exact ratios, including ties with different acceptance counts.
     return (current["correct"] < correct,
             current["weighted_tenths"] * correct > units * current["correct"])
