@@ -1,4 +1,4 @@
-import type { BotModel, ContextFragment, ContextSource, ContextStrategy } from "@hyperbot/contracts";
+import type { ExecutionRequest, BotModel, ContextFragment, ContextSource, ContextStrategy } from "@hyperbot/contracts";
 import { estimateContextTokens, materializeContext, RecentTurns, type ContextCompressor, type ContextSummary, type ModelBudgetGrant } from "@hyperbot/core";
 import { withDeadline } from "@hyperbot/runtime";
 
@@ -38,9 +38,9 @@ export class ContextBuilder {
     this.strategy = { id: compressor.id, version: compressor.version };
   }
 
-  async forModel(model: BotModel, signal: AbortSignal, limit?: number) {
+  async forModel(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest) {
     if (!this.tokenBudget || !this.compressor.forModel) return this;
-    return new ContextBuilder(await this.compressor.forModel(model, signal, limit));
+    return new ContextBuilder(await this.compressor.forModel(model, signal, limit, structuredClone(frame)));
   }
 
   get rollingStrategy(): ContextStrategy | undefined {

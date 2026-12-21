@@ -17,6 +17,22 @@ test("pressure reserves generation and headroom before the 80 percent ceiling", 
   assert.equal(policy.tokenBudget, 32000);
 });
 
+test("charge the observed fixed inputs against the smaller active window before selecting history", async t => {
+  const frame = { input: "Review this.", history: [], memories: ["Pinned note"] };
+  const policy = new NativeHistory({
+    contextWindow: async () => 128000, compactContext: assert.fail,
+    historyCost: async (request, signal) => {
+      assert.equal(signal, t.signal);
+      assert.deepEqual(request, frame);
+      return 4200;
+    },
+  });
+  const select = limit => policy.forModel({ id: "small" }, t.signal, limit, frame);
+  assert.equal((await select(16384)).tokenBudget, (13107 - 4200 - 1638) * 3);
+  assert.equal((await select(4096)).tokenBudget, 0);
+  assert.equal((await select(128000)).tokenBudget, (102400 - 4200 - 4096) * 3);
+});
+
 test("per-Bot routes resolve native, provider and unknown windows independently", { timeout: 35000 }, async t => {
   const { client } = await nativeProduct(t, () => answer("Received."), {
     models: ["deepseek-flash", "gpt-4o", { id: "custom", context_length: 32768 }, { id: "unknown", context_length: -8 }],
@@ -31,7 +47,8 @@ test("per-Bot routes resolve native, provider and unknown windows independently"
     const result = await client.waitForRun(run.id, undefined, t.signal);
     assert.equal(result.state, "succeeded", result.error);
     const snapshot = await client.runContext(run.id);
-    assert.equal(snapshot.tokenBudget, budget, modelId);
+    if (modelId === "unknown" || modelId === "deepseek-flash") assert.equal(snapshot.tokenBudget, budget, modelId);
+    else assert.ok(snapshot.tokenBudget > budget * 0.6 && snapshot.tokenBudget <= budget, modelId);
     snapshots.push(snapshot);
   }
   assert.deepEqual(await client.runContext(snapshots[0].runId), snapshots[0]);
@@ -102,7 +119,7 @@ test("switching to a smaller window summarizes the prefix and keeps recent turns
   assert.equal(summaries, 0);
   await client.updateBot(bot.id, { modelId: "compact-route" });
   const small = await send("Check the identifier.");
-  assert.equal(small.tokenBudget, 36864);
+  assert.ok(small.tokenBudget > 0 && small.tokenBudget < 36864);
   assert.ok(small.estimatedTokens <= small.tokenBudget);
   assert.match(small.modelHistory.historySummaries[0], /START-902/);
   assert.equal(small.modelHistory.history.at(-1).input, "END-346");
