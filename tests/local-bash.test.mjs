@@ -133,8 +133,62 @@ test("local_bash plugin executes under the configured workspace", async (t) => {
     signal: AbortSignal.timeout(20_000),
   });
   const body = JSON.parse(reply.content);
+  if (process.platform === "linux" && body.status === "sandbox_unavailable") {
+    assert.match(body.stderr, /bubblewrap/);
+    return;
+  }
   assert.equal(body.status, "completed");
   assert.equal(body.exitCode, 0);
   assert.match(body.stdout, /plugin-ok/);
   assert.equal(body.mode, "workspace-write");
+});
+
+test("model shell isolates runs, server data, environment and loopback", async t => {
+  const sibling = await testDirectory(t, "hyperbot-private-");
+  const files = [".env", "session.json", "hyperbot.sqlite"].map(name => join(sibling, name));
+  for (const file of files) await writeFile(file, "fixture-secret");
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const run = async (command, runId = "one", mode) => JSON.parse((await provider.execute(
+    provider.definitions()[0], { command, mode }, { runId, signal: AbortSignal.timeout(20000) },
+  )).content);
+  assert.equal((await run("echo unsafe", "one", "danger-full-access")).status, "invalid_request");
+  const first = await run("echo here > marker && pwd");
+  if (process.platform === "linux" && first.status === "sandbox_unavailable") {
+    assert.match(first.stderr, /bubblewrap/);
+    return;
+  }
+  assert.equal(first.exitCode, 0, first.stderr);
+  assert.notEqual(first.stdout.trim(), process.cwd());
+  const result = await run("cat marker; echo $HYPERBOT_TEST_PYTHON; cat " + files.map(f => JSON.stringify(f)).join(" "));
+  assert.equal(result.stdout, "here\n\n");
+  assert.notEqual(result.exitCode, 0);
+  assert.notEqual((await run("cat marker", "two")).exitCode, 0);
+  assert.notEqual((await run("touch second", "one", "read-only")).exitCode, 0);
+  const { createServer } = await import("node:net");
+  const server = createServer(socket => socket.end());
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  assert.notEqual((await run("echo test > /dev/tcp/127.0.0.1/" + server.address().port)).exitCode, 0);
+});
+
+test("oversized local_bash receipts preserve JSON and both channels", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const { content } = await provider.execute(provider.definitions()[0], {
+    command: `for ((i=0;i<14000;i++)); do printf '📚"\\n'; printf '错误\\t' >&2; done`,
+  }, { runId: "long", signal: AbortSignal.timeout(20000) });
+  assert.ok(Buffer.byteLength(content) <= 128000);
+  const receipt = JSON.parse(content);
+  if (process.platform === "linux" && receipt.status === "sandbox_unavailable") {
+    assert.match(receipt.stderr, /bubblewrap/);
+    return;
+  }
+  assert.equal(receipt.exitCode, 0);
+  assert.deepEqual(receipt.truncation, { stdout: true, stderr: true });
+  assert.match(receipt.stdout, /^📚"\n/);
+  assert.match(receipt.stderr, /^错误\t/);
+  assert.ok(receipt.stdout.isWellFormed() && receipt.stderr.isWellFormed());
 });

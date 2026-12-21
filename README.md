@@ -47,7 +47,7 @@ Set `DEEPSEEK_API_KEY` in `.env`, then run `pnpm bot:serve`. The Worker defaults
 
 ## Full local app
 
-One command starts the API, Worker, and Chat UI with web search, webpage fetch, PowerPoint, and a usable sandbox. Without Docker, Hyperbot offers `local_bash` under DeepSeek Harness OS process confinement (bubblewrap/Landlock/Seatbelt). With image `hyperbot-sandbox:python3.12`, Docker `sandbox_python` / `sandbox_bash` are also available. Computer Shell turns on when a desktop image is configured.
+One command starts the API, Worker, and Chat UI with web search, webpage fetch, PowerPoint, and a usable sandbox. Without Docker, Hyperbot offers `local_bash` under DeepSeek Harness OS process confinement (bubblewrap/Seatbelt). With image `hyperbot-sandbox:python3.12`, Docker `sandbox_python` / `sandbox_bash` are also available. Computer Shell turns on when a desktop image is configured.
 
 ```sh
 pnpm build && pnpm build:chat
@@ -55,12 +55,11 @@ cp -n .env.example .env   # set DEEPSEEK_API_KEY
 pnpm full
 ```
 
-Open the printed Chat URL and sign in with the printed access key. The launcher Bot already has `web_search` and the other bundled tools enabled. The full-local profile offers `local_bash` automatically (no extra Bot grant). Write and desktop actions still ask for approval. Set `HYPERBOT_LOCAL_WORKSPACE` to choose the writable root for `local_bash` (default: process cwd). If no OS sandbox is usable, `local_bash` fails closed and does not run unconfined.
+Open the printed Chat URL and sign in with the printed access key. The launcher Bot already has `web_search` and the other bundled tools enabled. The full-local profile offers `local_bash` automatically (no extra Bot grant). Write and desktop actions still ask for approval. Each run gets an offline scratch directory, removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
 
 Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
 
-The full-local profile registers `localBashToolsPlugin` from `@hyperbot/sandbox`, so `pnpm full` offers `local_bash`. Other profiles do not offer it unless one of their extensions registers that plugin. It reuses DeepSeek Harness local process confinement (`@deepseek-ai/dsh-sandbox-local`): Linux bubblewrap or Landlock, macOS Seatbelt, or a Windows restricted token. Default mode is `workspace-write`. If no OS sandbox is usable, the tool fails closed and does not run unconfined. Set `HYPERBOT_LOCAL_WORKSPACE` to the writable root (defaults to the process working directory). Docker `sandbox_python` / `sandbox_bash` remain available when the image is present.
-When the Docker sandbox image is not installed, a profile can still offer `local_bash` by registering `localBashToolsPlugin` from `@hyperbot/sandbox` in a profile extension. Default profiles do not offer it. It reuses DeepSeek Harness local process confinement (`@deepseek-ai/dsh-sandbox-local`): Linux bubblewrap or Landlock, macOS Seatbelt, or a Windows restricted token. Default mode is `workspace-write`. If no OS sandbox is usable, the tool fails closed and does not run unconfined. Set `HYPERBOT_LOCAL_WORKSPACE` to the writable root (defaults to the process working directory). Docker `sandbox_python` / `sandbox_bash` remain available when the image is present.
+Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The plugin requires Linux bubblewrap or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.
 
 ## Plugins
 
