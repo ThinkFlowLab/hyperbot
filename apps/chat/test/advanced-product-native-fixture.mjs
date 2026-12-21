@@ -1,3 +1,4 @@
+import { historyOf } from "../../../tests/support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -81,6 +82,7 @@ export function modelTurn(body) {
     return { current_request: content };
   }
   const context = body.messages.filter(({ role }) => role === "user").map(({ content }) => contextOf(content)).filter(Boolean);
+  if (context.at(-1)?.current_request) Object.assign(context.at(-1), historyOf(body.messages));
   return {
     context: context.findLast((turn) => turn.input_artifacts?.length) ?? context.at(-1), contextTurns: context,
     results: body.messages.filter(({ role }) => role === "tool"),

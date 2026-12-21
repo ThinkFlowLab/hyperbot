@@ -7,7 +7,6 @@ from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 import json
-import os
 import re
 from urllib.parse import urlparse
 
@@ -38,6 +37,7 @@ from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig,
 from conversation_followup import (
     FOLLOWUP_RAIL, ConversationFollowupRail, followup_text, is_conversation_followup,
 )
+from history_prefix import history_text, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import HostGroupChat, native_message
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
@@ -232,6 +232,8 @@ class CacheUsageRail(DeepAgentRail):
         self.host = context.ports.budget
         self.session = context.session
         self.prefix = context.extras.get(CACHE_USAGE)
+        self.request, self.spec, _, grant, resumed = context.extras[HOST_HISTORY]
+        self.observe = not (resumed or grant.modelConnection or grant.groupId or is_conversation_followup(self.request, False))
 
     async def before_invoke(self, _ctx):
         if self.prefix:
@@ -239,9 +241,15 @@ class CacheUsageRail(DeepAgentRail):
             self.prefix = None
 
     async def after_model_call(self, ctx):
+        if self.observe:
+            self.observe = False
+            observe_layout(self.request, self.spec.system_prompt, ctx.inputs.messages, ctx.inputs.tools)
         call = ctx.extra.get("_persistent_model_call_id")
         if call:
-            self.host.usage_details[call] = measured_cache(getattr(ctx.inputs.response, "usage_metadata", None))
+            self.host.usage_details[call] = {
+                **measured_cache(getattr(ctx.inputs.response, "usage_metadata", None)),
+                "prefix": prefix_shape(self.request, ctx.inputs.messages, ctx.inputs.tools),
+            }
 
     async def on_model_exception(self, ctx):
         call = ctx.extra.get("_persistent_model_call_id")
@@ -581,18 +589,14 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 PermissionResponse(tool_call_id=call_id, choice="approve" if result.ok else "reject")
                 for call_id, result in results.items()))
         prefix = None
-        split = (os.environ.get("HYPERBOT_WORKER_HISTORY_PREFIX") == "1"
-                 and request.nativeWindowTokens in (None, "auto")
-                 and not (request.groupHistory or request.triggerSource or request.handoff or request.teamDrafts))
-        # RequestInput bounds a single user message. Put large history in Agent
-        # Core's session instead of expanding that message or clipping history.
+        split = private_layout(request) and not grant.modelConnection
         if (confirmation is None and group is None and request.hostHistory is None
                 and (split or len(query) > TEXT_MAX_CHARS)
                 and (request.history or request.historySummaries) and not is_conversation_followup(request, False)):
             # Keep volatile execution metadata intact, after the authorized history.
             data = json.loads(query)
             history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}
-            prefix = "Historical background only:\n" + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
+            prefix = history_text(history.get("history_summaries"), history.get("prior_turns", []))
             query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         context = PersistentBuildContext(
             execution=execution,

@@ -64,7 +64,7 @@ test("a changing private request keeps shared conversation bytes in the provider
   const { client } = await nativeProduct(t, body => {
     requests.push(body);
     return answer("Reviewed.");
-  }, { workerEnv: { HYPERBOT_WORKER_HISTORY_PREFIX: "1" } });
+  });
   const bot = await client.createBot("Reader", "Review the record.");
   const chat = await client.createConversation(bot.id);
   const other = await client.createConversation(bot.id);

@@ -1,12 +1,13 @@
 """Adapter for Agent Core's native conversation compaction processor."""
 
 from openjiuwen.core.context_engine import ContextEngine
-from openjiuwen.core.context_engine.processor.compressor.full_compact_processor import FullCompactProcessor, FullCompactProcessorConfig
+from openjiuwen.core.context_engine.processor.compressor.full_compact_processor import BASE_COMPACT_PROMPT, FullCompactProcessor, FullCompactProcessorConfig
 from openjiuwen.core.foundation.llm import AssistantMessage, ModelClientConfig, UserMessage
 from openjiuwen.core.session.agent import create_agent_session
 from openjiuwen.core.session.checkpointer import NoopCheckpointer
 from openjiuwen.core.single_agent import AgentCard
 
+from history_prefix import summary_prefix
 from model_window import model_window
 from model_budget import HelperBudgetDenied, helper_model
 from reply_pacing import fast_model_config
@@ -23,6 +24,9 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
                                       custom_headers=custom_headers)
     request_config = fast_model_config(model_name, max_tokens=max(2048, request.budget))
     window = capacity or model_window(model_name)
+    if request.layout and isinstance(request.layout.nativeWindowTokens, int):
+        limit = request.layout.nativeWindowTokens
+        window = min(window or limit, limit)
     processor = FullCompactProcessor(FullCompactProcessorConfig(
         messages_to_keep=0, session_memory_enabled=False, compression_call_max_tokens=window * 4 // 5 if window else 24_000,
     ))
@@ -35,6 +39,8 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
                                    checkpointer=NoopCheckpointer())
     context = await engine.create_context(session=session, history_messages=messages)
     async with helper_model(client_config, request_config, request.usageHost) as model:
+        if request.usageHost:
+            model.summary_prefix = summary_prefix(request, window, BASE_COMPACT_PROMPT)
         processor.rebind_model(model=model)
         context.attach_processors([processor])
         result = await engine.compress_context(session=session, processor_types=[PROCESSOR], return_state=True,

@@ -19,6 +19,7 @@ class MeteredModel(Model):
         self.budget = budget
         self.denied = False
         self.failed = False
+        self.summary_prefix = None
         self.admission_options = admission_options or {}
 
     async def invoke(self, *args, **kwargs):
@@ -27,7 +28,14 @@ class MeteredModel(Model):
             self.denied = True
             raise HelperBudgetDenied()
         try:
-            response = await super().invoke(*args, **kwargs)
+            if self.summary_prefix:
+                # Model invocation only. No agent loop or tool dispatcher.
+                messages, tools = self.summary_prefix
+                response = await super().invoke(messages=messages, tools=tools or None)
+                if getattr(response, "tool_calls", None):
+                    self.failed = True
+            else:
+                response = await super().invoke(*args, **kwargs)
         except Exception:
             self.failed = True
             await self.report(call_id, ModelUsage(status="unknown", reason="model call failed"))
