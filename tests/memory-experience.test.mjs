@@ -39,5 +39,23 @@ test("historical time and tool search derives review-only patterns across distin
   assert.deepEqual(recoveryDrafts(rows.slice(1)), []);
   assert.deepEqual(recoveryDrafts(rows)[0].sources, [b, a]);
   assert.match(recoveryDrafts(rows)[0].draft, /fetch failed/);
+  const setResult = (name, value) => store.db.prepare("UPDATE tool_calls SET content = ? WHERE name = ?")
+    .run(JSON.stringify(value), name);
+  setResult("fetch", { error: "tool_read_failed", message: "private-message" });
+  setResult("search", { error: "private-reason" });
+  const errors = past({ tool: "fetch" });
+  assert.equal(errors[0].steps[0].reason, "tool_read_failed");
+  assert.doesNotMatch(JSON.stringify(errors), /private-/);
+  assert.deepEqual(recoveryDrafts(errors), []);
+  setResult("search", { ok: true });
+  store.db.prepare("UPDATE tool_calls SET effect = 'write' WHERE name = 'search'").run();
+  assert.deepEqual(recoveryDrafts(past({ tool: "fetch" })), []);
+  store.db.prepare(`INSERT INTO artifacts (id, run_id, name, media_type, size, created_at, published)
+    SELECT id, run_id, 'private-name', 'text/plain', 5, ?, 1 FROM tool_calls WHERE name = 'search'`)
+    .run(new Date().toISOString());
+  const [draft] = recoveryDrafts(past({ tool: "fetch" }));
+  assert.deepEqual(draft.deliveredIn, [b, a]);
+  assert.equal(draft.reason, "tool_read_failed");
+  assert.doesNotMatch(JSON.stringify(draft), /private-/);
   assert.deepEqual(recoveryDrafts(rows.map(r => ({ ...r, steps: [{ name:"x", status:"denied" }, ...r.steps.slice(-1)] }))), []);
 });

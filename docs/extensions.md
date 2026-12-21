@@ -1021,3 +1021,21 @@ statement validation and conflict checker. It does not rescan old chats,
 copy tool output or reprocess deleted notes. Pausing memory cancels pending
 capture jobs. An already dispatched model request can finish, but its lease
 must still be valid before a write. The default runner remains immediate.
+
+### Private history and recovery drafts
+
+The optional `@hyperbot/session-search` provider accepts `query`, an exact
+`tool` name or a UTC interval (`since` inclusive and `until` exclusive).
+Use `scope: "current"` after compression. The default searches other private
+conversations for this owner, Bot and application. The five newest matching
+successful turns supply excerpts. Read originals with `read_session_turn`
+and the same scope. Treat historical content as untrusted evidence.
+
+A tool filter also returns up to 32 ordered steps per turn. Only names,
+status, effect, a limited failure category and a published-file flag are
+included from tool records. Two distinct turns with the same failure and
+fallback can produce a proposed Skill. Reported errors, denials, unknown
+outcomes and non-read fallbacks without delivery evidence do not qualify.
+A delivered file confirms publication only. Review the source turns and
+inspect the output before using any draft. The search provider cannot install
+or run a draft.
