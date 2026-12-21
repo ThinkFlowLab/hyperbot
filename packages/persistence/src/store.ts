@@ -13,6 +13,7 @@ import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlan
 import type { RuntimeStorePolicies } from "./runtime-store.js";
 import { disabledRunCode, FeatureSwitches } from "./features.js";
 import { agentHostReplySchemas, isWorkerMessage, type AgentHostRequest } from "@hyperbot/agent-core";
+import { packSnapshot, readSnapshot } from "./agent-snapshot.js";
 import { AgentStateConflict, InvalidAgentState } from "./agent-state.js";
 import { ConnectionStore } from "./connections.js";
 import { eligibleStatements } from "./memory-eligibility.js";
@@ -2298,10 +2299,10 @@ export class Store implements MemoryStore {
     return this.privateHistoryBefore(run);
   }
 
-  rollingHistoryBefore(run: Run, strategy: ContextStrategy): { history: ContextSource[]; previous?: ContextSummary } {
+  rollingHistoryBefore(run: Run, strategy: ContextStrategy, historyLimit = 32): { history: ContextSource[]; previous?: ContextSummary } {
     if (!run.conversationId || run.groupId) return { history: this.historyBefore(run) };
     // Read one overflow row so the oldest turn enters the digest before eviction.
-    const recent = this.privateHistoryBefore(run, undefined, true);
+    const recent = this.privateHistoryBefore(run, undefined, historyLimit + 1);
     const row = this.db.get<{ snapshot: string }>(`
       SELECT c.snapshot FROM runs current JOIN runs r ON r.conversation_id = current.conversation_id
       JOIN context_snapshots c ON c.run_id = r.id
@@ -2316,6 +2317,7 @@ export class Store implements MemoryStore {
     if (!row) return { history: recent };
     const previous = (JSON.parse(row.snapshot) as ContextSnapshot).fragments[0] as ContextSummary;
     if (!previous.sourceIds.length) return { history: recent };
+    if (previous.sourceIds.every((id, i) => recent[i]?.id === id)) return { history: recent, previous };
     const history = this.privateHistoryBefore(run, [...new Set([...previous.sourceIds, ...recent.map(({ id }) => id)])]);
     // A carry is usable only while every original source belongs to the authorized slice.
     if (!previous.sourceIds.every((id, index) => history[index]?.id === id)) return { history };
@@ -2375,17 +2377,17 @@ export class Store implements MemoryStore {
     });
   }
 
-  private privateHistoryBefore(run: Run, sourceIds?: readonly string[], overflow = false): ContextSource[] {
+  private privateHistoryBefore(run: Run, sourceIds?: readonly string[], count = 32): ContextSource[] {
     if (!run.conversationId || sourceIds?.length === 0) return [];
     // Recover saved sources within the same conversation even if newer completed turns changed the recent window.
     const selection = sourceIds ? "AND r.id IN (SELECT value FROM json_each(?))" : "";
-    const limit = sourceIds ? "" : overflow ? "LIMIT 33" : "LIMIT 32";
+    const limit = sourceIds ? "" : "LIMIT ?";
     return this.db.all<Turn & { id: string }>(`
       SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output
       FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
       WHERE r.conversation_id = ? AND r.bot_id = ? AND r.state = 'succeeded' AND r.output IS NOT NULL AND r.memory_command = 0
       AND r.rowid < (SELECT rowid FROM runs WHERE id = ?) ${selection} ORDER BY r.rowid DESC ${limit}
-    `, run.conversationId, run.botId, run.id, ...(sourceIds ? [JSON.stringify(sourceIds)] : []))
+    `, run.conversationId, run.botId, run.id, sourceIds ? JSON.stringify(sourceIds) : count)
       .reverse().map(({ id, input, output }) => ({ kind: "turn", id, value: { input, output } }));
   }
 
@@ -2611,7 +2613,7 @@ export class Store implements MemoryStore {
       SELECT name, MIN(binding) AS binding FROM tool_calls WHERE run_id = ? AND attempt = ? AND binding IS NOT NULL
       GROUP BY name HAVING COUNT(DISTINCT binding) = 1`, run.id, attempt).map(({ name, binding }) => [name, binding]))
       : JSON.parse(stored.toolBindings) as NativeAgentSnapshot["toolBindings"];
-    return { request: JSON.parse(stored.body) as ExecutionRequest, toolBindings,
+    return { request: readSnapshot(stored.body) as ExecutionRequest, toolBindings,
       ...(stored.memoryIds !== null ? { memoryIds: JSON.parse(stored.memoryIds) as string[] } : {}) };
   }
 
@@ -2639,7 +2641,7 @@ export class Store implements MemoryStore {
       }
       this.db.prepare(`INSERT INTO agent_requests (run_id, attempt, body, context_execution_id, session_id, tool_bindings, memory_ids)
         VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(run.id, run.attempt ?? 0, JSON.stringify(snapshot.request), run.leaseId, sessionId, JSON.stringify(snapshot.toolBindings),
+        .run(run.id, run.attempt ?? 0, packSnapshot(JSON.stringify(snapshot.request)), run.leaseId, sessionId, JSON.stringify(snapshot.toolBindings),
           snapshot.memoryIds ? JSON.stringify(snapshot.memoryIds) : null);
       return snapshot;
     });

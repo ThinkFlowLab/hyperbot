@@ -74,11 +74,12 @@ async function receive(bridge: AgentStateBridge, request: IncomingMessage, respo
   if (request.headers["content-type"]?.split(";", 1)[0]?.trim() !== "application/json") {
     return send(response, 415, { error: "unsupported_media_type" });
   }
+  const limit = bridge.hasExecutionGrant(request.headers.authorization) ? 4_100_000 : maxBodyBytes;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > maxBodyBytes) {
+    if (size > limit) {
       response.setHeader("Connection", "close");
       return send(response, 413, { error: "agent_state_too_large" });
     }
