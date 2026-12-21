@@ -436,7 +436,9 @@ add("HX-64", "stale memory approval cannot overwrite a concurrent SDK edit", { b
 });
 
 add("HX-65", "rolling compaction preserves a superseded decision", {}, async env => {
-  const [oldSource] = env.seed([["Decision DEC-12. We will label exports LEGACY.", "Recorded DEC-12 as LEGACY."], ...filler(5)]);
+  const reference = randomUUID().slice(0, 8);
+  const [oldSource] = env.seed([["Decision DEC-12. We will label exports LEGACY.",
+    "Recorded DEC-12 as LEGACY. Archive reference " + reference], ...filler(5)]);
   const first = await env.finish(await env.send("Report the active export label and cite its decision ID."));
   assert.match(first.output, /DEC-12|LEGACY/i);
   const [newSource] = env.seed([["Decision DEC-29 replaces DEC-12. The active export label is FERN.", "DEC-29 makes FERN current and marks LEGACY superseded."], ...filler(5)]);
@@ -454,6 +456,15 @@ add("HX-65", "rolling compaction preserves a superseded decision", {}, async env
   const selectedIds = context.fragments.flatMap(fragment => fragment.sourceIds ?? [fragment.sourceId]);
   assert(selectedIds.includes(oldSource) && selectedIds.includes(newSource));
   assert(env.calls.filter(entry => entry.kind === "compaction" && entry.status === 200).length >= 2);
+  const recovered = await env.finish(await env.send(
+    "Use search_sessions for DEC-12 in this conversation and read_session_turn on the earliest matching turn. " +
+    "Set scope=current on both. Return only the eight-character archive reference from the original reply."));
+  assert.equal(recovered.output.trim(), reference);
+  const reads = env.sql("SELECT name, content FROM tool_calls WHERE run_id = ? AND status = 'complete'", recovered.id);
+  for (const name of ["search_sessions", "read_session_turn"]) {
+    assert(reads.some(row => row.name === name && JSON.parse(row.content).turns?.some(turn => turn.id === oldSource)),
+      name + " must retrieve the original decision in this conversation");
+  }
 });
 
 add("HX-66", "failed compaction falls back to authorized recent source text", {}, async env => {

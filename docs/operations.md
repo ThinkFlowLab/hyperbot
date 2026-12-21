@@ -285,6 +285,10 @@ first-pass quality floor to measure actual savings.
 
 ### Compare history layouts
 
+The nightly trusted integration runs the live comparison when DeepSeek
+credentials are available. See the private history cache step in the
+DeepSeek job for per-layout counts. PR and push CI use a fixture.
+
 After `pnpm build`, run `node --test tests/live/history-prefix.test.mjs`.
 By default a local server returns scripted answers and cache counts. Use
 that run to check the measurement path only. For a billable comparison,

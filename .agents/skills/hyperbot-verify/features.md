@@ -47,6 +47,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | Tool result pagination | `node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs tests/tool-discovery.test.mjs` | Follow the original result ID to the end of a large response. Bound escaped JSON and preserve Unicode across pages. |
 | Short PDF reads | `node --test tests/pdf-visual-reader.test.mjs tests/gaia-capability-system.test.mjs` | Verify final text on the first read, older host pagination against the same cache, continuation offsets and escaped text limits |
+| Recover compacted messages | `node --test tests/compacted-history.test.mjs` | Read the original across Unicode page boundaries and reject IDs from another chat. |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
 | Chat message rendering | `node --test tests/chat-markdown.test.mjs apps/chat/test/markdown.test.mjs apps/chat/test/message-actions.test.mjs` | Check streamed and saved Bot replies, private edits and group messages. Human text stays literal. |
