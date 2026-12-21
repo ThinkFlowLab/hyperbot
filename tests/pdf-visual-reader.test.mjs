@@ -90,8 +90,8 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
   assert.deepEqual(tools, []);
   await read(pdf, [docx.id]);
   const [unauthorized] = tools.splice(0);
-  assert.equal(unauthorized.error, "tool_read_failed");
-  assert.match(unauthorized.next, /alternate granted tool/);
+  assert.equal(unauthorized.error, "artifact_out_of_scope");
+  assert.match(unauthorized.next, /attach it again with Reference/);
   await read(pdf);
   assert.deepEqual(tools.splice(0), [{ text: "PDF-NATIVE-407", next_offset: null }]);
   const body = "signal".repeat(400) + "FINAL-MARK";

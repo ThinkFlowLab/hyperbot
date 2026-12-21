@@ -171,6 +171,14 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   // 4. Interactive waterfall & click-to-inspect step details with secret redaction
   const toolRow = dialog.locator(".wf-row", { hasText: "local_bash" }).first();
   await toolRow.waitFor();
+  for (const selector of [".cat-fill", ".wf-bar"]) {
+    const bars = await dialog.locator(selector).evaluateAll(items => items.map(el => ({
+      width: el.getBoundingClientRect().width, track: el.parentElement.getBoundingClientRect().width,
+      offset: el.getBoundingClientRect().left - el.parentElement.getBoundingClientRect().left,
+    })));
+    assert.ok(bars.some(b => b.width > 0 && b.width < b.track));
+    if (selector === ".wf-bar") assert.ok(bars.some(b => b.offset > 3));
+  }
   await toolRow.click();
   const inspector = dialog.locator(".trajectory-inspector");
   await inspector.waitFor();

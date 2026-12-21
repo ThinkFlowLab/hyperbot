@@ -109,7 +109,7 @@ function renderWaterfall(run: TrajectoryRun, selectedSpanId: string | null): str
             <span class="wf-name">${h(span.label)}</span>
           </span>
           <span class="wf-track">
-            <span class="wf-bar" data-tone="${h(spanTone(span))}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%"></span>
+            <span class="wf-bar" data-tone="${h(spanTone(span))}" data-left="${leftPct.toFixed(2)}" data-width="${widthPct.toFixed(2)}"></span>
           </span>
           <span class="wf-dur">${h(formatDuration(span.durationMs))}</span>
         </button>`;
@@ -200,7 +200,7 @@ export async function showTrajectory(options: {
             const pct = Math.max(0, Math.min(100, cat.share * 100));
             return `<div class="cat-row">
               <span class="cat-name"><span class="wf-dot" data-tone="${h(spanTone(cat))}"></span>${h(cat.category)}</span>
-              <span class="cat-track"><span class="cat-fill" data-tone="${h(spanTone(cat))}" style="width:${Math.max(pct, 1).toFixed(1)}%"></span></span>
+              <span class="cat-track"><span class="cat-fill" data-tone="${h(spanTone(cat))}" data-width="${Math.max(pct, 1).toFixed(1)}"></span></span>
               <span class="cat-meta">${h(formatDuration(cat.durationMs))} · ${cat.count}× · ${pct.toFixed(1)}%</span>
             </div>`;
           }).join("")}
@@ -255,6 +255,11 @@ export async function showTrajectory(options: {
       </div>
     `;
 
+    // CSP blocks inline style attributes. Apply numeric percentages via CSSOM.
+    for (const bar of body.querySelectorAll<HTMLElement>(".wf-bar, .cat-fill")) {
+      bar.style.width = Number(bar.dataset.width) + "%";
+      if (bar.dataset.left) bar.style.left = Number(bar.dataset.left) + "%";
+    }
     for (const btn of body.querySelectorAll<HTMLButtonElement>("[data-traj-scope]")) {
       btn.onclick = () => {
         const next = btn.dataset.trajScope === "thread" ? "thread" : "all";

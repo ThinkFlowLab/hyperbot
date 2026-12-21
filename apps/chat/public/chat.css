@@ -242,7 +242,7 @@ dialog textarea { resize: vertical; }
 .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .form-row label { min-width: 0; }
 .inline-form { display: flex; gap: 8px; align-items: flex-end; margin: 3px 0; }
-.inline-form input, .inline-form label { flex: 1; min-width: 0; }
+.inline-form input:not([type="checkbox"]), .inline-form label { flex: 1; min-width: 0; }
 .member-list, .settings-list { padding: 0; list-style: none; }
 .member-list li, .settings-list li, .inbox-entry { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .member-list li > div, .settings-list li > span, .inbox-entry > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -354,6 +354,8 @@ dialog input[type="file"]::file-selector-button {
   margin-right: 7px; padding: 3px 7px; color: var(--nav-text); background: var(--soft);
   border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
 }
+dialog label.inline-form:has(> input[type="checkbox"]) { display: flex; align-items: center; }
+dialog .inline-form input[type="checkbox"] { flex: none; margin: 0; }
 dialog input[type="checkbox"] { accent-color: var(--accent); }
 dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { width: 100%; max-width: 100%; text-overflow: ellipsis; }
 #bot-tools-panel li label { width: 100%; cursor: pointer; }

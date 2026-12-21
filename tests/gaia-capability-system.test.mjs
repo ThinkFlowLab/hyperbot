@@ -276,7 +276,7 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
 
   priorFile = batch.id;
   const separate = await client.createRun(granted.id, "Read the batch from a different task.", randomUUID());
-  assert.equal((await finish(client, separate)).output, "tool_read_failed");
+  assert.equal((await finish(client, separate)).output, "artifact_out_of_scope");
   const results = [];
   for (const [tool, request] of [["fetch_webpage", "batch"], ["web_search", "download"], ["web_search", "CSV"],
     ["web_search", "inventory"], ["web_search", "CSV manifest"]]) {

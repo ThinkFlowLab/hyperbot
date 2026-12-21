@@ -11,7 +11,7 @@ import { isContextStrategy, isStandaloneGreeting, type ContextBuilder } from "./
 import { steeringRevision, type AgentStatePort } from "./agent-state.js";
 import type { ClaimedRun, NativeAgentSnapshot, RuntimeStore } from "@hyperbot/persistence";
 import type { SavedArtifact, ToolCallRecord, ToolPause } from "@hyperbot/persistence/tool-store";
-import { hostedAttachmentToolName } from "./task-materials.js";
+import { ArtifactOutOfScope, hostedAttachmentToolName } from "./task-materials.js";
 import { invocationDefinition, sameToolContract, type ToolOffer, type ToolRegistry } from "./tools.js";
 import { validComputerFrame } from "@hyperbot/computer-protocol";
 import { imageMediaType } from "@hyperbot/persistence/artifact-media";
@@ -906,6 +906,13 @@ export class Queue {
       if (offer.definition.effect === "write" || offer.definition.effect === "desktop") {
         this.store.finishTool(call.id, "unknown", "The tool outcome is unknown. Do not retry automatically.");
         throw new UnknownToolOutcome();
+      }
+      if (error instanceof ArtifactOutOfScope) {
+        this.store.finishTool(call.id, "failed", JSON.stringify({
+          error: "artifact_out_of_scope", message: "This ID is not available in the current task.",
+          next: "Use a current task file or ask the user to attach it again with Reference. Do not search the host filesystem.",
+        }));
+        return "complete";
       }
       this.report(error, run.id, "tool_execution_failed", "tool");
       this.store.finishTool(call.id, "failed", JSON.stringify({

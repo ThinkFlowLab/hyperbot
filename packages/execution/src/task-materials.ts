@@ -7,6 +7,9 @@ import { effectiveInlineLimit } from "./tool-results.js";
 
 const artifactId = { type: "string", pattern: "^[a-f0-9-]{36}$" };
 const { maxOffset, pageSize, recordLimit } = artifactTextLimits;
+export class ArtifactOutOfScope extends Error {
+  constructor() { super("Artifact is unavailable to this task"); }
+}
 export const hostedAttachmentToolName = "read_hyperbot_artifact";
 const readArtifact = {
   name: "read_artifact", version: "1", effect: "read", discovery: "eager",
@@ -100,7 +103,7 @@ export class AttachmentTools implements ScopedToolProvider {
 
     const local = this.store.tools.artifacts(context.runId, true, true).find(({ id }) => id === parameters.artifact_id);
     const file = local ?? this.store.authorizedInputArtifacts(context.runId).find(({ id }) => id === parameters.artifact_id);
-    if (!file) throw new Error("Artifact is unavailable to this task");
+    if (!file) throw new ArtifactOutOfScope();
     const { id, name, size, mediaType } = file;
     const reference = Object.freeze({ id, name, size, mediaType });
     const reader = !isArtifactImage(mediaType) && this.reader?.supports(reference) ? this.reader : undefined;
@@ -123,7 +126,7 @@ export class AttachmentTools implements ScopedToolProvider {
     if (reader) {
       const page = await reader.read(reference, bytes, offset, context.signal, member, context.runId);
       context.signal.throwIfAborted();
-      if (!local && !this.store.inputArtifactContextAvailable(context.runId, [id])) throw new Error("Artifact is unavailable to this task");
+      if (!local && !this.store.inputArtifactContextAvailable(context.runId, [id])) throw new ArtifactOutOfScope();
       const completePdf = offset === 0 && page?.nextOffset === null && !page.truncated;
       const textLimit = (size > maxUploadBytes || completePdf) && name.toLowerCase().endsWith(".pdf") ? 6000 : pageSize;
       if (typeof page?.text !== "string" || page.text.length > 2 * textLimit || Array.from(page.text).length > textLimit

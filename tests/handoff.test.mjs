@@ -209,7 +209,7 @@ test("HX-54 Agent Core retries one child and restores only its pending group del
   assert.deepEqual(childContexts[1].input_artifacts.map(({ id }) => id), [chosen.id]);
   assert.equal(toolResults.length, 1);
   const [denied, first, rest] = toolResults[0];
-  assert.match(denied, /could not complete/i);
+  assert.equal(JSON.parse(denied).error, "artifact_out_of_scope");
   assert.equal(JSON.parse(first).next_offset, 1000);
   assert.equal(JSON.parse(first).text + JSON.parse(rest).text, chosenText);
   assert.equal(JSON.parse(rest).next_offset, null);

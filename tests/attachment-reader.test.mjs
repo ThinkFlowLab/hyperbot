@@ -168,14 +168,14 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.equal(await read(pdf, []), "No attachment available.");
   assert.deepEqual(tools, []);
   await read(pdf, [docx.id]);
-  assert.equal(tools.shift().error, "tool_read_failed");
+  assert.equal(tools.shift().error, "artifact_out_of_scope");
   const graph = JSON.stringify({ "@context": "https://example.invalid/terms", label: "湖".repeat(2600), last: "end" });
   const data = new Blob([graph]);
   const linked = await client.uploadArtifact("graph.jsonld", data, "graph-once");
   assert.equal(linked.mediaType, "text/plain");
   assert.deepEqual(await client.uploadArtifact("graph.jsonld", data, "graph-once"), linked);
   await read(linked, [pdf.id]);
-  assert.equal(tools.shift().error, "tool_read_failed");
+  assert.equal(tools.shift().error, "artifact_out_of_scope");
   await read(linked);
   assert.deepEqual(tools.splice(0), [{ text: graph, next_offset: null }]);
   await read(pdf);
