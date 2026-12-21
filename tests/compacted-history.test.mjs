@@ -106,6 +106,11 @@ test("history ranking is optional and cannot override literal results or swallow
   assert.deepEqual(await search(find, undefined, "run", filter, ac.signal), { turns: [] });
   assert.deepEqual(await search(find, { rankMemory }, "run", filter, ac.signal), { turns: [] });
   assert.deepEqual(await search(() => [hit], { rankMemory }, "run", filter, ac.signal), { turns: [hit] });
+  let revoked = false;
+  const delayed = await search((run, f) => revoked ? [] : find(run, f), {
+    rankMemory: async () => { revoked = true; return [0]; },
+  }, "run", filter, ac.signal);
+  assert.deepEqual(delayed.turns, []);
   await assert.rejects(search(find, { rankMemory: async () => { ac.abort(); return [0]; } },
     "run", filter, ac.signal), { name: "AbortError" });
 });

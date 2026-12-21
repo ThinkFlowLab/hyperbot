@@ -27,6 +27,8 @@ export async function search(searchTurns: Search, runtime: AgentCoreRuntime | un
     const seen = new Set<string>();
     for (const i of new Set(order)) {
       if (!Number.isInteger(i) || i < 0 || i >= candidates.length || seen.has(docs[i])) continue;
+      // The asynchronous provider may return after revocation or history removal.
+      if (!searchTurns(run, { current: filter.current, id: candidates[i].id }).length) continue;
       seen.add(docs[i]);
       turns.push(candidates[i]);
       if (turns.length === 5) break;
