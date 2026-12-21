@@ -7,6 +7,7 @@ import { isWorkerMessage, type WorkerMessages } from "./worker-protocol.js";
 const WORKER_STREAM = "application/x-ndjson";
 const REQUEST_SCHEMA = {
   execute: "ExecutionRequest",
+  "history-cost": "ExecutionRequest",
   "compact-context": "CompactContextRequest",
   "extract-memory": "MemoryExtractionRequest",
   "review-memory": "MemoryReviewRequest",
@@ -267,7 +268,15 @@ export class WorkerRuntime implements AgentCoreRuntime {
     return { status: result.status, content: result.content };
   }
 
-  async compactContext({ previous, sources, budget, model, usageHost }: Parameters<SummarizeContext>[0], signal?: AbortSignal): Promise<string> {
+  async historyCost(frame: ExecutionRequest, signal: AbortSignal) {
+    const response = await this.send("history-cost", frame, undefined, undefined, false, signal);
+    await this.check(response);
+    const result: unknown = await response.json();
+    if (!isWorkerMessage("HistoryCostReply", result) || result.runId !== frame.runId) throw new Error("Invalid history cost");
+    return result.tokens;
+  }
+
+  async compactContext({ previous, sources, budget, model, usageHost, layout }: Parameters<SummarizeContext>[0], signal?: AbortSignal): Promise<string> {
     const messages: WorkerMessages["CompactContextRequest"]["messages"] = [];
     // FullCompactProcessor groups completed rounds. Consecutive user messages
     // discard the first one, so pass the model's previous summary as its reply.
@@ -281,7 +290,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
       }
     }
     const runId = randomUUID();
-    const response = await this.send("compact-context", { protocol: 1, runId, budget, messages, ...(model && { model }), ...(usageHost && { usageHost }) }, undefined, undefined, false, signal);
+    const response = await this.send("compact-context", { protocol: 1, runId, budget, messages, ...(layout && { layout }), ...(model && { model }), ...(usageHost && { usageHost }) }, undefined, undefined, false, signal);
     await this.check(response);
     const result: unknown = await response.json();
     if (!isWorkerMessage("CompactContextReply", result) || result.runId !== runId) throw new Error("Invalid Agent Core compaction reply");

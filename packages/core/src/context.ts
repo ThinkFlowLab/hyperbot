@@ -1,5 +1,5 @@
 import type { ModelBudgetGrant } from "./usage.js";
-import type { BotModel, ContextFragment, ContextModelInput, ContextSource, ContextStrategy, GroupHistoryMessage, Turn } from "@hyperbot/contracts";
+import type { ExecutionRequest, BotModel, ContextFragment, ContextModelInput, ContextSource, ContextStrategy, GroupHistoryMessage, Turn } from "@hyperbot/contracts";
 
 const maximumFragments = 8;
 const privateTurnLimit = 1024;
@@ -17,12 +17,13 @@ export type SummarizeContext = (input: Readonly<{
   budget: number;
   model?: BotModel;
   usageHost?: ModelBudgetGrant;
+  layout?: ExecutionRequest;
 }>, signal?: AbortSignal) => string | Promise<string>;
 
 export interface ContextCompressor extends ContextStrategy {
   readonly reuseSummary?: true;
   readonly historyLimit?: number;
-  forModel?(model: BotModel, signal: AbortSignal, limit?: number): Promise<ContextCompressor>;
+  forModel?(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest): Promise<ContextCompressor>;
   readonly tokenBudget?: number;
   compact(history: readonly ContextSource[], tokenBudget: number, signal?: AbortSignal,
           previous?: ContextSummary, model?: BotModel, usageHost?: ModelBudgetGrant): readonly ContextFragment[] | Promise<readonly ContextFragment[]>;

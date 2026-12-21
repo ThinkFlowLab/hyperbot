@@ -122,7 +122,12 @@ class ModelBudgetGrant(ProtocolModel):
     modelConnection: HostModelConnection | None = None
 
 
+class HistoryCostReply(RunRequest):
+    tokens: int = Field(ge=0, le=2**53 - 1)
+
+
 class CompactContextRequest(RunRequest):
+    layout: "ExecutionRequest | None" = None
     model: ModelSelection | None = None
     usageHost: ModelBudgetGrant | None = None
     budget: int = Field(ge=80, le=4_000)
@@ -528,7 +533,13 @@ class HostAdmit(ProtocolModel):
     auxiliary: Literal["reply_opening"] | None = None
 
 
+class PrefixShape(ProtocolModel):
+    system: str = Field(pattern=r"^[a-f0-9]{64}$")
+    tools: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class HostMeasuredUsage(ProtocolModel):
+    prefix: PrefixShape | None = None
     status: Literal["known"]
     input_tokens: HostNonnegativeInteger
     output_tokens: HostNonnegativeInteger
@@ -681,7 +692,7 @@ HOST_REPLIES = {
 
 
 WIRE_MODELS = {model.__name__: model for model in (
-    RunRequest, ExecutionRequest, ToolCatalogEntry, Continuation, ResumeRequest, HealthReply, ModelCatalogReply, CompactContextRequest, CompactContextReply,
+    RunRequest, ExecutionRequest, ToolCatalogEntry, Continuation, ResumeRequest, HealthReply, ModelCatalogReply, HistoryCostReply, CompactContextRequest, CompactContextReply,
     MemoryExtractionRequest, MemoryExtractionReply, MemoryReviewRequest, MemoryReviewReply, MemoryRecallRequest, MemoryRecallReply,
     SkillDiscoveryRequest, SkillDiscoveryReply, SkillLoadRequest, SkillLoadReply, AttachmentReadRequest, AttachmentReadReply, WebpageReadRequest, WebpageReadReply,
     McpDiscoverRequest, McpDiscoverReply, McpCallRequest, McpCallReply, McpResourceDiscoverRequest,

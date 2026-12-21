@@ -39,7 +39,7 @@ export type AgentHostRequest =
   | { operation: "read"; executionId: string }
   | { operation: "admit"; modelCallId: string; auxiliary?: "reply_opening" | null }
   | { operation: "report"; modelCallId: string; usage:
-      | { status: "known"; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
+      | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
   | { operation: "group" }
   | { operation: "toolImage"; digest: string }
@@ -81,7 +81,8 @@ export interface WorkerMessages {
   HealthReply: { protocol: 1; workerId: string };
   ModelSelection: BotModel;
   ModelCatalogReply: BotModelCatalog;
-  CompactContextRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; budget: number; messages: { role: "user" | "assistant"; text: string }[] };
+  HistoryCostReply: RunEnvelope & { tokens: number };
+  CompactContextRequest: RunEnvelope & { layout?: ExecutionRequest; model?: BotModel; usageHost?: ModelBudgetGrant; budget: number; messages: { role: "user" | "assistant"; text: string }[] };
   MemoryExtractionRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; statements: string[] };
   MemoryExtractionReply: RunEnvelope & { indices: number[]; aliases?: string[][] };
   MemoryReviewRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; text: string; existing: string[] };

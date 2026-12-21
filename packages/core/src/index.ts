@@ -91,6 +91,7 @@ export type SkillResource = { path: string; content: string };
 
 export interface AgentCoreRuntime extends AgentRuntime {
   contextWindow?(model: BotModel, signal: AbortSignal): Promise<number | undefined>;
+  historyCost?(frame: ExecutionRequest, signal: AbortSignal): Promise<number>;
   compactContext: SummarizeContext;
   extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
     onTags?: (text: string, tags: string[]) => void): Promise<number[]>;
