@@ -1,6 +1,17 @@
 import type { Memory } from "@hyperbot/contracts";
 import { KeywordMemories, memoryKeywordMatcher, type AgentCoreRuntime, type MemoryRetriever } from "@hyperbot/core";
 
+// Keep original identifiers. Add conservative English variants for lexical BM25.
+function expand(text: string, limit: number) {
+  const variants = new Set<string>();
+  for (const [word] of text.matchAll(/\b[a-z]{5,}\b/g)) {
+    if (word.endsWith("ies") && word.length > 6) variants.add(word.slice(0, -3) + "y");
+    else if (/[^siu]s$/.test(word)) variants.add(word.slice(0, -1));
+    else if (word.endsWith("ation") && word.length >= 10) variants.add(word.slice(0, -5));
+  }
+  return [text, ...variants].join(" ").slice(0, limit).toWellFormed();
+}
+
 export class AgentCoreMemoryRecall implements MemoryRetriever {
   readonly implementation = { id: "agent-core-bm25", version: "1" };
   private readonly keywords = new KeywordMemories();
@@ -18,11 +29,17 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
       }))).slice(0, 128);
     if (!eligible.length) return pinned.map(({ id }) => id);
     if (!this.runtime.rankMemory) throw new Error("Runtime does not provide Agent Core memory recall");
-    const query = input.normalize("NFKC").slice(0, 8_192).toWellFormed();
-    const documents = eligible.map(({ text, tags }) => [text, ...tags].join(" ").normalize("NFKC").slice(0, 1_536).toWellFormed());
-    const ranked = await this.runtime.rankMemory(query, documents, signal);
+    const query = input.normalize("NFKC").slice(0, 8_192).toWellFormed()
+      .replace(/^(?:compare|explain|describe|summarize)\s+/i, "")
+      .replace(/^(how\s+does\s+.+)\s+work[?.!]*$/i, "$1")
+      .replace(/\b(?:a|an|the|of|to|is|are|was|were|be|or|and|for|in|on|at|as|i|me|my|you|your|it|that|this|how|what|when|who|why|does|do|can|with|than)\b/gi, " ")
+      .trim();
+    if (!query) return pinned.map(({ id }) => id);
+    const documents = eligible.map(({ text, tags }) => expand([text, ...tags].join(" ").normalize("NFKC"), 1_536));
+    const ranked = await this.runtime.rankMemory(expand(query, 8192), documents, signal);
     // Preserve literal matching when the native tokenizer has no overlap, including other writing systems.
-    if (!ranked.length) return this.keywords.retrieveIds(input, [...pinned, ...eligible]);
+    if (!ranked.length) return /^[\x00-\x7F]+$/.test(query) ? pinned.map(({ id }) => id)
+      : this.keywords.retrieveIds(query, [...pinned, ...eligible]);
     return [...pinned.map(({ id }) => id), ...ranked.map((index) => eligible[index].id)];
   }
 
