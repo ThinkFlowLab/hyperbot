@@ -420,3 +420,15 @@ Bot's notes during pagination returns `409 memory_export_changed`. Discard the
 partial export and restart. A memory provider without pagination returns
 `501 memory_export_unavailable`. The existing list endpoint keeps its default
 limit of 500 notes with SQLite.
+
+### Owner memory
+
+Human owners with the Bots scope can read `GET /v1/me/memory` with
+`client.ownerMemory()` and patch it with `client.updateOwnerMemory({ capture: true, preference: "Use metric units" })`.
+Each field is optional in PATCH. A null capture setting on read preserves legacy
+per-Bot opt-in. False pauses capture and cancels pending jobs. True applies to
+private Bots and retains individual exclusions. Capture never promotes a note
+into owner memory. Only the manually saved preference (up to 1,000 characters)
+crosses Bots. Clear it with an empty string. Shared Bots, group members,
+other applications, automation and hosted executions cannot retrieve this
+preference. Existing Bot notes and revisions remain separate.

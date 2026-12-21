@@ -25,9 +25,24 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
   type EntryParams = BotParams & { memoryId: string };
   const owner = ({ principal }: FastifyRequest, botId: string) =>
     principal.scopes.includes("bots") && store.ownsBot(botId, principal.userId);
+  const personal = ({ principal }: FastifyRequest) => principal.scopes.includes("bots")
+    && store.access.isHuman(principal.userId);
+  app.get("/v1/me/memory", async (request, reply) => personal(request)
+    ? store.ownerMemory(request.principal.userId, request.principal.appId) : issue(reply, 403, "human_required"));
+  app.patch("/v1/me/memory", async (request, reply) => {
+    if (!personal(request)) return issue(reply, 403, "human_required");
+    const capture = value(request.body, "capture");
+    const preference = value(request.body, "preference");
+    if ((capture === undefined && preference === undefined)
+      || (capture !== undefined && (!captureAvailable || typeof capture !== "boolean"))
+      || (preference !== undefined && (typeof preference !== "string" || preference.length > 1000 || !preference.isWellFormed()))) {
+      return issue(reply, 400, "invalid_owner_memory");
+    }
+    return store.updateOwnerMemory(request.principal.userId, { capture, preference: preference?.trim() }, request.principal.appId);
+  });
   if (captureAvailable) {
     app.get<{ Params: BotParams }>("/v1/bots/:id/memory-capture", async (request, reply) =>
-      owner(request, request.params.id) ? { enabled: store.memoryCaptureEnabled(request.params.id) }
+      owner(request, request.params.id) ? { enabled: store.memoryCaptureEnabled(request.params.id, request.principal.appId) }
         : issue(reply, 404, "bot_not_found"));
     app.put<{ Params: BotParams }>("/v1/bots/:id/memory-capture", async (request, reply) => {
       if (!owner(request, request.params.id)) return issue(reply, 404, "bot_not_found");
@@ -35,7 +50,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
       const enabled = value(request.body, "enabled");
       if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_memory_capture_setting");
       store.setMemoryCapture(request.params.id, enabled);
-      return { enabled };
+      return { enabled: store.memoryCaptureEnabled(request.params.id, request.principal.appId) };
     });
   }
 

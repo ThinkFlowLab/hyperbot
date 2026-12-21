@@ -105,3 +105,16 @@ export function migrateWebhookConditions(db: Sqlite): void {
     db.exec("PRAGMA user_version = 73");
   });
 }
+
+export function migrateOwnerMemory(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS owner_memory (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, app TEXT NOT NULL,
+      capture INTEGER CHECK(capture IN (0,1)), preference TEXT NOT NULL DEFAULT '', PRIMARY KEY(user_id, app)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS bot_capture_exclusions (
+      bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE
+    ) STRICT;
+    PRAGMA user_version = 74;
+  `));
+}

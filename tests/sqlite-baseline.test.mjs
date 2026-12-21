@@ -13,7 +13,7 @@ function directory(t) {
   return dir;
 }
 
-test("fresh and v0.0.1 databases converge and reopening v73 leaves the schema unchanged", t => {
+test("fresh and v0.0.1 databases converge and reopening v74 leaves the schema unchanged", t => {
   const dir = directory(t);
   const path = join(dir, "upgrade.sqlite");
   seedReleaseDatabase(path);
@@ -21,7 +21,7 @@ test("fresh and v0.0.1 databases converge and reopening v73 leaves the schema un
     new Store(filename).close();
     const db = new DatabaseSync(filename, { readOnly: true });
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 73);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 74);
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
       return { schema: db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name").all(),
         revision: db.prepare("PRAGMA schema_version").get().schema_version };
@@ -34,7 +34,7 @@ test("fresh and v0.0.1 databases converge and reopening v73 leaves the schema un
 
 test("unsupported SQLite versions fail before migration", t => {
   const path = join(directory(t), "unsupported.sqlite");
-  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 74]) {
+  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 75]) {
     const db = new DatabaseSync(path);
     db.exec(`PRAGMA user_version = ${version}`);
     db.close();

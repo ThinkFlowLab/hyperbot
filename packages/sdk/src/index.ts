@@ -1,3 +1,4 @@
+import type { OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
   type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
@@ -633,6 +634,16 @@ export class HyperbotClient {
 
   retryAutomation(runId: string, idempotencyKey: string, expectedAttempt?: number): Promise<Run> {
     return this.request(`/v1/runs/${encodeURIComponent(runId)}/retry-automation`, { expectedAttempt }, idempotencyKey);
+  }
+
+  ownerMemory(): Promise<OwnerMemory> {
+    return this.request("/v1/me/memory");
+  }
+
+  async updateOwnerMemory(edit: OwnerMemoryEdit): Promise<OwnerMemory> {
+    return this.readJson(await this.fetch("/v1/me/memory", {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(edit),
+    }));
   }
 
   memoryCapture(botId: string): Promise<{ enabled: boolean }> {
