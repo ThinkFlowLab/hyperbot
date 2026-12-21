@@ -114,3 +114,47 @@ test("history ranking is optional and cannot override literal results or swallow
   await assert.rejects(search(find, { rankMemory: async () => { ac.abort(); return [0]; } },
     "run", filter, ac.signal), { name: "AbortError" });
 });
+
+test("private history search can follow a dated hit to a correction and its full source", { timeout: 35000 }, async t => {
+  const { answer, modelTurn, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  let chat, prior, correction;
+  const { client } = await nativeProduct(t, body => {
+    const { call, results } = modelTurn(body);
+    if (!results.length) return call("find", "search_sessions", { query: "Orchid" });
+    const { turns } = JSON.parse(results.at(-1).content);
+    if (results.length === 1) {
+      assert.equal(turns.length, 1);
+      assert.equal(turns[0].session, prior.id);
+      assert.ok(Number.isFinite(Date.parse(turns[0].at)));
+      return call("inspect", "search_sessions", { session: turns[0].session });
+    }
+    if (results.length === 2) {
+      assert.equal(turns.length, 2);
+      assert.equal(turns[0].id, correction);
+      assert.equal(turns[0].clipped, true);
+      assert.ok(!turns[0].input.includes("14 crates"));
+      return call("source", "read_session_turn", { id: turns[0].id });
+    }
+    assert.equal(turns[0].id, correction);
+    assert.match(turns[0].input, /14 crates/);
+    return answer("14 crates");
+  }, { configure({ database }) {
+    const store = new Store(database);
+    try {
+      const bot = store.createBot("Guide", "Assist.");
+      prior = store.createConversation(bot.id, localAdmin.userId);
+      function add(text) {
+        const { run } = store.enqueue(bot.id, prior.id, text, randomUUID(), localAdmin);
+        const lease = store.claim();
+        store.finish(run.id, "succeeded", "Noted.", null);
+        store.releaseRunLease(lease);
+        return run.id;
+      }
+      add("Yesterday we planned to ship 18 crates to Orchid.");
+      correction = add("Correction. " + "Packing notes. ".repeat(30) + "We shipped only 14 crates.");
+      chat = store.createConversation(bot.id, localAdmin.userId);
+    } finally { store.close(); }
+  } });
+  const run = await client.sendMessage(chat.id, "How much was actually shipped?", randomUUID());
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "14 crates");
+});

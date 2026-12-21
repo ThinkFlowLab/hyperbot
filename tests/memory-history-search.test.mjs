@@ -80,3 +80,17 @@ test("history pagination preserves literal matches within the inline and candida
   const page = historyPage([matches[0], duplicate, matches[1]], "aster", 0, false, 2);
   assert.deepEqual(page.turns.map(t => t.id), ["0", "1"]);
 });
+
+test("prior chat previews keep later sessions and matching evidence within the inline budget", async () => {
+  const { historyPage } = await import("../packages/session-search/dist/history-page.js");
+  const matches = Array.from({ length: 14 }, (_, i) => ({
+    id: String(i), session: "chat-" + i, at: "2026-03-16T00:00:00.000Z",
+    input: "Delivery " + "x".repeat(250), output: "y".repeat(285) + " #" + String(i).padStart(2, "0"),
+  }));
+  const page = historyPage(matches, "delivery", 0, false, 50);
+  assert.ok(JSON.stringify(page).length <= 8192);
+  assert.deepEqual(page.turns[10], matches[10]);
+  assert.ok(page.next_offset < matches.length);
+  const rest = historyPage(matches, "delivery", page.next_offset, false, 50);
+  assert.deepEqual([...page.turns, ...rest.turns], matches);
+});
