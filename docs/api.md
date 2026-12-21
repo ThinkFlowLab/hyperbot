@@ -420,6 +420,13 @@ At the deadline the note leaves recall, search, lists and exports. A pending
 export may return 409. Earlier messages, revision metadata and backup copies
 can remain. Keep the ID to delete the stored note explicitly after expiry.
 
+## Scoped facts and memory profiles
+
+`GET /v1/bots/:id/memory-profile` requires the Bot owner's `bots` scope. The
+optional `groupId` query also requires the `groups` scope and membership of both
+the owner and Bot. It returns live facts, preferences and repeated topics in
+that audience. Administrative list and export still include all audiences.
+
 ## Bot memory export
 
 The Bot owner needs the `bots` scope. Omit `cursor` on the first request.
