@@ -91,7 +91,8 @@ export type SkillResource = { path: string; content: string };
 
 export interface AgentCoreRuntime extends AgentRuntime {
   compactContext: SummarizeContext;
-  extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant): Promise<number[]>;
+  extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
+    onTags?: (text: string, tags: string[]) => void): Promise<number[]>;
   reviewMemory?(text: string, existing: string[], signal?: AbortSignal, model?: BotModel,
                 usageHost?: ModelBudgetGrant): Promise<MemoryReview>;
   rankMemory?(query: string, documents: string[], signal?: AbortSignal): Promise<number[]>;
@@ -378,7 +379,7 @@ export interface ComputerBackend {
 }
 
 export type MemoryReview = { kind: "add" | "skip" } | { kind: "replace"; index: number };
-export type CapturedMemoryChange = { text: string; replace?: Pick<Memory, "id" | "version"> };
+export type CapturedMemoryChange = { text: string; tags?: string[]; replace?: Pick<Memory, "id" | "version"> };
 
 export function isMemoryDeadline(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-/.test(value) && Number.isFinite(Date.parse(value))
@@ -411,7 +412,8 @@ export interface MemoryStore {
 
 export interface MemoryCapture extends ContextStrategy {
   /** Return verbatim statements from the owner's message. The host validates the evidence before saving it. */
-  extract(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant): readonly string[] | Promise<readonly string[]>;
+  extract(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
+    onTags?: (text: string, tags: string[]) => void): readonly string[] | Promise<readonly string[]>;
   /** Review one grounded statement against a bounded list of eligible private preferences. */
   review?(text: string, existing: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant): Promise<MemoryReview>;
 }

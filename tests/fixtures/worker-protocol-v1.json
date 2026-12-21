@@ -27,6 +27,7 @@
   {"name": "worker catalog lists safe model metadata", "schema": "ModelCatalogReply", "value": {"defaultModelId": "vendor/chat-v1", "models": [{"id": "vendor/chat-v1", "acceptsImages": false}]}, "valid": true},
   {"name": "worker catalog rejects credentials", "schema": "ModelCatalogReply", "value": {"defaultModelId": "vendor/chat-v1", "models": [{"id": "vendor/chat-v1", "acceptsImages": false, "apiKey": "private"}]}, "valid": false},
   {"name": "native memory extraction input", "schema": "MemoryExtractionRequest", "value": {"protocol": 1, "runId": "memory-1", "statements": ["I prefer short answers."]}, "valid": true},
+  {"name": "capture aliases", "schema": "MemoryExtractionReply", "value": {"protocol": 1, "runId": "memory-2", "indices": [0], "aliases": [["lodging", "住宿"]]}, "valid": true},
   {"name": "native memory extraction result", "schema": "MemoryExtractionReply", "value": {"protocol": 1, "runId": "memory-1", "indices": [0]}, "valid": true},
   {"name": "native memory extraction rejects out of bounds index", "schema": "MemoryExtractionReply", "value": {"protocol": 1, "runId": "memory-1", "indices": [5]}, "valid": false},
   {"name": "discover scoped skills", "schema": "SkillDiscoveryRequest", "value": {"protocol": 1, "runId": "catalog", "query": "report", "skills": [{"name": "report", "description": "Compose a report."}]}, "valid": true},

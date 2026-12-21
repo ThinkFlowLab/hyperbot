@@ -220,3 +220,15 @@ limits and page offsets. A deadline crossed between export pages invalidates
 the cursor. Ordinary edits preserve the deadline. Expiration stops new
 retrieval. It leaves revision history and stored data intact. Owners can
 still delete an expired note by ID.
+
+### Durable owner statements
+
+With capture enabled, first-person statements, standing instructions and
+corrections can reach the native extractor. A temporary exception in the
+same sentence suppresses that candidate. Persist only selected source text.
+For Han queries the default lexical ranker requires a matching word or
+character pair. Pinned notes and independently sourced semantic matches
+remain eligible. Test with `tests/memory-quality.test.mjs`.
+The extractor can attach four short topic aliases to each selected original
+sentence in the same model call. Only the exact source statement becomes
+note text. Automatic revisions replace the previous aliases atomically.

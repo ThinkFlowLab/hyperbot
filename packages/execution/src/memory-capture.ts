@@ -83,8 +83,10 @@ class MemoryCaptureQueue implements BackgroundRunner {
         const budget = this.options.openBudget?.(job);
         try {
           const model = this.store.runModel(job.runId);
+          const tags = new Map<string, string[]>();
           const extracted = await withDeadline(Promise.resolve().then(() =>
-            this.capture.extract(eligible.join("\n"), signal, model, budget?.grant)), signal);
+            this.capture.extract(eligible.join("\n"), signal, model, budget?.grant,
+              (text, terms) => tags.set(text, [...new Set(terms.filter(tag => tag.length <= 32 && safeMemoryReviewText(tag)))].slice(0, 4)))), signal);
           if (!Array.isArray(extracted)) throw new Error("Invalid memory capture result");
           const exact = [...new Set(eligible.filter((text) => extracted.includes(text)))].slice(0, 3);
           const provenance = { kind: "agent", userId: source.userId, runId: job.runId, actionId: null } as const;
@@ -102,15 +104,15 @@ class MemoryCaptureQueue implements BackgroundRunner {
                   .filter((note) => note.botId === source.botId && note.visibility === "private"
                     && note.text.length <= 400 && safeMemoryReviewText(note.text)).slice(0, 8);
                 if (!notes.length) {
-                  changes.push({ text });
+                  changes.push({ text, tags: tags.get(text) });
                   continue;
                 }
                 const result = await withDeadline(review(text, notes.map((note) => note.text), signal, model, budget?.grant), signal);
-                if (result.kind === "add") changes.push({ text });
+                if (result.kind === "add") changes.push({ text, tags: tags.get(text) });
                 if (result.kind === "replace") {
                   const candidate = notes[result.index];
                   if (!candidate) throw new Error("Invalid memory review target");
-                  changes.push({ text, replace: { id: candidate.id, version: candidate.version } });
+                  changes.push({ text, tags: tags.get(text), replace: { id: candidate.id, version: candidate.version } });
                 }
               }
               signal.throwIfAborted();

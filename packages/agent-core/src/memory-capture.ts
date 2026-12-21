@@ -12,8 +12,9 @@ export class AgentCoreMemoryCapture implements MemoryCapture {
 
   readonly review?: MemoryCapture["review"];
 
-  async extract(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant): Promise<string[]> {
+  async extract(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
+    onTags?: (text: string, tags: string[]) => void): Promise<string[]> {
     const statements = message.split("\n");
-    return (await this.runtime.extractMemory(statements, signal, model, usageHost)).map((index) => statements[index]);
+    return (await this.runtime.extractMemory(statements, signal, model, usageHost, onTags)).map((index) => statements[index]);
   }
 }
