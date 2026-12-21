@@ -99,6 +99,9 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
       }
       const usage = prefixUsage(turns);
       if (!live) assert.equal(usage.final.cached, enabled ? 80 : 20);
+      const { cache } = await client.usage({ conversationId: chat.id });
+      assert.equal(cache.measuredCalls, 3);
+      assert.equal(cache.cachedInputTokens, usage.full.cached);
       rows.push({ pair, enabled, ...usage });
     }
   }
