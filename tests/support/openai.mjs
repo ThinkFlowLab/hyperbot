@@ -25,7 +25,7 @@ export function modelReply(response, request, message, { id, model, usage }) {
     const stream = startModelStream(response, { id, model });
     if (message.content) stream.write({ content: message.content });
     if (message.tool_calls) stream.write({ tool_calls: message.tool_calls.map((call, index) => ({ ...call, index })) });
-    stream.finish(reason);
+    stream.finish(reason, usage);
     return;
   }
   response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
