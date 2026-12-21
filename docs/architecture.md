@@ -110,6 +110,12 @@ The Worker clears the two signature caches only on 0.1.21, which retained
 finished Agents and their host clients. Run the Worker stream tests when
 upgrading Agent Core to check owner lifetime and replay.
 
+For paused runs from 0.1.21, the Worker reconstructs the earlier publication
+only when the seven new Agent Core fields retain their 0.1.23 defaults.
+It verifies the previous fingerprint and translates the matching checkpoint
+in memory for that invocation. Changes to tool grants, the Bot configuration
+or the saved state still invalidate the continuation.
+
 The native Runner also holds registered callbacks. When a PersistentAgent
 stream closes, the Worker clears the outer DeepAgent and inner ReActAgent
 callback managers for that invocation. Each manager uses an instance

@@ -201,6 +201,20 @@ class GaiaComparisonTest(unittest.TestCase):
         self.assertEqual(gate(fixture, summary, config), (False, False))
         self.assertEqual(gate(fixture, *self.pair(score, (units + 1) / (10 * score))), (False, True))
 
+    def test_runtime_upgrade_preserves_cost_and_all_other_settings(self):
+        summary, config = self.pair(143)
+        old = dict(config, agent_core_version="0.1.21")
+        baseline = comparison["pin"](summary, old)
+        new = dict(config, agent_core_version="0.1.23")
+        gate = comparison["regression_check"]
+        self.assertEqual(gate(baseline, self.pair(137)[0], new), (True, False))
+        self.assertEqual(gate(baseline, self.pair(143, 101)[0], new), (False, True))
+        for change in (dict(concurrency=3), dict(model="other"), dict(agent_core_version="0.1.24")):
+            with self.assertRaisesRegex(ValueError, "Unmatched settings"):
+                gate(baseline, summary, dict(new, **change))
+        with self.assertRaisesRegex(ValueError, "agent_core_version"):
+            compare((summary, old), (summary, new))
+
     def test_pinned_nightly_gate(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

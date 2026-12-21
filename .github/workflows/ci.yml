@@ -158,6 +158,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
@@ -217,6 +218,34 @@ jobs:
             python "$suite" || failed=1
           done
           exit "$failed"
+      - name: Resume paused runs across Agent Core upgrades
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HYPERBOT_TEST_PYTHON: python
+        run: |
+          set -eo pipefail
+          file=packages/agent-core/worker/requirements.txt
+          previous=$(git show "$BASE:$file" | grep '^openjiuwen==')
+          if grep -Fqx "$previous" "$file"; then exit 0; fi
+          [[ "$previous" =~ ^openjiuwen==[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python -m venv --without-pip "$RUNNER_TEMP/previous"
+          export HYPERBOT_PREVIOUS_PYTHON="$RUNNER_TEMP/previous/bin/python"
+          site=$("$HYPERBOT_PREVIOUS_PYTHON" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          python -m pip install --target "$site" --only-binary=:all: --no-deps "$previous"
+          python -c 'import site; print(*site.getsitepackages(), sep="\n")' > "$site/candidate-deps.pth"
+          installed=$("$HYPERBOT_PREVIOUS_PYTHON" -c 'from importlib.metadata import version; print(version("openjiuwen"))')
+          test "$previous" = "openjiuwen==$installed"
+          node --test --test-name-pattern='^native group handoff|^native approval and attachment|^a Python goal recovers' \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/upgrade.xml" tests/persistent-agent.test.mjs tests/python-goals.test.mjs
+          python - "$RUNNER_TEMP/upgrade.xml" <<'PYTHON'
+          import sys
+          from xml.etree import ElementTree as ET
+          passed = [c for c in ET.parse(sys.argv[1]).iter("testcase") if c.find("skipped") is None]
+          if len(passed) != 3:
+              raise SystemExit("Require the handoff, approval and goal upgrade tests")
+          PYTHON
       - name: Verify three rounds of recovery faults
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python tests/support/recovery-matrix.py

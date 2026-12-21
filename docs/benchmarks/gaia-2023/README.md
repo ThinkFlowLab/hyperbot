@@ -296,6 +296,11 @@ answer still fails the gate. Equal ratios pass. Missing files,
 incomplete usage or unmatched settings fail the comparison. Passing this
 gate alone does not establish either roadmap target.
 
+For the 0.1.21 to 0.1.23 Agent Core upgrade, Nightly also accepts the
+0.1.21 baseline when every other evaluation setting matches. The measured
+score and cost stay pinned. Two-run savings claims still require identical
+Agent Core versions.
+
 ## Read the release evidence
 
 The release notes use a completed first-attempt GAIA workflow on the
