@@ -128,10 +128,10 @@ export class RollingSummary implements ContextCompressor {
     // Keep at least 16% of the history allowance verbatim, rounded up to
     // complete turns, while reserving space for the next three exchanges.
     const softTarget = budget - Math.floor(budget / 5);
-    const tail = newer.slice(-(limit - 4));
     // A fragment overflow alone should not force a lossy summary. First
-    // try the smallest prefix that leaves three free slots after packing.
+    // try a lossless pack before summarizing a larger batch.
     if (exact.length === limit && history.every(s => s.kind === "turn")) {
+      const tail = newer.slice(-(limit - 4));
       const prefix = history.slice(0, history.length - tail.length);
       if (prefix.reduce((n, s) => n + s.value.input.length + s.value.output.length, 0) <= summaryBudget) {
         const text = "User/assistant pairs " + JSON.stringify(prefix.map(s => [s.value.input, s.value.output]));
@@ -145,6 +145,13 @@ export class RollingSummary implements ContextCompressor {
             estimateContextTokens(materializeContext(history, selection)) <= softTarget) return selection;
       }
     }
+    // Under fragment pressure reserve space for a batch of new turns. A
+    // large byte allowance otherwise retains all but four of 1024 fragments
+    // and pays for a new digest on almost every exchange.
+    const cheap = exact.length === limit && this.retainBytes !== undefined &&
+      estimateContextTokens(materializeContext(history, exact)) < this.retainBytes / 2;
+    const slots = Math.max(4, Math.floor(limit / (cheap ? 2 : 8)));
+    const tail = newer.slice(-(limit - slots));
     const keep: ContextFragment[] = [];
     const floor = this.retainBytes ?? Math.ceil(budget * 0.16);
     const protectedTail = this.recent.compact(tail, budget - 128);

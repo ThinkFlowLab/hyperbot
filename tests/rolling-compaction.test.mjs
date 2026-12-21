@@ -325,3 +325,23 @@ test("the native policy keeps a long Chinese answer through compaction and three
   }
   assert.equal(helpers, 1);
 });
+
+test("fragment pressure on a large route leaves room for more than four short exchanges", async t => {
+  const { NativeHistory } = await import("../packages/agent-core/dist/history-window.js");
+  let calls = 0, previous;
+  const policy = await new NativeHistory({
+    contextWindow: async () => 1048576,
+    compactContext: async () => { calls++; return "Original PIN-42."; },
+  }).forModel({ id: "deepseek-flash" }, t.signal);
+  const history = Array.from({ length: 1025 }, (_, i) => ({
+    kind: "turn", id: String(i), value: { input: "record " + i, output: "x".repeat(i < 5 ? 1200 : 25) },
+  }));
+  for (let i = 0; i < 25; i++) {
+    const fragments = await policy.compact(history, policy.tokenBudget, t.signal, previous);
+    assert.equal(fragments[0].kind, "summary");
+    previous = fragments[0];
+    assert.deepEqual(fragments.flatMap(f => f.sourceIds ?? [f.sourceId]), history.map(s => s.id));
+    history.push({ kind: "turn", id: String(history.length), value: { input: "check", output: "done" } });
+  }
+  assert.equal(calls, 1);
+});
