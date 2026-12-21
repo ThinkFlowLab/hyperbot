@@ -297,9 +297,9 @@ incomplete usage or unmatched settings fail the comparison. Passing this
 gate alone does not establish either roadmap target.
 
 For the 0.1.21 to 0.1.23 Agent Core upgrade, Nightly also accepts the
-0.1.21 baseline when every other evaluation setting matches. The measured
-score and cost stay pinned. Two-run savings claims still require identical
-Agent Core versions.
+0.1.21 baseline, including the exact profile revision in `b6dac42` that
+made the previous unlimited tool budget explicit. Other settings, measured
+score and cost stay pinned. Savings claims require identical settings.
 
 ## Read the release evidence
 

@@ -1,5 +1,6 @@
 """Unit tests for the CI gate without accessing GAIA or its credentials."""
 
+from hashlib import sha256
 from pathlib import Path
 import json
 import os
@@ -203,17 +204,19 @@ class GaiaComparisonTest(unittest.TestCase):
 
     def test_runtime_upgrade_preserves_cost_and_all_other_settings(self):
         summary, config = self.pair(143)
-        old = dict(config, agent_core_version="0.1.21")
+        old = dict(config, agent_core_version="0.1.21",
+                   profile_sha256="1249bead038f309add945061a5c9fc1b57f8bb9b1cac8a35ad62154385a91360")
         baseline = comparison["pin"](summary, old)
-        new = dict(config, agent_core_version="0.1.23")
+        profile = Path("examples/gaia-validation-no-computer.mjs")
+        new = dict(config, agent_core_version="0.1.23", profile_sha256=sha256(profile.read_bytes()).hexdigest())
         gate = comparison["regression_check"]
         self.assertEqual(gate(baseline, self.pair(137)[0], new), (True, False))
         self.assertEqual(gate(baseline, self.pair(143, 101)[0], new), (False, True))
-        for change in (dict(concurrency=3), dict(model="other"), dict(agent_core_version="0.1.24")):
+        for change in (dict(concurrency=3), dict(profile_sha256="other"), dict(agent_core_version="0.1.24")):
             with self.assertRaisesRegex(ValueError, "Unmatched settings"):
                 gate(baseline, summary, dict(new, **change))
         with self.assertRaisesRegex(ValueError, "agent_core_version"):
-            compare((summary, old), (summary, new))
+            compare((summary, old), (summary, dict(old, agent_core_version="0.1.23")))
 
     def test_pinned_nightly_gate(self):
         with TemporaryDirectory() as directory:
