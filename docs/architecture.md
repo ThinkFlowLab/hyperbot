@@ -225,7 +225,10 @@ still delete an expired note by ID.
 
 With capture enabled, first-person statements, standing instructions and
 corrections can reach the native extractor. A temporary exception in the
-same sentence suppresses that candidate. Persist only selected source text.
+same sentence suppresses that candidate. With conflict review available,
+an omitted explicit correction receives one focused extraction pass within
+the same job budget. A second omission reports a capture warning by run ID.
+Only selected source text can proceed to normal conflict and version checks.
 For Han queries the default lexical ranker requires a matching word or
 character pair. Pinned notes and independently sourced semantic matches
 remain eligible. Test with `tests/memory-quality.test.mjs`.
