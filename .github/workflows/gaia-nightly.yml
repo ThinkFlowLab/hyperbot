@@ -2,7 +2,7 @@ name: Hyperbot GAIA nightly
 
 on:
   schedule:
-    - cron: '40 18 * * *'
+    - cron: '0 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   gaia:
-    name: GAIA 2023 validation with DeepSeek and Chromium
+    name: L4 · GAIA 2023 validation with DeepSeek and Chromium
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     env:
@@ -89,7 +89,7 @@ jobs:
       - name: Publish aggregate metrics and enforce the score gate
         id: score
         env:
-          HYPERBOT_GAIA_MIN_CORRECT: ${{ vars.HYPERBOT_GAIA_MIN_CORRECT || '100' }}
+          HYPERBOT_GAIA_MIN_CORRECT: "137"
         run: |
           python tests/support/gaia-official.py score "$HYPERBOT_GAIA_OFFICIAL_DIR"
           python tests/support/check-gaia-gate.py "$HYPERBOT_GAIA_OFFICIAL_DIR/summary.json"

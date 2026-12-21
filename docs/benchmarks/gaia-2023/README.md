@@ -290,8 +290,9 @@ Link the source run in the PR. The record contains a settings fingerprint,
 the measured commit, correct count and total weighted tokens in tenths.
 Keep the original aggregate for detailed comparisons.
 
-With a pinned record, Nightly fails on fewer correct answers or higher
-weighted cost per accepted answer. Equal ratios pass. Missing files,
+Nightly requires at least 137 correct answers. It reports any drop from
+the measured 143-answer baseline. Higher weighted cost per accepted
+answer still fails the gate. Equal ratios pass. Missing files,
 incomplete usage or unmatched settings fail the comparison. Passing this
 gate alone does not establish either roadmap target.
 

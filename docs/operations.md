@@ -135,14 +135,21 @@ trusted runs. CI discovers `tests/support/*.test.py` automatically. The
 Dashboard runs `gaia-bench.test.py` against its patched collector, and the
 headless Node suite records `worker-readers.test.py` in JUnit.
 
-After the frozen pnpm install, each CI job runs
+| Level | Trigger | Required checks |
+| --- | --- | --- |
+| L1 | PR or main push | Frozen install, TypeScript builds, Python and JavaScript syntax, SDK reference and documentation |
+| L2 | L1 passes | Run `python tests/support/redlines.py` after building. Each named access, memory, approval, replay and migration case must pass exactly once. |
+| L3 | L2 passes | Headless, Docker sandbox, reference apps and Linux desktops run in parallel. The merge check requires every job in L1–L3. |
+| L4 | Daily at 02:00 China Standard Time (18:00 UTC) | Trusted integration and official GAIA on main. The GAIA first pass must reach 137/165 and meet the cost and evidence requirements. |
+
+After the frozen pnpm install, each L3 job runs
 `python tests/support/prepare-ci.py`. TypeScript compilation and Worker
 installation run concurrently on the same runner. The desktop job passes
 `--office` to include the document fixtures. Both commands must finish
 successfully before the tests start. Check the preparation log for the
 elapsed time and exit status of each command.
 
-**Headless base** checks the SDK reference, release installs and V8
+**Headless base** checks release installs and V8
 coverage. In parallel, **Python sandbox system tests** measures headless
 latency before building the Docker image. Download the
 `headless-performance-baseline` artifact from that job. A missing report
