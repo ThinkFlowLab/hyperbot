@@ -13,25 +13,35 @@ export type MemoryCaptureRunner = (options: {
 
 export const memoryCaptureRunnerService = pluginService<MemoryCaptureRunner | null>("memory-capture-runner");
 
-export const memoryCaptureRunnerPlugin: HyperbotPlugin = {
-  id: memoryCaptureRunnerService.id, version: "1", provides: [memoryCaptureRunnerService],
-  requires: [persistenceServices.store, persistenceServices.memories], optional: [agentServices.memoryCapture, agentStateChannelService],
-  activate(host) {
-    const capture = host.get(agentServices.memoryCapture);
-    const memories = host.require(persistenceServices.memories);
-    if (!capture || !memories.captureMemories) return host.provide(memoryCaptureRunnerService, null);
-    const store = host.require(persistenceServices.store);
-    let runner: BackgroundRunner | undefined;
-    host.onDispose(() => runner?.stop());
-    host.provide(memoryCaptureRunnerService, (options) => {
-      if (runner) throw new Error("The profile already has a Bot memory capture runner");
-      return runner = createMemoryCaptureRunner(store, memories, capture)(options);
-    });
-  },
-};
+export const memoryCaptureRunnerPlugin = runnerPlugin(0);
 
-export function createMemoryCaptureRunner(store: RuntimeStore, memories: MemoryStore, capture: MemoryCapture): MemoryCaptureRunner {
-  return (options) => new MemoryCaptureQueue(store, memories, capture, options);
+/** Defer incremental extraction and conflict reconciliation until the Bot is idle. */
+export function idleMemoryCapturePlugin(idleMs = 60_000): HyperbotPlugin {
+  if (!Number.isSafeInteger(idleMs) || idleMs < 1 || idleMs > 86_400_000) throw new RangeError("Invalid memory idle interval");
+  return runnerPlugin(idleMs);
+}
+
+function runnerPlugin(idleMs: number): HyperbotPlugin {
+  return {
+    id: memoryCaptureRunnerService.id, version: "1", provides: [memoryCaptureRunnerService],
+    requires: [persistenceServices.store, persistenceServices.memories], optional: [agentServices.memoryCapture, agentStateChannelService],
+    activate(host) {
+      const capture = host.get(agentServices.memoryCapture);
+      const memories = host.require(persistenceServices.memories);
+      if (!capture || !memories.captureMemories) return host.provide(memoryCaptureRunnerService, null);
+      const store = host.require(persistenceServices.store);
+      let runner: BackgroundRunner | undefined;
+      host.onDispose(() => runner?.stop());
+      host.provide(memoryCaptureRunnerService, (options) => {
+        if (runner) throw new Error("The profile already has a Bot memory capture runner");
+        return runner = createMemoryCaptureRunner(store, memories, capture, idleMs)(options);
+      });
+    },
+  };
+}
+
+export function createMemoryCaptureRunner(store: RuntimeStore, memories: MemoryStore, capture: MemoryCapture, idleMs = 0): MemoryCaptureRunner {
+  return (options) => new MemoryCaptureQueue(store, memories, capture, options, idleMs);
 }
 
 class MemoryCaptureQueue implements BackgroundRunner {
@@ -39,7 +49,7 @@ class MemoryCaptureQueue implements BackgroundRunner {
   private readonly shutdown = new AbortController();
 
   constructor(private store: RuntimeStore, private memories: MemoryStore, private capture: MemoryCapture,
-              private options: Parameters<MemoryCaptureRunner>[0]) {
+              private options: Parameters<MemoryCaptureRunner>[0], private idleMs: number) {
     if (!isContextStrategy(capture) || typeof capture.extract !== "function" || !memories.captureMemories) {
       throw new Error("Memory capture requires a versioned extractor and an idempotent memory adapter");
     }
@@ -68,7 +78,7 @@ class MemoryCaptureQueue implements BackgroundRunner {
 
   private async process(): Promise<void> {
     while (!this.shutdown.signal.aborted) {
-      const job = this.store.claimMemoryCapture();
+      const job = this.store.claimMemoryCapture(this.idleMs);
       if (!job) return;
       await this.captureJob(job);
     }
