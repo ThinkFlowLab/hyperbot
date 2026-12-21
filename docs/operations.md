@@ -235,6 +235,20 @@ HYPERBOT_LIVE_GROUP_CONNECTOR_READ=1 node --env-file=.env.composio --test \
 
 See [the setup preflight](../tests/live/check-group-setup.mjs) and [workflow environment variables](../.github/workflows/live-group.yml) for the real-event scenario. Run it only against the dedicated test repository.
 
+## Weekly Agent Core updates
+
+[Track Agent Core releases](../.github/workflows/agent-core-release.yml) runs on
+Mondays at 09:00 Asia/Shanghai and supports manual runs from main. It checks
+the latest stable GitHub Release and a non-yanked PyPI wheel for Python 3.12.
+The draft PR updates both Python pins. A previous PR for the version, including
+a closed one, prevents duplicates. Review L1–L3 and the GAIA settings fingerprint
+before merging. Run `python tests/support/agent-core-release.test.py` offline.
+
+Enable **Allow GitHub Actions to create and approve pull requests** in Actions
+settings for the default token. Approve pending PR checks when prompted.
+Alternatively set `AGENT_CORE_PR_TOKEN` with repository contents and pull
+request write access to trigger PR checks under a dedicated bot identity.
+
 ## Interpreting release evidence
 
 The GAIA workflow retains the first-pass score, requires real model usage for all 165 cases and checks rendered Chat output against the stored answer for every successful run. A failure before scoring leaves the score unknown. The trusted integration gate exports a `ci-gates-reports` artifact. Each named suite identifies fixture or live execution and reports a pass, failure or unverified run. Missing credentials and excluded live scenarios remain visible.

@@ -1,0 +1,29 @@
+name: Track Agent Core releases
+
+on:
+  schedule:
+    - cron: '0 1 * * 1' # Monday 09:00 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: weekly-agent-core-release
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Check the published wheel and propose matching pins
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_CORE_PR_TOKEN || github.token }}
+        run: python tests/support/agent_core_release.py
