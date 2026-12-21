@@ -118,3 +118,14 @@ export function migrateOwnerMemory(db: Sqlite): void {
     PRAGMA user_version = 74;
   `));
 }
+
+export function migrateLocations(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS location_grants (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      app TEXT NOT NULL, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      data TEXT NOT NULL, PRIMARY KEY(user_id, app, bot_id)
+    ) STRICT;
+    PRAGMA user_version = 75;
+  `));
+}

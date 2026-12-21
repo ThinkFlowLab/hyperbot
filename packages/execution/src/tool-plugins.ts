@@ -1,3 +1,4 @@
+import { locationPlugin } from "./location.js";
 import { agentServices, platformServices, toolServices, type ArtifactStore, type AttachmentTextReader, type MemoryRetriever, type MemoryStore, type ScopedToolProvider, type ToolProvider } from "@hyperbot/core";
 import { pluginService, type activatePlugins, type HyperbotPlugin, type PluginService } from "@hyperbot/runtime";
 import { persistenceServices } from "@hyperbot/persistence/ports";
@@ -49,7 +50,7 @@ export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] 
     id: "tool-result-pages", version: "1", requires: [store], contributes: [toolServices.scoped],
     activate(host) { host.contribute(toolServices.scoped, new ToolResultPages(host.require(store))); },
   });
-  if (features.enabled("local-tools")) plugins.push({
+  if (features.enabled("local-tools")) plugins.push(locationPlugin, {
     id: local.id, version: "1", provides: [local],
     activate(host) { host.provide(local, builtIn(new LocalTextTools())); },
   });

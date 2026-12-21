@@ -799,3 +799,7 @@ export interface TrajectoryQuery {
   botId?: string;
   limit?: number;
 }
+
+export type LocationInput = { source: "manual"; place: string }
+  | { source: "browser"; latitude: number; longitude: number; accuracyMeters: number };
+export type SavedLocation = LocationInput & { updatedAt: string; precision: "place" | "coordinates" };

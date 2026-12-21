@@ -432,3 +432,15 @@ into owner memory. Only the manually saved preference (up to 1,000 characters)
 crosses Bots. Clear it with an empty string. Shared Bots, group members,
 other applications, automation and hosted executions cannot retrieve this
 preference. Existing Bot notes and revisions remain separate.
+
+### Saved location
+
+Location is off by default. A human Bot owner with the Bots scope can use
+`GET /v1/bots/:id/location` or `client.botLocation(id)` to read the setting.
+Use PUT or `client.setBotLocation(id, { source: "manual", place: "Lisbon" })`
+to grant that Bot access. Browser fixes include latitude, longitude and
+nonnegative accuracyMeters. The server records precision and updatedAt.
+DELETE or `client.setBotLocation(id, null)` removes the grant. Grants are
+isolated by owner, application and Bot. Only private chats and owner schedules
+can request the saved value via `get_user_location`. The client never refreshes
+it in the background. Deletion does not erase previously delivered tool results.
