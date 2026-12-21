@@ -13,11 +13,11 @@ export async function semanticHits(retriever: MemoryRetriever, memories: MemoryS
   try {
     signal.throwIfAborted();
     const revision = memories.memoryRevision?.();
-    const key = JSON.stringify([scope.runId, scope.userId, scope.appId, scope.botId, visibility, query, revision]);
+    const key = JSON.stringify([scope.runId, scope.userId, scope.appId, scope.botId, scope.groupId, visibility, query, revision]);
     const cache = turnCache.get(memories) ?? new Map<string, { search: MemoryRetriever["semanticCandidates"]; refs: References }>();
     const cached = revision === undefined ? undefined : cache.get(key);
     const refs: References = cached?.search === retriever.semanticCandidates ? cached.refs : await Promise.race([
-      retriever.semanticCandidates({ botId: scope.botId, query, visibility, signal: timeout }),
+      retriever.semanticCandidates({ botId: scope.botId, groupId: scope.groupId, query, visibility, signal: timeout }),
       new Promise<never>((_, reject) => timeout.addEventListener("abort", () => reject(timeout.reason), { once: true })),
     ]);
     if (revision !== undefined && !cached && Array.isArray(refs)) {
@@ -26,7 +26,7 @@ export async function semanticHits(retriever: MemoryRetriever, memories: MemoryS
       turnCache.set(memories, cache);
     }
     return refs.slice(0, 20).flatMap(ref => memories.findMemories(scope.botId, ref.id)
-      .filter(m => m.id === ref.id && m.botId === scope.botId && m.version === ref.version && (!visibility || m.visibility === visibility)));
+      .filter(m => inAudience(m, scope.groupId) && m.id === ref.id && m.botId === scope.botId && m.version === ref.version && (!visibility || m.visibility === visibility)));
   } catch {
     signal.throwIfAborted();
     return [];
@@ -102,7 +102,7 @@ function diversifySearch(query: string, ranked: Memory[], limit: number) {
   }
 }
 
-export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean) {
+export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean, groupId?: string | null) {
   const phrase = normalize(query);
   const terms = [...tokens(phrase)];
   const best: { entry: Memory; score: number }[] = [];
@@ -111,7 +111,7 @@ export function searchCandidates(query: string, entries: Iterable<Memory>, botId
     if (best.length > candidateLimit) best.length = candidateLimit;
   }
   for (const entry of entries) {
-    if (entry.botId !== botId || (sharedOnly && entry.visibility !== "shared")) continue;
+    if (!inAudience(entry, groupId) || entry.botId !== botId || (sharedOnly && entry.visibility !== "shared")) continue;
     const text = normalize([entry.text, ...entry.tags].join("\n"));
     const score = (text.includes(phrase) ? terms.length + 1 : 0) + terms.filter(term => text.includes(term)).length;
     if (!score) continue;
@@ -120,4 +120,14 @@ export function searchCandidates(query: string, entries: Iterable<Memory>, botId
   }
   trim();
   return best.map(({ entry }) => ({ ...entry, pinned: false }));
+}
+
+// A group grant never travels to another group or to a private conversation.
+// A legacy shared note is deliberately global. Recheck before every delivery.
+export function inAudience(note: Memory, groupId?: string | null, includeInactive = false) {
+  const fact = note.updatedFrom?.fact ?? note.createdFrom?.fact;
+  if (!includeInactive && fact && fact.state !== "current") return false;
+  if (groupId && note.visibility !== "shared") return false;
+  const audience = note.createdFrom?.groupId;
+  return audience === undefined || (audience === groupId && note.visibility === "shared");
 }

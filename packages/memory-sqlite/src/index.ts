@@ -1,3 +1,4 @@
+import { inAudience } from "@hyperbot/memory";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Memory, MemoryEdit, MemoryRevision, MemorySettings, MemorySource, MemoryVisibility } from "@hyperbot/contracts";
@@ -40,6 +41,7 @@ type StoredMemoryRow = Omit<StoredMemory, "tags" | "pinned" | "revisions" | "exp
 };
 
 export class SqliteMemories implements PortableMemoryStore {
+  readonly supportsScopedFacts = true;
   constructor(private db: MemoryDatabase) {}
 
   listMemories(botId: string, limit = 500, visibility?: MemoryVisibility): Memory[] {
@@ -81,26 +83,33 @@ export class SqliteMemories implements PortableMemoryStore {
     return this.db.get<{ revision: number }>("SELECT COALESCE(max(rowid), 0) AS revision FROM memory_revisions")!.revision;
   }
 
-  searchMemories(botId: string, query: string, visibility?: MemoryVisibility): Memory[] {
+  searchMemories(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
+    if (groupId) visibility = "shared";
     const terms = indexTerms(query).slice(0, 128);
-    if (!terms.length) return [...this.iterateMemories(botId, visibility)];
+    if (!terms.length) return [...this.iterateMemories(botId, visibility)].filter(note => inAudience(note, groupId));
     const expression = terms.map(term => `"${term}"*`).join(" OR ");
     try {
       return this.db.all<MemoryRow>(`${select} JOIN memory_fts ON memory_fts.rowid = m.rowid
         WHERE memory_fts MATCH ? AND m.bot_id = ? AND ${active} ${visibility ? "AND m.visibility = ?" : ""}
-        ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, new Date().toISOString(), ...(visibility ? [visibility] : [])).map(decode);
+        AND (json_extract(first.source, '$.groupId') IS NULL OR (m.visibility = 'shared' AND json_extract(first.source, '$.groupId') IS ?))
+        AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current'
+        ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, new Date().toISOString(), ...(visibility ? [visibility] : []), groupId ?? null).map(decode);
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("memory_fts")) throw error;
-      return [...this.iterateMemories(botId, visibility)];
+      return [...this.iterateMemories(botId, visibility)].filter(note => inAudience(note, groupId));
     }
   }
 
-  recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility): Memory[] {
-    const candidates = this.listMemories(botId, recentLimit, visibility);
+  recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
+    const candidates: Memory[] = [];
+    for (const note of this.iterateMemories(botId, visibility)) {
+      if (inAudience(note, groupId)) candidates.push(note);
+      if (candidates.length >= recentLimit) break;
+    }
     if (candidates.length < recentLimit) return candidates;
     const matches = memoryKeywordMatcher(input);
     const seen = new Set(candidates.filter(matches).map(entry => entry.text));
-    for (const entry of this.searchMemories(botId, input, visibility)) {
+    for (const entry of this.searchMemories(botId, input, visibility, groupId)) {
       if (seen.has(entry.text) || !matches(entry)) continue;
       seen.add(entry.text);
       candidates.push(entry);
@@ -148,7 +157,7 @@ export class SqliteMemories implements PortableMemoryStore {
         `, previous.updatedFrom.runId, source.runId, botId)) continue;
         const digest = captureDigest(text);
         const fresh = fingerprint.run(botId, digest).changes;
-        if (this.findMemories(botId, text).length) continue;
+        if (this.findMemories(botId, text).some(note => inAudience(note))) continue;
         // Keep superseded digests reserved against delayed additions. Only a
         // newer, version-checked replacement of the same note can reuse one.
         if (!fresh && (!previous || !this.db.prepare(
@@ -179,7 +188,7 @@ export class SqliteMemories implements PortableMemoryStore {
     const tags = edit.tags ?? before.tags;
     const visibility = edit.visibility ?? before.visibility;
     const pinned = edit.pinned ?? before.pinned;
-    if (before.text === text && before.visibility === visibility && before.pinned === pinned
+    if (isDeepStrictEqual(before.updatedFrom.fact, source.fact) && before.text === text && before.visibility === visibility && before.pinned === pinned
       && JSON.stringify(before.tags) === JSON.stringify(tags)) return before;
     const version = before.version + 1;
     this.db.prepare("UPDATE memories SET text = ?, tags = ?, visibility = ?, pinned = ?, version = ? WHERE id = ? AND bot_id = ?")

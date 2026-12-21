@@ -34,7 +34,15 @@ export interface OwnerMemory { preferenceBotIds?: string[]; capture: boolean | n
 export interface OwnerMemoryEdit { preferenceBotIds?: string[] | null; capture?: boolean; preference?: string }
 export interface MemorySettings { tags?: string[]; visibility?: MemoryVisibility; pinned?: boolean }
 export interface MemoryEdit extends MemorySettings { text?: string; expectedVersion?: number }
+export interface MemoryFact {
+  key: string;
+  state: "current" | "planned" | "ended";
+  effectiveAt: string;
+}
 export interface MemorySource {
+  /** Immutable audience on the creation revision. */
+  groupId?: string;
+  fact?: MemoryFact;
   kind: "legacy" | "manual" | "conversation" | "agent";
   userId: string | null;
   runId: string | null;

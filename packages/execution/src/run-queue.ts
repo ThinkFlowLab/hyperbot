@@ -17,7 +17,7 @@ import { validComputerFrame } from "@hyperbot/computer-protocol";
 import { imageMediaType } from "@hyperbot/persistence/artifact-media";
 import { WaitingForComputer, type DesktopToolProvider } from "./computer-tools.js";
 import { ComputerBackendChanged, type ComputerService } from "./computers.js";
-import { memoryText, recallMemories, semanticHits } from "@hyperbot/memory";
+import { inAudience, memoryText, recallMemories, semanticHits } from "@hyperbot/memory";
 import { memoryVisibility } from "./memory-search.js";
 import { runMemoryCommand } from "./memory-tools.js";
 import { disabledRunCode } from "@hyperbot/persistence/features";
@@ -434,14 +434,15 @@ export class Queue {
     const teamDraft = this.store.isTeamDraft(run.id);
     const visibility = memoryVisibility(this.store, scope);
     const memoryOn = this.store.memoryEnabled(bot.id);
-    const candidates = !memoryOn || greeting || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility)
+    const candidates = !memoryOn || greeting || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility, scope.groupId)
       ?? this.memories?.listMemories(bot.id, 100, visibility) ?? [])
-      .filter((memory) => memory.botId === bot.id && (!visibility || memory.visibility === visibility));
+      .filter((memory) => inAudience(memory, scope?.groupId) && memory.botId === bot.id && (!visibility || memory.visibility === visibility));
     let notes = new Map<string, string>();
     if (memoryOn && greeting && this.memories) {
       // Read only the pinned prefix for greetings; never send a greeting through the retrieval worker.
-      for (const note of this.memories.listMemories(bot.id, 2, visibility)) {
-        if (note.pinned && note.botId === bot.id && (!visibility || note.visibility === visibility)) {
+      for (const note of this.memories.iterateMemories?.(bot.id, visibility) ?? this.memories.listMemories(bot.id, 2, visibility)) {
+        if (notes.size >= 2 || !note.pinned) break;
+        if (inAudience(note, scope?.groupId) && note.pinned && note.botId === bot.id && (!visibility || note.visibility === visibility)) {
           notes.set(memoryText(note.text), note.id);
         }
       }
@@ -465,7 +466,7 @@ export class Queue {
     if (semantic.length && this.memories) {
       for (const [text, id] of notes) {
         const version = [...candidates, ...semantic].find(m => m.id === id)?.version;
-        if (!this.memories.findMemories(bot.id, id).some(m => m.id === id && m.version === version
+        if (!this.memories.findMemories(bot.id, id).some(m => inAudience(m, scope?.groupId) && m.id === id && m.version === version
           && m.botId === bot.id && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
       }
     }
@@ -665,7 +666,7 @@ export class Queue {
       return notes.every(({ text, id, version }) => {
         if (id === "owner-preference") return this.store.ownerPreference(scope) === text;
         return store.findMemories(scope.botId, id ?? text).some((memory) => {
-          if (memory.botId !== scope.botId || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
+          if (!inAudience(memory, scope.groupId) || memory.botId !== scope.botId || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
           if (memoryText(memory.text) === text && (version == null || memory.version === version)) return true;
           // The current run may acknowledge its own approved revision to a memory it was allowed to read.
           const source = memory.updatedFrom;

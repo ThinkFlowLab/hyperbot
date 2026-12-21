@@ -1,4 +1,4 @@
-import { memoryText, recallMemories, searchCandidates, semanticHits } from "@hyperbot/memory";
+import { inAudience, memoryText, recallMemories, searchCandidates, semanticHits } from "@hyperbot/memory";
 import type { ToolDefinition } from "@hyperbot/contracts";
 import type { BoundTool, MemoryRetriever, MemoryStore, ScopedToolProvider, ToolContext, ToolScope } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence";
@@ -44,7 +44,7 @@ export class BotMemorySearch implements ScopedToolProvider {
     if (tool?.definition?.name === detail.name) {
       if (!this.definitions(scope).some(t => t.binding === detail.name)) throw new Error("Owner access required");
       const note = this.memories.findMemories(botId, String(parameters.id)).find(m => m.id === parameters.id && m.botId === botId);
-      if (!note) return { content: "Memory unavailable" };
+      if (!note || !inAudience(note, scope.groupId)) return { content: "Memory unavailable" };
       const ref = { id: note.id, version: note.version, text: memoryText(note.text) };
       return { content: JSON.stringify({ ...ref, revisions: this.memories.memoryHistory(botId, note.id).slice(-10) }), memoryReferences: [ref] };
     }
@@ -54,8 +54,8 @@ export class BotMemorySearch implements ScopedToolProvider {
       throw new Error("Invalid Bot memory query");
     }
     const visibility = memoryVisibility(this.store, scope);
-    const entries = this.memories.searchMemories?.(botId, query, visibility) ?? this.memories.iterateMemories?.(botId, visibility) ?? this.memories.listMemories(botId, Number.MAX_SAFE_INTEGER, visibility);
-    const candidates = searchCandidates(query, entries, botId, visibility === "shared");
+    const entries = this.memories.searchMemories?.(botId, query, visibility, scope.groupId) ?? this.memories.iterateMemories?.(botId, visibility) ?? this.memories.listMemories(botId, Number.MAX_SAFE_INTEGER, visibility);
+    const candidates = searchCandidates(query, entries, botId, visibility === "shared", scope.groupId);
     const semantic = await semanticHits(this.retriever, this.memories, scope, query, visibility, signal);
     const versions = new Map([...candidates, ...semantic].map(entry => [entry.id, entry.version]));
     const ranked = await recallMemories(this.retriever, query, candidates, signal, semantic, limit);
@@ -64,7 +64,7 @@ export class BotMemorySearch implements ScopedToolProvider {
     const currentVisibility = memoryVisibility(this.store, currentScope);
     const matches = [];
     for (const [text, id] of ranked) {
-      const current = this.memories.findMemories(botId, id).find(entry => entry.botId === botId && entry.id === id && entry.version === versions.get(id)
+      const current = this.memories.findMemories(botId, id).find(entry => inAudience(entry, currentScope.groupId) && entry.botId === botId && entry.id === id && entry.version === versions.get(id)
         && (!currentVisibility || entry.visibility === currentVisibility) && memoryText(entry.text) === text);
       if (current) matches.push({ id, version: current.version, text });
       if (matches.length === limit) break;
@@ -75,7 +75,7 @@ export class BotMemorySearch implements ScopedToolProvider {
       const topics = [];
       const references = [];
       for (const note of this.memories.listMemories(botId, 20, "private")) {
-        if (note.botId !== botId || note.visibility !== "private") continue;
+        if (!inAudience(note, scope.groupId) || note.botId !== botId || note.visibility !== "private") continue;
         const tags = note.tags.filter(tag => tag !== "captured" && /^[\p{L}\p{N} _-]{2,32}$/u.test(tag)).slice(0, 4);
         if (!tags.length) continue;
         topics.push({ id: note.id, tags });

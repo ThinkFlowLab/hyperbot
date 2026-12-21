@@ -310,6 +310,9 @@ importers:
       '@hyperbot/core':
         specifier: workspace:*
         version: link:../core
+      '@hyperbot/memory':
+        specifier: workspace:*
+        version: link:../memory
       '@hyperbot/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -322,6 +325,9 @@ importers:
       '@hyperbot/core':
         specifier: workspace:*
         version: link:../core
+      '@hyperbot/memory':
+        specifier: workspace:*
+        version: link:../memory
 
   packages/persistence:
     dependencies:

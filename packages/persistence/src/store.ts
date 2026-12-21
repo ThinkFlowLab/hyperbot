@@ -175,6 +175,7 @@ function artifactReference({ id, name, size, mediaType }: Artifact): ArtifactRef
 }
 
 export class Store implements MemoryStore {
+  readonly supportsScopedFacts = true;
   private diagnosticObserver?: DiagnosticObserver;
   private memoryCaptureImplementation?: string;
   private readonly db: Sqlite;
@@ -2908,8 +2909,8 @@ export class Store implements MemoryStore {
     return this.memories.memoryRevision();
   }
 
-  searchMemories(botId: string, query: string, visibility?: MemoryVisibility) {
-    return this.memories.searchMemories(botId, query, visibility);
+  searchMemories(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null) {
+    return this.memories.searchMemories(botId, query, visibility, groupId);
   }
 
   exportMemoryPage(botId: string, cursor?: string) {
@@ -2920,8 +2921,8 @@ export class Store implements MemoryStore {
     return this.memories.iterateMemories(botId, visibility);
   }
 
-  recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility) {
-    return this.memories.recallCandidates(botId, input, recentLimit, visibility);
+  recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null) {
+    return this.memories.recallCandidates(botId, input, recentLimit, visibility, groupId);
   }
 
   addExpiringMemory(botId: string, text: string, expiresAt: string, source?: MemorySource) {
