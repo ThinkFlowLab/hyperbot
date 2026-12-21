@@ -211,6 +211,20 @@ const tools = report.tools?.filter(row => row.started > 0);
 Each model breakdown partitions the same totals. Count tokens once and
 keep tool execution times separate.
 
+For a private chat, query the [conversation cache report](api.md#cache-measurements)
+with the conversation ID. The default interval starts on the first day of
+the current UTC month. Python clients can call
+`await client.conversation_usage(conversation_id)`.
+
+```ts
+const { cache } = await client.usage({ conversationId: chat.id });
+if (cache) {
+  console.log(cache.measuredCalls, cache.calls, cache.hitRatio);
+  console.table(cache.byModelPurpose);
+  console.log(cache.changes);
+}
+```
+
 The `personal` and `application` profiles let the model call `spawn_agent`, `fork_agent`, `list_agents`, `send_message`, `interrupt_agent` and `wait_agent` in private chat. The `minimal` profile disables specialists and previous-session search. Operators can also disable `subagents` or `session-search` independently.
 
 A spawned specialist receives a standalone assignment. Include any required identifiers, inputs and output format in the task. Use a fork when the specialist also needs completed turns from the parent conversation.

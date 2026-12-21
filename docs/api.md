@@ -67,6 +67,18 @@ admitted request lacks cache data, the aggregate is null. Older servers may
 omit the field. `calls` counts admitted requests, including unknown and
 unreported calls. Denied calls consume no tokens.
 
+Use `GET /v1/usage?conversationId=<id>` to scope the usage report to one
+conversation. Existing owner, application, date and Bot filters still apply.
+The additional `cache` object covers admitted main agent calls.
+`measuredCalls` counts receipts with both input and cached input.
+`hitRatio` divides summed cached tokens by `measuredInputTokens` and is
+null when the denominator is zero. `uncachedInputTokens` covers only that
+measured subset. Compare `measuredCalls` with `calls` before using the ratio.
+`byModelPurpose` separates helper calls from main calls. `changes` counts
+adjacent main-call model switches, observed system and tool changes, and
+admitted compaction calls. These signals help explain a change in reuse.
+They cannot diagnose provider eviction. The API omits prompt text and hashes.
+
 If the local connection breaks or times out while reporting usage, the
 Agent Core Worker retries the same receipt once under the original grant.
 The host counts it once for the run, execution and model call. This retry

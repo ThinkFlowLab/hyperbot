@@ -2476,11 +2476,11 @@ export class Store implements MemoryStore {
     return this.modelUsage.forRun(id, attempt);
   }
 
-  usageForOwner(principal: Principal, from: number, to: number, botId?: string, groupBy?: UsageDimension) {
+  usageForOwner(principal: Principal, from: number, to: number, botId?: string, groupBy?: UsageDimension, conversationId?: string) {
     return this.modelUsage.forOwner(principal.userId, principal.appId, from, to, botId, groupBy, {
       where: `${visibleRunFilter} AND (? OR runs.group_id IS NULL)`,
       bindings: [...visibility(principal), Number(this.features.enabled("group-chat"))],
-    });
+    }, conversationId);
   }
 
   trajectoryForRun(id: string, principal: Principal, attempt?: number): TrajectoryRun | undefined {
