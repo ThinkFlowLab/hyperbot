@@ -149,3 +149,14 @@ export function migratePreferenceAudience(db: Sqlite): void {
     db.exec("PRAGMA user_version = 77");
   });
 }
+
+export function migrateHistoryProgress(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS history_progress (
+      conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      data TEXT NOT NULL, expires_at INTEGER NOT NULL
+    ) STRICT;
+    PRAGMA user_version = 78;
+  `));
+}

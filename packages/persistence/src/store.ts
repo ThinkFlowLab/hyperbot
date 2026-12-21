@@ -6,7 +6,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -204,7 +204,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -213,6 +213,7 @@ export class Store implements MemoryStore {
         throw new Error(`Unsupported Hyperbot database version ${version}. Upgrades are supported from v0.0.1 onward.`);
       }
       for (const upgrade of upgrades.slice(Math.max(0, version - baseline))) upgrade(this.db);
+      this.db.prepare("DELETE FROM history_progress WHERE expires_at <= ?").run(Date.now());
       backfillMemories(this.db);
       this.memories = new SqliteMemories(this.db);
       this.agentState = factories.agentSession(this.db);
@@ -2299,21 +2300,39 @@ export class Store implements MemoryStore {
     return this.privateHistoryBefore(run);
   }
 
-  rollingHistoryBefore(run: Run, strategy: ContextStrategy, historyLimit = 32): { history: ContextSource[]; previous?: ContextSummary } {
+  private privateProgress(runId: string) {
+    return this.db.get<{ run_id: string; data: string }>(`
+      SELECT p.run_id, p.data FROM runs current JOIN history_progress p ON p.conversation_id = current.conversation_id
+      JOIN runs r ON r.id = p.run_id AND r.conversation_id = current.conversation_id
+      WHERE current.id = ? AND r.bot_id = current.bot_id AND r.owner_id = current.owner_id
+      AND r.application_id IS current.application_id AND r.rowid <= current.rowid AND p.expires_at > ?
+    `, runId, Date.now());
+  }
+
+  rollingHistoryBefore(run: Run, strategy: ContextStrategy, historyLimit = 32, portable = false): { history: ContextSource[]; previous?: ContextSummary } {
     if (!run.conversationId || run.groupId) return { history: this.historyBefore(run) };
     // Read one overflow row so the oldest turn enters the digest before eviction.
-    const recent = this.privateHistoryBefore(run, undefined, historyLimit + 1);
+    let recent = this.privateHistoryBefore(run, undefined, historyLimit + 1);
+    const portableHistory = portable && !run.triggerSource && !this.hostExecutionRequest(run.id);
+    // A fallback reply advances the window. Re-read the original authorized
+    // slice so that the Worker can verify the cursor before evicting its prefix.
+    const progress = portableHistory && recent.length > historyLimit && this.privateProgress(run.id);
+    if (progress && progress.run_id !== run.id) {
+      const prior = this.privateHistoryBefore({ ...run, id: progress.run_id }, undefined, historyLimit + 1);
+      const overlap = prior.findIndex(source => source.id === recent[0]?.id);
+      if (overlap > 0) recent = [...prior.slice(0, overlap), ...recent];
+    }
     const row = this.db.get<{ snapshot: string }>(`
       SELECT c.snapshot FROM runs current JOIN runs r ON r.conversation_id = current.conversation_id
       JOIN context_snapshots c ON c.run_id = r.id
       WHERE current.id = ? AND r.bot_id = current.bot_id AND r.owner_id = current.owner_id
       AND r.application_id IS current.application_id AND r.rowid < current.rowid AND r.state = 'succeeded'
-      AND r.model IS current.model
+      AND (r.model IS current.model OR ? = 1)
       AND c.attempt = r.execution_attempt
       AND json_extract(c.snapshot, '$.strategy.id') = ? AND json_extract(c.snapshot, '$.strategy.version') = ?
       AND json_extract(c.snapshot, '$.fragments[0].kind') = 'summary'
       ORDER BY r.rowid DESC, c.rowid DESC LIMIT 1
-    `, run.id, strategy.id, strategy.version);
+    `, run.id, Number(portableHistory), strategy.id, strategy.version);
     if (!row) return { history: recent };
     const previous = (JSON.parse(row.snapshot) as ContextSnapshot).fragments[0] as ContextSummary;
     if (!previous.sourceIds.length) return { history: recent };
@@ -2396,6 +2415,9 @@ export class Store implements MemoryStore {
       const run = this.runRecord(claim.id);
       if (!run || run.state !== "running" || !this.authorized(run)
         || !this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", claim.id, claim.leaseId)) return false;
+      if (run.conversationId && snapshot.fragments[0]?.kind === "summary" && !snapshot.fallbackFrom) {
+        this.db.prepare("DELETE FROM history_progress WHERE conversation_id = ?").run(run.conversationId);
+      }
       this.db.prepare("INSERT INTO context_snapshots VALUES (?, ?, ?, ?, ?)")
         .run(claim.leaseId, claim.id, run.attempt ?? 0, new Date().toISOString(), JSON.stringify(snapshot));
       return true;
@@ -2504,12 +2526,29 @@ export class Store implements MemoryStore {
   helperBudgetOperation(target: { claim: ClaimedRun } | { job: MemoryCaptureJob }, body: unknown): unknown {
     return this.db.transaction(() => {
       const run = this.runRecord("claim" in target ? target.claim.id : target.job.runId);
-      if (!run || !isWorkerMessage("HostRequest", body) || (body.operation !== "admit" && body.operation !== "report")) return undefined;
+      if (!run || !isWorkerMessage("HostRequest", body)) return undefined;
       if ("claim" in target) {
         if (run.state !== "running" || !this.authorized(run)
           || !this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", run.id, target.claim.leaseId)) return undefined;
+        // The helper grant has a single private scratch slot. It never gives
+        // access to the agent window store or to another conversation.
+        if (body.operation === "get" || body.operation === "put") {
+          if (body.key !== "history-progress-v3" || !run.conversationId || run.groupId || run.triggerSource
+            || this.hostExecutionRequest(run.id)) return undefined;
+          const row = this.privateProgress(run.id);
+          if (body.operation === "get") {
+            return row ? { encoding: "text", data: row.data } : null;
+          }
+          if (!("data" in body) || body.data.encoding !== "text" || body.data.data.length > 32_000) return false;
+          this.db.prepare(`INSERT INTO history_progress VALUES (?, ?, ?, ?) ON CONFLICT(conversation_id)
+            DO UPDATE SET run_id = excluded.run_id, data = excluded.data, expires_at = excluded.expires_at`)
+            .run(run.conversationId, row?.run_id ?? run.id, body.data.data, Date.now() + 86_400_000);
+          return true;
+        }
+        if (body.operation !== "admit" && body.operation !== "report") return undefined;
         return this.applyModelBudget(run, target.claim.leaseId, "context_compaction", body);
       }
+      if (body.operation !== "admit" && body.operation !== "report") return undefined;
       if (!this.ownsMemoryCapture(target.job) || !this.memoryCaptureSource(run.id)) return undefined;
       return this.applyModelBudget(run, target.job.lease, "memory_capture", body);
     });
