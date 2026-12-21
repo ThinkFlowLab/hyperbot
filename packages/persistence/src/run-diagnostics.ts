@@ -1,3 +1,4 @@
+import { readSnapshot } from "./agent-snapshot.js";
 import { createHash } from "node:crypto";
 import type { ExecutionRequest, AutomationSource, RunFailureStage, RunState } from "@hyperbot/contracts";
 import type { Sqlite } from "./database.js";
@@ -52,7 +53,7 @@ export function prefixInvalidations(db: Sqlite, runId: string, attempt: number):
   let previous: string | undefined;
   let changes = 0;
   for (const row of snapshots) {
-    const request = JSON.parse(String(row.body)) as ExecutionRequest;
+    const request = readSnapshot(String(row.body)) as ExecutionRequest;
     const prefix = JSON.stringify([
       request.model, request.bot.instructions, request.protectedInstructions,
       request.tools, request.toolCatalog, request.runHooks?.deniedTools,

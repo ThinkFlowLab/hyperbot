@@ -431,7 +431,7 @@
           "items": {
             "$ref": "#/$defs/CompactContextMessage"
           },
-          "maxItems": 513,
+          "maxItems": 2049,
           "minItems": 1,
           "title": "Messages",
           "type": "array"
@@ -626,7 +626,7 @@
           "items": {
             "$ref": "#/$defs/Turn"
           },
-          "maxItems": 32,
+          "maxItems": 1024,
           "title": "History",
           "type": "array"
         },
@@ -2188,7 +2188,7 @@
           "type": "string"
         },
         "data": {
-          "maxLength": 1500000,
+          "maxLength": 4000000,
           "title": "Data",
           "type": "string"
         }
