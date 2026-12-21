@@ -131,7 +131,7 @@ async function setup(t, id, { browser = false, windowTokens, minimal = false, ca
   const components = [];
   if (windowTokens) components.push(`nativeWindowPlugin(${windowTokens})`);
   if (windowTokens) {
-    const layer = JSON.stringify(long("", 7700));
+    const layer = JSON.stringify("<persisted-output>" + long("", 7700) + "</persisted-output>");
     components.push(`{ id: "acceptance-records", version: "1", contributes: [toolServices.registered], activate(host) {
       const reads = new Map();
       host.contribute(toolServices.registered, {
