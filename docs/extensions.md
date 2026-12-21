@@ -491,10 +491,25 @@ For a known window of `C` tokens, the policy reserves headroom `H = min(65536, f
 - Start compaction when serialized history exceeds `3 × floor(min(0.8 × C, C − O − H))` bytes or the fragment limit. The byte ceiling is 2,400,000 to leave room for other Worker fields.
 - For ordinary private requests, Agent Core estimates fixed input cost `F` with `count_request` using the system, current input, notes and tool declarations. Cap history again at `3 × max(0, floor(0.8 × C) − F − min(4096, floor(C / 10)))` bytes. The last reserve covers the execution header and tool activity. The Worker can refine its estimate with matching declarations observed on an earlier run.
 - On small private routes below 6,144 tokens, five or more eligible automatic tools can move behind Agent Core's `tool_search`. This leaves room for the previous question on short confirmations. Eager declarations, denied tools and write approval rules keep their existing behavior.
-- Keep a recent tail targeting `3 × floor(0.16 × (C − O))` bytes, capped at one third of the history budget. Preserve at least two whole exchanges when they fit. Try lossless packing first when only the fragment count overflows.
+- Keep a recent tail targeting `3 × floor(0.16 × (C − O))` bytes, capped at one third of the history budget. Preserve at least two whole exchanges when they fit alongside the reserved digest. If space is tight, prefer the latest full exchange and a smaller complete digest. Try lossless packing first when only the fragment count overflows.
 - Allow up to 1,024 private fragments and eight group fragments. Only the older prefix goes to the summary helper. If lossless packing fails at the fragment ceiling, reserve a batch of slots before making another digest. If the digest would not save space or compression fails, use recent turns.
 
 For example, a 1,048,576-token DeepSeek Flash route targets 727,040 estimated tokens (2,181,120 bytes) of history. The SDK field `tokenBudget` measures serialized UTF-8 bytes here. Three bytes per token approximates Core's character estimate conservatively for multibyte text. Actual provider token counts vary. Larger windows reduce summary calls but can substantially increase repeated input, latency and storage. Measure usage with your own traffic.
+
+The default summarizer uses the conversation model. For private chats with a known main window, an extension can choose a larger summary model from the same Worker's catalog. For example, install this extension in a profile whose Worker lists `deepseek-v4-pro`.
+
+```js
+import { nativeHistoryPlugin } from "@hyperbot/agent-core";
+
+export default {
+  apiVersion: 1,
+  id: "wide-history",
+  version: "1",
+  plugins: [nativeHistoryPlugin("deepseek-v4-pro")],
+};
+```
+
+This replaces only `agent-context`. The chosen helper receives older conversation content and uses its own capacity. Its calls appear under its model ID with purpose `context_compaction`. The main reply and history budget still use the conversation model. An unavailable catalog or missing model ID keeps the default route. A failed helper call falls back to recent history. Check access and pricing before enabling a second model.
 
 Replace the `agent-context` plugin to supply a `ContextCompressor`. Declare `agentServices.nativeContext` to reuse the policy or `agentServices.runtime` to invoke native compaction with your authorized sources, model and usage grant. A custom policy can implement `forModel(model, signal, limit, frame?)` to return a per-run compressor. The optional private frame is a copy of fixed request inputs without execution grants or conversation history. Keep it local to this run. Default custom limits are 12,000 bytes and 32 private turns. The fifth argument to `RollingSummary` sets the minimum recent turns from 1 to 4. Change the strategy version when its summary semantics change. See [context and memory](architecture.md#context-and-memory).
 

@@ -16,7 +16,7 @@ export function historyWindow(model: string, capacity: number) {
 }
 
 export class NativeHistory extends RollingSummary {
-  constructor(private agent: AgentCoreRuntime) {
+  constructor(private agent: AgentCoreRuntime, private summaryModelId?: string) {
     // Version 3 excludes earlier digests that could have been truncated.
     super(agent.compactContext.bind(agent), "agent-core-full-compact", "3", 32_000, 2, 32, undefined, {});
   }
@@ -34,12 +34,23 @@ export class NativeHistory extends RollingSummary {
     const free = Math.max(0, Math.floor(capacity * 0.8) - overhead - reserve);
     const available = Math.min(budget, free * 3);
     const layout = { ...frame, input: ".", memories: [] };
+    // Only use a route explicitly configured by the host and available in
+    // this worker's authorized catalog. Never forward a hosted connection.
+    let summaryModel: BotModel | undefined;
+    if (this.summaryModelId && this.summaryModelId !== model.id) {
+      try {
+        const catalog = await this.agent.listModels(signal);
+        summaryModel = catalog.models.find(candidate => candidate.id === this.summaryModelId);
+      } catch {
+        signal.throwIfAborted(); // Catalog unavailable. Keep the primary model.
+      }
+    }
     return new RollingSummary((input, abort) => this.agent.compactContext({
-      ...input, layout,
+      ...input, layout, ...(summaryModel && { model: summaryModel }),
     }, abort),
       this.id, this.version, available, 2, 1024, Math.min(retain, Math.floor(available / 3)), {
         // Bound the whole scan independently of its per-batch call allowance.
-        portable: true, timeoutMs: 260_000,
+        portable: true, timeoutMs: 260_000, summaryModelId: summaryModel?.id,
       });
   }
 }

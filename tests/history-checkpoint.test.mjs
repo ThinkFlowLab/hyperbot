@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 import { Store } from "../packages/persistence/dist/store.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
+import { writeProfile } from "./support/profiles.mjs";
 
-async function setup(t, count, respond, { route = "small", output } = {}) {
+async function setup(t, count, respond, { route = "small", dedicated, output } = {}) {
   let chat, bot, database;
   const helpers = [], main = [];
   const stack = await nativeProduct(t, body => {
@@ -33,7 +36,11 @@ async function setup(t, count, respond, { route = "small", output } = {}) {
           store.releaseRunLease(lease);
         }
       } finally { store.close(); }
-      return { HYPERBOT_PROFILE: "minimal" };
+      if (!dedicated) return { HYPERBOT_PROFILE: "minimal" };
+      const path = join(options.directory, "summary.mjs");
+      await writeFile(path, `import { nativeHistoryPlugin } from ${JSON.stringify(new URL("../packages/agent-core/dist/index.js", import.meta.url).href)};
+        export default {apiVersion:1,id:"summary",version:"1",plugins:[nativeHistoryPlugin(${JSON.stringify(dedicated)})]};`);
+      return { HYPERBOT_PROFILE: await writeProfile(options.directory, [path], [], "minimal") };
     },
   });
   async function send(client = stack.client) {
@@ -90,6 +97,31 @@ test("switching private models after rollover reuses the authorized checkpoint",
   assert.match(main.at(-1).text, /Q89/);
   assert.equal(helpers.length, 1);
   assert.deepEqual(switched.fragments[0], first.fragments[0]);
+});
+
+test("a dedicated summary route uses its own window and usage while the main route stays small", { timeout: 35000 }, async t => {
+  const { main, helpers, query, send } = await setup(t, 42, keep, { dedicated: "wide" });
+  const result = await send();
+  assert.equal(result.fallbackFrom, undefined);
+  assert.deepEqual(helpers.map(c => c.model), ["wide"]);
+  assert.match(main[0].text, /Q89/);
+  assert.equal(main[0].model, "small");
+  assert.equal(query("SELECT model_id AS id FROM agent_model_calls WHERE purpose='context_compaction'").id, "wide");
+});
+
+test("a digest larger than the storage contract is never silently sliced", { timeout: 35000 }, async t => {
+  const { send, main } = await setup(t, 10, () => answer("BAD-SLICE" + "x".repeat(4100)));
+  const result = await send();
+  assert.ok(result.fallbackFrom);
+  assert.doesNotMatch(main[0].text, /BAD-SLICE/);
+});
+
+test("an absent summary model keeps both usage and calls on the primary route", { timeout: 35000 }, async t => {
+  const { main, helpers, query, send } = await setup(t, 10, keep, { dedicated: "missing" });
+  assert.equal((await send()).fallbackFrom, undefined);
+  assert.ok(helpers.length > 1);
+  assert.ok([...helpers, ...main].every(call => call.model === "small"));
+  assert.equal(query("SELECT count(*) AS n FROM agent_model_calls WHERE model_id = 'missing'").n, 0);
 });
 
 test("expired progress cannot be replayed even with the same model and sources", { timeout: 35000 }, async t => {
