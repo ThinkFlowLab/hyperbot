@@ -336,7 +336,7 @@ class ExecutionRequest(RunRequest):
     input: str = Field(min_length=1, max_length=64000)
     protectedInstructions: str | None = Field(default=None, min_length=1, max_length=96000)
     triggerSource: Literal["schedule", "webhook", "composio"] | None = None
-    history: list[Turn] = Field(max_length=8)
+    history: list[Turn] = Field(max_length=32)
     historySummaries: list[Annotated[str, Field(min_length=1, max_length=4_000)]] = Field(default_factory=list, max_length=8)
     memories: list[str] = Field(max_length=5)
     groupHistory: list[GroupMessage] = Field(default_factory=list, max_length=8)

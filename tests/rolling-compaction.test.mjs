@@ -153,3 +153,83 @@ test("consecutive confirmations keep the exact private draft and require one wri
   }
   assert.equal(calls, 5);
 });
+
+test("short turns fit without a model call even after the eighth fragment", async () => {
+  const { RollingSummary, materializeContext, estimateContextTokens } = await import("../packages/core/dist/index.js");
+  const compressor = new RollingSummary(() => assert.fail("a short transcript needs no model"));
+  const history = [];
+  for (let i = 0; i < 16; i++) {
+    history.push({ kind: "turn", id: String(i), value: { input: "go", output: i === 12 ? "稿".repeat(2000) : "OK" } });
+    const fragments = await compressor.compact(history, 12000);
+    const context = materializeContext(history, fragments);
+    assert.deepEqual(context.history.at(-1), history.at(-1).value);
+    assert.ok(estimateContextTokens(context) <= 12000);
+    if (i >= 12) assert.ok(context.history.some(turn => turn.output === history[12].value.output));
+    assert.deepEqual(context.history, history.map(turn => turn.value));
+  }
+});
+
+test("native compaction excludes a long recent exchange even without draft or confirmation keywords", async () => {
+  const { RollingSummary, materializeContext, estimateContextTokens } = await import("../packages/core/dist/index.js");
+  const history = Array.from({ length: 10 }, (_, i) => ({ kind: "turn", id: String(i),
+    value: { input: "next", output: i === 8 ? "汉".repeat(2100) : i === 9 ? "line 41" : "x".repeat(1200) } }));
+  for (const minimum of [1, 2]) {
+    const requests = [];
+    const compressor = new RollingSummary(request => { requests.push(request); return "摘要".repeat(2000); },
+      "test-recent", "1", 12000, minimum);
+    const fragments = await compressor.compact(history, 12000);
+    const context = materializeContext(history, fragments);
+    assert.deepEqual(context.history, history.slice(-2).map(s => s.value));
+    assert.deepEqual(requests[0].sources, history.slice(0, -2));
+    assert.ok(estimateContextTokens(context) <= 9600);
+  }
+});
+
+test("the framed digest must be smaller than the prefix it would replace", async () => {
+  const { RollingSummary } = await import("../packages/core/dist/index.js");
+  const history = Array.from({ length: 9 }, (_, i) => ({ kind: "group_message", id: String(i),
+    value: { authorKind: "user", authorName: "A", text: "ok" } }));
+  let calls = 0;
+  const policy = new RollingSummary(() => { calls++; return "汉".repeat(200); });
+  const result = await policy.compact(history, 12000);
+  assert.equal(calls, 1);
+  assert.deepEqual(result.map(f => f.sourceId), history.slice(-8).map(turn => turn.id));
+});
+
+test("overflow carries the first private turn into the digest before eviction", async t => {
+  const database = join(await testDirectory(t, "carry-overflow-"), "test.sqlite");
+  const store = new Store(database);
+  t.after(() => store.close());
+  const bot = store.createBot("Guide", "Help.");
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  for (let i = 0; i < 33; i++) {
+    const { run } = store.enqueue(bot.id, chat.id, "input-" + i, randomUUID(), localAdmin);
+    const lease = store.claim();
+    store.finish(run.id, "succeeded", "Done", null);
+    store.releaseRunLease(lease);
+  }
+  const { run } = store.enqueue(bot.id, chat.id, "Next", randomUUID(), localAdmin);
+  const { history } = store.rollingHistoryBefore(run, { id: "rolling-summary", version: "1" });
+  assert.equal(history.length, 33);
+  assert.equal(history[0].value.input, "input-0");
+});
+
+test("sixty short turns cross the transport limit without a helper call or a missing original", async () => {
+  const { RollingSummary, materializeContext } = await import("../packages/core/dist/index.js");
+  const policy = new RollingSummary(() => assert.fail("unnecessary helper call"));
+  const history = [];
+  let previous;
+  for (let i = 0; i < 60; i++) {
+    history.push({ id: String(i), kind: "turn", value: { input: "ok", output: "Done." } });
+    const authorized = history.filter((s, j) => j >= history.length - 33 || previous?.sourceIds.includes(s.id));
+    const fragments = await policy.compact(authorized, 12000, undefined, previous);
+    const context = materializeContext(authorized, fragments);
+    previous = fragments[0].kind === "summary" ? fragments[0] : undefined;
+    if (previous) {
+      const pairs = JSON.parse(previous.text.slice("User/assistant pairs ".length));
+      assert.deepEqual(pairs, history.slice(0, pairs.length).map(s => [s.value.input, s.value.output]));
+    }
+    assert.deepEqual(fragments.flatMap(f => f.sourceIds ?? [f.sourceId]), history.map(s => s.id));
+    assert.deepEqual(context.history.at(-1), history.at(-1).value);
+  }
+});

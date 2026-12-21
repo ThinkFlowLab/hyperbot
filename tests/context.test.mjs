@@ -265,7 +265,7 @@ test("rolling summaries carry validated private sources beyond the raw window an
   const conversation = await client.createConversation(bot.id);
   const isolated = await client.createConversation(bot.id);
   const earliest = complete(bot.id, conversation.id, anchor);
-  for (let i = 0; i < 10; i++) complete(bot.id, conversation.id, `Progress note ${i}`);
+  for (let i = 0; i < 15; i++) complete(bot.id, conversation.id, `Progress note ${i}`);
   const first = await ask(conversation.id);
   assert.equal(first.fragments[0].sourceIds[0], earliest.id);
   assert.deepEqual(first.modelHistory.historySummaries, [anchor]);

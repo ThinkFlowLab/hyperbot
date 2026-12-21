@@ -19,7 +19,7 @@ const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
 const modelName = "hyperbot-performance-fixture";
 const pairs = Number(process.env.HYPERBOT_PERFORMANCE_PAIRS ?? 5);
 // The Worker holds up to 512 replay receipts. Reserve space for 21
-// startup and steady-state runs and 30 memory-recall probes.
+// startup and steady-state runs, two pressure probes and 30 memory-recall probes.
 assert(Number.isSafeInteger(pairs) && pairs >= 5 && pairs <= 225, "Expected 5 to 225 concurrent pairs");
 const extraTimeout = (pairs - 5) * 5_000;
 const expectedAnswer = "The baseline task is complete.";
@@ -290,7 +290,14 @@ test("records the headless performance baseline with real PersistentAgent, SDK a
     report.concurrentLoad = { pairs, completed: ids.size, modelCalls: provider.calls() - calls,
       compactions: provider.compactions() - compactions, samples, settled,
       change: { api: change("api"), worker: change("worker") } };
-    assert(provider.compactions() > 0);
+    // Keep the pressure probe outside the timed short-message workload.
+    if (pairs === 5) assert.equal(provider.compactions(), 0);
+    const long = await client.sendMessage(conversations[0].id, "Baseline notes " + "x".repeat(12_000), randomUUID());
+    assert.equal((await client.waitForRun(long.id, undefined, signal)).output, expectedAnswer);
+    const beforePressure = provider.compactions();
+    const followup = await submit(conversations[0]);
+    assert.equal((await client.waitForRun(followup.id, undefined, signal)).output, expectedAnswer);
+    assert.equal(provider.compactions(), beforePressure + 1);
     report.nativeCompactionCalls = provider.compactions();
     report.memoryFirstDeltaMs = {};
     const populations = new Map();

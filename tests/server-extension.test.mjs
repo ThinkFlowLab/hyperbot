@@ -121,7 +121,7 @@ test("a context policy can compose the installed Agent Core summarizer", async (
   const { plugins } = await loadServerExtensions([module]);
   const control = new AbortController();
   const history = Array.from({ length: 10 }, (_, index) => ({ id: `run-${index}`, kind: "turn",
-    value: { input: `Input ${index}`, output: `Answer ${index}` } }));
+    value: { input: `Input ${index}`, output: `Answer ${index} ${"x".repeat(index < 6 ? 500 : 250)}` } }));
   const composition = new Map(agentPlugins(() => ({
     listModels() {},
     compactContext({ sources, budget }, signal) {
