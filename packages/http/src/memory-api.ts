@@ -1,9 +1,19 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { projectMemories } from "@hyperbot/memory";
-import type { MemorySettings, MemorySource } from "@hyperbot/contracts";
+import type { MemoryFact, MemorySettings, MemorySource } from "@hyperbot/contracts";
 import { isMemoryDeadline, type MemoryStore } from "@hyperbot/core";
 import { field, issue, value } from "./http.js";
 import type { RuntimeStore } from "@hyperbot/persistence";
+
+function factValue(input: unknown): MemoryFact | undefined {
+  const key = field(input, "key", 80)?.normalize("NFKC").toLowerCase();
+  const effectiveAt = value(input, "effectiveAt");
+  const state = value(input, "state");
+  if (!key || !/^[\p{L}\p{N}._ -]{1,80}$/u.test(key) || !isMemoryDeadline(effectiveAt)
+    || (state !== "planned" && state !== "current" && state !== "ended")
+    || (state !== "planned" && effectiveAt > new Date().toISOString())) return;
+  return { key, state, effectiveAt };
+}
 
 function settings(body: unknown): MemorySettings | undefined {
   if (value(body, "expiresAt") !== undefined) return undefined;
@@ -114,6 +124,22 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const options = settings(body);
     const source = provenance(request, id);
     if (!text || !options || !source) return issue(reply, 400, "invalid_memory");
+    const group = value(body, "groupId");
+    const fact = value(body, "fact");
+    if ((group !== undefined || fact !== undefined) && !memories.supportsScopedFacts) return issue(reply, 501, "memory_scope_unavailable");
+    if (group !== undefined) {
+      if (!member(request, id, group) || options.visibility === "private" || source.runId) return issue(reply, 400, "invalid_memory");
+      source.groupId = group;
+      options.visibility = "shared";
+    }
+    if (fact !== undefined) {
+      const parsed = factValue(fact);
+      if (!parsed) return issue(reply, 400, "invalid_memory_fact");
+      for (const note of live(id)) {
+        if (note.createdFrom.groupId === group && note.createdFrom.fact?.key === parsed.key) return issue(reply, 409, "memory_fact_exists");
+      }
+      source.fact = parsed;
+    }
     return reply.code(201).send(memories.addMemory(id, text, options, source));
   });
 
@@ -123,7 +149,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const text = field(body, "text", 1_000);
     const expiresAt = value(body, "expiresAt");
     const source = provenance(request, id);
-    if (!text || !source || !isMemoryDeadline(expiresAt) || expiresAt <= new Date().toISOString()) {
+    if (value(body, "groupId") !== undefined || value(body, "fact") !== undefined || !text || !source || !isMemoryDeadline(expiresAt) || expiresAt <= new Date().toISOString()) {
       return issue(reply, 400, "invalid_memory");
     }
     if (!memories.addExpiringMemory) return issue(reply, 501, "memory_expiry_unavailable");
@@ -141,7 +167,19 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const version = value(body, "expectedVersion");
     if (!options || !source || (value(body, "text") !== undefined && !text)
       || (version !== undefined && (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1))
-      || (!text && Object.keys(options).length === 0)) return issue(reply, 400, "invalid_memory");
+      || value(body, "groupId") !== undefined
+      || (!text && Object.keys(options).length === 0 && value(body, "fact") === undefined)) return issue(reply, 400, "invalid_memory");
+    const note = memories.findMemories(id, memoryId).find(m => m.id === memoryId);
+    if (!note) return issue(reply, 404, "memory_not_found");
+    const group = note.createdFrom.groupId;
+    if (group && (!member(request, id, group) || options.visibility === "private" || source.runId)) return issue(reply, 400, "invalid_memory");
+    const previous = note.updatedFrom.fact ?? note.createdFrom.fact;
+    if (previous || value(body, "fact") !== undefined) {
+      const next = value(body, "fact") === undefined && !text ? previous : factValue(value(body, "fact"));
+      if (!previous || !next || version === undefined || next.key !== previous.key
+        || (previous.state !== "planned" && next.effectiveAt < previous.effectiveAt)) return issue(reply, 400, "invalid_memory_fact");
+      source.fact = next;
+    }
     const edited = memories.updateMemory(id, memoryId, { ...options, ...(text ? { text } : {}),
       ...(version === undefined ? {} : { expectedVersion: version }) }, source);
     if (edited === "conflict") return issue(reply, 409, "memory_version_conflict");

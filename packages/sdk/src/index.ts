@@ -1,7 +1,7 @@
 import type { LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
-  type MemoryProfile, type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
+  type MemoryFact, type MemoryProfile, type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
   type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type TrajectoryQuery, type TrajectoryReport, type TrajectoryRun, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
@@ -706,7 +706,7 @@ export class HyperbotClient {
     return notes;
   }
 
-  addMemory(botId: string, text: string, settings?: MemorySettings & { sourceRunId?: string }): Promise<Memory> {
+  addMemory(botId: string, text: string, settings?: MemorySettings & { sourceRunId?: string; groupId?: string; fact?: MemoryFact }): Promise<Memory> {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/memories`, { ...settings, text });
   }
 
@@ -714,7 +714,7 @@ export class HyperbotClient {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/memories/expiring`, { text, expiresAt });
   }
 
-  async updateMemory(botId: string, memoryId: string, edit: MemoryEdit & { sourceRunId?: string }): Promise<Memory> {
+  async updateMemory(botId: string, memoryId: string, edit: MemoryEdit & { sourceRunId?: string; fact?: MemoryFact }): Promise<Memory> {
     const response = await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/memories/${encodeURIComponent(memoryId)}`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(edit),
     });
