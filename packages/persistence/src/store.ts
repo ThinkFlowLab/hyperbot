@@ -6,7 +6,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import { maxRollingSummarySources, type ArtifactStore, type CapturedMemoryChange, type ContextSummary, type GroupTeamPlanner } from "@hyperbot/core";
@@ -203,7 +203,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -2030,14 +2030,19 @@ export class Store implements MemoryStore {
   }
 
   ownerMemory(userId: string, appId: string | null = null) {
-    const row = this.db.get<{ capture: number | null; preference: string }>(
-      "SELECT capture, preference FROM owner_memory WHERE user_id = ? AND app = ?", userId, appId ?? "");
-    return { capture: row?.capture == null ? null : !!row.capture, preference: row?.preference ?? "" };
+    const row = this.db.get<{ capture: number | null; preference: string; audience: string | null }>(
+      "SELECT capture, preference, audience FROM owner_memory WHERE user_id = ? AND app = ?", userId, appId ?? "");
+    return { capture: row?.capture == null ? null : !!row.capture, preference: row?.preference ?? "",
+      ...(row?.audience && { preferenceBotIds: JSON.parse(row.audience) as string[] }) };
   }
 
-  updateOwnerMemory(userId: string, patch: { capture?: boolean; preference?: string }, appId: string | null = null) {
+  updateOwnerMemory(userId: string, patch: { capture?: boolean; preference?: string; preferenceBotIds?: string[] | null }, appId: string | null = null) {
     return this.db.transaction(() => {
       this.db.prepare("INSERT OR IGNORE INTO owner_memory (user_id, app) VALUES (?, ?)").run(userId, appId ?? "");
+      if (patch.preferenceBotIds !== undefined) {
+        this.db.prepare("UPDATE owner_memory SET audience = ? WHERE user_id = ? AND app = ?")
+          .run(patch.preferenceBotIds === null ? null : JSON.stringify(patch.preferenceBotIds), userId, appId ?? "");
+      }
       if (patch.preference !== undefined) this.db.prepare("UPDATE owner_memory SET preference = ? WHERE user_id = ? AND app = ?")
         .run(patch.preference, userId, appId ?? "");
       if (patch.capture !== undefined) {
@@ -2071,7 +2076,9 @@ export class Store implements MemoryStore {
     if (!this.memoryEnabled(scope.botId)) return;
     if (!scope.conversationId || scope.groupId || scope.hostExecution || scope.triggerSource
       || this.isTeamDraft(scope.runId) || !this.personalBot(scope.botId, scope.userId)) return;
-    return this.ownerMemory(scope.userId, scope.appId).preference || undefined;
+    const policy = this.ownerMemory(scope.userId, scope.appId);
+    if (policy.preferenceBotIds && !policy.preferenceBotIds.includes(scope.botId)) return;
+    return policy.preference || undefined;
   }
 
   memoryCaptureEnabled(botId: string, appId: string | null = null, explicitOnly = false): boolean {

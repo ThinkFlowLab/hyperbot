@@ -85,4 +85,10 @@ test("private settings grant one saved location and isolate shared preferences",
   await page.getByText("Shared preference saved.").waitFor();
   assert.deepEqual(await client.ownerMemory(), { capture: true, preference: "Use metric units." });
   assert.equal((await peer.ownerMemory()).preference, "Keep separate");
+  await page.getByLabel("Share this preference with").selectOption("selected");
+  await page.locator("#selected-bots input").check();
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/me/memory") && r.request().method() === "PATCH"),
+    page.getByText("Save shared preference").click()]);
+  assert.deepEqual((await client.ownerMemory()).preferenceBotIds, [bot.id]);
+  assert.equal((await peer.ownerMemory()).preferenceBotIds, undefined);
 });

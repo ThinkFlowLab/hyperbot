@@ -140,3 +140,12 @@ export function migrateMemoryPolicy(db: Sqlite): void {
     PRAGMA user_version = 76;
   `));
 }
+
+export function migratePreferenceAudience(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('owner_memory') WHERE name = 'audience'")) {
+      db.exec("ALTER TABLE owner_memory ADD COLUMN audience TEXT CHECK(audience IS NULL OR json_valid(audience))");
+    }
+    db.exec("PRAGMA user_version = 77");
+  });
+}

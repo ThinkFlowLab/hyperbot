@@ -33,12 +33,16 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     if (!personal(request)) return issue(reply, 403, "human_required");
     const capture = value(request.body, "capture");
     const preference = value(request.body, "preference");
-    if ((capture === undefined && preference === undefined)
+    const preferenceBotIds = value(request.body, "preferenceBotIds");
+    if (preferenceBotIds != null && (!Array.isArray(preferenceBotIds) || preferenceBotIds.length > 100
+      || preferenceBotIds.some(id => typeof id !== "string" || !store.ownsBot(id, request.principal.userId))
+      || new Set(preferenceBotIds).size !== preferenceBotIds.length)) return issue(reply, 400, "invalid_owner_memory");
+    if ((capture === undefined && preference === undefined && preferenceBotIds === undefined)
       || (capture !== undefined && (!captureAvailable || typeof capture !== "boolean"))
       || (preference !== undefined && (typeof preference !== "string" || preference.length > 1000 || !preference.isWellFormed()))) {
       return issue(reply, 400, "invalid_owner_memory");
     }
-    return store.updateOwnerMemory(request.principal.userId, { capture, preference: preference?.trim() }, request.principal.appId);
+    return store.updateOwnerMemory(request.principal.userId, { capture, preferenceBotIds, preference: preference?.trim() }, request.principal.appId);
   });
   app.get<{ Params: BotParams }>("/v1/bots/:id/memory-use", async (request, reply) =>
     owner(request, request.params.id) ? { enabled: store.memoryEnabled(request.params.id) } : issue(reply, 404, "bot_not_found"));
