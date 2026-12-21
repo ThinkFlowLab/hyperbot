@@ -168,13 +168,15 @@ export async function activateHyperbotProfile(options: HyperbotProfileOptions) {
       const owner = host.provider(service);
       return owner && external.has(owner.id) ? JSON.stringify([service.id, owner.id, owner.version]) : undefined;
     }
+    const iterations = host.get(nativeToolIterations);
     const execution = {
       store, memories, artifacts, runtime: host.require(agentServices.runtime),
       queueFactory: host.require(executionServices.queue),
       replyPacing: host.get(replyPacing),
       nativeWindowTokens: host.get(nativeWindowTokens),
       nativeFinalization: host.get(nativeFinalization),
-      nativeToolIterations: host.get(nativeToolIterations),
+      nativeToolIterations: iterations === "unlimited" ? undefined : iterations ?? 32,
+      ...(iterations === undefined && { nativeFinalization: "final_answer" as const }),
       agentStateChannel: host.require(executionServices.agentStateChannel),
       memoryCaptureRunner: host.get(executionServices.memoryCaptureRunner) ?? null,
       compressor: host.require(agentServices.context),

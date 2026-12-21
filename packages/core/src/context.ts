@@ -97,8 +97,10 @@ export class RollingSummary implements ContextCompressor {
         if (estimateContextTokens(materializeContext(history, reused)) <= budget) return reused;
       }
     }
-    // Leave room for new exact turns before calling the engine again.
-    const keep = this.recent.compact(history.slice(-4), budget - summaryBudget);
+    // Reserve both three fragment slots and byte headroom for short follow-ups.
+    // Summary text may expand considerably in UTF-8 or after JSON escaping.
+    const target = budget - Math.floor(budget / 5);
+    const keep = this.recent.compact(history.slice(-(maximumFragments - 4)), target - summaryBudget);
     let older = history.slice(0, history.length - keep.length).slice(-maxRollingSummarySources);
     const covered = previous?.sourceIds.length ?? 0;
     if (!covered || covered > older.length || !previous?.sourceIds.every((id, index) => older[index].id === id)) {
@@ -116,7 +118,7 @@ export class RollingSummary implements ContextCompressor {
     while (lower <= upper) {
       const size = Math.floor((lower + upper) / 2);
       const summary: ContextSummary = { kind: "summary", sourceIds, text: text.slice(0, size).toWellFormed() };
-      if (estimateContextTokens(materializeContext(history, [summary, ...keep])) <= budget) lower = size + 1;
+      if (estimateContextTokens(materializeContext(history, [summary, ...keep])) <= target) lower = size + 1;
       else upper = size - 1;
     }
     return upper < 1 ? exact : [{ kind: "summary", sourceIds, text: text.slice(0, upper).toWellFormed() }, ...keep];
