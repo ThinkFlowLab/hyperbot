@@ -12,6 +12,28 @@ import yaml
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_only_success_unblocks_the_next_level(self):
+        jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+        gate = jobs.pop("required-checks")
+        self.assertCountEqual(gate["needs"], jobs)
+        self.assertIn("always()", gate["if"])
+        self.assertEqual(jobs["redlines"]["needs"], "static")
+        self.assertIn("python tests/support/redlines.py", [s.get("run") for s in jobs["redlines"]["steps"]])
+        for name, job in jobs.items():
+            if name not in ("static", "redlines"):
+                self.assertEqual(job["needs"], "redlines")
+            self.assertNotIn("if", job)
+            self.assertNotIn("secrets", job)
+            self.assertFalse(job.get("continue-on-error"))
+        step, = gate["steps"]
+        for status in ("success", "failure", "skipped", "cancelled"):
+            for key in step["env"]:
+                env = dict.fromkeys(step["env"], "success")
+                env.update({key: status, "GITHUB_STEP_SUMMARY": "/dev/null"})
+                result = subprocess.run(["bash", "-ec", step["run"]], env=env)
+                self.assertEqual(result.returncode == 0, status == "success", key)
+
+
     def test_ci_preparation_retains_its_inputs_and_gates_each_job(self):
         for workflow, job in [("ci", "base"), ("ci", "sandbox"), ("desktops", "desktops"),
                               ("reference-e2e", "reference")]:

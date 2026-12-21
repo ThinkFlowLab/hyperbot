@@ -2,7 +2,7 @@ name: Hyperbot trusted integration
 
 on:
   schedule:
-    - cron: '25 18 * * *'
+    - cron: '0 18 * * *'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -107,7 +107,7 @@ jobs:
           if-no-files-found: warn
 
   integration-gate:
-    name: Hyperbot integration gate
+    name: L4 · Hyperbot integration gate
     permissions:
       contents: read
       actions: read

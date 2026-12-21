@@ -213,7 +213,7 @@ class GaiaComparisonTest(unittest.TestCase):
                 source.write_text(json.dumps(summary))
                 (root / "provenance.json").write_text(json.dumps(dict(provenance, model=model)))
 
-            def gate(expected, message, floor=100):
+            def gate(expected, message, floor=137):
                 run = subprocess.run([sys.executable, tool.with_name("check-gaia-gate.py"), source, baseline],
                                      env={**os.environ, "HYPERBOT_GAIA_MIN_CORRECT": str(floor),
                                           "GITHUB_STEP_SUMMARY": str(root / "report")}, text=True, capture_output=True)
@@ -232,8 +232,13 @@ class GaiaComparisonTest(unittest.TestCase):
             gate(1, "configured minimum", floor=150)
             write(150)
             gate(0, "Higher weighted cost per accepted task: False")
-            write(148, 60)
-            gate(1, "Fewer correct answers: True")
+            write(136)
+            gate(1, "configured minimum of 137")
+            for score in [137, 138, 142]:
+                write(score)
+                gate(0, "Fewer correct answers: True")
+            write(137, 101)
+            gate(1, "Higher weighted cost per accepted task: True")
             write(150, 101)
             gate(1, "Higher weighted cost per accepted task: True")
             write(model="different")

@@ -108,7 +108,7 @@ For a local development pass, use `pnpm test:chat:quick`. It selects the first m
 
 Set `HYPERBOT_GAIA_MODEL_MODE=live` and supply `DEEPSEEK_API_KEY` for official inference. Live runs default to DeepSeek's `deepseek-flash` at `https://api.deepseek.com`. For a separate local evaluation against an explicitly configured compatible endpoint, use `HYPERBOT_GAIA_MODEL`, `HYPERBOT_GAIA_MODEL_URL`, and `HYPERBOT_GAIA_MODEL_KEY`. The default local command uses a scripted model. Live mode fails on a missing credential and uses the configured provider directly.
 
-The `Hyperbot trusted integration` workflow runs the 90 functional workflows in live mode nightly on `main` at 18:25 UTC and on manual runs from `main`. Set the repository secret `DEEPSEEK_API_KEY` for the official endpoint. A failed case fails the integration check. The `gaia-100-browser-results` artifact contains the JUnit report, case plan, videos, case results with model identity and observed usage when available, and screenshots for failed cases. Regular pull request CI runs the smaller Chat and Linux desktop suites.
+The `Hyperbot trusted integration` workflow runs the 90 functional workflows in live mode nightly on `main` at 18:00 UTC and on manual runs from `main`. Set the repository secret `DEEPSEEK_API_KEY` for the official endpoint. A failed case fails the integration check. The `gaia-100-browser-results` artifact contains the JUnit report, case plan, videos, case results with model identity and observed usage when available, and screenshots for failed cases. Regular pull request CI runs the smaller Chat and Linux desktop suites.
 
 The default local recording directory is `test-results/gaia-100/cases`. Recordings hold prompts and action cards before clicking, and hold verified replies and previews for 1.8 seconds. Assertions wait for application state independently of the recording holds. Set `HYPERBOT_GAIA_CASE='^HB-(081|091|098)$'` to repeat selected cases. If the desktop runs through a Docker wrapper, set `HYPERBOT_DOCKER_COMMAND` to its executable.
 
@@ -286,7 +286,7 @@ Run `node --test --test-name-pattern='^Composio Gmail' apps/chat/test/gaia.test.
 
 ## CI coverage
 
-Every PR runs the headless unit and SDK suite, Chromium Chat and reference app system tests, real Linux desktop tests, and an isolated Docker sandbox job. The required-check gate waits for all four jobs. CI artifacts contain JUnit reports, the Node V8 coverage report, and synthetic browser recordings.
+After [L1 and L2](operations.md#workflow-coverage) pass, L3 runs the headless unit and SDK suite, Chromium Chat and reference app system tests, real Linux desktop tests, and an isolated Docker sandbox job. The required-check gate waits for all four jobs. CI artifacts contain JUnit reports, the Node V8 coverage report, and synthetic browser recordings.
 
 | Capability | Deterministic coverage | End-to-end evidence |
 | --- | --- | --- |
@@ -314,6 +314,6 @@ python3 tests/support/report-gaia-capabilities.py headless \
 
 Deterministic UT/ST use local fixtures and require no provider credentials. Chromium needs its browser runtime, and the sandbox and desktop jobs need their Linux Docker images. The sandbox dependency-installation case also uses Debian and PyPI to build its dependency image, then executes the calculation offline. Official scoring uses the separate `Hyperbot GAIA nightly` workflow and its own dataset and provider credentials.
 
-The dedicated `Hyperbot GAIA nightly` workflow runs the pinned 165-question validation split at 18:40 UTC and on manual runs from `main`. Pull requests and pushes to `main` run regular CI with model fixtures. Set repository secret `HF_TOKEN` with approved GAIA dataset access, plus `DEEPSEEK_API_KEY` for official inference and web search. For local runs with the official API, set `HYPERBOT_GAIA_MODEL_KEY` to the same DeepSeek key. The workflow fails on missing credentials, incomplete runs, missing model usage on any question, browser harness errors, or a score below 100/165 unless `HYPERBOT_GAIA_MIN_CORRECT` overrides the floor.
+The dedicated `Hyperbot GAIA nightly` workflow runs the pinned 165-question validation split at 18:00 UTC and on manual runs from `main`. Pull requests and pushes to `main` run regular CI with model fixtures. Set repository secret `HF_TOKEN` with approved GAIA dataset access, plus `DEEPSEEK_API_KEY` for official inference and web search. For local runs with the official API, set `HYPERBOT_GAIA_MODEL_KEY` to the same DeepSeek key. The workflow fails on missing credentials, incomplete runs, missing model usage on any question, browser harness errors, or a score below 137/165. The [cost comparison](benchmarks/gaia-2023/README.md) also has to pass.
 
 The workflow publishes first-pass `summary.json`, `scores.csv` and `provenance.json` in `gaia-validation-aggregate`, test counts in `gaia-validation-results`, and the Daily verdict in `ci-gates-reports`. When setup or browser execution fails before scoring, the Daily verdict reports an error and GAIA counts are unavailable. Gated questions, per-question answers, logs and recordings stay in the runner's private directory.
