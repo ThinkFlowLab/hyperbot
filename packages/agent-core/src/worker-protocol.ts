@@ -83,7 +83,7 @@ export interface WorkerMessages {
   ModelCatalogReply: BotModelCatalog;
   CompactContextRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; budget: number; messages: { role: "user" | "assistant"; text: string }[] };
   MemoryExtractionRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; statements: string[] };
-  MemoryExtractionReply: RunEnvelope & { indices: number[] };
+  MemoryExtractionReply: RunEnvelope & { indices: number[]; aliases?: string[][] };
   MemoryReviewRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; text: string; existing: string[] };
   MemoryReviewReply: RunEnvelope & { kind: "add" | "skip" | "replace"; index?: number };
   MemoryRecallRequest: RunEnvelope & { query: string; documents: string[] };

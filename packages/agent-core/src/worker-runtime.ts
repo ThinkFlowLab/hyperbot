@@ -101,13 +101,15 @@ export class WorkerRuntime implements AgentCoreRuntime {
     return this.step("execute", request, target);
   }
 
-  async extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant): Promise<number[]> {
+  async extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
+    onTags?: (text: string, tags: string[]) => void): Promise<number[]> {
     const runId = randomUUID();
     const response = await this.send("extract-memory", { protocol: 1, runId, statements, ...(model && { model }), ...(usageHost && { usageHost }) }, undefined, undefined, false, signal);
     await this.check(response);
     const result: unknown = await response.json();
     if (!isWorkerMessage("MemoryExtractionReply", result) || result.runId !== runId
       || result.indices.some((index) => index >= statements.length)) throw new Error("Invalid Agent Core memory extraction reply");
+    for (const index of result.indices) onTags?.(statements[index], result.aliases?.[index] ?? []);
     return result.indices;
   }
 

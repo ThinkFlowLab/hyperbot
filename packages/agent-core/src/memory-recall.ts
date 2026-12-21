@@ -1,5 +1,5 @@
 import type { Memory } from "@hyperbot/contracts";
-import { KeywordMemories, type AgentCoreRuntime, type MemoryRetriever } from "@hyperbot/core";
+import { KeywordMemories, memoryKeywordMatcher, type AgentCoreRuntime, type MemoryRetriever } from "@hyperbot/core";
 
 export class AgentCoreMemoryRecall implements MemoryRetriever {
   readonly implementation = { id: "agent-core-bm25", version: "1" };
@@ -9,14 +9,20 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
 
   async retrieveIds(input: string, candidates: readonly Memory[], signal?: AbortSignal): Promise<string[]> {
     const pinned = candidates.filter(({ pinned }) => pinned).slice(0, 2);
-    const eligible = candidates.filter((entry) => !pinned.includes(entry)).slice(0, 128);
+    // Native BM25 also scores individual Han characters. Require a word or
+    // adjacent pair before ranking. Independent semantic hits bypass this gate.
+    const matches = memoryKeywordMatcher(input.normalize("NFKC"));
+    const eligible = candidates.filter(entry => !pinned.includes(entry) &&
+      (!/\p{Script=Han}/u.test(input) || matches({
+        text: entry.text.normalize("NFKC"), tags: entry.tags.map(tag => tag.normalize("NFKC")),
+      }))).slice(0, 128);
     if (!eligible.length) return pinned.map(({ id }) => id);
     if (!this.runtime.rankMemory) throw new Error("Runtime does not provide Agent Core memory recall");
     const query = input.normalize("NFKC").slice(0, 8_192).toWellFormed();
     const documents = eligible.map(({ text, tags }) => [text, ...tags].join(" ").normalize("NFKC").slice(0, 1_536).toWellFormed());
     const ranked = await this.runtime.rankMemory(query, documents, signal);
     // Preserve literal matching when the native tokenizer has no overlap, including other writing systems.
-    if (!ranked.length) return this.keywords.retrieveIds(input, candidates);
+    if (!ranked.length) return this.keywords.retrieveIds(input, [...pinned, ...eligible]);
     return [...pinned.map(({ id }) => id), ...ranked.map((index) => eligible[index].id)];
   }
 

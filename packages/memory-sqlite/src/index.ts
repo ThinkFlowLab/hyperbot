@@ -136,7 +136,7 @@ export class SqliteMemories implements PortableMemoryStore {
     this.db.transaction(() => {
       if (!this.db.prepare("INSERT OR IGNORE INTO memory_capture_receipts VALUES (?)").run(source.runId).changes) return;
       const fingerprint = this.db.prepare("INSERT OR IGNORE INTO memory_capture_fingerprints VALUES (?, ?)");
-      for (const { text, replace } of changes) {
+      for (const { text, replace, tags = [] } of changes) {
         const previous = replace && this.get(botId, replace.id);
         if (replace && (!previous || previous.version !== replace.version || previous.visibility !== "private" || previous.pinned
           || [previous.createdFrom, previous.updatedFrom].some((origin) => origin.kind !== "agent" || !origin.runId
@@ -156,9 +156,9 @@ export class SqliteMemories implements PortableMemoryStore {
         ).run(botId, `superseded:${previous.id}:${digest}`).changes)) continue;
         if (previous) {
           fingerprint.run(botId, `superseded:${previous.id}:${captureDigest(previous.text)}`);
-          this.revise(previous, { text }, source);
+          this.revise(previous, { text, tags: ["captured", ...tags] }, source);
         } else {
-          this.insert(botId, text, { tags: ["captured"] }, source);
+          this.insert(botId, text, { tags: ["captured", ...tags] }, source);
         }
       }
     });

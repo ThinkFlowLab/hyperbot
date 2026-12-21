@@ -286,7 +286,7 @@ test("Agent Core reconciles evolving private Bot preferences without changing ma
     const input = body.messages.findLast(({ role }) => role === "user")?.content ?? "";
     let content = "Done.";
     if (input.includes("[HX-1]")) {
-      content = JSON.stringify({ user_profile: ["[HX-1]"] });
+      content = JSON.stringify({ user_profile: ["[HX-1] {briefing, 晨报}"] });
     } else if (input.includes("## 新信息\nnew: ")) {
       const [, text] = input.split("## 新信息\nnew: ");
       const existing = Object.fromEntries(input.split("## 旧信息\n").at(-1).split("\n")
@@ -347,6 +347,8 @@ test("Agent Core reconciles evolving private Bot preferences without changing ma
   const initial = await until(() => find(previous));
   const update = await send(current);
   const latest = await until(() => find(current));
+  assert.deepEqual(latest.tags, ["captured", "briefing", "晨报"]);
+  assert.equal(store.searchMemories(bot.id, "晨报")[0].id, latest.id);
   assert.equal(latest.id, initial.id);
   assert.equal(latest.version, 2);
   assert.equal(latest.updatedFrom.runId, update.id);

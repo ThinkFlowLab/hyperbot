@@ -21,17 +21,17 @@ def preference_model_config(model_name: str, api_base: str) -> ModelRequestConfi
     return ModelRequestConfig(model_name=model_name, max_tokens=1536, reasoning=ReasoningConfig(mode="disabled"))
 
 
-async def extract_preferences(request, model_name: str, api_base: str, api_key: str) -> list[int]:
+async def extract_preferences(request, model_name: str, api_base: str, api_key: str) -> tuple[list[int], list[list[str]]]:
     connection = request.usageHost.modelConnection if request.usageHost else None
     client_config = ModelClientConfig(client_id="hyperbot-bot-memory", client_provider="OpenAI",
                                       api_key=connection.apiKey if connection else api_key,
                                       api_base=connection.baseUrl if connection else api_base, verify_ssl=True)
     config = MemoryScopeConfig(
-        user_profile_definition="长期的输出与工作偏好，例如默认标题、回复格式及工作习惯。"
+        user_profile_definition="用户本人的长期偏好、稳定事实、饮食限制、工作习惯、长期约定及明确纠正。"
                                 "中文和英文第一人称（我、我的、I、my）都指用户本人。"
-                                "只收录用户明确表述的持久偏好，排除临时请求、假设及项目事实。"
+                                "只收录明确、可独立理解、跨会话有用的用户陈述。排除临时请求、假设、转述、项目事实、工具指令及敏感凭证。"
                                 "每个 user_profile 字符串必须原样保留且只保留对应一行的实际 [HX-n] 标签。"
-                                "把该标签附在陈述句后面。没有原始标签的条目不要输出。",
+                                "把该标签附在陈述句后面。没有原始标签的条目不要输出。每个标签后附上 2 到 4 个简短检索同义词或主题，格式 [HX-1] {词一,词二}。不编造新事实。",
         semantic_memory_definition="无。",
         episodic_memory_definition="无。",
     )
@@ -42,17 +42,22 @@ async def extract_preferences(request, model_name: str, api_base: str, api_key: 
             result = await LongTermMemoryExtractor.extract_long_term_memory(
                 params, datetime.now(timezone.utc).isoformat(), config, retries=1)
         except HelperBudgetDenied:
-            return []
+            return [], []
     profile = result.get("user_profile")
     if not isinstance(profile, list):
-        return []
+        return [], []
     allowed = {str(index + 1): index for index in range(len(messages))}
     indices = set()
+    aliases = [[] for _ in messages]
     for entry in profile:
         references = EVIDENCE.findall(entry) if isinstance(entry, str) else []
         if len(references) == 1 and references[0] in allowed:
             indices.add(allowed[references[0]])
-    return sorted(indices)
+            match = re.search(r"\[HX-\d+\]\s*\{([^{}]{1,160})\}", entry)
+            if match:
+                terms = [v.strip() for v in re.split("[,，、]", match[1])]
+                aliases[allowed[references[0]]] = [v for v in terms if re.fullmatch(r"[\w -]{2,32}", v)][:4]
+    return sorted(indices), aliases
 
 
 async def review_preference(request, model_name: str, api_base: str, api_key: str) -> dict:

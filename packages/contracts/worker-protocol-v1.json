@@ -2914,6 +2914,20 @@
           "title": "Runid",
           "type": "string"
         },
+        "aliases": {
+          "items": {
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "maxItems": 5,
+          "title": "Aliases",
+          "type": "array"
+        },
         "indices": {
           "items": {
             "maximum": 4,
