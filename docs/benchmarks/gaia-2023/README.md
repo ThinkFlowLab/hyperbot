@@ -390,6 +390,31 @@ See the [v0.0.1](../../releases/v0.0.1.md#verification-results) and
 [v0.0.2](../../releases/v0.0.2.md#verification-results) verification records
 for exact-tag coverage. Neither release has a verified first-pass score.
 
+### First-pass regression review for [#310](https://github.com/ThinkFlowLab/hyperbot/issues/310)
+
+Compare each pair separately with `tests/support/gaia-stability.py`. Each
+pair covers all 165 tasks. Losses include failures on previously correct tasks.
+
+| Reference | Compared run | Correct | Gained | Lost | Failures among losses |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Dec 13 scheduled](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49148717567) | [Dec 14](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49364369403) | 143 → 135 | 11 | 19 | 0 |
+| [Dec 19](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50525148502) | [Dec 20](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50664762903) | 143 → 139 | 8 | 12 | 1 |
+
+Intersect the correct rows from the four passes above and the
+[Dec 13 manual pass](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49181078797).
+Seven of these previously consistent tasks were missed on Dec 14. Two
+were level 3 without attachments. Both completed and returned incorrect
+answers after 9 and 21 web searches in 138.5 and 176.6 seconds respectively.
+Both were correct on Dec 20 after 14 and 12 searches. Search count alone
+cannot identify a loop or justify a fixed cutoff. Aggregates cannot
+distinguish a missing source from a synthesis or formatting error.
+
+Dec 20 scored 47/53, 74/86 and 18/26 by level. The run used 101,919.02
+weighted tokens per accepted answer, below the December cost ceiling.
+It fell four answers short of the accuracy target. These measurements
+predate the search guidance change. Check both gates on a subsequent
+scheduled first pass before attributing any improvement to that change.
+
 ## December 3 local no-computer run
 
 The local run on December 3, 2026 scored **129/165 (78.18%)** between 16:27:30 and 17:27:23 China Standard Time. All 165 cases recorded real model calls. The runner recorded 160 successful runs, four failures, and one interruption. Offline rescoring reproduced the original case grades against the pinned GAIA validation split and official scorer. [Sanitized per-case scores](2026-12-03-no-computer-scores.csv)
