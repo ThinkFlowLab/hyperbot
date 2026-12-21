@@ -40,6 +40,16 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     }
     return store.updateOwnerMemory(request.principal.userId, { capture, preference: preference?.trim() }, request.principal.appId);
   });
+  app.get<{ Params: BotParams }>("/v1/bots/:id/memory-use", async (request, reply) =>
+    owner(request, request.params.id) ? { enabled: store.memoryEnabled(request.params.id) } : issue(reply, 404, "bot_not_found"));
+  app.put<{ Params: BotParams }>("/v1/bots/:id/memory-use", async (request, reply) => {
+    if (!owner(request, request.params.id)) return issue(reply, 404, "bot_not_found");
+    if (!store.access.isHuman(request.principal.userId)) return issue(reply, 403, "human_required");
+    const enabled = value(request.body, "enabled");
+    if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_memory_setting");
+    store.setMemoryEnabled(request.params.id, enabled);
+    return { enabled };
+  });
   if (captureAvailable) {
     app.get<{ Params: BotParams }>("/v1/bots/:id/memory-capture", async (request, reply) =>
       owner(request, request.params.id) ? { enabled: store.memoryCaptureEnabled(request.params.id, request.principal.appId) }

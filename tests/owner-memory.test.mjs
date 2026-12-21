@@ -37,6 +37,13 @@ test("owner memory is explicit, revocable and restricted to private Bots", async
     assert.deepEqual(await ask(bot), [preference]);
     assert.deepEqual(await client.memoryCapture(bot.id), { enabled: true });
   }
+  await client.setMemoryUse(a.id, false);
+  assert.deepEqual(await client.memoryUse(a.id), { enabled: false });
+  assert.deepEqual(await ask(a), []);
+  assert.deepEqual(await ask(b), [preference]);
+  assert.deepEqual(await client.memoryCapture(a.id), { enabled: false });
+  await client.setMemoryUse(a.id, true);
+  assert.deepEqual(await ask(a), [preference]);
   await client.setMemoryCapture(a.id, false);
   await client.updateOwnerMemory({ capture: false });
   assert.deepEqual(await client.memoryCapture(b.id), { enabled: false });

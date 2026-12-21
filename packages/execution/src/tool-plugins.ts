@@ -33,7 +33,7 @@ export type DesktopToolFactory = (store: RuntimeStore, computers: ComputerServic
 export const executionToolServices = Object.freeze({ desktop: pluginService<DesktopToolFactory>("desktop-tools") });
 
 const createDesktopTools: DesktopToolFactory = (store, computers, artifacts) => builtIn(new DesktopTools(store, computers, artifacts));
-const createMemoryTools = (store: RuntimeStore, memories: MemoryStore) => new MemoryTools(memories, (scope) => store.ownsBot(scope.botId, scope.userId));
+const createMemoryTools = (store: RuntimeStore, memories: MemoryStore) => new MemoryTools(memories, (scope) => store.memoryEnabled(scope.botId) && store.ownsBot(scope.botId, scope.userId));
 
 export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] {
   const { local, memory, memorySearch, handoff, attachments, attachmentReader } = toolServices;

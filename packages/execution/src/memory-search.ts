@@ -29,6 +29,7 @@ export class BotMemorySearch implements ScopedToolProvider {
 
   definitions(scope: ToolScope) {
     // Dedicated host executions have no Hyperbot conversation; still mount search when owned.
+    if (!this.store.memoryEnabled(scope.botId)) return [];
     if (!(scope.conversationId || scope.groupId || scope.hostExecution) || scope.triggerSource) return [];
     const detailAllowed = !!(scope.conversationId || scope.hostExecution) && !scope.groupId
       && !this.store.isTeamDraft(scope.runId) && this.store.ownsBot(scope.botId, scope.userId);
@@ -59,7 +60,7 @@ export class BotMemorySearch implements ScopedToolProvider {
     const versions = new Map([...candidates, ...semantic].map(entry => [entry.id, entry.version]));
     const ranked = await recallMemories(this.retriever, query, candidates, signal, semantic, limit);
     const currentScope = this.store.toolScope(context.runId);
-    if (!currentScope || currentScope.botId !== botId) throw new Error("Bot memory search unavailable");
+    if (!currentScope || currentScope.botId !== botId || !this.store.memoryEnabled(botId)) throw new Error("Bot memory search unavailable");
     const currentVisibility = memoryVisibility(this.store, currentScope);
     const matches = [];
     for (const [text, id] of ranked) {

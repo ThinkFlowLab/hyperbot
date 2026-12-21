@@ -302,7 +302,7 @@ export class Queue {
       }
       const scope = this.store.toolScope(run.id);
       const answer = !pause && scope && !this.store.specialist(run.id) && !this.store.isTeamDraft(run.id) && !this.store.hostExecutionRequest?.(run.id)
-        ? runMemoryCommand(this.memories, scope, run.input, this.store.ownsBot(scope.botId, scope.userId),
+        ? runMemoryCommand(this.store.memoryEnabled(scope.botId) ? this.memories : undefined, scope, run.input, this.store.ownsBot(scope.botId, scope.userId),
           () => this.store.beginRunDispatch(run)) : undefined;
       if (answer !== undefined) {
         this.store.finish(run.id, "succeeded", answer, null, { memoryCommand: true });
@@ -458,11 +458,12 @@ export class Queue {
     signal.throwIfAborted();
     const teamDraft = this.store.isTeamDraft(run.id);
     const visibility = memoryVisibility(this.store, scope);
-    const candidates = greeting || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility)
+    const memoryOn = this.store.memoryEnabled(bot.id);
+    const candidates = !memoryOn || greeting || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility)
       ?? this.memories?.listMemories(bot.id, 100, visibility) ?? [])
       .filter((memory) => memory.botId === bot.id && (!visibility || memory.visibility === visibility));
     let notes = new Map<string, string>();
-    if (greeting && this.memories) {
+    if (memoryOn && greeting && this.memories) {
       // Read only the pinned prefix for greetings; never send a greeting through the retrieval worker.
       for (const note of this.memories.listMemories(bot.id, 2, visibility)) {
         if (note.pinned && note.botId === bot.id && (!visibility || note.visibility === visibility)) {
@@ -470,7 +471,7 @@ export class Queue {
         }
       }
     }
-    const semantic = !greeting && !specialist && this.memories && scope
+    const semantic = memoryOn && !greeting && !specialist && this.memories && scope
       ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
     if (candidates.length || semantic.length) {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
@@ -493,6 +494,7 @@ export class Queue {
           && m.botId === bot.id && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
       }
     }
+    if (!this.store.memoryEnabled(bot.id)) notes.clear();
     const preference = this.memories && scope && !specialist && this.store.ownerPreference(scope);
     if (preference && !notes.has(preference)) {
       // Preserve the five-note Worker contract and prefer Bot-specific pinned notes.
@@ -649,7 +651,7 @@ export class Queue {
       if (!notes.length) return true;
       const scope = this.store.toolScope(run.id);
       const store = this.memories;
-      if (!scope || !store) return false;
+      if (!scope || !store || !this.store.memoryEnabled(scope.botId)) return false;
       const sharedOnly = memoryVisibility(this.store, scope) === "shared";
       return notes.every(({ text, id, version }) => {
         if (id === "owner-preference") return this.store.ownerPreference(scope) === text;

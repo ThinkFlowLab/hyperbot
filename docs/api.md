@@ -41,6 +41,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Memory | `GET/POST /v1/bots/:id/memories`, `PATCH /v1/bots/:id/memories/:memoryId` | `addMemory`, `listMemories`, `updateMemory`, `memoryHistory`, `deleteMemory` |
 | Temporary private memory | `POST /v1/bots/:id/memories/expiring` | `addExpiringMemory` |
 | Owner memory export | `GET /v1/bots/:id/memories/export?cursor=...` | `exportMemories` |
+| Bot memory use | `GET/PUT /v1/bots/:id/memory-use` | `memoryUse`, `setMemoryUse` |
 | Automatic Bot memory | `GET/PUT /v1/bots/:id/memory-capture` | `memoryCapture`, `setMemoryCapture` |
 | Actions | `GET /v1/actions/inbox`, `POST /v1/actions/:id/resolve` | `listActions`, `actionInbox`, `resolveAction` |
 | Schedules | `GET/POST /v1/schedules`, `PATCH/DELETE /v1/schedules/:id`, `PUT /v1/schedules/:id/state`, `POST /v1/schedules/:id/run` | `listSchedules`, `createSchedule`, `updateSchedule`, `deleteSchedule`, `setScheduleEnabled`, `scheduleHistory`, `runScheduleNow` |
