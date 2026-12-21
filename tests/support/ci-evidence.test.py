@@ -44,6 +44,14 @@ class EvidenceTests(unittest.TestCase):
             self.assertIn("DeepSeek (live) — passed", text)
             self.assertIn("Composio (live) — not run", text)
             self.assertNotIn("private", text)
+        with patch.dict(os.environ, NIGHTLY_GAIA="14", NIGHTLY_INTEGRATION="15"), patch.object(
+                release, "gh", return_value=json.dumps({"workflow_runs": [{**run, "id": 16}, run]})), patch.object(
+                release, "download", return_value=[score, source]) as download:
+            text = release.notes("org/repo", "abc", 10, 2)
+            self.assertIn("runs/14) scored", text)
+            self.assertIn("runs/15) passed", text)
+            self.assertNotIn("runs/16", text)
+            download.assert_called_once_with(14, "gaia-validation-aggregate", "summary.json", "provenance.json")
         for change in [dict(event="pull_request"), dict(head_sha="other"), dict(run_attempt=2),
                        dict(head_repository={"full_name": "fork/repo"}), dict(path="other.yml")]:
             with patch.object(release, "gh", return_value=json.dumps({"workflow_runs": [{**run, **change}]})), patch.object(
@@ -108,7 +116,7 @@ class EvidenceTests(unittest.TestCase):
         run = dict(id=14, event="push", head_branch="main", head_sha="abc", head_repository={"full_name": "org/repo"},
                    path=".github/workflows/ci.yml", html_url="https://example.test/run/14",
                    status="completed", conclusion="success")
-        env = dict(GITHUB_REPOSITORY="org/repo", GITHUB_SHA="abc",
+        env = dict(GITHUB_REPOSITORY="org/repo", GITHUB_SHA="newer-main", RELEASE_SHA="abc",
                    GITHUB_OUTPUT=str(self.root / "output"), GITHUB_STEP_SUMMARY=str(self.root / "summary"))
         artifacts = [{"name": name, "expired": False} for name in ci.REQUIRED_ARTIFACTS]
         for field, value in [("event", "pull_request"), ("head_branch", "other"), ("head_sha", "other"),

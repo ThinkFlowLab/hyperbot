@@ -23,7 +23,7 @@ def eligible(run, repo, sha):
 
 
 def main():
-    repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+    repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ.get("RELEASE_SHA") or os.environ["GITHUB_SHA"]
     prefix = f"repos/{repo}/actions"
     runs = api(f"{prefix}/workflows/ci.yml/runs?head_sha={sha}&branch=main&event=push&per_page=100")
     run = next((r for r in runs["workflow_runs"] if eligible(r, repo, sha)), None)
