@@ -1,5 +1,78 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
+import { Store } from "../packages/persistence/dist/store.js";
+import { localAdmin } from "../packages/persistence/dist/access.js";
+
+async function setup(t, count, respond, { route = "small", output } = {}) {
+  let chat, bot, database;
+  const helpers = [], main = [];
+  const stack = await nativeProduct(t, body => {
+    const text = body.messages.map(m => m.content).join("\n");
+    if (text.includes("Respond with TEXT ONLY")) {
+      helpers.push({ model: body.model, text, cap: body.max_tokens });
+      return respond(text, helpers.length);
+    }
+    main.push({ model: body.model, text });
+    return answer("Ready");
+  }, { workerEnv: { HYPERBOT_MODEL: route },
+    models: ["small", "wide", "wide-2"].map(id => ({ id, context_window: id === "small" ? 8192 : 1048576 })),
+    async configure(options) {
+      database = options.database;
+      const store = new Store(database);
+      try {
+        bot = store.createBot("Analyst", "Keep project references.");
+        chat = store.createConversation(bot.id, localAdmin.userId);
+        for (let i = 0; i < count; i++) {
+          const note = i ? "Update " + i : "START-SRC, project code Q89";
+          const { run } = store.enqueue(bot.id, chat.id, note, randomUUID(), localAdmin);
+          const lease = store.claim();
+          store.finish(run.id, "succeeded", output?.(i) ?? "x".repeat(count > 1000 ? (i < 5 ? 1200 : 20) : 8000), null);
+          store.releaseRunLease(lease);
+        }
+      } finally { store.close(); }
+      return { HYPERBOT_PROFILE: "minimal" };
+    },
+  });
+  async function send(client = stack.client) {
+    const run = await client.sendMessage(chat.id, "Continue reading.", randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+    return client.runContext(run.id);
+  }
+  function query(sql) {
+    const db = new DatabaseSync(database, { readOnly: true });
+    try { return db.prepare(sql).get(); } finally { db.close(); }
+  }
+  return { stack, helpers, main, send, query, bot, database };
+}
+
+const keep = text => answer(text.includes("Q89") ? "Project code Q89" : "Missing");
+
+test("switching private models after rollover reuses the authorized checkpoint", { timeout: 35000 }, async t => {
+  const { stack, helpers, main, send, bot } = await setup(t, 1025, keep, { route: "wide" });
+  const first = await send();
+  await stack.client.updateBot(bot.id, { modelId: "wide-2" });
+  const switched = await send();
+  assert.equal(main.at(-1).model, "wide-2");
+  assert.match(main.at(-1).text, /Q89/);
+  assert.equal(helpers.length, 1);
+  assert.deepEqual(switched.fragments[0], first.fragments[0]);
+});
+
+test("Chinese history reserves space for the complete digest and sizes each helper request", { timeout: 35000 }, async t => {
+  const digest = "上海项目生产环境的发布编号为 Q89。" + "进度记录。".repeat(45);
+  const { main, helpers, send } = await setup(t, 12, text => answer(text.includes("Q89") ? digest : "Missing"),
+    { output: () => "巡检完成。".repeat(400) });
+  const result = await send();
+  assert.ok(helpers.every(({ text, cap }) => Math.ceil(Buffer.byteLength(text) / 3) + cap <= 8192),
+    "Multibyte request exceeds the local window");
+  assert.equal(result.fallbackFrom, undefined);
+  assert.equal(result.fragments[0].text, digest);
+  assert.ok(main.at(-1).text.includes("Q89"));
+  assert.ok(result.estimatedTokens <= result.tokenBudget);
+});
 
 test("checkpoint history covers every source when a retry crosses the Worker message limit", async t => {
   const { RollingSummary } = await import("../packages/core/dist/index.js");
@@ -14,4 +87,33 @@ test("checkpoint history covers every source when a retry crosses the Worker mes
   assert.equal(fragments[0].text, "First ID 0");
   assert.ok(requests.every(n => n <= 1024));
   assert.deepEqual(fragments.flatMap(f => f.sourceIds ?? [f.sourceId]), history.map(s => s.id));
+});
+
+test("scratch access is scoped to the current lease and private conversation", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const bot = store.createBot("Analyst", "Keep project references.");
+  const first = store.createConversation(bot.id, localAdmin.userId);
+  const second = store.createConversation(bot.id, localAdmin.userId);
+  const next = room => {
+    store.enqueue(bot.id, room.id, "Continue reading.", randomUUID(), localAdmin);
+    return store.claim();
+  };
+  const key = "history-progress-v3";
+  const get = { operation: "get", key };
+  const data = { encoding: "text", data: "FIRST-ONLY" };
+  const put = { operation: "put", key, data };
+  const op = (claim, body) => store.helperBudgetOperation({ claim }, body);
+  const left = next(first), right = next(second);
+  assert.equal(op(left, put), true);
+  assert.deepEqual(op(left, get), data);
+  assert.equal(op(left, { ...get, key: "foreign" }), undefined);
+  assert.equal(op(left, { ...put, data: { ...data, data: "x".repeat(32001) } }), false);
+  assert.equal(op(right, get), null);
+  assert.equal(op({ ...left, leaseId: right.leaseId }, get), undefined);
+  store.finish(left.id, "succeeded", "Ready", null);
+  store.releaseRunLease(left);
+  assert.equal(op(left, get), undefined);
+  assert.equal(op(left, put), undefined);
+  assert.deepEqual(op(next(first), get), data);
 });

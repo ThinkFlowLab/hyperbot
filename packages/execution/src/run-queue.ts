@@ -517,7 +517,7 @@ export class Queue {
       : this.contexts;
     const rolling = greeting ? undefined : contexts.rollingStrategy;
     const { history, previous } = hosted ? { history: this.store.historyBefore(run) } : this.store.features.enabled("context-history")
-      ? rolling ? this.store.rollingHistoryBefore(run, rolling, contexts.historyLimit) : { history: this.store.historyBefore(run) }
+      ? rolling ? this.store.rollingHistoryBefore(run, rolling, contexts.historyLimit, contexts.checkpoint?.portable) : { history: this.store.historyBefore(run) }
       : { history: [] };
     const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
       && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
