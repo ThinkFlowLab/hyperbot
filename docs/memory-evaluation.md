@@ -54,3 +54,23 @@ synthetic case IDs only. A missing credential or unavailable Worker fails
 the scheduled step. A transport failure can prevent a complete score. Check
 the failing route before comparing completed reports. Manual release and
 pull request workflows do not run this paid evaluation.
+
+## LongMemEval_S
+
+Scheduled integration also asks 84 questions from the [cleaned corpus](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned).
+The runner sorts each of six question types and a separate abstention group
+by SHA-256 of `HB-v1:` plus the question ID, then takes twelve per group.
+Each Bot starts with timestamped historical turns and no precomputed notes.
+A new private conversation answers via the SDK. This measures history use
+and answer quality separately from automatic capture.
+
+Use the pinned downloads in [deepseek.yml](../.github/workflows/deepseek.yml)
+and run `node tests/live/long-memory.mjs /path/to/inputs` after the setup above.
+Append `full` for all 500 questions. Both modes use four workers. DeepSeek Flash
+also grades the replies using the [upstream templates](https://github.com/xiaowu0162/LongMemEval).
+These are internal scores, subject to model variation and same-model bias.
+
+The initial guardrails are 70% overall, 75% on abstention and zero execution
+or judge errors. Nightly retains only aggregate counts in `long-memory.json`
+for 14 days. The downloaded inputs are digest checked and the Python file
+is read only as text. Never commit the dataset or raw responses.

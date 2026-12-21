@@ -29,3 +29,25 @@ test("conflict review can outlive the two-second control timeout", async t => {
   });
   assert.deepEqual(await runtime.reviewMemory("I prefer tea.", ["I prefer coffee."]), { kind: "skip" });
 });
+
+test("LongMemEval separates evidence from labels, chat roles and judge input", async t => {
+  const { seed, prompt, select } = await import("./support/long-memory.mjs");
+  const { Store } = await import("../packages/persistence/dist/store.js");
+  const { localAdmin } = await import("../packages/persistence/dist/access.js");
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const q = { question_type: "multi-session", question_id: "hidden", question: "Where?",
+    answer: "gold", haystack_dates: ["2023/11/01 (Wed) 12:30"], haystack_sessions: [[
+      { role: "assistant", content: "travel list", has_answer: true }, { role: "user", content: "travel date" }]] };
+  const bot = seed(store, q);
+  const chat = store.createConversation(bot, localAdmin.userId);
+  const { run } = store.enqueue(bot, chat.id, q.question, "key", localAdmin);
+  store.claim();
+  const turns = store.previousTurns(run.id, { query: "travel" });
+  assert.deepEqual(turns.map(t => [t.input, t.output]), [["travel date", ""], ["", "travel list"]]);
+  assert.equal(turns[0].at, "2023-11-01T12:30:00.000Z");
+  assert.doesNotMatch(JSON.stringify(turns), /gold|hidden|has_answer/);
+  const abs = { ...q, question_id: "x_abs" };
+  assert.equal(prompt([null,null,null,null,"{} {} {}"], abs, "{}"), "Where? gold {}");
+  assert.equal(select([...Array(20).fill(q), abs], false).length, 13);
+});

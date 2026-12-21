@@ -19,7 +19,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     environment: deepseek
-    timeout-minutes: ${{ github.event_name == 'schedule' && 19 || 12 }}
+    timeout-minutes: ${{ github.event_name == 'schedule' && 32 || 12 }}
     env:
       DEEPSEEK_MODEL: deepseek-flash
     outputs:
@@ -89,6 +89,26 @@ jobs:
         with:
           name: memory-results
           path: memory-results.json
+          retention-days: 14
+      - name: Download pinned public LongMemEval inputs
+        if: github.event_name == 'schedule' && !cancelled()
+        id: corpus
+        run: |
+          mkdir -p "$RUNNER_TEMP/longmem"
+          curl -fsSL --retry 3 --max-time 180 -o "$RUNNER_TEMP/longmem/s.json" https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json
+          curl -fsSL --retry 3 --max-time 30 -o "$RUNNER_TEMP/longmem/judge.py" https://raw.githubusercontent.com/xiaowu0162/LongMemEval/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/evaluate_qa.py
+      - name: Check cross-session LongMemEval answers
+        if: github.event_name == 'schedule' && !cancelled() && steps.corpus.outcome == 'success'
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: node tests/live/long-memory.mjs "$RUNNER_TEMP/longmem"
+      - name: Publish only LongMemEval category totals
+        if: github.event_name == 'schedule' && !cancelled() && hashFiles('long-memory.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: long-memory
+          path: long-memory.json
           retention-days: 14
       - name: Verify public DeepSeek acceptance evidence
         if: ${{ !cancelled() }}
