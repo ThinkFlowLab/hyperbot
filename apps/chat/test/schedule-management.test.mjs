@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
-import { modelReply } from "../../../tests/support/openai.mjs";
+import { replyToModelCatalog, modelReply } from "../../../tests/support/openai.mjs";
 import { launchStack, testDirectory } from "../../../tests/support/process.mjs";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { createChatApp } from "../dist/server.js";
@@ -14,6 +14,7 @@ const accessKey = "hyperbot-sched-ui-access-fixture";
 
 function startModel(t) {
   const server = createServer(async (request, response) => {
+    if (replyToModelCatalog(request, response)) return;
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks));

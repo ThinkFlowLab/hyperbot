@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { modelReply, startFakeModel, startModelStream } from "../../../tests/support/openai.mjs";
+import { replyToModelCatalog, modelReply, startFakeModel, startModelStream } from "../../../tests/support/openai.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -35,6 +35,7 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
   const requests = [];
   const modes = [];
   const server = createServer(async (request, response) => {
+    if (replyToModelCatalog(request, response)) return;
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks));
@@ -479,6 +480,7 @@ test("the chat preview updates in place and catches up while PersistentAgent is 
   const sendOffline = Promise.withResolvers();
   const finish = Promise.withResolvers();
   const model = createServer(async (request, response) => {
+    if (replyToModelCatalog(request, response)) return;
     for await (const _ of request) { /* Drain the model request before sending the controlled response. */ }
     const stream = startModelStream(response, { id: "browser-preview", model: "preview-fixture" });
     await sendFirst.promise;

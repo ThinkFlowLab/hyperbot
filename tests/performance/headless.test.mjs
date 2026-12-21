@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { Store } from "../../packages/persistence/dist/index.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
-import { modelReply, startModelStream } from "../support/openai.mjs";
+import { replyToModelCatalog, modelReply, startModelStream } from "../support/openai.mjs";
 import { distribution, writePerformanceReport } from "../support/performance.mjs";
 import { spawnApi, start, stop } from "../support/process.mjs";
 
@@ -74,6 +74,7 @@ async function modelFixture(t) {
   let calls = 0;
   let compactions = 0;
   const server = createServer(async (request, response) => {
+    if (replyToModelCatalog(request, response)) return;
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks));

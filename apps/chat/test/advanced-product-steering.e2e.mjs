@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
-import { modelReply } from "../../../tests/support/openai.mjs";
+import { replyToModelCatalog, modelReply } from "../../../tests/support/openai.mjs";
 import { spawnApi, spawnWorker } from "../../../tests/support/process.mjs";
 import { steeringFixture } from "../../../tests/support/steering.mjs";
 import { approvalCard, browserHarness, send } from "./advanced-product-fixture.mjs";
@@ -30,6 +30,7 @@ test("HX-20 Chat restores a pending audience choice and applies a steering updat
   const tool = (id, name, args) => ({ role: "assistant", content: null,
     tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
   const model = createServer(async (request, response) => {
+    if (replyToModelCatalog(request, response)) return;
     try {
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
       const messages = body.messages;
