@@ -347,6 +347,14 @@ class JiuwenRuntime:
                 " If results are unrelated, retry with the most distinctive name or term."
                 " A past reply may be outdated. Prefer the current saved note and respect user corrections."
             )
+        if "consolidate_sessions" in offered:
+            system += (
+                " When answering requires combining user statements across conversations, start with"
+                " consolidate_sessions. Use distinct search terms for the same topic. Check the original"
+                " evidence behind observations, resolve changes by event time, and flag unresolved conflicts."
+                " Do not count repeat mentions as separate events. If coverage is incomplete, report what"
+                " is supported and distinguish any unknowns."
+            )
         if "search_sessions" in offered:
             system += (
                 " For prior conversations use search_sessions without scope. Try one distinctive term per query,"

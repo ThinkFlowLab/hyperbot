@@ -280,6 +280,8 @@ In an owner’s private conversation `read_bot_memory` returns the current note 
 
 These tools require conversation history and local tools.
 
+With [cross-session consolidation](extensions.md#cross-session-consolidation) installed, a private Bot can call `consolidate_sessions` with a `topic` and one to four literal `terms`. Each observation references zero-based entries in `sources`. Check the quoted text and use `read_session_turn` for clipped sources. The `mentionedAt` field dates the message. An event described in that message may have happened earlier. An empty observation list can indicate insufficient evidence or an unavailable model helper. The tool does not update the owner profile.
+
 For a saved preference missing from the current context, the Worker prompts the Bot to search its notes first and narrow unrelated results using a distinctive term. An older conversation may contain a superseded preference.
 
 Use `runContext(run.id, attempt)` to inspect the selected history, compaction policy and recalled notes for an attempt. Applications providing their own history should follow the [trusted host execution contract](api.md#trusted-host-execution).
