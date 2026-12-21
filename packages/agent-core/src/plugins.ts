@@ -34,10 +34,11 @@ export const nativeReplyPacingPlugin: HyperbotPlugin = {
   activate(host) { host.provide(replyPacing, "adaptive-v1"); },
 };
 
-export const nativeWindowTokens = pluginService<number>("agent-core-window-tokens");
+export const nativeWindowTokens = pluginService<number | "auto" | "off">("agent-core-window-tokens");
 
-export function nativeWindowPlugin(contextWindowTokens: number): HyperbotPlugin {
-  if (!Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0) {
+export function nativeWindowPlugin(contextWindowTokens: number | "auto" | "off"): HyperbotPlugin {
+  if (contextWindowTokens !== "auto" && contextWindowTokens !== "off"
+      && (!Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0)) {
     throw new Error("Agent Core context window must be a positive safe integer");
   }
   return {

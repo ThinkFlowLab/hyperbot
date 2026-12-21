@@ -181,6 +181,34 @@ class ToolResultPressureTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(read_scope("europe_pmc_search", "list_artifacts", "execution_logs"))
 
+    def test_pressure_preserves_latest_batch_when_one_stale_read_is_enough(self):
+        messages = []
+        for index in range(2):
+            call = ToolCall(id=str(index), type="function", name="execution_logs", arguments="{}")
+            messages.extend([AssistantMessage(content="", tool_calls=[call]),
+                             ToolMessage(content="x" * 8000, tool_call_id=str(index))])
+        window = SimpleNamespace(get_messages=lambda: messages, token_counter=lambda: None,
+                                 set_messages=lambda rows: messages.__setitem__(slice(None), rows))
+        rebuilds = []
+        ctx = SimpleNamespace(context=window, request_context_rebuild=lambda: rebuilds.append(1),
+            inputs=SimpleNamespace(messages=list(messages), tools=[]),
+            extra={"_final_request_context_window": SimpleNamespace(system_messages=[], tools=[])})
+        control = SimpleNamespace(safe_boundary_pending=True, pending_window_switch=None)
+        manager = SimpleNamespace(_prepared=None, _context=SimpleNamespace(binding=SimpleNamespace(control=control)),
+            _refresh_rollover_threshold=lambda _: True, _rollover_threshold=1,
+            _count_request=tool_result_pressure.WindowSwitchManager._count_request,
+            _count_candidate=tool_result_pressure.WindowSwitchManager._count_candidate)
+        self.assertEqual(tool_result_pressure._relieve_if_needed(manager, ctx), 0)
+        self.assertEqual(messages, ctx.inputs.messages)
+        manager._rollover_threshold = manager._count_request(ctx) * 3 // 4
+        asyncio.run(tool_result_pressure._before_model_request(manager, ctx))
+        self.assertEqual(rebuilds, [1])
+        self.assertEqual(ctx.inputs.messages[1].content, "x" * 8000)
+        ctx.inputs.messages = list(messages)
+        self.assertEqual(messages[-1].content, "x" * 8000)
+        self.assertIn("pruned", messages[1].content)
+        self.assertEqual(tool_result_pressure._relieve_if_needed(manager, ctx), 0)
+
     def test_stub_large_paged_read_results(self):
         payload = json.dumps({
             "status": "partial",
@@ -234,6 +262,12 @@ class ToolResultPressureTests(unittest.TestCase):
         self.assertTrue(messages[3].content.startswith("late-overflow "))
         self.assertIn("EXIT_CODE=1", messages[3].content)
         self.assertIn("[Hyperbot offloaded the remainder", messages[3].content)
+
+    def test_large_windows_keep_dsh_sized_unicode_edges(self):
+        head, tail = "甲" * 4096, "🧭" * 1024
+        preview = tool_result_pressure._stub_content(head + ("x" * 9000) + tail, "execution_logs", large_window=True)
+        self.assertTrue(preview.startswith(head + tool_result_pressure._PRUNE_MARKER + tail))
+        self.assertNotIn("xxx", preview)
 
     def test_head_tail_preview_keeps_footer(self):
         body = ("HEAD-" + ("x" * 5_000) + "-TAIL-FOOTER")

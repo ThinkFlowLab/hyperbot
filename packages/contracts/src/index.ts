@@ -635,7 +635,7 @@ export interface ExecutionRequest extends ContextModelInput {
   agentHost?: AgentHostGrant;
   steeringRevision?: string;
   replyPacing?: "adaptive-v1";
-  nativeWindowTokens?: number;
+  nativeWindowTokens?: number | "auto";
   hostHistory?: Turn[];
   nativeFinalization?: "final_answer";
   nativeToolIterations?: number;

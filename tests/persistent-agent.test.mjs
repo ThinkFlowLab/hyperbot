@@ -68,6 +68,7 @@ test("native PersistentAgent commits its window and output before the Worker res
   const workerToken = "persistent-worker-token-local";
   const worker = await spawnWorker(t, workerToken, { name: modelName, url: model.origin + modelPath, key: "loopback-fixture" });
   const grants = [];
+  const windows = [];
   const committedBeforeHostExit = Promise.withResolvers();
   const releaseLostReply = Promise.withResolvers();
   let disconnected = false;
@@ -81,7 +82,7 @@ test("native PersistentAgent commits its window and output before the Worker res
     }
     try {
       const parsed = request.url === "/internal/v1/execute" ? JSON.parse(body) : null;
-      if (parsed?.agentHost) grants.push(parsed.agentHost);
+      if (parsed?.agentHost) { grants.push(parsed.agentHost); windows.push(parsed.nativeWindowTokens); }
       const upstream = await fetch(new URL(request.url, worker.address), { method: request.method, headers, body });
       if (parsed?.input === "Recover the committed output") {
         await upstream.arrayBuffer();
@@ -130,6 +131,7 @@ test("native PersistentAgent commits its window and output before the Worker res
     }
     assert.equal(delta, "First segment", worker.diagnostics());
     assert.equal((await client.getRun(active.id)).state, "running");
+    assert.equal(windows[0], "auto");
     const [grant] = grants;
     const callback = (body) => fetch(grant.url, { method: "POST", headers: { "content-type": "application/json",
       authorization: `Bearer ${grant.token}` }, body: JSON.stringify(body) });
@@ -737,13 +739,16 @@ test("native approval and attachment access are rechecked after a cold Worker an
   assert.equal(requests.length, beforeRevocation);
 });
 
-test("optional Agent Core window management rolls over a large tool reply inside one run", { timeout: 35_000 }, async (t) => {
+for (const persisted of [false, true]) test(persisted
+  ? "optional Agent Core window management rolls over an already persisted tool reply"
+  : "native window pressure trims a read once without switching or losing the original receipt", { timeout: 35_000 }, async (t) => {
   const directory = await testDirectory(t, "hyperbot-native-window-");
   const path = join(directory, "state.sqlite");
   const toolInvocations = join(directory, "tool-invocations.txt");
   const modelName = "deepseek-v4-flash";
   const calls = [];
-  const denseReply = "entry_" + Array.from({ length: 8100 }, (_, index) => String.fromCodePoint(0x5200 + index)).join("");
+  const bodyText = "entry_" + Array.from({ length: 8100 }, (_, index) => String.fromCodePoint(0x5200 + index)).join("");
+  const denseReply = persisted ? `<persisted-output>\n${bodyText}\n</persisted-output>` : bodyText;
   const toolName = "read_file";
   const model = await startFakeModel(t, (body, response) => {
     calls.push(body.messages);
@@ -788,6 +793,13 @@ test("optional Agent Core window management rolls over a large tool reply inside
     assert.equal(result.output, "Native window completed.", JSON.stringify({ error: result.error, pauses, modelCalls: calls.length }));
     assert.equal(calls.length, 2);
     const rollover = db.prepare("SELECT proposal FROM agent_events WHERE run_id = ? AND type = 'window.switched'").get(id);
+    if (!persisted) {
+      assert.equal(rollover, undefined);
+      assert.match(calls[1].find(m => m.role === "tool").content, /middle pruned/);
+      assert.equal(db.prepare("SELECT content FROM tool_calls WHERE run_id = ? AND name = ?").get(id, toolName).content, denseReply);
+      assert.equal(await readFile(toolInvocations, "utf8"), `${toolName}\n`);
+      return;
+    }
     assert.equal(JSON.parse(rollover?.proposal ?? "{}").payload?.window_seq, 2, JSON.stringify({
       messages: calls.map(messages => messages.map(({ role, content }) => [role, typeof content === "string" ? content.length : null])),
       events: db.prepare("SELECT type FROM agent_events WHERE run_id = ? ORDER BY rowid").all(id),
@@ -809,7 +821,7 @@ test("host effect=read tool results are not must-keep at native window rollover"
   const calls = [];
   let requestedTool = false;
   // Dense content that exceeds 40% of the tiny native window when treated as protected.
-  const denseReply = "lit_" + Array.from({ length: 8100 }, (_, index) => String.fromCodePoint(0x4e00 + index)).join("");
+  const denseReply = "<persisted-output>lit_" + Array.from({ length: 8100 }, (_, index) => String.fromCodePoint(0x4e00 + index)).join("") + "</persisted-output>";
   const toolName = "literature_search";
   const model = await startFakeModel(t, (body, response) => {
     const offered = body.tools?.some((tool) => (tool.function?.name || tool.name) === toolName) ?? false;

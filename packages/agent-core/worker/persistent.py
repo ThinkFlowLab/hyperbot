@@ -12,6 +12,7 @@ import re
 from urllib.parse import urlparse
 
 import httpx
+from openjiuwen.core.context_engine.context.context_utils import ContextUtils
 from openjiuwen.core.foundation.llm import (
     OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA, ModelClientConfig, ModelRequestConfig, ToolMessage, UserMessage,
 )
@@ -465,9 +466,11 @@ def persistent_spec(request, system, model_name, api_base, api_key, native_group
         rails.append(RailSpec(type=HOST_HISTORY, params={}))
     if request.nativeWindowTokens is not None:
         rails.append(RailSpec(type=RESUME_WINDOW, params={}))
+        limit = (ContextUtils.resolve_context_max(model_name) if request.nativeWindowTokens == "auto"
+                 else request.nativeWindowTokens)
         window = {
             "enabled_features": {"construction", "window_management"},
-            "context_engine_config": {"context_window_tokens": request.nativeWindowTokens},
+            "context_engine_config": {"context_window_tokens": limit},
         }
     if tools and request.nativeToolIterations:
         rails.append(RailSpec(type=TURN_BUDGET, params={"max_iterations": request.nativeToolIterations}))
@@ -576,7 +579,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 for call_id, result in results.items()))
         prefix = None
         if (confirmation is None and group is None and os.environ.get("HYPERBOT_WORKER_HISTORY_PREFIX") == "1"
-                and request.nativeWindowTokens is None and request.hostHistory is None
+                and request.nativeWindowTokens in (None, "auto") and request.hostHistory is None
                 and (request.history or request.historySummaries) and not is_conversation_followup(request, False)
                 and not (request.groupHistory or request.triggerSource or request.handoff or request.teamDrafts)):
             # Keep volatile execution metadata intact, after the authorized history.

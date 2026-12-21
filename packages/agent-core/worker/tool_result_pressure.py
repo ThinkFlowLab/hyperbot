@@ -15,8 +15,8 @@ References (intentionally not ported as ContextEngine processors):
 - agent-core `ToolResultBudgetProcessor` still informs the *algorithm*: skip
   already-offloaded results, shrink until under budget, keep a leading preview.
   `ToolResultWindowProcessor` keeps the newest full results and offloads older
-  ones for agent utility; under PA-11 we invert the traversal for prefix cache
-  (stub newest first) so earlier prompt bytes stay stable.
+  ones for agent utility. Protect the current tool batch until earlier
+  candidates are exhausted, preferring suffix edits within each tier.
 - DeepSeek Harness `compaction-tool-result-pruner` trims over-budget tool text
   with a deterministic head + marker + tail once compaction pressure qualifies,
   and keeps originals in an append-only session log. Hyperbot cannot append
@@ -38,8 +38,9 @@ from tool_effect_policy import ensure_patched, is_hyperbot_read_only_tool_name
 
 _PROTECTED_TOOL_NAMES = frozenset({"share_file"})
 _RESULT_ID = re.compile(r'"result_id"\s*:\s*"([a-f0-9-]{36})"')
-# Align with DSH pruner defaults (8192/4096/1024) at a smaller pressure-stub scale:
-# stubs must free capacity near the 80% boundary, not merely reshape 8k pages.
+# Small windows need short previews. Larger ones can preserve the DSH tail.
+_DSH_THRESHOLD = 8192
+_DSH_HEAD, _DSH_TAIL = 4096, 1024
 _KEEP_HEAD_CHARS = 1_200
 _KEEP_TAIL_CHARS = 400
 _STUB_MIN_CHARS = 2_400
@@ -68,18 +69,19 @@ def _already_offloaded(content: str) -> bool:
     return any(marker in content for marker in _OFFLOAD_MARKERS)
 
 
-def _head_tail_preview(content: str) -> str:
+def _head_tail_preview(content: str, *, large_window=False) -> str:
     """DSH-style deterministic head + marker + tail; never larger than the original."""
-    if len(content) <= _KEEP_HEAD_CHARS + _KEEP_TAIL_CHARS:
+    left, right = (_DSH_HEAD, _DSH_TAIL) if large_window else (_KEEP_HEAD_CHARS, _KEEP_TAIL_CHARS)
+    if len(content) <= left + right + len(_PRUNE_MARKER):
         return content
-    head = content[:_KEEP_HEAD_CHARS]
-    tail = content[-_KEEP_TAIL_CHARS:]
+    head = content[:left]
+    tail = content[-right:]
     return f"{head}{_PRUNE_MARKER}{tail}"
 
 
-def _stub_content(content: str, tool_name: str) -> str:
+def _stub_content(content: str, tool_name: str, *, large_window=False) -> str:
     match = _RESULT_ID.search(content)
-    preview = _head_tail_preview(content)
+    preview = _head_tail_preview(content, large_window=large_window)
     if match:
         return json.dumps({
             "status": "offloaded",
@@ -197,30 +199,43 @@ def _relieve_if_needed(manager: WindowSwitchManager, ctx) -> int:
     messages = list(context.get_messages())
     # Work on copies so a failed stub path cannot leave a half-edited window.
     edited = [deepcopy(message) if isinstance(message, ToolMessage) else message for message in messages]
-    targets = _relieve_order(_stub_targets(edited))
-    if not targets:
-        return 0
-    stubbed = 0
     rebuild = getattr(ctx, "request_context_rebuild", None)
+    if not callable(rebuild):
+        return 0
+    boundary = next((i for i in reversed(range(len(edited))) if isinstance(edited[i], AssistantMessage)), len(edited))
+    large_window = manager._rollover_threshold >= 32_768 * 4 // 5
+    eligible = [item for item in _stub_targets(edited) if not large_window or item[2] > _DSH_THRESHOLD]
+    targets = _relieve_order([item for item in eligible if item[0] < boundary])
+    targets.extend(_relieve_order([item for item in eligible if item[0] > boundary]))
+    stubbed = 0
     for index, name, _size in targets:
         content = _as_text(getattr(edited[index], "content", None))
         if content is None or _already_offloaded(content):
             continue
-        edited[index].content = _stub_content(content, name)
+        preview = _stub_content(content, name, large_window=large_window)
+        if len(preview) >= len(content):
+            continue
+        edited[index].content = preview
         stubbed += 1
-        ContextUtils.invalidate_usage_metadata(edited)
-        context.set_messages(edited)
-        if callable(rebuild):
+        # ctx.inputs still describes the original request until Core rebuilds.
+        # Count the proposed window with its system messages and tool schemas.
+        size = manager._count_candidate(ctx, edited)
+        if size is None:
+            return 0
+        if size <= manager._rollover_threshold:
+            ContextUtils.invalidate_usage_metadata(edited)
+            context.set_messages(edited)
             rebuild()
-        current = manager._count_request(ctx)
-        if current is None or current <= manager._rollover_threshold:
-            break
-    return stubbed
+            return stubbed
+    # Leave the original evidence intact for native rollover and archival.
+    return 0
 
 
 async def _before_model_request(self, ctx):
     try:
-        _relieve_if_needed(self, ctx)
+        if _relieve_if_needed(self, ctx):
+            # Core runs this check again on the rebuilt request before admission.
+            return None
     except Exception:  # noqa: BLE001 - pressure relief must never block the native window path
         pass
     return await _original_before_model_request(self, ctx)

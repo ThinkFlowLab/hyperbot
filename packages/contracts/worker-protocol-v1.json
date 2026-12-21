@@ -792,6 +792,10 @@
               "type": "integer"
             },
             {
+              "const": "auto",
+              "type": "string"
+            },
+            {
               "type": "null"
             }
           ],
