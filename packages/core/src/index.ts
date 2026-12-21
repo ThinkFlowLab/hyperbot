@@ -389,16 +389,17 @@ export function isMemoryDeadline(value: unknown): value is string {
 }
 
 export interface MemoryStore {
+  readonly supportsScopedFacts?: boolean;
   /** Also guarantees that all reads and portable transfers respect stored deadlines. */
   addExpiringMemory?(botId: string, text: string, expiresAt: string, source: MemorySource): Memory | "invalid";
   listMemories(botId: string, limit?: number, visibility?: MemoryVisibility): Memory[];
   exportMemoryPage?(botId: string, cursor?: string): MemoryExportPage | "conflict" | "invalid";
   memoryRevision?(): number;
-  searchMemories?(botId: string, query: string, visibility?: MemoryVisibility): Memory[];
+  searchMemories?(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): Memory[];
   /** Stream the full visible corpus for an explicit Bot search. */
   iterateMemories?(botId: string, visibility?: MemoryVisibility): Iterable<Memory>;
   /** Include relevant older entries alongside the recent candidates for the same Bot and visibility. */
-  recallCandidates?(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility): Memory[];
+  recallCandidates?(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null): Memory[];
   addMemory(botId: string, text: string, settings?: MemorySettings, source?: MemorySource): Memory;
   updateMemory(botId: string, memoryId: string, edit: MemoryEdit, source?: MemorySource): Memory | "conflict" | undefined;
   deleteMemory(botId: string, memoryId: string, source?: MemorySource): boolean;
@@ -421,7 +422,7 @@ export interface MemoryCapture extends ContextStrategy {
 }
 
 export interface MemoryRetriever {
-  semanticCandidates?(scope: { botId: string; visibility?: MemoryVisibility; query: string; signal: AbortSignal }):
+  semanticCandidates?(scope: { botId: string; groupId?: string | null; visibility?: MemoryVisibility; query: string; signal: AbortSignal }):
     Promise<readonly { id: string; version: number }[]>;
   readonly implementation?: Readonly<ContextStrategy>;
   retrieve(input: string, candidates: readonly Memory[], signal?: AbortSignal): readonly string[] | Promise<readonly string[]>;

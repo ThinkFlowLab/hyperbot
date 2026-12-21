@@ -37,7 +37,7 @@ export class MemoryTools implements ToolProvider {
       const id = parameters.memory_id;
       const expectedVersion = parameters.expected_version;
       const current = typeof id === "string" && this.memory.findMemories(context.botId, id).find(entry => entry.id === id);
-      if (!current || current.visibility !== "private" || !Number.isSafeInteger(expectedVersion)) {
+      if (!current || current.createdFrom?.fact || current.visibility !== "private" || !Number.isSafeInteger(expectedVersion)) {
         throw new ToolNotDispatched("The private memory is unavailable. Check the Bot's memory settings.");
       }
       const updated = this.memory.updateMemory(context.botId, current.id, {
@@ -69,7 +69,7 @@ export function runMemoryCommand(memory: MemoryStore | undefined, scope: ToolSco
     memory.addMemory(scope.botId, text, {}, source);
     return "Saved to private memory.";
   }
-  const matches = memory.findMemories(scope.botId, text);
+  const matches = memory.findMemories(scope.botId, text).filter(m => !m.createdFrom?.groupId);
   if (matches.length > 1) return "Several memories match exactly. Select the one to delete in Bot settings.";
   const [match] = matches;
   if (!match) return "Memory not found. Use its exact text or memory ID.";

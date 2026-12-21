@@ -1,3 +1,4 @@
+import { inAudience } from "@hyperbot/memory";
 import { AgentCoreMemoryRecall } from "@hyperbot/agent-core";
 import { agentServices, type MemoryRetriever } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
@@ -57,11 +58,14 @@ export function indexedSemanticMemoryPlugin(
       const cache = new Map<string, Map<string, MemoryVector>>();
       host.onDispose(() => cache.clear());
       const search: SemanticSearch = async scope => {
-        const { botId, visibility, query, signal } = scope;
+        const { botId, groupId, visibility, query, signal } = scope;
         signal.throwIfAborted();
-        const key = JSON.stringify([botId, visibility]);
-        const notes = memory.listMemories(botId, 512, visibility)
-          .filter(m => m.botId === botId && (!visibility || m.visibility === visibility));
+        const key = JSON.stringify([botId, groupId, visibility]);
+        const notes = [];
+        for (const note of memory.iterateMemories?.(botId, visibility) ?? memory.listMemories(botId, 512, visibility)) {
+          if (note.botId === botId && inAudience(note, groupId) && (!visibility || note.visibility === visibility)) notes.push(note);
+          if (notes.length === 512) break;
+        }
         const active = new Map<string, MemoryVector>();
         const pending = notes.filter(m => {
           const prior = cache.get(key)?.get(m.id);

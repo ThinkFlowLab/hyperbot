@@ -1,3 +1,4 @@
+import { inAudience } from "@hyperbot/memory";
 import { agentServices, type CapturedMemoryChange, type MemoryCapture, type MemoryStore, type ModelBudgetGrant } from "@hyperbot/core";
 import { pluginService, withDeadline, type BackgroundRunner, type HyperbotPlugin } from "@hyperbot/runtime";
 import { isContextStrategy } from "./context.js";
@@ -122,10 +123,10 @@ class MemoryCaptureQueue implements BackgroundRunner {
               for (const text of exact) {
                 signal.throwIfAborted();
                 if (!mayWrite()) break;
-                if (this.memories.findMemories(source.botId, text).length) continue;
+                if (this.memories.findMemories(source.botId, text).some(note => inAudience(note))) continue;
                 const notes = (this.memories.recallCandidates?.(source.botId, text, 4, "private")
                   ?? this.memories.listMemories(source.botId, 8, "private"))
-                  .filter((note) => note.botId === source.botId && note.visibility === "private"
+                  .filter((note) => note.botId === source.botId && note.visibility === "private" && inAudience(note) && !note.createdFrom.fact
                     && note.text.length <= 400 && safeMemoryReviewText(note.text)).slice(0, 8);
                 if (!notes.length) {
                   changes.push({ text, tags: tags.get(text) });

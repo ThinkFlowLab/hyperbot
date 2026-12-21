@@ -9,6 +9,7 @@
     "dist"
   ],
   "dependencies": {
+    "@hyperbot/memory": "workspace:*",
     "@hyperbot/core": "workspace:*",
     "@hyperbot/contracts": "workspace:*",
     "@hyperbot/runtime": "workspace:*",
