@@ -380,3 +380,14 @@ debounce window reproduced the failure. Only the first received a
 connection status. Exercise the [shared-channel regression](../../tests/local-app-events.test.mjs)
 and browser failover with
 `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs`.
+
+## Verify summary inputs before attributing sources
+
+Both a 128K-to-8K route change and a single oversized assistant reply
+produced successful runs while earlier user inputs were missing from
+the summary request. Checking only the saved source IDs missed the loss.
+The [history window tests](../../tests/model-history-window.test.mjs)
+compare the actual helper inputs with the saved sources and reject an
+unexpected fallback. Run `node --test tests/model-history-window.test.mjs`
+after building. The [pressure test](../../tests/live/prefix-pressure.test.mjs)
+also checks that the first reference survives multiple summary calls.
