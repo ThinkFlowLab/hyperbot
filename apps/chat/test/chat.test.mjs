@@ -349,7 +349,14 @@ test("a standalone greeting in a long private chat can answer without waiting fo
   assert.deepEqual(greeting.modelHistory.history.map(({ input }) => input), ["Project note 7", "Project note 8"]);
   const followup = await send("你好，接着上文帮我整理成一份交接笔记。");
   assert.equal(followup.strategy.id, "agent-core-full-compact");
-  assert(model.modes.slice(before + 1).some(({ type }) => type === "compaction"));
+  assert.equal(followup.modelHistory.history.length, 10);
+  assert(!model.modes.slice(before + 1).some(({ type }) => type === "compaction"));
+
+  await send("Background " + "x".repeat(12_000));
+  const beforeOverflow = model.modes.length;
+  const compacted = await send("Summarize the long background.");
+  assert.equal(compacted.fragments[0].kind, "summary");
+  assert(model.modes.slice(beforeOverflow).some(({ type }) => type === "compaction"));
 
   const attachment = await client.uploadArtifact("handover.txt", new TextEncoder().encode("Handover record RC-27.").buffer, randomUUID());
   const beforeAttachment = model.modes.length;

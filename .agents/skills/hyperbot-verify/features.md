@@ -7,7 +7,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | --- | --- | --- |
 | Private shell | `node --test tests/local-bash.test.mjs` | Check sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
-| Confirmation and tool budgets | `node --test tests/rolling-compaction.test.mjs tests/agent-run-limit.test.mjs` | Preserve a draft, require one approval, and check finalization and uncapped benchmark profiles. |
+| Confirmation and tool budgets | `node --test tests/rolling-compaction.test.mjs tests/agent-run-limit.test.mjs` | Check private history overflow, rejected summary growth and exact recent exchanges, preserve a draft, require one approval, and check finalization and uncapped benchmark profiles. |
 | Release measurements | `python tests/support/ci-evidence.test.py` | Distinguish verified replies, incorrect answers, execution failures and workflow outcome. Check cost separately from the exact-commit score and reject unmatched baseline comparisons. |
 | Recovery fault matrix | `python tests/support/recovery-matrix.test.py` and `python tests/support/recovery-matrix.py` with the Worker dependencies | All four categories pass independently three times. Missing or skipped checks, failed rounds and runner errors must fail the gate. |
 | CI preparation | `python tests/support/ci-workloads.test.py` | Both commands overlap after the frozen install. Either failure blocks testing. Only the desktop job adds the Office dependencies. |

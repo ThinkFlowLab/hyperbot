@@ -626,7 +626,7 @@
           "items": {
             "$ref": "#/$defs/Turn"
           },
-          "maxItems": 8,
+          "maxItems": 32,
           "title": "History",
           "type": "array"
         },

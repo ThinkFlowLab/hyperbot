@@ -2272,8 +2272,9 @@ export class Store implements MemoryStore {
   }
 
   rollingHistoryBefore(run: Run, strategy: ContextStrategy): { history: ContextSource[]; previous?: ContextSummary } {
-    const recent = this.historyBefore(run);
-    if (!run.conversationId || run.groupId) return { history: recent };
+    if (!run.conversationId || run.groupId) return { history: this.historyBefore(run) };
+    // Read one overflow row so the oldest turn enters the digest before eviction.
+    const recent = this.privateHistoryBefore(run, undefined, true);
     const row = this.db.get<{ snapshot: string }>(`
       SELECT c.snapshot FROM runs current JOIN runs r ON r.conversation_id = current.conversation_id
       JOIN context_snapshots c ON c.run_id = r.id
@@ -2315,11 +2316,11 @@ export class Store implements MemoryStore {
     return rows.map(({ id, input, output }) => ({ id, input: excerpt(input), output: excerpt(output) }));
   }
 
-  private privateHistoryBefore(run: Run, sourceIds?: readonly string[]): ContextSource[] {
+  private privateHistoryBefore(run: Run, sourceIds?: readonly string[], overflow = false): ContextSource[] {
     if (!run.conversationId || sourceIds?.length === 0) return [];
     // Recover saved sources within the same conversation even if newer completed turns changed the recent window.
     const selection = sourceIds ? "AND r.id IN (SELECT value FROM json_each(?))" : "";
-    const limit = sourceIds ? "" : "LIMIT 32";
+    const limit = sourceIds ? "" : overflow ? "LIMIT 33" : "LIMIT 32";
     return this.db.all<Turn & { id: string }>(`
       SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output
       FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id

@@ -236,7 +236,7 @@ test("DeepSeek recalls an old fact through the rolling context plugin", { timeou
   try {
     const bot = store.createBot("Live context Bot", "Answer from the available conversation data. Output only the requested value.");
     conversation = store.createConversation(bot.id, localAdmin.userId);
-    for (const input of [`Reference code: ${answer}`, ...Array.from({ length: 13 }, (_, i) => `Unrelated update ${i + 1}`)]) {
+    for (const input of [`Reference code: ${answer}`, ...Array.from({ length: 13 }, (_, i) => `Unrelated update ${i + 1}. ${"No change to the original request. ".repeat(8)}`)]) {
       const { run } = store.enqueue(bot.id, conversation.id, input, randomUUID(), localAdmin);
       oldRunId ??= run.id;
       const lease = store.claim();
