@@ -13,6 +13,9 @@ test("a correct parent reply alone cannot verify a private reviewer handoff", { 
     if (context.current_request.startsWith("You are the private")) {
       return answer(scenario === "omitted" ? "No code." : code);
     }
+    const system = body.messages.filter(message => message.role === "system").map(message => message.content).join(" ");
+    assert.match(system, /Honor explicit delegation even for a simple task/);
+    assert.match(system, /position of units and currency codes/);
     if (!results.length) return call("start", scenario === "fork" ? "fork_agent" : "spawn_agent", {
       name: "audit", role: scenario === "role" ? "research" : "review",
       task: scenario === "assignment" ? "Repeat the code." : "Repeat " + code,

@@ -288,7 +288,10 @@ class JiuwenRuntime:
                 " For independent research or an explicit second review, start private specialists by name."
                 " Use spawn_agent for a self-contained assignment or fork_agent for completed conversation context."
                 " Start independent assignments together before waiting. Use wait_agent for each result, check the"
-                " evidence and give one answer. A specialist cannot perform external writes. Handle simple requests directly."
+                " evidence and give one answer. A specialist cannot perform external writes."
+                " Honor explicit delegation even for a simple task. Use the specified tool, name and role,"
+                " and wait for that specialist's result before answering. If delegation fails, report the failure."
+                " Otherwise handle simple requests directly."
             )
         if any(name.startswith("computer_") for name in offered):
             system += (
@@ -356,6 +359,10 @@ class JiuwenRuntime:
                 " Do all checking before the visible reply; never append a separate explanation or sources after the value."
                 " When the user requests reasoning or citations, include them in the requested deliverable."
             )
+        system += (
+            " Before sending a formatted answer, compare it with the requested template."
+            " Keep literal separators and the position of units and currency codes exactly as requested."
+        )
         if request.protectedInstructions is not None:
             system += "\n\nInstructions supplied by the trusted host for this run:\n" + request.protectedInstructions
         query = request.input
