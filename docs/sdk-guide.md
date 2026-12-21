@@ -260,6 +260,36 @@ For a saved preference missing from the current context, the Worker prompts the 
 
 Use `runContext(run.id, attempt)` to inspect the selected history, compaction policy and recalled notes for an attempt. Applications providing their own history should follow the [trusted host execution contract](api.md#trusted-host-execution).
 
+### Private Bot preferences
+
+The human owner can set one preference for private Bots within the signed-in
+application. Capture extracts separate Bot notes. It never writes the shared
+preference. Use the [owner policy](api.md#owner-memory) to pause capture
+without deleting existing notes.
+
+```ts
+await client.updateOwnerMemory({ capture: true, preference: "Use metric units." });
+await client.setMemoryCapture(bot.id, false); // Exclude one Bot from capture.
+await client.updateOwnerMemory({ preference: "" }); // Remove the shared text.
+```
+
+### Location access
+
+In Chat, open **Settings → Profile → Location**. Enter a place or click
+**Use my current location** once. The latter saves coordinates and accuracy.
+A browser denial leaves the previous grant unchanged. The SDK can use a
+manual place without any browser permission.
+
+```ts
+await client.setBotLocation(bot.id, { source: "manual", place: "Lisbon" });
+const saved = await client.botLocation(bot.id);
+await client.setBotLocation(bot.id, null); // Revoke future access.
+```
+
+The [location grant](api.md#saved-location) belongs to this Bot, owner and
+application. The read-only tool returns saved data. Scheduled work cannot
+prompt the browser, and group runs do not inherit private location access.
+
 ## Files and delivery
 
 ```ts

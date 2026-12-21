@@ -1,4 +1,5 @@
-import type { OwnerMemory, AppConnection, Bot, BotModelCatalog, BotTool, ConnectionGrant, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, Group, LocalUser, Memory,
+import { locationForm, bindLocation } from "./location.js";
+import type { SavedLocation, OwnerMemory, AppConnection, Bot, BotModelCatalog, BotTool, ConnectionGrant, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, Group, LocalUser, Memory,
   MemoryRevision } from "@hyperbot/contracts";
 import { $, ChatError, api, avatar, choiceOptions, controls, errorMessage, formValues, h, notice, noticeError, segment, submitted } from "@hyperbot/local-app/view";
 
@@ -25,13 +26,17 @@ async function encodeAvatar(file: File) {
 export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, editingId?: string, initialPanel?: string) {
   const path = `/api/bots/${segment(botId)}`;
   const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
-  const [bot, tools, memories, capture, owner] = await Promise.all([
+  const [bot, tools, memories, capture, owner, position] = await Promise.all([
     api<Bot>(path), api<BotTool[]>(`${path}/tools`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
     captureAvailable ? api<{ enabled: boolean }>(`${path}/memory-capture`) : undefined,
     memoryEnabled ? api<OwnerMemory>("/api/me/memory").catch(error => {
       if (!(error instanceof ChatError && [403, 404].includes(error.status))) throw error;
       return undefined;
     }) : undefined,
+    api<{ location: SavedLocation | null }>(path + "/location").catch(error => {
+      if (!(error instanceof ChatError && [403, 404].includes(error.status))) throw error;
+      return undefined;
+    }),
   ]);
   const reopen = (memoryId?: string) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, memoryId, view.dataset.activePanel);
   const editing = memories.find(({ id }) => id === editingId);
@@ -49,7 +54,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <label>Upload avatar<input name="avatar" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
       ${bot.hasAvatar ? '<label class="inline-form"><input name="removeAvatar" type="checkbox">Remove current avatar</label>' : ""}
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
-    </form></section>
+    </form>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
     <label>Find a tool<input type="search" data-settings-tool-search autocomplete="off"></label>
     <p role="status" class="panel-empty" data-settings-tool-empty hidden>No matching tools.</p>
@@ -158,6 +163,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       notice("Shared preference saved.");
     });
   };
+  if (position) bindLocation(dialog, path, position.location);
   const captureBox = dialog.querySelector<HTMLInputElement>("#memory-capture");
   if (captureBox) captureBox.onchange = async () => {
     captureBox.disabled = true;
