@@ -41,3 +41,50 @@ export function cosineSearch(embed: (text: string, signal: AbortSignal) => Promi
     return hits.sort((a,b) => b.score - a.score).slice(0, 20).map(({ id, version }) => ({ id, version }));
   };
 }
+
+type BatchEmbed = (texts: string[], signal: AbortSignal) => Promise<readonly (readonly number[])[]>;
+
+/** Opt-in, bounded in-process index. Instantiate once per host, never globally. */
+export function indexedSemanticMemoryPlugin(
+  service: import("@hyperbot/runtime").PluginService<import("@hyperbot/core").MemoryStore>,
+  embed: BatchEmbed, threshold = 0.75,
+): HyperbotPlugin {
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new RangeError("Invalid similarity threshold");
+  return {
+    id: "bot-memory-recall", version: "4", requires: [agentServices.runtime, service], provides: [agentServices.memoryRecall],
+    activate(host) {
+      const memory = host.require(service);
+      const cache = new Map<string, Map<string, MemoryVector>>();
+      host.onDispose(() => cache.clear());
+      const search: SemanticSearch = async scope => {
+        const { botId, visibility, query, signal } = scope;
+        signal.throwIfAborted();
+        const key = JSON.stringify([botId, visibility]);
+        const notes = memory.listMemories(botId, 512, visibility)
+          .filter(m => m.botId === botId && (!visibility || m.visibility === visibility));
+        const active = new Map<string, MemoryVector>();
+        const pending = notes.filter(m => {
+          const prior = cache.get(key)?.get(m.id);
+          if (!prior || prior.version !== m.version) return true;
+          active.set(m.id, prior);
+          return false;
+        });
+        cache.delete(key);
+        if (!notes.length) return [];
+        if (cache.size >= 8) cache.delete(cache.keys().next().value!);
+        cache.set(key, active);
+        const batch = pending.slice(0, 32);
+        const vectors = await embed([query, ...batch.map(m => [m.text, ...m.tags].join("\n"))], signal);
+        signal.throwIfAborted();
+        const [q, ...rows] = vectors;
+        if (!q?.length || q.length > 4096 || rows.length !== batch.length
+            || vectors.some(v => v.length !== q.length || !v.every(Number.isFinite))) {
+          throw new Error("Invalid memory embeddings");
+        }
+        for (const [i, {id, version}] of batch.entries()) active.set(id, {id, version, vector: [...rows[i]]});
+        return cosineSearch(async () => q, () => active.values(), threshold)(scope);
+      };
+      return semanticMemoryPlugin(search).activate(host);
+    },
+  };
+}
