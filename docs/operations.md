@@ -285,60 +285,52 @@ through tool rounds and cold resume. History, Bot notes, steering and tool
 results follow the static instructions. Explicit tool discovery may append
 selected schemas. A fresh run or retry takes a new snapshot.
 
-Set `HYPERBOT_WORKER_HISTORY_PREFIX=1` on the Worker to try history reuse
-across ordinary private turns. The default keeps a single JSON request.
-When enabled, an earlier user-role message contains authorized summaries and
-turns labeled as historical background. The native execution header follows,
-then the current request and notes. Short follow-ups, group work, automation,
-host-managed windows and resumed checkpoints keep their existing handling.
-No response is cached. Evaluate model quality before enabling this in production.
+Ordinary private chats place authorized summaries and previous turns before
+the execution header. Current input and recalled notes follow it. This keeps
+changing request IDs and retrieval results out of the reusable history.
+A short answer to an offer replays the preceding exchange. The Bot may omit
+older unrelated topics. Groups, automation, hosted windows and resumes keep
+their own context boundaries.
 
-After building, run `node --test tests/prefix-stability.test.mjs`. A local
-fixture with a 2,111-byte record shared 2,188 initial bytes of user content
-across different questions. Reconstructing the default order on those inputs
-shared about 52 bytes before the request IDs diverged. IDs vary per run.
-Provider formatting, tokenization and cache policy determine actual reuse.
+On an eligible private chat the Worker keeps up to 16 sets of rendered
+system and tool declarations for five minutes. It holds no replies or
+grants in this cache. It rebuilds the summary input from authorized history,
+ending with Agent Core's compression instruction. A matching declaration
+set can extend the common prefix. This is a single model call with no
+tool dispatcher. If the model requests a tool, the Worker rejects the digest.
+On a cold start, a mismatch, a deferred catalog or insufficient capacity,
+the Worker uses Core's standalone summary path. Tool execution still checks
+current permissions, bindings, schemas and approvals.
 
-Discovery never authorizes execution. The host checks current tool grants,
-bindings, schemas and approvals when a call is made. A refreshed Skill can
-invalidate a pending read even though the old description remains visible.
-
-Terminal run logs include `prefixInvalidations`, the number of transitions
-between distinct static host inputs across consecutive saved attempts of
-this run. The first snapshot counts as zero. This diagnostic excludes
-provider-side formatting, tool discovery and cache eviction. Compare
-provider cache reads and weighted tokens per accepted answer at a fixed
-first-pass quality floor to measure actual savings.
+Terminal run logs include `prefixInvalidations`, which counts changes in
+static host inputs between saved attempts of one run. For changes between
+model calls and measured reads within a conversation, use the
+[cache report](api.md#cache-measurements). A long common byte prefix
+indicates potential reuse. Only provider receipts measure cache reads.
 
 ### Compare history layouts
 
-The nightly trusted integration runs the live comparison when DeepSeek
-credentials are available. See the private history cache step in the
-DeepSeek job for per-layout counts. PR and push CI use a fixture.
-
-After `pnpm build`, run `node --test tests/live/history-prefix.test.mjs`.
-By default a local server returns scripted answers and cache counts. Use
-that run to check the measurement path only. For a billable comparison,
-set `DEEPSEEK_API_KEY` in the environment and explicitly opt in for one run.
+After building, run the offline suite.
 
 ```sh
-HYPERBOT_LIVE_HISTORY_PREFIX=1 node --test tests/live/history-prefix.test.mjs
+node --test tests/prefix-stability.test.mjs tests/conversation-cache.test.mjs \
+  tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs
 ```
 
-Each pair uses a fresh synthetic table in two private chats. The first
-pair runs the default layout before history-first. The second reverses
-the order. Each chat acknowledges the table and answers two lookups.
-The test waits five seconds before the last live lookup. It forwards at
-most 12 model requests with thinking disabled and a 128-token output
-limit per request. A wrong answer or incomplete usage fails the comparison.
+PR and push CI use scripted model responses. The scheduled integration
+job runs both live scenarios when DeepSeek credentials are available.
 
-In the JSON diagnostic, `enabled: 1` means history-first. Compare
-`cached / input` on the last lookup (`final`) within each pair. Check
-`full` as well to include all warmup costs. Divide `weightedTenths` by
-10 for weighted tokens using the [GAIA weights](benchmarks/gaia-2023/README.md).
-Report both orders. Shared provider caches, eviction and request timing
-can bias a small sample. This test measures private conversation reuse
-only. It cannot establish GAIA savings or predict a provider invoice.
+- The layout comparison makes 12 calls. A relay reconstructs the earlier
+  inline layout for the control. Two pairs reverse the order and each chat
+  uses its own random table. Compare `final.cached / final.input` between
+  the default history prefix (`enabled: 1`) and the control. Use `full` for
+  warmup costs. The test checks answers, receipt coverage and at least one
+  nonzero warmed read. Cache eviction and timing can change the difference.
+- The pressure scenario allows at most 12 calls. It checks more than 64 KiB
+  of shared history, a session search, a matched summary request and a
+  short acceptance of the latest offer. The lookup value and project PIN
+  are generated for each test. Inspect the cache report alongside answer
+  correctness. Keep the helper's cost separate from main calls.
 
 ### Integration evidence for the second toolkit
 
