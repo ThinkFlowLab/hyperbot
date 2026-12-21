@@ -332,7 +332,7 @@ node --test tests/prefix-stability.test.mjs tests/conversation-cache.test.mjs \
 ```
 
 PR and push CI use scripted model responses. The scheduled integration
-job runs both live scenarios when DeepSeek credentials are available.
+job runs all three live scenarios when DeepSeek credentials are available.
 
 - The layout comparison makes 12 calls. A relay reconstructs the earlier
   inline layout for the control. Two pairs reverse the order and each chat
@@ -345,6 +345,11 @@ job runs both live scenarios when DeepSeek credentials are available.
   short acceptance of the latest offer. The lookup value and project PIN
   are generated for each test. Inspect the cache report alongside answer
   correctness. Keep the helper's cost separate from main calls.
+- The small-window scenario supplies an 8,192-token route through the local
+  catalog and allows up to five calls. Each summary and the final reply
+  must carry a fresh project reference from the first turn. The test
+  separately checks that every summary call appears in the usage ledger
+  and that the run did not fall back to recent history.
 
 ### Integration evidence for the second toolkit
 

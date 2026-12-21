@@ -167,11 +167,12 @@ test("switching to a smaller window summarizes the prefix and keeps recent turns
 
 test("every claimed source reaches the helper across a route shrink and an oversized reply", { timeout: 45000 }, async t => {
   const helpers = [], main = [], ids = [];
-  let bot, chat;
+  let bot, chat, failAt;
   const { client } = await nativeProduct(t, body => {
     const text = body.messages.map(m => m.content).join("\n");
     if (text.includes("Respond with TEXT ONLY")) {
       helpers.push({ text, output: body.max_tokens });
+      if (helpers.length === failAt) return answer("");
       return answer("<summary>" + (text.includes("PIN-87") ? "PIN-87" : "missing") + "</summary>");
     }
     main.push(text);
@@ -209,4 +210,19 @@ test("every claimed source reaches the helper across a route shrink and an overs
     assert.match(text, /BEGIN-42[\s\S]*END-42/);
     for (const helper of helpers) assert.ok(Math.ceil(helper.text.length / 3) + helper.output <= 8192);
   }
+  // A failure midway through a new digest must not publish the first batch.
+  const second = await client.createConversation(bot.id);
+  await client.updateBot(bot.id, { modelId: "gpt-4o" });
+  for (let i = 0; i < 10; i++) {
+    const run = await client.sendMessage(second.id, "excerpt " + i + "x".repeat(3500), randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+  }
+  await client.updateBot(bot.id, { modelId: "small" });
+  failAt = helpers.length + 2;
+  const run = await client.sendMessage(second.id, "Summarize.", randomUUID());
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+  const ctx = await client.runContext(run.id);
+  assert.equal(helpers.length, failAt);
+  assert.equal(ctx.fallbackFrom.id, "agent-core-full-compact");
+  assert.ok(ctx.fragments.every(f => f.kind === "source"));
 });

@@ -147,15 +147,24 @@ for the coordinator, successful sibling, failed read and replacement.
 
 Private chats pass authorized turns from that conversation. Group history stops at the triggering message. Explicit quotes can add an older message. Standalone tasks have an independent context. When older history needs compaction, the default strategy invokes Agent Core's `ContextEngine` with `FullCompactProcessor`. The API validates sources, stores the resulting summary alongside exact recent turns, and can carry the summary between private runs. An extension can replace the host context policy. Run context records the selected policy, budget, and references.
 
-The Worker adapter sends a prior generated summary as an assistant message
-labeled historical data. Agent Core groups completed turns before compaction
-and can drop a user message immediately followed by another user message.
-Run `node --test tests/rolling-compaction.test.mjs` after building to check
-three compactions across API and Worker restarts. The fixture only echoes
-facts that reach the helper. This verifies transport, source links, isolation
-and accounting. Model omissions, earlier summary loss and truncation at the
-processor's input limit can still remove details. Keep critical constraints
-in the durable goal and verify the result against it.
+The Worker sizes the serialized summary prompt with Agent Core's request
+counter before each call. It prefers complete exchanges and can divide an
+oversized text message into consecutive slices. Each batch carries the
+previous digest as historical data. The adapter verifies the selected
+messages at the processor boundary before allowing inference. Every helper
+call uses the same scoped budget and produces its own usage receipt.
+Only the final digest can be saved against the full source list.
+
+Strategy version 2 excludes earlier digests whose inputs might have been
+truncated. Original messages and old run snapshots remain available.
+Without a reusable digest the private history loader reads up to 1,025
+recent turns, including one overflow turn. A denied or failed batch can
+leave the run with only recent messages. Check `fallbackFrom` on its
+context snapshot. Passing all text to a model still allows semantic
+omissions. Keep critical constraints in the durable goal.
+
+Run `node --test tests/rolling-compaction.test.mjs tests/model-history-window.test.mjs`
+after building to check source coverage, restart behavior and tool availability.
 
 The TypeScript history budget applies before the run. The native policy derives a [per-run history budget](extensions.md#model-aware-history) from the selected model window, with room for output and tool work. Unknown capacities retain the 32,000-byte fallback. This estimate covers the history envelope only. The host checks the full source list against authorized turns before passing a digest and its new turns to the Worker. A missing or reordered source invalidates reuse. Longer chats increase the size of the stored source list. Within an active run, the replaceable `nativeWindowPlugin` gives PersistentAgent its own model-window limit for long tool sequences. The Worker manages rollover and stores the native checkpoint through the host's window port. The SQLite adapter compresses large checkpoints and request copies when beneficial. Existing JSON records remain readable. PersistentAgent refuses ContextEngine offloaders, so Hyperbot maps host `effect: "read"` tools (and helpers such as `read_tool_result`) onto PA-11's read-only retention classifier and can stub oversized read results at the pre-model boundary before a capacity rollover. It checks older results before the latest batch and counts each candidate with Agent Core. If a preview fits, Core rebuilds the request once. Otherwise the original window remains available for rollover. [Window plugin configuration](extensions.md)
 

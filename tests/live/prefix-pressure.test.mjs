@@ -111,3 +111,61 @@ test("private prefix survives a real tool round, compaction and a short follow-u
   assert.ok(cache.changes.compactions > 0 && cache.calls >= 5);
   t.diagnostic(JSON.stringify({ live, phase, calls, cache }));
 });
+
+test("an 8K private route carries the first decision through multiple summary batches", { timeout: 125_000 }, async t => {
+  const live = process.env.HYPERBOT_LIVE_HISTORY_PREFIX === "1";
+  const cloud = live ? deepSeekSettings() : { model: "deepseek-flash" };
+  const directory = await testDirectory(t, "hb-small-window-");
+  const database = join(directory, "history.sqlite");
+  const pin = "REF-" + randomBytes(6).toString("hex");
+  const store = new Store(database);
+  const bot = store.createBot("Analyst", "Keep the original project reference verbatim.");
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  try {
+    for (let i = 0; i < 16; i++) {
+      const note = i ? "Status " + i : "The permanent project reference is " + pin + ". Keep this exact reference.";
+      const { run } = store.enqueue(bot.id, chat.id, note, randomUUID(), localAdmin);
+      const lease = store.claim();
+      const text = Array.from({ length: 68 }, (_, k) => "Line " + i + "." + k + " remains unchanged.").join(" ");
+      store.finish(run.id, "succeeded", text, null);
+      store.releaseRunLease(lease);
+    }
+  } finally { store.close(); }
+  const key = randomUUID();
+  let calls = 0, batches = 0, carried = true;
+  const url = await serveFixture(t, async (req, res) => {
+    if (req.headers.authorization !== "Bearer " + key) return res.writeHead(403).end();
+    if (req.method === "GET" && req.url === "/v1/models") {
+      return res.writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ data: [{ id: cloud.model, context_window: 8192 }] }));
+    }
+    if (req.method !== "POST" || ++calls > 5) return res.writeHead(403).end();
+    const raw = Buffer.concat(await Array.fromAsync(req));
+    const body = JSON.parse(raw);
+    const text = body.messages.map(m => m.content).join("\n");
+    const summary = text.includes("Respond with TEXT ONLY");
+    if (summary) batches++;
+    const seen = text.includes(pin);
+    carried &&= seen;
+    if (live) return forwardDeepSeek(cloud, req, res, raw, body);
+    const reference = seen ? pin : "missing";
+    modelReply(res, body, { role: "assistant", content: summary ? "<summary>" + reference + "</summary>" : reference },
+      { id: randomUUID(), model: cloud.model, usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } });
+  });
+  const tokens = { worker: randomUUID(), api: randomUUID() };
+  const quiet = { includeDiagnostics: false };
+  const worker = await spawnWorker(t, tokens.worker, { name: cloud.model, url: url + "/v1", key },
+    { DEEPSEEK_API_KEY: "" }, undefined, quiet);
+  const api = await spawnApi(t, worker, tokens, database, { HYPERBOT_PROFILE: "minimal",
+    HYPERBOT_MODEL_KEY: "", DEEPSEEK_API_KEY: "", HYPERBOT_COMPOSIO_API_KEY: "" }, quiet);
+  const client = new HyperbotClient(api.address, tokens.api);
+  const run = await client.sendMessage(chat.id, "Reply only with the permanent project reference. Do not use tools.", randomUUID());
+  const done = await client.waitForRun(run.id, undefined, t.signal);
+  assert.equal(done.state, "succeeded");
+  assert.ok(batches >= 2 && carried && done.output.trim() === pin, "Project reference missing from a batch or final reply");
+  const snapshot = await client.runContext(run.id);
+  assert.equal(snapshot.fallbackFrom, undefined);
+  assert.equal(snapshot.fragments[0].kind, "summary");
+  assert.equal((await client.usage({ conversationId: chat.id })).cache.changes.compactions, batches);
+  t.diagnostic(JSON.stringify({ live, calls, batches }));
+});
