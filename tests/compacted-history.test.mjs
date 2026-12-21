@@ -46,7 +46,7 @@ test("the Bot can recover a missing original after compaction within the current
       }
       foreign = seed(store.createConversation(bot.id, localAdmin.userId).id, "Marlin", "Unrelated");
       first = seed(chat.id, "Marlin", "x".repeat(4000) + "🧭ZX-199");
-      for (let i = 0; i < 6; i++) seed(chat.id, "Update " + i, "y".repeat(2100));
+      for (let i = 0; i < 6; i++) seed(chat.id, "Update " + i, "y".repeat(4900));
     } finally { store.close(); }
   } });
   const run = await client.sendMessage(chat.id, "Recover the reference for Marlin from this chat", randomUUID());

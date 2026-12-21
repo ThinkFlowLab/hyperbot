@@ -297,7 +297,7 @@ test("native compaction uses the selected history and falls back when its model 
     const chat = store.createConversation(bot.id, localAdmin.userId);
     const ids = [];
     for (let index = 0; index < 6; index++) {
-      const input = `Turn ${index + 1} ${index === 0 ? evidence : "routine update"} ${"x".repeat(2_500)}`;
+      const input = `Turn ${index + 1} ${index === 0 ? evidence : "routine update"} ${"x".repeat(5_500)}`;
       const { run } = store.enqueue(bot.id, chat.id, input, randomUUID(), localAdmin);
       const lease = store.claim();
       assert.equal(lease.id, run.id);
