@@ -76,3 +76,49 @@ test("the replacement plugin processes each pending source once via the installe
   assert.equal(calls, 1);
   assert.equal(store.listMemories(bot.id)[0].createdFrom.runId, run.id);
 });
+
+test("missed durable changes get one scoped recheck and still require conflict review", async t => {
+  const { createMemoryCaptureRunner } = await import("../packages/execution/dist/index.js");
+  const { setTimeout: wait } = await import("node:timers/promises");
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const bot = store.createBot("Guide", "Assist.");
+  store.setMemoryCapture(bot.id, true);
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  const initial = "我的默认窗口是下午。", change = "我的默认窗口改为清晨。";
+  const ignored = "我的默认窗口改为周末。", reports = [], extracted = [];
+  let reviewed = 0, closed = 0;
+  const runner = createMemoryCaptureRunner(store, store, {
+    id: "capture", version: "1",
+    async extract(text, signal, model, grant) {
+      extracted.push(text);
+      if (text === initial || text === change) return [text, "invented"];
+      return [];
+    },
+    async review(text, existing) {
+      reviewed++;
+      assert.equal(text, change);
+      assert.deepEqual(existing, [initial]);
+      return { kind: "replace", index: 0 };
+    },
+  })({ report: id => reports.push(id), openBudget: () => ({ grant: {}, close: () => closed++ }) });
+  t.after(() => runner.stop());
+  function send(text) {
+    const { run } = store.enqueue(bot.id, chat.id, text, randomUUID(), localAdmin);
+    const lease = store.claim();
+    store.finish(run.id, "succeeded", "OK", null);
+    store.releaseRunLease(lease);
+    return run.id;
+  }
+  send(initial);
+  const correction = send(change + "我喜欢散步。这次改为晚上。");
+  const unresolved = send(ignored);
+  runner.start();
+  for (let i = 0; i < 100 && closed < 3; i++) await wait(10);
+  assert.equal(closed, 3);
+  assert.deepEqual(extracted, [initial, change + "\n我喜欢散步。", change, ignored, ignored]);
+  assert.deepEqual(reports, [unresolved]);
+  assert.equal(reviewed, 1);
+  const notes = store.listMemories(bot.id);
+  assert.deepEqual(notes.map(m => [m.text, m.version, m.updatedFrom.runId]), [[change, 2, correction]]);
+});

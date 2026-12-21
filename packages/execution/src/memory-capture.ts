@@ -6,6 +6,9 @@ import { eligibleStatements, safeMemoryReviewText } from "@hyperbot/persistence/
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import { agentStateChannelService } from "./agent-channel.js";
 
+// Recheck only explicit durable changes. Never turn a missed classification into permission to write.
+const correction = /(?:改为|改用|更正|之前说错|从现在起|以后都|\b(?:correction|instead of|changed? (?:my .+? )?to|switch(?:ed)? to|from now on|no longer)\b)/iu;
+
 export type MemoryCaptureRunner = (options: {
   report(runId?: string): void;
   openBudget?(job: MemoryCaptureJob): { grant: ModelBudgetGrant; close(): void };
@@ -94,11 +97,22 @@ class MemoryCaptureQueue implements BackgroundRunner {
         try {
           const model = this.store.runModel(job.runId);
           const tags = new Map<string, string[]>();
-          const extracted = await withDeadline(Promise.resolve().then(() =>
-            this.capture.extract(eligible.join("\n"), signal, model, budget?.grant,
-              (text, terms) => tags.set(text, [...new Set(terms.filter(tag => tag.length <= 32 && safeMemoryReviewText(tag)))].slice(0, 4)))), signal);
-          if (!Array.isArray(extracted)) throw new Error("Invalid memory capture result");
-          const exact = [...new Set(eligible.filter((text) => extracted.includes(text)))].slice(0, 3);
+          const extract = async (rows: string[]) => {
+            const result = await withDeadline(Promise.resolve().then(() =>
+              this.capture.extract(rows.join("\n"), signal, model, budget?.grant,
+                (text, terms) => tags.set(text, [...new Set(terms.filter(tag => tag.length <= 32 && safeMemoryReviewText(tag)))].slice(0, 4)))), signal);
+            if (!Array.isArray(result)) throw new Error("Invalid memory capture result");
+            return rows.filter(text => result.includes(text));
+          };
+          const selected = await extract(eligible);
+          const missed = eligible.filter(text => correction.test(text) && !selected.includes(text));
+          if (missed.length && this.capture.review && this.store.ownsMemoryCapture(job) && this.store.memoryCaptureSource(job.runId)) {
+            signal.throwIfAborted();
+            const checked = await extract(missed);
+            if (checked.length < missed.length) this.options.report(job.runId);
+            selected.push(...checked);
+          }
+          const exact = [...new Set(selected)].sort((a,b) => Number(correction.test(b)) - Number(correction.test(a))).slice(0, 3);
           const provenance = { kind: "agent", userId: source.userId, runId: job.runId, actionId: null } as const;
           const mayWrite = () => this.store.ownsMemoryCapture(job) && !!this.store.memoryCaptureSource(job.runId);
           if (exact.length && mayWrite()) {
