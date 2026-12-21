@@ -105,6 +105,16 @@ Import `persistenceServices` from `@hyperbot/persistence/ports` to declare depen
 
 `@hyperbot/persistence` exports `stateServices.conversation`, `stateServices.approvals`, and `stateServices.agentSession`. The default plugins are `sqlite-conversations`, `sqlite-approvals`, and `sqlite-agent-sessions`. A replacement provides a synchronous factory that receives the host’s opened SQLite connection after migrations. Reuse `sqliteStateFactories` to delegate to the standard implementation. Keep writes, receipts, and event cursors on the supplied connection so they commit with the host transaction.
 
+## Cross-session consolidation
+
+The experimental `sessionConsolidationPlugin` from `@hyperbot/session-search` adds a read tool named `consolidate_sessions`. After building the workspace, start the API with `HYPERBOT_PROFILE=examples/session-consolidation.profile.json` or include [the extension](../examples/session-consolidation.mjs) in your own profile. Remove the extension to return to regular history search. No new service, model key or embedding model is required.
+
+The tool is available to the Bot owner in private chat when Bot memory is on and the profile enables `local-tools`, `bot-memory`, `context-history` and `session-search`. Groups, team drafts, automation and host executions are excluded. Search stays within the caller, application and Bot. Only eligible user excerpts from earlier chats enter the model request.
+
+For example, to review a change in workspace, pass `{"topic":"Workspace locations over time","terms":["workshop","studio"]}`. The tool retrieves up to twelve excerpts, favors distinct sessions and orders them by message time. With at least two sessions it can make one additional budgeted Agent Core model call per tool invocation. Inspect the `memory_consolidation` bucket in run usage. A missing helper, budget denial or invalid model output can leave only the original sources. Revocation or a change to the selected evidence invalidates the result.
+
+The design follows [Hindsight observations](https://hindsight.ai/oss/developer/observations) in linking conclusions to supporting evidence. Hyperbot produces provisional observations on demand. The tool leaves saved Bot notes unchanged. Ordinary tool results still follow the run's history policy.
+
 ## Semantic memory
 
 Register `semanticMemoryPlugin(search)` from `@hyperbot/memory-semantic` in a profile extension. The search callback accepts `{ botId, visibility, query, signal }` and returns ranked `{ id, version }` references. Scope the index by Bot and honor `visibility: "shared"`. The runtime verifies each reference against current storage and ignores foreign, deleted and obsolete rows. A failed search or a 1.5-second deadline leaves lexical recall available.
