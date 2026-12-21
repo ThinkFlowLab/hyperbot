@@ -204,6 +204,8 @@ Explicit search keeps the first result and normally returns the next two in rank
 
 A semantic provider is optional. The default lexical path can miss paraphrases with no matching terms. `search_sessions` retrieves completed private turns independently of the active window. The current conversation requires explicit `scope: "current"`. The same scope is checked again for each page of `read_session_turn`. This search reads conversation messages, separate from Agent Core's archived tool windows for one run. Session results never create a saved preference by themselves. [Configure retrieval](extensions.md#semantic-memory)
 
+For prior-chat text search, the store selects up to 100 recent literal matches within the authorized history and checks for overflow. The session search plugin ranks only those previews in a request-local SQLite FTS5 index. It favors repeated phrase matches and short excerpts, then surfaces one match per conversation before repeats. Literal substrings remain available even when token boundaries differ or FTS5 is unavailable. Each page rechecks scope. The index is discarded after ranking and requires no embedding model or additional service.
+
 When an owner opts into automatic preference capture, Agent Core checks a bounded set of that Bot's private notes for semantic duplicates and conflicts. A clear conflict can revise one previously auto-captured note in place. The store records the source run and checks the previous version before writing. Notes edited or pinned by a person, shared notes, and manually approved proposals are protected from automatic revision. New notes and revisions retain the owner's original wording.
 
 When SQLite applies a correction, it keeps the old normalized text fingerprint

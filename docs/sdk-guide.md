@@ -272,7 +272,13 @@ Use `setMemoryUse(bot.id, false)` to pause Bot recall, history search and captur
 
 `addMemory`, `listMemories`, `updateMemory`, `deleteMemory` and `memoryHistory` manage Bot-owned notes. Supply `expectedVersion` when editing concurrently. Use `setMemoryCapture(bot.id, true)` to enable extraction for that Bot. An authorized Bot can actively recall notes with `search_bot_memory`. Group requests only receive notes eligible for the shared context.
 
-In an owner’s private conversation `read_bot_memory` returns a current note and revision provenance. `search_sessions` returns up to five matches (literal first, then optional Agent Core ranking of related excerpts on a multi-word miss) in other private conversations for the same caller, application and Bot by default. To recover a detail missing from the current chat after compaction, use `scope: "current"` on both `search_sessions` and `read_session_turn`. The latter accepts a turn ID and returns up to 4,000 Unicode code points per side. Continue with the same ID and scope, passing `next_offset` as `offset` until the response omits it. These tools require conversation history and local tools.
+In an owner’s private conversation `read_bot_memory` returns the current note and its revision provenance. By default `search_sessions` searches earlier private conversations of the same caller, application and Bot. It cannot search another Bot by supplying a conversation ID.
+
+- Start with a literal `query`. The first page prioritizes the best matching turn from each conversation. Repeat the same search with `next_offset` as `offset` while more matches remain. The default `limit` is 12. The response may contain fewer turns to fit the tool budget. Narrow the date range if more than 100 literal matches exist.
+- Pass a returned `session` alone to browse that conversation from newest to oldest, or add a `query` to search within it. A multi-word miss may return up to five related excerpts ranked by Agent Core. Verify partial matches and clipped previews in the original turn.
+- To recover a detail missing from the current chat after compaction, use `scope: "current"` on both `search_sessions` and `read_session_turn`. Current-chat and tool timeline searches retain the five-result limit. Original reads return up to 4,000 Unicode code points per side. Continue with the same ID and scope, passing the read result's `next_offset` as `offset` until absent.
+
+These tools require conversation history and local tools.
 
 For a saved preference missing from the current context, the Worker prompts the Bot to search its notes first and narrow unrelated results using a distinctive term. An older conversation may contain a superseded preference.
 
