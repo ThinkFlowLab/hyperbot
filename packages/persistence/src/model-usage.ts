@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { conversationCache } from "./conversation-cache.js";
 import type { Run, UsageCounts, UsageDimension, UsageReport } from "@hyperbot/contracts";
 import type { Principal } from "./access.js";
 import type { ModelUsageLimit, ModelUsagePolicy, ModelUsageScope } from "@hyperbot/core";
@@ -139,11 +140,15 @@ export class ModelUsageStore {
   }
 
   forOwner(userId: string, appId: string | null, from: number, to: number, botId: string | undefined,
-           groupBy: UsageDimension | undefined, visibility: { where: string; bindings: (string | number | null)[] }): UsageReport {
+           groupBy: UsageDimension | undefined, visibility: { where: string; bindings: (string | number | null)[] }, conversationId?: string): UsageReport {
     const sql = `FROM agent_model_calls c JOIN runs ON runs.id = c.run_id
       WHERE runs.owner_id = ? AND runs.application_id IS ? AND c.started_at >= ? AND c.started_at < ?
       AND (? IS NULL OR runs.bot_id = ?) AND ${visibility.where}`;
-    return this.summarize(sql, [userId, appId, from, to, botId ?? null, botId ?? null, ...visibility.bindings], groupBy);
+    const params = [userId, appId, from, to, botId ?? null, botId ?? null, ...visibility.bindings];
+    if (!conversationId) return this.summarize(sql, params, groupBy);
+    const scoped = sql + " AND runs.conversation_id = ?";
+    params.push(conversationId);
+    return { ...this.summarize(scoped, params, groupBy), cache: conversationCache(this.db, scoped, params) };
   }
 
   private summarize(sql: string, params: (string | number | null)[], groupBy?: UsageDimension): UsageReport {

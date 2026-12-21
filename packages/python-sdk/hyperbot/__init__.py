@@ -91,6 +91,11 @@ class Client:
     async def run_usage(self, run_id: str) -> dict:
         return _decode(await self._http.get(f"v1/runs/{_segment(run_id)}/usage"))
 
+    async def conversation_usage(self, conversation_id: str) -> dict:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", conversation_id):
+            raise ValueError("Invalid Hyperbot conversation ID")
+        return _decode(await self._http.get("v1/usage", params={"conversationId": conversation_id}))
+
     async def list_result_deliveries(self, run_id: str) -> list[dict]:
         """List the run owner's saved group publication receipts."""
         data = _payload(await self._http.get(f"v1/runs/{_segment(run_id)}/deliveries"))

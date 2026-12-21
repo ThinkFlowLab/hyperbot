@@ -36,6 +36,18 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen.count(("GET", "/proxy/v1/runs/r/deliveries")), 5)
         self.assertEqual(seen.count(("POST", "/proxy/v1/runs/r/deliveries/d/retry")), 5)
 
+    async def test_cache_report_requires_a_conversation(self):
+        def handle(request):
+            self.assertEqual(request.url.path, "/proxy/v1/usage")
+            self.assertEqual(dict(request.url.params), {"conversationId": "chat-1"})
+            return httpx.Response(200, json={"cache": {"hitRatio": None}})
+
+        async with Client("https://example.test/proxy", "fixture", transport=httpx.MockTransport(handle)) as api:
+            self.assertIsNone((await api.conversation_usage("chat-1"))["cache"]["hitRatio"])
+            for invalid in ("", "test&other=1"):
+                with self.assertRaises(ValueError):
+                    await api.conversation_usage(invalid)
+
     async def test_run_requests_keep_identity_prefix_and_attempt(self):
         seen = []
 

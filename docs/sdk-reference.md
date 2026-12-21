@@ -175,7 +175,7 @@ getRun(id: string, signal?: AbortSignal): Promise<Run>;
 runs({ before, limit, state, includeEventCursor }?: RunQuery): Promise<RunPage>;
 runSummary(id: string): Promise<RunSummary>;
 runContext(id: string, attempt?: number): Promise<RunContext>;
-usage({ from, to, botId, groupBy }?: UsageQuery): Promise<UsageReport>;
+usage({ from, to, botId, groupBy, conversationId }?: UsageQuery): Promise<UsageReport>;
 runUsage(id: string, attempt?: number): Promise<UsageReport>;
 trajectory({ conversationId, groupId, botId, limit }?: TrajectoryQuery): Promise<TrajectoryReport>;
 runTrajectory(id: string, attempt?: number): Promise<TrajectoryRun>;

@@ -685,7 +685,24 @@ export interface UsageCounts {
   outputTokens: number;
 }
 
+export interface CacheCoverage {
+  calls: number;
+  measuredCalls: number;
+  measuredInputTokens: number;
+  cachedInputTokens: number;
+  uncachedInputTokens: number;
+  hitRatio: number | null;
+}
+
+export interface ConversationCache extends CacheCoverage {
+  byModelPurpose: (CacheCoverage & { model: string | null; purpose: ModelCallPurpose })[];
+  /** Observed changes between requests, not provider miss classifications. */
+  changes: { model: number; tools: number; system: number; compactions: number };
+}
+
 export interface UsageReport {
+  /** Populated for a conversation query. Top-level coverage is for main agent calls. */
+  cache?: ConversationCache;
   /** Run IDs distinguish the coordinator and private specialists even on the same model. */
   byRun?: (UsageCounts & { runId: string })[];
   /** Host tool records and observed execution intervals, separate from provider token receipts. */
@@ -697,6 +714,7 @@ export interface UsageReport {
 }
 
 export interface UsageQuery {
+  conversationId?: string;
   from?: string;
   to?: string;
   botId?: string;
