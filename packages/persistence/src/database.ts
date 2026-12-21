@@ -129,3 +129,14 @@ export function migrateLocations(db: Sqlite): void {
     PRAGMA user_version = 75;
   `));
 }
+
+export function migrateMemoryPolicy(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_memory_policy (
+      bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1)),
+      personal INTEGER NOT NULL DEFAULT 0 CHECK(personal IN (0,1))
+    ) STRICT;
+    PRAGMA user_version = 76;
+  `));
+}

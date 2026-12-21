@@ -26,13 +26,14 @@ async function encodeAvatar(file: File) {
 export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, editingId?: string, initialPanel?: string) {
   const path = `/api/bots/${segment(botId)}`;
   const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
-  const [bot, tools, memories, capture, owner, position] = await Promise.all([
+  const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
     api<Bot>(path), api<BotTool[]>(`${path}/tools`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
     captureAvailable ? api<{ enabled: boolean }>(`${path}/memory-capture`) : undefined,
     memoryEnabled ? api<OwnerMemory>("/api/me/memory").catch(error => {
       if (!(error instanceof ChatError && [403, 404].includes(error.status))) throw error;
       return undefined;
     }) : undefined,
+    memoryEnabled ? api<{ enabled: boolean }>(path + "/memory-use") : undefined,
     api<{ location: SavedLocation | null }>(path + "/location").catch(error => {
       if (!(error instanceof ChatError && [403, 404].includes(error.status))) throw error;
       return undefined;
@@ -61,6 +62,8 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     <ul class="settings-list panel-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
       <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(tool.description)}</small></span></label></li>`).join("")}</ul></section>
     ${memoryEnabled ? `<section class="settings-section panel-section" id="bot-memory-panel" hidden><h3>Bot Memory</h3>
+      <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use saved memories and search past chats</label>
+      <p class="muted">Switch off to pause recall and learning. Saved notes and the current conversation remain available to you.</p>
       ${owner ? `<details class="panel-section"><summary>My private Bots</summary>
         ${capture ? `<label class="inline-form"><input type="checkbox" id="owner-capture" ${owner.capture ? "checked" : ""}>Learn preferences across my private Bots</label>
         <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
@@ -68,7 +71,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
           <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
           <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
           <button type="submit">Save shared preference</button></form></details>` : ""}
-      ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
+      ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
       ${memories.length ? `<ul class="settings-list panel-list">${memories.map((item) =>
       `<li class="stacked"><span>${h(item.text)}</span><small>${h([visibility(item), ...(item.pinned ? ["Pinned preference"] : []), ...item.tags].join(" · "))}</small>
         <div class="actions"><button type="button" data-edit-memory="${h(item.id)}">Edit</button>
@@ -142,6 +145,15 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     if (hint) hint.hidden = enabled;
     if (captureBox) captureBox.checked = enabled;
   }
+  const useBox = dialog.querySelector<HTMLInputElement>("#memory-use");
+  if (useBox) useBox.onchange = async () => {
+    useBox.disabled = true;
+    try {
+      await api(path + "/memory-use", { enabled: useBox.checked }, "PUT");
+      await reopen();
+    } catch (error) { useBox.checked = !useBox.checked; noticeError(error); }
+    finally { useBox.disabled = false; }
+  };
   const globalBox = dialog.querySelector<HTMLInputElement>("#owner-capture");
   if (globalBox) globalBox.onchange = async () => {
     globalBox.disabled = true;
@@ -149,7 +161,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       await api("/api/me/memory", { capture: globalBox.checked }, "PATCH");
       const current = await api<{ enabled: boolean }>(path + "/memory-capture");
       if (captureBox) {
-        captureBox.disabled = !globalBox.checked;
+        captureBox.disabled = !memoryUse?.enabled || !globalBox.checked;
         showCapture(current.enabled);
       }
     } catch (error) { globalBox.checked = !globalBox.checked; noticeError(error); }

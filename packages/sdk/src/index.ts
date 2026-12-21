@@ -657,6 +657,17 @@ export class HyperbotClient {
     }));
   }
 
+  memoryUse(botId: string): Promise<{ enabled: boolean }> {
+    return this.request(`/v1/bots/${encodeURIComponent(botId)}/memory-use`);
+  }
+
+  async setMemoryUse(botId: string, enabled: boolean): Promise<{ enabled: boolean }> {
+    const response = await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/memory-use`, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+    });
+    return await this.readJson<{ enabled: boolean }>(response);
+  }
+
   memoryCapture(botId: string): Promise<{ enabled: boolean }> {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/memory-capture`);
   }

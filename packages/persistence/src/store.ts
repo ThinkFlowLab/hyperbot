@@ -6,7 +6,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import { maxRollingSummarySources, type ArtifactStore, type CapturedMemoryChange, type ContextSummary, type GroupTeamPlanner } from "@hyperbot/core";
@@ -203,7 +203,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -2053,7 +2053,20 @@ export class Store implements MemoryStore {
         WHERE m.kind = 'bot' AND m.member_id = ? AND m.left_at IS NULL`, botId);
   }
 
+  memoryEnabled(botId: string): boolean {
+    return !this.db.get("SELECT 1 FROM bot_memory_policy WHERE bot_id = ? AND paused = 1", botId);
+  }
+
+  setMemoryEnabled(botId: string, enabled: boolean) {
+    this.db.transaction(() => {
+      this.db.prepare(`INSERT INTO bot_memory_policy (bot_id, paused) VALUES (?, ?)
+        ON CONFLICT(bot_id) DO UPDATE SET paused = excluded.paused`).run(botId, Number(!enabled));
+      if (!enabled) this.db.prepare("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
+    });
+  }
+
   ownerPreference(scope: ToolScope) {
+    if (!this.memoryEnabled(scope.botId)) return;
     if (!scope.conversationId || scope.groupId || scope.hostExecution || scope.triggerSource
       || this.isTeamDraft(scope.runId) || !this.personalBot(scope.botId, scope.userId)) return;
     return this.ownerMemory(scope.userId, scope.appId).preference || undefined;
@@ -2061,7 +2074,7 @@ export class Store implements MemoryStore {
 
   memoryCaptureEnabled(botId: string, appId: string | null = null, explicitOnly = false): boolean {
     const user = this.db.get<{ id: string }>("SELECT owner_id AS id FROM bots WHERE id = ?", botId);
-    if (!user) return false;
+    if (!user || !this.memoryEnabled(botId)) return false;
     const { capture } = this.ownerMemory(user.id, appId);
     if (capture === false || this.db.get("SELECT 1 FROM bot_capture_exclusions WHERE bot_id = ?", botId)) return false;
     return !!this.db.get("SELECT 1 FROM bot_memory_capture WHERE bot_id = ?", botId)
@@ -2297,7 +2310,7 @@ export class Store implements MemoryStore {
 
   previousTurns(runId: string, filter: ({ query?: string; tool?: string; since?: string; until?: string } | { id: string; offset?: number }) & { current?: boolean }) {
     const scope = this.toolScope(runId);
-    if (!scope?.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution) return [];
+    if (!scope?.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution || !this.memoryEnabled(scope.botId)) return [];
     const detail = "id" in filter;
     const value = (detail ? filter.id : filter.query ?? "").trim();
     const tool = detail ? null : filter.tool?.trim() || null;

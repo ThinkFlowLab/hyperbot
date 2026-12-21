@@ -191,6 +191,8 @@ retryAutomation(runId: string, idempotencyKey: string, expectedAttempt?: number)
 ```ts
 ownerMemory(): Promise<OwnerMemory>;
 updateOwnerMemory(edit: OwnerMemoryEdit): Promise<OwnerMemory>;
+memoryUse(botId: string): Promise<{ enabled: boolean; }>;
+setMemoryUse(botId: string, enabled: boolean): Promise<{ enabled: boolean; }>;
 memoryCapture(botId: string): Promise<{ enabled: boolean; }>;
 setMemoryCapture(botId: string, enabled: boolean): Promise<{ enabled: boolean; }>;
 listMemories(botId: string): Promise<Memory[]>;

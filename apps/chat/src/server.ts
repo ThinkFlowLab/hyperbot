@@ -72,6 +72,9 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
   });
   app.get("/api/me/memory", ({ localClient }) => localClient.ownerMemory());
   app.patch<{ Body: OwnerMemoryEdit }>("/api/me/memory", ({ body, localClient }) => localClient.updateOwnerMemory(body));
+  app.get<Id>("/api/bots/:id/memory-use", ({ params, localClient: client }) => client.memoryUse(params.id));
+  app.put<WithBody<{ enabled: boolean }>>("/api/bots/:id/memory-use", ({ params, body, localClient: client }) =>
+    client.setMemoryUse(params.id, body.enabled));
   app.get<Id>("/api/bots/:id/memory-capture", ({ params, localClient: client }) => client.memoryCapture(params.id));
   app.put<WithBody<{ enabled: boolean }>>("/api/bots/:id/memory-capture", ({ params, body, localClient: client }) =>
     client.setMemoryCapture(params.id, body.enabled));

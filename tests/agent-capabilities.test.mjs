@@ -88,7 +88,7 @@ test("indexed and semantic recall recover old notes without leaking stale or pri
   assert.deepEqual(semantic.map(m => m.id), [note.id]);
   const notes = await recallMemories(retriever, query, db.recallCandidates(bot.id, query, 100), scope.signal, semantic);
   assert.equal(notes.get(note.text), note.id);
-  const store = { ownsBot: () => true, isTeamDraft: () => false, toolScope: () => context };
+  const store = { memoryEnabled: () => true, ownsBot: () => true, isTeamDraft: () => false, toolScope: () => context };
   const search = new BotMemorySearch(store, db, retriever);
   const [lookup, detail] = search.definitions(context);
   const find = async query => JSON.parse((await search.execute(lookup, { query }, context)).content).matches;
@@ -154,7 +154,7 @@ test("explicit memory search can cover a missing term without overriding focused
   const secret = db.addMemory(peer.id, "行程记录 CEDAR", shared);
   let order = [...copies, other, secret, target].map(m => m.id);
   const retriever = { retrieveIds: () => order };
-  const store = { ownsBot: () => true, isTeamDraft: () => false, toolScope: () => context };
+  const store = { memoryEnabled: () => true, ownsBot: () => true, isTeamDraft: () => false, toolScope: () => context };
   const search = new BotMemorySearch(store, db, retriever);
   const request = "CEDAR 行程记录 车票";
   async function lookup(query, limit) {

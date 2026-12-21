@@ -687,7 +687,7 @@ test("active Bot memory search ranks old notes, scopes candidates before ranking
   const peer = db.createBot("Reviewer", "Review briefs");
   const scope = { botId: bot.id, runId: "run", userId: "owner", conversationId: "chat", groupId: null, appId: null };
   let team = false;
-  const store = { ownsBot: (_, userId) => userId === "owner", isTeamDraft: () => team, toolScope: () => scope };
+  const store = { memoryEnabled: () => true, ownsBot: (_, userId) => userId === "owner", isTeamDraft: () => team, toolScope: () => scope };
   let duringRanking;
   let candidates;
   const ranker = new KeywordMemories();
@@ -737,6 +737,9 @@ test("active Bot memory search ranks old notes, scopes candidates before ranking
   assert.deepEqual(await lookup("QX-893"), []);
   duringRanking = () => { throw new Error("backend unavailable"); };
   await assert.rejects(lookup("周报"), /backend unavailable/);
+  duringRanking = () => { store.memoryEnabled = () => false; };
+  await assert.rejects(lookup("周报"), /unavailable/);
+  assert.deepEqual(search.definitions(scope), []);
 });
 
 test("host executions without conversationId still mount Bot memory tools for the owner", async () => {
@@ -764,6 +767,7 @@ test("host executions without conversationId still mount Bot memory tools for th
   assert.equal(tools.available("propose_bot_memory", base), false);
 
   const store = {
+    memoryEnabled: () => true,
     ownsBot: (botId, userId) => userId === "owner" && botId === bot.id,
     isTeamDraft: () => false,
     toolScope: (runId) => runId === "host-run" ? hosted : undefined,
