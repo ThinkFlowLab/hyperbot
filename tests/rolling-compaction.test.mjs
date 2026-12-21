@@ -81,3 +81,75 @@ test("native compaction carries linked work through three cold starts", { timeou
     await stop(worker.child);
   }
 });
+
+test("a full multibyte summary leaves space for three short follow-ups", async () => {
+  const { RollingSummary, estimateContextTokens, materializeContext } = await import("../packages/core/dist/index.js");
+  let calls = 0;
+  const compressor = new RollingSummary(() => { calls++; return "总结".repeat(2000); });
+  const turn = (input, i) => ({ kind: "turn", id: String(i), value: { input, output: "OK" } });
+  const history = Array.from({ length: 10 }, (_, i) => turn("x".repeat(1450), i));
+  let selection = await compressor.compact(history, 12000);
+  assert.equal(selection[0].kind, "summary");
+  assert.ok(estimateContextTokens(materializeContext(history, selection)) <= 9600);
+  for (const prompt of ["cool", "who are you", "go"]) {
+    history.push(turn(prompt, history.length));
+    selection = await compressor.compact(history, 12000, undefined, selection[0]);
+    assert.equal(selection.at(-1).sourceId, history.at(-1).id);
+    assert.equal(calls, 1);
+  }
+  history.push(turn("x".repeat(10000), history.length));
+  await compressor.compact(history, 12000, undefined, selection[0]);
+  assert.equal(calls, 2);
+});
+
+test("consecutive confirmations keep the exact private draft and require one write approval", { timeout: 35000 }, async t => {
+  const database = join(await testDirectory(t, "draft-replay-"), "test.sqlite");
+  const store = new Store(database);
+  const bot = store.createBot("Editor", "Use the supplied draft.");
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  const marker = "DRAFT-" + randomUUID();
+  const seed = (input, output) => {
+    const { run } = store.enqueue(bot.id, chat.id, input, randomUUID(), localAdmin);
+    const lease = store.claim();
+    store.finish(run.id, "succeeded", output, null);
+    store.releaseRunLease(lease);
+    return run.id;
+  };
+  for (let i = 0; i < 10; i++) seed("Archived topic " + i, "x".repeat(2200));
+  const draft = seed("Review the pull request and draft comments", marker + "\nShould I post these comments?");
+  store.close();
+
+  const name = "draft-fixture";
+  let calls = 0;
+  const fixture = await startFakeModel(t, (body, response) => {
+    const text = JSON.stringify(body.messages);
+    assert.ok(text.includes(marker));
+    assert.ok(!text.includes("Archived topic"));
+    const message = ++calls === 4 ? { role: "assistant", content: null, tool_calls: [{
+      id: randomUUID(), type: "function", function: { name: "save_text_artifact",
+        arguments: JSON.stringify({ name: "draft.txt", text: marker, format: "text" }) },
+    }] } : { role: "assistant", content: calls === 5 ? "Saved." : "Should I post these comments?" };
+    modelReply(response, body, message, { id: randomUUID(), model: name });
+  });
+  const { client } = await launchStack(t, { database, profile: "personal", model: { name, url: fixture.url } });
+  await client.setBotTool(bot.id, "save_text_artifact", true);
+  for (const prompt of ["post top 3 comments", "confirmed", "yes please", "post it"]) {
+    const run = await client.sendMessage(chat.id, prompt, randomUUID());
+    if (prompt === "post it") {
+      while (!(await client.listActions(run.id)).length) {
+        assert.ok(["queued", "running", "waiting_user"].includes((await client.getRun(run.id)).state));
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const actions = await client.listActions(run.id);
+      assert.equal(actions.length, 1);
+      assert.equal(actions[0].toolName, "save_text_artifact");
+      assert.deepEqual(await client.listArtifacts(run.id), []);
+      await client.resolveAction(actions[0].id, { decision: "approve" });
+    }
+    const result = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(result.state, "succeeded", result.error);
+    assert.equal((await client.runContext(run.id)).fragments[0].sourceId, draft);
+    assert.ok(!(await client.runUsage(run.id)).buckets.some(b => b.key === "context_compaction" && b.measuredCalls));
+  }
+  assert.equal(calls, 5);
+});

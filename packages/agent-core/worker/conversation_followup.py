@@ -13,13 +13,13 @@ _REPLIES = re.compile(
     r"(?:好(?:的|啊|呀|吧|了)?|行(?:啊|吧)?|可以(?:啊|的)?|嗯+|对(?:的)?|是的|没问题|"
     r"同意|确认|不了|不用(?:了)?|不行|不可以|算了|继续(?:吧)?|接着|都要|都查|两个都要|"
     r"选?[1-9１-９](?:号)?|"
-    r"yes(?: please)?|yep|yeah|sure|ok(?:ay)?|sounds good|go ahead|please do|do it|continue|"
+    r"confirm(?:ed)?|yes(?: please)?|yep|yeah|sure|ok(?:ay)?|sounds good|go ahead|please do|do it|continue|"
     r"no(?: thanks)?|never mind|both|all of them)[\s.!?,。！？，～~]*", re.I,
 )
 
 _AFFIRMATIVE = re.compile(
     r"(?:好(?:的|啊|呀|吧)?|行(?:啊|吧)?|可以(?:啊|的)?|是的|没问题|同意|确认|继续(?:吧)?|接着|"
-    r"yes(?: please)?|yep|yeah|sure|ok(?:ay)?|sounds good|go ahead|please do|do it|continue)"
+    r"confirm(?:ed)?|yes(?: please)?|yep|yeah|sure|ok(?:ay)?|sounds good|go ahead|please do|do it|continue)"
     r"[\s.!?,。！？，～~]*", re.I,
 )
 _ACTION_OFFER = re.compile(
@@ -59,7 +59,21 @@ class ConversationFollowupRail(DeepAgentRail):
         self.text = followup_text(request)
         self.background = json.loads(context)
         self.background.pop("current_request")
-        self.background["prior_turns"].pop()
+        previous = self.background["prior_turns"].pop()
+        # A second confirmation may refer to a draft before the last offer.
+        # Keep the exact exchange only across a connected chain of follow-ups.
+        self.draft = []
+        if self.accepted_offer:
+            prior = self.background["prior_turns"]
+            for index in reversed(range(max(0, len(prior) - 5), len(prior))):
+                prompt = previous["input"].strip()
+                if not (_AFFIRMATIVE.fullmatch(prompt) or (len(prompt) <= 72 and re.match(
+                        r"^(?:(?:post|send|publish|submit|save|share)\b|发送|发出去|发布|提交|保存)", prompt, re.I))):
+                    break
+                previous = prior[index]
+                if re.search(r"\b(draft|review|comments?)\b|草稿|评审|评论|审查",
+                             previous["input"] + "\n" + previous["output"], re.I):
+                    self.draft = prior[index:]
 
     def init(self, agent):
         guidance = (
@@ -88,6 +102,8 @@ class ConversationFollowupRail(DeepAgentRail):
             prior_user = previous.input
             background = {key: value for key, value in self.background.items()
                           if value and (not self.accepted_offer or key == "bot_notes")}
+            if self.draft:
+                background["prior_turns"] = self.draft
             if background:
                 prior_user = (
                     "Earlier context for reference:\n" + json.dumps(background, ensure_ascii=False, separators=(",", ":"))

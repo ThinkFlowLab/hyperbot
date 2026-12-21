@@ -194,7 +194,7 @@ Retry outcomes, recordings, `provenance.json`, `summary.json` and `scores.csv` a
 
 Set `HYPERBOT_GAIA_OFFICIAL_EXTENSION=examples/web-research-plugin.mjs` to compare native webpage extraction and research progress in a research-only profile. Use the same live model, task filter and time budget in both runs. Save each run in a separate evaluation directory.
 
-Official GAIA validation uses Jiuwen Agent Core's uncapped iteration mode. By default each case waits for the run to finish or for cancellation. Set `HYPERBOT_GAIA_OFFICIAL_RUN_TIMEOUT_MS` to apply the same post-dispatch wait budget across comparison runs. Provider I/O timeouts, per-call limits and the CI runner's lifetime still apply. The provenance records the wait budget, concurrency, model, tools, code and profile revisions, and the fingerprints of the prepared question manifest and scorer.
+Regular profiles allow 32 tool iterations per run and a final tool-free response. A profile extension can register `nativeToolIterationsPlugin(n)` to use a custom stop limit, optionally with `nativeFinalizationPlugin` for a summary. Both official GAIA profiles explicitly select `nativeToolIterationsPlugin("unlimited")`. Hosted call budgets still apply. By default each case waits for the run to finish or for cancellation. Set `HYPERBOT_GAIA_OFFICIAL_RUN_TIMEOUT_MS` to apply the same post-dispatch wait budget across comparison runs. Provider I/O timeouts, per-call limits and the CI runner's lifetime still apply. The provenance records the wait budget, concurrency, model, tools, code and profile revisions, and the fingerprints of the prepared question manifest and scorer.
 
 ## Advanced browser benchmark
 

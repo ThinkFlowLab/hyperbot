@@ -432,7 +432,10 @@ export class Queue {
       ? rolling ? this.store.rollingHistoryBefore(run, rolling) : { history: this.store.historyBefore(run) }
       : { history: [] };
     const hostWindow = hosted?.context.windowTokens;
-    const usesContextCompressor = !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
+    const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
+      && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
+      ? this.contexts.draftFollowup(input, history) : undefined;
+    const usesContextCompressor = !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
     const budget = usesContextCompressor ? this.agentState?.openBudget({ claim: run }) : undefined;
     if (hosted && !hostWindow && !this.store.features.enabled("context-history") && history.length > 8) {
       throw new Error("host_context_history_unavailable");
@@ -444,10 +447,10 @@ export class Queue {
         .finally(() => budget?.close())
       : hosted ? this.contexts.supplied(history, hosted.context.revision) : undefined;
     const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
-      : greeting ? this.contexts.recentForGreeting(history)
+      : draft ?? (greeting ? this.contexts.recentForGreeting(history)
       : await this.contexts.build(history, signal,
         (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
-        .finally(() => budget?.close());
+        .finally(() => budget?.close()));
     const { modelHistory, snapshot } = builtContext;
     if (model) snapshot.model = model;
     signal.throwIfAborted();
