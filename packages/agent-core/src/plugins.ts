@@ -28,6 +28,16 @@ export function agentPlugins(createRuntime: () => AgentCoreRuntime): readonly Hy
   ];
 }
 
+/** Replace the default private context policy with a dedicated summary route. */
+export function nativeHistoryPlugin(summaryModelId: string): HyperbotPlugin {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,127}$/.test(summaryModelId)) throw new Error("Invalid summary model ID");
+  const { runtime, context } = agentServices;
+  return {
+    id: "agent-context", version: "1", provides: [context], requires: [runtime],
+    activate(host) { host.provide(context, new NativeHistory(host.require(runtime), summaryModelId)); },
+  };
+}
+
 export const replyPacing = pluginService<"adaptive-v1" | "off">("agent-core-reply-pacing");
 
 export const nativeReplyPacingPlugin: HyperbotPlugin = {

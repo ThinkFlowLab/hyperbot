@@ -3,9 +3,10 @@ import type { AddressInfo } from "node:net";
 import type { ModelBudgetGrant, SteeringPolicy, ToolScope } from "@hyperbot/core";
 import type { AgentHostGrant, ToolDefinition, WorkerToolCall } from "@hyperbot/contracts";
 import type { PreparedCall } from "@hyperbot/persistence/tool-store";
-import type { ClaimedRun, MemoryCaptureJob, RuntimeStore } from "@hyperbot/persistence";
+import type { ClaimedRun, RuntimeStore } from "@hyperbot/persistence";
 
 export const agentStateEndpoint = "/internal/v1/agent-state";
+type BudgetTarget = Parameters<RuntimeStore["helperBudgetOperation"]>[0];
 export type AgentStatePort = Pick<AgentStateBridge, "ready" | "open" | "openBudget">;
 
 export function steeringRevision(policy: SteeringPolicy | undefined, scope: ToolScope | undefined): string | undefined {
@@ -22,13 +23,13 @@ export class AgentStateBridge {
   private readonly grants = new Map<string, { run: ClaimedRun; prepare: (tools: WorkerToolCall[]) => PreparedCall[];
     steering?: string; toolSchemas?: (names: readonly string[]) => ToolDefinition[] }>();
 
-  private readonly budgets = new Map<string, { claim: ClaimedRun } | { job: MemoryCaptureJob }>();
+  private readonly budgets = new Map<string, BudgetTarget>();
 
   constructor(private store: RuntimeStore, private address: () => AddressInfo | string | null, private steeringPolicy?: SteeringPolicy) {}
 
   ready(): boolean { return this.address() !== null; }
 
-  openBudget(target: { claim: ClaimedRun } | { job: MemoryCaptureJob }): { grant: ModelBudgetGrant; close(): void } {
+  openBudget(target: BudgetTarget): { grant: ModelBudgetGrant; close(): void } {
     const address = this.address();
     if (!address || typeof address === "string") throw new Error("Model budget requires a loopback listener");
     const token = randomBytes(32).toString("hex");

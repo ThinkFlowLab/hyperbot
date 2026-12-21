@@ -523,7 +523,9 @@ export class Queue {
       && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
       ? contexts.draftFollowup(input, history) : undefined;
     const usesContextCompressor = !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
-    const budget = usesContextCompressor ? this.agentState?.openBudget({ claim: run }) : undefined;
+    const budget = usesContextCompressor ? this.agentState?.openBudget({
+      claim: run, summaryModelId: contexts.checkpoint?.summaryModelId,
+    }) : undefined;
     if (hosted && !hostWindow && !this.store.features.enabled("context-history") && history.length > 8) {
       throw new Error("host_context_history_unavailable");
     }
