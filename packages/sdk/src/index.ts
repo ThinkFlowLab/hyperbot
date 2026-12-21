@@ -1,3 +1,4 @@
+import type { LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
   type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
@@ -385,6 +386,16 @@ export class HyperbotClient {
     const bot = encodeURIComponent(botId);
     const path = groupId === undefined ? `/v1/bots/${bot}/avatar` : `/v1/groups/${encodeURIComponent(groupId)}/bots/${bot}/avatar`;
     return this.fetch(path, { method: "GET" });
+  }
+
+  async botLocation(botId: string): Promise<SavedLocation | null> {
+    return (await this.request<{ location: SavedLocation | null }>(`/v1/bots/${encodeURIComponent(botId)}/location`)).location;
+  }
+
+  async setBotLocation(botId: string, location: LocationInput | null): Promise<void> {
+    await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/location`, location
+      ? { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(location) }
+      : { method: "DELETE" });
   }
 
   listBotTools(botId: string, signal?: AbortSignal): Promise<BotTool[]> {

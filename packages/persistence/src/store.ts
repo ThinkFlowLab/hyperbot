@@ -1,3 +1,4 @@
+import type { SavedLocation } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
 import type { SubagentCommand } from "@hyperbot/core";
@@ -5,7 +6,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import { maxRollingSummarySources, type ArtifactStore, type CapturedMemoryChange, type ContextSummary, type GroupTeamPlanner } from "@hyperbot/core";
@@ -202,7 +203,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -2014,6 +2015,16 @@ export class Store implements MemoryStore {
         if (job.changes) this.db.eventChanged("memory-capture");
       }
     }
+  }
+
+  location(userId: string, appId: string | null, botId: string): SavedLocation | null {
+    const row = this.db.get<{ data: string }>("SELECT data FROM location_grants WHERE user_id = ? AND app = ? AND bot_id = ?", userId, appId ?? "", botId);
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  setLocation(userId: string, appId: string | null, botId: string, location: SavedLocation | null) {
+    if (!location) this.db.prepare("DELETE FROM location_grants WHERE user_id = ? AND app = ? AND bot_id = ?").run(userId, appId ?? "", botId);
+    else this.db.prepare("INSERT OR REPLACE INTO location_grants VALUES (?, ?, ?, ?)").run(userId, appId ?? "", botId, JSON.stringify(location));
   }
 
   ownerMemory(userId: string, appId: string | null = null) {

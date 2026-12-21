@@ -1,3 +1,4 @@
+import { registerLocationApi } from "./location-api.js";
 import { timingSafeEqual } from "node:crypto";
 import Fastify, { LogController, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { nativeIdentity, type Principal } from "@hyperbot/persistence/access";
@@ -265,6 +266,7 @@ export function createApi(options: Options) {
     ],
   }));
   app.get("/v1/me", async ({ principal }) => store.access.getUser(principal.userId)!);
+  if (features.enabled("local-tools")) registerLocationApi(app, store);
   registerBotApi(app, store, tools, (id, pause) => queue.cancel(id, pause), modelCatalog);
   function usableConversation(id: string, principal?: Principal) {
     if (!principal?.scopes.includes("bots")) return undefined;
