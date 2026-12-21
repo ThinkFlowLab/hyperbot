@@ -221,12 +221,12 @@ jobs:
       - name: Resume paused runs across Agent Core upgrades
         if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           HYPERBOT_TEST_PYTHON: python
         run: |
           set -eo pipefail
           file=packages/agent-core/worker/requirements.txt
-          previous=$(git show "$BASE:$file" | grep '^openjiuwen==')
+          # Read the base parent of the tested merge, even if main moved after the event.
+          previous=$(git show "HEAD^1:$file" | grep '^openjiuwen==')
           if grep -Fqx "$previous" "$file"; then exit 0; fi
           [[ "$previous" =~ ^openjiuwen==[0-9]+\.[0-9]+\.[0-9]+$ ]]
           python -m venv --without-pip "$RUNNER_TEMP/previous"
