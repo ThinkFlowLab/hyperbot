@@ -31,6 +31,19 @@ test("owner memory is explicit, revocable and restricted to private Bots", async
   assert.deepEqual(await client.ownerMemory(), { capture: null, preference: "" });
   assert.deepEqual(await ask(b), []);
   await assert.rejects(client.updateOwnerMemory({ preference: "x".repeat(1001) }), { status: 400 });
+  const options = { personalCapture: true, idempotencyKey: randomUUID() };
+  const initial = await client.createBot("Private", "Assist.", options);
+  assert.deepEqual(await client.memoryCapture(initial.id), { enabled: true });
+  assert.equal(store.memoryCaptureEnabled(initial.id, null, true), false);
+  await client.setMemoryCapture(initial.id, false);
+  assert.equal((await client.createBot("Private", "Assist.", options)).id, initial.id);
+  assert.deepEqual(await client.memoryCapture(initial.id), { enabled: false });
+  await assert.rejects(client.createBot("Private", "Assist.", { ...options, personalCapture: false }), { status: 409 });
+  const fresh = await client.createBot("New", "Assist.", { personalCapture: true });
+  const excluded = await client.createBot("Excluded", "Assist.", { personalCapture: false });
+  assert.deepEqual(await client.memoryCapture(fresh.id), { enabled: true });
+  await client.updateOwnerMemory({ capture: false });
+  assert.deepEqual(await client.memoryCapture(fresh.id), { enabled: false });
   const preference = "Use metric units.";
   await client.updateOwnerMemory({ preference, capture: true });
   for (const bot of [a, b]) {
@@ -50,6 +63,9 @@ test("owner memory is explicit, revocable and restricted to private Bots", async
   await client.updateOwnerMemory({ capture: true });
   assert.deepEqual(await client.memoryCapture(a.id), { enabled: false });
   const room = await client.createGroup("Group");
+  await client.addGroupMember(room.id, "bot", fresh.id);
+  assert.deepEqual(await client.memoryCapture(fresh.id), { enabled: false });
+  assert.deepEqual(await client.memoryCapture(excluded.id), { enabled: false });
   await client.addGroupMember(room.id, "bot", b.id);
   assert.deepEqual(await ask(b), []);
   assert.deepEqual(await client.memoryCapture(b.id), { enabled: false });

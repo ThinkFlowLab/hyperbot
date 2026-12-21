@@ -79,6 +79,10 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     const avatarInput = value(body, "avatar");
     const avatar = readAvatar(avatarInput);
     if (!name || !instructions || (avatarInput !== undefined && avatar === undefined)) return issue(reply, 400, "invalid_bot");
+    const personalCapture = value(body, "personalCapture");
+    if (personalCapture !== undefined && (typeof personalCapture !== "boolean" || !store.access.isHuman(principal.userId))) {
+      return issue(reply, 400, "invalid_memory_capture_setting");
+    }
     const requestedTools = value(body, "enabledTools");
     const enabledTools = requestedTools === undefined ? [] : requestedTools;
     if (!Array.isArray(enabledTools) || !enabledTools.every((tool) => typeof tool === "string")) {
@@ -86,13 +90,13 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     }
     const toolsAvailable = enabledTools.every((tool) => tools.has(tool));
     if (key !== undefined) {
-      const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable);
+      const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable, personalCapture);
       if (accepted === "conflict") return issue(reply, 409, "idempotency_conflict");
       if (accepted === "invalid_bot_tools") return issue(reply, 400, accepted);
       return reply.code(accepted.created ? 201 : 200).send(accepted.bot);
     }
     if (!toolsAvailable) return issue(reply, 400, "invalid_bot_tools");
-    return reply.code(201).send(store.createBot(name, instructions, principal.userId, avatar, enabledTools));
+    return reply.code(201).send(store.createBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture));
   });
   app.get<BotParams>("/v1/bots/:id", async ({ principal, params }, reply) => {
     return store.visibleBot(params.id, principal) ?? issue(reply, 404, "bot_not_found");

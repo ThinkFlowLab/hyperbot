@@ -13,6 +13,7 @@ export interface BotShare {
   id: string; botId: string; applicationId: string; userId: string; grantedAt: string;
 }
 export interface BotCreateOptions {
+  personalCapture?: boolean;
   avatar?: string | null;
   enabledTools?: readonly string[];
   idempotencyKey?: string;

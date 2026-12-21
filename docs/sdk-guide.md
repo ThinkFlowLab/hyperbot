@@ -252,6 +252,10 @@ const notes = await client.exportMemories(bot.id);
 await writeFile("notes.json", JSON.stringify(notes, null, 2), { mode: 0o600, flag: "wx" });
 ```
 
+Chat checks **Learn preferences** for new private Bots when capture is installed. Existing Bots retain their policy. In the SDK use `createBot(name, instructions, { personalCapture: true })` for the same behavior. The personal default stops on group membership, sharing or global opt-out. Passing false explicitly excludes a Bot. Omitting it inherits the owner setting. Keep this field stable on idempotent retries.
+
+Use `setMemoryUse(bot.id, false)` to pause Bot recall, history search and capture without discarding notes. Check `memoryUse(bot.id)` before resuming. Direct owner management and current conversation context remain available. This cannot retract context already sent to a model.
+
 `addMemory`, `listMemories`, `updateMemory`, `deleteMemory` and `memoryHistory` manage Bot-owned notes. Supply `expectedVersion` when editing concurrently. Use `setMemoryCapture(bot.id, true)` to enable extraction for that Bot. An authorized Bot can actively recall notes with `search_bot_memory`. Group requests only receive notes eligible for the shared context.
 
 In an owner’s private conversation `read_bot_memory` returns a current note and revision provenance. `search_sessions` returns up to five literal matches in other private conversations for the same caller, application and Bot by default. To recover a detail missing from the current chat after compaction, use `scope: "current"` on both `search_sessions` and `read_session_turn`. The latter accepts a turn ID and returns up to 4,000 Unicode code points per side. Continue with the same ID and scope, passing `next_offset` as `offset` until the response omits it. These tools require conversation history and local tools.

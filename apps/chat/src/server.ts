@@ -44,9 +44,9 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
     ]);
     return { user, features, bots, groups };
   });
-  app.post<{ Body: { name: string; instructions: string; key?: string } }>("/api/bots", ({ body, localClient: client }, reply) => {
+  app.post<{ Body: { name: string; instructions: string; key?: string; personalCapture?: boolean } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
-    return client.createBot(body.name, body.instructions, { idempotencyKey: body.key });
+    return client.createBot(body.name, body.instructions, { idempotencyKey: body.key, personalCapture: body.personalCapture });
   });
   app.get<Id>("/api/bots/:id", ({ params, localClient: client }) => client.getBot(params.id));
   app.get("/api/models", ({ localClient: client }) => client.listModels());

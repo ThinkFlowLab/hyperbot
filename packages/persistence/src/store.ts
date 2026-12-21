@@ -238,15 +238,15 @@ export class Store implements MemoryStore {
   get eventUpdates() { return this.db.eventUpdates; }
 
   createBot(name: string, instructions: string, ownerId = localOwnerId, avatar: Uint8Array | null = null,
-            enabledTools: readonly string[] = []): Bot {
-    return this.db.transaction(() => this.insertBot(name, instructions, ownerId, avatar, enabledTools));
+            enabledTools: readonly string[] = [], personalCapture?: boolean): Bot {
+    return this.db.transaction(() => this.insertBot(name, instructions, ownerId, avatar, enabledTools, personalCapture));
   }
 
   createBotOnce(name: string, instructions: string, principal: Principal, avatar: Uint8Array | null,
-                enabledTools: readonly string[], key: string, toolsAvailable: boolean) {
+                enabledTools: readonly string[], key: string, toolsAvailable: boolean, personalCapture?: boolean) {
     const scope = principal.appId ?? "";
     const requestHash = createHash("sha256").update(JSON.stringify([name, instructions,
-      avatar && Buffer.from(avatar).toString("base64"), [...new Set(enabledTools)].sort()])).digest("hex");
+      avatar && Buffer.from(avatar).toString("base64"), [...new Set(enabledTools)].sort(), ...(personalCapture === undefined ? [] : [personalCapture])])).digest("hex");
     return this.db.transaction(() => {
       const receipt = this.db.get<{ botId: string; requestHash: string }>(`
         SELECT bot_id AS botId, request_hash AS requestHash FROM bot_creation_requests
@@ -254,17 +254,19 @@ export class Store implements MemoryStore {
       `, principal.userId, scope, key);
       if (receipt) return receipt.requestHash === requestHash ? { bot: this.getBot(receipt.botId)!, created: false } : "conflict";
       if (!toolsAvailable) return "invalid_bot_tools";
-      const bot = this.insertBot(name, instructions, principal.userId, avatar, enabledTools);
+      const bot = this.insertBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture);
       this.db.prepare(`INSERT INTO bot_creation_requests (owner_id, application_scope, request_key, request_hash, bot_id)
         VALUES (?, ?, ?, ?, ?)`).run(principal.userId, scope, key, requestHash, bot.id);
       return { bot, created: true };
     });
   }
 
-  private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[]): Bot {
+  private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[], personalCapture?: boolean): Bot {
     const id = randomUUID();
     this.db.prepare("INSERT INTO bots (id, name, instructions, owner_id, avatar) VALUES (?, ?, ?, ?, ?)")
       .run(id, name, instructions, ownerId, avatar);
+    if (personalCapture === true) this.db.prepare("INSERT INTO bot_memory_policy (bot_id, personal) VALUES (?, 1)").run(id);
+    if (personalCapture === false) this.db.prepare("INSERT INTO bot_capture_exclusions VALUES (?)").run(id);
     this.saveBotRevision(id);
     this.db.prepare("INSERT INTO bot_computers (id, bot_id) VALUES (?, ?)").run(randomUUID(), id);
     for (const tool of enabledTools) this.tools.setEnabled(id, tool, true);
@@ -2078,7 +2080,8 @@ export class Store implements MemoryStore {
     const { capture } = this.ownerMemory(user.id, appId);
     if (capture === false || this.db.get("SELECT 1 FROM bot_capture_exclusions WHERE bot_id = ?", botId)) return false;
     return !!this.db.get("SELECT 1 FROM bot_memory_capture WHERE bot_id = ?", botId)
-      || (!explicitOnly && capture === true && this.personalBot(botId, user.id));
+      || (!explicitOnly && (capture === true || !!this.db.get(
+        "SELECT 1 FROM bot_memory_policy WHERE bot_id = ? AND personal = 1", botId)) && this.personalBot(botId, user.id));
   }
 
   setMemoryCapture(botId: string, enabled: boolean): void {
