@@ -2346,8 +2346,20 @@ export class Store implements MemoryStore {
       return text.slice(start, start + 320);
     }
     return rows.map(({ id, input, output, at, attempt }) => {
-      const steps = tool ? this.db.all<{ name: string; status: string }>(
-        "SELECT name, status FROM tool_calls WHERE run_id = ? AND attempt = ? ORDER BY rowid LIMIT 32", id, attempt) : undefined;
+      const steps = tool ? this.db.all<{ name: string; status: string; reason: string | null; delivered: number; effect: string | null }>(`
+        SELECT c.name, c.status, c.effect,
+          CASE WHEN c.status = 'denied' THEN 'denied'
+               WHEN c.status = 'unknown' THEN 'unknown'
+               WHEN json_valid(c.content) THEN CASE
+                 WHEN json_extract(c.content, '$.error') IN ('artifact_out_of_scope', 'tool_read_failed',
+                   'tool_unavailable', 'desktop_unavailable') THEN json_extract(c.content, '$.error')
+                 WHEN json_extract(c.content, '$.error') OR json_type(c.content, '$.error') IN ('text','object','array')
+                   OR json_extract(c.content, '$.ok') = 0 THEN 'reported_error'
+               END
+          END AS reason,
+          EXISTS (SELECT 1 FROM artifacts a WHERE a.run_id = c.run_id AND a.id = c.id
+            AND a.published = 1 AND a.intermediate = 0) AS delivered
+        FROM tool_calls c WHERE c.run_id = ? AND c.attempt = ? ORDER BY c.rowid LIMIT 32`, id, attempt) : undefined;
       if (!detail) return { id, at, input: excerpt(input), output: excerpt(output), ...(steps && { steps }) };
       const end = offset + 4000;
       const prompt = Array.from(input), reply = Array.from(output);
