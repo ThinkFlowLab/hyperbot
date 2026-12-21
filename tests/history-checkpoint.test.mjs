@@ -50,6 +50,37 @@ async function setup(t, count, respond, { route = "small", output } = {}) {
 
 const keep = text => answer(text.includes("Q89") ? "Project code Q89" : "Missing");
 
+test("a truncated second batch cannot publish a digest and restarts resume the complete prefix", { timeout: 35000 }, async t => {
+  const { stack, helpers, main, send, query } = await setup(t, 10, (text, i) =>
+    i === 2 ? { ...answer("BAD-PARTIAL"), finishReason: "length" } : keep(text));
+  const failed = await send();
+  assert.equal(failed.fallbackFrom?.id, "agent-core-full-compact");
+  assert.ok(failed.fragments.every(f => f.kind === "source"));
+  assert.equal(helpers.length, 2);
+  assert.match(helpers[0].text, /START-SRC/);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 1);
+  const resumed = await send((await stack.boot({ replaceWorker: true })).client);
+  assert.equal(resumed.fallbackFrom, undefined);
+  assert.doesNotMatch(helpers[2].text, /START-SRC|BAD-PARTIAL/);
+  assert.match(helpers[2].text, /Project code Q89/);
+  assert.match(main.at(-1).text, /Q89/);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 0);
+});
+
+test("an edited prefix invalidates saved batch progress", { timeout: 35000 }, async t => {
+  const { database, helpers, send, query } = await setup(t, 10, (text, i) =>
+    i === 2 ? { ...answer("BAD-PARTIAL"), finishReason: "length" } : keep(text));
+  assert.ok((await send()).fallbackFrom);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 1);
+  const db = new DatabaseSync(database);
+  try {
+    assert.equal(db.prepare("UPDATE messages SET text = 'REVISED-SRC project code V44' WHERE text = 'START-SRC, project code Q89'").run().changes, 1);
+  } finally { db.close(); }
+  assert.equal((await send()).fallbackFrom, undefined);
+  assert.match(helpers[2].text, /REVISED-SRC/);
+  assert.doesNotMatch(helpers[2].text, /Q89|BAD-PARTIAL/);
+});
+
 test("switching private models after rollover reuses the authorized checkpoint", { timeout: 35000 }, async t => {
   const { stack, helpers, main, send, bot } = await setup(t, 1025, keep, { route: "wide" });
   const first = await send();
@@ -59,6 +90,30 @@ test("switching private models after rollover reuses the authorized checkpoint",
   assert.match(main.at(-1).text, /Q89/);
   assert.equal(helpers.length, 1);
   assert.deepEqual(switched.fragments[0], first.fragments[0]);
+});
+
+test("expired progress cannot be replayed even with the same model and sources", { timeout: 35000 }, async t => {
+  const { database, helpers, send } = await setup(t, 10, (text, i) =>
+    i === 2 ? { ...answer("BAD-PARTIAL"), finishReason: "length" } : keep(text));
+  assert.ok((await send()).fallbackFrom);
+  const db = new DatabaseSync(database);
+  try {
+    assert.equal(db.prepare("UPDATE history_progress SET expires_at = 0").run().changes, 1);
+  } finally { db.close(); }
+  assert.equal((await send()).fallbackFrom, undefined);
+  assert.match(helpers[2].text, /START-SRC/);
+});
+
+test("an interrupted rollover keeps the first source when the next turn moves the history window", { timeout: 35000 }, async t => {
+  const { helpers, main, send, query } = await setup(t, 1025, (text, i) =>
+    i === 2 ? { ...answer("BAD-PARTIAL"), finishReason: "length" } : keep(text));
+  assert.ok((await send()).fallbackFrom);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 1);
+  const resumed = await send();
+  assert.equal(resumed.fallbackFrom, undefined);
+  assert.ok(helpers[2].text.includes("Project code Q89"), "Checkpoint missing after window advanced");
+  assert.ok(main.at(-1).text.includes("Q89"), "Original reference missing from model input");
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 0);
 });
 
 test("Chinese history reserves space for the complete digest and sizes each helper request", { timeout: 35000 }, async t => {

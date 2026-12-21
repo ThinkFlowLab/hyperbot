@@ -25,8 +25,8 @@ export async function nativeProduct(t, respond, { configure, workerEnv, apiEnv, 
       }
       assert.equal(request.url, "/v1/chat/completions");
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
-      const { usage, ...reply } = await respond(body, request);
-      if (!response.destroyed) modelReply(response, body, reply, { id: randomUUID(), model: body.model ?? model, usage });
+      const { usage, finishReason, ...reply } = await respond(body, request);
+      if (!response.destroyed) modelReply(response, body, reply, { id: randomUUID(), model: body.model ?? model, usage, finishReason });
     } catch (error) {
       t.diagnostic(error.stack);
       response.writeHead(500).end();

@@ -10,7 +10,8 @@ from openjiuwen.core.session.agent import create_agent_session
 from openjiuwen.core.session.checkpointer import NoopCheckpointer
 from openjiuwen.core.single_agent import AgentCard
 
-from history_prefix import summary_prefix
+import history_progress
+from history_prefix import private_layout, summary_prefix
 from model_window import model_window
 from model_budget import HelperBudgetDenied, helper_model
 from reply_pacing import fast_model_config
@@ -166,8 +167,13 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
         # A matched full prefix can be used once. Never replay it in place of
         # a partial batch. Every batch goes through the same admission port.
         aligned = summary_prefix(request, window, directive) if request.usageHost else None
+        port = (model.budget if request.layout and private_layout(request.layout)
+                and request.usageHost and not connection else None)
+        messages = pending
         if aligned and summary_cost(*aligned) <= limit:
             model.summary_prefix = aligned
+        elif port and not batch_fits(pending, limit, directive):
+            pending, summary = await history_progress.resume(port, messages, model_name)
         while pending:
             if getattr(model, "summary_prefix", None):
                 batch, pending = pending, []
@@ -179,4 +185,6 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
                 summary = await summarize_batch(request.runId, batch, model, limit, directive)
             if len(summary) > 4000:
                 raise ValueError("History checkpoint exceeds the storage budget")
+            if pending and port:
+                await history_progress.save(port, messages, pending, summary, model_name)
     return summary

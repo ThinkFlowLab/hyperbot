@@ -19,8 +19,8 @@ export function startModelStream(response, { id, model }) {
   };
 }
 
-export function modelReply(response, request, message, { id, model, usage }) {
-  const reason = message.tool_calls ? "tool_calls" : "stop";
+export function modelReply(response, request, message, { id, model, usage, finishReason }) {
+  const reason = finishReason ?? (message.tool_calls ? "tool_calls" : "stop");
   if (request.stream) {
     const stream = startModelStream(response, { id, model });
     if (message.content) stream.write({ content: message.content });
