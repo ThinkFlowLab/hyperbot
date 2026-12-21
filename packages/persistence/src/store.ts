@@ -2523,7 +2523,7 @@ export class Store implements MemoryStore {
     return this.modelUsage.denied(claim.id, claim.leaseId);
   }
 
-  helperBudgetOperation(target: { claim: ClaimedRun; summaryModelId?: string } | { job: MemoryCaptureJob }, body: unknown): unknown {
+  helperBudgetOperation(target: { claim: ClaimedRun; summaryModelId?: string; privateCheckpoint?: boolean } | { job: MemoryCaptureJob }, body: unknown): unknown {
     return this.db.transaction(() => {
       const run = this.runRecord("claim" in target ? target.claim.id : target.job.runId);
       if (!run || !isWorkerMessage("HostRequest", body)) return undefined;
@@ -2546,7 +2546,7 @@ export class Store implements MemoryStore {
           return true;
         }
         if (body.operation !== "admit" && body.operation !== "report") return undefined;
-        return this.applyModelBudget(run, target.claim.leaseId, "context_compaction", body, target.summaryModelId);
+        return this.applyModelBudget(run, target.claim.leaseId, "context_compaction", body, target.summaryModelId, target.privateCheckpoint);
       }
       if (body.operation !== "admit" && body.operation !== "report") return undefined;
       if (!this.ownsMemoryCapture(target.job) || !this.memoryCaptureSource(run.id)) return undefined;
@@ -2555,14 +2555,16 @@ export class Store implements MemoryStore {
   }
 
   private applyModelBudget(run: RunRecord, executionId: string, purpose: ModelCallPurpose,
-                           body: Extract<AgentHostRequest, { operation: "admit" | "report" }>, summaryModelId?: string): boolean | null {
+                           body: Extract<AgentHostRequest, { operation: "admit" | "report" }>, summaryModelId?: string, privateCheckpoint = false): boolean | null {
     if (body.operation === "report") return this.modelUsage.report(run.id, executionId, body.modelCallId, body.usage);
     const auxiliary = body.auxiliary === "reply_opening";
     if (auxiliary && purpose !== "agent") return false;
+    const hosted = this.hostExecutionRequest(run.id);
     return this.modelUsage.admit({ runId: run.id, attempt: run.attempt ?? 0, botId: run.botId,
       userId: run.ownerId, appId: run.appId, modelId: summaryModelId ?? this.runModel(run.id)?.id ?? null, purpose,
       automated: !!run.triggerSource || !!run.parentRunId || purpose === "memory_capture",
-    }, executionId, body.modelCallId, Date.now(), auxiliary, this.hostExecutionRequest(run.id)?.budget?.maxModelCalls);
+    }, executionId, body.modelCallId, Date.now(), auxiliary, hosted?.budget?.maxModelCalls,
+      privateCheckpoint && !!run.conversationId && !hosted && !run.groupId && !run.triggerSource && !run.parentRunId);
   }
 
   agentStateOperation(claim: ClaimedRun, body: unknown, preparePause: (tools: WorkerToolCall[]) => PreparedCall[],

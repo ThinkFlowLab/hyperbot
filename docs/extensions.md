@@ -509,7 +509,7 @@ export default {
 };
 ```
 
-This replaces only `agent-context`. The chosen helper receives older conversation content and uses its own capacity. Its calls appear under its model ID with purpose `context_compaction`. The main reply and history budget still use the conversation model. An unavailable catalog or missing model ID keeps the default route. A failed helper call falls back to recent history. Check access and pricing before enabling a second model.
+This replaces only `agent-context`. The chosen helper receives older conversation content and uses its own capacity. Its calls appear under its model ID with purpose `context_compaction`. The main reply and history budget still use the conversation model. An unavailable catalog or missing model ID keeps the default route. A failed helper call falls back to recent history. Check access and pricing before enabling a second model. See [private history call budgets](operations.md#private-history-budgets) for the per-execution ceiling and the reply reservation.
 
 Replace the `agent-context` plugin to supply a `ContextCompressor`. Declare `agentServices.nativeContext` to reuse the policy or `agentServices.runtime` to invoke native compaction with your authorized sources, model and usage grant. A custom policy can implement `forModel(model, signal, limit, frame?)` to return a per-run compressor. The optional private frame is a copy of fixed request inputs without execution grants or conversation history. Keep it local to this run. Default custom limits are 12,000 bytes and 32 private turns. The fifth argument to `RollingSummary` sets the minimum recent turns from 1 to 4. Change the strategy version when its summary semantics change. See [context and memory](architecture.md#context-and-memory).
 
