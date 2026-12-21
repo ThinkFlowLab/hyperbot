@@ -354,6 +354,19 @@ job runs all three live scenarios when DeepSeek credentials are available.
   separately checks that every summary call appears in the usage ledger
   and that the run did not fall back to recent history.
 
+### Private history budgets
+
+The default private history policy allows up to 32 summary calls per
+execution. Each batch has a 21-second deadline and the Worker caps the
+whole scan at 255 seconds. Each call is metered. An explicit attempt call
+limit reserves one call for the main reply. For example, a 13-call attempt
+can use up to 12 batches before the reply. Token limits and other configured
+caps still apply. Group, hosted, automated and specialist runs keep their
+existing limits. If a scan ends early, inspect `fallbackFrom` on its context snapshot.
+The next eligible request can resume from [saved progress](architecture.md)
+instead of repeating successful batches. An incomplete digest never appears
+in the main prompt.
+
 ### Integration evidence for the second toolkit
 
 | Scenario | Provider and backend | Outcome | Evidence |

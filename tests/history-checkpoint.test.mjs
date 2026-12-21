@@ -7,9 +7,10 @@ import test from "node:test";
 import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 import { Store } from "../packages/persistence/dist/store.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
+import { usageProfile } from "./support/usage.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
-async function setup(t, count, respond, { route = "small", dedicated, output } = {}) {
+async function setup(t, count, respond, { route = "small", dedicated, output, cap } = {}) {
   let chat, bot, database;
   const helpers = [], main = [];
   const stack = await nativeProduct(t, body => {
@@ -36,6 +37,7 @@ async function setup(t, count, respond, { route = "small", dedicated, output } =
           store.releaseRunLease(lease);
         }
       } finally { store.close(); }
+      if (cap) return { HYPERBOT_PROFILE: await usageProfile(options.directory, { server: [{ period: "attempt", calls: cap }] }) };
       if (!dedicated) return { HYPERBOT_PROFILE: "minimal" };
       const path = join(options.directory, "summary.mjs");
       await writeFile(path, `import { nativeHistoryPlugin } from ${JSON.stringify(new URL("../packages/agent-core/dist/index.js", import.meta.url).href)};
@@ -86,6 +88,42 @@ test("an edited prefix invalidates saved batch progress", { timeout: 35000 }, as
   assert.equal((await send()).fallbackFrom, undefined);
   assert.match(helpers[2].text, /REVISED-SRC/);
   assert.doesNotMatch(helpers[2].text, /Q89|BAD-PARTIAL/);
+});
+
+const distinct = i => "Unique record " + i + " " + String.fromCharCode(65 + i % 26).repeat(8000);
+
+test("a long private history reaches the first reply in one attempt with a metered checkpoint", { timeout: 35000 }, async t => {
+  const { helpers, send, main, query } = await setup(t, 42, keep, { output: distinct });
+  const result = await send();
+  assert.equal(result.fallbackFrom, undefined);
+  assert.ok(helpers.length > 12 && helpers.length <= 32);
+  assert.equal(main.length, 1);
+  assert.match(main[0].text, /Q89/);
+  const all = helpers.map(h => h.text).join("\n") + main[0].text;
+  for (let i = 0; i < 42; i++) assert.ok(all.includes("Unique record " + i + " "));
+  assert.equal(query("SELECT count(*) AS n FROM agent_model_calls WHERE purpose='context_compaction' AND denied=0 AND usage IS NOT NULL").n, helpers.length);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 0);
+});
+
+test("an explicit attempt budget leaves one call for the main reply and resumes on the next turn", { timeout: 35000 }, async t => {
+  const { helpers, send, main, query } = await setup(t, 42, keep, { output: distinct, cap: 13 });
+  assert.ok((await send()).fallbackFrom);
+  assert.equal(helpers.length, 12);
+  assert.equal(main.length, 1);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 1);
+  assert.equal((await send()).fallbackFrom, undefined);
+  assert.match(main.at(-1).text, /Q89/);
+  assert.ok(helpers.length > 12 && helpers.length < 24);
+  assert.equal(helpers.filter(h => h.text.includes("START-SRC")).length, 1);
+});
+
+test("a private checkpoint still saves progress at its own safety limit", { timeout: 35000 }, async t => {
+  const { helpers, send, main } = await setup(t, 72, keep, { output: distinct });
+  assert.ok((await send()).fallbackFrom);
+  assert.equal(helpers.length, 32);
+  assert.equal((await send()).fallbackFrom, undefined);
+  assert.match(main.at(-1).text, /Q89/);
+  assert.equal(helpers.filter(h => h.text.includes("START-SRC")).length, 1);
 });
 
 test("switching private models after rollover reuses the authorized checkpoint", { timeout: 35000 }, async t => {
@@ -203,4 +241,13 @@ test("scratch access is scoped to the current lease and private conversation", t
   assert.equal(op(left, get), undefined);
   assert.equal(op(left, put), undefined);
   assert.deepEqual(op(next(first), get), data);
+});
+
+test("a single-call attempt spends its only admission on the main reply", { timeout: 35000 }, async t => {
+  const { helpers, main, send, query } = await setup(t, 10, keep, { cap: 1 });
+  assert.ok((await send()).fallbackFrom);
+  assert.equal(helpers.length, 0);
+  assert.equal(main.length, 1);
+  assert.equal(query("SELECT count(*) AS n FROM agent_model_calls WHERE denied=0").n, 1);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 0);
 });

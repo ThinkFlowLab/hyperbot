@@ -75,3 +75,29 @@ test("an exhausted coordinator budget stops a private specialist before model di
   const other = await next.createRun(bot.id, "New task", randomUUID());
   assert.equal((await next.waitForRun(other.id, undefined, t.signal)).output, "Ready");
 });
+
+test("extended admissions apply only to private checkpoints and each call ID is charged once", async t => {
+  const path = join(await testDirectory(t, "checkpoint-budget-"), "state.sqlite");
+  const store = new Store(path);
+  const botId = store.createBot("Analyst", "Record findings").id;
+  const runId = store.enqueue(botId, null, "Continue reading", randomUUID()).run.id;
+  store.close();
+  const db = new Sqlite(path);
+  t.after(() => db.close());
+  const usage = new ModelUsageStore(db);
+  for (const [purpose, checkpoint, hostLimit, max] of [
+    ["agent", true, undefined, 12], ["memory_capture", true, undefined, 12],
+    ["context_compaction", false, undefined, 12], ["context_compaction", true, 500, 12],
+    ["context_compaction", true, undefined, 32],
+  ]) {
+    const execution = randomUUID();
+    const admit = id => db.transaction(() => usage.admit({
+      runId, botId, modelId: "small", attempt: 0, purpose, userId: "local-owner", appId: null, automated: false,
+    }, execution, String(id), Date.now(), false, hostLimit, checkpoint));
+    for (let i = 0; i < max; i++) assert.equal(admit(i), true);
+    assert.equal(admit(max), false);
+    assert.equal(admit(0), true);
+    assert.equal(admit(max), false);
+  }
+  assert.equal(usage.forRun(runId, 0).totals.calls, 80);
+});
