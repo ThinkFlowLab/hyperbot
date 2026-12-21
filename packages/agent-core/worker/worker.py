@@ -28,6 +28,7 @@ configure_log_config({"level": logging.CRITICAL + 1, "output": [], "interface_ou
 
 from openjiuwen.core.runner.callback import decorator as callback_decorator, framework as callback_framework
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
+from model_window import model_window
 from tool_effect_policy import tool_effect_scope
 from worker_protocol import (
     AgentHostGrant, AnswerFrame, AttachmentReadReply, AttachmentReadRequest, CompactContextReply, CompactContextRequest, Continuation, ErrorFrame, ExecutionRequest, HealthReply, OutputFrame, PauseFrame,
@@ -146,6 +147,7 @@ class JiuwenRuntime:
             self.default_model = ModelSelection(id=model_name, acceptsImages=accepts_images)
         except ValueError:
             self.default_model = None
+        self.model_windows: dict[str, int] = {}
         self.model_catalog_lock = asyncio.Lock()
         self.model_catalog_cache: tuple[float, ModelCatalogReply] | None = None
         self.worker_id = uuid4().hex
@@ -189,9 +191,15 @@ class JiuwenRuntime:
         entries = catalog.get("data") if isinstance(catalog, dict) else None
         if not isinstance(entries, list):
             return
+        windows = {}
         for entry in entries:
             model_id = entry.get("id") if isinstance(entry, dict) else None
-            if not isinstance(model_id, str) or model_id in models:
+            if not isinstance(model_id, str):
+                continue
+            capacity = entry.get("context_length", entry.get("context_window"))
+            if type(capacity) is int and 0 < capacity <= 2**53 - 1:
+                windows[model_id] = capacity
+            if model_id in models:
                 continue
             try:
                 vision = self.official_deepseek and model_id in {
@@ -202,6 +210,13 @@ class JiuwenRuntime:
                 continue
             if len(models) >= 128:
                 break
+
+        # Only use metadata from the existing authorized catalog lookup.
+        self.model_windows = {key: windows[key] for key in models if key in windows}
+
+    def context_window(self, model):
+        name = self.selected_name(model)
+        return model_window(name, self.model_windows.get(model.id if model else self.model_name))
 
     async def execution_receipt(self, run_id, execution_id):
         await self.prune()
@@ -396,7 +411,8 @@ class JiuwenRuntime:
             if request.model is None:
                 raise ValueError("A host model connection requires a selected model")
             return persistent_spec(request, system, request.model.id, connection.baseUrl, connection.apiKey, bool(grant.groupId))
-        return persistent_spec(request, system, self.selected_name(request.model), self.api_base, self.api_key, bool(grant.groupId))
+        return persistent_spec(request, system, self.selected_name(request.model), self.api_base, self.api_key,
+                               bool(grant.groupId), self.context_window(request.model))
 
     def selected_name(self, model: ModelSelection | None) -> str:
         name = model.id if model else self.model_name
@@ -512,7 +528,16 @@ class WorkerHandler(BaseHTTPRequestHandler):
             }
             if self.runtime.default_model:
                 headers["X-Hyperbot-Model-Id"] = self.runtime.default_model.id
+            requested = self.headers.get("X-Hyperbot-Context-Model")
+            selection = ModelSelection(id=requested, acceptsImages=False) if requested else self.runtime.default_model
+            if selection:
+                window = self.runtime.context_window(selection)
+                headers["X-Hyperbot-Context-Model"] = selection.id
+                if window:
+                    headers["X-Hyperbot-Context-Tokens"] = str(window)
             self.send_json(200, HealthReply.model_validate(pending.result(timeout=0.75)).model_dump(), headers)
+        except ValueError:
+            self.send_error_reply(400, "invalid_model")
         except TimeoutError:
             pending.cancel()
             self.send_error_reply(503, "worker_unavailable")
@@ -590,7 +615,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 return
             if isinstance(request, CompactContextRequest):
                 from context_compaction import PROCESSOR, compact_history
-                native = compact_history(request, self.runtime.selected_name(request.model), self.runtime.api_base, self.runtime.api_key)
+                native = compact_history(request, self.runtime.selected_name(request.model), self.runtime.api_base,
+                                         self.runtime.api_key, capacity=self.runtime.context_window(request.model))
                 output = self.await_worker(asyncio.wait_for(native, timeout=21), 22)
                 response = CompactContextReply(protocol=1, runId=request.runId, output=output, processor=PROCESSOR)
             elif isinstance(request, MemoryExtractionRequest):

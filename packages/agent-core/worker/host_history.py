@@ -4,6 +4,7 @@ from collections import deque
 import logging
 
 from openjiuwen.core.context_engine.context.context_utils import ContextUtils
+from model_window import model_window
 from openjiuwen.core.foundation.llm import AssistantMessage, SystemMessage, UserMessage
 from openjiuwen.harness.persistent_agent.execution.capacity import count_request
 from openjiuwen.harness.persistent_agent.execution.session_state import CONTEXT_ID, CONTEXT_STATE_KEY
@@ -51,7 +52,8 @@ class HostHistoryRail(DeepAgentRail):
                   "parameters": tool.parameters}} for tool in self.request.tools]
         limit = self.request.nativeWindowTokens
         if limit == "auto":
-            limit = ContextUtils.resolve_context_max(self.spec.model.model_request_config.model_name)
+            name = self.spec.model.model_request_config.model_name
+            limit = model_window(name) or ContextUtils.resolve_context_max(name)
         threshold = limit * 4 // 5
         if count_request(None, [*prefix, *fixed], tools) <= threshold:
             return prefix
