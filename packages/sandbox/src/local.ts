@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { privateShell } from "./isolation.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { confine, SandboxUnavailableError } from "../upstream/dsh-local.mjs";
 
 export type LocalBashMode = "read-only" | "workspace-write" | "danger-full-access";
@@ -10,6 +13,7 @@ export interface LocalBashRequest {
   mode?: LocalBashMode;
   signal: AbortSignal;
   timeoutMs?: number;
+  privateWorkspace?: boolean;
 }
 
 export interface LocalBashResult {
@@ -65,12 +69,13 @@ async function spawnArgv(
   cwd: string,
   signal: AbortSignal,
   timeoutMs: number,
+  isolated: boolean,
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   return await new Promise((resolve, reject) => {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd,
-      env: process.env,
+      env: isolated ? { PATH: "/usr/bin:/bin", HOME: cwd, TMPDIR: cwd, LANG: "C" } : process.env,
       signal: deadline,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -121,22 +126,24 @@ export async function runLocalBash(request: LocalBashRequest): Promise<LocalBash
     };
   }
 
-  const argv = ["bash", "-lc", request.command] as const;
+  const isolated = request.privateWorkspace === true;
+  const argv = isolated ? ["/bin/bash", "--noprofile", "--norc", "-c", request.command] : ["bash", "-lc", request.command];
   const timeoutMs = request.timeoutMs ?? 60_000;
   try {
     request.signal.throwIfAborted();
     let spawnArgvList: string[];
     let enforcement: LocalBashResult["enforcement"];
     if (mode === "danger-full-access") {
+      if (isolated) throw new Error("Private workspaces require confinement.");
       // Match DSH: danger-full-access bypasses confinement only when explicitly requested.
       spawnArgvList = [...argv];
       enforcement = "none";
     } else {
       const confined = await confine([...argv], { mode, workspaceRoot }, request.signal);
-      spawnArgvList = confined.argv;
+      spawnArgvList = isolated ? privateShell(confined.argv, workspaceRoot, mode === "workspace-write") : confined.argv;
       enforcement = confined.enforcement;
     }
-    const result = await spawnArgv(spawnArgvList, workspaceRoot, request.signal, timeoutMs);
+    const result = await spawnArgv(spawnArgvList, workspaceRoot, request.signal, timeoutMs, isolated);
     if (result.timedOut) {
       return {
         status: "timed_out",
@@ -183,5 +190,5 @@ export async function runLocalBash(request: LocalBashRequest): Promise<LocalBash
 }
 
 export function defaultLocalWorkspace(env: NodeJS.ProcessEnv = process.env): string {
-  return env.HYPERBOT_LOCAL_WORKSPACE?.trim() || process.cwd();
+  return env.HYPERBOT_LOCAL_WORKSPACE?.trim() || mkdtempSync(join(tmpdir(), "hyperbot-shell-"));
 }
