@@ -1,4 +1,4 @@
-import type { AppConnection, Bot, BotModelCatalog, BotTool, ConnectionGrant, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, Group, LocalUser, Memory,
+import type { OwnerMemory, AppConnection, Bot, BotModelCatalog, BotTool, ConnectionGrant, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, Group, LocalUser, Memory,
   MemoryRevision } from "@hyperbot/contracts";
 import { $, ChatError, api, avatar, choiceOptions, controls, errorMessage, formValues, h, notice, noticeError, segment, submitted } from "@hyperbot/local-app/view";
 
@@ -25,9 +25,13 @@ async function encodeAvatar(file: File) {
 export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, editingId?: string, initialPanel?: string) {
   const path = `/api/bots/${segment(botId)}`;
   const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
-  const [bot, tools, memories, capture] = await Promise.all([
+  const [bot, tools, memories, capture, owner] = await Promise.all([
     api<Bot>(path), api<BotTool[]>(`${path}/tools`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
     captureAvailable ? api<{ enabled: boolean }>(`${path}/memory-capture`) : undefined,
+    memoryEnabled ? api<OwnerMemory>("/api/me/memory").catch(error => {
+      if (!(error instanceof ChatError && [403, 404].includes(error.status))) throw error;
+      return undefined;
+    }) : undefined,
   ]);
   const reopen = (memoryId?: string) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, memoryId, view.dataset.activePanel);
   const editing = memories.find(({ id }) => id === editingId);
@@ -52,14 +56,21 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     <ul class="settings-list panel-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
       <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(tool.description)}</small></span></label></li>`).join("")}</ul></section>
     ${memoryEnabled ? `<section class="settings-section panel-section" id="bot-memory-panel" hidden><h3>Bot Memory</h3>
-      ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
+      ${owner ? `<details class="panel-section"><summary>My private Bots</summary>
+        ${capture ? `<label class="inline-form"><input type="checkbox" id="owner-capture" ${owner.capture ? "checked" : ""}>Learn preferences across my private Bots</label>
+        <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
+        <form id="owner-memory"><label>Preference shared with my private Bots
+          <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
+          <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
+          <button type="submit">Save shared preference</button></form></details>` : ""}
+      ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
       ${memories.length ? `<ul class="settings-list panel-list">${memories.map((item) =>
       `<li class="stacked"><span>${h(item.text)}</span><small>${h([visibility(item), ...(item.pinned ? ["Pinned preference"] : []), ...item.tags].join(" · "))}</small>
         <div class="actions"><button type="button" data-edit-memory="${h(item.id)}">Edit</button>
         <button type="button" data-delete-memory="${h(item.id)}">Delete</button>
         <button type="button" data-memory-history="${h(item.id)}" aria-expanded="false"
           aria-controls="memory-history-${h(item.id)}">Revision history</button></div>
-        <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : '<p class="panel-empty">No saved memories yet.</p>'}
+        <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : `<p class="panel-empty">No saved memories yet.${capture ? `<span id="capture-hint" ${capture.enabled ? "hidden" : ""}> Automatic capture is off.</span>` : ""}</p>`}
     <form id="memory-form">
       <label>${editing ? "Edit memory" : "New memory"}<textarea name="text" rows="2" required maxlength="1000">${h(editing?.text)}</textarea></label>
       <div class="form-row"><label>Visibility<select name="visibility"><option value="private">Private to me</option>
@@ -121,10 +132,36 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     catch (error) { box.checked = !box.checked; noticeError(error); }
     finally { box.disabled = false; }
   };
+  function showCapture(enabled: boolean) {
+    const hint = dialog.querySelector<HTMLElement>("#capture-hint");
+    if (hint) hint.hidden = enabled;
+    if (captureBox) captureBox.checked = enabled;
+  }
+  const globalBox = dialog.querySelector<HTMLInputElement>("#owner-capture");
+  if (globalBox) globalBox.onchange = async () => {
+    globalBox.disabled = true;
+    try {
+      await api("/api/me/memory", { capture: globalBox.checked }, "PATCH");
+      const current = await api<{ enabled: boolean }>(path + "/memory-capture");
+      if (captureBox) {
+        captureBox.disabled = !globalBox.checked;
+        showCapture(current.enabled);
+      }
+    } catch (error) { globalBox.checked = !globalBox.checked; noticeError(error); }
+    finally { globalBox.disabled = false; }
+  };
+  const shared = dialog.querySelector<HTMLFormElement>("#owner-memory");
+  if (shared) shared.onsubmit = event => {
+    event.preventDefault();
+    void submitted(shared, async () => {
+      await api("/api/me/memory", { preference: formValues(shared)("preference") }, "PATCH");
+      notice("Shared preference saved.");
+    });
+  };
   const captureBox = dialog.querySelector<HTMLInputElement>("#memory-capture");
   if (captureBox) captureBox.onchange = async () => {
     captureBox.disabled = true;
-    try { await api(`${path}/memory-capture`, { enabled: captureBox.checked }, "PUT"); }
+    try { showCapture((await api<{ enabled: boolean }>(`${path}/memory-capture`, { enabled: captureBox.checked }, "PUT")).enabled); }
     catch (error) { captureBox.checked = !captureBox.checked; noticeError(error); }
     finally { captureBox.disabled = false; }
   };

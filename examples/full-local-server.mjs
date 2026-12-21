@@ -111,12 +111,19 @@ async function serve() {
     server = launch(process.execPath, serverFile, { ...serverEnv, HYPERBOT_WORKER_URL: workerUrl });
     const baseUrl = await ready(server, "Hyperbot API", shutdown.signal);
     const client = new HyperbotClient(baseUrl, token);
+    // Initialize only fresh local installations. Never change an existing owner's choice.
+    if (!(await client.listBots()).length && (await client.capabilities()).features.includes("bot-memory-capture")
+      && (await client.ownerMemory()).capture === null) await client.updateOwnerMemory({ capture: true });
     const bot = await openFullLocalBot(client, process.env.HYPERBOT_BOT_ID || undefined);
     const conversation = await client.createConversation(bot.id, undefined, { reuseExisting: true });
     const tools = (await client.listBotTools(bot.id)).filter((tool) => tool.enabled).map((tool) => tool.name);
     shutdown.signal.throwIfAborted();
 
     const chatCreds = await ensureChatCredential(client, directory);
+    if (chatCreds.generated) {
+      const operator = new HyperbotClient(baseUrl, chatCreds.credential);
+      if ((await operator.capabilities()).features.includes("bot-memory-capture")) await operator.updateOwnerMemory({ capture: true });
+    }
     const chatMain = "apps/chat/dist/main.js";
     if (!existsSync(chatMain)) {
       throw new Error("Chat is not built. Run pnpm build && pnpm build:chat first.");

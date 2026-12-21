@@ -1,4 +1,4 @@
-import type { BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -57,6 +57,8 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
     await client.setBotTool(params.id, body.name, body.enabled);
     return reply.code(204).send();
   });
+  app.get("/api/me/memory", ({ localClient }) => localClient.ownerMemory());
+  app.patch<{ Body: OwnerMemoryEdit }>("/api/me/memory", ({ body, localClient }) => localClient.updateOwnerMemory(body));
   app.get<Id>("/api/bots/:id/memory-capture", ({ params, localClient: client }) => client.memoryCapture(params.id));
   app.put<WithBody<{ enabled: boolean }>>("/api/bots/:id/memory-capture", ({ params, body, localClient: client }) =>
     client.setMemoryCapture(params.id, body.enabled));

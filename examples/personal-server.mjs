@@ -66,6 +66,9 @@ async function serve() {
     server = launch(process.execPath, serverFile, { ...serverEnv, HYPERBOT_WORKER_URL: workerUrl });
     const baseUrl = await ready(server, "Hyperbot API", shutdown.signal);
     const client = new HyperbotClient(baseUrl, token);
+    // Initialize only fresh local installations. Never change an existing owner's choice.
+    if (!(await client.listBots()).length && (await client.capabilities()).features.includes("bot-memory-capture")
+      && (await client.ownerMemory()).capture === null) await client.updateOwnerMemory({ capture: true });
     const bot = await openPersonalBot(client, process.env.HYPERBOT_BOT_ID || undefined);
     const conversation = await client.createConversation(bot.id, undefined, { reuseExisting: true });
     shutdown.signal.throwIfAborted();

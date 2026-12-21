@@ -112,6 +112,7 @@ exec "$HYPERBOT_TEST_WORKER_PYTHON" "$@"
     ["ask_user", "propose_bot_memory", "save_text_artifact", "schedule_follow_up"]);
   assert.equal((await owner.conversation(first.conversationId)).kind, "private");
   assert.equal((await owner.health()).queue.limit, 1);
+  assert.equal((await owner.memoryCapture(first.botId)).enabled, true);
   assert(!(await owner.capabilities()).features.includes("group-chat"));
   await assert.rejects(exec(process.execPath, ["examples/personal-server.mjs"], { env: { ...process.env, ...env }, timeout: 10_000 }),
     { code: 1, stderr: /This personal Bot is already running/ });
