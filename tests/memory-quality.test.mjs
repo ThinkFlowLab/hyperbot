@@ -22,3 +22,14 @@ test("reject isolated Han character collisions while preserving pins and multi-c
   assert.deepEqual(await recall.retrieveIds("帮我写一份采购邮件", entries), ["3"]);
   assert.deepEqual(await recall.retrieveIds("订连锁酒店", entries), ["3", "0"]);
 });
+
+test("the native index can match inflections without using English function words as evidence", async () => {
+  const recall = new AgentCoreMemoryRecall({ rankMemory: async (query, docs) => {
+    assert.equal(query.trim(), "invoice");
+    assert.match(docs[0], /\binvoice\b/);
+    return [0];
+  } });
+  const entries = [{ id: "1", tags: [], text: "My invoices use PDF" }];
+  assert.deepEqual(await recall.retrieveIds("invoice", entries), ["1"]);
+  assert.deepEqual(await recall.retrieveIds("for me", entries), []);
+});
