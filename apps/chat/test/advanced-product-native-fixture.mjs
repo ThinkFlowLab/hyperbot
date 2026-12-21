@@ -19,8 +19,8 @@ export async function nativeProduct(t, respond, { configure, workerEnv, apiEnv, 
   let api, worker;
   const provider = createServer(async (request, response) => {
     try {
-      if (models && request.method === "GET" && request.url === "/v1/models") {
-        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: models.map((id) => typeof id === "string" ? { id } : id) }));
+      if (request.method === "GET" && request.url === "/v1/models") {
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: (models ?? []).map((id) => typeof id === "string" ? { id } : id) }));
         return;
       }
       assert.equal(request.url, "/v1/chat/completions");

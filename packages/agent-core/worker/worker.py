@@ -545,6 +545,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
             requested = self.headers.get("X-Hyperbot-Context-Model")
             selection = ModelSelection(id=requested, acceptsImages=False) if requested else self.runtime.default_model
             if selection:
+                # Only a deliberate sizing request may refresh the authorized provider
+                # catalog. Ordinary liveness probes stay local. The catalog coalesces
+                # concurrent requests and caches both successful and failed lookups.
+                if requested and self.runtime.default_model and self.headers.get("X-Hyperbot-Resolve-Catalog") == "1":
+                    self.await_worker(self.runtime.model_catalog(), 4)
                 window = self.runtime.context_window(selection)
                 headers["X-Hyperbot-Context-Model"] = selection.id
                 if window:
@@ -609,7 +614,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
             if self.path == "/internal/v1/history-cost":
                 if request.agentHost or request.history or request.hostHistory is not None:
                     raise ValueError("Expected fixed inputs only")
-                cost = fixed_cost(request, *self.runtime.agent_inputs(request))
+                cost = fixed_cost(request, *self.runtime.agent_inputs(request),
+                                  capacity=self.runtime.context_window(request.model))
                 self.send_json(200, HistoryCostReply(protocol=1, runId=request.runId, tokens=cost).model_dump())
                 return
             if isinstance(request, ExecutionRequest) and (request.agentHost is None or request.agentHost.executionId != execution_id):

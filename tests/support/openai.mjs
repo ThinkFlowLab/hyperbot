@@ -46,11 +46,14 @@ export async function serveFixture(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-export async function startFakeModel(t, handler) {
+export async function startFakeModel(t, handler, { models = [] } = {}) {
   const requests = [];
   let failure;
   const origin = await serveFixture(t, async (request, response) => {
     try {
+      if (request.method === "GET" && request.url === "/v1/models") {
+        return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: models }));
+      }
       const body = request.method === "GET" ? undefined : JSON.parse(Buffer.concat(await Array.fromAsync(request)));
       if (body !== undefined) requests.push(body);
       await handler(body, response, request);

@@ -109,7 +109,23 @@ class DeferredToolCatalog:
         return "\n".join(lines)
 
 
-def discovery_params(request):
+def pressure_deferred(request, capacity):
+    """Keep automatic schemas searchable on small private routes."""
+    limit = request.nativeWindowTokens
+    if isinstance(limit, int):
+        capacity = min(capacity or limit, limit)
+    if (not capacity or capacity >= 6144 or request.hostHistory is not None
+            or request.groupHistory or request.handoff or request.triggerSource or request.toolCatalog):
+        return set()
+    denied = set(request.runHooks.deniedTools) if request.runHooks else set()
+    if SEARCH in denied or any(tool.name == SEARCH for tool in request.tools):
+        return set()
+    auto = {tool.name for tool in request.tools if tool.discovery == "auto"
+            and tool.name not in denied and tool.name != "read_tool_result"}
+    return auto if len(auto) >= 5 else set()
+
+
+def discovery_params(request, pressure=()):
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
     if any(tool.name == SEARCH for tool in request.tools) or SEARCH in denied:
         return None
@@ -118,7 +134,7 @@ def discovery_params(request):
     defer_connectors = sum(bool(CONNECTOR_TOOL.fullmatch(tool.name)) for tool in permitted) > 8
     candidates = [
         {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
-        for tool in permitted if (catalog or tool.discovery == "deferred" or
+        for tool in permitted if (catalog or tool.name in pressure or tool.discovery == "deferred" or
                                   (tool.discovery == "auto" and
                                    (tool.name == "computer_shell" or (defer_connectors and CONNECTOR_TOOL.fullmatch(tool.name)))))
     ]

@@ -44,7 +44,7 @@ from read_evidence import read_progress_notice, read_receipt_message, read_tool_
 from reply_pacing import REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
 from run_steering import RUN_STEERING, build_host_steering
-from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params
+from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params, pressure_deferred
 from tool_effect_policy import ensure_patched
 from tool_result_pressure import ensure_pressure_relief_patched
 from worker_protocol import HOST_REPLIES, HostRequest
@@ -459,7 +459,7 @@ def persistent_spec(request, system, model_name, api_base, api_key, native_group
     )
     tools = [ToolCard(id=f"{request.runId}_{tool.name}", name=tool.name, description=tool.description,
                       input_params=tool.parameters, execution="client", stateless=True, parallel_safe=False) for tool in request.tools]
-    discovery = discovery_params(request)
+    discovery = discovery_params(request, pressure_deferred(request, capacity))
     if discovery and request.toolCatalog:
         # Stable descriptors enter the checkpoint fingerprint. Selected schemas are loaded by the rail.
         tools.extend(ToolCard(id=f"{request.runId}_{item['name']}", name=item["name"], description=item["description"],

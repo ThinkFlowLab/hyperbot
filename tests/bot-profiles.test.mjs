@@ -15,12 +15,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwN1/1HwA
 
 test("HX-56 concurrent Bot profile edits keep the computer and frozen models across a Worker restart", { timeout: 45_000 }, async (t) => {
   const folder = await testDirectory(t, "hyperbot-profiles-");
-  const model = await startFakeModel(t, (body, response, request) => {
-    if (request.method === "GET" && request.url === "/v1/models") {
-      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data:
-        ["profile-fixture", "explicit-chat", "replacement-default", "excluded-model"].map((id) => ({ id, privateData: "internal" })) }));
-      return;
-    }
+  const model = await startFakeModel(t, (body, response) => {
     const system = body.messages.find(({ role }) => role === "system")?.content;
     const user = body.messages.findLast(({ role }) => role === "user")?.content;
     const input = user?.startsWith("{") ? JSON.parse(user).current_request : user;
@@ -33,7 +28,7 @@ test("HX-56 concurrent Bot profile edits keep the computer and frozen models acr
     };
     modelReply(response, body, message, { id: randomUUID(), model: body.model,
       usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } });
-  });
+  }, { models: ["profile-fixture", "explicit-chat", "replacement-default", "excluded-model"].map(id => ({ id, privateData: "internal" })) });
   const token = "profile-api-test-token-local";
   const workerToken = "profile-worker-test-token-local";
   const openWorker = (defaultModel = "profile-fixture") => spawnWorker(t, workerToken, { name: defaultModel, url: model.url, key: "loopback-fixture" });

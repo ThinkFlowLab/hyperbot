@@ -42,12 +42,7 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
 `, folder]);
   const tools = [];
   let previews = 0;
-  const upstream = await startFakeModel(t, (body, res, req) => {
-    if (req.method === "GET" && req.url === "/v1/models") {
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ data: [{ id: "text-only" }] }));
-      return;
-    }
+  const upstream = await startFakeModel(t, (body, res) => {
     if (body.messages.some(({ content }) => Array.isArray(content) && content.some(({ image_url }) =>
       image_url?.url?.startsWith("data:image/jpeg;base64,")))) {
       assert.equal(body.model, "attachment-fixture");
@@ -67,7 +62,7 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
     }
     tools.push(...replies.map(({ content }) => toolPage(content)));
     return modelReply(res, body, { role: "assistant", content: replies.length ? "Read the attachment." : "No attachment available." }, options);
-  });
+  }, { models: [{ id: "text-only" }] });
   const token = "hyperbot-native-attachment-owner";
   const workerToken = "hyperbot-native-attachment-worker";
   const worker = await spawnWorker(t, workerToken, { name: "attachment-fixture", url: upstream.url }, { HYPERBOT_MODEL_ACCEPTS_IMAGES: "1" }, python);

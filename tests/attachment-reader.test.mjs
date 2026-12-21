@@ -96,6 +96,9 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   const tools = [];
   let transcriptionCalls = 0;
   const upstream = createServer(async (req, res) => {
+    if (req.method === "GET" && req.url === "/v1/models") {
+      return res.writeHead(200, { "content-type": "application/json" }).end('{"data":[]}');
+    }
     const raw = Buffer.concat(await Array.fromAsync(req));
     if (req.url === "/v1/audio/transcriptions") {
       transcriptionCalls++;
