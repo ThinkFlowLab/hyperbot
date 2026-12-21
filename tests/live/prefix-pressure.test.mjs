@@ -96,7 +96,13 @@ test("private prefix survives a real tool round, compaction and a short follow-u
     const run = await client.sendMessage(chat.id, input, randomUUID());
     const done = await client.waitForRun(run.id, undefined, t.signal);
     assert.equal(done.state, "succeeded", "Pressure replay failed at phase " + phase);
-    assert.ok(done.output.trim() === expected, "Unexpected answer at phase " + phase);
+    // Only the first three requests specify an exact response format.
+    // "Yes" accepts the offer. Reject missing, altered or competing PINs.
+    if (phase === 4) {
+      const pins = done.output.match(/(?<![A-Za-z0-9_-])PIN-[A-Za-z0-9_-]+/gi) ?? [];
+      assert.ok(pins.length === 1 && pins[0] === expected, "Expected the original PIN after confirmation");
+      t.diagnostic(JSON.stringify({ exactConfirmation: done.output.trim() === expected }));
+    } else assert.ok(done.output.trim() === expected, "Unexpected answer at phase " + phase);
   }
   await check("Reply only READY. Do not use any tools.", "READY");
   await check("Call search_sessions now with query " + reference + ". Reply only with the R- code in the lookup result.", resultCode);

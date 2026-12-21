@@ -17,8 +17,8 @@ export function historyWindow(model: string, capacity: number) {
 
 export class NativeHistory extends RollingSummary {
   constructor(private agent: AgentCoreRuntime) {
-    // Earlier digests could claim inputs removed before the model call.
-    super(agent.compactContext.bind(agent), "agent-core-full-compact", "2", 32_000);
+    // Version 3 excludes earlier digests that could have been truncated.
+    super(agent.compactContext.bind(agent), "agent-core-full-compact", "3", 32_000, 2, 32, undefined, {});
   }
 
   async forModel(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest) {
@@ -26,7 +26,7 @@ export class NativeHistory extends RollingSummary {
     const capacity = Math.min(window ?? Infinity, limit ?? Infinity);
     if (!Number.isSafeInteger(capacity) || capacity < 1) return this;
     const { budget, retain } = historyWindow(model.id, capacity);
-    if (!frame) return new RollingSummary(this.agent.compactContext.bind(this.agent), this.id, this.version, budget, 2, 1024, retain);
+    if (!frame) return new RollingSummary(this.agent.compactContext.bind(this.agent), this.id, this.version, budget, 2, 1024, retain, this.checkpoint);
     // PersistentAgent checks the whole request at 80%. Reserve a tool exchange
     // and the live execution header in addition to the measured fixed inputs.
     const overhead = await this.agent.historyCost?.(frame, signal) ?? 0;
@@ -34,7 +34,12 @@ export class NativeHistory extends RollingSummary {
     const free = Math.max(0, Math.floor(capacity * 0.8) - overhead - reserve);
     const available = Math.min(budget, free * 3);
     const layout = { ...frame, input: ".", memories: [] };
-    return new RollingSummary((input, abort) => this.agent.compactContext({ ...input, layout }, abort),
-      this.id, this.version, available, 2, 1024, Math.min(retain, Math.floor(available / 3)));
+    return new RollingSummary((input, abort) => this.agent.compactContext({
+      ...input, layout,
+    }, abort),
+      this.id, this.version, available, 2, 1024, Math.min(retain, Math.floor(available / 3)), {
+        // Bound the whole scan independently of its per-batch call allowance.
+        portable: true, timeoutMs: 260_000,
+      });
   }
 }

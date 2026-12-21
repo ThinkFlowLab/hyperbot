@@ -343,7 +343,10 @@ job runs all three live scenarios when DeepSeek credentials are available.
 - The pressure scenario allows at most 12 calls. It checks more than 64 KiB
   of shared history, a session search, a matched summary request and a
   short acceptance of the latest offer. The lookup value and project PIN
-  are generated for each test. Inspect the cache report alongside answer
+  are generated for each test. The first three replies must match exactly.
+  After `Yes`, the answer must contain the original PIN exactly once and no
+  competing PIN. The diagnostic `exactConfirmation` records whether the PIN
+  was the entire reply. Inspect the cache report alongside answer
   correctness. Keep the helper's cost separate from main calls.
 - The small-window scenario supplies an 8,192-token route through the local
   catalog and allows up to five calls. Each summary and the final reply

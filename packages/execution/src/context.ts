@@ -43,6 +43,8 @@ export class ContextBuilder {
     return new ContextBuilder(await this.compressor.forModel(model, signal, limit, structuredClone(frame)));
   }
 
+  get checkpoint() { return this.compressor.checkpoint; }
+
   get rollingStrategy(): ContextStrategy | undefined {
     return this.tokenBudget && this.compressor.reuseSummary === true ? this.strategy : undefined;
   }
@@ -86,7 +88,7 @@ export class ContextBuilder {
   async build(sources: ContextSource[], signal: AbortSignal, onFallback: (cause: unknown) => void, previous?: ContextSummary, model?: BotModel, usageHost?: ModelBudgetGrant) {
     signal.throwIfAborted();
     if (!sources.length || !this.tokenBudget) return this.select(sources, [], this.strategy);
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.checkpoint?.timeoutMs ?? 25_000)]);
     try {
       const input = structuredClone(sources);
       const selection = await withDeadline(Promise.resolve(this.compressor.compact(input, this.tokenBudget, deadline,
