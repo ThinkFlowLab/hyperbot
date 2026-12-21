@@ -1,0 +1,56 @@
+# Bot memory evaluation
+
+The scheduled **Hyperbot trusted integration** workflow runs a 200-case
+synthetic suite against the deployed Agent Core Worker and a disposable SQLite
+store. It uses the official DeepSeek API for profile extraction and conflict
+resolution. No personal account, application database, tools or browser is
+needed. The suite measures individual memory operations. It does not measure
+the accuracy of complete assistant conversations.
+
+| Group | Cases | Check |
+| --- | ---: | --- |
+| English durable facts | 30 | Exact source retained |
+| Chinese durable facts | 20 | Exact source retained |
+| Paraphrases | 30 | Correct source in the five selected notes |
+| Private sessions | 20 | Recover an older private turn by ID and query, excluding the current session |
+| Corrections | 20 | Select the conflicting old fact among distractors |
+| Long history | 20 | Recover a tagged note behind 180 more recent records |
+| Unrelated questions | 15 | No unpinned memory selected |
+| Privacy | 20 | Another Bot and shared-only lookup cannot see private notes |
+| Forgetting | 15 | Deleted and expired notes disappear from three read paths |
+| Experience | 10 | Only repeat recoveries across distinct tasks can produce a draft |
+
+## Protocol
+
+The [corpus](../tests/support/memory-cases.mjs) contains no expected model
+output or tags. The [live runner](../tests/live/memory-benchmark.mjs) submits
+the 50 statements in batches of up to three to the installed extractor.
+It saves only selected originals and their generated aliases. Agent Core BM25
+then ranks those notes for 45 questions, without a separate embedding service.
+A missed extraction counts against recall if the question needs that fact.
+The 20 isolated corrections use Agent Core's conflict checker with a rotating
+target position. The other [85 cases](../tests/support/memory-state.mjs)
+exercise local state and policy without model calls. PRs run these 85 and
+deterministic corpus, protocol, browser and policy tests without a live key.
+
+The gate requires at least 48 of 50 facts, at least 27 of 30 paraphrases,
+all 20 corrections, no unrelated injections and all 85 state cases.
+A single miss in 15 unrelated probes exceeds 5%. A missed correction exceeds
+1%. These cutoffs apply to this corpus and do not establish population rates.
+Model outputs vary. Review failures across multiple runs before changing
+prompts or thresholds. Never use benchmark-specific lookup tables.
+
+## Running and reviewing
+
+Build the workspace and install the pinned Worker requirements. Run
+`node --test tests/memory*.test.mjs tests/owner-memory.test.mjs` locally.
+For a paid run, set `DEEPSEEK_API_KEY` in the trusted environment, set
+`HYPERBOT_TEST_PYTHON` to the Worker interpreter, and run
+`node --test tests/live/memory-benchmark.mjs`. Optionally set `MEMORY_REPORT`
+to a writable JSON file outside the repository.
+
+Nightly publishes **memory-results** for 14 days with counts and one-based
+synthetic case IDs only. A missing credential or unavailable Worker fails
+the scheduled step. A transport failure can prevent a complete score. Check
+the failing route before comparing completed reports. Manual release and
+pull request workflows do not run this paid evaluation.

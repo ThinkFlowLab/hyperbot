@@ -74,6 +74,22 @@ jobs:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_LIVE_HISTORY_PREFIX: "1"
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      - name: Evaluate 200 synthetic Bot memory cases on Nightly
+        if: github.event_name == 'schedule' && !cancelled()
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          MEMORY_REPORT: memory-results.json
+        run: |
+          test -n "$DEEPSEEK_API_KEY" || { echo "::error::Missing Nightly memory credential"; exit 1; }
+          node --test tests/live/memory-benchmark.mjs
+      - name: Publish memory counts and synthetic case IDs
+        if: github.event_name == 'schedule' && !cancelled() && hashFiles('memory-results.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: memory-results
+          path: memory-results.json
+          retention-days: 14
       - name: Verify public DeepSeek acceptance evidence
         if: ${{ !cancelled() }}
         env:

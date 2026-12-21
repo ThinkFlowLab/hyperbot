@@ -69,7 +69,7 @@ Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The
 | --- | --- |
 | `@hyperbot/agent-core` | Persistent Agent Core runs, adaptive replies, model selection, context compaction, Bot memory, and local PDF, Word, and Excel reading |
 | `@hyperbot/execution` | Durable task queue and recovery, local tools, attachment access, and handoff tools |
-| `@hyperbot/memory` · `@hyperbot/memory-sqlite` | Candidate ranking, Bot notes, version history and Chinese-aware full-text search |
+| `@hyperbot/memory` · `@hyperbot/memory-sqlite` | [Bot memory](docs/memory-evaluation.md), version history, scoped retrieval and Chinese-aware full-text search |
 | `@hyperbot/persistence` | SQLite conversations, approvals, and checkpoints, plus Bot memory, artifact storage, and group routing policies |
 | `@hyperbot/events` | Run and conversation notifications after durable state changes |
 | `@hyperbot/sandbox` | Docker sandbox tools when `hyperbot-sandbox:python3.12` is installed, plus host `local_bash` under DSH OS confinement (no Docker required) |

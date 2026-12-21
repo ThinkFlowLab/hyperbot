@@ -6,6 +6,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
 | Private shell | `node --test tests/local-bash.test.mjs` | Check sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
+| Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
 | Confirmation and tool budgets | `node --test tests/rolling-compaction.test.mjs tests/agent-run-limit.test.mjs` | Check private history overflow, rejected summary growth and exact recent exchanges, preserve a draft, require one approval, and check finalization and uncapped benchmark profiles. |
 | Release measurements | `python tests/support/ci-evidence.test.py` | Distinguish verified replies, incorrect answers, execution failures and workflow outcome. Check cost separately from the exact-commit score and reject unmatched baseline comparisons. |
