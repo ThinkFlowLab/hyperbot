@@ -1,6 +1,10 @@
 name: Hyperbot release candidate
 
 on:
+  workflow_run:
+    workflows: [Hyperbot trusted integration, Hyperbot GAIA nightly]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       publish_version:
@@ -16,9 +20,17 @@ on:
 permissions:
   contents: read
 
+env:
+  RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
 jobs:
   ci-source:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -26,22 +38,35 @@ jobs:
       actions: read
     outputs:
       run_id: ${{ steps.source.outputs.run_id }}
+      day: ${{ steps.nightly.outputs.day }}
+      integration: ${{ steps.nightly.outputs.integration }}
+      gaia: ${{ steps.nightly.outputs.gaia-nightly }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
+      - id: nightly
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/support/nightly_release.py match
       - id: source
+        if: github.event_name == 'workflow_dispatch' || steps.nightly.outputs.day != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tests/support/release-ci-source.py
 
   fresh-ci:
     needs: ci-source
-    if: needs.ci-source.outputs.run_id == ''
+    if: >-
+      needs.ci-source.outputs.run_id == '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.ci-source.outputs.day != '' && github.sha == github.event.workflow_run.head_sha))
     uses: ./.github/workflows/ci.yml
 
   integration:
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.ci-source.result == 'success' && (needs.ci-source.outputs.run_id != '' || needs.fresh-ci.result == 'success') }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.ci-source.result == 'success' && (needs.ci-source.outputs.run_id != '' || needs.fresh-ci.result == 'success') }}
     needs: [ci-source, fresh-ci]
     permissions:
       actions: read
@@ -58,7 +83,11 @@ jobs:
 
   headless:
     name: Headless distribution and previous SDK
-    if: github.ref == 'refs/heads/main'
+    needs: ci-source
+    if: github.event_name == 'workflow_dispatch' || needs.ci-source.outputs.day != ''
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+      commit: ${{ steps.prepare.outputs.commit }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -67,8 +96,16 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
           fetch-depth: 0
+      - id: prepare
+        if: github.event_name == 'workflow_run'
+        env:
+          DAY: ${{ needs.ci-source.outputs.day }}
+        run: |
+          python3 tests/support/nightly_release.py prepare "$DAY"
+          python3 tests/support/release-docs.test.py
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
@@ -87,7 +124,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
           staging="$RUNNER_TEMP/hyperbot-staging"
-          archive="$RUNNER_TEMP/hyperbot-headless-${GITHUB_SHA}.tar.gz"
+          archive="$RUNNER_TEMP/hyperbot-headless-${RELEASE_SHA}.tar.gz"
           pnpm --filter @hyperbot/server --prod deploy --legacy "$staging/server"
           mkdir -p "$staging/server/examples"
           cp -R examples/trusted-host "$staging/server/examples/"
@@ -103,11 +140,11 @@ jobs:
           pnpm --filter './packages/**' --filter '!@hyperbot/local-app' -r pack --pack-destination "$HYPERBOT_SDK_PACKS_DIR"
       - name: Build the previous SDK from its original commit
         env:
-          PREVIOUS_SDK_SHA: ${{ inputs.previous_sdk_sha }}
+          PREVIOUS_SDK_SHA: ${{ inputs.previous_sdk_sha || 'cce08a8ec3512b94ec9fb5e9183492f4bf78d840' }}
         run: |
           [[ "$PREVIOUS_SDK_SHA" =~ ^[a-fA-F0-9]{40}$ ]]
-          test "$(git rev-parse "$PREVIOUS_SDK_SHA")" != "$GITHUB_SHA"
-          git merge-base --is-ancestor "$PREVIOUS_SDK_SHA" "$GITHUB_SHA"
+          test "$(git rev-parse "$PREVIOUS_SDK_SHA")" != "$RELEASE_SHA"
+          git merge-base --is-ancestor "$PREVIOUS_SDK_SHA" "$RELEASE_SHA"
           git worktree add --detach "$RUNNER_TEMP/hyperbot-baseline" "$PREVIOUS_SDK_SHA"
           pnpm --dir "$RUNNER_TEMP/hyperbot-baseline" install --frozen-lockfile --ignore-scripts
           pnpm --dir "$RUNNER_TEMP/hyperbot-baseline" build
@@ -128,13 +165,13 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: headless-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/hyperbot-headless-${{ github.sha }}.tar.gz
+          name: headless-candidate-${{ env.RELEASE_SHA }}
+          path: ${{ runner.temp }}/hyperbot-headless-${{ env.RELEASE_SHA }}.tar.gz
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: typescript-sdk-${{ github.sha }}
+          name: typescript-sdk-${{ env.RELEASE_SHA }}
           path: |
             ${{ env.HYPERBOT_SDK_PACKS_DIR }}/hyperbot-contracts-*.tgz
             ${{ env.HYPERBOT_SDK_PACKS_DIR }}/hyperbot-sdk-*.tgz
@@ -142,7 +179,7 @@ jobs:
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: typescript-server-extensions-${{ github.sha }}
+          name: typescript-server-extensions-${{ env.RELEASE_SHA }}
           path: |
             ${{ env.HYPERBOT_SDK_PACKS_DIR }}/hyperbot-*.tgz
             !${{ env.HYPERBOT_SDK_PACKS_DIR }}/hyperbot-sdk-*.tgz
@@ -158,22 +195,25 @@ jobs:
       actions: read
     outputs:
       evidence: ${{ steps.measure.outputs.evidence }}
-    if: ${{ always() }}
+    if: ${{ !cancelled() && needs.ci-source.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.ci-source.outputs.day != '') }}
     steps:
       - env:
           CI_RESULT: ${{ needs.ci-source.outputs.run_id != '' && needs.ci-source.result || needs.fresh-ci.result }}
-          INTEGRATION_RESULT: ${{ needs.integration.result }}
+          INTEGRATION_RESULT: ${{ needs.ci-source.outputs.day && 'success' || needs.integration.result }}
           HEADLESS_RESULT: ${{ needs.headless.result }}
         run: |
           printf 'Candidate `%s`\n\n| Check | Result |\n| --- | --- |\n| CI | %s |\n| Trusted integration | %s |\n| Headless and previous SDK | %s |\n' \
-            "$GITHUB_SHA" "$CI_RESULT" "$INTEGRATION_RESULT" "$HEADLESS_RESULT" >> "$GITHUB_STEP_SUMMARY"
+            "$RELEASE_SHA" "$CI_RESULT" "$INTEGRATION_RESULT" "$HEADLESS_RESULT" >> "$GITHUB_STEP_SUMMARY"
           test "$CI_RESULT" = success && test "$INTEGRATION_RESULT" = success && test "$HEADLESS_RESULT" = success
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
       - id: measure
         env:
+          NIGHTLY_INTEGRATION: ${{ needs.ci-source.outputs.integration }}
+          NIGHTLY_GAIA: ${{ needs.ci-source.outputs.gaia }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 tests/support/release-notes.py > "$RUNNER_TEMP/evidence.md"
@@ -182,8 +222,8 @@ jobs:
 
   publish:
     name: Publish verified distribution
-    needs: release-gate
-    if: ${{ !cancelled() && needs.release-gate.result == 'success' && github.ref == 'refs/heads/main' && inputs.publish_version != '' }}
+    needs: [ci-source, headless, release-gate]
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' && github.ref == 'refs/heads/main' && (inputs.publish_version != '' || needs.ci-source.outputs.day != '') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -192,11 +232,20 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
+          fetch-depth: 0
+      - id: reproduce
+        if: github.event_name == 'workflow_run'
+        env:
+          DAY: ${{ needs.ci-source.outputs.day }}
+        run: python3 tests/support/nightly_release.py prepare "$DAY"
       - name: Publish the tested commit, documentation and packages
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.publish_version }}
+          VERSION: ${{ needs.headless.outputs.version || inputs.publish_version }}
+          TESTED: ${{ needs.headless.outputs.commit }}
+          REPRODUCED: ${{ steps.reproduce.outputs.commit }}
           EVIDENCE: ${{ needs.release-gate.outputs.evidence }}
         run: |
           set -euo pipefail
@@ -207,10 +256,10 @@ jobs:
           test -s "$notes"
           out="$RUNNER_TEMP/release-assets"
           mkdir -p "$out"
-          gh run download "$GITHUB_RUN_ID" -n "headless-candidate-$GITHUB_SHA" -D "$out/server"
-          gh run download "$GITHUB_RUN_ID" -n "typescript-server-extensions-$GITHUB_SHA" -D "$out/plugins"
-          gh run download "$GITHUB_RUN_ID" -n "typescript-sdk-$GITHUB_SHA" -D "$out/sdk"
-          mv "$out/server/hyperbot-headless-$GITHUB_SHA.tar.gz" "$out/hyperbot-headless-$tag-linux-x64.tar.gz"
+          gh run download "$GITHUB_RUN_ID" -n "headless-candidate-$RELEASE_SHA" -D "$out/server"
+          gh run download "$GITHUB_RUN_ID" -n "typescript-server-extensions-$RELEASE_SHA" -D "$out/plugins"
+          gh run download "$GITHUB_RUN_ID" -n "typescript-sdk-$RELEASE_SHA" -D "$out/sdk"
+          mv "$out/server/hyperbot-headless-$RELEASE_SHA.tar.gz" "$out/hyperbot-headless-$tag-linux-x64.tar.gz"
           for file in "$out"/plugins/*.tgz "$out"/sdk/*.tgz; do
             test "$(tar -xOzf "$file" package/package.json | jq -r .version)" = "$VERSION"
           done
@@ -219,18 +268,34 @@ jobs:
           (cd "$out" && sha256sum *.tgz *.tar.gz > SHA256SUMS)
           test -n "$EVIDENCE"
           generated="$RUNNER_TEMP/notes.md"
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            [[ "$TESTED" =~ ^[0-9a-f]{40}$ && "$TESTED" = "$REPRODUCED" ]]
+            if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+              test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$TESTED"
+              if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ]; then
+                echo "Already published $tag" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              if gh release view "$tag" > /dev/null 2>&1; then
+                echo "::error::Release already exists without the tested tag"; exit 1
+              fi
+              gh auth setup-git
+              git push origin "$TESTED:refs/tags/$tag"
+            fi
+          fi
           if gh release view "$tag" > /dev/null 2>&1; then
             test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
-            test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+            test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "${TESTED:-$RELEASE_SHA}"
             gh release view "$tag" --json body --jq '.body' > "$generated"
           else
             cp "$notes" "$generated"
-            if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            if [ -z "$TESTED" ] && git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
               echo "::error::Release tag already exists"; exit 1
             fi
-            gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Hyperbot $tag" --notes-file "$notes"
+            gh release create "$tag" --target "${TESTED:-$RELEASE_SHA}" --draft --title "Hyperbot $tag" --notes-file "$notes"
           fi
           gh release upload "$tag" "$out"/*.tgz "$out"/*.tar.gz "$out/SHA256SUMS" --clobber
           printf '\n\n' >> "$generated"
           printf '%s' "$EVIDENCE" | base64 --decode >> "$generated"
-          gh release edit "$tag" --notes-file "$generated" --draft=false
+          gh release edit "$tag" --notes-file "$generated" --draft=false --prerelease=false --latest

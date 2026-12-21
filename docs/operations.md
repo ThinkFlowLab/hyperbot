@@ -226,7 +226,7 @@ The scenarios use a local model fixture by default. Set `HYPERBOT_GAIA_LIVE_WEB=
 
 The trusted integration uses GitHub environments `deepseek`, `composio`, and `live-acceptance`. Set the repository Actions secret `DEEPSEEK_API_KEY` for official inference and search. The full group test requires a dedicated GitHub test repository, the Composio account, authorization config and enabled commit trigger, and a GitHub token with write access scoped to that repository. The read-only group scenario uses a signed fixture event and never creates a repository commit.
 
-The trusted integration summary records live passes, live failures and scenarios skipped because configuration is missing. A configured scenario must pass the provider checks. The release candidate requires CI, the advanced SDK E2E suite, and the headless distribution and previous SDK checks. It runs configured DeepSeek and read-only Composio checks. The separate live GitHub write scenario runs only in the trusted integration workflow outside the release gate. Gmail acceptance uses the Chromium fixture in reference E2E.
+The trusted integration summary records live passes, live failures and scenarios skipped because configuration is missing. A configured scenario must pass the provider checks. The release candidate requires CI, the advanced SDK E2E suite, and the headless distribution and previous SDK checks. It runs configured DeepSeek and read-only Composio checks. The separate live GitHub write scenario runs in scheduled trusted integration and is excluded from manual release candidates. Gmail acceptance uses the Chromium fixture in reference E2E.
 
 ```sh
 HYPERBOT_LIVE_GROUP_CONNECTOR_READ=1 node --env-file=.env.composio --test \
@@ -241,7 +241,7 @@ The GAIA workflow retains the first-pass score, requires real model usage for al
 
 Verify the unpacked server with `NODE_PATH` unset so global modules cannot affect resolution. The [installed package check](../tests/release/headless.test.mjs) loads the web search plugin from the deployed platform before starting the server. Keep the DSH skill and subprocess packages in the web search plugin's production dependencies at the matching DSH version. Legacy deployment can omit these transitive peers even when workspace tests pass.
 
-Candidate CI evidence must come from a successful push of the exact commit to `main` in this repository. A candidate waits for an in-progress main CI. Failed CI blocks publication. If the run or its required artifacts are unavailable, the candidate runs a full CI. The packaged-install job can build concurrently and publication still requires all gates. For a release, five overlapping HX results link back to the original Chat or headless JUnit record. In scheduled integration, Chat supplies HX-01 and HX-05 from that night's run and the advanced suites execute HX-47, HX-54 and HX-56 themselves.
+Candidate CI evidence must come from a successful push of the exact commit to `main` in this repository. A candidate waits for an in-progress main CI. Failed CI blocks publication. If the run or its required artifacts are unavailable, the candidate runs a full CI. Once the CI source is resolved, packaging can run alongside fresh CI. Publication requires all gates. For a release, five overlapping HX results link back to the original Chat or headless JUnit record. In scheduled integration, Chat supplies HX-01 and HX-05 from that night's run and the advanced suites execute HX-47, HX-54 and HX-56 themselves.
 
 The daily release helper matches the two successful L4 schedules by
 repository, main commit and date in Asia/Shanghai. It increments the highest
@@ -250,11 +250,24 @@ guide on a separate release commit. Retrying the same date reuses its version.
 Run `python tests/support/nightly-release.test.py` to check this locally
 in a disposable repository without publishing anything.
 
-To publish a version, dispatch the release workflow on main with the matching package version in `publish_version`. The release gate checks the archived server, separately installed SDK, prior SDK and independently built extensions. Publication attaches the verified archives, individual SDK packages and checksum manifest to the tested commit. Leaving the version input empty produces a candidate.
+Each L4 completion wakes the [release workflow](../.github/workflows/release.yml).
+Only successful scheduled runs for the same main SHA qualify. A missing
+peer leaves publication waiting for its completion. Different SHAs block
+publication. The release job checks out that SHA even if main advances.
+It needs matching L1–L3 evidence or a fresh CI on the same revision.
+
+The package job tests the daily build against the previous SDK. The
+publisher reproduces the tested commit, pushes only its version tag and
+promotes the draft to a stable GitHub Release after uploading the server,
+SDK, plugins and checksums. The release time depends on both L4 runtimes.
+If publication stops, rerun the failed release job to resume the same
+day's draft. Published tags and releases are never replaced.
+
+To publish a version manually, dispatch the release workflow on main with the matching package version in `publish_version`. The release gate checks the archived server, separately installed SDK, prior SDK and independently built extensions. Publication attaches the verified archives, individual SDK packages and checksum manifest to the tested commit. Leaving the version input empty produces a candidate.
 
 The read-only release gate renders candidate evidence after the checks pass.
 Publication appends that section to the version guide or the existing draft
-body. The integration breakdown uses the release run and attempt. Missing
+body. Daily notes link to the matched L4 runs. The manual integration breakdown uses the release run and attempt. Missing
 configuration and excluded jobs remain visible as `not run`.
 
 The GAIA link uses the latest completed first-attempt Nightly on the same

@@ -66,6 +66,7 @@ def benchmark(repo, sha):
         run = next(r for r in runs if r["head_sha"] == sha and r["head_branch"] == "main"
                    and r["head_repository"]["full_name"] == repo and r["path"] == ".github/workflows/gaia-nightly.yml"
                    and r["event"] in ("schedule", "workflow_dispatch") and r["status"] == "completed"
+                   and (not os.getenv("NIGHTLY_GAIA") or str(r["id"]) == os.environ["NIGHTLY_GAIA"])
                    and r["run_attempt"] == 1)
         identifier = int(run["id"])
         summary, source = download(identifier, "gaia-validation-aggregate", "summary.json", "provenance.json")
@@ -86,6 +87,10 @@ def notes(repo, sha, identifier, attempt):
     rows = ["## Candidate evidence", "", f"[Release checks]({link}) passed for [`{sha[:12]}`]"
             f"(https://github.com/{repo}/commit/{sha}), including the headless install and previous SDK.",
             "", benchmark(repo, sha), ""]
+    if os.getenv("NIGHTLY_INTEGRATION"):
+        for key, title in [("NIGHTLY_INTEGRATION", "Trusted integration"), ("NIGHTLY_GAIA", "GAIA")]:
+            rows.append(f"- [{title}](https://github.com/{repo}/actions/runs/{int(os.environ[key])}) passed")
+        return "\n".join(rows)
     try:
         report, = download(identifier, "ci-gates-reports", "daily.json")
         if (report["repo"] != repo or report["sha"] != sha or report["run"]["id"] != identifier
@@ -101,5 +106,5 @@ def notes(repo, sha, identifier, attempt):
 
 
 if __name__ == "__main__":
-    print(notes(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"],
+    print(notes(os.environ["GITHUB_REPOSITORY"], os.environ.get("RELEASE_SHA") or os.environ["GITHUB_SHA"],
                 int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])))
