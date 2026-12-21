@@ -73,7 +73,7 @@ export class Queue {
     private resolveRunHooks?: ResolveRunHooks,
     private steeringPolicy?: SteeringPolicy,
     private replyPacing?: ExecutionRequest["replyPacing"],
-    private nativeWindowTokens?: number,
+    private nativeWindowTokens?: ExecutionRequest["nativeWindowTokens"],
     private nativeFinalization?: "final_answer",
     private nativeToolIterations?: number,
   ) {
@@ -432,6 +432,8 @@ export class Queue {
       ? rolling ? this.store.rollingHistoryBefore(run, rolling) : { history: this.store.historyBefore(run) }
       : { history: [] };
     const hostWindow = hosted?.context.windowTokens;
+    // A hosted caller owns the choice to import history into a native window.
+    const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
     const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
       && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
       ? this.contexts.draftFollowup(input, history) : undefined;
@@ -523,7 +525,7 @@ export class Queue {
       ...(runSteeringRevision && { steeringRevision: runSteeringRevision }),
       ...(!hosted && this.replyPacing && { replyPacing: this.replyPacing }),
       ...(hosted?.context.protectedInstructions && { protectedInstructions: hosted.context.protectedInstructions }),
-      ...((hostWindow ?? this.nativeWindowTokens) !== undefined && { nativeWindowTokens: hostWindow ?? this.nativeWindowTokens }),
+      ...(window !== undefined && { nativeWindowTokens: window }),
       ...(hosted && hostWindow && { hostHistory: hosted.context.history.map(({ input, output }) => ({ input, output })) }),
       ...(finalization && { nativeFinalization: finalization }),
       ...(toolIterations !== undefined && { nativeToolIterations: toolIterations }),

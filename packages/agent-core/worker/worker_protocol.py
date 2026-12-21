@@ -351,7 +351,7 @@ class ExecutionRequest(RunRequest):
     nativeFinalization: Literal["final_answer"] | None = None
     nativeToolIterations: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | None = None
     teamDrafts: list[TeamDraft] | None = Field(default=None, max_length=4)
-    nativeWindowTokens: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | None = None
+    nativeWindowTokens: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | Literal["auto"] | None = None
     hostHistory: list[Turn] | None = Field(default=None, max_length=256)
 
 

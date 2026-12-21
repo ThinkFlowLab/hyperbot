@@ -124,3 +124,25 @@ test("history layout comparisons keep warmup costs and reject missing cache evid
     assert.throws(() => prefixUsage([row, { ...row, ...change }, last]));
   }
 });
+
+test("the native window plugin can opt out without disabling conversation history", { timeout: 45_000 }, async t => {
+  const { writeProfile } = await import("./support/profiles.mjs");
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    calls.push(body.messages);
+    return answer("Recorded.");
+  }, { async configure({ directory }) {
+    const file = join(directory, "window-off.mjs");
+    await writeFile(file, `import { nativeWindowPlugin } from ${JSON.stringify(new URL("../packages/agent-core/dist/index.js", import.meta.url).href)};
+      export default { apiVersion: 1, id: "window-off", version: "1", plugins: [nativeWindowPlugin("off")] };`);
+    return { HYPERBOT_PROFILE: await writeProfile(directory, [file]) };
+  } });
+  const bot = await client.createBot("Profile", "Help.");
+  const chat = await client.createConversation(bot.id);
+  for (const text of ["Note XR77", "Recall the previous note"]) {
+    const run = await client.sendMessage(chat.id, text, randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+  }
+  assert.match(JSON.stringify(calls.at(-1)), /XR77/);
+  assert.doesNotMatch(JSON.stringify(calls), /Proactive window switching is currently disabled/);
+});

@@ -3,6 +3,7 @@
 from collections import deque
 import logging
 
+from openjiuwen.core.context_engine.context.context_utils import ContextUtils
 from openjiuwen.core.foundation.llm import AssistantMessage, SystemMessage, UserMessage
 from openjiuwen.harness.persistent_agent.execution.capacity import count_request
 from openjiuwen.harness.persistent_agent.execution.session_state import CONTEXT_ID, CONTEXT_STATE_KEY
@@ -48,7 +49,10 @@ class HostHistoryRail(DeepAgentRail):
         fixed = [SystemMessage(content=self.spec.system_prompt), *window, UserMessage(content=self.query)]
         tools = [{"type": "function", "function": {"name": tool.name, "description": tool.description,
                   "parameters": tool.parameters}} for tool in self.request.tools]
-        threshold = self.request.nativeWindowTokens * 4 // 5
+        limit = self.request.nativeWindowTokens
+        if limit == "auto":
+            limit = ContextUtils.resolve_context_max(self.spec.model.model_request_config.model_name)
+        threshold = limit * 4 // 5
         if count_request(None, [*prefix, *fixed], tools) <= threshold:
             return prefix
 
@@ -75,7 +79,8 @@ class HostHistoryRail(DeepAgentRail):
                 summary = await compact_history(compact, model.model_request_config.model_name,
                     model.model_client_config.api_base, model.model_client_config.api_key, custom_headers=headers)
                 digest = AssistantMessage(content="Earlier conversation summary (historical context):\n" + summary)
-                if count_request(None, [digest, *recent, *fixed], tools) <= threshold:
+                if (count_request(None, [digest, *recent, *fixed], tools) <= threshold
+                        and count_request(None, [digest], []) < count_request(None, prefix[:len(prefix) - len(recent)], [])):
                     return [digest, *recent]
             except Exception as error:
                 logger.warning("Hosted conversation compaction failed (%s); keeping complete recent turns",

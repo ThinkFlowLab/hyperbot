@@ -1,4 +1,4 @@
-import { agentPlugins, nativeAttachmentReaderPlugin, nativeReplyPacingPlugin, replyPacing, nativeWindowTokens, nativeFinalization, nativeToolIterations, WorkerRuntime } from "@hyperbot/agent-core";
+import { agentPlugins, nativeAttachmentReaderPlugin, nativeReplyPacingPlugin, replyPacing, nativeWindowPlugin, nativeWindowTokens, nativeFinalization, nativeToolIterations, WorkerRuntime } from "@hyperbot/agent-core";
 import { accessServices, agentServices, automationServices, groupServices, hostExecutionProfiles, platformServices,
   steeringServices, storageServices, toolServices } from "@hyperbot/core";
 import { localEventTransportPlugin } from "@hyperbot/events";
@@ -64,6 +64,7 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
       || workerUrl.username || workerUrl.password) throw new Error("HYPERBOT_WORKER_URL must be a loopback HTTP URL without credentials");
     builtins.push(...agentPlugins(() => new WorkerRuntime(workerUrl, run.worker.token)));
     replaceable.push(nativeReplyPacingPlugin);
+    if (features.enabled("context-history")) replaceable.push(nativeWindowPlugin("auto"));
     if (features.enabled("local-tools")) {
       replaceable.push(skillCatalogPlugin(sources));
       if (features.enabled("context-history") && features.enabled("session-search")) replaceable.push(sessionSearchPlugin);
@@ -169,11 +170,12 @@ export async function activateHyperbotProfile(options: HyperbotProfileOptions) {
       return owner && external.has(owner.id) ? JSON.stringify([service.id, owner.id, owner.version]) : undefined;
     }
     const iterations = host.get(nativeToolIterations);
+    const window = host.get(nativeWindowTokens);
     const execution = {
       store, memories, artifacts, runtime: host.require(agentServices.runtime),
       queueFactory: host.require(executionServices.queue),
       replyPacing: host.get(replyPacing),
-      nativeWindowTokens: host.get(nativeWindowTokens),
+      nativeWindowTokens: window === "off" ? undefined : window,
       nativeFinalization: host.get(nativeFinalization),
       nativeToolIterations: iterations === "unlimited" ? undefined : iterations ?? 32,
       ...(iterations === undefined && { nativeFinalization: "final_answer" as const }),

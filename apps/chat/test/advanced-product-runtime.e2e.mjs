@@ -375,7 +375,8 @@ test("HX-26 two Agent Core window changes and a Worker restart preserve the appr
     async configure({ directory, database: file }) {
       database = file;
       const extension = join(directory, "windows.mjs");
-      const noise = Array.from({ length: 7900 }, (_, index) => String.fromCodePoint(0x5200 + index)).join("");
+      // Exercise rollover on archived evidence that cannot be reduced to another read preview.
+      const noise = "<persisted-output>" + Array.from({ length: 7900 }, (_, index) => String.fromCodePoint(0x5200 + index)).join("") + "</persisted-output>";
       const importAgent = new URL("../../../packages/agent-core/dist/index.js", import.meta.url).href;
       const importCore = new URL("../../../packages/core/dist/index.js", import.meta.url).href;
       await writeFile(extension, `import { nativeWindowPlugin } from ${JSON.stringify(importAgent)};

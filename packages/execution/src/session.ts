@@ -23,7 +23,7 @@ export interface ExecutionSessionOptions extends RunToolOptions {
   resolveRunHooks?: ResolveRunHooks;
   steeringPolicy?: SteeringPolicy;
   replyPacing?: "adaptive-v1" | "off";
-  nativeWindowTokens?: number;
+  nativeWindowTokens?: number | "auto";
   nativeFinalization?: "final_answer";
   nativeToolIterations?: number;
   store: RuntimeStore;
