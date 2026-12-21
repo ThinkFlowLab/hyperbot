@@ -17,7 +17,8 @@ export function historyWindow(model: string, capacity: number) {
 
 export class NativeHistory extends RollingSummary {
   constructor(private agent: AgentCoreRuntime) {
-    super(agent.compactContext.bind(agent), "agent-core-full-compact", "1", 32_000);
+    // Earlier digests could claim inputs removed before the model call.
+    super(agent.compactContext.bind(agent), "agent-core-full-compact", "2", 32_000);
   }
 
   async forModel(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest) {

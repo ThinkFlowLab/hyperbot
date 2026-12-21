@@ -129,3 +129,49 @@ test("switching to a smaller window summarizes the prefix and keeps recent turns
   assert.ok(!requests.at(-2).includes("END-346"));
   assert.ok(requests.at(-1).includes("END-346"));
 });
+
+test("every claimed source reaches the helper across a route shrink and an oversized reply", { timeout: 45000 }, async t => {
+  const helpers = [], main = [], ids = [];
+  let bot, chat;
+  const { client } = await nativeProduct(t, body => {
+    const text = body.messages.map(m => m.content).join("\n");
+    if (text.includes("Respond with TEXT ONLY")) {
+      helpers.push({ text, output: body.max_tokens });
+      return answer("<summary>" + (text.includes("PIN-87") ? "PIN-87" : "missing") + "</summary>");
+    }
+    main.push(text);
+    return answer("Done.");
+  }, { apiEnv: { HYPERBOT_PROFILE: "minimal" }, models: [{ id: "small", context_window: 8192 }, "gpt-4o"],
+    configure({ database }) {
+      const store = new Store(database);
+      try {
+        bot = store.createBot("Analyst", "Preserve the PIN.");
+        chat = store.createConversation(bot.id, localAdmin.userId);
+        for (let i = 0; i < 20; i++) {
+          const label = "SRC-" + i + "-" + (i ? "note" : "PIN-87");
+          const { run } = store.enqueue(bot.id, chat.id, label, randomUUID(), localAdmin);
+          ids.push(run.id);
+          const lease = store.claim();
+          store.finish(run.id, "succeeded", i === 4 ? "BEGIN-42" + "x".repeat(56000) + "END-42" : "part-".repeat(490), null);
+          store.releaseRunLease(lease);
+        }
+      } finally { store.close(); }
+    } });
+  for (const id of ["gpt-4o", "small", "small"]) {
+    await client.updateBot(bot.id, { modelId: id });
+    const run = await client.sendMessage(chat.id, "Read prior notes.", randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+    const snapshot = await client.runContext(run.id);
+    assert.equal(snapshot.fallbackFrom, undefined);
+    assert.match(main.at(-1), /PIN-87/);
+    if (id === "gpt-4o") { assert.equal(helpers.length, 0); continue; }
+    assert.ok(helpers.length > 1);
+    const digest = snapshot.fragments[0];
+    assert.equal(digest.kind, "summary");
+    const text = helpers.map(h => h.text).join("\n");
+    assert.ok(digest.sourceIds.includes(ids[4]));
+    for (const source of digest.sourceIds) assert.ok(text.includes("SRC-" + ids.indexOf(source) + "-"));
+    assert.match(text, /BEGIN-42[\s\S]*END-42/);
+    for (const helper of helpers) assert.ok(Math.ceil(helper.text.length / 3) + helper.output <= 8192);
+  }
+});

@@ -79,7 +79,7 @@ class HostHistoryRail(DeepAgentRail):
                 # never appears as the task's streamed answer.
                 headers = {"x-hyperbot-model-purpose": "context-compaction"} if self.grant.modelConnection else None
                 summary = await compact_history(compact, model.model_request_config.model_name,
-                    model.model_client_config.api_base, model.model_client_config.api_key, custom_headers=headers)
+                    model.model_client_config.api_base, model.model_client_config.api_key, custom_headers=headers, capacity=limit)
                 digest = AssistantMessage(content="Earlier conversation summary (historical context):\n" + summary)
                 if (count_request(None, [digest, *recent, *fixed], tools) <= threshold
                         and count_request(None, [digest], []) < count_request(None, prefix[:len(prefix) - len(recent)], [])):
