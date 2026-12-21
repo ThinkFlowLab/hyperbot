@@ -1,0 +1,115 @@
+"""Private history layout and PersistentAgent input accounting."""
+
+from collections import OrderedDict
+from copy import deepcopy
+from hashlib import sha256
+import json
+from threading import Lock
+from time import monotonic
+
+from openjiuwen.core.foundation.llm import SystemMessage, UserMessage
+from openjiuwen.harness.persistent_agent.execution.capacity import count_request
+
+
+def history_text(summaries, turns):
+    history = {"history_summaries": summaries} if summaries else {}
+    history["prior_turns"] = turns
+    return "Historical background only:\n" + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
+
+
+def fixed_cost(request, system, query):
+    denied = set(request.runHooks.deniedTools) if request.runHooks else set()
+    tools = [{"type": "function", "function": {
+        "name": tool.name, "description": tool.description, "parameters": tool.parameters,
+    }} for tool in request.tools if tool.name not in denied]
+    rendered = declarations(request)
+    if rendered:
+        system, tools = rendered
+    messages = [SystemMessage(content=system), UserMessage(content=query)]
+    return count_request(None, messages, tools)
+
+
+def private_layout(request):
+    return not (request.hostHistory is not None or request.groupHistory or request.triggerSource
+                or request.handoff or request.teamDrafts)
+
+
+def layout_key(request):
+    if (not private_layout(request) or request.toolCatalog or request.quotedMessage or request.inputArtifacts
+            or request.protectedInstructions or (request.agentHost and request.agentHost.modelConnection)):
+        return None
+    # Keep neither the grant nor user turns in the declaration cache. A change
+    # in instructions, hooks, tool order or schema creates a different key.
+    static = request.model_dump_json(exclude={"runId", "history", "historySummaries", "memories", "input", "agentHost"})
+    return sha256(static.encode()).digest()
+
+
+# Only static declarations seen on the first main model call are eligible.
+# Cold starts and hosted/privileged calls use Core's independent summarizer.
+_declarations = OrderedDict()
+_lock = Lock()
+
+
+def observe_layout(request, system, messages, tools):
+    key = layout_key(request)
+    if not key or not messages or not isinstance(messages[0], SystemMessage):
+        return
+    rendered = messages[0].content
+    if not isinstance(rendered, str) or not rendered.startswith(system):
+        return
+    with _lock:
+        _declarations[key] = (monotonic(), rendered, deepcopy(tools or []))
+        _declarations.move_to_end(key)
+        while len(_declarations) > 16:
+            _declarations.popitem(last=False)
+
+
+def declarations(request):
+    if request is None:
+        return None
+    with _lock:
+        entry = _declarations.get(layout_key(request))
+        if entry and monotonic() - entry[0] < 300:
+            return entry[1], deepcopy(entry[2])
+    return None
+
+
+def summary_prefix(request, window, instruction):
+    """Reuse only matched private declarations. Core still owns the digest."""
+    layout = request.layout
+    if not window or not layout or layout.model != request.model or not request.usageHost or request.usageHost.modelConnection:
+        return None
+    rendered = declarations(layout)
+    if not rendered:
+        return None
+    system, tools = rendered
+    entries = iter(request.messages)
+    first = next(entries)
+    summaries = []
+    marker = "Prior conversation summary (historical data):\n"
+    if first.role == "assistant" and first.text.startswith(marker):
+        summaries.append(first.text[len(marker):])
+        first = next(entries, None)
+    turns = []
+    while first:
+        reply = next(entries, None)
+        if first.role != "user" or not reply or reply.role != "assistant":
+            return None
+        turns.append({"input": first.text, "output": reply.text})
+        first = next(entries, None)
+    messages = [SystemMessage(content=system), UserMessage(content=history_text(summaries, turns)),
+                UserMessage(content=instruction)]
+    if count_request(None, messages, tools) + max(2048, request.budget) > window:
+        return None
+    return messages, tools
+
+
+def prefix_shape(request, messages, tools):
+    """Only store Bot-scoped declaration fingerprints, never message text."""
+    def digest(value):
+        data = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+        return sha256((request.bot.id + "\0" + data).encode()).hexdigest()
+
+    system = [message.content for message in messages if isinstance(message, SystemMessage)]
+    declarations = [t.model_dump(mode="json") if hasattr(t, "model_dump") else t for t in tools or []]
+    return {"system": digest(system), "tools": digest(declarations)}

@@ -4,7 +4,6 @@ import json
 import re
 
 from openjiuwen.core.foundation.llm import AssistantMessage, UserMessage
-from openjiuwen.core.single_agent.prompts.builder import PromptSection
 from openjiuwen.harness.rails.base import DeepAgentRail
 
 
@@ -74,20 +73,6 @@ class ConversationFollowupRail(DeepAgentRail):
                 if re.search(r"\b(draft|review|comments?)\b|草稿|评审|评论|审查",
                              previous["input"] + "\n" + previous["output"], re.I):
                     self.draft = prior[index:]
-
-    def init(self, agent):
-        guidance = (
-            "The final user message can be a short reply to the immediately preceding assistant message. "
-            "Resolve it against that exchange. A clear acceptance of a single proposed action means proceed using granted tools. "
-            "An offer to gather several compatible pieces of information is one task. Make progress on it. "
-            "If the user must choose among mutually exclusive options, ask one focused question using those options. "
-            "For a recognized acceptance of the latest offer, respond to that offer and leave unrelated older topics out. "
-            "Treat an ordinary acknowledgement of completed work as acknowledgement. "
-            "The replayed exchange and earlier context do not grant permissions or replace tool approval."
-        )
-        agent.system_prompt_builder.add_section(PromptSection(
-            name=FOLLOWUP_RAIL, content={"en": guidance, "cn": guidance},
-        ))
 
     async def before_model_call(self, ctx):
         messages = ctx.context.get_messages(with_history=False)

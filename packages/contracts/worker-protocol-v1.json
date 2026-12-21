@@ -399,6 +399,17 @@
           "title": "Runid",
           "type": "string"
         },
+        "layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecutionRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "model": {
           "anyOf": [
             {
@@ -906,6 +917,35 @@
       "title": "HealthReply",
       "type": "object"
     },
+    "HistoryCostReply": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "title": "Protocol",
+          "type": "integer"
+        },
+        "runId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "tokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "protocol",
+        "runId",
+        "tokens"
+      ],
+      "title": "HistoryCostReply",
+      "type": "object"
+    },
     "HostAdmit": {
       "additionalProperties": false,
       "properties": {
@@ -1376,6 +1416,17 @@
     "HostMeasuredUsage": {
       "additionalProperties": false,
       "properties": {
+        "prefix": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrefixShape"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "status": {
           "const": "known",
           "title": "Status",
@@ -3392,6 +3443,27 @@
         "type"
       ],
       "title": "PauseFrame",
+      "type": "object"
+    },
+    "PrefixShape": {
+      "additionalProperties": false,
+      "properties": {
+        "system": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "System",
+          "type": "string"
+        },
+        "tools": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Tools",
+          "type": "string"
+        }
+      },
+      "required": [
+        "system",
+        "tools"
+      ],
+      "title": "PrefixShape",
       "type": "object"
     },
     "ResumeRequest": {
