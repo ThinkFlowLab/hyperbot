@@ -2294,25 +2294,33 @@ export class Store implements MemoryStore {
     return { history, previous };
   }
 
-  previousTurns(runId: string, filter: { query: string } | { id: string }) {
+  previousTurns(runId: string, filter: ({ query: string } | { id: string; offset?: number }) & { current?: boolean }) {
     const scope = this.toolScope(runId);
     if (!scope?.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution) return [];
     const detail = "id" in filter;
     const value = (detail ? filter.id : filter.query).trim();
     if (!value || value.length > 256) return [];
+    const offset = detail ? filter.offset ?? 0 : 0;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 64_000) return [];
     const rows = this.db.all<Turn & { id: string }>(`
-      SELECT r.id, request.text AS input, r.output FROM runs r JOIN messages request ON request.id = r.origin_message_id
-      WHERE r.owner_id = ? AND r.application_id IS ? AND r.bot_id = ? AND r.conversation_id <> ?
+      SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output
+      FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
+      WHERE r.owner_id = ? AND r.application_id IS ? AND r.bot_id = ? AND r.conversation_id ${filter.current ? "=" : "<>"} ?
         AND r.group_id IS NULL AND r.trigger_source IS NULL AND r.state = 'succeeded' AND r.output IS NOT NULL
         AND r.memory_command = 0 AND r.rowid < (SELECT rowid FROM runs WHERE id = ?)
-        AND ${detail ? "r.id = ?" : "instr(lower(request.text || char(10) || r.output), lower(?)) > 0"}
+        AND ${detail ? "r.id = ?" : "instr(lower(request.text || char(10) || COALESCE(reply.text, r.output)), lower(?)) > 0"}
       ORDER BY r.rowid DESC LIMIT 5`, scope.userId, scope.appId, scope.botId, scope.conversationId, runId, value);
     function excerpt(text: string) {
-      if (detail) return text.slice(0, 4000);
       const start = Math.max(0, text.toLowerCase().indexOf(value.toLowerCase()) - 80);
       return text.slice(start, start + 320);
     }
-    return rows.map(({ id, input, output }) => ({ id, input: excerpt(input), output: excerpt(output) }));
+    return rows.map(({ id, input, output }) => {
+      if (!detail) return { id, input: excerpt(input), output: excerpt(output) };
+      const end = offset + 4000;
+      const prompt = Array.from(input), reply = Array.from(output);
+      return { id, input: prompt.slice(offset, end).join(""), output: reply.slice(offset, end).join(""),
+        ...(Math.max(prompt.length, reply.length) > end && { next_offset: end }) };
+    });
   }
 
   private privateHistoryBefore(run: Run, sourceIds?: readonly string[]): ContextSource[] {

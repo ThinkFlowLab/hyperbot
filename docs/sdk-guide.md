@@ -254,7 +254,7 @@ await writeFile("notes.json", JSON.stringify(notes, null, 2), { mode: 0o600, fla
 
 `addMemory`, `listMemories`, `updateMemory`, `deleteMemory` and `memoryHistory` manage Bot-owned notes. Supply `expectedVersion` when editing concurrently. Use `setMemoryCapture(bot.id, true)` to enable extraction for that Bot. An authorized Bot can actively recall notes with `search_bot_memory`. Group requests only receive notes eligible for the shared context.
 
-In an owner’s private conversation `read_bot_memory` returns a current note and revision provenance. `search_sessions` looks up literal text in up to five matching turns from other private conversations for the same caller, application and Bot. `read_session_turn` accepts the returned turn ID and provides up to 4,000 characters per side. These tools require conversation history and local tools.
+In an owner’s private conversation `read_bot_memory` returns a current note and revision provenance. `search_sessions` returns up to five literal matches in other private conversations for the same caller, application and Bot by default. To recover a detail missing from the current chat after compaction, use `scope: "current"` on both `search_sessions` and `read_session_turn`. The latter accepts a turn ID and returns up to 4,000 Unicode code points per side. Continue with the same ID and scope, passing `next_offset` as `offset` until the response omits it. These tools require conversation history and local tools.
 
 For a saved preference missing from the current context, the Worker prompts the Bot to search its notes first and narrow unrelated results using a distinctive term. An older conversation may contain a superseded preference.
 
