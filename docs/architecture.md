@@ -96,12 +96,16 @@ Deploy `@hyperbot/platform` with `pnpm --filter @hyperbot/platform --prod --no-o
 4. A question, approval, or takeover can pause the run. A desktop operation can wait for capacity without holding an execution slot. A group handoff creates a child run under the receiving bot's identity.
 5. The API settles the run and maintains separate receipts for result and artifact delivery. A failed delivery can be retried with the original output.
 
-For short transport interruptions, a Worker holds up to 512 execution
-receipts. A completed receipt expires after 180 seconds. A successful
-step retains its result and stream pieces for replay and releases the
-original task and its context variables. Active steps keep their native
-cancellation controls. Failed steps can retain exception details until
-expiry. The host owns durable recovery across Worker restarts.
+For short transport interruptions, a Worker keeps up to 512 regular
+execution receipts. Once the regular pool has at least 256 entries,
+successful steps can move to a separate in-memory pool of up to 1,024
+packed receipts. Each packed result and its stream pieces must fit in
+8 KiB of JSON. Both pools preserve the same execution ID, request
+fingerprint, stream offsets and 180-second deadline after completion.
+A replay does not extend the deadline. Active, failed, cancelled and
+oversized steps stay in the regular pool. When that pool fills, the
+Worker reports `worker_busy` for new steps and keeps existing receipts
+available for replay. The host owns durable recovery across restarts.
 
 The Worker and the Python SDK's optional goals dependency pin the same
 openJiuwen release. Version 0.1.23 caches callback signatures using the

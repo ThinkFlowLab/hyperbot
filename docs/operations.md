@@ -111,8 +111,8 @@ Use `HYPERBOT_TEST_PYTHON` to select a Python interpreter that has the worker re
 After building the workspace, run
 `HYPERBOT_PERFORMANCE_PAIRS=100 pnpm test:performance` for 200 requests.
 Choose 5 to 225 pairs. CI uses five by default. This leaves room for
-the other 51 requests within the Worker's 512 replay receipts, even if
-the whole test finishes within the 180-second replay window.
+the other 51 requests within the Worker's 512 regular replay slots, even if
+no results qualify for compact storage during the 180-second replay window.
 The report retains completed counts and earlier samples on a timeout.
 Each pair must reach the
 local model fixture together before either response is released. The same
