@@ -18,7 +18,7 @@ const runFile = promisify(execFile);
 const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
 const modelName = "hyperbot-performance-fixture";
 const pairs = Number(process.env.HYPERBOT_PERFORMANCE_PAIRS ?? 5);
-// The Worker holds up to 512 replay receipts. Reserve space for 21
+// Plan for 512 regular receipts without relying on compact storage. Reserve space for 21
 // startup and steady-state runs, two pressure probes and 30 memory-recall probes.
 assert(Number.isSafeInteger(pairs) && pairs >= 5 && pairs <= 225, "Expected 5 to 225 concurrent pairs");
 const extraTimeout = (pairs - 5) * 5_000;

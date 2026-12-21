@@ -44,6 +44,9 @@ from worker_protocol import (
 LOGGER = logging.getLogger("hyperbot.worker")
 EXECUTION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 EXECUTION_REPLAY_SECONDS = 180
+MAX_LIVE_RECEIPTS = 512
+MAX_PACKED_RECEIPTS = 1024
+MAX_PACKED_BYTES = 8192
 STEP_STREAM = "application/x-ndjson"
 STREAM_HEARTBEAT_SECONDS = 10
 control_timeout_setting = os.environ.get("HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS", "0")
@@ -132,6 +135,38 @@ class ExecutionReceipt:
         await asyncio.gather(self.task, return_exceptions=True)
 
 
+@dataclass(frozen=True, slots=True)
+class PackedReceipt:
+    """Small completed steps retain their original replay deadline, identity and streaming offsets."""
+    run_id: str
+    fingerprint: bytes
+    expires_at: float
+    data: bytes
+
+    @classmethod
+    def pack(cls, receipt: ExecutionReceipt) -> PackedReceipt | None:
+        if receipt.output.length > MAX_PACKED_BYTES:
+            return None
+        try:
+            data = json.dumps([receipt.task.result(), receipt.output.parts], allow_nan=False,
+                              separators=(",", ":"), ensure_ascii=False).encode()
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            return None
+        if len(data) > MAX_PACKED_BYTES:
+            return None
+        return cls(receipt.run_id, receipt.fingerprint, receipt.expires_at, data)
+
+    def restore(self) -> ExecutionReceipt:
+        result, parts = json.loads(self.data)
+        output = StepOutput()
+        output.parts = [(text, opening) for text, opening in parts]
+        output.length = sum(len(text) for text, opening in parts if not opening)
+        task = asyncio.get_running_loop().create_future()
+        task.set_result(result)
+        return ExecutionReceipt(self.run_id, self.fingerprint, task, output, PersistentControl(),
+                                expires_at=self.expires_at)
+
+
 def is_official_deepseek(api_base: str) -> bool:
     url = urlparse(api_base)
     return (url.scheme == "https" and url.netloc.lower() == "api.deepseek.com"
@@ -157,6 +192,7 @@ class JiuwenRuntime:
         self.cancelled: dict[str, float] = {}
         self.cancelled_executions: dict[str, tuple[str, float]] = {}
         self.receipts: dict[str, ExecutionReceipt] = {}
+        self.packed: dict[str, PackedReceipt] = {}
 
     async def health(self) -> dict:
         return {"protocol": 1, "workerId": self.worker_id}
@@ -220,9 +256,13 @@ class JiuwenRuntime:
         name = self.selected_name(model)
         return model_window(name, self.model_windows.get(model.id if model else self.model_name))
 
+    def lookup_receipt(self, execution_id: str) -> ExecutionReceipt | None:
+        packed = self.packed.get(execution_id)
+        return packed.restore() if packed else self.receipts.get(execution_id)
+
     async def execution_receipt(self, run_id, execution_id):
         await self.prune()
-        receipt = self.receipts.get(execution_id)
+        receipt = self.lookup_receipt(execution_id)
         return receipt if receipt and receipt.run_id == run_id else None
 
     async def begin_step(self, request: RunRequest, handler, execution_id: str | None, fingerprint: bytes, streaming: bool):
@@ -233,16 +273,16 @@ class JiuwenRuntime:
             if cancelled[0] != run_id:
                 raise ExecutionConflict()
             raise asyncio.CancelledError()
-        receipt = self.receipts.get(execution_id) if execution_id else None
+        receipt = self.lookup_receipt(execution_id) if execution_id else None
         if receipt:
-            if not hmac.compare_digest(receipt.fingerprint, fingerprint):
+            if receipt.run_id != run_id or not hmac.compare_digest(receipt.fingerprint, fingerprint):
                 raise ExecutionConflict()
             return receipt
         if run_id in self.cancelled:
             raise asyncio.CancelledError()
         if run_id in self.active:
             raise WorkerBusy()
-        if execution_id and len(self.receipts) >= 512:
+        if execution_id and len(self.receipts) >= MAX_LIVE_RECEIPTS:
             raise WorkerBusy()
         output = StepOutput()
         control = PersistentControl()
@@ -264,6 +304,14 @@ class JiuwenRuntime:
                 result = finished.get_loop().create_future()
                 result.set_result(finished.result())
                 receipt.task = result
+                # Preserve the fast path for ordinary traffic. Under pressure keep
+                # completed wire results separately, never expiring a retry early.
+                if (execution_id and len(self.receipts) >= MAX_LIVE_RECEIPTS // 2
+                        and len(self.packed) < MAX_PACKED_RECEIPTS):
+                    packed = PackedReceipt.pack(receipt)
+                    if packed is not None:
+                        self.packed[execution_id] = packed
+                        del self.receipts[execution_id]
             # openJiuwen 0.1.21 caches signatures by bound method, retaining
             # whole Agents. Other steps can recompute this pure metadata.
             if AGENT_CORE_VERSION == "0.1.21":
@@ -481,7 +529,7 @@ class JiuwenRuntime:
     async def cancel_execution(self, request: RunRequest, execution_id: str) -> dict:
         await self.prune()
         run_id = request.runId
-        receipt = self.receipts.get(execution_id)
+        receipt = self.lookup_receipt(execution_id)
         cancelled = self.cancelled_executions.get(execution_id)
         if (receipt and receipt.run_id != run_id) or (cancelled and cancelled[0] != run_id):
             raise ExecutionConflict()
@@ -497,6 +545,12 @@ class JiuwenRuntime:
         self.cancelled = {key: expiry for key, expiry in self.cancelled.items() if expiry > now}
         self.cancelled_executions = {key: entry for key, entry in self.cancelled_executions.items() if entry[1] > now}
         self.receipts = {key: receipt for key, receipt in self.receipts.items() if receipt.expires_at > now}
+        # Only the completion callback inserts packed entries, in expiry order.
+        while self.packed:
+            key = next(iter(self.packed))
+            if self.packed[key].expires_at > now:
+                break
+            del self.packed[key]
 
 
 class WorkerHandler(BaseHTTPRequestHandler):

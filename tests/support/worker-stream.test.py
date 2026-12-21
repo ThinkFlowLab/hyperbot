@@ -171,6 +171,76 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         receipt.expires_at = 0
         self.assertIsNone(await runtime.execution_receipt("fixture", "step"))
 
+    async def test_packed_pauses_preserve_stream_identity_and_expiry(self):
+        runtime = worker.JiuwenRuntime("fixture", "", "")
+        req = worker.RunRequest(protocol=1, runId="fixture")
+        other = worker.RunRequest(protocol=1, runId="foreign")
+        result = {"continuation": "c" * 32, "tools": [{"parameters": {"query": "📆"}}]}
+        calls = []
+
+        async def handler(request, output, control):
+            calls.append(request.runId)
+            output.opening("Checking")
+            output.append("你好")
+            output.append("!")
+            return result
+
+        with patch.object(worker, "MAX_LIVE_RECEIPTS", 2):
+            first = await runtime.begin_step(req, handler, "a", b"body", True)
+            self.assertEqual(await first.result(), result)
+            await asyncio.sleep(0)
+            self.assertIn("a", runtime.packed)
+            replay = await runtime.begin_step(req, handler, "a", b"body", True)
+            self.assertEqual(replay.expires_at, first.expires_at)
+            for offset in range(4):
+                self.assertEqual(await first.read(offset), await replay.read(offset))
+            self.assertEqual(await replay.result(), result)
+            self.assertIsNone(await runtime.execution_receipt("foreign", "a"))
+            with self.assertRaises(worker.ExecutionConflict):
+                await runtime.begin_step(other, handler, "a", b"body", True)
+            with self.assertRaises(worker.ExecutionConflict):
+                await runtime.begin_step(req, handler, "a", b"other", True)
+            with self.assertRaises(worker.ExecutionConflict):
+                await runtime.cancel_execution(other, "a")
+            await runtime.cancel_execution(req, "a")
+            with self.assertRaises(asyncio.CancelledError):
+                await runtime.begin_step(req, handler, "a", b"body", True)
+            self.assertEqual(calls, ["fixture"])
+            with patch.object(worker, "monotonic", return_value=first.expires_at + 1):
+                self.assertIsNone(await runtime.execution_receipt("fixture", "a"))
+
+    async def test_replay_capacity_never_evicts_a_live_or_oversized_step(self):
+        runtime = worker.JiuwenRuntime("fixture", "", "")
+        req = worker.RunRequest(protocol=1, runId="fixture")
+        gate = asyncio.Event()
+
+        async def small(request, output, control):
+            return {"output": "Small"}
+
+        async def large(request, output, control):
+            return {"output": "界" * worker.MAX_PACKED_BYTES}
+
+        async def pending(request, output, control):
+            await gate.wait()
+            return {"output": "Done"}
+
+        with patch.object(worker, "MAX_LIVE_RECEIPTS", 2), patch.object(worker, "MAX_PACKED_RECEIPTS", 1):
+            large_step = await runtime.begin_step(req, large, "big", b"large", False)
+            await large_step.result()
+            small_step = await runtime.begin_step(req, small, "small", b"small", False)
+            await small_step.result()
+            await asyncio.sleep(0)
+            live = await runtime.begin_step(req, pending, "pending", b"pending", False)
+            self.assertEqual(set(runtime.packed), {"small"})
+            self.assertEqual(set(runtime.receipts), {"big", "pending"})
+            with self.assertRaises(worker.WorkerBusy):
+                await runtime.begin_step(worker.RunRequest(protocol=1, runId="other"), small, "new", b"new", False)
+            self.assertIs(await runtime.execution_receipt("fixture", "pending"), live)
+            self.assertEqual(await (await runtime.execution_receipt("fixture", "big")).result(), await large_step.result())
+            gate.set()
+            await live.result()
+            self.assertEqual(await (await runtime.execution_receipt("fixture", "small")).result(), {"output": "Small"})
+
     async def test_completed_step_releases_native_callback_owner(self):
         from openjiuwen.core.runner.callback.decorator import _sig_param_info
         from openjiuwen.core.runner.callback.framework import _get_signature
