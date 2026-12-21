@@ -282,6 +282,21 @@ These tools require conversation history and local tools.
 
 With [cross-session consolidation](extensions.md#cross-session-consolidation) installed, a private Bot can call `consolidate_sessions` with a `topic` and one to four literal `terms`. Each observation references zero-based entries in `sources`. Check the quoted text and use `read_session_turn` for clipped sources. The `mentionedAt` field dates the message. An event described in that message may have happened earlier. An empty observation list can indicate insufficient evidence or an unavailable model helper. The tool does not update the owner profile.
 
+Use a stable fact key and an ISO UTC timestamp when a fact has a lifecycle.
+Include the current version on every update. The original audience stays fixed.
+
+```js
+const fact = { key: "office", state: "planned", effectiveAt: "2030-01-01T00:00:00.000Z" };
+const note = await client.addMemory(bot.id, "Move to Lisbon", { fact, tags: ["travel"] });
+await client.updateMemory(bot.id, note.id, {
+  expectedVersion: note.version, text: "Office in Lisbon",
+  fact: { ...fact, state: "current", effectiveAt: new Date().toISOString() },
+});
+const profile = await client.memoryProfile(bot.id);
+await client.addMemory(bot.id, "Weekly demo on Friday", { groupId: group.id });
+const team = await client.memoryProfile(bot.id, group.id);
+```
+
 Call `client.memoryProfile(bot.id)` to derive a profile from live Bot notes. The optional second argument is a group ID. Use `profile-constraint`, `profile-preference`, `profile-routine`, `profile-goal`, `profile-interest` or `profile-background` as a note tag to label the source. The profile groups repeated topics by source ID and counts distinct visible conversations. Repeated tags alone cannot establish a lasting preference. Editing or deleting a source changes the next projection.
 
 For a saved preference missing from the current context, the Worker prompts the Bot to search its notes first and narrow unrelated results using a distinctive term. An older conversation may contain a superseded preference.

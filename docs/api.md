@@ -427,6 +427,20 @@ optional `groupId` query also requires the `groups` scope and membership of both
 the owner and Bot. It returns live facts, preferences and repeated topics in
 that audience. Administrative list and export still include all audiences.
 
+`POST /v1/bots/:id/memories` accepts an optional `groupId` with the same checks.
+A group note is shared only in that group. A global shared note remains global.
+Do not attach a private source run to a group note. An unsupported adapter returns
+501. Expiring notes use their separate route and cannot carry group or fact fields.
+
+An optional `fact` contains a stable `key`, `state` (planned, current or ended)
+and `effectiveAt` in UTC with milliseconds. Keys are normalized and unique per
+Bot and group scope among live notes. Duplicates return 409. Only current facts
+participate in normal retrieval. A plan requires an explicit update to take effect.
+PATCH requires `expectedVersion` for facts and the same key on a new fact revision.
+Changing the text requires restating the fact. Current and ended revisions cannot
+be future-dated or backdated before a prior non-planned revision. History retains
+state transitions and provenance without storing superseded text.
+
 ## Bot memory export
 
 The Bot owner needs the `bots` scope. Omit `cursor` on the first request.
