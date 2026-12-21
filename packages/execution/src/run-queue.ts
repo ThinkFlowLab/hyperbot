@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ExecutionRequest, type ExecutionResult,
   type HostToolCatalogReference, type HyperbotHealth,
-  type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
+  type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
 import type { AgentRuntime, ArtifactStore, BoundToolCatalogEntry, ExecutionTarget, MemoryRetriever, MemoryStore, ResolveRunHooks,
   SteeringPolicy, ToolResult, ToolScope } from "@hyperbot/core";
 import { ContinuationUnavailable, KeywordMemories, maxDownloadedArtifactBytes, ToolNotDispatched, ToolReadFailed,
@@ -427,38 +427,10 @@ export class Queue {
       : delegatedInput ?? run.input;
     const greeting = !hosted && this.replyPacing === "adaptive-v1" && !run.groupId && !run.triggerSource
       && !context.quotedMessage && !context.inputArtifacts?.length && isStandaloneGreeting(input);
-    const contexts = model && !greeting && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
-      ? await this.contexts.forModel(model, signal, typeof this.nativeWindowTokens === "number" ? this.nativeWindowTokens : undefined)
-      : this.contexts;
-    const rolling = greeting ? undefined : contexts.rollingStrategy;
-    const { history, previous } = hosted ? { history: this.store.historyBefore(run) } : this.store.features.enabled("context-history")
-      ? rolling ? this.store.rollingHistoryBefore(run, rolling, contexts.historyLimit) : { history: this.store.historyBefore(run) }
-      : { history: [] };
     const hostWindow = hosted?.context.windowTokens;
     // A hosted caller owns the choice to import history into a native window.
     const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
-    const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
-      && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
-      ? contexts.draftFollowup(input, history) : undefined;
-    const usesContextCompressor = !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
-    const budget = usesContextCompressor ? this.agentState?.openBudget({ claim: run }) : undefined;
-    if (hosted && !hostWindow && !this.store.features.enabled("context-history") && history.length > 8) {
-      throw new Error("host_context_history_unavailable");
-    }
-    const hostedContext = hosted && hostWindow ? contexts.supplied([], hosted.context.revision)
-      : hosted && this.store.features.enabled("context-history")
-      ? await contexts.build(history, signal,
-        (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
-        .finally(() => budget?.close())
-      : hosted ? contexts.supplied(history, hosted.context.revision) : undefined;
-    const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
-      : draft ?? (greeting ? contexts.recentForGreeting(history)
-      : await contexts.build(history, signal,
-        (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
-        .finally(() => budget?.close()));
-    const { modelHistory, snapshot } = builtContext;
-    if (model) snapshot.model = model;
-    signal.throwIfAborted();
+    let memoryRecall: MemoryRecall | undefined;
     const teamDraft = this.store.isTeamDraft(run.id);
     const visibility = memoryVisibility(this.store, scope);
     const memoryOn = this.store.memoryEnabled(bot.id);
@@ -480,12 +452,12 @@ export class Queue {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
       try {
         notes = await withDeadline(recallMemories(this.retriever, input, candidates, deadline, semantic), deadline);
-        snapshot.memoryRecall = { strategy: this.memoryStrategy, selectedCount: notes.size };
+        memoryRecall = { strategy: this.memoryStrategy, selectedCount: notes.size };
       } catch (error) {
         signal.throwIfAborted();
         this.report(error, run.id, "memory_retriever_fallback");
         notes = await recallMemories(fallbackMemories, input, candidates, signal, semantic);
-        snapshot.memoryRecall = { strategy: fallbackMemories.implementation, selectedCount: notes.size,
+        memoryRecall = { strategy: fallbackMemories.implementation, selectedCount: notes.size,
           fallback: { from: this.memoryStrategy } };
       }
     }
@@ -504,7 +476,6 @@ export class Queue {
       if (notes.size >= 5) notes.delete([...notes.keys()].at(-1)!);
       notes.set(preference, "owner-preference");
     }
-    if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
     const textOnly = (model?.acceptsImages ?? this.runtime.acceptsImages?.(run.workerId)) === false;
     const offers = this.runtime.resume ? this.currentTools(run)
       .filter(({ definition }) => (!textOnly || definition.name !== "computer_view")
@@ -536,11 +507,43 @@ export class Queue {
       ...(toolIterations !== undefined && { nativeToolIterations: toolIterations }),
       ...(run.botProfileVersion ? { botProfileVersion: run.botProfileVersion } : {}),
       ...(run.triggerSource ? { triggerSource: run.triggerSource } : {}),
-      ...modelHistory,
-      memories: memoryTexts,
+      history: [], memories: memoryTexts,
       ...context, ...(tools.length ? { tools } : {}),
       ...(reference && { toolCatalog: { ...reference, entries: catalogEntries.map(({ entry }) => entry) } }),
     };
+    const contexts = model && !greeting && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
+      ? await this.contexts.forModel(model, signal, typeof this.nativeWindowTokens === "number" ? this.nativeWindowTokens : undefined,
+        !hosted && run.conversationId && !run.groupId && !run.triggerSource ? request : undefined)
+      : this.contexts;
+    const rolling = greeting ? undefined : contexts.rollingStrategy;
+    const { history, previous } = hosted ? { history: this.store.historyBefore(run) } : this.store.features.enabled("context-history")
+      ? rolling ? this.store.rollingHistoryBefore(run, rolling, contexts.historyLimit) : { history: this.store.historyBefore(run) }
+      : { history: [] };
+    const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
+      && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
+      ? contexts.draftFollowup(input, history) : undefined;
+    const usesContextCompressor = !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
+    const budget = usesContextCompressor ? this.agentState?.openBudget({ claim: run }) : undefined;
+    if (hosted && !hostWindow && !this.store.features.enabled("context-history") && history.length > 8) {
+      throw new Error("host_context_history_unavailable");
+    }
+    const hostedContext = hosted && hostWindow ? contexts.supplied([], hosted.context.revision)
+      : hosted && this.store.features.enabled("context-history")
+      ? await contexts.build(history, signal,
+        (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
+        .finally(() => budget?.close())
+      : hosted ? contexts.supplied(history, hosted.context.revision) : undefined;
+    const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
+      : draft ?? (greeting ? contexts.recentForGreeting(history)
+      : await contexts.build(history, signal,
+        (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
+        .finally(() => budget?.close()));
+    const { modelHistory, snapshot } = builtContext;
+    if (model) snapshot.model = model;
+    signal.throwIfAborted();
+    if (memoryRecall) snapshot.memoryRecall = memoryRecall;
+    if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
+    Object.assign(request, modelHistory);
     return { request, principalId: scope.userId };
   }
 

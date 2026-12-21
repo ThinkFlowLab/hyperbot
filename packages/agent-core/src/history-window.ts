@@ -1,5 +1,5 @@
 import { RollingSummary, type AgentCoreRuntime } from "@hyperbot/core";
-import type { BotModel } from "@hyperbot/contracts";
+import type { BotModel, ExecutionRequest } from "@hyperbot/contracts";
 
 export function historyWindow(model: string, capacity: number) {
   // DSH reserves completion and headroom separately. Scale both for small routes.
@@ -20,11 +20,20 @@ export class NativeHistory extends RollingSummary {
     super(agent.compactContext.bind(agent), "agent-core-full-compact", "1", 32_000);
   }
 
-  async forModel(model: BotModel, signal: AbortSignal, limit?: number) {
+  async forModel(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest) {
     const window = await this.agent.contextWindow?.(model, signal);
     const capacity = Math.min(window ?? Infinity, limit ?? Infinity);
     if (!Number.isSafeInteger(capacity) || capacity < 1) return this;
     const { budget, retain } = historyWindow(model.id, capacity);
-    return new RollingSummary(this.agent.compactContext.bind(this.agent), this.id, this.version, budget, 2, 1024, retain);
+    if (!frame) return new RollingSummary(this.agent.compactContext.bind(this.agent), this.id, this.version, budget, 2, 1024, retain);
+    // PersistentAgent checks the whole request at 80%. Reserve a tool exchange
+    // and the live execution header in addition to the measured fixed inputs.
+    const overhead = await this.agent.historyCost?.(frame, signal) ?? 0;
+    const reserve = Math.min(4096, Math.floor(capacity / 10));
+    const free = Math.max(0, Math.floor(capacity * 0.8) - overhead - reserve);
+    const available = Math.min(budget, free * 3);
+    const layout = { ...frame, input: ".", memories: [] };
+    return new RollingSummary((input, abort) => this.agent.compactContext({ ...input, layout }, abort),
+      this.id, this.version, available, 2, 1024, Math.min(retain, Math.floor(available / 3)));
   }
 }
