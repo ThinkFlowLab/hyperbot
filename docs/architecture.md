@@ -156,6 +156,13 @@ The TypeScript history budget applies before the run and estimates input size fr
 
 Each bot has a separate memory store. Private memories apply to the owner's private chats. Shared memories can be recalled by eligible group or shared-bot tasks. The host selects eligible notes and promotes pinned entries. Agent Core ranks the remaining notes and their tags in memory with BM25. Selected notes travel with the current request as background data, following OpenMausBot's per-turn recall pattern. The current explicit request takes precedence over a remembered preference. Continuations recheck required memories and attachment access before running. Native compaction and background preference extraction use the model recorded on the source run. [OpenMausBot recall design](https://github.com/milind-soni/OpenMausBot/blob/main/docs/memory.md#recall-before-each-turn)
 
+An empty owner search in a private chat can return a short topic index.
+It projects up to five tagged private notes from the first twenty active
+entries (pinned first). The model can open a note by ID for evidence.
+Hints carry revision references for revocation, with no second persistent
+copy of the index. Groups, host executions and delegated callers do not
+receive this private index.
+
 `search_bot_memory` and automatic recall both use the scoped SQLite index. Index updates commit in the same transaction as the note. Startup resumes a partial index backfill in batches of 256. The index normalizes text and tags and adds overlapping Han character pairs. Automatic recall keeps up to 100 recent or pinned candidates plus five older matches. Explicit search preselects up to 128 lexical matches for Agent Core. Both paths can merge versioned semantic results by reciprocal rank and return at most five distinct notes. The Bot owner can inspect a current note and its last ten revision records using `read_bot_memory` in private chat.
 
 Explicit search keeps the first result and normally returns the next two in rank order. If the requested results all closely resemble the first note and cover no additional query terms, the last slot can show another ranked note. It must match both a covered term and a missing term. For this check, each note must share at least 80% of the larger token set with the first note, including tags. A one-result search and automatic recall keep their original order. This step uses the existing ranking and makes no additional provider calls.
