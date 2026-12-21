@@ -52,7 +52,7 @@ test("native compaction carries linked work through three cold starts", { timeou
       seed(store, other, excluded);
       const update = round === 0 ? facts.slice(0, 2).join(" ") : facts[round + 1];
       origins.push(seed(store, chat, update));
-      for (let i = 0; i < 6; i++) seed(store, chat, `Progress ${round}-${i} ${"x".repeat(2500)}`);
+      for (let i = 0; i < 6; i++) seed(store, chat, `Progress ${round}-${i} ${"x".repeat(5500)}`);
     } finally { store.close(); }
 
     const { client, server, worker } = await launchStack(t, {
@@ -214,15 +214,18 @@ test("overflow carries the first private turn into the digest before eviction", 
   assert.equal(history[0].value.input, "input-0");
 });
 
-test("sixty short turns cross the transport limit without a helper call or a missing original", async () => {
+test("sixty short turns pack without a helper call or a missing original", () => verifyPackedTurns(60, 5, 12000));
+test("forty medium turns pack without a helper call or a missing original", () => verifyPackedTurns(40, 320, 32000));
+
+async function verifyPackedTurns(turns, length, budget) {
   const { RollingSummary, materializeContext } = await import("../packages/core/dist/index.js");
   const policy = new RollingSummary(() => assert.fail("unnecessary helper call"));
   const history = [];
   let previous;
-  for (let i = 0; i < 60; i++) {
-    history.push({ id: String(i), kind: "turn", value: { input: "ok", output: "Done." } });
+  for (let i = 0; i < turns; i++) {
+    history.push({ id: String(i), kind: "turn", value: { input: "ok", output: String(i).padEnd(length, "x") } });
     const authorized = history.filter((s, j) => j >= history.length - 33 || previous?.sourceIds.includes(s.id));
-    const fragments = await policy.compact(authorized, 12000, undefined, previous);
+    const fragments = await policy.compact(authorized, budget, undefined, previous);
     const context = materializeContext(authorized, fragments);
     previous = fragments[0].kind === "summary" ? fragments[0] : undefined;
     if (previous) {
@@ -232,4 +235,94 @@ test("sixty short turns cross the transport limit without a helper call or a mis
     assert.deepEqual(fragments.flatMap(f => f.sourceIds ?? [f.sourceId]), history.map(s => s.id));
     assert.deepEqual(context.history.at(-1), history.at(-1).value);
   }
+}
+
+test("rolling history revalidates the full digest but sends only the delta beyond 256 turns", async t => {
+  const { RollingSummary } = await import("../packages/core/dist/index.js");
+  const { ContextBuilder } = await import("../packages/execution/dist/context.js");
+  const database = join(await testDirectory(t, "carry-delta-"), "test.sqlite");
+  let store = new Store(database);
+  t.after(() => store.close());
+  const bot = store.createBot("Guide", "Help.");
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  let largestBatch = 0;
+  let carried = false;
+  const builder = new ContextBuilder(new RollingSummary(({ previous, sources }) => {
+    largestBatch = Math.max(largestBatch, sources.length);
+    if (previous?.sourceIds.length >= 256) carried = true;
+    return previous?.text ?? sources[0].value.input;
+  }));
+  const ids = [];
+  for (let i = 0; i < 266; i++) {
+    if (i === 260) {
+      store.close();
+      store = new Store(database);
+    }
+    const { run } = store.enqueue(bot.id, chat.id, i ? "Continue " + i : "Keep R-71", randomUUID(), localAdmin);
+    const lease = store.claim();
+    const { history, previous } = store.rollingHistoryBefore(run, builder.rollingStrategy);
+    const { snapshot, modelHistory } = await builder.build(history, t.signal, assert.fail, previous);
+    assert.deepEqual(snapshot.fragments.flatMap(f => f.sourceIds ?? [f.sourceId]), ids);
+    if (i > 3) assert.deepEqual(modelHistory.historySummaries, ["Keep R-71"]);
+    assert(store.saveRunContext(lease, snapshot));
+    store.finish(run.id, "succeeded", "x".repeat(4000), null);
+    store.releaseRunLease(lease);
+    ids.push(run.id);
+  }
+  assert(carried);
+  assert.equal(largestBatch, 1);
+});
+
+test("a missing or reordered source invalidates the previous digest", async () => {
+  const { RollingSummary } = await import("../packages/core/dist/index.js");
+  const history = Array.from({ length: 10 }, (_, i) => ({ kind: "turn", id: String(i),
+    value: { input: "Question", output: "x".repeat(4000) } }));
+  const policy = new RollingSummary(({ previous }) => {
+    assert.equal(previous, undefined);
+    return "Authorized history";
+  });
+  for (const sourceIds of [["0", "outside"], ["1", "0"]]) {
+    const fragments = await policy.compact(history, 32000, undefined, { kind: "summary", text: "Stale", sourceIds });
+    assert.equal(fragments[0].text, "Authorized history");
+    assert.deepEqual(fragments.slice(1).map(s => s.sourceId), ["8", "9"]);
+  }
+});
+
+test("the native policy keeps a long Chinese answer through compaction and three follow-ups", async t => {
+  const { answer, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const original = "初稿 " + "甲乙".repeat(2050) + " 末尾";
+  let helpers = 0;
+  let chat;
+  const { client } = await nativeProduct(t, body => {
+    const prompt = body.messages.map(m => m.content).join("\n");
+    if (body.messages.some(m => m.role === "system" && m.content.includes("Respond with TEXT ONLY"))) {
+      assert(!prompt.includes(original));
+      assert(prompt.includes("Keep A-81"));
+      helpers++;
+      return answer("<summary>Keep A-81</summary>");
+    }
+    assert(prompt.includes("Keep A-81") && prompt.includes(original));
+    return answer("已标注");
+  }, { configure({ database }) {
+    const store = new Store(database);
+    try {
+      const bot = store.createBot("Editor", "Review text.");
+      chat = store.createConversation(bot.id, localAdmin.userId);
+      for (let i = 0; i <= 10; i++) {
+        const { run } = store.enqueue(bot.id, chat.id, i ? "Update " + i : "Keep A-81", randomUUID(), localAdmin);
+        const lease = store.claim();
+        store.finish(run.id, "succeeded", i === 10 ? original : "x".repeat(2200), null);
+        store.releaseRunLease(lease);
+      }
+    } finally { store.close(); }
+  } });
+  for (const prompt of ["标第 41 行。", "请核对刚才那条记录", "继续"]) {
+    const run = await client.sendMessage(chat.id, prompt, randomUUID());
+    const final = await client.waitForRun(run.id, undefined, AbortSignal.timeout(15000));
+    assert.equal(final.state, "succeeded", final.error);
+    const context = await client.runContext(run.id);
+    assert(context.modelHistory.history.some(t => t.output === original && t.input === "Update 10"));
+    assert(context.estimatedTokens <= context.tokenBudget);
+  }
+  assert.equal(helpers, 1);
 });

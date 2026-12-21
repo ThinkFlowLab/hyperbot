@@ -9,7 +9,7 @@ import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal }
 import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
-import { maxRollingSummarySources, type ArtifactStore, type CapturedMemoryChange, type ContextSummary, type GroupTeamPlanner } from "@hyperbot/core";
+import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
 import type { RuntimeStorePolicies } from "./runtime-store.js";
 import { disabledRunCode, FeatureSwitches } from "./features.js";
 import { agentHostReplySchemas, isWorkerMessage, type AgentHostRequest } from "@hyperbot/agent-core";
@@ -2315,7 +2315,7 @@ export class Store implements MemoryStore {
     `, run.id, strategy.id, strategy.version);
     if (!row) return { history: recent };
     const previous = (JSON.parse(row.snapshot) as ContextSnapshot).fragments[0] as ContextSummary;
-    if (!previous.sourceIds.length || previous.sourceIds.length > maxRollingSummarySources) return { history: recent };
+    if (!previous.sourceIds.length) return { history: recent };
     const history = this.privateHistoryBefore(run, [...new Set([...previous.sourceIds, ...recent.map(({ id }) => id)])]);
     // A carry is usable only while every original source belongs to the authorized slice.
     if (!previous.sourceIds.every((id, index) => history[index]?.id === id)) return { history };
