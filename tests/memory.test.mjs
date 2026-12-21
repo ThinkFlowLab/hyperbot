@@ -888,3 +888,31 @@ test("a delayed capture cannot reinsert a superseded preference after restart", 
   store.captureMemories(other.id, [old], source(old, other.id));
   assert.deepEqual(store.listMemories(other.id).map(m => m.text), [old]);
 });
+
+test("an owner can inspect a bounded topic index on a private miss without exposing note text", async t => {
+  const { BotMemorySearch } = await import("../packages/execution/dist/memory-search.js");
+  const db = new Store(":memory:");
+  t.after(() => db.close());
+  const bot = db.createBot("Guide", "Assist.");
+  const scope = { botId: bot.id, runId: "run", conversationId: "chat", userId: "owner" };
+  const store = { ownsBot: (_, user) => user === "owner", memoryEnabled: () => true,
+    toolScope: () => scope, isTeamDraft: () => false };
+  const search = new BotMemorySearch(store, db, new KeywordMemories());
+  db.addMemory(bot.id, "An older detail", { tags: ["older"] });
+  const note = db.addMemory(bot.id, "Window seat", { tags: ["captured", "air travel", "seating"] });
+  const ctx = { ...scope, signal: new AbortController().signal };
+  const [lookup, read] = search.definitions(scope);
+  const miss = () => search.execute(lookup, { query: "boarding", limit: 1 }, ctx);
+  const result = await miss();
+  assert.deepEqual(JSON.parse(result.content), { matches: [], topics: [{ id: note.id, tags: ["air travel", "seating"] }] });
+  assert.deepEqual(result.memoryReferences, [{ id: note.id, version: 1, text: note.text }]);
+  assert.equal(JSON.parse((await search.execute(read, { id: note.id }, ctx)).content).text, note.text);
+  for (const override of [{ userId: "reader" }, { groupId: "group" }, { hostExecution: {} }]) {
+    store.toolScope = () => ({ ...scope, ...override });
+    assert.deepEqual(JSON.parse((await miss()).content), { matches: [] });
+  }
+  store.toolScope = () => scope;
+  db.deleteMemory(bot.id, note.id);
+  assert.doesNotMatch((await miss()).content, /air travel/);
+  assert.equal((await search.execute(read, { id: note.id }, ctx)).content, "Memory unavailable");
+});

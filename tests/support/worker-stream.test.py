@@ -33,6 +33,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                        dict(enable_model_anomaly_detection_rail=False)):
             self.assertFalse(matches_agent_core_0_1_21(spec.model_copy(update=change), previous), change)
 
+    def test_native_corrections_require_a_unique_submitted_profile_reference(self):
+        from memory_extraction import profile_indices
+        records = ["I now use dark mode.", "I switched to email."]
+        update = dict(mem_type="user_profile", mem_instruct="UPDATE", mem_content="[HX-2]")
+        self.assertEqual(profile_indices({"instruct_memories": [update]}, records)[0], [1])
+        for bad in (dict(mem_type="semantic_memory"), dict(mem_instruct="DELETE"),
+                    dict(mem_content="[HX-3]"), dict(mem_content="[HX-1][HX-2]"),
+                    dict(mem_content="unattributed"), dict(mem_content=None)):
+            self.assertEqual(profile_indices({"instruct_memories": [update | bad]}, records)[0], [])
+
     async def test_only_interrupted_usage_reports_retry(self):
         import httpx
         from persistent import HostPorts
