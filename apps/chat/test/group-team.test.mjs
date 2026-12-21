@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { chromium } from "playwright";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
-import { modelReply } from "../../../tests/support/openai.mjs";
+import { replyToModelCatalog, modelReply } from "../../../tests/support/openai.mjs";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { testDirectory, spawnApi, spawnWorker, start, stop } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
@@ -42,6 +42,7 @@ test("the team runs private drafts in parallel and publishes only the coordinato
   const cancellationRelease = Promise.withResolvers();
   const started = new Set();
   const model = createServer(async (req, res) => {
+    if (replyToModelCatalog(req, res)) return;
     const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
     const texts = body.messages.filter(({ content }) => typeof content === "string").map(({ content }) => content).join("\n");
     const privateDraft = /Private draft (Scout|Reviewer) for (Prepare report|Cancel these drafts)/.exec(texts);

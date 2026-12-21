@@ -26,6 +26,9 @@ async function fixtureModel(t, { paused = [], approvals = [], preview } = {}) {
   const requests = [];
   const outstanding = new Set();
   const server = createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/models") {
+      return response.writeHead(200, { "content-type": "application/json" }).end('{"data":[]}');
+    }
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks));

@@ -90,13 +90,16 @@ export class WorkerRuntime implements AgentCoreRuntime {
     return this.workerModel?.workerId === workerId ? this.workerModel?.model : undefined;
   }
 
-  async contextWindow(model: BotModel, signal: AbortSignal) {
+  async contextWindow(model: BotModel, signal: AbortSignal, resolveCatalog = false) {
     const current = this.workerModel;
-    if (current?.model?.id === model.id) return current.window;
+    if (!resolveCatalog && current?.model?.id === model.id) return current.window;
+    // Private conversations resolve their route before sizing history.
+    // Standalone and hosted runs must not initiate provider discovery.
     try {
       const response = await fetch(new URL("/internal/v1/health", this.baseUrl), {
-        headers: { authorization: `Bearer ${this.token}`, "X-Hyperbot-Context-Model": model.id },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(1200)]), redirect: "error",
+        headers: { authorization: `Bearer ${this.token}`, "X-Hyperbot-Context-Model": model.id,
+          ...(resolveCatalog && { "X-Hyperbot-Resolve-Catalog": "1" }) },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(resolveCatalog ? 4200 : 1200)]), redirect: "error",
       });
       const state: unknown = await response.json();
       if (response.ok && isWorkerMessage("HealthReply", state) && (!current || current.workerId === state.workerId)) {

@@ -17,16 +17,24 @@ def history_text(summaries, turns):
     return "Historical background only:\n" + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
 
 
-def fixed_cost(request, system, query):
+def fixed_cost(request, system, query, *, capacity=None):
+    from tool_discovery import pressure_deferred
+    deferred = pressure_deferred(request, capacity)
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
     tools = [{"type": "function", "function": {
         "name": tool.name, "description": tool.description, "parameters": tool.parameters,
-    }} for tool in request.tools if tool.name not in denied]
+    }} for tool in request.tools if tool.name not in denied and tool.name not in deferred]
     rendered = declarations(request)
     if rendered:
         system, tools = rendered
+    elif deferred:
+        # First call has no observed declarations. Reserve the discovery
+        # rail's prompt, catalog and lookup schema until we have the exact layout.
+        from tool_discovery import DISCOVERY_GUIDANCE, DeferredToolCatalog
+        system += DISCOVERY_GUIDANCE + DeferredToolCatalog(deferred).render()
     messages = [SystemMessage(content=system), UserMessage(content=query)]
-    return count_request(None, messages, tools)
+    # Reserve the native wrapper until we have the exact declarations.
+    return count_request(None, messages, tools) + (0 if rendered else 384 + (256 if deferred else 0))
 
 
 def private_layout(request):

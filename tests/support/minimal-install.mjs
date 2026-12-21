@@ -9,7 +9,7 @@ import { join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { deepSeekSettings } from "./live-dependencies.mjs";
-import { modelReply } from "./openai.mjs";
+import { replyToModelCatalog, modelReply } from "./openai.mjs";
 import { start, stop } from "./process.mjs";
 
 export async function verifyMinimalInstallation(t, { directory, application, live = false, startupTimeoutMs }) {
@@ -31,6 +31,7 @@ export async function verifyMinimalInstallation(t, { directory, application, liv
     settings = deepSeekSettings();
   } else {
     model = createServer(async (request, response) => {
+      if (replyToModelCatalog(request, response)) return;
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
       assert(JSON.stringify(body.messages).includes(marker));
       modelReply(response, body, { role: "assistant", content: marker }, { id: randomUUID(), model: "minimal-fixture" });

@@ -22,7 +22,7 @@ export class NativeHistory extends RollingSummary {
   }
 
   async forModel(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest) {
-    const window = await this.agent.contextWindow?.(model, signal);
+    const window = await this.agent.contextWindow?.(model, signal, frame !== undefined);
     const capacity = Math.min(window ?? Infinity, limit ?? Infinity);
     if (!Number.isSafeInteger(capacity) || capacity < 1) return this;
     const { budget, retain } = historyWindow(model.id, capacity);

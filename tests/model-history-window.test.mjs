@@ -54,6 +54,41 @@ test("per-Bot routes resolve native, provider and unknown windows independently"
   assert.deepEqual(await client.runContext(snapshots[0].runId), snapshots[0]);
 });
 
+test("cold private routes size history before catalog UI access and preserve a short acceptance", { timeout: 45000 }, async t => {
+  const calls = [];
+  const offer = "要我继续处理 LATEST-9 吗？";
+  const stack = await nativeProduct(t, body => {
+    calls.push(body);
+    const turn = modelTurn(body);
+    if (turn.results.at(-1)?.tool_call_id === "load") return turn.call("read", "search_sessions", { query: "sample" });
+    if (body.messages.at(-1).content?.includes?.("Find the sample")) {
+      return turn.call("load", "tool_search", { query: "select:search_sessions" });
+    }
+    return answer(offer);
+  }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" },
+    models: [{ id: "deepseek-flash", context_window: 4096 }] });
+  let client = stack.client;
+  const bot = await client.createBot("Analyst", "Read prior records.");
+  const chat = await client.createConversation(bot.id);
+  for (const phase of ["cold", "catalog", "restart"]) {
+    if (phase === "catalog") await client.listModels();
+    if (phase === "restart") client = (await stack.boot({ replaceWorker: true })).client;
+    const run = await client.sendMessage(chat.id, phase === "cold" ? "给我提个建议" : "好", randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+    const snapshot = await client.runContext(run.id);
+    assert.ok(snapshot.tokenBudget > 0 && snapshot.tokenBudget <= historyWindow("deepseek-flash", 4096).budget);
+    assert.ok(calls.at(-1).tools.some(tool => tool.function.name === "tool_search"));
+    if (phase !== "cold") {
+      assert(calls.at(-1).messages.some(m => m.role === "assistant" && m.content === offer));
+      assert.match(JSON.stringify(calls.at(-1).messages), /Continue that offer/);
+    }
+  }
+  const lookup = await client.createConversation(bot.id);
+  const search = await client.sendMessage(lookup.id, "Find the sample", randomUUID());
+  assert.equal((await client.waitForRun(search.id, undefined, t.signal)).state, "succeeded");
+  assert.equal(calls.at(-1).messages.at(-1).tool_call_id, "read");
+});
+
 test("a 1.6 MB chat keeps its first and last exchange through a tool pause and cold restart", { timeout: 45000 }, async t => {
   let chat, calls = 0;
   const stack = await nativeProduct(t, body => {
