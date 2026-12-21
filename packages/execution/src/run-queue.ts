@@ -488,6 +488,12 @@ export class Queue {
           && m.botId === bot.id && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
       }
     }
+    const preference = this.memories && scope && !specialist && this.store.ownerPreference(scope);
+    if (preference && !notes.has(preference)) {
+      // Preserve the five-note Worker contract and prefer Bot-specific pinned notes.
+      if (notes.size >= 5) notes.delete([...notes.keys()].at(-1)!);
+      notes.set(preference, "owner-preference");
+    }
     if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
     const textOnly = (model?.acceptsImages ?? this.runtime.acceptsImages?.(run.workerId)) === false;
     const offers = this.runtime.resume ? this.currentTools(run)
@@ -641,6 +647,7 @@ export class Queue {
       if (!scope || !store) return false;
       const sharedOnly = memoryVisibility(this.store, scope) === "shared";
       return notes.every(({ text, id, version }) => {
+        if (id === "owner-preference") return this.store.ownerPreference(scope) === text;
         return store.findMemories(scope.botId, id ?? text).some((memory) => {
           if (memory.botId !== scope.botId || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
           if (memoryText(memory.text) === text && (version == null || memory.version === version)) return true;

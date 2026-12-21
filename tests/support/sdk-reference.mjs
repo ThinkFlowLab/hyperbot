@@ -17,7 +17,7 @@ const sections = new Map(Object.entries({
   listArtifacts: "Attachments, artifacts and delivery",
   createConversation: "Conversations and messages",
   getRun: "Run state, context, usage and steering",
-  memoryCapture: "Bot memory",
+  ownerMemory: "Bot memory",
   runEvents: "Run events",
   submitHostExecution: "Host-managed execution",
   groupEvents: "Group and conversation events and completion",
