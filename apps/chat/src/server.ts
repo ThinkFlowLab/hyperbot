@@ -78,6 +78,14 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
   app.get<Id>("/api/bots/:id/memory-capture", ({ params, localClient: client }) => client.memoryCapture(params.id));
   app.put<WithBody<{ enabled: boolean }>>("/api/bots/:id/memory-capture", ({ params, body, localClient: client }) =>
     client.setMemoryCapture(params.id, body.enabled));
+  app.get<Id>("/api/bots/:id/recent-work", async ({ params, localClient: client }) => {
+    const { items } = await client.runs({ limit: 50 });
+    return items.filter(({ run, canManage }) => canManage && run.botId === params.id && run.conversationId
+      && !run.groupId && !run.triggerSource && !run.parentRunId)
+      .map(({ run }) => ({ id: run.id, state: run.state, title: run.input.slice(0, 100),
+        open: run.state.startsWith("waiting_") || run.state === "running" || run.state === "queued" }))
+      .sort((a, b) => Number(b.open) - Number(a.open)).slice(0, 5);
+  });
   app.get<Id>("/api/bots/:id/memories", ({ params, localClient: client }) => client.listMemories(params.id));
   app.get<{ Params: { id: string; memoryId: string } }>("/api/bots/:id/memories/:memoryId/history",
     ({ params, localClient: client }) => client.memoryHistory(params.id, params.memoryId));

@@ -23,7 +23,7 @@ async function encodeAvatar(file: File) {
   } finally { image.close(); }
 }
 
-export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, editingId?: string, initialPanel?: string) {
+export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
   const path = `/api/bots/${segment(botId)}`;
   const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
   const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
@@ -39,7 +39,8 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       return undefined;
     }),
   ]);
-  const reopen = (memoryId?: string) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, memoryId, view.dataset.activePanel);
+  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, memoryId, view.dataset.activePanel, previous);
+  const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
   const visibility = (item: Memory) => item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
   const dialog = controls(`${bot.name} settings`, `<div class="sheet-body" data-bot-settings>
@@ -72,6 +73,12 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
           <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
           <button type="submit">Save shared preference</button></form></details>` : ""}
       ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
+      ${undo && memories.some(m => m.id === undo.before.id && m.version === undo.version) ?
+        '<button type="button" id="undo-memory">Undo last edit</button>' : ""}
+      <details id="memory-recent"><summary>Recent work and unfinished tasks</summary><div role="status"></div></details>
+      ${memories.length ? `<label>Filter notes<select id="memory-topic"><option value="">All notes (${memories.length})</option>
+        <option value="pinned">Pinned preferences (${memories.filter(m => m.pinned).length})</option>
+        ${topics.map((term, i) => `<option value="t${i}">${h(term)}</option>`).join("")}</select></label>` : ""}
       ${memories.length ? `<ul class="settings-list panel-list">${memories.map((item) =>
       `<li class="stacked"><span>${h(item.text)}</span><small>${h([visibility(item), ...(item.pinned ? ["Pinned preference"] : []), ...item.tags].join(" · "))}</small>
         <div class="actions"><button type="button" data-edit-memory="${h(item.id)}">Edit</button>
@@ -80,6 +87,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
           aria-controls="memory-history-${h(item.id)}">Revision history</button></div>
         <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : `<p class="panel-empty">No saved memories yet.${capture ? `<span id="capture-hint" ${capture.enabled ? "hidden" : ""}> Automatic capture is off.</span>` : ""}</p>`}
     <form id="memory-form">
+      ${editing ? `<p class="muted">Current note · v${editing.version}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
       <label>${editing ? "Edit memory" : "New memory"}<textarea name="text" rows="2" required maxlength="1000">${h(editing?.text)}</textarea></label>
       <div class="form-row"><label>Visibility<select name="visibility"><option value="private">Private to me</option>
         <option value="shared" ${editing?.visibility === "shared" ? "selected" : ""}>Bot groups</option></select></label>
@@ -183,6 +191,34 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     catch (error) { captureBox.checked = !captureBox.checked; noticeError(error); }
     finally { captureBox.disabled = false; }
   };
+  const filter = view.querySelector<HTMLSelectElement>("#memory-topic");
+  if (filter) filter.onchange = () => {
+    const topic = filter.value;
+    for (const [i, button] of [...view.querySelectorAll("[data-edit-memory]")].entries()) {
+      button.closest("li")!.hidden = topic === "pinned" ? !memories[i].pinned
+        : !!topic && !memories[i].tags.includes(topics[Number(topic.slice(1))]);
+    }
+  };
+  const recent = view.querySelector<HTMLDetailsElement>("#memory-recent");
+  if (recent) recent.ontoggle = async () => {
+    if (!recent.open) return;
+    const target = $("div", recent);
+    target.textContent = "Loading recent tasks…";
+    try {
+      const tasks = await api<{ id: string; state: string; title: string; open: boolean }[]>(path + "/recent-work");
+      target.innerHTML = tasks.map(task => `<button type="button" data-cmd="open-action" data-id="${h(task.id)}">
+        ${task.open ? "Unfinished" : h(task.state)} · ${h(task.title)}</button>`).join("") || "No recent private tasks.";
+    } catch (error) { target.textContent = errorMessage(error); }
+  };
+  const undoButton = view.querySelector<HTMLButtonElement>("#undo-memory");
+  if (undoButton && undo) undoButton.onclick = async () => {
+    undoButton.disabled = true;
+    const { id, text, pinned, tags, visibility } = undo.before;
+    try {
+      await api(path + "/memories/" + segment(id), { text, pinned, tags, visibility, expectedVersion: undo.version }, "PATCH");
+      await reopen();
+    } catch (error) { noticeError(error); undoButton.disabled = false; }
+  };
   const form = dialog.querySelector<HTMLFormElement>("#memory-form");
   if (!form) return;
   form.onsubmit = (event) => {
@@ -193,9 +229,13 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         text: field("text"), visibility: field("visibility"), pinned: new FormData(form).has("pinned"),
         tags: field("tags").split(/[,\uff0c]/).map((tag) => tag.trim()).filter(Boolean),
       };
-      if (editing) await api(`${path}/memories/${segment(editing.id)}`, { ...data, expectedVersion: editing.version }, "PATCH");
-      else await api(`${path}/memories`, data);
-      await reopen();
+      if (editing) {
+        const saved = await api<Memory>(path + "/memories/" + segment(editing.id), { ...data, expectedVersion: editing.version }, "PATCH");
+        await reopen(undefined, { before: editing, version: saved.version });
+      } else {
+        await api(path + "/memories", data);
+        await reopen();
+      }
     });
   };
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-edit-memory]")) button.onclick = () =>
