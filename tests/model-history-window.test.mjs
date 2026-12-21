@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
+import { historyWindow, NativeHistory } from "../packages/agent-core/dist/history-window.js";
+import { localAdmin } from "../packages/persistence/dist/access.js";
+import { Store } from "../packages/persistence/dist/store.js";
+
+test("pressure reserves generation and headroom before the 80 percent ceiling", async t => {
+  assert.deepEqual(historyWindow("deepseek-flash", 1048576), { budget: 727040 * 3, retain: 126812 * 3 });
+  assert.equal(historyWindow("generic", 1000000).budget, 800000 * 3);
+  assert.equal(historyWindow("large", 2000000).budget, 2400000);
+  const policy = new NativeHistory({ compactContext: assert.fail, contextWindow: async () => 128000 });
+  const explicit = await policy.forModel({ id: "small" }, t.signal, 16384);
+  assert.equal(explicit.tokenBudget, 12288 * 3);
+  assert.equal(policy.tokenBudget, 32000);
+});
+
+test("per-Bot routes resolve native, provider and unknown windows independently", { timeout: 35000 }, async t => {
+  const { client } = await nativeProduct(t, () => answer("Received."), {
+    models: ["deepseek-flash", "gpt-4o", { id: "custom", context_length: 32768 }, { id: "unknown", context_length: -8 }],
+    apiEnv: { HYPERBOT_PROFILE: "minimal" },
+  });
+  const bot = await client.createBot("Analyst", "Review text.");
+  const chat = await client.createConversation(bot.id);
+  const snapshots = [];
+  for (const [modelId, budget] of [["deepseek-flash", 2181120], ["custom", 73728], ["unknown", 32000], ["gpt-4o", 288000]]) {
+    await client.updateBot(bot.id, { modelId });
+    const run = await client.sendMessage(chat.id, "Review the last entry.", randomUUID());
+    const result = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(result.state, "succeeded", result.error);
+    const snapshot = await client.runContext(run.id);
+    assert.equal(snapshot.tokenBudget, budget, modelId);
+    snapshots.push(snapshot);
+  }
+  assert.deepEqual(await client.runContext(snapshots[0].runId), snapshots[0]);
+});
+
+test("a 1.6 MB chat keeps its first and last exchange through a tool pause and cold restart", { timeout: 45000 }, async t => {
+  let chat, calls = 0;
+  const stack = await nativeProduct(t, body => {
+    const { call, results } = modelTurn(body);
+    const messages = JSON.stringify(body.messages);
+    assert(messages.includes("FIRST-86") && messages.includes("LAST-57"));
+    calls++;
+    return results.length ? answer("Restored.") : call("format", "ask_user", { question: "Format?", options: ["Text", "Markdown"] });
+  }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" }, configure({ database }) {
+    const store = new Store(database);
+    try {
+      const bot = store.createBot("Reviewer", "Check prior messages.");
+      store.setBotTool(bot.id, "ask_user", true);
+      chat = store.createConversation(bot.id, localAdmin.userId);
+      for (let i = 0; i < 40; i++) {
+        const { run } = store.enqueue(bot.id, chat.id, i ? "Update " + i : "FIRST-86", randomUUID(), localAdmin);
+        const lease = store.claim();
+        store.finish(run.id, "succeeded", "x".repeat(40000) + (i === 39 ? "LAST-57" : ""), null);
+        store.releaseRunLease(lease);
+      }
+    } finally { store.close(); }
+  } });
+  const run = await stack.client.sendMessage(chat.id, "Pick the output format.", randomUUID());
+  let state;
+  do {
+    await sleep(30, undefined, { signal: t.signal });
+    state = (await stack.client.getRun(run.id)).state;
+  } while (["queued", "running"].includes(state));
+  assert.equal(state, "waiting_user");
+  const [action] = await stack.client.listActions(run.id);
+  const { client } = await stack.boot({ replaceWorker: true });
+  assert.equal((await client.runContext(run.id)).modelHistory.history.length, 40);
+  await client.resolveAction(action.id, { decision: "answer", text: "Markdown" });
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Restored.");
+  assert.equal(calls, 2);
+});
+
+test("switching to a smaller window summarizes the prefix and keeps recent turns intact", { timeout: 35000 }, async t => {
+  const requests = [];
+  let summaries = 0;
+  const { client } = await nativeProduct(t, body => {
+    const text = JSON.stringify(body.messages);
+    requests.push(text);
+    if (body.messages.some(m => m.role === "system" && m.content.includes("Respond with TEXT ONLY"))) {
+
+      summaries++;
+      return answer("<summary>START-902 is the project identifier.</summary>");
+    }
+    return answer("Recorded.");
+  }, { models: ["gpt-4o", { id: "compact-route", context_window: 16384 }], apiEnv: { HYPERBOT_PROFILE: "minimal" } });
+  const bot = await client.createBot("Analyst", "Review text.");
+  const chat = await client.createConversation(bot.id);
+  const send = async input => {
+    const run = await client.sendMessage(chat.id, input, randomUUID());
+    const result = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(result.state, "succeeded", result.error);
+    return client.runContext(run.id);
+  };
+  await client.updateBot(bot.id, { modelId: "gpt-4o" });
+  for (let i = 0; i < 10; i++) await send((i ? "Note " + i : "START-902") + "x".repeat(3900));
+  const large = await send("END-346");
+  assert.equal(large.modelHistory.history.length, 10);
+  assert.equal(summaries, 0);
+  await client.updateBot(bot.id, { modelId: "compact-route" });
+  const small = await send("Check the identifier.");
+  assert.equal(small.tokenBudget, 36864);
+  assert.ok(small.estimatedTokens <= small.tokenBudget);
+  assert.match(small.modelHistory.historySummaries[0], /START-902/);
+  assert.equal(small.modelHistory.history.at(-1).input, "END-346");
+  assert.equal(summaries, 1);
+  assert.equal(requests.length, 13);
+  assert.ok(requests.every(text => text.includes("START-902")));
+  assert.ok(!requests.at(-2).includes("END-346"));
+  assert.ok(requests.at(-1).includes("END-346"));
+});

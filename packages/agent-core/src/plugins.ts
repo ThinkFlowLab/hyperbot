@@ -1,5 +1,6 @@
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
-import { agentServices, RollingSummary, type AgentCoreRuntime } from "@hyperbot/core";
+import { NativeHistory } from "./history-window.js";
+import { agentServices, type AgentCoreRuntime } from "@hyperbot/core";
 import { AgentCoreMemoryCapture } from "./memory-capture.js";
 import { AgentCoreMemoryRecall } from "./memory-recall.js";
 
@@ -9,7 +10,7 @@ export function agentPlugins(createRuntime: () => AgentCoreRuntime): readonly Hy
     { id: "agent-core", version: "1", provides: [runtime], activate(host) { host.provide(runtime, createRuntime()); } },
     { id: "agent-native-services", version: "1", provides: [nativeContext, nativeModels], requires: [runtime], activate(host) {
       const agent = host.require(runtime);
-      host.provide(nativeContext, new RollingSummary(agent.compactContext.bind(agent), "agent-core-full-compact", "1", 32_000));
+      host.provide(nativeContext, new NativeHistory(agent));
       host.provide(nativeModels, { list: agent.listModels.bind(agent) });
     } },
     { id: "agent-context", version: "1", provides: [context], requires: [nativeContext], activate(host) {
