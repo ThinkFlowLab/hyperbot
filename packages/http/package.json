@@ -17,6 +17,7 @@
     "@hyperbot/contracts": "workspace:*",
     "@hyperbot/core": "workspace:*",
     "@hyperbot/events": "workspace:*",
+    "@hyperbot/memory": "workspace:*",
     "@hyperbot/execution": "workspace:*",
     "@hyperbot/persistence": "workspace:*",
     "@hyperbot/runtime": "workspace:*",

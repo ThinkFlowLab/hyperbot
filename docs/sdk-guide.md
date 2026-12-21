@@ -274,6 +274,8 @@ Use `setMemoryUse(bot.id, false)` to pause Bot recall, history search and captur
 
 In an owner’s private conversation `read_bot_memory` returns a current note and revision provenance. `search_sessions` returns up to five matches (literal first, then optional Agent Core ranking of related excerpts on a multi-word miss) in other private conversations for the same caller, application and Bot by default. To recover a detail missing from the current chat after compaction, use `scope: "current"` on both `search_sessions` and `read_session_turn`. The latter accepts a turn ID and returns up to 4,000 Unicode code points per side. Continue with the same ID and scope, passing `next_offset` as `offset` until the response omits it. These tools require conversation history and local tools.
 
+Call `client.memoryProfile(bot.id)` to derive a profile from live Bot notes. The optional second argument is a group ID. Use `profile-constraint`, `profile-preference`, `profile-routine`, `profile-goal`, `profile-interest` or `profile-background` as a note tag to label the source. The profile groups repeated topics by source ID and counts distinct visible conversations. Repeated tags alone cannot establish a lasting preference. Editing or deleting a source changes the next projection.
+
 For a saved preference missing from the current context, the Worker prompts the Bot to search its notes first and narrow unrelated results using a distinctive term. An older conversation may contain a superseded preference.
 
 Use `runContext(run.id, attempt)` to inspect the selected history, compaction policy and recalled notes for an attempt. Applications providing their own history should follow the [trusted host execution contract](api.md#trusted-host-execution).

@@ -1,4 +1,4 @@
-import type { Memory } from "@hyperbot/contracts";
+import { profileDimensions, type Memory, type MemoryProfile, type ProfileDimension } from "@hyperbot/contracts";
 import type { MemoryRetriever, MemoryStore, ToolScope } from "@hyperbot/core";
 
 export const memoryText = (text: string): string => text.slice(0, 1_000).toWellFormed();
@@ -130,4 +130,48 @@ export function inAudience(note: Memory, groupId?: string | null, includeInactiv
   if (groupId && note.visibility !== "shared") return false;
   const audience = note.createdFrom?.groupId;
   return audience === undefined || (audience === groupId && note.visibility === "shared");
+}
+
+export function profileDimension(note: Memory): ProfileDimension | undefined {
+  return profileDimensions.find(kind => note.tags.includes(`profile-${kind}`));
+}
+
+/** Derive an extractive profile from live, versioned sources. No second copy to revoke. */
+export function projectMemories(entries: Iterable<Memory>, botId: string, groupId?: string,
+  conversationOf?: (runId: string) => string | undefined | null): MemoryProfile {
+  const dimensions: MemoryProfile["dimensions"] = [];
+  const origins = new Map<string, string>();
+  const topics = new Map<string, MemoryProfile["observations"][number]["sources"]>();
+  const facts: MemoryProfile["facts"] = [];
+  const preferences: MemoryProfile["preferences"] = [];
+  for (const note of entries) {
+    if (note.botId !== botId || !inAudience(note, groupId, true) || (groupId && note.visibility !== "shared")) continue;
+    const { id, version, text } = note;
+    const fact = note.updatedFrom.fact ?? note.createdFrom.fact;
+    if (fact) facts.push({ id, version, text, fact, recordedAt: note.updatedAt });
+    if (fact && fact.state !== "current") continue;
+    const runId = note.updatedFrom.runId;
+    const chat = runId && conversationOf?.(runId);
+    if (chat) origins.set(id, chat);
+    const kind = profileDimension(note);
+    if (kind) {
+      let bucket = dimensions.find(d => d.kind === kind);
+      if (!bucket) dimensions.push(bucket = { kind, sources: [] });
+      bucket.sources.push({ id, version, text });
+    }
+    if (kind === "preference" || (!kind && (note.pinned || note.tags.includes("captured")))) preferences.push({ id, version, text });
+    for (const topic of new Set(note.tags.map(tag => tag.trim().normalize("NFKC").toLowerCase()))) {
+      if (!topic || topic === "captured" || topic.startsWith("profile-")) continue;
+      const refs = topics.get(topic) ?? [];
+      refs.push({ id, version });
+      topics.set(topic, refs);
+    }
+  }
+  const observations = [...topics].filter(([, refs]) => refs.length > 1)
+    .map(([topic, sources]) => ({
+      topic, sources, conversations: new Set(sources.map(ref => origins.get(ref.id)).filter(Boolean)).size,
+    }))
+    .sort((a, b) => b.conversations - a.conversations || b.sources.length - a.sources.length);
+  facts.sort((a, b) => b.fact.effectiveAt.localeCompare(a.fact.effectiveAt));
+  return { dimensions, observations, facts, preferences };
 }
