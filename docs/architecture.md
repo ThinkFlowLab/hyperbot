@@ -103,13 +103,12 @@ original task and its context variables. Active steps keep their native
 cancellation controls. Failed steps can retain exception details until
 expiry. The host owns durable recovery across Worker restarts.
 
-In openJiuwen 0.1.21, the callback decorator and framework cache signature
-metadata by bound method. Keys can retain a finished Agent and its host
-client. The dedicated Worker clears both signature caches after each step.
-Concurrent callbacks
-can recompute the metadata. This cleanup does not change tool registrations
-or replay receipts. Recheck the cache and the Worker stream tests when
-upgrading Agent Core.
+The Worker and the Python SDK's optional goals dependency pin the same
+openJiuwen release. Version 0.1.23 caches callback signatures using the
+underlying function for bound methods, so the cache can release the owner.
+The Worker clears the two signature caches only on 0.1.21, which retained
+finished Agents and their host clients. Run the Worker stream tests when
+upgrading Agent Core to check owner lifetime and replay.
 
 The native Runner also holds registered callbacks. When a PersistentAgent
 stream closes, the Worker clears the outer DeepAgent and inner ReActAgent
@@ -181,7 +180,7 @@ Hyperbot keeps the native extraction, conflict checking, and ranking components 
 
 Jiuwen Agent Core PersistentAgent runs every Bot task. It keeps a stable session for each conversation and Bot, with a checkpoint per execution. Desktop tools return accessibility text, browser structure and screenshots. Image-capable models see tool images in their next model call. The host stores image data for the duration of the run so a paused task can resume after a restart.
 
-The `@hyperbot/agent-core` worker starts and resumes tasks through the PersistentAgent API. In openJiuwen 0.1.21, PersistentAgent builds a DeepAgent, which uses ReActAgent internally for the model and tool loop. Engine selection stays inside Agent Core. [PersistentAgent factory](https://github.com/openJiuwen-ai/agent-core/blob/v0.1.21/openjiuwen/harness/persistent_agent/factory.py#L53) · [DeepAgent engine construction](https://github.com/openJiuwen-ai/agent-core/blob/v0.1.21/openjiuwen/harness/deep_agent.py#L1309)
+The `@hyperbot/agent-core` worker starts and resumes tasks through the PersistentAgent API. In openJiuwen 0.1.23, PersistentAgent builds a DeepAgent, which uses ReActAgent internally for the model and tool loop. Engine selection stays inside Agent Core. [PersistentAgent factory](https://github.com/openJiuwen-ai/agent-core/blob/v0.1.23/openjiuwen/harness/persistent_agent/factory.py#L51) · [DeepAgent engine construction](https://github.com/openJiuwen-ai/agent-core/blob/v0.1.23/openjiuwen/harness/deep_agent.py#L1652)
 
 Agent Core applies its first-token and idle-token timeouts to model streams. Reasoning, answer text and tool call fragments count as model progress. The host refreshes its transport idle timer when it receives data from the worker. During quiet steps, the worker sends a negotiated NDJSON heartbeat every ten seconds. These heartbeats only refresh the transport timer.
 
