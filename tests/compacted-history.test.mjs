@@ -54,3 +54,63 @@ test("the Bot can recover a missing original after compaction within the current
   assert.equal(final.output, "ZX-199", final.error);
   assert.equal(helpers, 1);
 });
+
+test("prior chat search ranks a phrase miss without widening identity or explicit scope", { timeout: 35000 }, async t => {
+  const { answer, modelTurn, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  let chat, first;
+  const { client } = await nativeProduct(t, body => {
+    const { call, results } = modelTurn(body);
+    const query = "sapphire inventory";
+    if (!results.length) return call("now", "search_sessions", { query, scope: "current" });
+    const data = JSON.parse(results.at(-1).content);
+    if (results.length === 1) {
+      assert.deepEqual(data.turns, []);
+      return call("old", "search_sessions", { query, until: "2000-01-01" });
+    }
+    if (results.length === 2) {
+      assert.deepEqual(data.turns, []);
+      return call("other", "search_sessions", { query });
+    }
+    assert.deepEqual(data.turns.map(turn => turn.id), [first]);
+    assert.equal(data.match, "related");
+    assert.match(data.guidance, /Verify/);
+    return answer("Recovered");
+  }, { configure({ database }) {
+    const store = new Store(database);
+    try {
+      function seed(bot) {
+        const c = store.createConversation(bot.id, localAdmin.userId);
+        const { run } = store.enqueue(bot.id, c.id, "sapphire stock inventory", randomUUID(), localAdmin);
+        const lease = store.claim();
+        store.finish(run.id, "succeeded", "Stock count confirmed.", null);
+        store.releaseRunLease(lease);
+        return run.id;
+      }
+      const bot = store.createBot("Guide", "Assist.");
+      seed(store.createBot("Other", "Assist."));
+      first = seed(bot);
+      chat = store.createConversation(bot.id, localAdmin.userId);
+    } finally { store.close(); }
+  } });
+  const run = await client.sendMessage(chat.id, "Find the stock count", randomUUID());
+  assert.equal((await client.waitForRun(run.id)).output, "Recovered");
+});
+
+test("history ranking is optional and cannot override literal results or swallow cancellation", async () => {
+  const { search } = await import("../packages/session-search/dist/rank.js");
+  const ac = new AbortController();
+  const hit = { id: "1", input: "blue", output: "sky" };
+  const filter = { query: "blue sky" };
+  const rankMemory = async () => { throw new Error("offline"); };
+  const find = (_, f) => f.query === "blue" ? [hit] : [];
+  assert.deepEqual(await search(find, undefined, "run", filter, ac.signal), { turns: [] });
+  assert.deepEqual(await search(find, { rankMemory }, "run", filter, ac.signal), { turns: [] });
+  assert.deepEqual(await search(() => [hit], { rankMemory }, "run", filter, ac.signal), { turns: [hit] });
+  let revoked = false;
+  const delayed = await search((run, f) => revoked ? [] : find(run, f), {
+    rankMemory: async () => { revoked = true; return [0]; },
+  }, "run", filter, ac.signal);
+  assert.deepEqual(delayed.turns, []);
+  await assert.rejects(search(find, { rankMemory: async () => { ac.abort(); return [0]; } },
+    "run", filter, ac.signal), { name: "AbortError" });
+});
