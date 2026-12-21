@@ -1452,7 +1452,7 @@ async function perform(button: HTMLButtonElement) {
         if (thread === current) { pruneMentions(current); drawHeader(current); drawMentions(current); showMembers(current); }
       }
       break;
-    case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user, profileChanged); break;
+    case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user, profileChanged, overview.bots); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
     case "copy-code": {

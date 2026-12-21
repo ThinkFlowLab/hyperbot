@@ -30,8 +30,8 @@ export type ConversationDetails =
   | (Conversation & { kind: "private"; ownerId: string; workspaceId: string })
   | (Group & { kind: "group"; workspaceId: string });
 export type MemoryVisibility = "private" | "shared";
-export interface OwnerMemory { capture: boolean | null; preference: string }
-export interface OwnerMemoryEdit { capture?: boolean; preference?: string }
+export interface OwnerMemory { preferenceBotIds?: string[]; capture: boolean | null; preference: string }
+export interface OwnerMemoryEdit { preferenceBotIds?: string[] | null; capture?: boolean; preference?: string }
 export interface MemorySettings { tags?: string[]; visibility?: MemoryVisibility; pinned?: boolean }
 export interface MemoryEdit extends MemorySettings { text?: string; expectedVersion?: number }
 export interface MemorySource {

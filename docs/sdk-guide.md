@@ -271,6 +271,12 @@ application. Capture extracts separate Bot notes. It never writes the shared
 preference. Use the [owner policy](api.md#owner-memory) to pause capture
 without deleting existing notes.
 
+Pass `preferenceBotIds: [bot.id]` to `updateOwnerMemory` for a shared preference
+limited to selected owned private Bots (at most 100). An empty array pauses sharing.
+Use `null` for all private Bots. Omission retains the current audience. Eligibility
+is rechecked when a task resumes. Group membership and Bot sharing always disqualify
+the recipient. Other notes remain independent.
+
 ```ts
 await client.updateOwnerMemory({ capture: true, preference: "Use metric units." });
 await client.setMemoryCapture(bot.id, false); // Exclude one Bot from capture.

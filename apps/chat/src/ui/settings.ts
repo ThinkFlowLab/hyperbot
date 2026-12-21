@@ -23,7 +23,7 @@ async function encodeAvatar(file: File) {
   } finally { image.close(); }
 }
 
-export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
+export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
   const path = `/api/bots/${segment(botId)}`;
   const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
   const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
@@ -39,7 +39,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       return undefined;
     }),
   ]);
-  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, memoryId, view.dataset.activePanel, previous);
+  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, memoryId, view.dataset.activePanel, previous);
   const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
   const visibility = (item: Memory) => item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
@@ -70,6 +70,12 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
         <form id="owner-memory"><label>Preference shared with my private Bots
           <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
+          <label>Share this preference with<select name="audience"><option value="all">All my private Bots</option>
+            <option value="selected" ${owner.preferenceBotIds ? "selected" : ""}>Selected private Bots</option></select></label>
+          <fieldset id="selected-bots" ${owner.preferenceBotIds ? "" : "hidden"}><legend>Only while private</legend>
+            ${bots.filter(item => !item.shared).map(item => `<label class="inline-form">
+              <input type="checkbox" name="recipient" value="${h(item.id)}" ${owner.preferenceBotIds?.includes(item.id) ? "checked" : ""}>
+              ${h(item.name)}</label>`).join("")}</fieldset>
           <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
           <button type="submit">Save shared preference</button></form></details>` : ""}
       ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
@@ -176,10 +182,13 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     finally { globalBox.disabled = false; }
   };
   const shared = dialog.querySelector<HTMLFormElement>("#owner-memory");
+  const audience = shared?.querySelector<HTMLSelectElement>("[name=audience]");
+  if (audience) audience.onchange = () => { $("#selected-bots", view).hidden = audience.value !== "selected"; };
   if (shared) shared.onsubmit = event => {
     event.preventDefault();
     void submitted(shared, async () => {
-      await api("/api/me/memory", { preference: formValues(shared)("preference") }, "PATCH");
+      const preferenceBotIds = audience?.value === "selected" ? new FormData(shared).getAll("recipient") : null;
+      await api("/api/me/memory", { preference: formValues(shared)("preference"), preferenceBotIds }, "PATCH");
       notice("Shared preference saved.");
     });
   };
