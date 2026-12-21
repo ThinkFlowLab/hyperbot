@@ -69,7 +69,7 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       - name: Compare private history cache usage on the nightly schedule
         if: github.event_name == 'schedule' && steps.availability.outputs.available == 'true'
-        run: node --test tests/live/history-prefix.test.mjs
+        run: node --test tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_LIVE_HISTORY_PREFIX: "1"

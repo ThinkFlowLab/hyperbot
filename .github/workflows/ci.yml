@@ -229,7 +229,7 @@ jobs:
           if-no-files-found: error
       - name: Compare both history layouts against a local model
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node --test tests/live/history-prefix.test.mjs
+        run: node --test tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_LIVE_HISTORY_PREFIX: "0"
