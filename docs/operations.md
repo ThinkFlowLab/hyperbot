@@ -243,6 +243,13 @@ Verify the unpacked server with `NODE_PATH` unset so global modules cannot affec
 
 Candidate CI evidence must come from a successful push of the exact commit to `main` in this repository. A candidate waits for an in-progress main CI. Failed CI blocks publication. If the run or its required artifacts are unavailable, the candidate runs a full CI. The packaged-install job can build concurrently and publication still requires all gates. For a release, five overlapping HX results link back to the original Chat or headless JUnit record. In scheduled integration, Chat supplies HX-01 and HX-05 from that night's run and the advanced suites execute HX-47, HX-54 and HX-56 themselves.
 
+The daily release helper matches the two successful L4 schedules by
+repository, main commit and date in Asia/Shanghai. It increments the highest
+stable Git tag's patch number and prepares the package manifests and install
+guide on a separate release commit. Retrying the same date reuses its version.
+Run `python tests/support/nightly-release.test.py` to check this locally
+in a disposable repository without publishing anything.
+
 To publish a version, dispatch the release workflow on main with the matching package version in `publish_version`. The release gate checks the archived server, separately installed SDK, prior SDK and independently built extensions. Publication attaches the verified archives, individual SDK packages and checksum manifest to the tested commit. Leaving the version input empty produces a candidate.
 
 The read-only release gate renders candidate evidence after the checks pass.
