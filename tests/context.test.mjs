@@ -1,3 +1,4 @@
+import { historyOf } from "./support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -20,7 +21,7 @@ test("context strategies enforce the history budget, persist provenance, and pro
   const calls = [];
   const model = await startFakeModel(t, (body, response) => {
     const raw = body.messages.findLast(({ role }) => role === "user")?.content;
-    const context = raw.startsWith("{") ? JSON.parse(raw) : { current_request: raw };
+    const context = raw.startsWith("{") ? { ...JSON.parse(raw), ...historyOf(body.messages) } : { current_request: raw };
     calls.push({ body, context });
     const answer = { role: "assistant", content: "Received." };
     if (context.current_request === "Ask me for the deliverable format first" && !body.messages.some(({ role }) => role === "tool")) {
@@ -396,8 +397,7 @@ test("a short private reply follows the preceding assistant turn across a native
     modelReply(response, body, message, { id: `followup-${calls.length}`, model: "followup-fixture" });
   });
   const workerToken = "followup-worker-token-local";
-  const worker = await spawnWorker(t, workerToken, { name: "followup-fixture", url: upstream.url, key: "loopback-fixture" },
-    { HYPERBOT_WORKER_HISTORY_PREFIX: "1" });
+  const worker = await spawnWorker(t, workerToken, { name: "followup-fixture", url: upstream.url, key: "loopback-fixture" });
   const token = "followup-owner-token-local";
   const store = new Store(join(directory, "state.sqlite"));
   const api = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),

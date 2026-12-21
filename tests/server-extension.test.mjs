@@ -1,3 +1,4 @@
+import { historyOf } from "./support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -262,7 +263,7 @@ test("HX-47 restarting with replacement plugins preserves grants and binds appro
   const requests = [];
   const model = await startFakeModel(t, (body, response) => {
     const input = body.messages.findLast(({ role }) => role === "user").content;
-    const context = input.startsWith("{") ? JSON.parse(input) : { current_request: input };
+    const context = input.startsWith("{") ? { ...JSON.parse(input), ...historyOf(body.messages) } : { current_request: input };
     requests.push({ body, context });
     const reply = body.messages.findLast(({ role }) => role === "tool");
     let answer = { role: "assistant", content: "Task finished." };

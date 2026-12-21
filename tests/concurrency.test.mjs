@@ -1,3 +1,4 @@
+import { historyOf } from "./support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
@@ -104,7 +105,7 @@ test("Agent Core models overlap across Bots at the configured limit and preserve
       return;
     }
     const raw = messages.at(-1).content;
-    const context = raw.startsWith("{") ? JSON.parse(raw) : { current_request: raw };
+    const context = raw.startsWith("{") ? { ...JSON.parse(raw), ...historyOf(body.messages) } : { current_request: raw };
     const bot = messages.find(({ role }) => role === "system").content.match(/Agent (Alpha|Beta|Gamma) handles this input/)?.[1];
     const key = `${context.current_request}:${bot}`;
     const handle = { context, messages, closed: false, completed: false };

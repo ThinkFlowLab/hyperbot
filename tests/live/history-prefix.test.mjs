@@ -40,7 +40,14 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
     try {
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
       const split = body.messages.some(m => m.role === "user" && m.content?.startsWith("Historical background only:\n"));
-      assert.equal(split, turn.split);
+      assert.equal(split, turn.followup, "Production must send the default history prefix");
+      if (split && !turn.split) {
+        // Only the test relay reconstructs the historical control layout.
+        const [history] = body.messages.splice(-3, 1);
+        const current = body.messages.at(-1);
+        const { current_request, bot_notes } = JSON.parse(current.content);
+        current.content = JSON.stringify({ current_request, ...JSON.parse(history.content.split("\n")[1]), bot_notes });
+      }
       const messages = JSON.stringify(body.messages);
       assert(messages.includes(turn.marker) && messages.includes(turn.expected));
       if (!live) fixtureTurn = turn;
@@ -59,7 +66,7 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
     const tokens = { api: randomUUID(), worker: randomUUID() };
     const quiet = { includeDiagnostics: false };
     const worker = await spawnWorker(t, tokens.worker, { name, url: origin + "/v1", key },
-      { HYPERBOT_WORKER_HISTORY_PREFIX: String(enabled), DEEPSEEK_API_KEY: "" }, undefined, quiet);
+      { DEEPSEEK_API_KEY: "" }, undefined, quiet);
     const api = await spawnApi(t, worker, tokens, join(folder, "test.sqlite"),
       { DEEPSEEK_API_KEY: "", HYPERBOT_MODEL_KEY: "" }, quiet);
     clients.push(new HyperbotClient(api.address, tokens.api));
@@ -67,15 +74,15 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
 
   const rows = [];
   for (const pair of [0, 1]) {
-    const marker = randomBytes(8).toString("hex");
-    const codes = Array.from({ length: 150 }, () => randomBytes(4).toString("hex"));
-    const table = codes.map((code, i) => "Row " + i + " = " + code).join("\n");
-    const tasks = [
-      ["Table " + marker + "\n" + table + "\nReply only with READY to acknowledge the table.", "READY"],
-      ["Return just the code at row 27 of the table.", codes[27]],
-      ["Return just the code at row 119 of the table.", codes[119]],
-    ];
     for (const enabled of [pair, 1 - pair]) {
+      const marker = randomBytes(8).toString("hex");
+      const codes = Array.from({ length: 150 }, () => randomBytes(4).toString("hex"));
+      const table = codes.map((code, i) => "Row " + i + " = " + code).join("\n");
+      const tasks = [
+        ["Table " + marker + "\n" + table + "\nReply only with READY to acknowledge the table.", "READY"],
+        ["Return just the code at row 27 of the table.", codes[27]],
+        ["Return just the code at row 119 of the table.", codes[119]],
+      ];
       const client = clients[enabled];
       const bot = await client.createBot("Clerk", "Answer from this chat. Return only the requested value.",
         { enabledTools: [] });
@@ -83,7 +90,7 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
       const turns = [];
       for (const [input, expected] of tasks) {
         if (live && turns.length === 2) await sleep(5000);
-        pending = { marker, expected, split: Boolean(enabled && turns.length) };
+        pending = { marker, expected, followup: turns.length > 0, split: Boolean(enabled && turns.length) };
         const run = await client.sendMessage(chat.id, input, randomUUID());
         const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(40_000));
         assert.equal(result.state, "succeeded", "History comparison stopped before delivery");
@@ -96,5 +103,7 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
     }
   }
   assert.equal(calls, 12);
+  const last = rows.filter(r => r.enabled).reduce((n, r) => n + r.final.cached, 0);
+  assert.ok(last > 0, "Neither warmed history reported any cached tokens");
   t.diagnostic(JSON.stringify({ live, model: name, calls, rows }));
 });

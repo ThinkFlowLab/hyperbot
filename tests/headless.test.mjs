@@ -1,3 +1,4 @@
+import { historyOf } from "./support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { randomUUID } from "node:crypto";
@@ -119,7 +120,7 @@ test("pure SDK deployment executes via Agent Core, isolates context and replays 
   assert.deepEqual(await Array.fromAsync(client.events(first.id, events.at(-1).id)), []);
   assert.equal((await client.listRuns(conversation.id)).length, 2);
   assert.deepEqual(JSON.parse(upstreamRequests[0].messages.at(-1).content).bot_notes, ["apples from orchard"]);
-  assert.deepEqual(JSON.parse(upstreamRequests[1].messages.at(-1).content).prior_turns,
+  assert.deepEqual(historyOf(upstreamRequests[1].messages).prior_turns,
     [{ input: "first apples", output: "reply-1" }]);
 
   const other = await client.createRun(b.id, "other apples", randomUUID());
