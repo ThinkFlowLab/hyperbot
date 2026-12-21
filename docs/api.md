@@ -434,6 +434,21 @@ crosses Bots. Clear it with an empty string. Shared Bots, group members,
 other applications, automation and hosted executions cannot retrieve this
 preference. Existing Bot notes and revisions remain separate.
 
+An optional `preferenceBotIds` array restricts the preference to selected
+owned private Bots. Omission retains the current list, `[]` disables sharing
+and `null` resets the audience to all eligible Bots. A duplicate, unknown or
+foreign ID, or more than 100 IDs, returns `invalid_owner_memory`.
+
+New Chat Bots use `personalCapture: true` when the owner leaves learning
+checked. Omit the field for SDK inheritance or pass false to opt out. Owner
+opt-out always wins. The choice participates in creation idempotency.
+
+`PUT /v1/bots/:id/memory-use` accepts `{"enabled":false}` from the human
+owner to pause Bot access to saved notes and past sessions. GET returns the
+current switch. Direct owner management remains available. See the
+[SDK guide](sdk-guide.md#private-bot-preferences) and
+[memory evaluation](memory-evaluation.md).
+
 ### Saved location
 
 Location is off by default. A human Bot owner with the Bots scope can use
