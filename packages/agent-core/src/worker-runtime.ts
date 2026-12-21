@@ -455,7 +455,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
     const json = JSON.stringify(body);
     const audio = path === "read-attachment" && "format" in body && (body.format === "mp3" || body.format === "wav");
     const startedAt = Date.now();
-    const deadline = isStep ? undefined : AbortSignal.timeout(path === "review-memory" ? 20_000 : path === "extract-memory" ? 27_000 : path === "compact-context" ? 23_000 : path === "read-webpage" ? 24_000 : path === "download-public-file" ? 23_000 : audio ? 124_000 : path === "read-attachment" ? 21_000 : path === "load-skill" ? 7_000
+    const deadline = isStep ? undefined : AbortSignal.timeout(path === "review-memory" ? 20_000 : path === "extract-memory" ? 27_000 : path === "compact-context" ? 258_000 : path === "read-webpage" ? 24_000 : path === "download-public-file" ? 23_000 : audio ? 124_000 : path === "read-attachment" ? 21_000 : path === "load-skill" ? 7_000
         : path === "mcp-call" || path === "mcp-read-resource" ? 23_000
         : path === "mcp-discover" || path === "mcp-discover-resources" ? 13_000
         : path === "continuation" && executionId ? Math.max(8_000, controlBudgetMs() + 2_000) : 2_000);

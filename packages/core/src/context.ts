@@ -22,6 +22,8 @@ export type SummarizeContext = (input: Readonly<{
 
 export interface ContextCompressor extends ContextStrategy {
   readonly reuseSummary?: true;
+  /** Checkpoints must fit intact. Only private portable checkpoints may cross model routes. */
+  readonly checkpoint?: Readonly<{ portable?: boolean; summaryModelId?: string; timeoutMs?: number }>;
   readonly historyLimit?: number;
   forModel?(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest): Promise<ContextCompressor>;
   readonly tokenBudget?: number;
@@ -102,7 +104,7 @@ export class RollingSummary implements ContextCompressor {
 
   constructor(private summarize: SummarizeContext, readonly id = "rolling-summary", readonly version = "1",
               readonly tokenBudget?: number, readonly minimumRecentTurns = 2, readonly historyLimit = 32,
-              private readonly retainBytes?: number) {
+              private readonly retainBytes?: number, readonly checkpoint?: ContextCompressor["checkpoint"]) {
     this.recent = new RecentTurns(undefined, historyLimit);
     if (!Number.isInteger(minimumRecentTurns) || minimumRecentTurns < 1 || minimumRecentTurns > maximumFragments - 4) {
       throw new Error("Minimum recent turns must be an integer from 1 to 4");
@@ -154,7 +156,11 @@ export class RollingSummary implements ContextCompressor {
     const tail = newer.slice(-(limit - slots));
     const keep: ContextFragment[] = [];
     const floor = this.retainBytes ?? Math.ceil(budget * 0.16);
-    const protectedTail = this.recent.compact(tail, budget - 128);
+    // Reserve room for an intact checkpoint before committing the exact tail.
+    // Keep the most recent exchange even if that leaves less digest space.
+    const reserve = this.checkpoint ? summaryBudget + 32 : 128;
+    let protectedTail = this.recent.compact(tail, budget - reserve);
+    if (!protectedTail.length && this.checkpoint) protectedTail = this.recent.compact(tail.slice(-1), budget - 128);
     while (keep.length < protectedTail.length && (keep.length < this.minimumRecentTurns ||
         estimateContextTokens(materializeContext(tail, keep)) < floor)) {
       keep.unshift(protectedTail[protectedTail.length - keep.length - 1]!);
@@ -165,7 +171,8 @@ export class RollingSummary implements ContextCompressor {
     const target = retained + 128 <= softTarget ? softTarget : budget;
     // Validate the entire saved prefix before bounding the raw helper batch.
     // A verified digest remains one message even after hundreds of exchanges.
-    const sources = newer.slice(0, newer.length - keep.length).slice(-maxRollingSummarySources);
+    const prefix = newer.slice(0, newer.length - keep.length);
+    const sources = this.checkpoint ? prefix : prefix.slice(-maxRollingSummarySources);
     // Only compact the old prefix. A saved digest replaces its original
     // sources in the comparison, just as it does in the helper request.
     const sourceIds = [...(previous?.sourceIds ?? []), ...sources.map(({ id }) => id)];
@@ -179,9 +186,27 @@ export class RollingSummary implements ContextCompressor {
     const digestCost = (text: string) => estimateContextTokens({ history: [], historySummaries: [text] });
     const input = { previous, sources, budget: Math.min(summaryBudget, target - retained - 32),
       ...(model && { model }), ...(usageHost && { usageHost }) };
-    const text = (!sources.length && previous ? previous.text : await this.summarize(input, signal)).trim();
+    // A resumed window can span more than one Worker request. Fold from
+    // the oldest source so none of the verified prefix silently disappears.
+    let carry = previous;
+    for (let i = 0; i < sources.length; i += maxRollingSummarySources) {
+      const chunk = sources.slice(i, i + maxRollingSummarySources);
+      signal?.throwIfAborted();
+      const value = (await this.summarize({ ...input, previous: carry, sources: chunk }, signal)).trim();
+      if (!value || (this.checkpoint && value.length > 4_000)) throw new Error("Invalid history checkpoint");
+      carry = { kind: "summary", text: value, sourceIds: [...(carry?.sourceIds ?? []), ...chunk.map(s => s.id)] };
+    }
+    const text = carry?.text.trim();
     signal?.throwIfAborted();
     if (!text) throw new Error("Context summarizer returned an empty result");
+    if (this.checkpoint) {
+      const selection = [{ kind: "summary" as const, sourceIds, text }, ...keep];
+      if (text.length > summaryBudget || estimateContextTokens(materializeContext(history, selection)) > budget) {
+        throw new Error("Complete history checkpoint does not fit");
+      }
+      if (sources.length && digestCost(text) >= before) return exact;
+      return selection;
+    }
     let lower = 1;
     let upper = Math.min(text.length, summaryBudget);
     while (lower <= upper) {

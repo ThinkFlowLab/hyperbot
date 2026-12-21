@@ -698,7 +698,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 from context_compaction import PROCESSOR, compact_history
                 native = compact_history(request, self.runtime.selected_name(request.model), self.runtime.api_base,
                                          self.runtime.api_key, capacity=self.runtime.context_window(request.model))
-                output = self.await_worker(asyncio.wait_for(native, timeout=21), 22)
+                # The inner processor limits each batch to 21 seconds.
+                # Keep the overall deadline independent of the call allowance.
+                timeout = 255 if request.layout and request.usageHost and not request.usageHost.modelConnection else 21
+                output = self.await_worker(asyncio.wait_for(native, timeout=timeout), timeout + 1)
                 response = CompactContextReply(protocol=1, runId=request.runId, output=output, processor=PROCESSOR)
             elif isinstance(request, MemoryExtractionRequest):
                 from memory_extraction import extract_preferences
