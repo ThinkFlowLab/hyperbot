@@ -1190,6 +1190,7 @@ function newEntry(kind: "bot" | "group") {
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
     <label>Name<input name="name" required maxlength="100" autocomplete="off"></label>
     ${bot ? '<label>Bot instructions<textarea name="instructions" rows="4" required maxlength="4000" placeholder="What should this bot do?"></textarea></label>' : ""}
+    ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
     <button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></form>`);
   const form = $<HTMLFormElement>("#new-entry");
   form.onsubmit = (event) => {
@@ -1199,8 +1200,9 @@ function newEntry(kind: "bot" | "group") {
       if (bot) {
         const name = get("name");
         const instructions = get("instructions");
-        const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare([overview.user.id, name, instructions]) : undefined;
-        const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key });
+        const personalCapture = form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
+        const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare([overview.user.id, name, instructions, String(personalCapture)]) : undefined;
+        const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, personalCapture });
         if (pending) pendingBotCreations.complete(pending);
         const index = overview.bots.findIndex(({ id }) => id === entry.id);
         if (index === -1) overview.bots.push(entry);
