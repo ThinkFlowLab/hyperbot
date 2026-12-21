@@ -56,8 +56,8 @@ class OfficialGaiaScoringTest(unittest.TestCase):
     def test_purpose_costs_require_complete_matching_sdk_buckets(self):
         costs = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["purpose_costs"]
         unit = dict(calls=1, measuredCalls=1, inputTokens=10, cachedInputTokens=3, outputTokens=2)
-        totals = {key: value * 4 for key, value in unit.items()}
-        purposes = ["agent", "context_compaction", "reply_opening", "memory_capture"]
+        purposes = ["agent", "context_compaction", "reply_opening", "memory_capture", "memory_consolidation"]
+        totals = {key: value * len(purposes) for key, value in unit.items()}
         buckets = [dict(unit, key=key) for key in purposes]
         result = costs(totals, buckets)
         for key in purposes:
@@ -67,10 +67,10 @@ class OfficialGaiaScoringTest(unittest.TestCase):
                         [dict(totals, key="agent", cachedInputTokens=None)],
                         [dict(totals, key="agent", outputTokens=9)],
                         [dict(totals, key="agent", measuredCalls=3)],
-                        [dict(unit, key="agent")] * 4,
+                        [dict(unit, key="agent")] * len(purposes),
                         [dict(unit, key="agent", measuredCalls=True), *buckets[1:]]]:
-            self.assertEqual(list(costs(totals, invalid).values()), [None] * 8)
-        self.assertEqual(list(costs(dict(totals, cachedInputTokens=None), buckets).values()), [None] * 8)
+            self.assertEqual(list(costs(totals, invalid).values()), [None] * (len(purposes) * 2))
+        self.assertEqual(list(costs(dict(totals, cachedInputTokens=None), buckets).values()), [None] * (len(purposes) * 2))
 
     def test_page_extracts_need_complete_consistent_coverage(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["page_diagnostics"]

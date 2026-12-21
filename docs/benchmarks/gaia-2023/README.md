@@ -52,7 +52,7 @@ comparison. These categories do not identify a specific provider error.
 
 For each task in `scores.csv`, compare `agent_calls` and
 `agent_weighted_tokens` with the same two metrics for `context_compaction`,
-`memory_capture` and `reply_opening`. Each pair comes from one purpose in
+`memory_capture`, `memory_consolidation` and `reply_opening`. Each pair comes from one purpose in
 the SDK run usage report. It counts admitted model requests and applies
 the same input, cache and output weights as the task total. These columns
 partition that total. Adding them to it would double-count the work.

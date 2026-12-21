@@ -95,7 +95,7 @@ def usage_gap(usage, cost):
 
 
 def purpose_costs(usage, buckets):
-    purposes = ("agent", "context_compaction", "memory_capture", "reply_opening")
+    purposes = ("agent", "context_compaction", "memory_capture", "memory_consolidation", "reply_opening")
     missing = {f"{key}_{metric}": None for key in purposes for metric in ("calls", "weighted_tokens")}
     if not isinstance(buckets, list) or not buckets or len(buckets) > len(purposes):
         return missing

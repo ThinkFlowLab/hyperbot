@@ -231,6 +231,9 @@ test("scratch access is scoped to the current lease and private conversation", t
   const op = (claim, body) => store.helperBudgetOperation({ claim }, body);
   const left = next(first), right = next(second);
   assert.equal(op(left, put), true);
+  const grant = { claim: left, purpose: "memory_consolidation" };
+  assert.equal(store.helperBudgetOperation(grant, get), undefined);
+  assert.equal(store.helperBudgetOperation(grant, put), undefined);
   assert.deepEqual(op(left, get), data);
   assert.equal(op(left, { ...get, key: "foreign" }), undefined);
   assert.equal(op(left, { ...put, data: { ...data, data: "x".repeat(32001) } }), false);
