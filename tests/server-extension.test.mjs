@@ -286,7 +286,8 @@ test("HX-47 restarting with replacement plugins preserves grants and binds appro
   const launch = (options = {}) => start(t, process.execPath, "apps/server/dist/main.js", {
     HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_TOKEN: workerToken,
     HYPERBOT_WORKER_URL: worker.address, HYPERBOT_DB: dbPath,
-    HYPERBOT_PROFILE: "application", ...options,
+    // Compare the same explicitly installed tool catalog across every restart.
+    HYPERBOT_DOCKER_COMMAND: join(directory, "no-docker"), HYPERBOT_PROFILE: "application", ...options,
   }, "Hyperbot API listening at ");
   const finish = (client, runId) => client.waitForRun(runId, undefined, AbortSignal.timeout(8_000));
   let host = await launch();

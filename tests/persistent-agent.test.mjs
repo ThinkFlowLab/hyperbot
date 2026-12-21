@@ -117,7 +117,8 @@ test("native PersistentAgent commits its window and output before the Worker res
   }), () => { releaseLostReply.resolve(); releasePausedReply.resolve(); });
   const startHost = () => start(t, process.execPath, "apps/server/dist/main.js", {
     HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: nodeToken, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: proxy,
-    HYPERBOT_DB: path,
+    // The test asserts the exact built-in tool set before any optional providers are installed.
+    HYPERBOT_DB: path, HYPERBOT_DOCKER_COMMAND: join(dirname, "no-docker"),
   }, "Hyperbot API listening at ");
   let host = await startHost();
   let client = new HyperbotClient(host.address, nodeToken);
@@ -780,7 +781,10 @@ for (const persisted of [false, true]) test(persisted
   const workerToken = randomUUID();
   const apiToken = randomUUID();
   const worker = await spawnWorker(t, workerToken, { name: modelName, url: model.url, key: "loopback-fixture" });
-  const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, path, { HYPERBOT_PROFILE: profile });
+  const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, path, {
+    // Keep the 3072-token fixture independent of locally installed sandbox schemas.
+    HYPERBOT_PROFILE: profile, HYPERBOT_DOCKER_COMMAND: join(directory, "no-docker"),
+  });
   const client = new HyperbotClient(host.address, apiToken);
   const bot = await client.createBot("Window test", "Read the fixture and finish.");
   await client.setBotTool(bot.id, toolName, true);
@@ -860,7 +864,10 @@ test("host effect=read tool results are not must-keep at native window rollover"
   const workerToken = randomUUID();
   const apiToken = randomUUID();
   const worker = await spawnWorker(t, workerToken, { name: modelName, url: model.url, key: "loopback-fixture" });
-  const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, path, { HYPERBOT_PROFILE: profile });
+  const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, path, {
+    // Keep the 3072-token fixture independent of locally installed sandbox schemas.
+    HYPERBOT_PROFILE: profile, HYPERBOT_DOCKER_COMMAND: join(directory, "no-docker"),
+  });
   const client = new HyperbotClient(host.address, apiToken);
   const bot = await client.createBot("Host read window", "Search literature and finish.");
   await client.setBotTool(bot.id, toolName, true);
