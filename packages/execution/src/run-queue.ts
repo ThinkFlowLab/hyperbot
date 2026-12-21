@@ -427,30 +427,33 @@ export class Queue {
       : delegatedInput ?? run.input;
     const greeting = !hosted && this.replyPacing === "adaptive-v1" && !run.groupId && !run.triggerSource
       && !context.quotedMessage && !context.inputArtifacts?.length && isStandaloneGreeting(input);
-    const rolling = greeting ? undefined : this.contexts.rollingStrategy;
+    const contexts = model && !greeting && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
+      ? await this.contexts.forModel(model, signal, typeof this.nativeWindowTokens === "number" ? this.nativeWindowTokens : undefined)
+      : this.contexts;
+    const rolling = greeting ? undefined : contexts.rollingStrategy;
     const { history, previous } = hosted ? { history: this.store.historyBefore(run) } : this.store.features.enabled("context-history")
-      ? rolling ? this.store.rollingHistoryBefore(run, rolling) : { history: this.store.historyBefore(run) }
+      ? rolling ? this.store.rollingHistoryBefore(run, rolling, contexts.historyLimit) : { history: this.store.historyBefore(run) }
       : { history: [] };
     const hostWindow = hosted?.context.windowTokens;
     // A hosted caller owns the choice to import history into a native window.
     const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
     const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
       && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
-      ? this.contexts.draftFollowup(input, history) : undefined;
+      ? contexts.draftFollowup(input, history) : undefined;
     const usesContextCompressor = !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
     const budget = usesContextCompressor ? this.agentState?.openBudget({ claim: run }) : undefined;
     if (hosted && !hostWindow && !this.store.features.enabled("context-history") && history.length > 8) {
       throw new Error("host_context_history_unavailable");
     }
-    const hostedContext = hosted && hostWindow ? this.contexts.supplied([], hosted.context.revision)
+    const hostedContext = hosted && hostWindow ? contexts.supplied([], hosted.context.revision)
       : hosted && this.store.features.enabled("context-history")
-      ? await this.contexts.build(history, signal,
+      ? await contexts.build(history, signal,
         (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
         .finally(() => budget?.close())
-      : hosted ? this.contexts.supplied(history, hosted.context.revision) : undefined;
+      : hosted ? contexts.supplied(history, hosted.context.revision) : undefined;
     const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
-      : draft ?? (greeting ? this.contexts.recentForGreeting(history)
-      : await this.contexts.build(history, signal,
+      : draft ?? (greeting ? contexts.recentForGreeting(history)
+      : await contexts.build(history, signal,
         (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
         .finally(() => budget?.close()));
     const { modelHistory, snapshot } = builtContext;

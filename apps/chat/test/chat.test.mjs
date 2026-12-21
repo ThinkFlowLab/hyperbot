@@ -353,10 +353,11 @@ test("a standalone greeting in a long private chat can answer without waiting fo
   assert(!model.modes.slice(before + 1).some(({ type }) => type === "compaction"));
 
   await send("Background " + "長".repeat(11_000));
-  const beforeOverflow = model.modes.length;
-  const compacted = await send("Summarize the long background.");
-  assert.equal(compacted.fragments[0].kind, "summary");
-  assert(model.modes.slice(beforeOverflow).some(({ type }) => type === "compaction"));
+  const beforeSummary = model.modes.length;
+  const retained = await send("Summarize the long background.");
+  assert.equal(retained.tokenBudget, 727_040 * 3);
+  assert.equal(retained.modelHistory.history.at(-1).input, "Background " + "長".repeat(11_000));
+  assert(!model.modes.slice(beforeSummary).some(({ type }) => type === "compaction"));
 
   const attachment = await client.uploadArtifact("handover.txt", new TextEncoder().encode("Handover record RC-27.").buffer, randomUUID());
   const beforeAttachment = model.modes.length;
