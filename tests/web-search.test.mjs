@@ -524,3 +524,37 @@ test("batch offsets address serialized Unicode records within the native reader 
   assert.equal(pages[4].offset, undefined);
   assert.equal(pages[4].tail_offset, undefined);
 });
+
+test("DNS refusals on distinct hosts stop mirror reads for this run and leave no failed attachment", async () => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  const calls = [];
+  const read = async url => {
+    calls.push(url);
+    const ok = url.includes("good.test");
+    return { status: ok ? "ok" : "unavailable", reason: ok ? undefined : "non_public_resolution",
+      url, title: "", text: ok ? "Evidence" : "", truncated: false };
+  };
+  const fetch = (params, id = "first") => fetchPages(read, sessions.forRun(id), 16, params, AbortSignal.timeout(1000));
+  const good = "https://good.test/";
+  await fetch({ url: good });
+  const first = await fetch({ urls: ["https://a.test/", "https://a.test/two"] });
+  assert.equal(first.artifact, undefined);
+  assert.match(JSON.parse(first.content).next, /DNS.*proxy/);
+  const batch = await fetch({ urls: Array.from({ length: 12 }, (_, i) => "https://b" + i + ".test/") });
+  assert.equal(batch.artifact, undefined);
+  assert.match(JSON.parse(batch.content).next, /stop.*mirror/i);
+  const before = calls.length;
+  assert.ok(before <= 7, "only the already running slice can finish");
+  const { pages } = JSON.parse(batch.content);
+  assert.equal(pages.filter(p => p.reason === "non_public_resolution").length, 4);
+  assert.equal(pages.filter(p => p.reason === "skipped_after_dns_failures").length, 8);
+  const blocked = JSON.parse((await fetch({ url: "https://mirror.test/" })).content);
+  assert.equal(blocked.reason, "skipped_after_dns_failures");
+  assert.equal(blocked.remainingPages, 16 - before);
+  assert.equal(JSON.parse((await fetch({ url: good })).content).untrustedPage.text, "Evidence");
+  assert.equal(calls.length, before);
+  assert.equal(JSON.parse((await fetch({ url: good }, "second")).content).status, "ok");
+  assert.equal(calls.length, before + 1);
+});

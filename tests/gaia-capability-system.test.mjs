@@ -122,9 +122,9 @@ routes = ${JSON.stringify(["/page", "/update", "/limited", "/data.pdf", "/interr
   "/inventory", "/manifest"].map(path => source + path))}
 
 @asynccontextmanager
-async def fixture_response(url, timeout):
+async def fixture_response(url, timeout, **options):
     if url not in routes:
-        async with original(url, timeout) as response:
+        async with original(url, timeout, **options) as response:
             yield response
         return
     async with aiohttp.ClientSession() as session:

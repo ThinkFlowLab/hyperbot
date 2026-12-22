@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright";
@@ -24,6 +25,11 @@ test("Chat collapses batch sources and keeps a same-name deliverable visible", {
       async execute(name, parameters, { signal, runId }) {
         if (name === "export_report") return { content: "Saved", artifact: {
           name: "web-pages.json", mediaType: "text/plain", text: '{"answer":42}' } };
+        // Older versions also attached batches in which every read failed.
+        if (parameters.urls[0].endsWith("/1")) return {
+          content: JSON.stringify({ pages: [{ status: "unavailable" }] }),
+          artifact: { name: "web-pages.json", mediaType: "text/plain", text: '[{"status":"unavailable"}]' },
+        };
         return fetchPages(async url => ({ status: "ok", url, title: "Test", text: "Evidence", truncated: false }),
           progress.forRun(runId), 10, parameters, signal);
       },
@@ -65,4 +71,13 @@ test("Chat collapses batch sources and keeps a same-name deliverable visible", {
   const json = await page.locator("#artifact-preview pre:visible").innerText();
   assert.match(json, /\n  \{/);
   assert.equal(JSON.parse(json)[0].untrustedPage.text, "Evidence");
+  const reply = (await client.conversationMessages(conversation.id)).at(-1);
+  const [good, failed, deliverable] = reply.artifacts;
+  const followup = await client.sendMessage(conversation.id, "Review another project.", randomUUID());
+  await client.waitForRun(followup.id);
+  assert.deepEqual(store.tools.inputArtifacts(followup.id).map(a => a.id), [good.id, deliverable.id]);
+  const { runs: [explicit] } = await client.postMessage(conversation.id,
+    { input: "Inspect this failure.", artifactIds: [failed.id] }, randomUUID());
+  await client.waitForRun(explicit.id);
+  assert.deepEqual(store.tools.inputArtifacts(explicit.id).map(a => a.id), [failed.id]);
 });

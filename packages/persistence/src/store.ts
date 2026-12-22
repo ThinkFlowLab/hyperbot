@@ -174,6 +174,15 @@ function artifactReference({ id, name, size, mediaType }: Artifact): ArtifactRef
   return { id, name, size, mediaType };
 }
 
+// Older readers attached a web-pages file even if every source failed.
+function failedPageBatch(receipt: string | undefined) {
+  if (!receipt) return false;
+  try {
+    const pages = JSON.parse(receipt.slice(receipt.indexOf("\n") + 1)).pages;
+    return Array.isArray(pages) && pages.length > 0 && pages.every(p => p.status !== "ok");
+  } catch { return false; }
+}
+
 export class Store implements MemoryStore {
   readonly supportsScopedFacts = true;
   private diagnosticObserver?: DiagnosticObserver;
@@ -580,6 +589,8 @@ export class Store implements MemoryStore {
         : undefined;
       const recentIds = previous?.authorKind === "bot" && previous.authorId === botId
         ? (previous.artifacts ?? []).slice(0, 8).flatMap(({ id }) => {
+          if (!replyToMessageId && previous.runId && previous.sourceArtifactIds?.includes(id)
+            && failedPageBatch(this.tools.completedResult(previous.runId, id))) return [];
           const file = this.tools.artifact(id);
           return file && file.runId === previous.runId && this.canReferencePrivateArtifact(file, principal) ? [id] : [];
         })

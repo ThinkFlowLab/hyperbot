@@ -151,14 +151,16 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   ], lastContent);
   assert.equal(batches.length, 4, "one fresh page resets the first stall, then two stale batches trigger the notice");
   const ids = new Set();
-  const summaries = batches.map(text => {
+  assert.ok(JSON.parse(batches[0]).noNewEvidence);
+  const summaries = batches.map((text, index) => {
+    if (!index) return JSON.parse(text).pages;
     const [header, json] = text.split("\n");
     assert.match(header, /^Artifact ID: [a-f0-9-]{36}$/);
     ids.add(header);
     assert.equal(text, header + "\n" + json);
     return JSON.parse(json).pages;
   });
-  assert.equal(ids.size, 4);
+  assert.equal(ids.size, 3);
   assert.deepEqual(summaries.map(pages => pages[0].evidence?.new), [undefined, 1, 0, 0]);
   assert.deepEqual(summaries.at(-1).map(page => page.status), ["ok", "unavailable", "retrieval_budget_exhausted"]);
 
@@ -170,7 +172,7 @@ test("the model receives a progress warning after unavailable or duplicate webpa
     [1, 0, 1, 0, 0], "a changed record resets the stall, a different key order does not");
 
   const recovered = await checkSearch([["recover"], ["recover"], ["recover"], ["recover"], ["unnecessary"]], lastContent);
-  const pages = recovered.map(value => JSON.parse(value.split("\n")[1]).pages[0]);
+  const pages = recovered.map(value => JSON.parse(value.split("\n").at(-1)).pages[0]);
   assert.deepEqual(pages.map(page => page.status), ["unavailable", "ok", "ok", "ok"]);
   assert.deepEqual(pages.map(page => page.evidence?.new), [undefined, 1, 0, 0]);
   assert.equal(pages[0].retryable, true);
