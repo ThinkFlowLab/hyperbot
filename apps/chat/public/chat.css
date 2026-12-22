@@ -91,20 +91,20 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .avatar.rose { background: var(--rose); color: var(--rose-ink); }
 
 /* Keep custom profile images and app monograms intact. */
-.layout .avatar.bot { border-radius: 50%; }
-.layout .avatar.bot:not(:has(img)) {
+:is(.layout, .bot-examples) .avatar.bot { border-radius: 50%; }
+:is(.layout, .bot-examples) .avatar.bot:not(:has(img)) {
   background: var(--bot); font-size: 0; position: relative; overflow: hidden;
 }
-.layout .bot.mint { --bot: var(--bot-mint); }
-.layout .bot.amber { --bot: var(--bot-amber); }
-.layout .bot.sky { --bot: var(--bot-sky); }
-.layout .bot.rose { --bot: var(--bot-rose); }
-.layout .avatar.bot:not(:has(img))::before, .layout .avatar.bot:not(:has(img))::after {
+:is(.layout, .bot-examples) .bot.mint { --bot: var(--bot-mint); }
+:is(.layout, .bot-examples) .bot.amber { --bot: var(--bot-amber); }
+:is(.layout, .bot-examples) .bot.sky { --bot: var(--bot-sky); }
+:is(.layout, .bot-examples) .bot.rose { --bot: var(--bot-rose); }
+:is(.layout, .bot-examples) .avatar.bot:not(:has(img))::before, :is(.layout, .bot-examples) .avatar.bot:not(:has(img))::after {
   content: ""; position: absolute; width: 13%; height: 32%; top: 29%; left: 29%;
   border-radius: 50% / 22%; background: var(--paper); transform: rotate(-15deg);
 }
-.layout .avatar.bot:not(:has(img))::after { left: 58%; top: 24%; }
-.layout .avatar.bot:is(.mint, .rose):not(:has(img))::before, .layout .avatar.bot:is(.mint, .rose):not(:has(img))::after { transform: rotate(18deg); }
+:is(.layout, .bot-examples) .avatar.bot:not(:has(img))::after { left: 58%; top: 24%; }
+:is(.layout, .bot-examples) .avatar.bot:is(.mint, .rose):not(:has(img))::before, :is(.layout, .bot-examples) .avatar.bot:is(.mint, .rose):not(:has(img))::after { transform: rotate(18deg); }
 
 .layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden; }
 .navigation {
@@ -296,7 +296,16 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .key-field button { position: absolute; right: 4px; top: 4px; padding: 4px 9px; border: 0; min-height: 36px; }
 .sign-in details { margin-top: 18px; color: var(--muted); font-size: .84rem; }
 .sign-in details p { margin: 8px 0 0; overflow-wrap: anywhere; }
-.welcome { flex: 1; }
+.welcome { flex: 1; min-height: 0; overflow-y: auto; justify-content: safe center; }
+.welcome > section { width: min(100%, 720px); margin-top: 24px; }
+.welcome h3, .bot-templates summary { font-size: .86rem; font-weight: 580; }
+.bot-examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr)); gap: 8px; margin-top: 12px; }
+.bot-examples button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 13px; border-radius: 14px; }
+.bot-examples button .avatar { width: 34px; height: 34px; flex-basis: 34px; border-radius: 50%; }
+.bot-examples small { display: block; margin-top: 3px; font-size: .8rem; color: var(--muted); line-height: 1.4; }
+.bot-templates > small { display: block; color: var(--muted); margin-top: 6px; }
+.bot-templates .bot-examples { grid-template-columns: 1fr; }
+.bot-templates .bot-examples button { padding: 8px 10px; }
 .welcome .brand { color: var(--ink); margin-bottom: 16px; }
 .welcome .actions { margin-top: 10px; justify-content: center; }
 .welcome p { max-width: 32ch; line-height: 1.5; }

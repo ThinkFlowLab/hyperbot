@@ -308,6 +308,21 @@ function drawNav() {
   }
 }
 
+const botExamples = [
+  { name: "Meeting notes", hint: "Turn notes into action items",
+    instructions: "Summarize meeting notes into decisions, open questions and next steps. Include owners and deadlines only when stated." },
+  { name: "Research partner", hint: "Compare sources and evidence",
+    instructions: "Compare the sources I provide. Summarize the evidence, cite the source for each claim and flag what remains uncertain." },
+  { name: "Writing coach", hint: "Polish a draft in your voice",
+    instructions: "Edit my draft for clarity and tone while keeping my voice and the original facts. Explain the most important edits." },
+];
+
+function exampleCards() {
+  return `<div class="bot-examples">${botExamples.map(({ name, hint }, index) =>
+    `<button type="button" data-example="${index}">${avatar(name)}
+      <span><strong>${h(name)}</strong><small>${h(hint)}</small></span></button>`).join("")}</div>`;
+}
+
 function emptyWorkspace() {
   $("#workspace").innerHTML = `<header class="workspace-heading"><button class="icon-button mobile-nav" data-cmd="navigation" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false">☰</button><h1>Chat</h1></header>
     <div class="empty welcome">${brand}<h2>Start a conversation</h2>
@@ -315,7 +330,11 @@ function emptyWorkspace() {
       <div class="actions">
         ${has("direct-runs") ? '<button class="primary" type="button" data-cmd="new-bot">New Bot</button>' : ""}
         ${has("group-chat") ? '<button type="button" data-cmd="new-group">New group</button>' : ""}
-      </div></div>`;
+      </div>
+      ${has("direct-runs") ? `<section><h3>Start from a template</h3>${exampleCards()}</section>` : ""}</div>`;
+  for (const card of document.querySelectorAll<HTMLButtonElement>(".welcome [data-example]")) {
+    card.onclick = () => newEntry("bot", botExamples[Number(card.dataset.example)]);
+  }
 }
 
 async function select(selection: Selection, history: "push" | "replace" = "replace") {
@@ -1462,9 +1481,11 @@ async function showGroupFiles(current: Thread) {
   };
 }
 
-function newEntry(kind: "bot" | "group") {
+function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
   const bot = kind === "bot";
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
+    ${bot ? `<details class="bot-templates"><summary>Start from a template</summary>
+      ${exampleCards()}<small role="status" hidden>Clear your instructions to use a template.</small></details>` : ""}
     <label>Name<input name="name" required maxlength="100" autocomplete="off" placeholder="${bot ? "Research assistant" : "Project team"}"></label>
     ${bot ? '<label>Bot instructions<textarea name="instructions" rows="4" required maxlength="4000" placeholder="What should this bot do?"></textarea></label>' : ""}
     ${bot && overview.starterTools?.length ? `<fieldset class="starter-tools">
@@ -1486,6 +1507,30 @@ function newEntry(kind: "bot" | "group") {
     ${bot ? "" : '<p class="muted">Add people and Bots after creating the group.</p>'}
     <div class="panel-actions"><button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></div></form>`);
   const form = $<HTMLFormElement>("#new-entry");
+  if (bot) {
+    const name = $<HTMLInputElement>('[name="name"]', form);
+    const instructions = $<HTMLTextAreaElement>('[name="instructions"]', form);
+    const templates = $<HTMLDetailsElement>(".bot-templates", form);
+    const cards = [...templates.querySelectorAll<HTMLButtonElement>("[data-example]")];
+    let last: typeof example;
+    function apply(item: typeof example) {
+      if (!item) return;
+      if (!name.value || name.value === last?.name) name.value = item.name;
+      instructions.value = item.instructions;
+      last = item;
+      templates.open = false;
+    }
+    instructions.oninput = () => {
+      const edited = !!instructions.value && instructions.value !== last?.instructions;
+      for (const card of cards) card.disabled = edited;
+      $("small[role=status]", templates).hidden = !edited;
+    };
+    for (const card of cards) card.onclick = () => {
+      apply(botExamples[Number(card.dataset.example)]);
+      name.focus();
+    };
+    apply(example);
+  }
   const starters = form.querySelector<HTMLElement>(".starter-tools");
   if (starters) {
     const boxes = [...starters.querySelectorAll<HTMLInputElement>("input")];
@@ -1493,7 +1538,7 @@ function newEntry(kind: "bot" | "group") {
     const includes = (preset: string | undefined, tool: string) => preset === "all" ||
       (preset === "basic" && (tool === "ask_user" || tool === "save_text_artifact"));
     function update() {
-      $('[role="status"]', form).textContent = `${boxes.filter(box => box.checked).length} selected`;
+      $('.starter-tools [role="status"]', form).textContent = `${boxes.filter(box => box.checked).length} selected`;
       for (const button of presets) button.setAttribute("aria-pressed",
         String(boxes.every(box => box.checked === includes(button.dataset.preset, box.value))));
     }
