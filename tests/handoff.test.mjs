@@ -13,7 +13,7 @@ test("HX-54 Agent Core retries one child and restores only its pending group del
   const folder = await testDirectory(t, "hyperbot-handoff-");
   const privateTask = "Write using the selected file only";
   const privateSummary = "Summarize the selected report";
-  const chosenText = `${"Data🌱".repeat(340)}Selected data`;
+  const chosenText = `${"Data🌱".repeat(1210)}Selected data`;
   const reviewedText = "Verified the selected data.";
   let editorId;
   let omittedId;
@@ -63,7 +63,7 @@ test("HX-54 Agent Core retries one child and restores only its pending group del
       const selected = context.input_artifacts?.[0]?.id;
       if (!results.has("deny-read")) call("deny-read", "read_artifact", { artifact_id: omittedId });
       else if (!results.has("first-page")) call("first-page", "read_artifact", { artifact_id: selected });
-      else if (!results.has("next-page")) call("next-page", "read_artifact", { artifact_id: selected, offset: 1000 });
+      else if (!results.has("next-page")) call("next-page", "read_artifact", { artifact_id: selected, offset: JSON.parse(results.get("first-page")).next_offset });
       else if (!results.has("review-artifact")) call("review-artifact", "save_text_artifact",
         { name: "Review.md", format: "markdown", text: reviewedText });
       else toolResults.push([...results.values()]);
@@ -210,7 +210,7 @@ test("HX-54 Agent Core retries one child and restores only its pending group del
   assert.equal(toolResults.length, 1);
   const [denied, first, rest] = toolResults[0];
   assert.equal(JSON.parse(denied).error, "artifact_out_of_scope");
-  assert.equal(JSON.parse(first).next_offset, 1000);
+  assert.equal(JSON.parse(first).next_offset, 6000);
   assert.equal(JSON.parse(first).text + JSON.parse(rest).text, chosenText);
   assert.equal(JSON.parse(rest).next_offset, null);
   const reviews = await owner.listArtifacts(child.id);

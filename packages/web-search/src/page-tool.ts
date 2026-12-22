@@ -126,7 +126,7 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   }
   // Count serialized characters, including JSON escapes and separators. Keep the
   // index in the receipt so the downloadable file keeps its original shape.
-  const { pageSize, maxOffset, recordLimit } = artifactTextLimits;
+  const { previewSize, maxOffset, recordLimit } = artifactTextLimits;
   const entries = pages.map(page => JSON.stringify(page));
   const json = "[" + entries.join(",") + "]";
   const longBatch = json.length > recordLimit;
@@ -138,7 +138,8 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
       cursor++; // Skip the comma or closing bracket.
     }
     // Include the final bracket on the last page so next_offset is null at EOF.
-    const tail = cursor - pageSize - (i === pages.length - 1 ? 0 : 1);
+    // Keep tail hints readable even when JSON escaping reduces the available page.
+    const tail = cursor - previewSize - (i === pages.length - 1 ? 0 : 1);
     const indexed = longBatch && status === "ok" && start <= maxOffset;
     return { requestedUrl, status, reason, httpStatus, evidence, reused, retryable, retried,
       truncated: untrustedPage?.truncated ?? false,

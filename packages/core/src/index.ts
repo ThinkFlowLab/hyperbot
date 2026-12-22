@@ -261,7 +261,7 @@ export interface ConversationSchedules {
 }
 
 // Offsets in native text attachments count Unicode code points.
-export const artifactTextLimits = Object.freeze({ pageSize: 1_000, maxOffset: 100_000, recordLimit: 6_000 });
+export const artifactTextLimits = Object.freeze({ pageSize: 6_000, previewSize: 1_000, maxOffset: 100_000, recordLimit: 6_000 });
 export const maxDesktopArtifactBytes = 8 * 1024 * 1024;
 export const maxDownloadedArtifactBytes = 32 * 1024 * 1024;
 export const desktopHomeArchiveFormat = "desktop-home-tar-v1";

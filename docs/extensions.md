@@ -481,8 +481,13 @@ Enable the tool for a bot with `setBotTool(botId, "release_channel", true)`. Use
 
 Profiles with local tools enabled load Agent Core's document reader by default. A profile extension can replace it by providing `toolServices.attachmentReader`. A custom host can register the bundled reader with `nativeAttachmentReaderPlugin()`.
 
-The host fallback for plain text returns up to 1,000 Unicode code points
-per page. Pass the returned `next_offset` unchanged. The largest allowed
+For plain text and JSON, `read_artifact` and its hosted alias
+`read_hyperbot_artifact` return up to 6,000 Unicode code points per page.
+The reader shortens each page until its escaped JSON fits the host inline
+limit. Use `find` with a literal of up to 80 characters to locate the first
+case-insensitive match starting at or after `offset` through offset 100,000.
+A hit includes up to 64 preceding code points. A miss returns `not_found`.
+Omit `find` to continue at the returned `next_offset`. The largest allowed
 starting offset is 100,000. If more text remains and the next page would
 start beyond that limit, the result includes `truncated: true` and a null
 `next_offset`. Report the partial read or use an authorized sandbox for

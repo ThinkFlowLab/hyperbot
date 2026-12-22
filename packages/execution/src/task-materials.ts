@@ -6,7 +6,7 @@ import { imageMediaType, isJsonTextName, uploadMediaType } from "@hyperbot/persi
 import { effectiveInlineLimit } from "./tool-results.js";
 
 const artifactId = { type: "string", pattern: "^[a-f0-9-]{36}$" };
-const { maxOffset, pageSize, recordLimit } = artifactTextLimits;
+const { maxOffset, pageSize, previewSize } = artifactTextLimits;
 export class ArtifactOutOfScope extends Error {
   constructor() { super("Artifact is unavailable to this task"); }
 }
@@ -16,9 +16,10 @@ const readArtifact = {
   // Hosted discovery may defer other native tools until tool_search. Attachment
   // reading stays on the first model call, including the read_hyperbot_artifact alias.
   description: "Read a task file by ID, including images, text, CSV, JSON, JSON-LD, GeoJSON, JSONL and NDJSON. "
-    + "Use the Artifact ID returned by a tool to inspect its file directly. If needed, continue at next_offset.",
+    + "Use the Artifact ID returned by a tool to inspect its file directly. Continue at next_offset. For plain text and JSON, find locates a case-insensitive literal from offset.",
   parameters: { type: "object", additionalProperties: false, required: ["artifact_id"],
-    properties: { artifact_id: artifactId, offset: { type: "integer", minimum: 0, maximum: maxOffset } } },
+    properties: { artifact_id: artifactId, offset: { type: "integer", minimum: 0, maximum: maxOffset },
+      find: { type: "string", minLength: 1, maxLength: 80, pattern: "\\S" } } },
 } satisfies ToolDefinition;
 
 export class HandoffTools implements ScopedToolProvider {
@@ -123,12 +124,15 @@ export class AttachmentTools implements ScopedToolProvider {
     }) };
     const offset = (parameters.offset ?? 0) as number;
     if (!bytes) throw new Error("The artifact file could not be read");
+    if (parameters.find !== undefined && (reader || binaryImage || isArtifactImage(file.mediaType))) {
+      return { content: JSON.stringify({ status: "unsupported", message: "Use find only on plain text or JSON files." }) };
+    }
     if (reader) {
       const page = await reader.read(reference, bytes, offset, context.signal, member, context.runId);
       context.signal.throwIfAborted();
       if (!local && !this.store.inputArtifactContextAvailable(context.runId, [id])) throw new ArtifactOutOfScope();
       const completePdf = offset === 0 && page?.nextOffset === null && !page.truncated;
-      const textLimit = (size > maxUploadBytes || completePdf) && name.toLowerCase().endsWith(".pdf") ? 6000 : pageSize;
+      const textLimit = (size > maxUploadBytes || completePdf) && name.toLowerCase().endsWith(".pdf") ? 6000 : previewSize;
       if (typeof page?.text !== "string" || page.text.length > 2 * textLimit || Array.from(page.text).length > textLimit
           || (page.nextOffset !== null && (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset || page.nextOffset > maxOffset))) {
         throw new Error("Invalid attachment text page");
@@ -148,30 +152,36 @@ export class AttachmentTools implements ScopedToolProvider {
       if (bytes.byteLength > maxUploadBytes) return { content: "This image exceeds the 8 MiB inspection limit. Ask the user for a smaller image." };
       return { content: `Attached image: ${file.name}`, image: bytes };
     }
-    // Keep short JSON records intact when their escaped envelope fits the caller's budget.
-    if (json && offset === 0 && bytes.length <= 3 + 4 * recordLimit) {
-      const text = new TextDecoder().decode(bytes);
-      if (Array.from(text).length <= recordLimit) {
-        const content = JSON.stringify({ text, next_offset: null });
-        const limits = this.store.hostExecutionRequest?.(context.runId)?.toolResultLimits;
-        if (content.length <= effectiveInlineLimit(limits)) return { content };
-      }
+    // Bound decoding even for large task files. Keep offsets in Unicode code points.
+    const find = typeof parameters.find === "string" ? parameters.find : undefined;
+    const through = (find ? maxOffset : offset) + pageSize + 1;
+    const prefix = new TextDecoder().decode(bytes.subarray(0, 3 + through * 4));
+    const chars = Array.from(prefix).slice(0, through);
+    let start = offset;
+    if (find) {
+      const remaining = chars.slice(offset).join("");
+      const literal = find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const hit = remaining.search(new RegExp(literal, "iu"));
+      const position = hit < 0 ? -1 : offset + Array.from(remaining.slice(0, hit)).length;
+      if (position < 0 || position > maxOffset) return { content: JSON.stringify({ status: "not_found",
+        message: `No match starting between this offset and ${maxOffset}.` }) };
+      start = Math.max(offset, position - 64);
     }
-    // A UTF-8 code point takes at most four bytes. Allow a BOM and one
-    // extra code point to tell an exact final page from a truncated one.
-    const end = offset + pageSize;
-    const prefix = new TextDecoder().decode(bytes.subarray(0, 3 + 4 * (end + 1)));
-    let text = "";
-    let index = 0;
-    for (const character of prefix) {
-      if (index === end) {
-        return { content: JSON.stringify(end <= maxOffset
-          ? { text, next_offset: end }
-          : { text, next_offset: null, truncated: true }) };
-      }
-      if (index >= offset) text += character;
-      index++;
+    const inline = effectiveInlineLimit(this.store.hostExecutionRequest?.(context.runId)?.toolResultLimits);
+    const encode = (end: number) => {
+      const more = end < chars.length;
+      return JSON.stringify({ text: chars.slice(start, end).join(""), next_offset: more && end <= maxOffset ? end : null,
+        ...(more && end > maxOffset && { truncated: true }) });
+    };
+    // Size the escaped envelope so toolReply never wraps it in another page.
+    let low = start, high = Math.min(start + pageSize, chars.length);
+    const full = encode(high);
+    if (full.length <= inline) return { content: full };
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      if (encode(mid).length <= inline) low = mid;
+      else high = mid;
     }
-    return { content: JSON.stringify({ text, next_offset: null }) };
+    return { content: encode(low) };
   }
 }
