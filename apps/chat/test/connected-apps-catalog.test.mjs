@@ -229,12 +229,14 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await read.click();
   await githubAccount.getByText(/Could not finish.*1 granted/).waitFor();
   assert.deepEqual(await actual(), ["GITHUB_GET_A_REPOSITORY"]);
+  await githubAccount.getByText(/To grant · get an issue.*Granted · get a repository/s).waitFor();
   await page.unroute(endpoint);
   await read.click();
   await githubAccount.getByText("1 granted, 1 unchanged.", { exact: true }).waitFor();
   assert.deepEqual(await actual(), ["GITHUB_GET_AN_ISSUE", "GITHUB_GET_A_REPOSITORY"]);
-  await read.click();
-  await githubAccount.getByText("0 granted, 2 unchanged.", { exact: true }).waitFor();
+  const complete = githubAccount.getByRole("button", { name: "Granted · repository and issue reads" });
+  await complete.waitFor();
+  assert(await complete.isDisabled());
   await githubAccount.getByRole("button", { name: /Grant issue comments/ }).click();
   await githubAccount.getByText("1 granted, 0 unchanged.", { exact: true }).waitFor();
   assert.deepEqual(await actual(), ["GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_GET_AN_ISSUE", "GITHUB_GET_A_REPOSITORY"]);
@@ -243,10 +245,11 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
     await buttons.first().click();
     await buttons.nth(count - 1).waitFor({ state: "hidden" });
   }
+  assert(await read.isEnabled());
   await githubAccount.getByText("Advanced", { exact: true }).click();
   await githubAccount.locator('select[name="tool"]:enabled').waitFor();
   assert.equal(toolRequests, 1);
-  await githubAccount.locator('select[name="tool"]').selectOption("GITHUB_LOOKUP");
+  await githubAccount.locator('select[name="tool"]').selectOption("GITHUB_GET_A_REPOSITORY");
   await githubAccount.getByLabel("Fixed arguments", { exact: false }).fill('{"repo":"example"}');
   await read.click();
   await githubAccount.getByText(/Use Advanced to authorize/).waitFor();
@@ -254,6 +257,15 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await githubAccount.getByRole("button", { name: "Authorize", exact: true }).click();
   await githubAccount.getByRole("button", { name: "Revoke tool" }).waitFor();
   assert.deepEqual((await state.sdk.listConnectionGrants(accountId))[0].fixedArguments, { repo: "example" });
+  await githubAccount.getByText(/Granted · get a repository .restricted./).waitFor();
+  await githubAccount.getByLabel("Fixed arguments", { exact: false }).fill("");
+  await read.click();
+  await complete.waitFor();
+  const after = await state.sdk.listConnectionGrants(accountId);
+  assert.equal(after.length, 2);
+  assert.deepEqual(after.find(g => g.tool === "GITHUB_GET_A_REPOSITORY").fixedArguments, { repo: "example" });
+  await githubAccount.getByRole("button", { name: "Revoke tool" }).first().click();
+  await githubAccount.getByRole("button", { name: "Revoke tool" }).nth(1).waitFor({ state: "hidden" });
   await githubAccount.getByRole("button", { name: "Revoke tool" }).click();
   await githubAccount.getByRole("button", { name: "Revoke tool" }).waitFor({ state: "hidden" });
 
@@ -366,6 +378,7 @@ test("Connected apps catalog: slow catalog never blocks accounts and ?fresh=1 ke
 test("Connected apps catalog: static policy mode renders slug-only apps without descriptions or categories", { timeout: 90_000 }, async (t) => {
   const state = await fixture(t, { discovery: false });
   const selected = await state.sdk.createBot("Bento", "Review messages.");
+  const group = await state.sdk.createGroup("Launch");
   const { page, errors } = await openBrowser(t);
   await signIn(page, state.address);
   const panel = await openDialog(page);
@@ -400,6 +413,20 @@ test("Connected apps catalog: static policy mode renders slug-only apps without 
   const grants = await state.sdk.listConnectionGrants(id);
   assert.deepEqual(grants.map(g => g.tool).sort(), ["GMAIL_FETCH_EMAILS", "GMAIL_LIST_THREADS"]);
   assert(grants.every(g => g.botId === selected.id && g.groupId === null));
+  const granted = panel.getByRole("button", { name: "Granted · email and thread lookup" });
+  await granted.waitFor();
+  assert(await granted.isDisabled());
+  const scope = panel.getByRole("combobox", { name: "Scope", exact: true });
+  await scope.selectOption(group.id);
+  assert(await enable.isEnabled());
+  await scope.selectOption("");
+  assert(await granted.isDisabled());
+  const bot = panel.getByRole("combobox", { name: "Bot", exact: true });
+  await bot.selectOption({ label: "Atlas" });
+  assert(await enable.isEnabled());
+  await bot.selectOption(selected.id);
+  assert(await granted.isDisabled());
+  assert.deepEqual(await state.sdk.listConnectionGrants(id), grants);
   await panel.getByRole("button", { name: "Back to apps" }).click();
   await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
   await row(panel, "gmail").getByRole("button", { name: "Manage Gmail" }).waitFor();
