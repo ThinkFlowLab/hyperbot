@@ -83,6 +83,11 @@ test("full-local startup enables web research tools on the launcher Bot", { time
   for (const name of fullLocalTools) {
     if (caps.botTools?.includes(name)) assert.ok(enabled.has(name), `preferred tool ${name} should be enabled`);
   }
+  await client.setBotTool(bot.id, "web_search", false);
+  for (const id of [undefined, bot.id]) {
+    const reopened = await openFullLocalBot(client, id);
+    assert.equal((await client.listBotTools(reopened.id)).find(t => t.name === "web_search").enabled, false);
+  }
 });
 
 test("pnpm full starts API, Worker, and Chat with the full-local profile", { timeout: 90_000 }, async (t) => {
@@ -134,4 +139,23 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
 
   const chatPage = await fetch(session.chatUrl);
   assert.equal(chatPage.status, 200);
+  const headers = { origin: session.chatUrl, "content-type": "application/json" };
+  const chat = (path, body, method = body ? "POST" : "GET") => fetch(session.chatUrl + "/api/" + path,
+    { method, headers, body: JSON.stringify(body) });
+  const signIn = await chat("sign-in", { key: session.chatAccessKey });
+  assert.ok(signIn.ok);
+  headers.cookie = signIn.headers.get("set-cookie").split(";")[0];
+  const { starterTools } = await (await chat("overview")).json();
+  assert.deepEqual(starterTools, ["web_search", "fetch_webpage", "ask_user", "save_text_artifact"]);
+  const create = { name: "Reader", instructions: "Read.", key: randomUUID(), enabledTools: starterTools };
+  const reader = await (await chat("bots", create)).json();
+  const grants = async id => (await (await chat("bots/" + id + "/tools")).json())
+    .filter(tool => tool.enabled).map(tool => tool.name).sort();
+  assert.deepEqual(await grants(reader.id), [...starterTools].sort());
+  assert.ok((await chat("bots/" + reader.id + "/tools", { name: "web_search", enabled: false }, "PUT")).ok);
+  assert.equal((await (await chat("bots", create)).json()).id, reader.id);
+  assert.ok(!(await grants(reader.id)).includes("web_search"));
+  const restricted = await (await chat("bots", { ...create, key: randomUUID(), enabledTools: [] })).json();
+  assert.deepEqual(await grants(restricted.id), []);
+  assert.equal((await chat("bots", { ...create, key: randomUUID(), enabledTools: ["computer_shell"] })).status, 400);
 });
