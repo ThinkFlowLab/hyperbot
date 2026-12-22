@@ -400,10 +400,21 @@ dialog.apps-dialog #notice {
 .panel-disclosure[open] > summary { margin-bottom: 10px; }
 .panel-disclosure > form { border-top: 1px solid var(--border); padding-top: 12px; }
 .panel-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
-.profile-avatar-field {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 10px;
+.profile-avatar-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+[data-pick-avatar] { position: relative; border-radius: 50%; padding: 0; }
+[data-pick-avatar] .avatar { width: 64px; height: 64px; }
+[data-pick-avatar] small { position: absolute; bottom: 0; right: 0; padding: 2px 6px; border-radius: 10px; background: var(--accent); color: var(--paper); }
+#bot-tools-panel li label { flex-direction: row-reverse; justify-content: space-between; width: 100%; align-items: center; cursor: pointer; }
+#bot-tools-panel label span { min-width: 0; overflow-wrap: anywhere; }
+#bot-tools-panel small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#bot-tools-panel input[type="checkbox"] {
+  appearance: none; flex: none; width: 36px; height: 20px; padding: 3px; border: 0; border-radius: 12px; background: var(--muted); cursor: pointer;
 }
-.profile-avatar-field .avatar { width: 38px; height: 38px; }
+#bot-tools-panel input:checked { background: var(--user); }
+#bot-tools-panel input[type="checkbox"]::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--paper); }
+#bot-tools-panel input:checked::before { transform: translateX(16px); }
+#bot-memory-panel { padding-bottom: 20px; }
+#memory-form .panel-actions { scroll-margin-bottom: 16px; }
 dialog input[type="file"]::file-selector-button {
   margin-right: 7px; padding: 3px 7px; color: var(--nav-text); background: var(--soft);
   border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
