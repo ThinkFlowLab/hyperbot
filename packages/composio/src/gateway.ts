@@ -151,8 +151,7 @@ export class ComposioProvider implements ConnectorGateway {
     if (!tool || !new Ajv({ strict: false }).compile(tool.parameters)(input) || !stillAuthorized()) {
       throw new Error("Gmail search unavailable");
     }
-    const result = await this.transport.execute(account, gmailReadTool, input, signal, stillAuthorized);
-    const text = typeof result === "string" ? result : JSON.stringify(result);
+    const text = await this.resultText(account, gmailReadTool, input, signal, stillAuthorized);
     return (text ?? "Gmail returned no data.").slice(0, 8000).toWellFormed();
   }
 
@@ -189,10 +188,20 @@ export class ComposioProvider implements ConnectorGateway {
     if (!account || !Object.entries(grant.fixedArguments).every(([name, value]) => input[name] === value)) {
       throw new Error("Connection grant unavailable");
     }
-    const data = await this.transport.execute(account, grant.tool, input, context.signal,
+    const text = await this.resultText(account, grant.tool, input, context.signal,
       () => !!this.store.toolScope(context.runId) && !!load());
-    const text = typeof data === "string" ? data : JSON.stringify(data);
     return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
+  }
+
+  private async resultText(...args: Parameters<ConnectorTransport["execute"]>) {
+    try {
+      const data = await this.transport.execute(...args);
+      const text = typeof data === "string" ? data : JSON.stringify(data);
+      return text && this.transport.redact ? this.transport.redact(text) : text;
+    } catch {
+      args[3].throwIfAborted();
+      throw new Error("Connector tool failed");
+    }
   }
 
   private executionVersion(schemaVersion: string): string {
