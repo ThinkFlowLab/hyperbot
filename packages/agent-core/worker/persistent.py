@@ -269,7 +269,7 @@ register_rail_provider(FOLLOWUP_RAIL, lambda _params, context: ConversationFollo
 register_rail_provider(EVIDENCE_FINALIZATION, lambda _params, _context: EvidenceFinalizationRail())
 register_rail_provider(TURN_BUDGET, lambda params, _context: TurnBudgetRail(params["max_iterations"]))
 register_rail_provider(DISCOVERY_RAIL, lambda params, context: HostToolDiscoveryRail(
-    **params, checkpoint=context.extras[DISCOVERY_RAIL], host=context.ports.commit))
+    **params, **context.extras[DISCOVERY_RAIL], host=context.ports.commit))
 register_rail_provider(HOST_HISTORY, lambda _params, context: HostHistoryRail(context))
 register_rail_provider(RESUME_WINDOW, lambda _params, context: ResumeWindowRail(context))
 register_rail_provider(RUN_HOOK, build_run_hooks)
@@ -638,7 +638,13 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),
             ports=PersistentPorts(commit=host, budget=host, window_backend=window, group_chat=group),
             extras={CACHE_USAGE: prefix, HOST_GATE: (results, window, accepts_images, read_tool_names(request)), RUN_STEERING: host,
-                    DISCOVERY_RAIL: (window, f"pa:{spec.card.id}:{execution.session_id}:hyperbot_tool_search:", confirmation is not None),
+                    # Presentation is runtime-only. Keep published rail parameters
+                    # stable so existing tool approvals can still resume.
+                    DISCOVERY_RAIL: {
+                        "checkpoint": (window, f"pa:{spec.card.id}:{execution.session_id}:hyperbot_tool_search:",
+                                       confirmation is not None),
+                        "compact": bool(pressure_deferred(request, (spec.context_engine_config or {}).get("context_window_tokens"))),
+                    },
                     REPLY_PACING: (request, spec.model, host, progress, confirmation is not None),
                     FOLLOWUP_RAIL: (request, query),
                     RESUME_WINDOW: confirmation is not None,
