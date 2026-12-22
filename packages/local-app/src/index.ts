@@ -171,8 +171,8 @@ export function mountActions(app: FastifyInstance) {
   app.get<Cursor & { Querystring: { follow?: string } }>("/api/runs/:id/events", (request, reply) =>
     stream(request, reply, (cursor, signal) => request.localClient.events(request.params.id, cursor, signal,
       { follow: request.query.follow === "1" })));
-  app.post<WithBody<{ expectedAttempt?: number }>>("/api/runs/:id/cancel", ({ params, body, localClient }) =>
-    localClient.cancelRun(params.id, body?.expectedAttempt));
+  app.post<WithBody<{ expectedAttempt?: number; onlyIfQueued?: boolean }>>("/api/runs/:id/cancel", ({ params, body, localClient }) =>
+    localClient.cancelRun(params.id, body?.expectedAttempt, { onlyIfQueued: body?.onlyIfQueued }));
   app.get<Id & { Querystring: { attempt?: string } }>("/api/runs/:id/steering", ({ params, query, localClient }, reply) => {
     const attempt = query.attempt === undefined ? undefined : /^\d+$/.test(query.attempt) ? Number(query.attempt) : NaN;
     return attempt === undefined || Number.isSafeInteger(attempt)

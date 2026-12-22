@@ -133,7 +133,8 @@ async function runCase(page, entry, state, model, evidence) {
       await card.getByText(new RegExp("^" + RegExp.escape(entry.question) + "[.!?]?$", "i")).waitFor();
       if (entry.steer) {
         const response = page.waitForResponse(res => res.request().method() === "POST" && res.url().endsWith("/dispatch"));
-        await send(page, entry.steer);
+        await page.getByRole("textbox", { name: "Message" }).fill(entry.steer);
+        await recordedClick(button(page, "Steer"));
         const receipt = await (await response).json();
         assert.equal(receipt.runs.length, 0);
         assert.equal(receipt.steering?.runId, evidence.runId);

@@ -633,9 +633,9 @@ export class HyperbotClient {
     return this.request(`/v1/runs/${encodeURIComponent(runId)}/steering${query}`);
   }
 
-  async cancelRun(id: string, expectedAttempt?: number): Promise<Run> {
+  async cancelRun(id: string, expectedAttempt?: number, options?: { onlyIfQueued?: boolean }): Promise<Run> {
     const path = `/v1/runs/${encodeURIComponent(id)}/cancel`;
-    if (expectedAttempt !== undefined) return this.request(path, { expectedAttempt });
+    if (expectedAttempt !== undefined || options?.onlyIfQueued) return this.request(path, { expectedAttempt, onlyIfQueued: options?.onlyIfQueued });
     const response = await this.fetch(path, { method: "POST" });
     return await this.readJson<Run>(response);
   }
