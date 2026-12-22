@@ -1697,12 +1697,13 @@ export class Store implements MemoryStore {
     const jobs = this.db.all<Run>(`SELECT ${runColumns} FROM runs
       WHERE state IN ('queued', 'running') AND NOT ${hasHandoffChild} AND (
         (? IS NULL AND origin_connection_id = ?) OR EXISTS (
-          SELECT 1 FROM tool_calls call JOIN connector_grants grant ON grant.id = call.binding
+          SELECT 1 FROM tool_calls call LEFT JOIN connector_grants grant ON grant.id = call.binding
           WHERE call.run_id = runs.id AND call.attempt = runs.execution_attempt
             AND call.status IN ('pending', 'ready', 'executing')
-            AND grant.connection_id = ? AND (? IS NULL OR grant.id = ?)
+            AND ((grant.connection_id = ? AND (? IS NULL OR grant.id = ?))
+              OR (? IS NULL AND call.binding = 'connected:' || ?))
         )
-      ) ORDER BY rowid`, grantId, connectionId, connectionId, grantId, grantId);
+      ) ORDER BY rowid`, grantId, connectionId, connectionId, grantId, grantId, grantId, connectionId);
     return this.settleRevokedRuns(jobs);
   }
 
