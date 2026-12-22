@@ -28,6 +28,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("".join(piece for piece, _ in output.parts), "2 < 3<div>ok</div>")
             self.assertEqual(worker.visible_text(text), "2 < 3<div>ok</div>")
 
+    def test_memory_flash_disables_thinking_on_gateway_and_official_routes(self):
+        from memory_extraction import preference_model_config
+        for url in ["https://api-4-agent-ci-infra.llmbots.co/v1", "https://api.deepseek.com"]:
+            config = preference_model_config("deepseek-flash", url)
+            self.assertEqual(config.model_dump()["thinking"], {"type": "disabled"})
+            self.assertEqual(config.max_tokens, 1536)
+        for name, url in [("other", "https://api-4-agent-ci-infra.llmbots.co/v1"),
+                          ("deepseek-flash", "https://api-4-agent-ci-infra.llmbots.co.example/v1")]:
+            self.assertIsNone(preference_model_config(name, url).model_dump().get("thinking"))
+
     def test_static_prompt_and_gated_turn_context(self):
         names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
                  "sandbox_bash", "spawn_agent", "read_artifact"]
@@ -44,6 +54,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("preceding bot" in system, "handoff" in options)
             self.assertIn("field-only or value-only", system)
             self.assertNotIn("search_sessions without scope", system)
+            self.assertIn("no extra punctuation, citations or commentary", system)
+            self.assertIn("Cite sources in reports", system)
             return system.split("## Current Turn")
         bare, _ = prompt(enabled=[], nativeWindowTokens=32768)
         self.assertNotIn("## Tool Policy", bare)
@@ -88,7 +100,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Use the quoted message", system)
         self.assertIn("Use the quoted message", query)
         grant = SimpleNamespace(groupId=None, modelConnection=None)
-        old = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        previous, old, *_ = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        self.assertNotIn("Use the quoted message", previous.system_prompt)
+        self.assertIn("Cite research sources.", previous.system_prompt)
+        self.assertIn("Cite research sources.", old.system_prompt)
         self.assertIn("Use the quoted message", old.system_prompt)
 
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
@@ -101,7 +116,9 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query, request.input)
         self.assertIn("I am bot-b", runtime.agent_inputs(request)[1])
         grant = SimpleNamespace(groupId="group", modelConnection=None)
-        prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        previous, prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        self.assertIn("Your group identity", previous.system_prompt)
+        self.assertIn("Cite research sources.", previous.system_prompt)
         self.assertNotIn("Your group identity", prior.system_prompt)
         self.assertEqual(legacy.system_prompt, runtime._legacy_system(request, True))
         self.assertNotEqual(prior.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())

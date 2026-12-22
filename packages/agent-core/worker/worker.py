@@ -465,7 +465,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_prompt=False, turn_hints=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_prompt=False, turn_hints=False, prior_format=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         sections = [request.bot.instructions, (
@@ -503,6 +503,12 @@ class JiuwenRuntime:
         if policy:
             sections.append("## Tool Policy\n" + "\n".join(policy))
         sections.append(
+            "## Output Format\n"
+            "For field-only or value-only replies use raw text,"
+            " with no extra punctuation, citations or commentary."
+            " Match precision, order, separators and position of units and currency codes."
+            " Cite sources in reports. Explain if asked."
+            if not prior_format else
             "## Output Format\n"
             "For field-only or value-only replies, return raw values without Markdown, labels or commentary."
             " Match spelling, precision, order, separators and position of units and currency codes."
@@ -602,9 +608,11 @@ class JiuwenRuntime:
                                         self.supports_images(request), control)
 
     def _legacy_specs(self, native):
-        # Reconstruct the exact pre-migration system prompt for paused checkpoints.
+        # Reconstruct exact earlier system prompts for paused checkpoints.
+        system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_format=True)
+        yield self.native_spec(native.request, system, native.agentHost)
         for prior in (False, True) if native.request.inputArtifacts or native.request.quotedMessage else (True,):
-            system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_prompt=prior, turn_hints=True)
+            system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_prompt=prior, turn_hints=True, prior_format=True)
             yield self.native_spec(native.request, system, native.agentHost)
         system = self._legacy_system(native.request, bool(native.agentHost.groupId))
         yield self.native_spec(native.request, system, native.agentHost)
