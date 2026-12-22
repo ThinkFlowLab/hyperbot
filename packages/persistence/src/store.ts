@@ -146,11 +146,12 @@ function agentGroupMessage({ authorSubjectKind, authorName, replyTo: _quote, rou
   Omit<GroupMessage, "authorSubjectKind" | "replyTo"> {
   return { ...message, authorName: authorSubjectKind === "service" ? Array.from(`[Service] ${authorName}`).slice(0, 100).join("") : authorName };
 }
-const executionColumns = `owner_id AS ownerId, application_id AS appId, origin_message_id AS originMessageId,
+const executionColumns = `request_key GLOB 'room-reply:*' AS roomReply, owner_id AS ownerId, application_id AS appId, origin_message_id AS originMessageId,
   origin_connection_id AS originConnectionId,
   handoff_bot_id AS handoffBotId, handoff_text AS handoffText, handoff_instruction AS handoffInstruction,
   desktop_input_started AS desktopInputStarted`;
 type RunRecord = Run & {
+  roomReply: 0 | 1;
   ownerId: string; appId: string | null; originMessageId: string | null; originConnectionId: string | null;
   handoffBotId: string | null; handoffText: string | null; handoffInstruction: string | null;
   desktopInputStarted: 0 | 1;
@@ -829,7 +830,7 @@ export class Store implements MemoryStore {
       const existing = this.groups.messageForKey(groupId, principal.userId, key);
       if (existing) {
         const rootRuns = this.db.all<Run>(`
-          SELECT ${runColumns} FROM runs WHERE origin_message_id = ? AND parent_run_id IS NULL ORDER BY rowid
+          SELECT ${runColumns} FROM runs WHERE origin_message_id = ? AND parent_run_id IS NULL AND request_key NOT GLOB 'room-reply:*' ORDER BY rowid
         `, existing.id);
         const handoff = rootRuns[0] && this.runRecord(rootRuns[0].id)?.handoffBotId;
         const existingArtifacts = (existing.artifacts ?? []).map(({ id }) => id);
@@ -1536,7 +1537,9 @@ export class Store implements MemoryStore {
       }
       const text = this.tools.delegationPublicReply(run.id) ?? (run.state === "succeeded" ? run.output : null);
       if (!text || !this.authorized(run)) return "unavailable";
-      return this.deliverReply(delivery, text);
+      const result = this.deliverReply(delivery, text);
+      if (result.status === "published" && !run.childRunId) this.inviteSpeakers(run, text);
+      return result;
     });
   }
 
@@ -1612,7 +1615,7 @@ export class Store implements MemoryStore {
   private blockedExecution(run: RunRecord) {
     if (!run.conversationId && this.specialist(run.id) && (!this.features.enabled("subagents") || !this.features.enabled("local-tools"))) return "subagents";
     if (run.originConnectionId && !this.features.enabled("app-connections")) return "app-connections";
-    return this.features.destination(run.groupId, run.handoffBotId ?? (run.parentRunId ? run.botId : null));
+    return this.features.destination(run.groupId, run.handoffBotId ?? (run.parentRunId || run.roomReply ? run.botId : null));
   }
 
   disableApplication(appId: string): { runId: string; pause?: ToolPause }[] | undefined {
@@ -1810,6 +1813,45 @@ export class Store implements MemoryStore {
     });
   }
 
+  private invitation(run: RunRecord) {
+    if (!run.roomReply || !run.groupId) return undefined;
+    const inviter = this.db.get<{ id: string }>(`
+      SELECT id FROM runs WHERE group_id = ? AND origin_message_id = ?
+      AND 'room-reply:' || id || ':' || ? = (SELECT request_key FROM runs WHERE id = ?)
+    `, run.groupId, run.originMessageId, run.botId, run.id);
+    return inviter && this.groups.replyForRun(run.groupId, inviter.id);
+  }
+
+  private roundSpeakers(run: RunRecord): Set<string> {
+    return new Set(this.db.all<{ id: string }>(
+      "SELECT bot_id AS id FROM runs WHERE group_id = ? AND origin_message_id = ?", run.groupId, run.originMessageId,
+    ).map(({ id }) => id));
+  }
+
+  // A published @address continues the human's round under the receiver's
+  // identity. Never import private task state, tool permissions or files.
+  private inviteSpeakers(run: RunRecord, text: string): void {
+    const { groupId, originMessageId, ownerId: userId, appId } = run;
+    if (!groupId || !originMessageId || run.triggerSource || run.originConnectionId
+      || !this.features.enabled("bot-handoff") || !this.access.isHuman(userId)) return;
+    const members = this.groups.members(groupId).filter(m => m.kind === "bot");
+    let invited: readonly string[];
+    try {
+      invited = this.policies.messageRouter?.addresses?.(text, members, "bot") ?? [];
+    } catch { return; }
+    if (!Array.isArray(invited)) return;
+    if (!invited.length) return;
+    const spoken = this.roundSpeakers(run);
+    const principal = { userId, appId };
+    for (const botId of invited) {
+      if (spoken.size >= 8) break;
+      if (spoken.has(botId) || !members.some(m => m.id === botId)
+        || !this.handoffAllowed(principal, groupId, run.botId, botId)) continue;
+      this.insertRun({ botId, groupId, originMessageId, principal, input: run.input, key: `room-reply:${run.id}:${botId}` });
+      spoken.add(botId);
+    }
+  }
+
   handoffTargets(id: string): { assigned: boolean; bots: Pick<Bot, "id" | "name">[] } | undefined {
     const run = this.runRecord(id);
     if (!run?.groupId || run.state !== "running" || run.parentRunId || !this.features.enabled("bot-handoff") || !this.authorized(run)
@@ -1817,10 +1859,10 @@ export class Store implements MemoryStore {
     if (!run.handoffBotId && (run.triggerSource || !this.access.isHuman(run.ownerId))) return undefined;
     const subject = { userId: run.ownerId, appId: run.appId };
     const groupId = run.groupId;
-    const alreadyAssigned = new Set(run.handoffBotId || !run.originMessageId ? [] : this.db.all<{ id: string }>(
-      "SELECT bot_id AS id FROM runs WHERE origin_message_id = ? AND parent_run_id IS NULL", run.originMessageId).map(({ id }) => id));
+    const alreadyAssigned = this.roundSpeakers(run);
+    if (!run.handoffBotId && alreadyAssigned.size >= 8) return undefined;
     const bots = this.groups.members(groupId).filter(({ kind, id: targetId }) =>
-      kind === "bot" && targetId !== run.botId && !alreadyAssigned.has(targetId) && (!run.handoffBotId || targetId === run.handoffBotId)
+      kind === "bot" && targetId !== run.botId && (run.handoffBotId ? targetId === run.handoffBotId : !alreadyAssigned.has(targetId))
       && this.handoffAllowed(subject, groupId, run.botId, targetId));
     return { assigned: !!run.handoffBotId, bots: bots.map(({ id, name }) => ({ id, name })) };
   }
@@ -2027,7 +2069,9 @@ export class Store implements MemoryStore {
     this.settle(run, state, output, error, false, stage);
     if (state === "succeeded" && output && run.groupId) {
       const delivery = this.deliveries.prepare(run.id, run.groupId, null);
-      if (this.features.enabled("group-chat")) this.deliverReply(delivery, output);
+      if (this.features.enabled("group-chat") && this.deliverReply(delivery, output).status === "published") {
+        this.inviteSpeakers(run, output);
+      }
     }
     if (state === "succeeded" && output && !run.groupId) {
       const bot = this.runBot(run.id);
@@ -2290,6 +2334,11 @@ export class Store implements MemoryStore {
     }
     if (!run.groupId) return this.hasBotGrant(run.botId, subject)
       && (!run.conversationId || this.getConversation(run.conversationId, run.ownerId, run.appId)?.botId === run.botId);
+    if (run.roomReply) {
+      const sender = this.invitation(run);
+      if (!sender || !this.features.enabled("bot-handoff") || !this.groups.hasMember(run.groupId, "bot", sender.authorId)
+        || !this.handoffAllowed(subject, run.groupId, sender.authorId, run.botId)) return false;
+    }
     if (run.parentRunId && this.policies.handoffPolicy) {
       const parent = this.db.get<{ botId: string }>("SELECT bot_id AS botId FROM runs WHERE id = ?", run.parentRunId);
       if (!parent || !this.handoffAllowed(subject, run.groupId, parent.botId, run.botId)) return false;
@@ -2604,7 +2653,7 @@ export class Store implements MemoryStore {
     const hosted = this.hostExecutionRequest(run.id);
     return this.modelUsage.admit({ runId: run.id, attempt: run.attempt ?? 0, botId: run.botId,
       userId: run.ownerId, appId: run.appId, modelId: summaryModelId ?? this.runModel(run.id)?.id ?? null, purpose,
-      automated: !!run.triggerSource || !!run.parentRunId || purpose === "memory_capture",
+      automated: !!run.triggerSource || !!run.parentRunId || !!run.roomReply || purpose === "memory_capture",
     }, executionId, body.modelCallId, Date.now(), auxiliary, hosted?.budget?.maxModelCalls,
       privateCheckpoint && !!run.conversationId && !hosted && !run.groupId && !run.triggerSource && !run.parentRunId);
   }
@@ -2669,6 +2718,11 @@ export class Store implements MemoryStore {
     const allowed = new Set(snapshot.fragments.flatMap((fragment) => fragment.kind === "source" ? [fragment.sourceId] : []));
     const messages = run.parentRunId ? []
       : this.groups.turnHistory(group.id, message.id).filter(({ id }) => allowed.has(id)).map(agentGroupMessage);
+    const invitation = this.invitation(run);
+    if (invitation) {
+      const source = { ...agentGroupMessage(invitation), mentionedBotIds: [run.botId] };
+      return { groupId: group.id, name: group.name, source, messages: messages.filter(m => m.id !== source.id) };
+    }
     const assigned = entry.routing?.kind === "multiple" ? entry.routing.botIds : message.mentionedBotIds;
     const mentionedBotIds = [...new Set([...assigned, run.botId])];
     const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds } : { ...message, mentionedBotIds };

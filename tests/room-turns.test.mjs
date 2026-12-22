@@ -37,6 +37,34 @@ test("room addresses respect explicit scope, quoted speech, names, email and amb
   assert.deepEqual(addresses("@everyone Hi\nAsk @Atlas\n> @Reviewer\n@Editor, your view?", bots, "bot"), [c]);
 });
 
+test("a public invitation relays the draft once, with a stable human dispatch and no late history", async t => {
+  const { store, id, bots: [a, b, c], post, finish } = await room(t);
+  const start = post("@Atlas 写一首诗");
+  const root = store.claim();
+  assert.equal(root.botId, a.id);
+  assert.equal(store.steerConversation(id, true, localAdmin, "steer", "@Editor 另起一题", [], () => true), undefined);
+  finish(root, "故园月明。\n@Reviewer 你怎么看？");
+  const reviewer = store.claim();
+  assert.equal(reviewer.botId, b.id);
+  assert.deepEqual(post("@Atlas 写一首诗").runs.map(r => r.id), [root.id]);
+  assert.deepEqual(store.handoffTargets(reviewer.id).bots.map(bot => bot.id), [c.id]);
+  const later = post("@Atlas unrelated");
+  assert.deepEqual(store.historyBefore(reviewer).map(m => m.value.text), ["故园月明。\n@Reviewer 你怎么看？"]);
+  finish(reviewer, "可删第二个字。\n@Editor 请润色\n@Atlas 不要重复");
+  const other = store.claim();
+  assert.equal(other.id, later.runs[0].id);
+  finish(other, "unrelated");
+  const editor = store.claim();
+  assert.equal(editor.botId, c.id);
+  assert.equal(store.historyBefore(editor).length, 2);
+  finish(editor, "@Reviewer 谢谢\n@Atlas 好了");
+  assert.equal(store.claim(), undefined);
+  const messages = store.groupChatPage(id).messages.filter(m => m.replyTo?.messageId === start.message.id);
+  assert.deepEqual(messages.map(m => m.authorId), [a.id, b.id, c.id]);
+  assert.equal(post("好啊").runs[0].botId, c.id);
+  assert.equal(post("再来一句", "quote", messages[0].id).runs[0].botId, a.id);
+});
+
 test("broadcast speakers take turns and never wake the same member twice", async t => {
   const { post, store, bots, finish } = await room(t);
   const turn = post("@everyone 大家分别说一下");
@@ -48,6 +76,24 @@ test("broadcast speakers take turns and never wake the same member twice", async
     finish(run, "@Atlas 再来\n@Reviewer 来吧\n@Editor 也来");
   }
   assert.equal(store.claim(), undefined);
+});
+
+test("public invitations honor handoff policy at delivery and again at execution", async t => {
+  let allowed = false;
+  const { post, store, finish } = await room(t, { allows: () => allowed });
+  post("@Atlas first");
+  finish(store.claim(), "@Reviewer please");
+  assert.equal(store.claim(), undefined);
+  allowed = true;
+  post("@Atlas next");
+  finish(store.claim(), "@Reviewer please");
+  allowed = false;
+  const receiver = store.claim();
+  if (receiver) {
+    assert.equal(store.toolScope(receiver.id), undefined);
+    finish(receiver, "do not publish");
+    assert.equal(store.getRun(receiver.id).state, "failed");
+  }
 });
 
 test("direct invitations in natural speech accept exact member identifiers but not other text", async t => {
