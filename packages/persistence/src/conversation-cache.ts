@@ -2,6 +2,7 @@ import type { CacheCoverage, ConversationCache, ModelCallPurpose } from "@hyperb
 import type { Sqlite } from "./database.js";
 
 type Receipt = {
+  specialist: number;
   model: string | null;
   purpose: ModelCallPurpose;
   input: number | null;
@@ -26,7 +27,7 @@ function add(bucket: CacheCoverage, row: Receipt) {
 
 // Reuse the owner's visibility predicate, UTC interval and application binding.
 export function conversationCache(db: Sqlite, scope: string, params: (string | number | null)[]): ConversationCache {
-  const rows = db.prepare(`SELECT c.model_id AS model, c.purpose,
+  const rows = db.prepare(`SELECT st.child_id IS NOT NULL AS specialist, c.model_id AS model, c.purpose,
     json_extract(c.usage, '$.input_tokens') AS input, json_extract(c.usage, '$.cached_input_tokens') AS cached,
     json_extract(c.usage, '$.prefix.system') AS system, json_extract(c.usage, '$.prefix.tools') AS tools
     ${scope} AND c.denied = 0 ORDER BY c.started_at, c.rowid`).iterate(...params);
@@ -40,6 +41,8 @@ export function conversationCache(db: Sqlite, scope: string, params: (string | n
     const bucket = buckets.get(key) ?? { ...empty(), model, purpose };
     add(bucket, row);
     buckets.set(key, bucket);
+    // Specialists have their own prompts and tool sets outside the main sequence.
+    if (row.specialist) continue;
     if (purpose === "context_compaction") changes.compactions++;
     if (purpose !== "agent") continue;
     add(main, row);

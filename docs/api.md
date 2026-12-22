@@ -88,7 +88,9 @@ unreported calls. Denied calls consume no tokens.
 
 Use `GET /v1/usage?conversationId=<id>` to scope the usage report to one
 conversation. Existing owner, application, date and Bot filters still apply.
-The additional `cache` object covers admitted main agent calls.
+Totals and buckets include private specialists spawned in that conversation.
+The top-level `cache` counters and `changes` track only the coordinator.
+`cache.byModelPurpose` includes admitted specialist calls as well.
 `measuredCalls` counts receipts with both input and cached input.
 `hitRatio` divides summed cached tokens by `measuredInputTokens` and is
 null when the denominator is zero. `uncachedInputTokens` covers only that
