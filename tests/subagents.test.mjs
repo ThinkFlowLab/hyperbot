@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ test("private specialists fork completed history, wait on one slot and return on
   const seen = [];
   let assignmentGuidance;
   const openings = [];
-  const { client } = await nativeProduct(t, body => {
+  const { client, directory } = await nativeProduct(t, body => {
     if (body.messages[0]?.content?.startsWith("Write a brief opening line")) {
       openings.push(JSON.parse(body.messages.at(-1).content).request);
       return answer("Checking the request.");
@@ -104,6 +105,15 @@ test("private specialists fork completed history, wait on one slot and return on
   const trace = await client.runTrajectory(final.id);
   const ids = children.map(task => task.id);
   assert.deepEqual(trace.childRunIds, ids);
+  assert.equal(final.childRunId, null);
+  const db = new DatabaseSync(join(directory, "state.sqlite"), { readOnly: true });
+  try {
+    const rows = db.prepare(`SELECT r.id, r.parent_run_id, c.model_call_id, c.status
+      FROM subagent_tasks s JOIN runs r ON r.id = s.child_id
+      LEFT JOIN tool_calls c ON s.wait_call = c.id AND c.run_id = s.root_id
+      WHERE s.root_id = ? ORDER BY s.rowid`).all(final.id);
+    assert.deepEqual(rows.map(row => Object.values(row)), ids.map((id, i) => [id, final.id, ["c", "d"][i], "complete"]));
+  } finally { db.close(); }
   assert.deepEqual(trace.spans.filter(span => span.category === "wait_agent").map(span => span.childRunId), ids);
   for (const id of ids) {
     assert.equal((await client.getRun(id)).parentRunId, final.id);

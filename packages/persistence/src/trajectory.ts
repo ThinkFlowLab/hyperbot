@@ -293,7 +293,7 @@ export class TrajectoryStore {
       FROM runs r
       LEFT JOIN bots b ON b.id = r.bot_id
       LEFT JOIN subagent_tasks s ON s.child_id = r.id
-      WHERE r.parent_run_id = ? OR r.id IN (
+      WHERE (r.parent_run_id = ? AND s.child_id IS NULL) OR r.id IN (
         SELECT child_id FROM subagent_tasks WHERE root_id = ? AND attempt = ?
       )
       ORDER BY r.rowid

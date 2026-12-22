@@ -198,3 +198,20 @@ export function migrateSkippedTools(db: Sqlite): void {
     });
   } finally { db.exec("PRAGMA foreign_keys = ON"); }
 }
+
+export function migrateSpecialistLinks(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    DROP INDEX runs_by_parent;
+    CREATE UNIQUE INDEX runs_by_parent ON runs(parent_run_id) WHERE parent_run_id IS NOT NULL AND group_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS runs_by_coordinator ON runs(parent_run_id) WHERE parent_run_id IS NOT NULL;
+    UPDATE runs SET parent_run_id = (SELECT root_id FROM subagent_tasks WHERE child_id = runs.id)
+      WHERE id IN (SELECT child_id FROM subagent_tasks);
+    UPDATE subagent_tasks AS s SET wait_call = (
+      SELECT c.id FROM tool_calls c WHERE c.run_id = s.root_id AND c.attempt = s.attempt
+        AND c.name = 'wait_agent' AND c.status = 'complete'
+        AND CASE WHEN json_valid(c.content) THEN json_extract(c.content, '$.id') END = s.child_id
+        ORDER BY c.rowid DESC LIMIT 1
+    ) WHERE wait_call IS NULL;
+    PRAGMA user_version = 81;
+  `));
+}
