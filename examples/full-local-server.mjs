@@ -130,6 +130,7 @@ async function serve() {
     }
     chat = launch(process.execPath, chatMain, {
       HYPERBOT_API_URL: baseUrl,
+      HYPERBOT_CHAT_TOOL_PRESET: resolve(process.env.HYPERBOT_PROFILE) === defaultProfile ? "full-local" : "",
       HYPERBOT_CHAT_CREDENTIAL: chatCreds.credential,
       HYPERBOT_CHAT_ACCESS_KEY: chatCreds.accessKey,
       HYPERBOT_CHAT_PORT: process.env.HYPERBOT_CHAT_PORT || "8710",

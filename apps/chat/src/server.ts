@@ -2,7 +2,9 @@ import type { LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, Conn
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
-export function createChatApp(options: LocalAppOptions): LocalApp {
+const starters = ["web_search", "fetch_webpage", "ask_user", "save_text_artifact"];
+
+export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean }): LocalApp {
   const { app } = openLocalApp(options, "hyperbot_chat_session");
   mountAssets(app, {
     "/": [new URL("../public/index.html", import.meta.url), "text/html; charset=utf-8"],
@@ -37,16 +39,24 @@ export function createChatApp(options: LocalAppOptions): LocalApp {
   });
 
   app.get("/api/overview", async ({ localClient: client }) => {
-    const [user, { features }] = await Promise.all([client.currentUser(), client.capabilities()]);
+    const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);
     const [bots, groups] = await Promise.all([
       features.includes("direct-runs") ? client.listBots() : [],
       features.includes("group-chat") ? client.listGroups() : [],
     ]);
-    return { user, features, bots, groups };
+    const starterTools = starters.filter(name => botTools?.includes(name));
+    return { user, features, bots, groups, starterTools, preselectTools: options.preselectTools };
   });
-  app.post<{ Body: { name: string; instructions: string; key?: string; personalCapture?: boolean } }>("/api/bots", ({ body, localClient: client }, reply) => {
+  app.post<{ Body: { name: string; instructions: string; key?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
-    return client.createBot(body.name, body.instructions, { idempotencyKey: body.key, personalCapture: body.personalCapture });
+    const { enabledTools } = body;
+    if (enabledTools !== undefined && (!Array.isArray(enabledTools) || enabledTools.length > starters.length
+      || !enabledTools.every(name => starters.includes(name)) || new Set(enabledTools).size !== enabledTools.length)) {
+      return reply.code(400).send({ error: "invalid_tools" });
+    }
+    return client.createBot(body.name, body.instructions, {
+      idempotencyKey: body.key, personalCapture: body.personalCapture, enabledTools,
+    });
   });
   app.get<Id>("/api/bots/:id", ({ params, localClient: client }) => client.getBot(params.id));
   app.get("/api/models", ({ localClient: client }) => client.listModels());

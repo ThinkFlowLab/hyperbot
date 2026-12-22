@@ -18,13 +18,9 @@ export async function openFullLocalBot(client, botId) {
   if (botId) {
     const bot = bots.find(({ id }) => id === botId);
     if (!bot) throw new Error("The requested Bot is unavailable.");
-    await enableFullLocalTools(client, bot.id);
     return bot;
   }
-  if (bots.length === 1) {
-    await enableFullLocalTools(client, bots[0].id);
-    return bots[0];
-  }
+  if (bots.length === 1) return bots[0];
   if (bots.length > 1) throw new Error("More than one Bot. Set HYPERBOT_BOT_ID to select one.");
 
   const { botTools, features } = await client.capabilities();

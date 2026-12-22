@@ -358,6 +358,8 @@ dialog input[type="file"]::file-selector-button {
 }
 dialog label.inline-form:has(> input[type="checkbox"]) { display: flex; align-items: center; }
 dialog .inline-form input[type="checkbox"] { flex: none; margin: 0; }
+.starter-tools { min-width: 0; border: 1px solid var(--border); border-radius: 10px; font-size: .87rem; }
+.starter-tools small { color: var(--muted); }
 dialog input[type="checkbox"] { accent-color: var(--accent); }
 dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { width: 100%; max-width: 100%; text-overflow: ellipsis; }
 #bot-tools-panel li label { width: 100%; cursor: pointer; }

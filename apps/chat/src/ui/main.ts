@@ -17,7 +17,7 @@ import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOp
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
 
-type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[] };
+type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; starterTools?: string[]; preselectTools?: boolean };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
 type Draft = { input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
@@ -1217,11 +1217,21 @@ async function showGroupFiles(current: Thread) {
   };
 }
 
+const toolLabels: Record<string, string> = {
+  web_search: "Search the web", fetch_webpage: "Read public webpages",
+  ask_user: "Ask for clarification", save_text_artifact: "Save text files",
+};
+
 function newEntry(kind: "bot" | "group") {
   const bot = kind === "bot";
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
     <label>Name<input name="name" required maxlength="100" autocomplete="off"></label>
     ${bot ? '<label>Bot instructions<textarea name="instructions" rows="4" required maxlength="4000" placeholder="What should this bot do?"></textarea></label>' : ""}
+    ${bot && overview.starterTools?.length ? `<fieldset class="starter-tools">
+      <legend>Tools for this Bot</legend>
+      ${overview.starterTools.map(name => `<label class="inline-form"><input type="checkbox" name="tool"
+        value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>${h(toolLabels[name] ?? name)}</label>`).join("")}
+      <small>Change these later in Settings → Tools.</small></fieldset>` : ""}
     ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
     <button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></form>`);
   const form = $<HTMLFormElement>("#new-entry");
@@ -1233,8 +1243,10 @@ function newEntry(kind: "bot" | "group") {
         const name = get("name");
         const instructions = get("instructions");
         const personalCapture = form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
-        const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare([overview.user.id, name, instructions, String(personalCapture)]) : undefined;
-        const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, personalCapture });
+        const enabledTools = [...form.querySelectorAll<HTMLInputElement>("[name=tool]:checked")].map(input => input.value);
+        const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare(
+          [overview.user.id, name, instructions, String(personalCapture), ...enabledTools]) : undefined;
+        const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, personalCapture, enabledTools });
         if (pending) pendingBotCreations.complete(pending);
         const index = overview.bots.findIndex(({ id }) => id === entry.id);
         if (index === -1) overview.bots.push(entry);
