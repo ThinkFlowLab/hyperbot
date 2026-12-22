@@ -23,6 +23,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Context overflow | `node --test tests/usage.test.mjs tests/model-history-window.test.mjs` | Distinguish provider 400 and 429 overflow from rate limits, recover on the next turn and reserve generation space per route. |
 | Recovery fault matrix | `python tests/support/recovery-matrix.test.py` and `python tests/support/recovery-matrix.py` with the Worker dependencies | All four categories pass independently three times. Missing or skipped checks, failed rounds and runner errors must fail the gate. |
 | Agent Core upgrades | In L3, set `HYPERBOT_PREVIOUS_PYTHON` to the base interpreter and `HYPERBOT_TEST_PYTHON` to the candidate for the handoff, approval and goal restart tests. | Resume previous checkpoints with current grants and reject changed publications. |
+| Silent schedules | `node --test tests/{schedule-monitor,schedules,sqlite-baseline}.test.mjs` | Check atomic advancement, restart deduplication, failure pause and a single alert. |
 | Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |
 | CI levels | `python tests/support/redlines.py` and `python tests/support/ci-workloads.test.py` | L1 → L2 → L3 dependencies, no skipped red lines and an independent L4 schedule |
 | CI preparation | `python tests/support/ci-workloads.test.py` | Both commands overlap after the frozen install. Either failure blocks testing. Only the desktop job adds the Office dependencies. |

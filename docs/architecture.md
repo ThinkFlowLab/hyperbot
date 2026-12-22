@@ -178,6 +178,8 @@ readable. The loader only carries a completed v3 summary across private model
 changes after checking the conversation, owner, application, Bot, strategy
 and ordered source IDs. A new model still sizes its own history window.
 
+SQLite schema 79 adds per-schedule check programs, cursors and counters. Checks use synchronous local snapshots. A silent tick advances the due time without creating a run. Cursor updates, the next due time and any wake share the schedule dispatch transaction. The third consecutive check failure pauses automatic dispatch and enqueues one sanitized alert.
+
 SQLite schema 78 stores one in-progress handoff per private conversation.
 After each nonfinal batch the Worker saves the digest and cursor under the
 active execution lease. To resume, it checks the summary route and a hash of
