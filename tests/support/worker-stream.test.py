@@ -54,6 +54,11 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private team drafts", static)
         self.assertNotIn("computer_shell", static)
         self.assertNotIn("download_public_file", static)
+        guidance = prompt(extra=["read_session_turn"])[1]
+        self.assertEqual(guidance.count("scope=current"), 1)
+        self.assertIn("label claims unverified", guidance)
+        self.assertNotIn("read_session_turn", prompt(enabled=[])[1])
+        self.assertIn("cannot verify", prompt(enabled=[])[1])
         for name in ("download_public_file", "computer_shell"):
             self.assertIn(name, prompt(extra=[name])[0])
         self.assertEqual(prompt(group=True)[0], static)

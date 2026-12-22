@@ -158,3 +158,49 @@ test("private history search can follow a dated hit to a correction and its full
   const run = await client.sendMessage(chat.id, "How much was actually shipped?", randomUUID());
   assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "14 crates");
 });
+
+test("paste-ready copies recover all three original comments after the draft leaves raw history", { timeout: 35000 }, async t => {
+  const { answer, modelTurn, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const original = [
+    "1. Which production paths call merge_offload_pair?",
+    "2. Does a partial role override drop sibling fields?",
+    "3. The old parser raises ValueError. Does ConfigError subclass it?",
+  ].join("\n");
+  let chat, first, summaries = 0, reads = 0;
+  const { client } = await nativeProduct(t, body => {
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    if (system.includes("Respond with TEXT ONLY")) {
+      summaries++;
+      return answer("<summary>Discussed three Northstar review notes.</summary>");
+    }
+    const { call, results } = modelTurn(body);
+    if (!results.length) {
+      assert.doesNotMatch(JSON.stringify(body.messages), /merge_offload_pair|ConfigError/);
+      assert.match(system, /paste-ready.*read_session_turn.*scope=current.*cannot verify/);
+      return call("locate", "search_sessions", { query: "Northstar", scope: "current" });
+    }
+    const [turn] = JSON.parse(results.at(-1).content).turns;
+    assert.equal(turn.id, first);
+    if (results.length === 1) return call("original", "read_session_turn", { id: turn.id, scope: "current" });
+    reads++;
+    return answer(turn.output);
+  }, { configure({ database }) {
+    const store = new Store(database);
+    try {
+      const bot = store.createBot("Guide", "Help with reviews.");
+      chat = store.createConversation(bot.id, localAdmin.userId);
+      for (let i = 0; i < 8; i++) {
+        const { run } = store.enqueue(bot.id, chat.id, i ? "Update " + i : "Draft Northstar comments", randomUUID(), localAdmin);
+        const lease = store.claim();
+        store.finish(run.id, "succeeded", i ? "y".repeat(4900) : original, null);
+        store.releaseRunLease(lease);
+        if (!i) first = run.id;
+      }
+    } finally { store.close(); }
+  } });
+  const run = await client.sendMessage(chat.id, "Give me paste-ready copies of the three Northstar comments. Same content.", randomUUID());
+  const final = await client.waitForRun(run.id, undefined, t.signal);
+  assert.equal(final.output, original, final.error);
+  assert.equal(reads, 1);
+  assert(summaries > 0);
+});
