@@ -81,3 +81,50 @@ test("Chat collapses batch sources and keeps a same-name deliverable visible", {
   await client.waitForRun(explicit.id);
   assert.deepEqual(store.tools.inputArtifacts(explicit.id).map(a => a.id), [failed.id]);
 });
+
+test("approved HTML is a downloadable file and never executes in Chat", { timeout: 25000 }, async t => {
+  const store = new Store(":memory:");
+  const token = randomUUID(), accessKey = randomUUID();
+  const html = '<!doctype html><meta charset="utf-8"><h1>报告</h1><script>window.injected=true</script>';
+  const base = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    artifacts: new FileArtifactStore(await testDirectory(t, "chat-html-")),
+    runtime: {
+      async execute({ runId }) {
+        return { protocol: 1, runId, continuation: "file", tools: [{
+          name: "save_text_artifact", interruptId: "write", callId: "save",
+          parameters: { name: "Report", text: html, format: "html" },
+        }] };
+      },
+      async resume(runId, _, replies) { return { protocol: 1, runId, output: replies[0].ok ? "File attached." : "Save failed." }; },
+    },
+  });
+  t.after(() => base.close());
+  const baseUrl = await base.listen({ port: 0, host: "127.0.0.1" });
+  const client = new HyperbotClient(baseUrl, token);
+  const bot = await client.createBot("Writer", "Create files.", { enabledTools: ["save_text_artifact"] });
+  const conversation = await client.createConversation(bot.id);
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(await chat.listen({ port: 0, host: "127.0.0.1" }) + "/#bot/" + bot.id + "/" + conversation.id);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Message", { exact: true }).fill("Save my HTML report.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Allow once" }).click();
+  await page.getByText("File attached.", { exact: true }).waitFor();
+  const link = page.getByRole("link", { name: "Report.html" });
+  const response = await page.request.get(new URL(await link.getAttribute("href"), page.url()).href);
+  assert.match(response.headers()["content-disposition"], /^attachment;/);
+  assert.equal(response.headers()["x-content-type-options"], "nosniff");
+  assert.match(response.headers()["content-type"], /^application\/octet-stream/);
+  assert.equal(await response.text(), html);
+  assert.equal(await page.getByRole("button", { name: "Preview Report.html" }).count(), 0);
+  const downloaded = page.waitForEvent("download");
+  await link.click();
+  assert.equal((await downloaded).suggestedFilename(), "Report.html");
+  assert.equal(await page.evaluate(() => window.injected), undefined);
+});

@@ -46,7 +46,11 @@ export class ModelUsageStore {
       FROM agent_model_calls c JOIN runs r ON r.id = c.run_id AND c.attempt = r.execution_attempt
       WHERE c.run_id = ? AND c.attempt = ? AND c.purpose = 'agent' AND r.owner_id = ? AND r.application_id IS ?
       ORDER BY c.rowid DESC LIMIT 1`, run.id, run.attempt ?? 0, principal.userId, principal.appId);
-    if (!call || call.denied || call.status !== "unknown" || typeof call.reason !== "string") return run;
+    if (!call || call.denied || typeof call.reason !== "string") return run;
+    if (call.reason === "output_truncated" && (call.status === "known" || call.status === "unknown")) {
+      return { ...run, lastModelFailure: call.reason };
+    }
+    if (call.status !== "unknown") return run;
     switch (call.reason) {
       case "model_http_401": case "model_http_402": case "model_http_403": case "model_http_429":
       case "model_timeout": case "model_transport": return { ...run, lastModelFailure: call.reason };
