@@ -13,7 +13,7 @@ function directory(t) {
   return dir;
 }
 
-test("fresh and v0.0.1 databases converge and reopening v80 leaves the schema unchanged", t => {
+test("fresh and v0.0.1 databases converge and reopening v81 leaves the schema unchanged", t => {
   const dir = directory(t);
   const path = join(dir, "upgrade.sqlite");
   seedReleaseDatabase(path);
@@ -27,7 +27,7 @@ test("fresh and v0.0.1 databases converge and reopening v80 leaves the schema un
     new Store(filename).close();
     const db = new DatabaseSync(filename, { readOnly: true });
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 80);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 81);
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
       if (filename === path) assert.equal(db.prepare(`SELECT data FROM tool_result_images i
         JOIN action_requests a ON i.call_id = a.id WHERE a.status = 'approved'`).get().data, "preview");
@@ -42,11 +42,40 @@ test("fresh and v0.0.1 databases converge and reopening v80 leaves the schema un
 
 test("unsupported SQLite versions fail before migration", t => {
   const path = join(directory(t), "unsupported.sqlite");
-  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 81]) {
+  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 82]) {
     const db = new DatabaseSync(path);
     db.exec(`PRAGMA user_version = ${version}`);
     db.close();
     const suffix = version > 0 && version < 69 ? ` ${version}. Upgrades are supported from v0.0.1 onward.` : "";
     assert.throws(() => new Store(path), { message: "Unsupported Hyperbot database version" + suffix });
   }
+});
+
+test("v80 specialist upgrade links siblings, preserves live waits and attributes only same-attempt receipts", t => {
+  const path = join(directory(t), "specialists.sqlite");
+  seedReleaseDatabase(path);
+  new Store(path).close();
+  const prior = new DatabaseSync(path);
+  try {
+    prior.exec(`DROP INDEX runs_by_coordinator;
+      DROP INDEX runs_by_parent;
+      CREATE UNIQUE INDEX runs_by_parent ON runs(parent_run_id) WHERE parent_run_id IS NOT NULL;
+      PRAGMA user_version = 80;
+      INSERT INTO runs(id, bot_id, input, state, request_key) VALUES
+        ('a', 'legacy-bot', 'first', 'succeeded', 'a'), ('b', 'legacy-bot', 'second', 'running', 'b');
+      INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role,wait_call) VALUES
+        ('a','legacy-run',0,'first','spawn','review',NULL), ('b','legacy-run',0,'second','fork','research','live');
+      INSERT INTO tool_calls(id,run_id,continuation,interrupt_id,model_call_id,name,version,parameters,status,attempt,content) VALUES
+        ('done','legacy-run','p','1','1','wait_agent','1','{}','complete',0,'{"id":"a"}'),
+        ('live','legacy-run','p','2','2','wait_agent','1','{}','executing',0,NULL),
+        ('wrong','legacy-run','p','3','3','wait_agent','1','{}','complete',1,'{"id":"a"}');`);
+  } finally { prior.close(); }
+  new Store(path).close();
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const rows = db.prepare(`SELECT r.parent_run_id, s.wait_call FROM subagent_tasks s
+      JOIN runs r ON r.id = s.child_id ORDER BY r.id`).all();
+    assert.deepEqual(rows.map(row => Object.values(row)), [["legacy-run", "done"], ["legacy-run", "live"]]);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally { db.close(); }
 });

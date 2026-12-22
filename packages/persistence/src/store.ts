@@ -6,7 +6,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -61,10 +61,11 @@ function publicRunEvent({ id, type, runId, state, at, referenceId, payload }: Ru
 
 const pendingUserAction = `EXISTS (SELECT 1 FROM tool_pauses p JOIN tool_calls c
   ON c.run_id = p.run_id AND c.continuation = p.continuation WHERE p.run_id = runs.id AND c.status = 'pending')`;
+const activeWait = "EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = s.wait_call AND c.status = 'executing')";
 const pendingSpecialist = `EXISTS (SELECT 1 FROM subagent_tasks s WHERE s.root_id = runs.id
-  AND s.attempt = runs.execution_attempt AND s.wait_call IS NOT NULL)`;
+  AND s.attempt = runs.execution_attempt AND ${activeWait})`;
 const pendingHostWait = "w.run_id = runs.id AND w.attempt = runs.execution_attempt AND w.resolution_hash IS NULL AND w.cancelled = 0";
-const hasHandoffChild = "EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = runs.id)";
+const hasHandoffChild = "EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
 const isLeased = "EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = runs.id)";
 const automationFeature = { schedule: "schedules", webhook: "webhooks", composio: "connector-triggers" } as const;
 type RunEventRow = { id: number; type: RunEvent["type"]; runId: string; state: RunState; at: string;
@@ -86,9 +87,9 @@ const projectedState = `CASE WHEN state = 'interrupted' AND error = 'cancelled' 
   THEN 'waiting_computer'
   WHEN state = 'running' AND ${hasHandoffChild}
   THEN 'waiting_child' ELSE state END`;
-const childRunId = "(SELECT id FROM runs child WHERE child.parent_run_id = runs.id)";
+const childRunId = "(SELECT id FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
 const runColumns = `id, bot_id AS botId, CASE WHEN group_id IS NULL THEN conversation_id END AS conversationId, group_id AS groupId,
-  parent_run_id AS parentRunId, ${childRunId} AS childRunId,
+  CASE WHEN group_id IS NOT NULL THEN parent_run_id END AS parentRunId, ${childRunId} AS childRunId,
   trigger_source AS triggerSource, trigger_name AS triggerName, bot_profile_version AS botProfileVersion,
   input, ${projectedState} AS state, execution_attempt AS attempt,
   output, error, output_preview AS outputPreview, output_revision AS outputRevision`;
@@ -205,7 +206,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -482,8 +483,8 @@ export class Store implements MemoryStore {
     return teamProgress ? { ...run, teamProgress } : run;
   }
 
-  // The execution column is reserved for one-to-one handoffs. Project the
-  // separate one-to-many specialist relation only when presenting a run.
+  // Internally parentRunId drives group handoff settlement. Expose the private
+  // parent to clients without routing specialist output through that path.
   private presentedRun(run: Run): Run {
     const parent = !run.conversationId && !run.groupId && this.specialist(run.id);
     return parent ? { ...run, parentRunId: parent.rootId } : run;
@@ -1242,7 +1243,7 @@ export class Store implements MemoryStore {
         if (!command.task.trim() || !this.inputArtifactContextAvailable(root.id, command.artifactIds)) {
           return finish({ error: "Provide an assignment and only authorized input files." });
         }
-        const child = this.insertRun({ botId: root.botId, input: command.task, key: `subagent:${callId}`,
+        const child = this.insertRun({ botId: root.botId, input: command.task, parentRunId: root.id, key: `subagent:${callId}`,
           principal: { userId: parent.ownerId, appId: parent.appId }, artifactIds: command.artifactIds });
         this.db.prepare(`UPDATE runs SET (bot_profile_version, model) =
           (SELECT bot_profile_version, COALESCE(?, model) FROM runs WHERE id = ?) WHERE id = ?`)
@@ -1252,6 +1253,9 @@ export class Store implements MemoryStore {
         return finish({ id: child.id, name: command.name, state: "queued" });
       }
       if (!task) return finish({ error: "Unknown specialist" });
+      if (command.action === "wait") {
+        this.db.prepare("UPDATE subagent_tasks SET wait_call = ? WHERE child_id = ?").run(callId, task.id);
+      }
       if (isTerminal(task.state)) return finish(task);
       if (command.action === "message") {
         const child = this.getRun(task.id)!;
@@ -1264,7 +1268,6 @@ export class Store implements MemoryStore {
         finish({ id: task.id, state: "cancelled" });
         return { waiting: false, stopped: { id: task.id, pause } };
       }
-      this.db.prepare("UPDATE subagent_tasks SET wait_call = ? WHERE child_id = ?").run(callId, task.id);
       this.addEvent(root.id, "waiting_child");
       return { waiting: true };
     });
@@ -1279,9 +1282,8 @@ export class Store implements MemoryStore {
 
   private resolveSpecialistWait(id: string, steered = false) {
     const waiting = this.db.get<{ callId: string; rootId: string; attempt: number }>(
-      "SELECT wait_call AS callId, root_id AS rootId, attempt FROM subagent_tasks WHERE child_id = ? AND wait_call IS NOT NULL", id);
+      `SELECT wait_call AS callId, root_id AS rootId, attempt FROM subagent_tasks s WHERE child_id = ? AND ${activeWait}`, id);
     if (!waiting) return;
-    this.db.prepare("UPDATE subagent_tasks SET wait_call = NULL WHERE child_id = ?").run(id);
     const parent = this.runRecord(waiting.rootId);
     if (!parent || isTerminal(parent.state) || (parent.attempt ?? 0) !== waiting.attempt) return;
     const task = this.subagents(parent).find(item => item.id === id);
@@ -1317,7 +1319,7 @@ export class Store implements MemoryStore {
           SELECT 1 FROM runs prior WHERE prior.bot_id = runs.bot_id
           AND prior.conversation_id = runs.conversation_id
           AND ((prior.state = 'queued' AND (prior.queue_order, prior.rowid) < (runs.queue_order, runs.rowid))
-            OR (prior.state = 'running' AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = prior.id))
+            OR (prior.state = 'running' AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = prior.id AND child.group_id IS NOT NULL))
             OR EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = prior.id))
         ) ORDER BY queue_order, rowid LIMIT 1
       `);
@@ -1406,7 +1408,7 @@ export class Store implements MemoryStore {
   }
 
   private waitingSpecialist(id: string) {
-    return this.db.get<{ id: string }>("SELECT child_id AS id FROM subagent_tasks WHERE root_id = ? AND wait_call IS NOT NULL", id);
+    return this.db.get<{ id: string }>(`SELECT child_id AS id FROM subagent_tasks s WHERE root_id = ? AND ${activeWait}`, id);
   }
 
   toolScope(runId: string, includeQueued = false): ToolScope | undefined {
