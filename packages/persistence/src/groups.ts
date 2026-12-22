@@ -99,6 +99,10 @@ export class GroupStore {
     return { ...page, messages: page.messages.map(groupMessage), eventCursor };
   }
 
+  turnHistory(groupId: string, messageId: string): GroupMessage[] {
+    return [...this.before(groupId, messageId).reverse(), ...this.conversations.roundReplies(groupId, messageId).map(groupMessage)];
+  }
+
   before(groupId: string, messageId: string): GroupMessage[] {
     return this.conversations.before(groupId, messageId).map(groupMessage);
   }

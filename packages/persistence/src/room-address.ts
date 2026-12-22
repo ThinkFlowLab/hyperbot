@@ -1,0 +1,53 @@
+import type { MessageRouter } from "@hyperbot/core";
+
+const separator = /^(?:$|[\s,，、:：!?！？。.;；])/u;
+const inviteAll = /^(?:请)?(?:大家|你们|各位|所有人)[，,\s]*(?:都来|各自|分别|轮流|每人|依次)/u;
+const inviteAllEnglish = /^(?:can |could )?(?:each of you|everyone)[,\s]+(?:please |take turns |share |respond |say |give )/iu;
+const invitationStart = /(?:^|[。！？!?])\s*(?:(?:有请|请|麻烦|please)\s*)?$/iu;
+const broadcast = /^(?:everyone|all|所有人|全体成员)(?=$|[\s,，、:：!?！？。.;；])/iu;
+
+// Parse addresses only in ordinary prose. A teammate can invite someone with
+// a direct address at the start of a line or sentence. Examples, links and quoted speech are inert.
+export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, members, author) => {
+  const ids = new Set<string>();
+  const names = members.map(({ id, name }) => ({ id, name: name.trim().toLowerCase() }))
+    .filter(({ name }) => name).sort((a, b) => b.name.length - a.name.length);
+  const prose = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, " ");
+  const addressedText = prose.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, " ");
+  for (const line of addressedText.split("\n")) {
+    if (/^\s*>|^ {4}/.test(line)) continue;
+    const input = line.trim().toLowerCase();
+    if (author === "bot") {
+      // A model may repeat the exact roster identifier as part of a direct address.
+      for (const { id, name } of names) {
+        const bare = input.replace(/^[@＠]/u, "");
+        if (!bare.startsWith(name)) continue;
+        const suffix = bare.slice(name.length).trimStart();
+        if (["(" + id.toLowerCase() + ")", "（" + id.toLowerCase() + "）"].some(token =>
+          suffix.startsWith(token) && separator.test(suffix.slice(token.length)))) ids.add(id);
+      }
+    }
+    for (const match of input.matchAll(/(?:^|[\s，、,：:。！？])([@＠])/gu)) {
+      const prefix = input.slice(Math.max(0, match.index - 16), match.index).trim();
+      if (author === "bot" && !invitationStart.test(input.slice(0, match.index + match[0].length - 1))) continue;
+      if (author === "user" && /(?:用|提及|输入|写出|示例|type|write|example)$/iu.test(prefix)) continue;
+      const tail = input.slice(match.index + match[0].length);
+      if (broadcast.test(tail)) {
+        if (author === "user") return members.slice(0, 8).map(({ id }) => id);
+        continue;
+      }
+      const found = names.filter(({ name }) => tail.startsWith(name) && separator.test(tail.slice(name.length)));
+      if (found[0] && found[0].name !== found[1]?.name) ids.add(found[0].id);
+    }
+  }
+  if (author === "user" && !ids.size) {
+    if (inviteAll.test(text.trim()) || inviteAllEnglish.test(text.trim())) {
+      return members.slice(0, 8).map(({ id }) => id);
+    }
+    // A vocative is different from talking about another member in a sentence.
+    const input = text.trim().toLowerCase();
+    const found = names.filter(({ name }) => input.startsWith(name) && /^[,，:：]/u.test(input.slice(name.length)));
+    if (found.length === 1) ids.add(found[0]!.id);
+  }
+  return [...ids].slice(0, 8);
+};

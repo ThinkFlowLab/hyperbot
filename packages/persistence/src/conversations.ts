@@ -211,6 +211,16 @@ export class ConversationStore {
     return { messages, eventCursor, before: rows.length > 60 ? messages[0].id : null };
   }
 
+  // Same-round replies can arrive after the human message. Never include a
+  // later user turn, a private delegation summary or a reply to another turn.
+  roundReplies(conversationId: string, originId: string): Message[] {
+    return this.db.all<MessageRow>(`
+      SELECT ${messageColumns} FROM messages WHERE conversation_id = ? AND author_kind = 'bot'
+      AND reply_to_id = ? AND source = 'chat' AND text != ''
+      ORDER BY sequence DESC LIMIT 8
+    `, conversationId, originId).map(decode).reverse();
+  }
+
   before(conversationId: string, messageId: string): Message[] {
     return this.db.all<MessageRow>(`
       SELECT ${messageColumns} FROM messages WHERE conversation_id = ? AND text != ''

@@ -1315,7 +1315,12 @@ export class Store implements MemoryStore {
         ORDER BY rowid LIMIT 1
       `, Date.now());
       const run = resumable ?? this.db.get<Run>(`
-        SELECT ${runColumns} FROM runs WHERE state = 'queued' AND NOT ${awaitingTeam} AND NOT ${isLeased} AND NOT EXISTS (
+        SELECT ${runColumns} FROM runs WHERE state = 'queued' AND NOT ${awaitingTeam} AND NOT ${isLeased}
+        AND (group_id IS NULL OR parent_run_id IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM runs speaker WHERE speaker.conversation_id = runs.conversation_id
+          AND speaker.origin_message_id = runs.origin_message_id AND speaker.rowid < runs.rowid
+          AND speaker.parent_run_id IS NULL AND speaker.state IN ('queued', 'running')
+        )) AND NOT EXISTS (
           SELECT 1 FROM runs prior WHERE prior.bot_id = runs.bot_id
           AND prior.conversation_id = runs.conversation_id
           AND ((prior.state = 'queued' AND (prior.queue_order, prior.rowid) < (runs.queue_order, runs.rowid))
@@ -2313,7 +2318,7 @@ export class Store implements MemoryStore {
     if (run.groupId) {
       const record = this.runRecord(run.id);
       if (!record?.originMessageId || run.parentRunId) return [];
-      return this.groups.before(run.groupId, record.originMessageId).reverse().map(agentGroupMessage).map(({ id, authorKind, authorName, text }) => ({
+      return this.groups.turnHistory(run.groupId, record.originMessageId).map(agentGroupMessage).map(({ id, authorKind, authorName, text }) => ({
         kind: "group_message", id, value: { authorKind, authorName, text },
       }));
     }
@@ -2488,11 +2493,18 @@ export class Store implements MemoryStore {
         if (typeof replay === "string") return replay;
         return { dispatch: { message: existing, runs: [], steering: replay.receipt }, replayed: true };
       }
-      const target = mentions[0] ?? null;
+      let addresses: readonly string[];
+      try {
+        addresses = group && !mentions.length ? this.policies.messageRouter?.addresses?.(
+          text, this.groups.members(id).filter(m => m.kind === "bot"), "user") ?? [] : mentions;
+      } catch { return undefined; }
+      if (addresses.length > 1) return undefined;
+      const target = addresses[0] ?? null;
       const candidates = this.db.all<Run>(`SELECT ${runColumns} FROM runs
         WHERE conversation_id = ? AND owner_id = ? AND application_id IS ? AND state IN ('queued', 'running')
         AND trigger_source IS NULL AND (? IS NULL OR bot_id = ?)
         ORDER BY state = 'running' DESC, queue_order DESC`, id, principal.userId, principal.appId, target, target);
+      if (group && !target && candidates.filter(candidate => candidate.state === "running").length > 1) return undefined;
       const run = candidates.find((candidate) => (candidate.state === "queued" || openForSteering(candidate.state) || !!this.waitingSpecialist(candidate.id))
         && this.steerableOwnedRun(candidate.id, principal) && canSteer(candidate));
       if (!run) return undefined;
@@ -2656,8 +2668,9 @@ export class Store implements MemoryStore {
     const snapshot = JSON.parse(frozen.snapshot) as ContextSnapshot;
     const allowed = new Set(snapshot.fragments.flatMap((fragment) => fragment.kind === "source" ? [fragment.sourceId] : []));
     const messages = run.parentRunId ? []
-      : this.groups.before(group.id, message.id).reverse().filter(({ id }) => allowed.has(id)).map(agentGroupMessage);
-    const mentionedBotIds = [...new Set([...message.mentionedBotIds, run.botId])];
+      : this.groups.turnHistory(group.id, message.id).filter(({ id }) => allowed.has(id)).map(agentGroupMessage);
+    const assigned = entry.routing?.kind === "multiple" ? entry.routing.botIds : message.mentionedBotIds;
+    const mentionedBotIds = [...new Set([...assigned, run.botId])];
     const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds } : { ...message, mentionedBotIds };
     return { groupId: group.id, name: group.name, source, messages };
   }

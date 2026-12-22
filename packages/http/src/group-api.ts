@@ -143,7 +143,7 @@ export function submitGroupMessage(store: RuntimeStore, wake: () => void, id: st
   if (!Array.isArray(mentions) || mentions.length > 8 || !mentions.every(isConversationResourceId)) {
     return issue(reply, 400, "invalid_mentions");
   }
-  const mentionedBotIds = [...new Set(mentions)].sort();
+  const mentionedBotIds = [...new Set(mentions)];
   const handoff = value(request.body, "handoffBotId");
   if (handoff !== undefined && (!isConversationResourceId(handoff) || mentionedBotIds.length !== 1 || handoff === mentionedBotIds[0])) {
     return issue(reply, 400, "invalid_handoff");
