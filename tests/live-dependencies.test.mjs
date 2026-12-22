@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
-import { forwardDeepSeek, githubAcceptanceToken, deepSeekSettings, realtimeSubscription, receiveGithubCommit,
+import { forwardDeepSeek, githubAcceptanceToken, deepSeekSettings, missingLiveConfiguration, realtimeSubscription, receiveGithubCommit,
   verifyLiveGroupSetup } from "./support/live-dependencies.mjs";
 
 async function listen(t, handler) {
@@ -11,7 +11,7 @@ async function listen(t, handler) {
   return new URL(`http://127.0.0.1:${server.address().port}`);
 }
 
-test("live model settings always use official DeepSeek, even with separate worker settings", () => {
+test("live model settings default to official DeepSeek independently of Worker settings", () => {
   const env = { HYPERBOT_MODEL_KEY: "other-key", HYPERBOT_MODEL_URL: "https://model.example/v1" };
   assert.throws(() => deepSeekSettings(env), /DEEPSEEK_API_KEY/);
   const settings = deepSeekSettings({ ...env, DEEPSEEK_API_KEY: "fixture" });
@@ -19,6 +19,18 @@ test("live model settings always use official DeepSeek, even with separate worke
   assert.equal(settings.key, "fixture");
   assert.equal(settings.url.href, "https://api.deepseek.com/");
   assert.equal(deepSeekSettings({ DEEPSEEK_API_KEY: "fixture", DEEPSEEK_MODEL: "deepseek-v4-pro" }).model, "deepseek-v4-pro");
+});
+
+test("only the dedicated gateway key selects LLMBots and stays paired with its endpoint", () => {
+  const env = { LLMBOTS_API_KEY: " gateway ", HYPERBOT_MODEL_URL: "https://other.example" };
+  assert.deepEqual(missingLiveConfiguration("deepseek", env), []);
+  assert(!missingLiveConfiguration("live-group", env).includes("DEEPSEEK_API_KEY"));
+  assert.deepEqual(deepSeekSettings({ ...env, DEEPSEEK_API_KEY: "official" }), {
+    key: "gateway", url: new URL("https://api-4-agent-ci-infra.llmbots.co/v1"), model: "deepseek-flash", endpointType: "llmbots",
+  });
+  const official = deepSeekSettings({ LLMBOTS_API_KEY: " ", DEEPSEEK_API_KEY: "official" });
+  assert.equal(official.key, "official");
+  assert.equal(official.url.origin, "https://api.deepseek.com");
 });
 
 test("the live model relay preserves the requested model, tool schema and upstream stream", async (t) => {

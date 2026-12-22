@@ -14,6 +14,7 @@ import { Store } from "../../../packages/persistence/dist/index.js";
 import { pdfWithText } from "../../../tests/support/attachment-reader.mjs";
 import { modelReply } from "../../../tests/support/openai.mjs";
 import { rgbPng } from "../../../tests/support/png.mjs";
+import { deepSeekSettings } from "../../../tests/support/live-dependencies.mjs";
 import { spawnApi, spawnWorker } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
 import { gaiaCases } from "./gaia-100-cases.mjs";
@@ -199,6 +200,10 @@ export function acceptanceModel(env = process.env) {
   assert(["fixture", "live"].includes(mode), "Set HYPERBOT_GAIA_MODEL_MODE to fixture or live");
   if (mode === "fixture") return { mode, name: "gaia100" };
   const name = env.HYPERBOT_GAIA_MODEL?.trim() || "deepseek-flash";
+  if (!env.HYPERBOT_GAIA_MODEL_URL?.trim() && env.LLMBOTS_API_KEY?.trim()) {
+    const { url, key } = deepSeekSettings(env);
+    return { mode, name, url, key };
+  }
   const url = URL.parse(env.HYPERBOT_GAIA_MODEL_URL?.trim() || "https://api.deepseek.com");
   assert(url?.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash,
     "Use an HTTPS inference base URL without embedded credentials, query or fragment");

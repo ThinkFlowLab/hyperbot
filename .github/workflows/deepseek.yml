@@ -1,4 +1,4 @@
-name: DeepSeek official API acceptance
+name: DeepSeek API acceptance
 
 on:
   workflow_dispatch:
@@ -7,6 +7,8 @@ on:
       available:
         value: ${{ jobs.live-model.outputs.available }}
     secrets:
+      LLMBOTS_API_KEY:
+        required: false
       DEEPSEEK_API_KEY:
         required: false
 
@@ -34,6 +36,7 @@ jobs:
       - name: Check live DeepSeek configuration
         id: availability
         env:
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: node tests/live/record-availability.mjs deepseek
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -48,15 +51,16 @@ jobs:
         if: steps.availability.outputs.available == 'true'
       - run: pnpm build
         if: steps.availability.outputs.available == 'true'
-      - name: Verify the official DeepSeek scenarios
+      - name: Verify the configured DeepSeek scenarios
         run: |
           node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=deepseek-results.xml tests/live/deepseek.test.mjs
         if: steps.availability.outputs.available == 'true'
         env:
           HYPERBOT_TEST_PYTHON: python
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-      - name: Run the minimal installation against the official API
+      - name: Run the minimal installation against the configured API
         if: steps.availability.outputs.available == 'true'
         run: |
           export HYPERBOT_MINIMAL_DIR="$RUNNER_TEMP/hyperbot-minimal-live"
@@ -66,6 +70,7 @@ jobs:
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_MINIMAL_LIVE: "1"
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       - name: Compare private history cache usage on the nightly schedule
         if: github.event_name == 'schedule' && steps.availability.outputs.available == 'true'
@@ -73,15 +78,17 @@ jobs:
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_LIVE_HISTORY_PREFIX: "1"
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       - name: Evaluate 200 synthetic Bot memory cases on Nightly
         if: github.event_name == 'schedule' && !cancelled()
         env:
           HYPERBOT_TEST_PYTHON: python
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           MEMORY_REPORT: memory-results.json
         run: |
-          test -n "$DEEPSEEK_API_KEY" || { echo "::error::Missing Nightly memory credential"; exit 1; }
+          test -n "$LLMBOTS_API_KEY$DEEPSEEK_API_KEY" || { echo "::error::Missing Nightly memory credential"; exit 1; }
           node --test tests/live/memory-benchmark.mjs
       - name: Publish memory counts and synthetic case IDs
         if: github.event_name == 'schedule' && !cancelled() && hashFiles('memory-results.json') != ''
@@ -101,6 +108,7 @@ jobs:
         if: github.event_name == 'schedule' && !cancelled() && steps.corpus.outcome == 'success'
         env:
           HYPERBOT_TEST_PYTHON: python
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: node tests/live/long-memory.mjs "$RUNNER_TEMP/longmem"
       - name: Publish only LongMemEval category totals
