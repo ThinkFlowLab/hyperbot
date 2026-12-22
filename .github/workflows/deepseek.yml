@@ -2,6 +2,11 @@ name: DeepSeek API acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      nightly_memory:
+        description: Include synthetic memory and LongMemEval without repeating desktop workflows
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       nightly_memory:
