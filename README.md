@@ -57,7 +57,7 @@ pnpm full
 
 Open the printed Chat URL and sign in with the printed access key. The launcher Bot already has `web_search` and the other bundled tools enabled. The full-local profile offers `local_bash` automatically (no extra Bot grant). Write and desktop actions still ask for approval. Each run gets an offline scratch directory, removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
 
-Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
+Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. To allow downloads from a trusted deployment, [enable Docker sandbox networking](docs/sandbox.md#enable-networking-on-a-trusted-deployment). Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
 
 Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The plugin requires Linux bubblewrap or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.
 

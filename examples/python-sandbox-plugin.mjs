@@ -5,7 +5,7 @@ export default {
   id: "python-sandbox-example",
   version: "1",
   plugins: [
-    dockerPythonSandboxPlugin({ cli: process.env.HYPERBOT_DOCKER_COMMAND }),
+    dockerPythonSandboxPlugin({ cli: process.env.HYPERBOT_DOCKER_COMMAND, network: process.env.HYPERBOT_SANDBOX_NETWORK }),
     sandboxToolsPlugin(),
   ],
 };

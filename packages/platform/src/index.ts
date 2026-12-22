@@ -85,7 +85,7 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
         await import("@hyperbot/sandbox");
       if (provides(sandboxRunnerService)) replaceable.push(sandboxToolsPlugin({ defaultReadTools: true }));
       else if (await hasDefaultSandboxImage(env.HYPERBOT_DOCKER_COMMAND)) {
-        replaceable.push(dockerPythonSandboxPlugin({ cli: env.HYPERBOT_DOCKER_COMMAND }),
+        replaceable.push(dockerPythonSandboxPlugin({ cli: env.HYPERBOT_DOCKER_COMMAND, network: env.HYPERBOT_SANDBOX_NETWORK }),
           sandboxToolsPlugin({ defaultReadTools: true }));
       }
     }
