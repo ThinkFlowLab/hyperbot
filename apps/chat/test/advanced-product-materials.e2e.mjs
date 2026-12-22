@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import { artifactTextLimits } from "../../../packages/core/dist/index.js";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { approvalCard, browserHarness } from "./advanced-product-fixture.mjs";
 import { answer, modelTurn, nativeProduct } from "./advanced-product-native-fixture.mjs";
@@ -25,13 +26,14 @@ test("HX-23 a long finance manual stays paginated and task-scoped when invoice p
   const input = "Compare the finance policy against this week's invoices.";
   const retry = "Continue the finance audit now that the invoices have been regranted.";
   const separateTask = "Try to read the old finance manual page in a separate task.";
+  const { pageSize } = artifactTextLimits;
   const reads = [];
   let manualId;
   const setup = await nativeProduct(t, (body) => {
     const { call, context, results } = modelTurn(body);
     const requested = context.current_request;
     if (requested === separateTask) {
-      if (!results.length) return call("outside", "read_artifact", { artifact_id: manualId, offset: 1000 });
+      if (!results.length) return call("outside", "read_artifact", { artifact_id: manualId, offset: pageSize * 3 });
       assert.equal(JSON.parse(results.at(-1).content).error, "artifact_out_of_scope");
       assert(!results.at(-1).content.includes("Maintenance exception"));
       return answer("The old page is unavailable to this task.");
@@ -51,6 +53,8 @@ test("HX-23 a long finance manual stays paginated and task-scoped when invoice p
       return call("invoice", "read_artifact", { artifact_id: ids["invoices.json"] });
     }
     const plain = pages.map(({ content }) => JSON.parse(content).text).join("");
+    assert.deepEqual(pages.map(({ tool_call_id }) => tool_call_id), [0, 1, 2, 3].map(n => `manual-${n * pageSize}`));
+    assert.equal(plain, text);
     const standard = Number(/Standard limit: (\d+)/.exec(plain)[1]);
     const special = Number(/Maintenance exception: (\d+)/.exec(plain)[1]);
     const orders = JSON.parse(JSON.parse(invoices.content).text);
@@ -62,7 +66,7 @@ test("HX-23 a long finance manual stays paginated and task-scoped when invoice p
   const { owner, client, reviewApp, reviewer, credential, outsider } = workspace;
   const bot = await client.createBot("Invoice reviewer", "Read only the supplied policy pages and invoices.",
     { enabledTools: ["ask_user"] });
-  const text = "Standard limit: 800.\n" + "Policy operational details. ".repeat(110) + "\nMaintenance exception: 1200.";
+  const text = "Standard limit: 800.\n".padEnd(3 * pageSize, "Policy operational details. ") + "\nMaintenance exception: 1200.";
   const manual = await owner.uploadArtifact("finance-policy.txt", new Blob([text]), randomUUID());
   manualId = manual.id;
   const invoices = await owner.uploadArtifact("invoices.json", new Blob([JSON.stringify([

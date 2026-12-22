@@ -106,6 +106,8 @@ async function runCase(page, entry, state, model, evidence) {
     await button(page, "Settings").click();
     const panel = page.getByRole("dialog", { name: "Operator settings" });
     await panel.getByRole("tab", { name: "Memory", exact: true }).click();
+    assert(await panel.getByLabel("New memory").isHidden());
+    await panel.getByText("+ Add memory", { exact: true }).click();
     await panel.getByLabel("New memory").fill(entry.memory);
     await panel.getByLabel("Pin as a preference").check();
     await button(panel, "Save memory").click();
