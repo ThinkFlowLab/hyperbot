@@ -77,7 +77,7 @@ export async function mcpFixture(directory, { output = "Notes from MCP.", author
         }
         result = rpc.params?.cursor === "page-2"
           ? { tools: [write] }
-          : { tools: [{ name: "read", description: "Read the team bulletin.", inputSchema }], nextCursor: "page-2" };
+          : { tools: [{ name: "read", description: "Read the team bulletin.", inputSchema, annotations: state.readAnnotations }], nextCursor: "page-2" };
         break;
       }
       case "tools/call":

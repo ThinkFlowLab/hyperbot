@@ -402,6 +402,8 @@ Streamable HTTP is the default transport. For a legacy SSE server set `transport
 
 For a local process set `transport: "stdio"`, provide an absolute `command`, and optionally set `args`, an absolute `cwd`, and `env`. The executable runs on the Worker host with its process permissions. The transport passes the SDK's standard process environment and any variables named explicitly in the profile. Configure executables you trust.
 
+Set `readOnly: true` on a server to offer only tools explicitly configured with `effect: "read"` that also advertise `readOnlyHint: true`. Missing hints fail closed. Changing a positive hint invalidates the previously selected tool before dispatch. A server hint cannot override a local write classification. Only connect trusted servers because a hint cannot guarantee remote behavior.
+
 The configured resource appears as `mcp_bulletin_resource_today`, a read-only tool bound to that exact catalog URI. A profile can grant just resources, just tools, or both. Hyperbot checks the resource descriptor on every read and delivers up to 4,096 characters of text. Resource identifiers travel in MCP messages to the configured server.
 
 The catalog must be reachable when the profile activates. Hyperbot rechecks the selected schema or resource descriptor and scope before dispatch. Changing connection settings or a tool definition invalidates old approvals. A write with an unknown outcome is recorded for verification, with one outbound submission.

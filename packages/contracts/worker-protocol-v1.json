@@ -2609,6 +2609,11 @@
     "McpCatalogTool": {
       "additionalProperties": false,
       "properties": {
+        "readOnlyHint": {
+          "default": false,
+          "title": "Readonlyhint",
+          "type": "boolean"
+        },
         "name": {
           "pattern": "^[A-Za-z0-9_.-]{1,128}$",
           "title": "Name",

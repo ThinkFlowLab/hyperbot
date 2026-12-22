@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
+import { activatePlugins } from "../packages/runtime/dist/index.js";
+import { agentServices, toolServices } from "../packages/core/dist/index.js";
+import { mcpPlugin } from "../packages/mcp/dist/index.js";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { bulletinUri, mcpFixture, resourceToolName } from "./support/mcp.mjs";
@@ -188,6 +191,27 @@ test("Agent Core MCP supports SSE and local stdio while restricting resource URI
   const sse = { name: "sse-notes", transport: "sse", url: `${url}/sse`, authorization: credential };
   const [tool] = await runtime.discoverMcp(sse, ["read"], signal());
   assert.equal((await runtime.invokeMcp(sse, tool, {}, signal())).content, "Notes from MCP.");
+  assert.equal(tool.readOnlyHint, false);
+  fixture.state.readAnnotations = { readOnlyHint: true };
+  const grant = { botId: "bot", userId: "owner" };
+  const scope = { ...grant, appId: null, groupId: null, signal: signal(), runId: "fixture" };
+  const plugins = await activatePlugins([{ id: "fixture", version: "1", provides: [agentServices.runtime],
+    activate: host => host.provide(agentServices.runtime, runtime) },
+    mcpPlugin([{ ...sse, readOnly: true, tools: [
+      { name: "read", effect: "read", grants: [grant] },
+      { name: "append", effect: "write", grants: [grant] },
+    ] }], 14000)]);
+  t.after(() => plugins.close());
+  const provider = plugins.collect(toolServices.scoped)[0].value;
+  const offers = provider.definitions(scope);
+  assert.deepEqual(offers.map(o => o.definition.name), ["mcp_sse_notes_read"]);
+  assert.equal((await provider.execute(offers[0], {}, scope)).content, "Notes from MCP.");
+  const forged = { ...offers[0], definition: { ...offers[0].definition, name: "mcp_sse_notes_append" } };
+  await assert.rejects(provider.execute(forged, { text: "blocked" }, scope), /no longer authorized/);
+  assert.deepEqual(fixture.state.writes, []);
+  fixture.state.readAnnotations = undefined;
+  await assert.rejects(provider.execute(offers[0], {}, scope), /definition changed/);
+  assert.equal(fixture.state.reads, 2);
   fixture.state.metadata = "first";
   const [annotated] = await runtime.discoverMcp(sse, ["read"], signal());
   fixture.state.metadata = "second";
@@ -223,4 +247,31 @@ for await (const line of createInterface({ input: process.stdin })) {
   const [localResource] = await runtime.discoverMcpResources(stdio, [bulletinUri], signal());
   assert.equal((await runtime.readMcpResource(stdio, localResource, signal())).content, "Read from a local process.");
   await assert.rejects(runtime.discoverMcp({ ...stdio, command: "node" }, ["status"], signal()));
+});
+
+test("read-only MCP requires local read classification plus an explicit server hint", async t => {
+  const grant = { userId: "owner", botId: "bot" };
+  const scope = { ...grant, appId: null, groupId: null };
+  const names = ["missing", "no", "ok", "write", "default"];
+  let calls = 0;
+  const plugins = await activatePlugins([{ id: "runtime", version: "1", provides: [agentServices.runtime],
+    activate: host => host.provide(agentServices.runtime, {
+      async discoverMcp() {
+        return names.map(name => ({ name, parameters: { type: "object" }, description: "fixture", revision: "v1",
+          ...(name === "missing" ? {} : { readOnlyHint: name !== "no" }) }));
+      },
+      async invokeMcp() { calls++; return { status: "completed", content: "ok" }; },
+    }) },
+    mcpPlugin([{ name: "restricted", url: "https://example.test/mcp", readOnly: true,
+      tools: names.map(name => ({ name, grants: [grant],
+        effect: name === "default" ? undefined : name === "write" ? "write" : "read" })) }])]);
+  t.after(() => plugins.close());
+  const provider = plugins.collect(toolServices.scoped)[0].value;
+  const offers = provider.definitions(scope);
+  assert.deepEqual(offers.map(o => o.definition.name), ["mcp_restricted_ok"]);
+  for (const name of ["missing", "no", "write", "default"]) {
+    const forged = { ...offers[0], definition: { ...offers[0].definition, name: "mcp_restricted_" + name } };
+    await assert.rejects(provider.execute(forged, {}, scope), /no longer authorized/);
+  }
+  assert.equal(calls, 0);
 });

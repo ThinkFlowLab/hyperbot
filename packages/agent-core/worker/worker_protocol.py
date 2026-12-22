@@ -266,6 +266,7 @@ class McpDiscoverRequest(RunRequest):
 
 
 class McpCatalogTool(ProtocolModel):
+    readOnlyHint: bool = False
     name: McpName
     description: str = Field(min_length=1, max_length=3000)
     parameters: dict

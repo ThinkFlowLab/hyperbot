@@ -29,6 +29,7 @@ export interface McpResourceProfile {
 }
 
 export type McpServerProfile = McpConnection & {
+  readOnly?: boolean;
   tools?: readonly McpToolProfile[];
   resources?: readonly McpResourceProfile[];
 };
@@ -77,6 +78,7 @@ function configuredServers(servers: readonly McpServerProfile[]) {
     if (!serverName.test(name) || endpointNames.has(name) || (!tools.length && !resources.length) || tools.length > 32 || resources.length > 32) {
       throw new Error("Invalid MCP server profile");
     }
+    if (profile.readOnly !== undefined && typeof profile.readOnly !== "boolean") throw new Error("Invalid MCP read-only option");
     endpointNames.add(name);
     const label = name.replaceAll("-", "_");
     function register(exposed: string, grants: readonly McpToolGrant[]) {
@@ -91,7 +93,7 @@ function configuredServers(servers: readonly McpServerProfile[]) {
       const exposed = exposedName ?? `mcp_${label}_${remote.replace(/[^A-Za-z0-9_-]/g, "_")}`;
       if (!remoteName.test(remote) || listed.has(remote) || (effect !== "read" && effect !== "write")) throw new Error("Invalid MCP tool profile");
       listed.add(remote);
-      return { remote, exposed, grants: register(exposed, grants), effect };
+      return { remote, exposed, readOnly: profile.readOnly === true, grants: register(exposed, grants), effect };
     });
     const uris = new Set<string>();
     const resourceEntries = resources.map(({ name: alias, uri, exposedName, grants }) => {
@@ -156,7 +158,9 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
         const toolCatalog = new Map(tools.map((tool) => [tool.name, tool]));
         const resourceCatalog = new Map(resources.map((resource) => [resource.uri, resource]));
         return [
-          ...entries.map(({ remote, exposed, grants, effect }): ActiveTool => {
+          ...entries.filter(({ readOnly, effect, remote }) => !readOnly ||
+            (effect === "read" && toolCatalog.get(remote)?.readOnlyHint === true)
+          ).map(({ remote, exposed, grants, effect }): ActiveTool => {
             const tool = toolCatalog.get(remote);
             if (!tool || tool.parameters.type !== "object") throw new Error(`MCP catalog is missing a valid tool named ${remote}`);
             const binding = createHash("sha256").update(JSON.stringify([server, exposed, remote, effect, tool.revision])).digest("hex");
