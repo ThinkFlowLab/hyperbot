@@ -10,6 +10,26 @@ type WebhookDialogReceipt = { id: string; authentication?: WebhookAuthentication
   ({ secret: string; rotated?: true } | { replayed: true; enabled: boolean });
 const scheduleChatPrompt = "Help me set up a scheduled task. Ask me what should run, when, how often, and where to deliver the results.";
 
+function scheduleCheck({ id, check }: Schedule) {
+  if (!check || (!check.available.length && !check.configured)) return "";
+  const { available, configured } = check;
+  const missing = configured?.reads.filter(name => !available.includes(name)) ?? [];
+  return `<details class="panel-disclosure"><summary>Silent check${configured
+    ? ` · ${configured.checks} checks · ${configured.wakes} wakes` : ""}</summary>
+    <form data-check-id="${h(id)}">
+      ${configured?.summary ? `<p>${configured.summary === "error_limit"
+        ? "Paused after three failed checks. Review the sources before resuming." : h(configured.summary)}</p>` : ""}
+      ${missing.length ? `<p>Unavailable sources · ${h(missing.join(", "))}</p>` : ""}
+      <fieldset><legend>Check before running</legend>
+      ${available.map(name => `<label class="inline-form"><input type="checkbox" name="read" value="${h(name)}"
+        ${configured?.reads.includes(name) ? "checked" : ""}>${h(name)}</label>`).join("")}</fieldset>
+      <p class="muted">Test without saving or sending a message. Clear all sources to run the original prompt every time.</p>
+      <button type="button" data-test-check>Test check</button><output role="status"></output>
+      <label class="inline-form"><input type="checkbox" name="approved" required>I approve these schedule changes</label>
+      <button type="submit">Save check</button>
+    </form></details>`;
+}
+
 type AutomationActions = {
   createConnectorTrigger(spec: ConnectorTriggerSpec, reload: () => Promise<void>): Promise<void>;
   createSchedule(spec: ScheduleSpec, reload: () => Promise<void>): Promise<void>;
@@ -97,6 +117,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       <small>${h(botName(schedule.botId))} · ${h(destination(schedule))} · ${h(cadenceLabel(schedule.cadence))}</small>
       <small data-next-run>Next run · ${schedule.enabled ? h(localSchedule(schedule)) : "Paused"}</small>
       ${latestSummary(schedule.latestResult)}
+      ${scheduleCheck(schedule)}
       <div class="actions"><button type="button" data-schedule="${h(schedule.id)}" data-mode="toggle" data-enabled="${schedule.enabled}">
         ${schedule.enabled ? "Pause" : "Resume"}</button><button type="button" data-schedule="${h(schedule.id)}" data-mode="run">Run now</button>
         <button type="button" data-schedule="${h(schedule.id)}" data-mode="edit">Edit</button>
@@ -287,6 +308,38 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
         await actions.setupScheduleInChat(targetBotId, scheduleChatPrompt);
       } catch (error) { noticeError(error); }
       finally { setupButton.disabled = false; }
+    };
+  }
+  for (const form of dialog.querySelectorAll<HTMLFormElement>("form[data-check-id]")) {
+    const path = "/api/schedules/" + segment(form.dataset.checkId!) + "/check";
+    const preview = $<HTMLButtonElement>("[data-test-check]", form);
+    const approved = $<HTMLInputElement>('input[name="approved"]', form);
+    const result = $("output", form);
+    const reads = () => new FormData(form).getAll("read").map(String);
+    function changed() {
+      approved.checked = false;
+      result.textContent = "";
+      preview.disabled = !reads().length;
+    }
+    changed();
+    for (const box of form.querySelectorAll<HTMLInputElement>('[name="read"]')) box.onchange = changed;
+    preview.onclick = async () => {
+      const selected = reads();
+      preview.disabled = true;
+      try {
+        const test = await api<{ wake: boolean; summary: string }>(path + "/test", { reads: selected });
+        if (selected.join() === reads().join()) result.textContent = (test.wake ? "Would run" : "Would stay silent") + " · " + test.summary;
+      } catch (error) { noticeError(error); }
+      finally { preview.disabled = !reads().length; }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!approved.checked) return;
+      void submitted(form, async () => {
+        const selected = reads();
+        await api(path, { reads: selected.length ? selected : null, approved: true }, "PUT");
+        if (active()) await reload();
+      });
     };
   }
   const scheduleForm = dialog.querySelector<HTMLFormElement>("#new-schedule");
