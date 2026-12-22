@@ -78,6 +78,11 @@ In Chat, create a Bot or group. Use **+** beside the message field to attach fil
 
 For a private Gmail lookup, ask your Bot to search for specific messages. The conversation shows the query and opens Composio authorization if the Gmail account needs to be connected. Choose **Search once** to run that query and continue the existing task.
 
+The Chat sidebar marks pending decisions before unseen failures, working
+tasks and unread replies, in that order. While the tab is in the background,
+its title counts pending decisions and unread threads. Return to a thread
+to clear its unread indicator. The indicators stay in this tab only.
+
 ### Multiple users
 
 The reference apps default to a single access key. To allow multiple users, issue each user an application credential and generate an independent access key. Put the entries below in a server-side JSON file and set its absolute path as `HYPERBOT_CHAT_ACCOUNTS_FILE` or `HYPERBOT_TASK_ACCOUNTS_FILE`.
