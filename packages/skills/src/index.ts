@@ -121,6 +121,9 @@ function metadata(entry: SkillDocument, documentBytes: number) {
   } finally { closeSync(fd); }
 }
 
+const skillUse = "Use only when the user requests the matching workflow or explicitly invokes /name. "
+  + "Skip this tool for informational questions about a related product or topic. ";
+
 export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 2048): HyperbotPlugin {
   return {
     id: "skill-catalog", version: "1", requires: [agentServices.runtime], contributes: [toolServices.scoped],
@@ -166,7 +169,7 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
           const selected = entries.find(e => e.name === scope.explicitSkill);
           const read: BoundTool = { binding, definition: {
             name: "read_skill", version: "2", effect: "read",
-            description: "Read a Skill's instructions before carrying out a matching task. "
+            description: "Read a Skill's instructions. " + skillUse
               + (selected ? `The user explicitly selected ${selected.name}. ` : "")
               + (large ? "Use search_skills to discover names." : "Available Skills:\n" + summaries),
             parameters: { type: "object", properties: {
@@ -177,7 +180,7 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
           } };
           if (!large) return [read];
           return [read, { binding, definition: { name: "search_skills", version: "1", effect: "read",
-            description: "Find relevant authorized Skills by task or name, then call read_skill.",
+            description: "Find authorized Skills by task or name. " + skillUse + "Call read_skill for a matching workflow.",
             parameters: { type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 256 } },
               required: ["query"], additionalProperties: false } } }];
         },

@@ -45,6 +45,11 @@ test("1,000 skills expose bounded metadata, lazy resources, explicit invocation 
   assert.deepEqual(catalog.definitions({ ...scope, userId: "other" }), []);
   const [read, search] = catalog.definitions(scope);
   assert(JSON.stringify(read).length < 1024);
+  for (const { definition } of [read, search]) {
+    assert.match(definition.description, /only when the user requests the matching workflow/i);
+    assert.match(definition.description, /explicitly invokes \/name/i);
+    assert.match(definition.description, /skip .*informational questions/i);
+  }
   const hits = await catalog.execute(search, { query: "report-987" }, scope);
   assert.equal(JSON.parse(hits.content)[0].name, "report-987");
   assert.equal(loads, 0);
@@ -54,6 +59,7 @@ test("1,000 skills expose bounded metadata, lazy resources, explicit invocation 
   await assert.rejects(catalog.execute(read, { name: "report-987", path: "../secret" }, scope));
   await assert.rejects(catalog.execute(read, { name: "manual" }, scope));
   const explicit = { ...scope, explicitSkill: "manual" };
+  assert.match(catalog.definitions(explicit)[0].definition.description, /explicitly selected manual/);
   assert.match((await catalog.execute(catalog.definitions(explicit)[0], { name: "manual" }, explicit)).content, /Explicit only/);
   write("report-987", "Changed");
   await assert.rejects(catalog.execute(read, { name: "report-987" }, scope), /revision/);
