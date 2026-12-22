@@ -70,7 +70,7 @@ async function serve() {
       : randomBytes(32).toString("hex");
     const python = process.env.HYPERBOT_PYTHON || (existsSync(".venv/bin/python") ? ".venv/bin/python" : "python3.12");
     const startWorker = (port) => launch(python, "packages/agent-core/worker/worker.py", {
-      HYPERBOT_WORKER_PORT: port, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_API_TOKEN: "",
+      HYPERBOT_WORKER_PORT: port, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_API_TOKEN: "", HYPERBOT_COMPOSIO_API_KEY: "",
     });
     let recoveries = 0;
     let workerReadyAt;
@@ -94,6 +94,10 @@ async function serve() {
       }
     }
     const serverFile = "apps/server/dist/main.js";
+    // Only the generated local operator may configure a project. Managed deployments keep their own credentials.
+    const localKeyPath = !process.env.HYPERBOT_COMPOSIO_API_KEY && !process.env.HYPERBOT_COMPOSIO_TOOLKITS
+      && !process.env.HYPERBOT_CHAT_ACCOUNTS_FILE && !process.env.HYPERBOT_CHAT_CREDENTIAL
+      && resolve(process.env.HYPERBOT_PROFILE) === defaultProfile ? join(directory, "composio.key") : "";
     const serverEnv = {
       HYPERBOT_PORT: process.env.HYPERBOT_PORT || "0",
       HYPERBOT_DB: join(directory, "hyperbot.sqlite"),
@@ -108,7 +112,9 @@ async function serve() {
     shutdown.signal.throwIfAborted();
     if (migrationStatus !== 0) throw new Error(`Hyperbot database migration failed (${migrationStatus}).`);
     const workerUrl = await startReadyWorker("0", shutdown.signal);
-    server = launch(process.execPath, serverFile, { ...serverEnv, HYPERBOT_WORKER_URL: workerUrl });
+    const localKey = localKeyPath && existsSync(localKeyPath) ? readFileSync(localKeyPath, "utf8").trim() : "";
+    server = launch(process.execPath, serverFile, { ...serverEnv, HYPERBOT_WORKER_URL: workerUrl,
+      HYPERBOT_COMPOSIO_API_KEY: process.env.HYPERBOT_COMPOSIO_API_KEY || localKey });
     const baseUrl = await ready(server, "Hyperbot API", shutdown.signal);
     const client = new HyperbotClient(baseUrl, token);
     // Initialize only fresh local installations. Never change an existing owner's choice.
@@ -132,6 +138,8 @@ async function serve() {
       HYPERBOT_API_URL: baseUrl,
       HYPERBOT_CHAT_TOOL_PRESET: resolve(process.env.HYPERBOT_PROFILE) === defaultProfile ? "full-local" : "",
       HYPERBOT_CHAT_CREDENTIAL: chatCreds.credential,
+      HYPERBOT_CHAT_LOCAL_KEY_PATH: localKeyPath,
+      HYPERBOT_COMPOSIO_API_KEY: "",
       HYPERBOT_CHAT_ACCESS_KEY: chatCreds.accessKey,
       HYPERBOT_CHAT_PORT: process.env.HYPERBOT_CHAT_PORT || "8710",
     });
@@ -152,7 +160,9 @@ async function serve() {
     console.log("Plugins: web search + webpage fetch, PowerPoint; Computer Shell when a desktop is configured.");
     console.log("Sandbox: local_bash (OS-confined host commands) is on; Docker sandbox tools also load when image hyperbot-sandbox:python3.12 is present.");
     console.log("Desktop: set HYPERBOT_DESKTOP_IMAGE for persistent Bot computers (enables computer_shell).");
-    console.log("Connected apps: set HYPERBOT_COMPOSIO_API_KEY for Composio.");
+    if (!localKey && !process.env.HYPERBOT_COMPOSIO_API_KEY) console.log(localKeyPath
+      ? "Connected apps: add a Composio project key in Chat, then restart pnpm full."
+      : "Connected apps: set HYPERBOT_COMPOSIO_API_KEY for Composio.");
 
     const port = new URL(workerUrl).port;
     const baseExited = new AbortController();

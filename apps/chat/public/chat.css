@@ -500,6 +500,11 @@ dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { widt
 }
 
 /* Connected apps catalog */
+.project-setup { overflow-wrap: anywhere; font-size: .92rem; line-height: 1.5; }
+.project-setup a { color: var(--focus); font-weight: 600; }
+.project-setup small { color: var(--muted); }
+.project-setup button { justify-self: start; }
+.project-setup [role="status"] { background: var(--soft); border-radius: 10px; padding: 10px; }
 dialog.apps-dialog { width: min(850px, calc(100vw - 24px)); }
 dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
 .apps-connected-toggle {

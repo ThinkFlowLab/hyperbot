@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
@@ -12,7 +12,7 @@ import { loadProfile } from "../packages/platform/dist/profile.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { fullLocalTools, openFullLocalBot } from "../examples/full-local-profile.mjs";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
-import { testDirectory, spawnApi, start } from "./support/process.mjs";
+import { testDirectory, spawnApi, start, stop } from "./support/process.mjs";
 
 const fullProfile = resolve("examples/full-local.profile.json");
 
@@ -142,6 +142,7 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   const headers = { origin: session.chatUrl, "content-type": "application/json" };
   const chat = (path, body, method = body ? "POST" : "GET") => fetch(session.chatUrl + "/api/" + path,
     { method, headers, body: JSON.stringify(body) });
+  assert.equal((await chat("local/composio-key", { key: "unauthenticated" })).status, 401);
   const signIn = await chat("sign-in", { key: session.chatAccessKey });
   assert.ok(signIn.ok);
   headers.cookie = signIn.headers.get("set-cookie").split(";")[0];
@@ -158,4 +159,18 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   const restricted = await (await chat("bots", { ...create, key: randomUUID(), enabledTools: [] })).json();
   assert.deepEqual(await grants(restricted.id), []);
   assert.equal((await chat("bots", { ...create, key: randomUUID(), enabledTools: ["computer_shell"] })).status, 400);
+  const path = join(directory, "composio.key");
+  assert.equal((await chat("local/composio-key", { key: "invalid key" })).status, 400);
+  assert(!existsSync(path));
+  const key = "fixture-" + randomUUID();
+  assert.deepEqual(await (await chat("local/composio-key", { key })).json(), { restartRequired: true });
+  assert.equal(await readFile(path, "utf8"), key);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert(!(await (await chat("overview")).text()).includes(key));
+  assert(!launcher.diagnostics().includes(key));
+  await stop(launcher.child);
+  const restarted = await start(t, process.execPath, "examples/full-local-server.mjs", env, "Hyperbot full local ready at ");
+  const next = JSON.parse(await readFile(join(directory, "session.json"), "utf8"));
+  assert((await new HyperbotClient(restarted.address, next.token).capabilities()).features.includes("app-connections"));
+  assert(!restarted.diagnostics().includes(key));
 });
