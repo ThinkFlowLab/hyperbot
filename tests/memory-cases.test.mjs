@@ -51,3 +51,31 @@ test("LongMemEval separates evidence from labels, chat roles and judge input", a
   assert.equal(prompt([null,null,null,null,"{} {} {}"], abs, "{}"), "Where? gold {}");
   assert.equal(select([...Array(20).fill(q), abs], false).length, 13);
 });
+
+test("LongMemEval requires a visible verdict even when the gateway spends tokens on reasoning", async t => {
+  const { judge } = await import("./support/long-memory.mjs");
+  const model = { name: "deepseek-flash", url: "https://example.invalid/v1", key: "dummy" };
+  const observations = [];
+  let verdict = "no";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = JSON.parse(init.body);
+    observations.push([url, init.redirect, body.thinking, body.messages]);
+    if (verdict === "busy") return new Response("private response", { status: 429 });
+    if (verdict === "network") throw new Error("private response");
+    if (verdict === "broken") return new Response("private response");
+    const clipped = body.max_tokens <= 128 || verdict === "truncated";
+    return Response.json({ choices: [{ finish_reason: clipped ? "length" : "stop",
+      message: { content: clipped ? "" : verdict, reasoning_content: "yes" } }] });
+  });
+  const run = () => judge(model, "original template");
+  assert.deepEqual(await run(), { correct: false });
+  assert.deepEqual(observations, [["https://example.invalid/v1/chat/completions", "error", { type: "disabled" },
+    [{ role: "user", content: "original template" }]]]);
+  verdict = "Yes.";
+  assert.deepEqual(await run(), { correct: true });
+  for (const [value, error] of [["busy", "http_429"], ["truncated", "truncated"], ["network", "transport"],
+    ["broken", "malformed"], ["yesterday", "missing_verdict"], [null, "missing_verdict"]]) {
+    verdict = value;
+    assert.deepEqual(await run(), { error });
+  }
+});

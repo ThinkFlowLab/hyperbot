@@ -64,6 +64,7 @@ Each Bot starts with timestamped historical turns and no precomputed notes.
 A new private conversation answers via the SDK. This measures history use
 and answer quality separately from automatic capture.
 
+For a model-only rerun, dispatch `deepseek.yml` on main with `nightly_memory=true`.
 Use the pinned downloads in [deepseek.yml](../.github/workflows/deepseek.yml)
 and run `node tests/live/long-memory.mjs /path/to/inputs` after the setup above.
 Append `full` for all 500 questions. Both modes use four workers. DeepSeek Flash
@@ -72,5 +73,8 @@ These are internal scores, subject to model variation and same-model bias.
 
 The initial guardrails are 70% overall, 75% on abstention and zero execution
 or judge errors. Nightly retains only aggregate counts in `long-memory.json`
-for 14 days. The downloaded inputs are digest checked and the Python file
+for 14 days. The `judgeFailures` counts distinguish HTTP status, transport,
+malformed responses, truncation and missing verdicts. The judge allows up
+to 1,024 completion tokens including any hidden reasoning. Only the visible
+yes/no verdict is scored. The downloaded inputs are digest checked and the Python file
 is read only as text. Never commit the dataset or raw responses.

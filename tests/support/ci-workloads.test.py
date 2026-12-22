@@ -16,7 +16,7 @@ class WorkflowTests(unittest.TestCase):
         def workflow(name):
             return yaml.safe_load(Path(f".github/workflows/{name}.yml").read_text())
         integration, model = workflow("integration"), workflow("deepseek")
-        for spec, event in [(integration, "workflow_dispatch"), (model, "workflow_call")]:
+        for spec, event in [(integration, "workflow_dispatch"), (model, "workflow_call"), (model, "workflow_dispatch")]:
             option = spec[True][event]["inputs"]["nightly_memory"]
             self.assertEqual(option["type"], "boolean")
             self.assertIs(option["default"], False)
