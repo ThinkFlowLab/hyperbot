@@ -26,7 +26,7 @@ async function encodeAvatar(file: File) {
 export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
   const path = `/api/bots/${segment(botId)}`;
   const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
-  const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
+  const [bot, tools, memories, capture, owner, memoryUse, history, position] = await Promise.all([
     api<Bot>(path), api<BotTool[]>(`${path}/tools`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
     captureAvailable ? api<{ enabled: boolean }>(`${path}/memory-capture`) : undefined,
     memoryEnabled ? api<OwnerMemory>("/api/me/memory").catch(error => {
@@ -34,6 +34,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       return undefined;
     }) : undefined,
     memoryEnabled ? api<{ enabled: boolean }>(path + "/memory-use") : undefined,
+    memoryEnabled ? api<{ enabled: boolean; available: boolean }>(path + "/history-search") : undefined,
     api<{ location: SavedLocation | null }>(path + "/location").catch(error => {
       if (!(error instanceof ChatError && [403, 404].includes(error.status))) throw error;
       return undefined;
@@ -42,7 +43,14 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, memoryId, view.dataset.activePanel, previous);
   const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
-  const visibility = (item: Memory) => item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
+  const approvalNames = new Map([["propose_bot_memory", "Suggest new private notes"], ["revise_bot_memory", "Suggest changes to private notes"]]);
+  const approvals = tools.filter(tool => approvalNames.has(tool.name));
+  const factOf = (item: Memory) => item.updatedFrom?.fact ?? item.createdFrom?.fact;
+  function describe(item: Memory) {
+    const fact = factOf(item);
+    return fact ? [fact.key, fact.state, fact.effectiveAt].filter(Boolean).join(" · ") : "";
+  }
+  const visibility = (item: Memory) => item.createdFrom?.groupId ? `Only group ${item.createdFrom.groupId}` : item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
   const dialog = controls(`${bot.name} settings`, `<div class="sheet-body" data-bot-settings>
     ${panelTabBar("Bot settings", [
       { id: "bot-profile-panel", label: "Profile" }, { id: "bot-tools-panel", label: "Tools" },
@@ -60,14 +68,23 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
     <label>Find a tool<input type="search" data-settings-tool-search autocomplete="off"></label>
     <p role="status" class="panel-empty" data-settings-tool-empty hidden>No matching tools.</p>
-    <ul class="settings-list panel-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
+    <ul class="settings-list panel-list">${tools.filter(tool => !approvalNames.has(tool.name)).map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
       <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(tool.description)}</small></span></label></li>`).join("")}</ul></section>
     ${memoryEnabled ? `<section class="settings-section panel-section" id="bot-memory-panel" hidden><h3>Bot Memory</h3>
-      <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use saved memories and search past chats</label>
+      <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use Bot memory</label>
       <p class="muted">Switch off to pause recall and learning. Saved notes and the current conversation remain available to you.</p>
+      ${history?.available ? `<label class="inline-form"><input type="checkbox" id="memory-history" ${history.enabled ? "checked" : ""} ${memoryUse?.enabled ? "" : "disabled"}>Allow this Bot to search past conversations</label>` : ""}
+      ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}>Learn preferences automatically from my private chats</label>
+        <p id="learning-paused" class="muted" ${owner?.capture === false ? "" : "hidden"}>Automatic learning is paused under My private Bots.</p>` : ""}
+      ${approvals.length ? `<details id="memory-approvals"><summary>Approval requests</summary>
+        <p class="muted">Each suggestion needs your approval. Automatic learning skips turns with a suggestion, even if you decline it.</p>
+        ${approvals.map(tool => `<label class="inline-form"><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""} ${memoryUse?.enabled ? "" : "disabled"}>${h(approvalNames.get(tool.name))}</label>`).join("")}</details>` : ""}
       ${owner ? `<details class="panel-section"><summary>My private Bots</summary>
-        ${capture ? `<label class="inline-form"><input type="checkbox" id="owner-capture" ${owner.capture ? "checked" : ""}>Learn preferences across my private Bots</label>
-        <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
+        ${capture ? `<label>Automatic learning in this app<select id="owner-capture">
+          <option value="inherit">Use each Bot’s settings</option>
+          <option value="on" ${owner.capture === true ? "selected" : ""}>Enable for private Bots unless opted out</option>
+          <option value="off" ${owner.capture === false ? "selected" : ""}>Pause for all my Bots</option></select></label>
+        <p class="muted">Each Bot keeps its own notes. Pausing automatic learning preserves your settings.</p>` : ""}
         <form id="owner-memory"><label>Preference shared with my private Bots
           <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
           <label>Share this preference with<select name="audience"><option value="all">All my private Bots</option>
@@ -78,7 +95,6 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
               ${h(item.name)}</label>`).join("")}</fieldset>
           <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
           <button type="submit">Save shared preference</button></form></details>` : ""}
-      ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
       ${undo && memories.some(m => m.id === undo.before.id && m.version === undo.version) ?
         '<button type="button" id="undo-memory">Undo last edit</button>' : ""}
       <details id="memory-recent"><summary>Recent work and unfinished tasks</summary><div role="status"></div></details>
@@ -86,17 +102,17 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <option value="pinned">Pinned preferences (${memories.filter(m => m.pinned).length})</option>
         ${topics.map((term, i) => `<option value="t${i}">${h(term)}</option>`).join("")}</select></label>` : ""}
       ${memories.length ? `<ul class="settings-list panel-list">${memories.map((item) =>
-      `<li class="stacked"><span>${h(item.text)}</span><small>${h([visibility(item), ...(item.pinned ? ["Pinned preference"] : []), ...item.tags].join(" · "))}</small>
+      `<li class="stacked"><span>${h(item.text)}</span><small>${h([visibility(item), ...(describe(item) ? [describe(item)] : []), ...(item.pinned ? ["Pinned preference"] : []), ...item.tags].join(" · "))}</small>
         <div class="actions"><button type="button" data-edit-memory="${h(item.id)}">Edit</button>
         <button type="button" data-delete-memory="${h(item.id)}">Delete</button>
         <button type="button" data-memory-history="${h(item.id)}" aria-expanded="false"
           aria-controls="memory-history-${h(item.id)}">Revision history</button></div>
         <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : `<p class="panel-empty">No saved memories yet.${capture ? `<span id="capture-hint" ${capture.enabled ? "hidden" : ""}> Automatic capture is off.</span>` : ""}</p>`}
     <form id="memory-form">
-      ${editing ? `<p class="muted">Current note · v${editing.version}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
+      ${editing ? `<p class="muted">Current note · v${editing.version} ${h(describe(editing))}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
       <label>${editing ? "Edit memory" : "New memory"}<textarea name="text" rows="2" required maxlength="1000">${h(editing?.text)}</textarea></label>
-      <div class="form-row"><label>Visibility<select name="visibility"><option value="private">Private to me</option>
-        <option value="shared" ${editing?.visibility === "shared" ? "selected" : ""}>Bot groups</option></select></label>
+      <div class="form-row"><label>Visibility<select name="visibility">${editing?.createdFrom?.groupId ? "" : '<option value="private">Private to me</option>'}
+        <option value="shared" ${editing?.visibility === "shared" ? "selected" : ""}>${editing?.createdFrom?.groupId ? h(visibility(editing)) : "Bot groups"}</option></select></label>
       <label>Tags (comma-separated)<input name="tags" value="${h(editing?.tags.join(", "))}" maxlength="334"></label></div>
       <label class="inline-form"><input name="pinned" type="checkbox" ${editing?.pinned ? "checked" : ""}>Pin as a preference</label>
       <div class="panel-actions"><button class="primary" type="submit">${editing ? "Save changes" : "Save memory"}</button>
@@ -168,18 +184,32 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     } catch (error) { useBox.checked = !useBox.checked; noticeError(error); }
     finally { useBox.disabled = false; }
   };
-  const globalBox = dialog.querySelector<HTMLInputElement>("#owner-capture");
+  const historyBox = dialog.querySelector<HTMLInputElement>("#memory-history");
+  if (historyBox) historyBox.onchange = async () => {
+    historyBox.disabled = true;
+    try { await api(path + "/history-search", { enabled: historyBox.checked }, "PUT"); }
+    catch (error) { historyBox.checked = !historyBox.checked; noticeError(error); }
+    finally { historyBox.disabled = false; }
+  };
+  const globalBox = dialog.querySelector<HTMLSelectElement>("#owner-capture");
+  let previousPolicy = globalBox?.value;
   if (globalBox) globalBox.onchange = async () => {
     globalBox.disabled = true;
+    if (captureBox) captureBox.disabled = true;
     try {
-      await api("/api/me/memory", { capture: globalBox.checked }, "PATCH");
+      const policy = globalBox.value === "inherit" ? null : globalBox.value === "on";
+      await api("/api/me/memory", { capture: policy }, "PATCH");
+      previousPolicy = globalBox.value;
+      $("#learning-paused", view).hidden = policy !== false;
       const current = await api<{ enabled: boolean }>(path + "/memory-capture");
       if (captureBox) {
-        captureBox.disabled = !memoryUse?.enabled || !globalBox.checked;
         showCapture(current.enabled);
       }
-    } catch (error) { globalBox.checked = !globalBox.checked; noticeError(error); }
-    finally { globalBox.disabled = false; }
+    } catch (error) { globalBox.value = previousPolicy!; noticeError(error); }
+    finally {
+      globalBox.disabled = false;
+      if (captureBox) captureBox.disabled = !memoryUse?.enabled || globalBox.value === "off";
+    }
   };
   const shared = dialog.querySelector<HTMLFormElement>("#owner-memory");
   const audience = shared?.querySelector<HTMLSelectElement>("[name=audience]");
@@ -196,9 +226,10 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   const captureBox = dialog.querySelector<HTMLInputElement>("#memory-capture");
   if (captureBox) captureBox.onchange = async () => {
     captureBox.disabled = true;
+    if (globalBox) globalBox.disabled = true;
     try { showCapture((await api<{ enabled: boolean }>(`${path}/memory-capture`, { enabled: captureBox.checked }, "PUT")).enabled); }
     catch (error) { captureBox.checked = !captureBox.checked; noticeError(error); }
-    finally { captureBox.disabled = false; }
+    finally { captureBox.disabled = false; if (globalBox) globalBox.disabled = false; }
   };
   const filter = view.querySelector<HTMLSelectElement>("#memory-topic");
   if (filter) filter.onchange = () => {
@@ -224,7 +255,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     undoButton.disabled = true;
     const { id, text, pinned, tags, visibility } = undo.before;
     try {
-      await api(path + "/memories/" + segment(id), { text, pinned, tags, visibility, expectedVersion: undo.version }, "PATCH");
+      await api(path + "/memories/" + segment(id), { text, pinned, tags, visibility, fact: factOf(undo.before), expectedVersion: undo.version }, "PATCH");
       await reopen();
     } catch (error) { noticeError(error); undoButton.disabled = false; }
   };
@@ -239,7 +270,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         tags: field("tags").split(/[,\uff0c]/).map((tag) => tag.trim()).filter(Boolean),
       };
       if (editing) {
-        const saved = await api<Memory>(path + "/memories/" + segment(editing.id), { ...data, expectedVersion: editing.version }, "PATCH");
+        const saved = await api<Memory>(path + "/memories/" + segment(editing.id), { ...data, fact: factOf(editing), expectedVersion: editing.version }, "PATCH");
         await reopen(undefined, { before: editing, version: saved.version });
       } else {
         await api(path + "/memories", data);
@@ -298,7 +329,6 @@ function toolTitle(tool: string) {
     computer_read_window: "Read the active window", computer_browser_read: "List browser tabs", computer_browser_input: "Control the browser",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
     ask_user: "Ask the user", save_text_artifact: "Deliver a text file", get_utc_time: "Get UTC time",
-    propose_bot_memory: "Request to save memory",
   };
   return names[tool] ?? tool;
 }

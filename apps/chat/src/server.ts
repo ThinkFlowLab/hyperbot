@@ -82,6 +82,11 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   });
   app.get("/api/me/memory", ({ localClient }) => localClient.ownerMemory());
   app.patch<{ Body: OwnerMemoryEdit }>("/api/me/memory", ({ body, localClient }) => localClient.updateOwnerMemory(body));
+  app.get<Id>("/api/bots/:id/history-search", ({ params, localClient }) => localClient.historySearch(params.id));
+  app.put<WithBody<{ enabled: boolean }>>("/api/bots/:id/history-search", async ({ params, body, localClient }, reply) => {
+    await localClient.setHistorySearch(params.id, body.enabled);
+    return reply.code(204).send();
+  });
   app.get<Id>("/api/bots/:id/memory-use", ({ params, localClient: client }) => client.memoryUse(params.id));
   app.put<WithBody<{ enabled: boolean }>>("/api/bots/:id/memory-use", ({ params, body, localClient: client }) =>
     client.setMemoryUse(params.id, body.enabled));
