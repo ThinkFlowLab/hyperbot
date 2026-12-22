@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 from openjiuwen.core.context_engine.context.context_utils import ContextUtils
+from visible_reply import visible_text
 from model_window import effective_window, model_window
 from openjiuwen.harness.persistent_agent.schema.protocol import TEXT_MAX_CHARS
 from openjiuwen.core.foundation.llm import (
@@ -344,7 +345,11 @@ class HostPorts:
             await self.call("pause", event=event.model_dump(mode="json"), tools=calls)
             self.pause_calls = calls
         elif event.event_type != "reply.delta":
-            await self.call("record", event=event.model_dump(mode="json"))
+            record = event.model_dump(mode="json")
+            payload = record["payload"]
+            if event.event_type in ("output.proposed", "progress.updated") and isinstance(payload.get("text"), str):
+                payload["text"] = visible_text(payload["text"])
+            await self.call("record", event=record)
 
     async def read_execution_log(self, execution, execution_id):
         events = await self.call("read", executionId=execution_id)
@@ -726,7 +731,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             if host.pause_calls is None:
                 raise CheckpointUnavailable()
             return {"continuation": execution.execution_id.replace("-", ""), "tools": host.pause_calls}
-        text = "".join(candidates[ref] for ref in output_refs or ())
+        text = visible_text("".join(candidates[ref] for ref in output_refs or ()))
         if not text.strip():
             raise RuntimeError("PersistentAgent did not commit an answer")
         return {"output": text}

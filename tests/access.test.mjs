@@ -331,7 +331,6 @@ test("a Bot share isolates app-private conversations and shared recall, and revo
   const { sdk: peerOther } = await clientFor(secondApp, recipient);
   const bot = await owner.createBot("Shared Briefing", "Owner's instructions.");
   await owner.setBotTool(bot.id, "ask_user", true);
-  await owner.setBotTool(bot.id, "propose_bot_memory", true);
   await owner.addMemory(bot.id, "Private owner preference", { pinned: true });
   await owner.addMemory(bot.id, "Shared group preference", { pinned: true, visibility: "shared" });
   const finish = (actor, id) => actor.waitForRun(id, undefined, AbortSignal.timeout(5_000));

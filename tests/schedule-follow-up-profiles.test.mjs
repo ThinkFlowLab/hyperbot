@@ -139,7 +139,7 @@ test("the personal launcher grants schedule_follow_up to a new Bot but keeps an 
 
   const second = await launch(t, join(await testDirectory(t, "hyperbot-schedule-personal-fresh-"), "state.sqlite"), undefined, model);
   const bot = await openPersonalBot(second.client);
-  assert.deepEqual(await enabledTools(second.client, bot.id), ["ask_user", "propose_bot_memory", "save_text_artifact", "schedule_follow_up"]);
+  assert.deepEqual(await enabledTools(second.client, bot.id), ["ask_user", "save_text_artifact", "schedule_follow_up"]);
 });
 
 test("a Bot schedules a weekday follow-up from chat after approval in the default profile", { timeout: 60_000 }, async (t) => {

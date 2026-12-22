@@ -370,7 +370,7 @@ scenario("39-select-model", "A model choice persists on reopening settings", asy
 scenario("40-tool-toggle", "Disabling a Bot tool survives reopening settings", async (page) => {
   let settings = await setting(page);
   await tab(settings, "Tools").click();
-  const box = () => settings.getByRole("checkbox", { name: /^Ask the user/ });
+  const box = () => settings.getByRole("checkbox", { name: /^Ask for clarification/ });
   const changed = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/tools"));
   const count = settings.locator("[data-enabled-count]");
   const before = parseInt(await count.innerText());
@@ -462,9 +462,35 @@ scenario("49-remove-member", "Removing a Bot makes it eligible to add again", as
 }, members);
 scenario("50-mention-bot", "A selected group mention reaches the run dispatch", async (page, { sdk, group, atlas }) => {
   await select(page, "Editorial team");
-  await message(page).press("@");
-  await page.getByRole("checkbox", { name: "Atlas", exact: true }).check();
-  await button(page, "Done").click();
+  const field = message(page);
+  const list = page.getByRole("listbox", { name: "Mention a Bot" });
+  await field.pressSequentially("foo@bar.com");
+  assert.equal(await field.inputValue(), "foo@bar.com");
+  assert.equal(await list.count(), 0);
+  for (const key of ["@", "Enter"]) await field.dispatchEvent("keydown", { key, isComposing: true });
+  assert.equal(await list.count(), 0);
+  await field.press("Space");
+  await field.press("@");
+  await list.waitFor();
+  await field.press("ArrowDown");
+  assert.equal(await field.getAttribute("aria-activedescendant"), "mention-1");
+  await field.press("ArrowUp");
+  assert.equal(await field.getAttribute("aria-activedescendant"), "mention-0");
+  await field.press("Escape");
+  assert(await field.evaluate(node => document.activeElement === node && node.selectionStart === node.value.length));
+  assert.equal(await field.inputValue(), "foo@bar.com @");
+  await field.fill("");
+  await field.evaluate(node => {
+    node.value = "@";
+    node.dispatchEvent(new InputEvent("input", { isComposing: true, bubbles: true }));
+  });
+  assert.equal(await list.count(), 0);
+  await field.fill("");
+  await field.pressSequentially("@at");
+  assert.deepEqual(await list.getByRole("option").allTextContents(), ["Atlas"]);
+  await field.press("Enter");
+  await page.getByLabel("Handoff Bot").waitFor();
+  assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
   await text(page, "Completed: Review the draft").waitFor();
   const turn = (await sdk.listGroupMessages(group.id)).find(({ text }) => text === "Review the draft");
@@ -809,8 +835,8 @@ scenario("78-tool-search", "Bot settings shows a clear no-results state and filt
   })));
   await search.fill("no such tool");
   await text(settings, "No matching tools.").waitFor();
-  await search.fill("ask the user");
-  await settings.getByRole("checkbox", { name: /Ask the user/ }).waitFor();
+  await search.fill("ask for clarification");
+  await settings.getByRole("checkbox", { name: /Ask for clarification/ }).waitFor();
   assert.equal(await settings.getByRole("checkbox", { name: /Get UTC time/ }).count(), 0);
 }, { ...narrow, screenshot: true });
 
@@ -938,4 +964,49 @@ scenario("84-upload-width", "The busy upload label retains its space", async pag
   await button(page, "Remove reference chart.png").waitFor();
   assert.equal(await button(page, "Attach files").textContent(), "+");
   assert.equal((await buttonBox()).width, idle.width);
+});
+
+scenario("85-background-reply", "A switched-away reply becomes unread and clears on return", async (page, { release }) => {
+  const atlas = button(page, "Atlas");
+  await send(page, "Stream a report");
+  await text(page, "Drafting now").waitFor();
+  await select(page, "Quill");
+  assert.equal(await atlas.getAttribute("data-activity"), "working");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  release.resolve();
+  await page.locator('[data-activity="unread"]').waitFor();
+  assert.equal(await atlas.getAttribute("aria-description"), "Unread reply");
+  assert.equal(await page.title(), "(1) Hyperbot");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await page.title(), "Hyperbot");
+  await select(page, "Atlas");
+  await text(page, "Final report").waitFor();
+  assert.equal(await atlas.getAttribute("data-activity"), null);
+});
+
+scenario("86-pending-rows", "Group decisions stay on their own row in the mobile drawer", async (page, { sdk, group, atlas }) => {
+  await send(page, "Ask a question");
+  await page.getByRole("textbox", { name: "Answer" }).waitFor();
+  await page.locator(".mobile-nav").click();
+  const room = button(page, "Editorial team");
+  await page.locator('[data-kind="bot"][data-activity="pending"]').waitFor();
+  assert.equal(await room.getAttribute("data-activity"), null);
+  await sdk.postGroupMessage(group.id, { input: "Ask a choice", mentionedBotIds: [atlas.id] }, randomUUID());
+  await page.locator('[data-kind="group"][data-activity="pending"]').waitFor();
+  assert.equal(await room.getAttribute("aria-description"), "Needs attention");
+  assert.equal(await button(page, "Atlas").getAttribute("data-activity"), "pending");
+  assert.equal(await page.locator('[data-cmd="inbox"] .badge').textContent(), "2");
+  assert(await room.evaluate(node => node.scrollWidth <= node.clientWidth));
+}, { ...members, viewport: { width: 320, height: 780 } });
+
+scenario("87-background-failure", "Failed tasks remain marked until their row is viewed", async (page, { release }) => {
+  await send(page, "Fail in background");
+  await page.locator('[data-activity="working"]').waitFor();
+  await select(page, "Quill");
+  release.resolve();
+  await page.locator('[data-activity="failed"]').waitFor();
+  const atlas = button(page, "Atlas");
+  assert.equal(await atlas.getAttribute("aria-description"), "Failed or interrupted");
+  await select(page, "Atlas");
+  assert.equal(await atlas.getAttribute("data-activity"), null);
 });

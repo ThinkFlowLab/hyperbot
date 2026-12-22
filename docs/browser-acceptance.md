@@ -214,7 +214,7 @@ The **Advanced SDK and Chat E2E** job in `Hyperbot trusted integration` runs the
 | HX-56 | Two SDK clients race a Bot profile edit. Explicit and inherited models stay pinned at their recorded selection boundaries across a Worker restart. |
 | HX-57 | A lost manual schedule receipt is recovered, disabling the schedule stops new occurrences, and paginated runs stay linked to their own schedule or webhook. |
 | HX-58 | A workbench distinguishes disabled capabilities, revoked application credentials and a model authorization failure injected at the provider boundary. |
-| HX-59 | Concurrent memory edits produce one new version and preserve source history. A denied revision and a separate application cannot change or read the private preference. |
+| HX-59 | Concurrent memory edits produce one new version and preserve source history. A stale revision and a separate application cannot change or read the private preference. |
 | HX-60 | An API and Worker restart preserves a pending approval and one final artifact. Native usage accounting keeps missing provider usage separate from measured tokens. |
 
 Install Playwright Chromium and the Python Worker dependencies, then run `pnpm build` and `pnpm build:chat`. Run the SDK and Chat E2E cases with `node --test apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-runtime.e2e.mjs apps/chat/test/advanced-native.e2e.mjs tests/handoff.test.mjs tests/bot-profiles.test.mjs`. With the Linux desktop image available, run HX-55 with `node --test --test-name-pattern='^HX-55 ' tests/live/desktops.test.mjs`.

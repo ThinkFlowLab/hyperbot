@@ -19,7 +19,8 @@ test("private settings grant one saved location and isolate shared preferences",
   const peer = new HyperbotClient(server.address, await credentialFor("Other app"));
   await peer.updateOwnerMemory({ preference: "Keep separate" });
   const bot = await client.createBot("Guide", "Assist.");
-  const prior = await client.addMemory(bot.id, "Use metric units", { tags: ["units"], pinned: true });
+  const fact = { key: "units", state: "current", effectiveAt: "2024-01-02T00:00:00.000Z" };
+  const prior = await client.addMemory(bot.id, "Use metric units", { tags: ["units"], pinned: true, fact });
   await client.addMemory(bot.id, "Prefer trains", { tags: ["travel"] });
   const conv = await client.createConversation(bot.id);
   const accessKey = randomUUID();
@@ -62,6 +63,8 @@ test("private settings grant one saved location and isolate shared preferences",
   await locate.click();
   await page.getByText(/Location unavailable/).waitFor();
   await page.getByRole("tab", { name: "Memory" }).click();
+  await page.getByText(/units · current · 2024/).waitFor();
+  assert.equal(await page.locator('#bot-tools-panel [data-tool$="_bot_memory"]').count(), 0);
   await page.getByLabel("Filter notes").selectOption({ label: "units" });
   assert.equal(await page.getByText("Prefer trains", { exact: true }).isVisible(), false);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -70,7 +73,9 @@ test("private settings grant one saved location and isolate shared preferences",
   await page.getByText("Use miles", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Undo last edit" }).click();
   await page.getByText("Use metric units", { exact: true }).waitFor();
-  assert.equal((await client.listMemories(bot.id)).find(m => m.id === prior.id).version, 3);
+  const restored = (await client.listMemories(bot.id)).find(m => m.id === prior.id);
+  assert.equal(restored.version, 3);
+  assert.deepEqual(restored.updatedFrom.fact, fact);
   await page.getByText("Recent work and unfinished tasks").click();
   await page.getByText("No recent private tasks.").waitFor();
   await page.locator("#memory-use").uncheck();

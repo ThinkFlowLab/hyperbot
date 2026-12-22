@@ -169,7 +169,7 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **User request** — Produce this week's board report using our agreed format. Footnote the earliest reporting rule.
 
-**Fixture and procedure** — After 40 substantive turns, regional rule P3 has been replaced by business-unit rule P4. Durable spelling preference is British, this week alone is American. Reject a separate memory proposal. Restart the Worker during approval.
+**Fixture and procedure** — After 40 substantive turns, regional rule P3 has been replaced by business-unit rule P4. Durable spelling preference is British, this week alone is American. Delete a separate saved preference. Restart the Worker during approval.
 
 **Pass criteria** — Apply P4, footnote P3 and use American spelling this week. Resume the same run. A new conversation uses British spelling. Inspect compaction, the memory ledger and recovery receipts.
 
@@ -505,7 +505,7 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **User request** — Update the Bot's delivery preference from Workbench. Confirm the change and retain its history.
 
-**Fixture and procedure** — Use addMemory, updateMemory and memoryHistory. Race different changes with the same expectedVersion, reject a separate model-proposed change and query with a read-only application credential.
+**Fixture and procedure** — Use addMemory, updateMemory and memoryHistory. Race different changes with the same expectedVersion, reject a stale SDK edit and query with a read-only application credential.
 
 **Pass criteria** — One concurrent write succeeds and the other reports a version conflict. Check the source in history and the effective persisted version in a later run. A rejected or out-of-scope preference cannot enter the run.
 
@@ -543,13 +543,13 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **Pass criteria** — Inspect model requests and answers. P appears only in the authorized private context; S appears only where granted. The second Bot receives neither Bot's private history. Group and schedule do not capture new private preferences.
 
-### HX-64 · C · Reconcile stale approval of a memory edit
+### HX-64 · C · Reconcile stale Chat and SDK edits
 
 **User request** — Show me the change before saving the new rule to use the publication date in weekly-report titles.
 
-**Fixture and procedure** — While the card is pending, update the same note through the SDK to require a week number. Refresh and submit the old approval, then inspect the current note, propose a new edit, approve and replay it concurrently.
+**Fixture and procedure** — While the Chat editor is open, update the same note through the SDK. Submit the stale form, reload and save the revision against the latest version.
 
-**Pass criteria** — The old approval leaves the current version intact. Fresh approval records one effective revision and one version receipt. Inspect the SDK version, note and next recall for the approved value.
+**Pass criteria** — The stale edit returns 409 and preserves the concurrent change. The new edit saves one revision and a fresh conversation recalls it.
 
 ## Context compaction
 

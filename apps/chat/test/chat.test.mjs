@@ -315,7 +315,7 @@ test("an application group answers without a mention and hands off to a teammate
 
   await client.createBot("Outside", "I am not a member of this group.");
   await client.addGroupMember(groupId, "bot", second.id);
-  await page.getByRole("textbox", { name: "Message" }).press("@");
+  await page.locator("#mentions > summary").click();
   await page.getByRole("checkbox", { name: "Atlas", exact: true }).check();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await message(page, "请让 Quill 说句话");
@@ -428,6 +428,7 @@ test("Chat separates steering and queued follow-ups in private and group convers
     const suffix = room ? `/api/groups/${id}/messages` : `/api/conversations/${id}/dispatch`;
     const sent = page.waitForResponse((response) => response.url() === website + suffix && response.request().method() === "POST");
     const field = page.getByRole("textbox", { name: "Message" });
+    assert.match(await field.getAttribute("placeholder"), /Steer this task/);
     await field.fill(instruction);
     await page.getByRole("button", { name: "Steer", exact: true }).click();
     const response = await sent;
@@ -470,6 +471,8 @@ test("Chat separates steering and queued follow-ups in private and group convers
     assert.equal((await client.waitForRun(next.id, undefined, t.signal)).output, "Ready to continue.");
     await page.getByText("The briefing format is confirmed.", { exact: true }).waitFor();
     await progress.waitFor({ state: "hidden" });
+    await page.locator('#send-message[title="Send"]').waitFor();
+    assert.doesNotMatch(await field.getAttribute("placeholder"), /Steer/);
     const events = await Array.fromAsync(client.events(steering.runId, 0, AbortSignal.timeout(10_000)));
     assert.deepEqual(events.filter(({ type }) => type === "run.output_changed").map(({ change }) => change), [
       { revision: 1, delta: "I’m checking the briefing requirements." },
@@ -1167,7 +1170,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Atlas settings" });
   await settings.getByRole("tab", { name: "Tools", exact: true }).click();
-  for (const toolName of ["Ask the user", "Deliver a text file", "Request human takeover"]) {
+  for (const toolName of ["Ask for clarification", "Save text files", "Request human takeover"]) {
     await settings.getByRole("checkbox", { name: new RegExp(toolName) }).check();
   }
   await settings.getByRole("tab", { name: "Memory", exact: true }).click();
@@ -1358,7 +1361,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
     assert(!String(await peerPage.content()).includes(peerCredential));
 
     const quill = (await userClient.listBots()).find(({ name }) => name === "Quill");
-    await peerPage.getByRole("textbox", { name: "Message" }).press("@");
+    await peerPage.locator("#mentions > summary").click();
     const quillMention = peerPage.getByRole("checkbox", { name: "Quill", exact: true });
     await quillMention.check();
     await userClient.removeGroupMember(serviceGroup.id, "bot", quill.id);
@@ -1426,9 +1429,8 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await automations.getByRole("button", { name: "Close" }).click();
   const field = page.getByRole("textbox", { name: "Message" });
   await field.focus();
-  await field.press("@");
-  await page.getByRole("checkbox", { name: "Atlas", exact: true }).check();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await field.pressSequentially("@atl");
+  await field.press("Tab");
   await page.locator("#composer").getByLabel("Handoff Bot").selectOption({ label: "Quill" });
   await message(page, "Start a group handoff");
   const pendingReply = page.locator("[data-pending-reply]").getByText("Quill I took over and finished publishing.", { exact: true });

@@ -83,7 +83,6 @@ test("scheduled and signed events return to the selected private conversation th
   const unrelated = await owner.createConversation(bot.id);
   const differentBot = await owner.createConversation(otherBot.id);
   const foreign = await otherUser.createConversation(foreignBot.id);
-  await owner.setBotTool(bot.id, "propose_bot_memory", true);
   const ended = (client, id) => client.waitForRun(id, undefined, AbortSignal.timeout(8_000));
   const initial = await owner.sendMessage(conversation.id, "Selected conversation context", randomUUID());
   assert.equal((await ended(owner, initial.id)).state, "succeeded");
