@@ -404,6 +404,31 @@ dialog #notice { position: static; max-width: none; margin: 0 20px 18px; overflo
 }
 
 /* Shared layout for the Chat plugin's secondary panels. */
+@media (min-height: 510px) {
+  dialog[open]:has(> .sheet-body > .panel-tabs) { display: flex; flex-direction: column; overflow: hidden; }
+  .sheet-body:has(> .panel-tabs) {
+    overflow: auto; overscroll-behavior: contain; scroll-padding-block: 70px;
+    grid-auto-rows: max-content;
+  }
+  .sheet-body > .panel-tabs {
+    position: sticky; top: 0; z-index: var(--z-popover);
+    box-shadow: 0 0 0 6px var(--paper);
+  }
+  :is(#new-entry, #memory-form, #bot-profile, .panel-disclosure > form) > .panel-actions {
+    position: sticky; bottom: 0; z-index: var(--z-header); background: var(--paper);
+    padding-block: 8px; box-shadow: 0 14px var(--paper);
+  }
+  #sheet:has(#new-entry) { scroll-padding-block: 70px; }
+}
+[data-automation-view] section:has(> .panel-disclosure[open]) > :is(.panel-empty, .schedule-chat-setup) { display: none; }
+[data-bot-settings] :is(#bot-tools-panel, #bot-profile, #bot-memory-panel > .settings-section) { border: 0; padding: 0; }
+[data-bot-settings] label:has(> :is(textarea, select, input:not([type="checkbox"]))) { font-weight: 580; }
+[data-bot-settings] :is(input, select, textarea) { font-weight: 400; }
+#bot-tools-panel li:last-child { border-bottom: 0; }
+@media (max-width: 540px) {
+  .panel-actions button.primary { flex: 1; min-height: 40px; }
+  .sheet-body .panel-tabs button { padding-inline: 4px; min-width: 0; font-size: .82rem; }
+}
 .panel-tabs {
   display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
   padding: 4px; background: var(--soft); border: 1px solid var(--border); border-radius: 11px;
@@ -459,6 +484,8 @@ dialog #notice { position: static; max-width: none; margin: 0 20px 18px; overflo
 #bot-tools-panel li label { flex-direction: row-reverse; justify-content: space-between; width: 100%; align-items: center; cursor: pointer; }
 #bot-tools-panel label span { min-width: 0; overflow-wrap: anywhere; }
 #bot-tools-panel small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#bot-tools-panel li:focus-within small { white-space: normal; }
+
 #bot-tools-panel input[type="checkbox"] {
   appearance: none; flex: none; width: 36px; height: 20px; padding: 3px; border: 0; border-radius: 12px; background: var(--muted); cursor: pointer;
 }

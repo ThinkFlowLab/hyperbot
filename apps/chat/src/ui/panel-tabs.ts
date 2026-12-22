@@ -10,6 +10,7 @@ export function panelTabBar(label: string, tabs: { id: string; label: string }[]
 export function bindPanelTabs(view: HTMLElement, initial?: string) {
   const buttons = [...view.querySelectorAll<HTMLButtonElement>('.panel-tabs [role="tab"]')];
   function select(active: HTMLButtonElement) {
+    view.scrollTop = 0;
     for (const button of buttons) {
       const selected = button === active;
       button.setAttribute("aria-selected", String(selected));

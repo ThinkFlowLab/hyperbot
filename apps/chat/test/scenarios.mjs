@@ -868,6 +868,8 @@ scenario("78-tool-search", "Bot settings shows a clear no-results state and filt
   await text(settings, "No matching tools.").waitFor();
   await search.fill("ask for clarification");
   await settings.getByRole("checkbox", { name: /Ask for clarification/ }).waitFor();
+  await search.fill("clarification ask");
+  await settings.getByRole("checkbox", { name: /Ask for clarification/ }).waitFor();
   assert.equal(await settings.getByRole("checkbox", { name: /Get UTC time/ }).count(), 0);
 }, { ...narrow, screenshot: true });
 
