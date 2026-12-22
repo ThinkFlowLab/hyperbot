@@ -20,6 +20,7 @@ CONNECTOR_TOOL = re.compile(r"[A-Z][A-Z0-9]+_[A-Z0-9_]+|mcp_[A-Za-z0-9_-]+")
 MCP_PREFIX = re.compile(r"mcp(?:__[a-zA-Z0-9_-]+?__|_[a-zA-Z0-9-]+_)")
 CATALOG_CHAR_LIMIT = 4000
 CATALOG_PAGE_SIZE = 15
+SMALL_WINDOW_GUIDANCE = "Use tool_search for missing actions. Call loaded tools by name. Approval rules apply."
 DISCOVERY_GUIDANCE = (
     "Answer directly whenever available evidence or reliable knowledge is sufficient. "
     "When a tool is needed and the action is missing from the current tool list, "
@@ -156,7 +157,8 @@ class HostToolDiscoveryRail(DeepAgentRail):
 
     priority = 130
 
-    def __init__(self, run_id, tools, checkpoint=None, host=None, catalog=None, eager_names=(), denied_names=()):
+    def __init__(self, run_id, tools, checkpoint=None, host=None, catalog=None, eager_names=(), denied_names=(),
+                 compact=False):
         super().__init__()
         definitions = [ToolInfo.model_validate(tool) for tool in tools]
         self.definitions = {tool.name: tool for tool in definitions}
@@ -165,6 +167,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
         self.catalog = DeferredToolCatalog(self.deferred_names)
         self.denied_names = frozenset(denied_names)
         self.hosted = catalog is not None
+        self.compact = compact
         self.searchable = self.definitions
         self.index = BM25ToolIndex.build(definitions)
         self.catalog_names = {tool["name"] for tool in tools if catalog and "schemaDigest" in tool}
@@ -183,6 +186,8 @@ class HostToolDiscoveryRail(DeepAgentRail):
             'to browse names without loading schemas. Follow a returned "list:<group>:<page>" '
             "for more names. Call a loaded tool by its original name on the next turn."
         )
+        if self.compact:
+            tool.card.description = "Load granted tools by keyword or select:name_a,name_b. Browse with list:all."
         if "computer_shell" in self.names:
             tool.card.description += (
                 " Search for desktop shell to reuse files on the Bot computer across steps"
@@ -193,7 +198,9 @@ class HostToolDiscoveryRail(DeepAgentRail):
         if not result.added:
             raise RuntimeError("Could not register Agent Core tool search")
         self.builder = agent.system_prompt_builder
-        note = DISCOVERY_GUIDANCE
+        # Small private windows also pay for the prompt and loaded schemas
+        # inside Core's 40% rollover budget. Keep the names and use instructions once.
+        note = SMALL_WINDOW_GUIDANCE if self.compact else DISCOVERY_GUIDANCE
         if "computer_shell" in self.names:
             note += " For commands that need the Bot computer's persistent task files, search for desktop shell."
         catalog = self.catalog.render()
@@ -221,6 +228,13 @@ class HostToolDiscoveryRail(DeepAgentRail):
             results = [self.searchable[name] for name in names if name in self.searchable][:limit]
         elif query in self.searchable:
             results = [self.searchable[query]]
+        elif self.compact:
+            # Loading a fuzzy neighbour also reserves its entire schema across
+            # rollovers. Honour lists of exact names, otherwise load one hit.
+            names = dict.fromkeys(re.findall(r"[A-Za-z0-9_-]+", query))
+            results = [self.searchable[name] for name in names if name in self.searchable][:limit]
+            if not results:
+                results = self.index.search(query, limit=1)
         else:
             results = self.index.search(query, limit=limit)
         await self.load_schemas(item.name for item in results)

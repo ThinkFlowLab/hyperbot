@@ -9,6 +9,7 @@ from openjiuwen.core.foundation.llm import (
 )
 from openjiuwen.harness.persistent_agent.execution.session_state import window_messages
 from openjiuwen.harness.rails.base import DeepAgentRail
+from openjiuwen.harness.prompts.prompt_attachment_manager import PROMPT_ATTACHMENT_HISTORY_METADATA_KEY
 
 
 RUN_STEERING = "hyperbot_run_steering"
@@ -30,15 +31,14 @@ class HostSteeringRail(DeepAgentRail):
         return f"Run update [{instruction_id}]"
 
     @classmethod
+    def matches(cls, message, instruction_id):
+        return (message.role == "user"
+                and message.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) == "steering"
+                and isinstance(message.content, str) and cls.marker(instruction_id) in message.content)
+
+    @classmethod
     def contains(cls, messages, instruction_id):
-        marker = cls.marker(instruction_id)
-        return any(
-            message.role == "user"
-            and message.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) == "steering"
-            and isinstance(message.content, str)
-            and marker in message.content
-            for message in messages
-        )
+        return any(cls.matches(message, instruction_id) for message in messages)
 
     async def pull(self, ctx, checkpoint=()):
         entries = await self.host.call("steeringPull")
@@ -56,6 +56,12 @@ class HostSteeringRail(DeepAgentRail):
 
     async def before_model_call(self, ctx):
         ctx.extra.pop(SUPERSEDED, None)
+        # Core keeps prompt attachments through rollover, including recovery
+        # from a saved window. Only mark authenticated owner updates.
+        if self.instructions:
+            for message in ctx.context.get_messages():
+                if any(self.matches(message, key) for key in self.instructions):
+                    message.metadata[PROMPT_ATTACHMENT_HISTORY_METADATA_KEY] = True
         candidates = [entry["id"] for entry in self.instructions.values()
                       if not entry["received"] and entry["id"] not in self.offered
                       and self.contains(ctx.inputs.messages, entry["id"])]

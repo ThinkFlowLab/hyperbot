@@ -30,8 +30,8 @@ def fixed_cost(request, system, query, *, capacity=None):
     elif deferred:
         # First call has no observed declarations. Reserve the discovery
         # rail's prompt, catalog and lookup schema until we have the exact layout.
-        from tool_discovery import DISCOVERY_GUIDANCE, DeferredToolCatalog
-        system += DISCOVERY_GUIDANCE + DeferredToolCatalog(deferred).render()
+        from tool_discovery import SMALL_WINDOW_GUIDANCE, DeferredToolCatalog
+        system += SMALL_WINDOW_GUIDANCE + DeferredToolCatalog(deferred).render()
     messages = [SystemMessage(content=system), UserMessage(content=query)]
     # Reserve the native wrapper until we have the exact declarations.
     return count_request(None, messages, tools) + (0 if rendered else 384 + (256 if deferred else 0))
