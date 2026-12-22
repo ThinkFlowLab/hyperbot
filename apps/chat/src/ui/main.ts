@@ -1919,7 +1919,9 @@ async function perform(button: HTMLButtonElement) {
       const header = settings && $(".sheet-heading", dialog);
       const scroll = settings?.scrollTop ?? 0;
       connections(ownedBots(), overview.groups, current?.kind === "bot" ? current.id : undefined,
-        has("app-connections"), overview.projectKeySetup);
+        has("app-connections"), overview.projectKeySetup, button.dataset.requestApp && id ? {
+          toolkit: button.dataset.requestApp, resume: () => resolveAction(id, "answer", "Connected"),
+        } : undefined);
       if (!settings || !header) return;
       // Preserve the actual form controls, including pending edits and uploaded avatar.
       const saved = document.createElement("div");

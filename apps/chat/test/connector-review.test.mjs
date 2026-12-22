@@ -31,7 +31,8 @@ test("the private connector card directs owners back to chat after linking", () 
   const request = { id: "request", toolName: "request_connector", parameters: { toolkit: "github" } };
   const card = actionCard(request, "Assistant", { reviewConnectors: true });
   assert(card.includes("Open Connected apps"));
-  assert(card.includes("then choose Connected here"));
+  assert(card.includes("then choose Continue chat"));
+  assert(card.includes('data-request-app="github"'));
   assert(!card.includes("Grant tool access separately"));
   assert(!actionCard(request, "Assistant").includes("Open Connected apps"));
 });

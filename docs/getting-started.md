@@ -90,6 +90,8 @@ Open **Settings → Tools → Manage apps** to configure Composio and connect ac
 
 In **Connected apps**, select **Connect** and authorize your account. Return to Chat. If the account is still pending, choose **Refresh after authorizing**.
 
+When a Bot asks you to connect an app, choose **Open Connected apps** to find that app. Once the requested account is active, choose **Continue chat** to return to the pending request.
+
 When the account shows a private chat hint, ask your Bot directly. For example, “List open pull requests in owner/repo.” With one connected GitHub account, repository, issue and pull request lookups, issue and pull request lists, and pull request file lists run as reads. Other discovered actions require your approval for each call. Check the proposed action and its arguments before approving.
 
 For group access or fixed arguments, choose **Manage** on the app card and open **Manage group access and restrictions**. If the server uses an explicit policy or you have multiple accounts for the same app, open **Grant Bot tool access** on the intended account. Choose a Bot and scope, then enable suggested actions or use **Advanced** to find individual tools. Retrying adds only missing grants. Existing grants keep their restrictions. Revoking a manual private grant disables automatic access to that action for that Bot and account.

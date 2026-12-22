@@ -690,8 +690,9 @@ function bindProjectSetup(dialog: HTMLDialogElement, refresh: () => void, setup?
   };
 }
 
-export function connections(bots: Bot[], groups: Group[], activeBotId?: string, configured = true, setup?: { configured: boolean }) {
-  const refresh = () => connections(bots, groups, activeBotId, true, setup);
+export function connections(bots: Bot[], groups: Group[], activeBotId?: string, configured = true,
+                            setup?: { configured: boolean }, request?: { toolkit: string; resume(): Promise<void> }) {
+  const refresh = () => connections(bots, groups, activeBotId, true, setup, request);
   if (!configured && !setup?.configured) {
     const dialog = controls("Connected apps", `<div class="sheet-body">${projectSetup(!!setup, false)}</div>`);
     bindProjectSetup(dialog, refresh, setup);
@@ -700,6 +701,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
   const dialog = controls("Connected apps", '<div class="sheet-body apps-sheet" data-connection-view>'
     + (setup ? `<details><summary>Composio project key</summary>${projectSetup(true, true)}</details>` : "")
     + '<div data-authorization hidden></div>'
+    + (request ? '<div data-return-to-chat hidden></div>' : "")
     + '<section class="apps-browse" data-apps-browse aria-label="App catalog">'
     + '<label class="apps-search">Find an app<input type="search" id="filter-toolkit" autocomplete="off" placeholder="Search apps"></label>'
     + '<div class="apps-categories" data-app-categories role="group" aria-label="Filter apps by category" hidden></div>'
@@ -727,6 +729,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
   const browse = $("[data-apps-browse]", view);
   const accountsView = $("[data-apps-accounts]", view);
   const filter = $<HTMLInputElement>("#filter-toolkit", view);
+  if (request) filter.value = request.toolkit;
   const categoryBar = $("[data-app-categories]", view);
   const grid = $("[data-app-grid]", view);
   const catalogStatus = $("[data-catalog-status]", view);
@@ -847,7 +850,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       accounts.prepend(...matches);
       const access = matches.length === 1 && matches[0]?.querySelector("details");
       if (access) {
-        access.open = true;
+        if (!matches[0].querySelector("[data-automatic-tools]")) access.open = true;
         access.querySelector("summary")?.focus();
       }
       return;
@@ -949,6 +952,29 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     };
   }
 
+  function showResume() {
+    if (!request) return;
+    const prompt = $("[data-return-to-chat]", view);
+    prompt.hidden = !connectedToolkits.has(request.toolkit);
+    if (prompt.hidden || prompt.childElementCount) return;
+    const name = catalog?.find(app => app.slug === request.toolkit);
+    if (!pending) authorization.hidden = true;
+    prompt.className = "desktop-bar";
+    prompt.innerHTML = `<strong>${h(name ? appName(name) : request.toolkit)} is connected</strong>
+      <button type="button" class="primary">Continue chat</button>`;
+    const resume = $<HTMLButtonElement>("button", prompt);
+    resume.onclick = async () => {
+      resume.disabled = true;
+      try {
+        await request.resume();
+        if (isOpen()) dialog.close();
+      } catch (error) {
+        if (isOpen()) noticeError(error);
+        resume.disabled = false;
+      }
+    };
+  }
+
   async function showAccounts(newAccountId?: string) {
     const revision = ++accountRevision;
     let list: AppConnection[];
@@ -966,6 +992,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     const unconfirmed = list.filter(({ status, remoteRevocation }) => status === "revoked" && remoteRevocation === "pending");
     connectedToolkits = new Set(active.map(({ toolkit }) => toolkit));
     connectedCount = active.length;
+    showResume();
     updateConnectedToggle();
     if (catalog) renderCatalog(catalog);
     accounts.innerHTML = (active.length ? active.map((account) => '<section class="settings-section" data-account="' + h(account.id) + '" data-toolkit="' + h(account.toolkit) + '">'
