@@ -347,9 +347,18 @@ scenario("39-select-model", "A model choice persists on reopening settings", asy
   let settings = await setting(page);
   assert(await settings.getByLabel("Upload avatar").isHidden());
   const chooser = page.waitForEvent("filechooser");
-  await button(settings, "Change avatar").click();
-  await (await chooser).setFiles({ ...png, buffer: Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwN1/1HwAEGQIobSx3vgAAAABJRU5ErkJggg==", "base64") });
+  await button(settings, "Change avatar").press("Enter");
+  await (await chooser).setFiles({ ...png, buffer: Buffer.from("invalid") });
+  await settings.getByText(/This image could not be read/).waitFor();
+  const picture = { ...png, buffer: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwN1/1HwAEGQIobSx3vgAAAABJRU5ErkJggg==", "base64") };
+  const upload = settings.getByLabel("Upload avatar");
+  await upload.setInputFiles(picture);
+  await settings.locator("canvas").waitFor();
+  assert(!(await sdk.getBot(atlas.id)).hasAvatar);
+  await button(settings, "Undo").click();
+  assert.equal(await settings.locator("canvas").count(), 0);
+  await upload.setInputFiles(picture);
   await text(settings, png.name).waitFor();
   await settings.getByLabel("Model", { exact: true }).selectOption("fixture-text");
   const change = page.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith(atlas.id));
@@ -361,10 +370,14 @@ scenario("39-select-model", "A model choice persists on reopening settings", asy
   await settings.getByRole("option", { name: "fixture-text" }).waitFor({ state: "attached" });
   await expectValue(settings.getByLabel("Model", { exact: true }), "fixture-text");
   assert((await sdk.getBot(atlas.id)).hasAvatar);
-  const remove = settings.getByLabel("Remove current avatar");
-  await remove.check();
+  const remove = button(settings, "Remove avatar");
+  await remove.click();
+  assert.equal(await settings.locator(".avatar img").count(), 0);
+  await button(settings, "Undo").click();
+  await settings.locator(".avatar img").waitFor();
+  await remove.click();
   await button(settings, "Save profile").click();
-  await remove.waitFor({ state: "detached" });
+  await settings.getByText("Save profile to remove").waitFor({ state: "detached" });
   assert(!(await sdk.getBot(atlas.id)).hasAvatar);
 });
 scenario("40-tool-toggle", "Disabling a Bot tool survives reopening settings", async (page) => {
