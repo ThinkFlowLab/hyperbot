@@ -292,12 +292,8 @@ await client.updateMemory(bot.id, note.id, {
   expectedVersion: note.version, text: "Office in Lisbon",
   fact: { ...fact, state: "current", effectiveAt: new Date().toISOString() },
 });
-const profile = await client.memoryProfile(bot.id);
 await client.addMemory(bot.id, "Weekly demo on Friday", { groupId: group.id });
-const team = await client.memoryProfile(bot.id, group.id);
 ```
-
-Call `client.memoryProfile(bot.id)` to derive a profile from live Bot notes. The optional second argument is a group ID. Use `profile-constraint`, `profile-preference`, `profile-routine`, `profile-goal`, `profile-interest` or `profile-background` as a note tag to label the source. The profile groups repeated topics by source ID and counts distinct visible conversations. Repeated tags alone cannot establish a lasting preference. Editing or deleting a source changes the next projection.
 
 For a saved preference missing from the current context, the Worker prompts the Bot to search its notes first and narrow unrelated results using a distinctive term. An older conversation may contain a superseded preference.
 

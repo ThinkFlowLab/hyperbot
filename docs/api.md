@@ -444,14 +444,10 @@ At the deadline the note leaves recall, search, lists and exports. A pending
 export may return 409. Earlier messages, revision metadata and backup copies
 can remain. Keep the ID to delete the stored note explicitly after expiry.
 
-## Scoped facts and memory profiles
+## Scoped facts
 
-`GET /v1/bots/:id/memory-profile` requires the Bot owner's `bots` scope. The
-optional `groupId` query also requires the `groups` scope and membership of both
-the owner and Bot. It returns live facts, preferences and repeated topics in
-that audience. Administrative list and export still include all audiences.
-
-`POST /v1/bots/:id/memories` accepts an optional `groupId` with the same checks.
+Adding a note with a group ID requires the owner's Bot and group scopes and
+membership of both the owner and Bot. List and export include all audiences.
 A group note is shared only in that group. A global shared note remains global.
 Do not attach a private source run to a group note. An unsupported adapter returns
 501. Expiring notes use their separate route and cannot carry group or fact fields.

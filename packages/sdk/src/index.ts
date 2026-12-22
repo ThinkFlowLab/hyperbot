@@ -1,7 +1,7 @@
 import type { McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
-  type MemoryFact, type MemoryProfile, type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
+  type MemoryFact, type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
   type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type TrajectoryQuery, type TrajectoryReport, type TrajectoryRun, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
@@ -682,11 +682,6 @@ export class HyperbotClient {
       method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
     });
     return await this.readJson<{ enabled: boolean }>(response);
-  }
-
-  memoryProfile(botId: string, groupId?: string): Promise<MemoryProfile> {
-    const query = groupId === undefined ? "" : `?groupId=${encodeURIComponent(groupId)}`;
-    return this.request(`/v1/bots/${encodeURIComponent(botId)}/memory-profile${query}`);
   }
 
   listMemories(botId: string): Promise<Memory[]> {
