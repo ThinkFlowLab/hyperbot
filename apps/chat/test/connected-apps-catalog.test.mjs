@@ -36,7 +36,7 @@ async function fixture(t, { discovery = true } = {}) {
     },
     async isActive({ remoteId }) { return remoteId === callback?.remoteId; },
     async loadTool(slug) { return { toolkit: slug.split("_")[0].toLowerCase(), description: slug,
-      parameters: { type: "object", properties: {} } }; },
+      parameters: { type: "object", properties: { repo: { type: "string" } } } }; },
     async disableAccount() { if (remote.failDisable) throw new Error("remote unavailable"); },
     failDisable: false,
   };
@@ -48,7 +48,10 @@ async function fixture(t, { discovery = true } = {}) {
         if (toolkit === "hackernews") return publicConnectorAuthConfigId;
         return discovered.some((item) => item.slug === toolkit) ? "ac_" + toolkit : undefined;
       },
-      async listToolkitTools(toolkit) { return [toolkit.toUpperCase() + "_LOOKUP"]; },
+      async listToolkitTools(toolkit) {
+        return toolkit === "github" ? ["GITHUB_LOOKUP", "GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
+          "GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_DELETE_A_REPOSITORY"] : [toolkit.toUpperCase() + "_LOOKUP"];
+      },
     }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true);
   } else {
     connector = new ComposioProvider(store, remote, readConnectorPolicy(JSON.stringify({
@@ -208,11 +211,47 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   page.on("request", (request) => { if (/\/api\/connections\/[^/]+\/tools$/.test(new URL(request.url()).pathname)) toolRequests++; });
   assert.equal(toolRequests, 0);
   await githubAccount.getByText("Grant Bot tool access").click();
+  const read = githubAccount.getByRole("button", { name: /Grant repository and issue reads/ });
+  await read.waitFor();
+  const accountId = await githubAccount.getAttribute("data-account");
+  const actual = async () => (await state.sdk.listConnectionGrants(accountId)).map(g => g.tool).sort();
+  assert.deepEqual(await actual(), []);
+  const endpoint = "**/api/connections/" + accountId + "/grants";
+  await page.route(endpoint, route => {
+    const req = route.request();
+    if (req.method() === "POST" && req.postDataJSON().tool === "GITHUB_GET_AN_ISSUE") {
+      return route.fulfill({ status: 502, json: { error: "connector_schema_unavailable" } });
+    }
+    return route.continue();
+  });
+  await read.click();
+  await githubAccount.getByText(/Could not finish.*1 granted/).waitFor();
+  assert.deepEqual(await actual(), ["GITHUB_GET_A_REPOSITORY"]);
+  await page.unroute(endpoint);
+  await read.click();
+  await githubAccount.getByText("1 granted, 1 unchanged.", { exact: true }).waitFor();
+  assert.deepEqual(await actual(), ["GITHUB_GET_AN_ISSUE", "GITHUB_GET_A_REPOSITORY"]);
+  await read.click();
+  await githubAccount.getByText("0 granted, 2 unchanged.", { exact: true }).waitFor();
+  await githubAccount.getByRole("button", { name: /Grant issue comments/ }).click();
+  await githubAccount.getByText("1 granted, 0 unchanged.", { exact: true }).waitFor();
+  assert.deepEqual(await actual(), ["GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_GET_AN_ISSUE", "GITHUB_GET_A_REPOSITORY"]);
+  for (let count = 3; count; count--) {
+    const buttons = githubAccount.getByRole("button", { name: "Revoke tool" });
+    await buttons.first().click();
+    await buttons.nth(count - 1).waitFor({ state: "hidden" });
+  }
+  await githubAccount.getByText("Advanced", { exact: true }).click();
   await githubAccount.locator('select[name="tool"]:enabled').waitFor();
   assert.equal(toolRequests, 1);
   await githubAccount.locator('select[name="tool"]').selectOption("GITHUB_LOOKUP");
+  await githubAccount.getByLabel("Fixed arguments", { exact: false }).fill('{"repo":"example"}');
+  await read.click();
+  await githubAccount.getByText(/Use Advanced to authorize/).waitFor();
+  assert.deepEqual(await actual(), []);
   await githubAccount.getByRole("button", { name: "Authorize", exact: true }).click();
   await githubAccount.getByRole("button", { name: "Revoke tool" }).waitFor();
+  assert.deepEqual((await state.sdk.listConnectionGrants(accountId))[0].fixedArguments, { repo: "example" });
   await githubAccount.getByRole("button", { name: "Revoke tool" }).click();
   await githubAccount.getByRole("button", { name: "Revoke tool" }).waitFor({ state: "hidden" });
 

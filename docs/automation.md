@@ -93,6 +93,8 @@ export HYPERBOT_COMPOSIO_TOOLKITS='{"github":{"authConfigId":"ac_example","tools
 3. Call `createConnectorTrigger` with the connected account, event type, trigger configuration, and allowed payload fields. Use a stable creation key to recover a lost response. For an unknown outcome under a custom transport, confirm the remote subscription before retrying.
 4. Use `listConnections`, `listConnectorTriggers`, and `connectorTriggerHistory` for status. To finish a failed remote revocation, repeat `revokeConnection` or `disableConnectorTrigger` with the original local ID. Revocation or disable takes effect locally immediately.
 
+In **Connected apps**, expand **Grant Bot tool access** for GitHub. Select a Bot and scope, then choose a read, issue creation or comment preset. Each button lists the operations actually available. Existing grants are preserved. For a single repository use **Advanced** to bind fixed arguments on an individual tool. Each operation is authorized separately. After a partial failure check the grants list or retry to add only missing tools.
+
 The receiver validates the original signed body and binding before enqueuing work. Delivery retries reuse an accepted run ID. Tool writes still require approval from an authorized operator.
 
 If a provider trigger is reused for a new rule destination, Hyperbot records when the new binding takes effect. Events created before that binding can recover an existing receipt, but cannot start a new run at the new destination. Hyperbot uses the creation timestamp in the verified Composio payload for this check. [Composio event payloads](https://docs.composio.dev/docs/setting-up-triggers/subscribing-to-events)
