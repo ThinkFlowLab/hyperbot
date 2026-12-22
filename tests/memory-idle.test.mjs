@@ -122,3 +122,46 @@ test("missed durable changes get one scoped recheck and still require conflict r
   const notes = store.listMemories(bot.id);
   assert.deepEqual(notes.map(m => [m.text, m.version, m.updatedFrom.runId]), [[change, 2, correction]]);
 });
+
+test("idle capture keeps the original private request and excludes steering and quoted corrections", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "native", version: "1" });
+  const bot = store.createBot("Guide", "Help.");
+  store.setMemoryCapture(bot.id, true);
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  const send = (text, options) => store.enqueue(bot.id, chat.id, text, randomUUID(), localAdmin, options).run;
+  function finish(run, state = "succeeded") {
+    const lease = store.claim();
+    store.finish(run.id, state, state === "succeeded" ? "OK" : null, state === "failed" ? "execution_failed" : null);
+    store.releaseRunLease(lease);
+    t.mock.timers.tick(60001);
+  }
+  const first = send("I always prefer trains.");
+  const active = store.claim();
+  const steering = store.steerConversation(chat.id, false, localAdmin, randomUUID(), "Correction: I always prefer buses.", [], () => true);
+  assert.equal(steering.dispatch.steering.runId, first.id);
+  assert.equal(store.claimMemoryCapture(60000), undefined);
+  store.finish(first.id, "succeeded", "OK", null);
+  store.releaseRunLease(active);
+  t.mock.timers.tick(60001);
+  const job = store.claimMemoryCapture(60000);
+  assert.equal(job.runId, first.id);
+  assert.equal(store.memoryCaptureSource(job.runId).message, "I always prefer trains.");
+  store.finishMemoryCapture(job);
+  assert.equal(store.claimMemoryCapture(60000), undefined);
+
+  function excluded(run, state) {
+    finish(run, state);
+    assert.equal(store.memoryCaptureSource(run.id), undefined);
+    assert.equal(store.claimMemoryCapture(60000), undefined);
+  }
+  excluded(send("I always prefer buses.", { replyToMessageId: steering.dispatch.message.id }));
+  excluded(send("I always prefer ferries."), "failed");
+  const { file } = store.saveUpload({ put() {} }, localAdmin, randomUUID(), null, "note.txt", Buffer.from("data"));
+  excluded(send("I always travel alone.", { artifactIds: [file.id] }));
+  const group = store.groups.create("Team", localAdmin.userId);
+  store.groups.addMember(group.id, "bot", bot.id);
+  excluded(store.postGroup(group.id, "I always prefer walking.", [bot.id], null, randomUUID(), localAdmin).dispatch.runs[0]);
+});
