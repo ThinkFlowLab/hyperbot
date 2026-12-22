@@ -2,11 +2,34 @@ import { gmailSearchTool, requestConnectorTool, type ActionRequest, type Artifac
 import { desktopButton } from "./desktop.js";
 import { $, ChatError, controls, errorMessage, h, readJson, request, segment, UserInputError } from "./view.js";
 
+export function connectorActionName(toolkit: string, slug: string) {
+  const prefix = toolkit.toUpperCase() + "_";
+  const name = slug.startsWith(prefix) ? slug.slice(prefix.length) : slug;
+  const words = name.replaceAll("_", " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function connectorReview(action: ActionRequest) {
+  const match = /^use_([a-z0-9][a-z0-9_-]*)_tool$/.exec(action.toolName);
+  const toolkit = match?.[1] ?? (action.toolName.startsWith("GITHUB_") ? "github" : undefined);
+  const slug = match ? action.parameters.slug : action.toolName;
+  if (!toolkit || typeof slug !== "string" || !/^[A-Z][A-Z0-9_]{0,255}$/.test(slug)) return;
+  const args = match ? action.parameters.arguments : action.parameters;
+  if (!args || typeof args !== "object" || Array.isArray(args)) return;
+  const { owner, repo, issue_number, pull_number } = args as Record<string, unknown>;
+  const github = toolkit === "github";
+  const number = issue_number ?? pull_number;
+  const target = github && typeof owner === "string" && typeof repo === "string"
+    ? `<p>${h(owner)}/${h(repo)}${Number.isSafeInteger(number) ? " #" + h(number) : ""}</p>` : "";
+  return `<p class="tool-name">${h(github ? "GitHub" : toolkit)} · ${h(connectorActionName(toolkit, slug))}</p>
+    ${target}<small>${h(slug)}</small><pre>${h(JSON.stringify(args, null, 2))}</pre>`;
+}
+
 export function actionCard(action: ActionRequest, botName: string, { reviewGmail = false, reviewConnectors = false } = {}) {
   if (action.toolName === requestConnectorTool) return `<section class="action-card" data-action-id="${h(action.id)}"
     aria-label="Connect an app" tabindex="-1"><h3>Connect an app</h3>
     <p>${h(botName)} requests a connection to <strong>${h(action.parameters.toolkit)}</strong>.
-      Authorize in Connected apps. Grant tool access separately. Never paste keys into chat.</p>
+      Authorize in Connected apps, then choose Connected here. Never paste keys into chat.</p>
     <div class="actions">${reviewConnectors ? '<button type="button" data-cmd="connections">Open Connected apps</button>' : ""}
     ${["Connected", "Decline"].map(answer => `<button type="button" data-cmd="resolve" data-id="${h(action.id)}"
       data-decision="answer" data-answer="${answer}">${answer}</button>`).join("")}</div></section>`;
@@ -22,6 +45,7 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
   const title = schedule ? "Schedule follow-up" : action.kind === "approval" ? "Approval required"
     : action.kind === "takeover" ? "Computer takeover needed" : "Your answer is needed";
   let details = `<div class="tool-name">${h(action.toolName)}</div><pre>${h(JSON.stringify(action.parameters, null, 2))}</pre>`;
+  if (action.kind === "approval" && action.connectionId) details = connectorReview(action) ?? details;
   if (action.toolName === "save_text_artifact") details = `<p class="tool-name">Write file · ${h(action.parameters.name)}</p><pre>${h(action.parameters.text)}</pre>`;
   if (action.toolName === "computer_export_file") details = `<p class="tool-name">From ${h(botName)} 's computer as a private artifact</p><pre>${h(action.parameters.path)}</pre>`;
   if (action.toolName === "computer_stage_artifact") details = `<p class="tool-name">Copy attachment to ${h(botName)} 's computer</p>

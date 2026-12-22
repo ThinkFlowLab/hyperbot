@@ -1,3 +1,4 @@
+import { connectorActionName } from "@hyperbot/local-app/actions";
 import { locationForm, bindLocation } from "./location.js";
 import type { SavedLocation, OwnerMemory, AppConnection, Bot, BotModelCatalog, BotTool, ConnectionGrant, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, Group, LocalUser, Memory,
   MemoryRevision } from "@hyperbot/contracts";
@@ -584,13 +585,6 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
   return update;
 }
 
-function actionName(toolkit: string, slug: string) {
-  const prefix = toolkit.toUpperCase() + "_";
-  const name = slug.startsWith(prefix) ? slug.slice(prefix.length) : slug;
-  const words = name.replaceAll("_", " ").toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 function filterConnectorOptions(form: HTMLFormElement, select: HTMLSelectElement) {
   const input = $<HTMLInputElement>("[data-filter-tool]", form);
   const status = $("[data-tool-results]", form);
@@ -1013,7 +1007,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
           if (request !== revision || !isOpen() || !section.isConnected) return;
           latest = items;
           updateCards?.();
-          grants.innerHTML = items.map((grant) => '<li><span><strong>' + h(actionName(toolkit, grant.tool)) + '</strong>'
+          grants.innerHTML = items.map((grant) => '<li><span><strong>' + h(connectorActionName(toolkit, grant.tool)) + '</strong>'
             + '<small>' + h(grant.tool) + '</small>'
             + '<small>' + h(bots.find(({ id }) => id === grant.botId)?.name ?? "Bot") + (grant.groupId
               ? " · " + h(groups.find(({ id }) => id === grant.groupId)?.name ?? "Group chat") : " · Private")
@@ -1049,7 +1043,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         try {
           const slugs = await api<string[]>(path + "/tools");
           if (!isOpen() || !section.isConnected) return;
-          tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(actionName(toolkit, slug)) + "</option>").join("");
+          tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(connectorActionName(toolkit, slug)) + "</option>").join("");
           toolStatus.hidden = true;
           filterConnectorOptions(grant!, tools);
           updateCards = offerGrants(grant!, path, toolkit, slugs, showGrants, () => latest);

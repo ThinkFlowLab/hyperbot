@@ -50,6 +50,7 @@ const workspaceHeaders = new WeakMap<HTMLElement, string>();
 const pendingDispatches = new PendingSubmissions("hyperbot.pending-chat-dispatches");
 const pendingBotCreations = new PendingSubmissions("hyperbot.pending-bot-creations");
 const has = (feature: string) => overview.features.includes(feature);
+const canOpenApps = () => has("connection-settings") || has("app-connections");
 const ownedBots = () => overview.bots.filter(({ shared }) => !shared);
 const nameOf = (id: string) => thread?.members.find((member) => member.id === id)?.name
   ?? overview.bots.find((bot) => bot.id === id)?.name ?? "Bot";
@@ -296,7 +297,7 @@ function drawNav() {
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
       ${has("model-usage") ? `<button class="nav-item utility" data-cmd="usage" type="button">${navIcon('M4 20V4m0 16h16 M9 16v-4m5 4V6m5 10V9')}Model usage</button>` : ""}
       ${has("run-trajectory") ? `<button class="nav-item utility" data-cmd="trajectory" type="button">${navIcon('M3 5h8v3H3z M9 11h9v3H9z M15 17h6v3h-6z')}Trajectory</button>` : ""}
-      ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
+      ${canOpenApps() ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
     `;
   paintActivity();
   filterNavigation();
@@ -1184,7 +1185,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
     ${run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
-    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewConnectors: has("app-connections") })).join("")}
+    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewConnectors: canOpenApps() })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
         canPreview: has("artifact-preview") })).join("")}</section>`;
@@ -1683,7 +1684,7 @@ async function openAction(id: string) {
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
       ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(failure(current.error, current.lastModelFailure))}</p>` : ""}
       </section>
-      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewConnectors: has("app-connections") })).join("")}
+      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewConnectors: canOpenApps() })).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}
       ${files.length ? `<section class="panel-section settings-section"><h3>Files</h3>
         ${files.map((item) => artifactLink(item, { canPreview: has("artifact-preview") })).join("")}</section>` : ""}`;
@@ -1829,7 +1830,7 @@ async function perform(button: HTMLButtonElement) {
       }
       break;
     case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user,
-      profileChanged, overview.bots, has("connection-settings") || has("app-connections")); break;
+      profileChanged, overview.bots, canOpenApps()); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
     case "copy-code": {
