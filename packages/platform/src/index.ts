@@ -118,7 +118,7 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
   const disabledServices = new Set([
     ...(!features.enabled("run-steering") ? [steeringServices.policy.id] : []),
     ...(!features.enabled("local-tools") ? [toolServices.local.id, toolServices.attachmentReader.id] : []),
-    ...(!features.enabled("bot-memory") ? [storageServices.memoryAdapter.id, toolServices.memory.id, executionServices.memoryCaptureRunner.id] : []),
+    ...(!features.enabled("bot-memory") ? [storageServices.memoryAdapter.id, executionServices.memoryCaptureRunner.id] : []),
     ...(!features.enabled("group-chat") ? [groupServices.router.id, groupServices.team.id, groupServices.publisher.id] : []),
     ...(!features.enabled("bot-handoff") ? [groupServices.handoff.id, toolServices.handoff.id] : []),
     ...(!features.enabled("desktop-cua") ? [executionToolServices.desktop.id, computerServices.manager.id] : []),

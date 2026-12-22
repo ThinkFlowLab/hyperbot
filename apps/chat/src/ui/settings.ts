@@ -298,7 +298,6 @@ function toolTitle(tool: string) {
     computer_read_window: "Read the active window", computer_browser_read: "List browser tabs", computer_browser_input: "Control the browser",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
     ask_user: "Ask the user", save_text_artifact: "Deliver a text file", get_utc_time: "Get UTC time",
-    propose_bot_memory: "Request to save memory",
   };
   return names[tool] ?? tool;
 }

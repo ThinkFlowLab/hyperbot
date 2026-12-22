@@ -52,15 +52,6 @@ export class ToolStore {
       WHERE c.run_id = ? AND c.attempt = ? AND c.status = 'complete' AND c.memory_refs IS NOT NULL`, runId, attempt);
   }
 
-  completedMemoryRevision(runId: string, attempt: number, callId: string, memoryId: string, version: number): boolean {
-    return !!this.db.get(`
-      SELECT 1 FROM tool_calls WHERE id = ? AND run_id = ? AND attempt = ?
-        AND name = 'revise_bot_memory' AND status = 'complete'
-        AND json_extract(parameters, '$.memory_id') = ?
-        AND json_extract(parameters, '$.expected_version') = ?
-    `, callId, runId, attempt, memoryId, version - 1);
-  }
-
   enabled(botId: string): Set<string> {
     return new Set(this.db.all<{ name: string }>("SELECT name FROM bot_tools WHERE bot_id = ?", botId).map(({ name }) => name));
   }
