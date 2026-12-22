@@ -77,8 +77,22 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
   assert.equal(scroll.padding, "8px");
   const logOverflow = await page.locator("#chat-log").evaluate((node) => node.scrollWidth - node.clientWidth);
   assert.ok(logOverflow <= 1, `the table does not widen the chat log (overflow ${logOverflow})`);
-  await wrapper.evaluate((node) => { node.scrollLeft = 200; });
-  assert.ok(await wrapper.evaluate((node) => node.scrollLeft) > 0, "the table wrapper can be scrolled");
+  for (const width of [1100, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const dimensions = await wrapper.evaluate(node => {
+      const style = getComputedStyle(node);
+      const bubble = node.closest(".message-text");
+      node.scrollLeft = node.scrollWidth;
+      return { moved: node.scrollLeft, attachments: style.backgroundAttachment,
+        overflow: Math.max(bubble.scrollWidth - bubble.clientWidth,
+          document.documentElement.scrollWidth - innerWidth),
+        lastColumn: node.querySelector("th:last-child").getBoundingClientRect().right,
+        right: node.getBoundingClientRect().right };
+    });
+    assert.ok(dimensions.moved > 0 && dimensions.overflow <= 1, JSON.stringify(dimensions));
+    assert.ok(dimensions.lastColumn <= dimensions.right);
+    assert.equal(dimensions.attachments, "local, local, scroll, scroll");
+  }
 
   // Links are clickable and open safely in a new tab.
   const links = answer.locator("a");
