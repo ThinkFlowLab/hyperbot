@@ -3,9 +3,25 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { renderMarkdown } from "../dist/ui/markdown.js";
+import { verifyOfficialReply } from "../../../tests/support/gaia-run-evidence.mjs";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { browserGaia, startGaiaBrowser } from "../../../tests/support/gaia-browser.mjs";
 import { checkInvoice, documentation, python3Pathlib } from "../../../tests/support/gaia-fixtures.mjs";
+
+test("official delivery checks visible paragraphs without accepting an incomplete reply", async t => {
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const run = { id: "paragraphs", output: "North.\n\nSouth.\n\nResult 42." };
+  await page.setContent(`<article data-run-anchor="paragraphs"><div class="line answer">
+    <div class="message-text" data-stream-output>North.</div>
+    <div class="message-text markdown">${renderMarkdown(run.output)}</div>
+  </div></article>`);
+  assert.equal(await verifyOfficialReply(page, run), true);
+  assert.equal(await verifyOfficialReply(page, { ...run, output: "North." }), false);
+  assert.equal(await verifyOfficialReply(page, { ...run, output: run.output.replace("42", "41") }), false);
+});
 
 async function openChat(t, { address, accessKey, directory }) {
   const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });

@@ -57,11 +57,30 @@ the SDK run usage report. It counts admitted model requests and applies
 the same input, cache and output weights as the task total. These columns
 partition that total. Adding them to it would double-count the work.
 
-A zero indicates an unused purpose in a reconciled report. All eight cells
+A zero indicates an unused purpose in a reconciled report. All ten cells
 are blank for older exports or when purpose data is missing, incomplete,
 duplicated, unrecognized or inconsistent with the task totals. Compare high
 usage with page and attachment counts. Purpose totals alone cannot identify
 the cause of a wrong answer or the order of individual calls.
+
+## Inspect context pressure
+
+The Nightly export includes three per-task diagnostics in `scores.csv`.
+
+- `peak_agent_input_tokens` is the largest input reported for one admitted
+  agent request, including cached input. The field stays blank if any agent
+  request lacks measured usage. Helper calls are excluded.
+- `window_switches` counts committed Agent Core `window.switched` events.
+  It is independent of history summarization across conversation turns.
+- `repeated_tool_calls` counts completed calls after the first with the
+  same name and identical stored arguments within one run. Polling and
+  retries also count. No arguments are exported.
+
+The Nightly job summary and `window_diagnostics` in `summary.json` report coverage, the
+largest complete peak, total switches, tasks with a switch, and repeated
+calls. Check coverage before comparing old receipts. An empty field means
+the data was unavailable. A task can accumulate millions of input tokens
+across calls without approaching its window limit in any one request.
 
 ## Inspect search results
 

@@ -179,6 +179,33 @@ def reconciled_counts(counts, keys, total, suffix):
     return {f"{key}_{suffix}": counts[key] if valid else None for key in keys}
 
 
+def window_counts(result):
+    # A missing receipt is not a zero. Partial usage cannot establish a peak.
+    fields = ("peak_agent_input_tokens", "window_switches", "repeated_tool_calls")
+    unknown = dict.fromkeys(fields)
+    data = result.get("windowEvidence")
+    if not isinstance(data, dict):
+        return unknown
+    requests, measured, switches, repeats = (data.get(key) for key in
+                                              ("agentRequests", "measuredRequests", "windowSwitches", "repeatedToolCalls"))
+    if any(type(n) is not int or n < 0 for n in (requests, measured, switches, repeats)) or measured > requests:
+        return unknown
+    peak = data.get("peakInputTokens")
+    if not measured or measured != requests or type(peak) is not int or peak < 0:
+        peak = None
+    return dict(zip(fields, (peak, switches, repeats)))
+
+
+def window_diagnostics(rows):
+    observed = [row for row in rows if row["window_switches"] is not None]
+    peaks = [row["peak_agent_input_tokens"] for row in observed if row["peak_agent_input_tokens"] is not None]
+    return {"cases_with_data": len(observed), "cases_with_peak": len(peaks),
+            "peak_agent_input_tokens": max(peaks, default=None),
+            "cases_with_switches": sum(row["window_switches"] > 0 for row in observed),
+            "window_switches": sum(row["window_switches"] for row in observed),
+            "repeated_tool_calls": sum(row["repeated_tool_calls"] for row in observed)}
+
+
 def attachment_counts(evidence, completed):
     return reconciled_counts(evidence.get("attachmentReads"), ("distinct", "repeated", "unclassified"),
                              completed, "attachment_reads")
@@ -325,7 +352,7 @@ def score(directory, partial=False, attempt=1):
             rows.append({"task_id": identifier, "level": level, "correct": bool(correct), "state": state,
                          "attachment": bool(question["file"]), "elapsed_ms": result.get("elapsedMs"),
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
-                         **search_data,
+                         **window_counts(result), **search_data,
                          "sandbox_calls": sandbox_calls, **sandbox_data,
                          **page_counts(evidence),
                          **page_data,
@@ -348,7 +375,7 @@ def score(directory, partial=False, attempt=1):
                "failure_timing": failure_timing(failed_at),
                "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
-               "page_diagnostics": diagnostics,
+               "page_diagnostics": diagnostics, "window_diagnostics": window_diagnostics(rows),
                "search_diagnostics": search_diagnostics,
                "sandbox_diagnostics": sandbox_diagnostics,
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
