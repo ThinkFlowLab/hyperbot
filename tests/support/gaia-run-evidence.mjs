@@ -6,6 +6,18 @@ const terminal = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 const researchTools = new Set(["web_search", "fetch_webpage"]);
 const unavailable = new Set(["unavailable", "invalid_url", "missing_credentials"]);
 
+// Markdown paragraphs have no blank line in textContent. Compare what
+// Chromium displays, without rewriting the answer passed to the scorer.
+export async function verifyOfficialReply(page, run) {
+  const reply = page.locator(`[data-run-anchor="${run.id}"] .line.answer .message-text:not([data-stream-output])`).first();
+  try {
+    await reply.waitFor({ state: "visible", timeout: 7_000 });
+    return (await reply.innerText({ timeout: 7_000 })).trim() === run.output?.trim();
+  } catch {
+    return false;
+  }
+}
+
 export function officialAttemptDirectory(root, attempt = "1") {
   const number = Number(attempt);
   if (!/^[1-9][0-9]*$/.test(attempt) || !Number.isSafeInteger(number)) {
@@ -105,6 +117,22 @@ export function lastAgentCall(db, runId) {
   if (call.status === "known") return "measured";
   if (call.reason === "model returned no usage") return "missing_usage";
   return /^model_(http_[45][0-9]{2}|timeout|transport)$/.test(call.reason) ? call.reason : "unknown";
+}
+
+// Keep arguments inside SQLite. An exact repeated call is a diagnostic, not
+// evidence of a loop (polling and legitimate retries can also repeat).
+export function collectWindowEvidence(db, runId) {
+  return db.prepare(`
+    SELECT COUNT(*) AS agentRequests,
+      COUNT(json_extract(usage, '$.input_tokens')) AS measuredRequests,
+      MAX(json_extract(usage, '$.input_tokens')) AS peakInputTokens,
+      (SELECT COUNT(*) FROM agent_events WHERE run_id = ? AND type = 'window.switched') AS windowSwitches,
+      (SELECT COALESCE(SUM(n - 1), 0) FROM (
+        SELECT COUNT(*) AS n FROM tool_calls WHERE run_id = ? AND status = 'complete'
+        GROUP BY name, parameters
+      )) AS repeatedToolCalls
+    FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent' AND denied = 0
+  `).get(runId, runId, runId);
 }
 
 export function collectToolEvidence(db, result) {

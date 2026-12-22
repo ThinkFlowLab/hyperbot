@@ -4,7 +4,29 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, collectToolEvidence, evidenceOutcomes, lastAgentCall, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, lastAgentCall, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+
+test("window evidence isolates agent input peaks, switch events and exact repeat calls", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE agent_model_calls (run_id, purpose, denied, usage);
+    CREATE TABLE agent_events (run_id, type);
+    CREATE TABLE tool_calls (run_id, status, name, parameters);
+    INSERT INTO agent_model_calls VALUES
+      ('a','agent',0,'{"input_tokens":20}'), ('a','agent',0,'{"input_tokens":90}'),
+      ('a','agent',0,NULL), ('a','agent',1,'{"input_tokens":800}'),
+      ('a','context_compaction',0,'{"input_tokens":540}'), ('b','agent',0,'{"input_tokens":1000}');
+    INSERT INTO agent_events VALUES ('a','window.switched'), ('a','other'), ('b','window.switched');
+    INSERT INTO tool_calls VALUES ('a','complete','read','private'), ('a','complete','read','private'),
+      ('a','complete','write','private'), ('a','complete','read','other'), ('a','failed','read','private'),
+      ('b','complete','read','private');
+  `);
+  assert.deepEqual({ ...collectWindowEvidence(db, "a") }, {
+    agentRequests: 3, measuredRequests: 2, peakInputTokens: 90, windowSwitches: 1, repeatedToolCalls: 1,
+  });
+  assert.equal(collectWindowEvidence(db, "b").repeatedToolCalls, 0);
+});
 
 test("failed-run evidence follows the last main call, excluding helpers and unrelated runs", t => {
   const db = new DatabaseSync(":memory:");

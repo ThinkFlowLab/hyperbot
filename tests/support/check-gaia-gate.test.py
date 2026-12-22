@@ -246,6 +246,16 @@ class GaiaComparisonTest(unittest.TestCase):
             self.assertNotIn("private-endpoint", record)
             baseline.write_text(record)
             gate(0, "Fewer correct answers: False")
+            snapshot = json.loads(source.read_text())
+            snapshot["window_diagnostics"] = dict(cases_with_data=164, cases_with_peak=161,
+                                                  peak_agent_input_tokens=124800, cases_with_switches=2,
+                                                  window_switches=3, repeated_tool_calls=8)
+            source.write_text(json.dumps(snapshot))
+            gate(0, "124,800 tokens (161 tasks with complete usage). Observed 3 window switches in 2 tasks "
+                    "and 8 exact repeat calls across 164 tasks")
+            snapshot["window_diagnostics"].update(cases_with_peak=0, peak_agent_input_tokens=None)
+            source.write_text(json.dumps(snapshot))
+            gate(0, "Peak agent input was unavailable")
             gate(1, "configured minimum", floor=150)
             write(150)
             gate(0, "Higher weighted cost per accepted task: False")

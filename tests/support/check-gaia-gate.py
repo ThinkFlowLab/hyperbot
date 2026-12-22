@@ -47,6 +47,13 @@ if __name__ == "__main__":
         if timing.get("timed") == failures and type(peak) is int and 1 <= peak <= failures:
             observed = f"peak of {peak} in a rolling minute"
         label += f"Failed runs observed by the browser harness: {failures} ({observed}).\n"
+    if windows := result.get("window_diagnostics"):
+        peak = windows["peak_agent_input_tokens"]
+        value = "unavailable" if peak is None else f"{peak:,} tokens"
+        label += (f'Peak agent input was {value} ({windows["cases_with_peak"]} tasks with complete usage). '
+                  f'Observed {windows["window_switches"]} window switches in {windows["cases_with_switches"]} tasks '
+                  f'and {windows["repeated_tool_calls"]} exact repeat calls across {windows["cases_with_data"]} '
+                  f'tasks with diagnostics.\n')
     if cost := result.get("efficiency"):
         ratio = cost["weighted_tokens_per_accepted"]
         value = "unavailable" if ratio is None else f"{ratio:,.2f}"

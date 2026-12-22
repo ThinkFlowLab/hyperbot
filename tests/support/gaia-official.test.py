@@ -14,6 +14,15 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_window_counts_do_not_infer_peaks_or_export_untrusted_receipts(self):
+        counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["window_counts"]
+        entry = dict(agentRequests=2, measuredRequests=1, peakInputTokens=900, windowSwitches=1, repeatedToolCalls=0)
+        self.assertEqual(counts(dict(windowEvidence=entry)), dict(peak_agent_input_tokens=None, window_switches=1,
+                                                                 repeated_tool_calls=0))
+        for bad in (None, {}, dict(entry, measuredRequests=3), dict(entry, windowSwitches=True),
+                    dict(entry, repeatedToolCalls="private")):
+            self.assertTrue(all(v is None for v in counts(dict(windowEvidence=bad)).values()))
+
     def test_partial_usage_distinguishes_missing_receipts_from_missing_cache_counts(self):
         module = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))
         usage = dict(calls=13, measuredCalls=13, unknownCalls=0, unreportedCalls=0, deniedCalls=2,
@@ -225,6 +234,8 @@ sys.exit({exit_code})
                           "error": private, "recording": private, "timings": [private],
                           "failureObservedMs": 1797351200123}
                 if index == 0:
+                    result["windowEvidence"] = dict(agentRequests=1, measuredRequests=1, peakInputTokens=20,
+                                                    windowSwitches=2, repeatedToolCalls=3, extra=private)
                     result["lastAgentCall"] = "model_http_402"
                     purpose = "agent" if destination == root else "context_compaction"
                     result["usageByPurpose"] = [dict(result["usage"], key=purpose, extra=private)]
@@ -296,6 +307,10 @@ sys.exit({exit_code})
                     rows = list(csv.DictReader(stream))
                 self.assertEqual(len(rows), finished)
                 self.assertEqual(rows[0]["correct"], str(attempt == 2))
+                self.assertEqual(rows[0]["peak_agent_input_tokens"], "20")
+                self.assertEqual(rows[1]["window_switches"], "")
+                self.assertEqual(summary["window_diagnostics"], dict(cases_with_data=1, cases_with_peak=1,
+                    peak_agent_input_tokens=20, cases_with_switches=1, window_switches=2, repeated_tool_calls=3))
                 self.assertEqual(rows[0]["inline_clipped_page_extracts"], "2")
                 self.assertEqual(rows[1]["extended_page_extracts"], "")
                 self.assertEqual(summary["page_diagnostics"]["extended_clipped_page_extracts"], 1)
