@@ -14,7 +14,7 @@ import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { spawnApi, spawnWorker, start, stop } from "./support/process.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
-test("profiles replace memory, attachment, and desktop tools independently while binding paused calls to their providers", { timeout: 45_000 }, async (t) => {
+test("profiles replace file, attachment, and desktop tools independently while binding paused calls to their providers", { timeout: 45_000 }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-tool-composition-"));
   const database = join(folder, "runs.sqlite");
   const model = await startFakeModel(t, (body, res) => {
@@ -22,7 +22,7 @@ test("profiles replace memory, attachment, and desktop tools independently while
     const context = content.startsWith("{") ? JSON.parse(content) : { current_request: content };
     const reply = body.messages.findLast(({ role }) => role === "tool");
     const input = context.current_request;
-    const call = input.startsWith("Propose") ? ["propose_bot_memory", { text: input.slice(8) }]
+    const call = input.startsWith("Propose") ? ["save_text_artifact", { format: "text", name: "notes.txt", text: input.slice(8) }]
       : input.startsWith("Inspect") ? ["read_artifact", { artifact_id: context.input_artifacts?.[0]?.id }]
       : input.startsWith("Export") ? ["computer_export_file", { path: "Downloads/test.txt" }] : ["computer_read_window", {}];
     const offered = body.tools?.some(({ function: tool }) => tool.name === call[0]);
@@ -46,7 +46,7 @@ test("profiles replace memory, attachment, and desktop tools independently while
   app = createApi({ store, token, runtime: new WorkerRuntime(new URL(worker.address), workerToken),
     compressor: new RecentTurns(), memories: store, retriever: new KeywordMemories() });
   let client = new HyperbotClient(await app.listen({ host: "127.0.0.1", port: 0 }), token);
-  const bot = await client.createBot("Provider fixture", "Use the requested tool.", { enabledTools: ["propose_bot_memory"] });
+  const bot = await client.createBot("Provider fixture", "Use the requested tool.", { enabledTools: ["save_text_artifact"] });
   const chat = await client.createConversation(bot.id);
   const send = (text) => client.sendMessage(chat.id, text, randomUUID());
   const done = (run) => client.waitForRun(run.id, undefined, AbortSignal.timeout(8_000));
@@ -73,7 +73,7 @@ test("profiles replace memory, attachment, and desktop tools independently while
   assert.deepEqual(await client.listActions(oldRun.id), [oldAction]);
   await client.resolveAction(oldAction.id, { decision: "approve" });
   assert.equal((await done(oldRun)).state, "succeeded");
-  assert.equal((await client.listMemories(bot.id))[0].text, "Prefer small diagrams");
+  assert.equal((await client.listArtifacts(oldRun.id))[0].name, "notes.txt");
 
   const pending = await send("Propose This must not transfer");
   const pendingAction = await approval(pending);
@@ -84,17 +84,16 @@ test("profiles replace memory, attachment, and desktop tools independently while
     import { executionToolServices } from ${JSON.stringify(new URL("../packages/execution/dist/index.js", import.meta.url).href)};
     import { ComputerManager, computerServices } from ${JSON.stringify(new URL("../packages/execution/dist/computers.js", import.meta.url).href)};
     import { DesktopTools } from ${JSON.stringify(new URL("../packages/execution/dist/computer-tools.js", import.meta.url).href)};
-    import { MemoryTools } from ${JSON.stringify(new URL("../packages/execution/dist/memory-tools.js", import.meta.url).href)};
+    import { LocalTextTools } from ${JSON.stringify(new URL("../packages/execution/dist/tools.js", import.meta.url).href)};
     import { AttachmentTools } from ${JSON.stringify(new URL("../packages/execution/dist/task-materials.js", import.meta.url).href)};
     import { persistenceServices as state } from ${JSON.stringify(new URL("../packages/persistence/dist/index.js", import.meta.url).href)};
-    const { store, memories, artifacts } = state;
+    const { store, artifacts } = state;
     export default { apiVersion: 1, id: "capability-tools", version: "1", plugins: [
-      { id: "fixture-memory", version: "1", requires: [store, memories], provides: [toolServices.memory], activate(host) {
-        const db = host.require(store);
-        class ApprovedMemory extends MemoryTools {
-          async execute(...args) { await super.execute(...args); return { content: "Saved by the memory plugin." }; }
+      { id: "fixture-files", version: "1", provides: [toolServices.local], activate(host) {
+        class ApprovedFiles extends LocalTextTools {
+          async execute(...args) { return { ...await super.execute(...args), content: "Saved by the file plugin." }; }
         }
-        host.provide(toolServices.memory, new ApprovedMemory(host.require(memories), (scope) => db.ownsBot(scope.botId, scope.userId)));
+        host.provide(toolServices.local, new ApprovedFiles());
       } },
       { id: "fixture-attachments", version: "1", requires: [store, artifacts], provides: [toolServices.attachments], activate(host) {
         const attachment = new AttachmentTools(host.require(store), host.require(artifacts), {
@@ -131,12 +130,12 @@ test("profiles replace memory, attachment, and desktop tools independently while
   const closed = await client.getRun(pending.id);
   assert.deepEqual([closed.state, closed.error], ["interrupted", "continuation_unavailable"]);
   await assert.rejects(client.resolveAction(pendingAction.id, { decision: "approve" }), { status: 409 });
-  assert.equal((await client.listMemories(bot.id)).length, 1);
+  assert.equal((await client.listArtifacts(pending.id)).length, 0);
 
   const fresh = await send("Propose Prefer short titles");
   const freshAction = await approval(fresh);
   await client.resolveAction(freshAction.id, { decision: "approve" });
-  assert.equal((await done(fresh)).output, "Saved by the memory plugin.");
+  assert.equal((await done(fresh)).output, `Artifact ID: ${(await client.listArtifacts(fresh.id))[0].id}\nSaved by the file plugin.`);
   const attachment = await client.uploadArtifact("report.txt", new Blob(["Fixture report"]), randomUUID());
   const read = await client.createRun(bot.id, "Inspect the attachment", randomUUID(), { artifactIds: [attachment.id] });
   assert.deepEqual(JSON.parse((await done(read)).output), { text: "Read by the attachment plugin: Fixture report", next_offset: null });

@@ -5,7 +5,7 @@ import type { AutomationSource } from "@hyperbot/contracts";
 import { McpLog } from "./log.js";
 import { mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
   type ScopedToolProvider, type ToolScope } from "@hyperbot/core";
-import type { HyperbotPlugin } from "@hyperbot/runtime";
+import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 
 export interface McpToolGrant {
   botId: string;
@@ -114,13 +114,30 @@ type ActiveTool = {
   invoke(parameters: Record<string, unknown>, signal: AbortSignal): Promise<McpCallReply>;
 };
 
-export function mcpPlugin(servers: readonly McpServerProfile[]): HyperbotPlugin {
+type Server = ReturnType<typeof configuredServers>[number];
+type State = "connecting" | "ready" | "error" | "needs-approval";
+type Mount = {
+  key: string; processKey?: string; state: State; tools: ActiveTool[];
+  controller: AbortController; loading?: Promise<void>;
+};
+type Update = { refresh?: readonly string[]; approveStdio?: readonly string[] };
+export const mcpLifecycle = pluginService<{
+  status(name: string): State | "off";
+  reconcile(next: readonly McpServerProfile[], options?: Update): Promise<void>;
+}>("mcp-lifecycle");
+
+function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): HyperbotPlugin {
+  if (!Number.isInteger(waitMs) || waitMs < 0 || waitMs > 15_000) throw new Error("Invalid MCP wait deadline");
   return {
     id: "agent-core-mcp",
     version: "1",
     requires: [agentServices.runtime],
     contributes: [toolServices.scoped],
-    provides: [mcpDiagnostics],
+    provides: [mcpDiagnostics, mcpLifecycle],
     async activate(host) {
       const log = new McpLog();
       host.provide(mcpDiagnostics, log);
@@ -130,10 +147,9 @@ export function mcpPlugin(servers: readonly McpServerProfile[]): HyperbotPlugin 
       const discoverResources = runtime.discoverMcpResources?.bind(runtime);
       const readResource = runtime.readMcpResource?.bind(runtime);
 
-      const prepared = await Promise.all(configuredServers(servers).map(async ({ server, entries, resourceEntries }): Promise<ActiveTool[]> => {
+      async function load({ server, entries, resourceEntries }: Server, signal: AbortSignal): Promise<ActiveTool[]> {
         if (entries.length && (!discover || !invoke)) throw new Error("The selected Agent Core runtime does not support MCP tools");
         if (resourceEntries.length && (!discoverResources || !readResource)) throw new Error("The selected Agent Core runtime does not support MCP resources");
-        const signal = AbortSignal.timeout(14_000);
         const [tools, resources] = await Promise.all([
           entries.length ? discover!(server, entries.map(({ remote }) => remote), signal) : [],
           resourceEntries.length ? discoverResources!(server, resourceEntries.map(({ uri }) => uri), signal) : [],
@@ -160,14 +176,64 @@ export function mcpPlugin(servers: readonly McpServerProfile[]): HyperbotPlugin 
             } };
           }),
         ];
-      }));
-      const active = new Map(prepared.flat().map((tool) => [tool.offer.definition.name, tool]));
+      }
+
+      const mounts = new Map<string, Mount>();
+      let closed = false;
+      function remove(name: string) {
+        const previous = mounts.get(name);
+        mounts.delete(name);
+        previous?.controller.abort();
+      }
+      async function reconcile(next: readonly McpServerProfile[], options: Update = {}, initial = false) {
+        if (closed) throw new Error("MCP is closed");
+        const configs = next.length || initial ? configuredServers(next) : [];
+        for (const name of mounts.keys()) if (!configs.some(c => c.server.name === name)) remove(name);
+        // Replace synchronously before awaiting I/O. A late catalog can only update its own mount.
+        for (const config of configs) {
+          const { server } = config;
+          const name = server.name;
+          const key = digest(config);
+          const old = mounts.get(name);
+          const processKey = server.transport === "stdio" ? digest(server) : undefined;
+          const approved = initial || options.approveStdio?.includes(name) ||
+            (old?.processKey === processKey && old?.state !== "needs-approval");
+          if (old?.key === key && !options.refresh?.includes(name)
+              && !(old.state === "needs-approval" && approved)) continue;
+          remove(name);
+          const mount: Mount = { key, processKey, state: "connecting", tools: [], controller: new AbortController() };
+          mounts.set(name, mount);
+          if (processKey && !approved) {
+            mount.state = "needs-approval";
+            continue;
+          }
+          const signal = AbortSignal.any([mount.controller.signal, AbortSignal.timeout(14_000)]);
+          signal.addEventListener("abort", () => { if (mount.state === "connecting") mount.state = "error"; }, { once: true });
+          mount.loading = load(config, signal).then(tools => {
+            if (mounts.get(name) !== mount) return;
+            if (signal.aborted) { mount.state = "error"; return; }
+            mount.tools = tools;
+            mount.state = "ready";
+          }, () => { mount.state = "error"; });
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); });
+        try { await Promise.race([Promise.all([...mounts.values()].map(item => item.loading)), deadline]); }
+        finally { clearTimeout(timer); }
+      }
+      host.onDispose(() => { closed = true; for (const name of mounts.keys()) remove(name); });
+      host.provide(mcpLifecycle, {
+        status: name => mounts.get(name)?.state ?? "off",
+        reconcile: (next, options) => reconcile(next, options),
+      });
+      await reconcile(servers, {}, true);
+      const active = () => [...mounts.values()].flatMap(mount => mount.tools);
       const provider: ScopedToolProvider = {
         definitions(scope) {
-          return [...active.values()].filter((tool) => tool.grants.some((grant) => allows(grant, scope))).map(({ offer }) => offer);
+          return active().filter((tool) => tool.grants.some((grant) => allows(grant, scope))).map(({ offer }) => offer);
         },
         async execute(tool, parameters, context) {
-          const selected = active.get(tool.definition.name);
+          const selected = active().find(item => item.offer.definition.name === tool.definition.name);
           if (!selected || tool.binding !== selected.offer.binding || !selected.grants.some((grant) => allows(grant, context))) {
             throw new ToolNotDispatched("The MCP tool is no longer authorized.");
           }

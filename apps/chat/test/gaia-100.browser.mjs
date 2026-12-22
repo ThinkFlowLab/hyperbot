@@ -35,7 +35,6 @@ async function seeAnswer(page, entry, live, runId) {
     code: ["已保存 solution.js。"],
     schedule: ["随访已排定。"],
     desktop: ["电脑已交还给 Bot。"],
-    memory: ["偏好已保存。"],
   };
   const accepted = live && locale[entry.kind]
     ? [entry.expected, ...locale[entry.kind]]
@@ -103,6 +102,17 @@ async function runCase(page, entry, state, model, evidence) {
     await button(page, "New conversation").click();
     await page.waitForFunction(hash => location.hash !== hash, previous);
   }
+  if (entry.kind === "memory") {
+    await button(page, "Settings").click();
+    const panel = page.getByRole("dialog", { name: "Operator settings" });
+    await panel.getByRole("tab", { name: "Memory", exact: true }).click();
+    await panel.getByLabel("New memory").fill(entry.memory);
+    await panel.getByLabel("Pin as a preference").check();
+    await button(panel, "Save memory").click();
+    await panel.getByText(entry.memory, { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+  }
   const attachment = await makeAttachment(entry, state.directory);
   if (attachment) {
     const chooser = page.waitForEvent("filechooser");
@@ -119,7 +129,6 @@ async function runCase(page, entry, state, model, evidence) {
 
   switch (entry.kind) {
     case "code":
-    case "memory":
       await allow(page);
       break;
     case "schedule":

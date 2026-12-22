@@ -19,7 +19,6 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
   if (action.toolName === "computer_export_file") details = `<p class="tool-name">From ${h(botName)} 's computer as a private artifact</p><pre>${h(action.parameters.path)}</pre>`;
   if (action.toolName === "computer_stage_artifact") details = `<p class="tool-name">Copy attachment to ${h(botName)} 's computer</p>
     <p>${h(action.inputArtifact?.name ?? "task attachment")}</p>`;
-  if (action.toolName === "propose_bot_memory") details = `<p class="tool-name">Save as ${h(botName)} 's private memory</p><pre>${h(action.parameters.text)}</pre>`;
   if (schedule) {
     const { name, startAtLocal, timeZone, cadence, instruction } = action.parameters;
     details = `<p><strong>${h(name)}</strong></p><p>${h(String(startAtLocal).replace("T", " "))} · ${h(timeZone)} · ${h(cadence)}</p><pre>${h(instruction)}</pre>`;

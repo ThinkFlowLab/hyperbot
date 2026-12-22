@@ -28,8 +28,9 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   const scope = store.toolScope(run.id);
   for (const disabled of [{ groupId: "group" }, { hostExecution: true }, { triggerSource: "hook" }])
     assert.deepEqual(provider.definitions({ ...scope, ...disabled }), []);
+  const offered = provider.definitions(scope);
   async function call(args, name = "search_sessions") {
-    const tool = provider.definitions(scope).find(x => x.binding === name);
+    const tool = offered.find(x => x.binding === name);
     return JSON.parse((await provider.execute(tool, args, { runId: run.id, signal: new AbortController().signal })).content);
   }
   const query = "bicycle";
@@ -54,6 +55,7 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   assert.equal((await call({ query: "通勤" })).turns[0].id, first);
   assert.deepEqual((await call({ query: 'bicycle" OR "May' })).turns, []);
   store.setMemoryEnabled(bot.id, false);
+  assert.deepEqual(provider.definitions(scope), []);
   assert.deepEqual((await call(next)).turns, []);
   assert.deepEqual((await call({ id: first }, "read_session_turn")).turns, []);
 });

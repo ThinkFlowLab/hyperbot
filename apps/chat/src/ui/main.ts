@@ -170,6 +170,7 @@ function filterNavigation() {
 
 function setNavigationOpen(open: boolean, returnFocus = false) {
   $(".layout").classList.toggle("nav-open", open);
+  paintActivity();
   $("#workspace").inert = open;
   const toggle = document.querySelector<HTMLButtonElement>(".mobile-nav");
   toggle?.setAttribute("aria-expanded", String(open));
@@ -178,6 +179,85 @@ function setNavigationOpen(open: boolean, returnFocus = false) {
     (target && !target.hidden ? target : $("#navigation-search")).focus({ preventScroll: true });
   } else if (returnFocus) toggle?.focus({ preventScroll: true });
 }
+
+const appTitle = document.title;
+const working = new Map<string, { row: string; feed: EventFeed }>();
+const settled = new Map<string, number>();
+const pendingRows = new Map<string, string>();
+const unread = new Map<string, "failed" | "unread">();
+let focusedTab = document.hasFocus();
+function paintActivity() {
+  const visible = focusedTab && !document.hidden;
+  if (visible && thread && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
+  const total = inbox.length + unread.size;
+  document.title = !visible && total ? `(${total}) ${appTitle}` : appTitle;
+  const active = new Set([...working.values()].map(item => item.row));
+  const pending = new Set(pendingRows.values());
+  const descriptions = { pending: "Needs attention", failed: "Failed or interrupted", working: "Working", unread: "Unread reply" };
+  for (const button of document.querySelectorAll<HTMLButtonElement>('#nav-items [data-cmd="select"]')) {
+    const id = button.dataset.id!;
+    const state = pending.has(id) ? "pending" : unread.get(id) === "failed" ? "failed"
+      : active.has(id) ? "working" : unread.get(id);
+    if (state) {
+      button.dataset.activity = state;
+      button.setAttribute("aria-description", descriptions[state]);
+    } else {
+      delete button.dataset.activity;
+      button.removeAttribute("aria-description");
+    }
+  }
+}
+
+function trackRun(run: Run) {
+  if (working.has(run.id) || isDone(run.state) || (settled.get(run.id) ?? -1) >= (run.attempt ?? 0)) return;
+  const row = run.groupId ?? run.botId;
+  // Follow only outstanding tasks. Their conversation feed closes on navigation.
+  const { id, attempt } = run;
+  const feed = observeEvents<RunEvent>(`/api/runs/${segment(id)}/events`, 0, event => {
+    if (event.type !== "run.state_changed" || (event.attempt ?? 0) < (attempt ?? 0) || !isDone(event.state)) return;
+    if (working.get(id)?.feed !== feed) return;
+    feed.close();
+    working.delete(id);
+    settled.set(id, event.attempt ?? 0);
+    if (settled.size > 256) settled.delete(settled.keys().next().value!);
+    if (event.state !== "cancelled") unread.set(row, event.state === "succeeded" ? "unread" : "failed");
+    paintActivity();
+  }, state => {
+    if (state === "unavailable") {
+      working.delete(id);
+      paintActivity();
+    }
+  });
+  working.set(id, { row, feed });
+  paintActivity();
+}
+
+function locateActions(items: ActionRequest[]) {
+  for (const id of pendingRows.keys()) if (!items.some(item => item.id === id)) pendingRows.delete(id);
+  for (const item of items) {
+    if (pendingRows.has(item.id)) continue;
+    const known = working.get(item.runId)?.row;
+    if (known) pendingRows.set(item.id, known);
+    else void api<Run>(`/api/runs/${segment(item.runId)}`).then(run => {
+      if (!inbox.some(action => action.id === item.id)) return;
+      pendingRows.set(item.id, run.groupId ?? run.botId);
+      trackRun(run);
+      paintActivity();
+    }).catch(() => { /* Never guess that an unscoped action belongs to a private chat. */ });
+  }
+}
+
+function clearActivity() {
+  for (const item of working.values()) item.feed.close();
+  working.clear();
+  settled.clear();
+  pendingRows.clear();
+  unread.clear();
+  document.title = appTitle;
+}
+window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
+window.addEventListener("blur", () => { focusedTab = false; paintActivity(); });
+document.addEventListener("visibilitychange", paintActivity);
 
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
@@ -200,6 +280,7 @@ function drawNav() {
   ${has("run-trajectory") ? '<button class="nav-item utility" data-cmd="trajectory" type="button"><span aria-hidden="true">▤</span>Trajectory</button>' : ""}
       ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
     `;
+  paintActivity();
   filterNavigation();
   if (focused?.cmd) {
     const replacement = [...document.querySelectorAll<HTMLButtonElement>("#navigation button[data-cmd]")]
@@ -398,17 +479,17 @@ function drawWorkspace(current: Thread) {
     };
     input.onpaste = (event) => addFiles(Array.from(event.clipboardData?.files ?? []));
   }
+  const suggest = current.kind === "group" ? mentionPicker(current, input) : undefined;
   input.onkeydown = (event) => {
     if (event.isComposing) return;
+    if (suggest?.(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && !$<HTMLButtonElement>("#send-message").disabled) {
       event.preventDefault();
       composer.requestSubmit();
-    }
-    const mentions = document.querySelector<HTMLDetailsElement>("#mentions");
-    if (event.key === "@" && current.kind === "group" && mentions) {
-      event.preventDefault();
-      mentions.open = true;
-      mentions.querySelector<HTMLInputElement>("input")?.focus();
     }
   };
 }
@@ -435,6 +516,75 @@ function drawHeader(current: Thread) {
   if (picker) picker.onchange = () => void select({ kind: "bot", id: current.id, conversationId: picker.value }, "push");
 }
 
+function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
+  const list = document.createElement("div");
+  list.id = "mention-suggestions";
+  list.className = "mention-list";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Mention a Bot");
+  field.setAttribute("aria-autocomplete", "list");
+  let choices: GroupMember[] = [];
+  let active = 0;
+  let start = 0;
+  function close() {
+    list.remove();
+    field.removeAttribute("aria-controls");
+    field.removeAttribute("aria-activedescendant");
+  }
+  function select(index: number) {
+    const id = choices[index]?.id;
+    close();
+    if (!id || !current.members.some(item => item.kind === "bot" && item.id === id)) return;
+    if (current.mentions.size >= 8 && !current.mentions.has(id)) return notice("A message can mention up to 8 bots.");
+    current.mentions.add(id);
+    if (current.mentions.size !== 1 || current.handoff === id) current.handoff = "";
+    field.setRangeText("", start, field.selectionStart, "end");
+    drawMentions(current);
+    updateSendButton(current);
+    field.focus();
+  }
+  function highlight(index: number) {
+    active = (index + choices.length) % choices.length;
+    Array.from(list.children).forEach((item, i) => item.setAttribute("aria-selected", String(i === active)));
+    const option = list.children[active]!;
+    field.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+  field.addEventListener("input", event => {
+    close();
+    const prefix = field.value.slice(0, field.selectionStart);
+    const token = /(?:^|\s)@([^\s@]*)$/u.exec(prefix);
+    if (!token || (event instanceof InputEvent && event.isComposing)) return;
+    start = prefix.lastIndexOf("@");
+    choices = current.members.filter(m => m.kind === "bot" && m.name.toLowerCase().includes(token[1]!.toLowerCase()));
+    if (!choices.length) return;
+    const manual = document.querySelector<HTMLDetailsElement>("#mentions");
+    if (manual) manual.open = false;
+    list.innerHTML = choices.map((bot, i) => `<div role="option" id="mention-${i}">${h(bot.name)}</div>`).join("");
+    $("#mention-controls").prepend(list);
+    field.setAttribute("aria-controls", list.id);
+    highlight(0);
+  });
+  field.addEventListener("blur", close);
+  field.addEventListener("click", close);
+  field.addEventListener("compositionstart", close);
+  list.onmousedown = e => e.preventDefault();
+  list.onclick = e => {
+    if (e.target instanceof HTMLElement && e.target.parentNode === list) select([...list.children].indexOf(e.target));
+  };
+  return (key: string) => {
+    if (!list.isConnected) return false;
+    if (key === "ArrowDown" || key === "ArrowUp") highlight(active + (key === "ArrowDown" ? 1 : -1));
+    else if (key === "Enter" || key === "Tab") select(active);
+    else if (key === "Escape") close();
+    else {
+      if (["Home", "End", "ArrowLeft", "ArrowRight"].includes(key)) close();
+      return false;
+    }
+    return true;
+  };
+}
+
 function drawMentions(current: Thread) {
   const node = $("#mention-controls");
   drawReferences(current);
@@ -442,6 +592,7 @@ function drawMentions(current: Thread) {
   const items = current.members.filter(({ kind }) => kind === "bot");
   if (!items.length) { node.innerHTML = ""; return; }
   const wasOpen = node.querySelector<HTMLDetailsElement>("details")?.open;
+  const popup = node.querySelector<HTMLElement>("#mention-suggestions");
   const currentItems = items.filter(({ id }) => current.mentions.has(id));
   const canHandoff = has("bot-handoff") && currentItems.length === 1 && items.length > 1;
   node.innerHTML = `<details id="mentions" ${wasOpen ? "open" : ""}><summary>@ Mentions${currentItems.length ? ` · ${currentItems.length}` : ""}</summary>
@@ -451,6 +602,7 @@ function drawMentions(current: Thread) {
     ${canHandoff ? `<label class="handoff-select">Handoff Bot <select id="handoff"><option value="">None</option>${choiceOptions(items
       .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}
     ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name }) => `@${h(name)}`).join(" ")}</span>` : ""}`;
+  if (popup) node.prepend(popup);
   for (const box of node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
     box.onchange = () => {
       if (box.checked && current.mentions.size >= 8) { box.checked = false; notice("A message can mention up to 8 bots."); return; }
@@ -483,6 +635,8 @@ function updateSendButton(current: Thread) {
   if (label.textContent !== action) label.textContent = action;
   steer.hidden = !active || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
+  const placeholder = !steer.hidden ? "Steer this task or send a follow-up" : current.kind === "bot" ? "Message " + current.name : "Message the group";
+  if (field.placeholder !== placeholder) field.placeholder = placeholder;
   send.disabled = field.disabled
     || composer.getAttribute("aria-busy") === "true" || (!field.value.trim() && !current.references.size);
   steer.disabled = steer.hidden || send.disabled || field.value.trim().length > 2000;
@@ -542,6 +696,7 @@ async function send(current: Thread, steerIfActive: boolean) {
       if (steering) notice("Added to the current task.");
     } else {
       const run = await api<Run>(`${path}/messages`, { input, key });
+      trackRun(run);
       if (!current.runs.has(run.id)) current.runs.set(run.id, run);
     }
   } else if (current.kind === "group") {
@@ -583,6 +738,7 @@ async function send(current: Thread, steerIfActive: boolean) {
 function loadDispatch(current: Thread, message: Message | GroupMessage, runs: Run[]) {
   current.messages.set(message.id, message);
   for (const run of runs) {
+    trackRun(run);
     if (!current.runs.has(run.id)) current.runs.set(run.id, run);
     current.source.set(run.id, message.id);
   }
@@ -848,6 +1004,7 @@ async function refreshArtifacts(current: Thread, ids: string[], { requireFiles =
 
 function updateInbox(items: ActionRequest[]) {
   inbox = items;
+  locateActions(items);
   if (!document.querySelector("#nav-items")) return;
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>("#nav-items button") : null;
   const cmd = focused?.dataset.cmd;
@@ -1020,6 +1177,7 @@ function pruneCopyTexts() {
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
+  for (const run of current.runs.values()) trackRun(run);
   const log = $("#chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   const oldHeight = log.scrollHeight;
@@ -1516,6 +1674,7 @@ async function perform(button: HTMLButtonElement) {
       inboxVersion++;
       thread = undefined;
       inbox = [];
+      clearActivity();
       drafts.clear();
       pendingDispatches.clear();
       pendingBotCreations.clear();
@@ -2247,6 +2406,7 @@ window.addEventListener("hashchange", navigateFromHash);
 void start();
 
 window.addEventListener("pagehide", () => {
+  clearActivity();
   clearTimeout(thread?.liveStepTimer);
   thread?.events?.close();
   inboxFeed?.close();

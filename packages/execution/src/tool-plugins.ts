@@ -7,7 +7,6 @@ import type { RuntimeStore } from "@hyperbot/persistence";
 import type { ComputerService } from "./computers.js";
 import { DesktopTools, type DesktopToolProvider } from "./computer-tools.js";
 import { BotMemorySearch } from "./memory-search.js";
-import { MemoryTools } from "./memory-tools.js";
 import { AttachmentTools, HandoffTools } from "./task-materials.js";
 import { ToolResultPages } from "./tool-results.js";
 import { submittedHostTools } from "./submitted-host-tools.js";
@@ -33,10 +32,9 @@ export type DesktopToolFactory = (store: RuntimeStore, computers: ComputerServic
 export const executionToolServices = Object.freeze({ desktop: pluginService<DesktopToolFactory>("desktop-tools") });
 
 const createDesktopTools: DesktopToolFactory = (store, computers, artifacts) => builtIn(new DesktopTools(store, computers, artifacts));
-const createMemoryTools = (store: RuntimeStore, memories: MemoryStore) => new MemoryTools(memories, (scope) => store.memoryEnabled(scope.botId) && store.ownsBot(scope.botId, scope.userId));
 
 export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] {
-  const { local, memory, memorySearch, handoff, attachments, attachmentReader } = toolServices;
+  const { local, memorySearch, handoff, attachments, attachmentReader } = toolServices;
   const { desktop } = executionToolServices;
   const { store, memories, artifacts } = persistenceServices;
   const plugins: HyperbotPlugin[] = [{
@@ -55,9 +53,6 @@ export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] 
     activate(host) { host.provide(local, builtIn(new LocalTextTools())); },
   });
   if (features.enabled("bot-memory")) plugins.push({
-    id: memory.id, version: "1", requires: [store, memories], provides: [memory],
-    activate(host) { host.provide(memory, builtIn(createMemoryTools(host.require(store), host.require(memories)))); },
-  }, {
     id: memorySearch.id, version: "1", requires: [store, memories, agentServices.memoryRecall], provides: [memorySearch],
     activate(host) {
       const search = new BotMemorySearch(host.require(store), host.require(memories), host.require(agentServices.memoryRecall));
@@ -82,7 +77,6 @@ export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] 
 
 export interface ProfileToolProviders {
   local?: ToolProvider;
-  memory?: ToolProvider;
   memorySearch?: ScopedToolProvider;
   handoff?: ScopedToolProvider;
   attachments?: ScopedToolProvider;
@@ -144,7 +138,7 @@ export function toolsFromPlugins(host: Awaited<ReturnType<typeof activatePlugins
   } : undefined;
   return {
     ...(profile ? { profileToolProviders: {
-      local, memory: single(toolServices.memory), memorySearch: single(toolServices.memorySearch), handoff: single(toolServices.handoff), attachments: single(toolServices.attachments),
+      local, memorySearch: single(toolServices.memorySearch), handoff: single(toolServices.handoff), attachments: single(toolServices.attachments),
       desktop: desktopFactory,
     } } : { localTools: local, attachmentTextReader: validateAttachmentReader(host.get(toolServices.attachmentReader)) }),
     toolProviders: host.collect(toolServices.registered).map(({ value, owner }) => bind(value, owner)),
@@ -161,7 +155,6 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
   const { features } = store;
   const selected = profileToolProviders ?? {
     local: localTools ?? new LocalTextTools(),
-    memory: features.enabled("bot-memory") ? createMemoryTools(store, memories) : undefined,
     memorySearch: features.enabled("bot-memory") ? new BotMemorySearch(store, memories, retriever) : undefined,
     handoff: features.enabled("bot-handoff") ? new HandoffTools(store) : undefined,
     attachments: new AttachmentTools(store, artifacts, attachmentTextReader),
@@ -178,7 +171,7 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
   const enabledLocal = features.enabled("local-tools");
   const registry = new ToolRegistry([
     ...(enabledLocal ? [selected.local, ...toolProviders] : []),
-    features.enabled("bot-memory") ? selected.memory : undefined, desktopTools,
+    desktopTools,
   ].filter((provider) => provider !== undefined), [
     features.enabled("bot-memory") ? selected.memorySearch : undefined,
     features.enabled("bot-handoff") ? selected.handoff : undefined, selected.attachments, connector, submitted,

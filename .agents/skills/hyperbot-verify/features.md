@@ -43,6 +43,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | JSON attachments | `node --test tests/host-attachment-tools.test.mjs tests/attachment-reader.test.mjs tests/uploads.test.mjs` | Direct and zipped UTF-8, old binary receipts, invalid bytes, host limits and access to the original upload |
 | Web attachments | `node --test tests/gaia-capability-system.test.mjs tests/host-attachment-tools.test.mjs` | Without initial files, Sandbox or Computer, read a batch and a direct download in their original SDK runs. Check revocation, hosted reader collisions and the first model call. |
 | Public data exports | `python tests/support/worker-readers.test.py` and `node --test tests/gaia-capability-system.test.mjs tests/web-search.test.mjs` | Read extensionless JSON and a long CSV filename in the original task. Keep explicit names, invalid bytes and unknown formats under the existing checks. |
+| Capability packs | `node --test tests/{capability-packs,profiles}.test.mjs` | Check scope, effects, overlapping packs and cascading removal. |
 | Native attachments | `node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs` | Exact and clipped Unicode extracts, ZIP member scope, cached pages and legacy Worker responses |
 | Private reviewer handoff | `node --test tests/subagents.test.mjs` | Check parent and wait links, coordinator-only openings, RA-27 assignment, role, spawn mode, exact result on the current attempt and final reply. Record only check outcomes. |
 | Conversation context and delegation | `node --test tests/conversation-ledger.test.mjs tests/specialist-models.test.mjs tests/prefix-stability.test.mjs` | Identity isolation, model binding and refresh boundary |
@@ -50,6 +51,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Web research | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` and `python tests/support/tool-effect-policy.test.py` | Repeated and unavailable batches trigger a reminder, fresh evidence resets it and attachment receipts stay intact |
 | Truncated webpage extracts | `node --test tests/web-search.test.mjs tests/tool-results.test.mjs tests/gaia-capability-system.test.mjs` | Distinguish a paged result from a truncated source. Recover later text through a one-URL attachment at the distinct page limit. |
 | Paged webpage reads | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs tests/tool-results.test.mjs` | Cached previews and new page IDs cannot reset a stall. A change beyond the first slice does. |
+| MCP lifecycle | `node --test tests/{mcp-lifecycle,mcp,profiles}.test.mjs` | Check late and failed discovery, deduplication, stdio review and stale grants. |
 | Record revisions | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` | Updated JSON values reset a stall even with the same ID. Reordered keys remain duplicates. |
 | HTML table evidence | `node --test tests/gaia-capability-system.test.mjs` | Caption units, row groups, merged headings, zeros and invalid span warnings reach the reader. Verify the SDK reply and downloaded attachment. |
 | Image labels in HTML | `node --test tests/gaia-capability-system.test.mjs` | Check the linked destination and status cell in both the inline SDK reply and batch file. Keep visible text and exclude hidden labels and image URLs. |
@@ -61,6 +63,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | MCP import | `node --test tests/mcp-import.test.mjs` | Confirm a clean preview, empty startup and explicit per-tool grants. |
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
 | Tool result pagination | `node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs tests/tool-discovery.test.mjs` | Follow the original result ID to the end of a large response. Bound escaped JSON and preserve Unicode across pages. |
+| Provider compatibility | `node --test tests/{mcp,streaming,worker-protocol}.test.mjs` | Check strict schema acceptance, revision drift, split markers and clean saved replies. |
 | Short PDF reads | `node --test tests/pdf-visual-reader.test.mjs tests/gaia-capability-system.test.mjs` | Verify final text on the first read, older host pagination against the same cache, continuation offsets and escaped text limits |
 | Recover compacted messages | `node --test tests/compacted-history.test.mjs` | Read the original across Unicode page boundaries and reject IDs from another chat. |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
@@ -76,9 +79,11 @@ from the [quickstart](../../../docs/quickstart.md).
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
+| Mention keyboard navigation | Run Chat scenario 50 and the steering test | Check email input, IME, arrows, Escape, Tab, handoff and the active-task cue. |
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |
 | GAIA webpage extracts | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Match clipped inline reads to the first successful batch reread in the same run. Preserve counts only and reject impossible totals. |
 | GAIA read diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Split cache reuse, source failures and explicit rereads. Omit private data and leave inconsistent counts blank. |
+| Chat navigation | Run browser scenarios 85–87 and `apps/chat/test/sse-multiplexing.test.mjs` | Check background results, failures, focused tab and private versus group action indicators. |
 | GAIA search diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Reconcile DSH and JSON outcomes with completed calls. Separate partial evidence from repeats and keep private sources out of exports. |
 | GAIA | `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
 | GAIA sandbox diagnostics | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Reconcile completed calls with exit codes and fixed failure categories. Verify redaction and blank legacy fields. |
