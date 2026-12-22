@@ -12,7 +12,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Private shell | `node --test tests/local-bash.test.mjs` | Check sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Only the original successful private owner request qualifies. Steering corrections and quote replies stay out of automatic capture. |
 | Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
-| Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, counts and memory editor visibility. |
+| Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, status filters, failed saves, counts and memory editor visibility. |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
 | Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
 | Private compaction recovery | `.venv/bin/python tests/support/history-progress.test.py` and `node --test tests/history-checkpoint.test.mjs` | Check multibyte splits, cursor invalidation, grant isolation, metered 8K truncation retry and exhaustion, rolling retries, model changes and complete digests. |

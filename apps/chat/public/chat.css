@@ -477,7 +477,12 @@ dialog .inline-form input[type="checkbox"] { flex: none; margin: 0; }
 .starter-tools small { color: var(--muted); }
 dialog input[type="checkbox"] { accent-color: var(--accent); }
 dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { width: 100%; max-width: 100%; text-overflow: ellipsis; }
-#bot-tools-panel li label { width: 100%; cursor: pointer; }
+.tool-filter { display: flex; padding: 3px; border-radius: 12px; background: var(--soft); }
+.tool-filter button { min-height: 34px; padding: 4px 10px; font-size: .84rem; border: 0; background: transparent; }
+.tool-filter button[aria-pressed="true"] { color: var(--paper); background: var(--accent); }
+.tool-filter button[aria-pressed="true"]:hover { background: var(--accent-hover); }
+[data-enabled-count] { font-size: .82rem; font-variant-numeric: tabular-nums; }
+[data-settings-tool-empty] { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 #bot-tools-panel li input { flex: none; }
 #bot-memory-panel form { border-top: 1px solid var(--border); padding-top: 12px; }
 #inbox-items article { border-bottom: 1px solid var(--border); }

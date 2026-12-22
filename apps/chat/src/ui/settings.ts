@@ -106,8 +106,17 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
       ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
     <label>Find a tool<input type="search" data-settings-tool-search placeholder="Search tools…" autocomplete="off"></label>
-    <p role="status" class="panel-empty" data-settings-tool-empty hidden>No matching tools.</p>
-    <span class="muted" data-enabled-count></span>
+    <div class="panel-heading">
+      <div class="tool-filter" role="group" aria-label="Filter by tool status">
+        <button type="button" aria-pressed="true" data-filter="all">All</button>
+        <button type="button" aria-pressed="false" data-filter="on">Enabled</button>
+        <button type="button" aria-pressed="false" data-filter="off">Disabled</button>
+      </div>
+      <span class="muted" role="status" data-enabled-count></span>
+    </div>
+    <div class="panel-empty" data-settings-tool-empty hidden>
+      <span role="status">No matching tools.</span> <button type="button" data-clear-tools>Clear filters</button>
+    </div>
     <ul class="settings-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
       <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(toolHint(tool))}</small></span></label></li>`).join("")}</ul></section>
     ${memoryEnabled ? `<section class="settings-section" id="bot-memory-panel" hidden><div class="settings-section panel-section"><h3>Bot Memory</h3>
@@ -161,14 +170,32 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   if (editing) $<HTMLTextAreaElement>('#memory-form textarea', view).focus();
   const search = $<HTMLInputElement>("[data-settings-tool-search]", view);
   const noMatch = $("[data-settings-tool-empty]", view);
-  const toolRows = [...view.querySelectorAll<HTMLElement>("#bot-tools-panel li")];
+  const filters = [...view.querySelectorAll<HTMLButtonElement>(".tool-filter button")];
+  const toolRows = [...view.querySelectorAll<HTMLElement>("#bot-tools-panel li")].map(row => {
+    const box = $<HTMLInputElement>("[data-tool]", row);
+    return { row, box, keywords: (row.textContent + " " + box.dataset.tool).toLowerCase() };
+  });
+  let mode = "all";
   function filterTools() {
     const query = search.value.trim().toLowerCase();
-    $("[data-enabled-count]", view).textContent = `${view.querySelectorAll("input[data-tool]:checked").length} of ${tools.length} enabled`;
-    for (const row of toolRows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(query)
-      && !row.querySelector<HTMLInputElement>("[data-tool]")?.dataset.tool?.toLowerCase().includes(query);
-    noMatch.hidden = toolRows.some((row) => !row.hidden);
+    for (const button of filters) button.setAttribute("aria-pressed", String(mode === button.dataset.filter));
+    for (const { row, box, keywords } of toolRows) {
+      row.hidden = !keywords.includes(query) || (mode !== "all" && box.checked !== (mode === "on"));
+    }
+    const enabled = toolRows.filter(({ box }) => box.checked).length;
+    $("[data-enabled-count]", view).textContent = `${enabled} of ${tools.length} enabled`;
+    noMatch.hidden = toolRows.some(({ row }) => !row.hidden);
   }
+  for (const button of filters) button.onclick = () => {
+    mode = button.dataset.filter!;
+    filterTools();
+  };
+  $("[data-clear-tools]", view).onclick = () => {
+    mode = "all";
+    search.value = "";
+    filterTools();
+    search.focus();
+  };
   search.oninput = filterTools;
   filterTools();
   const profile = $<HTMLFormElement>("#bot-profile", dialog);
@@ -199,11 +226,19 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       if (dialog.open && profile.isConnected) await reopen(editingId);
     });
   };
-  for (const box of dialog.querySelectorAll<HTMLInputElement>("input[data-tool]")) box.onchange = async () => {
+  for (const { box, row } of toolRows) box.onchange = async () => {
+    const focused = document.activeElement === box;
     box.disabled = true;
     try { await api(`${path}/tools`, { name: box.dataset.tool, enabled: box.checked }, "PUT"); }
     catch (error) { box.checked = !box.checked; noticeError(error); }
-    finally { box.disabled = false; filterTools(); }
+    finally {
+      box.disabled = false;
+      filterTools();
+      if (focused && document.activeElement === document.body && dialog.open && view.isConnected) {
+        if (row.hidden) filters.find(button => button.dataset.filter === mode)?.focus();
+        else box.focus();
+      }
+    }
   };
   function showCapture(enabled: boolean) {
     const hint = dialog.querySelector<HTMLElement>("#capture-hint");
