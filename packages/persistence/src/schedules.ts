@@ -1,3 +1,4 @@
+import { ScheduleMonitor } from "./schedule-checks.js";
 import { createHash, randomUUID } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
 import type { Schedule, ScheduleCadence, ScheduleOccurrence, ScheduleSpec } from "@hyperbot/contracts";
@@ -101,7 +102,8 @@ export class ScheduleStore implements ScheduleSource {
   private readonly updateReceipts = new Map<string, { hash: string; schedule: Schedule }>();
   private readonly deleteReceipts = new Set<string>();
 
-  constructor(private db: Sqlite) {}
+  readonly monitor: ScheduleMonitor;
+  constructor(private db: Sqlite) { this.monitor = new ScheduleMonitor(db); }
 
   private receiptKey(principal: Pick<Principal, "userId" | "appId">, id: string, key: string): string {
     return `${principal.userId}\0${principal.appId ?? ""}\0${id}\0${key}`;
@@ -177,6 +179,7 @@ export class ScheduleStore implements ScheduleSource {
   }
 
   setEnabled(id: string, enabled: boolean): void {
+    if (enabled) this.db.prepare("UPDATE schedule_checks SET errors=0 WHERE schedule_id=? AND errors >= 3").run(id);
     this.db.prepare("UPDATE schedules SET enabled = ? WHERE id = ?").run(Number(enabled), id);
   }
 

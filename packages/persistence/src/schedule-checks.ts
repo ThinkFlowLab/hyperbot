@@ -81,3 +81,63 @@ export class ScheduleChecks {
     } finally { this.active.delete(rule.id); }
   }
 }
+
+type Row = { reads: string; cursor: string; summary: string; checks: number; wakes: number; errors: number };
+
+export class ScheduleMonitor {
+  sources?: ScheduleChecks;
+  constructor(private db: import("./database.js").Sqlite) {}
+
+  private get(id: string) {
+    return this.db.get<Row>("SELECT reads,cursor,summary,checks,wakes,errors FROM schedule_checks WHERE schedule_id = ?", id);
+  }
+
+  status(id: string) {
+    const row = this.get(id);
+    if (!row) return undefined;
+    const { checks, wakes, errors, summary } = row;
+    return { reads: parseReads(JSON.parse(row.reads)), checks, wakes, errors, summary };
+  }
+
+  configure(rule: ScheduleRecord, reads: string[] | null) {
+    if (reads === null) {
+      this.db.prepare("DELETE FROM schedule_checks WHERE schedule_id = ?").run(rule.id);
+      return;
+    }
+    const selected = parseReads(reads);
+    const allowed = this.sources?.allowed(rule);
+    if (!allowed || selected.some(name => !allowed.has(name))) invalid();
+    this.db.prepare(`INSERT INTO schedule_checks (schedule_id,reads) VALUES (?,?)
+      ON CONFLICT(schedule_id) DO UPDATE SET reads=excluded.reads,cursor='[]',summary='',checks=0,wakes=0,errors=0
+      WHERE schedule_checks.reads <> excluded.reads`).run(rule.id, JSON.stringify(selected));
+  }
+
+  preview(rule: ScheduleRecord, reads: string[]) {
+    const row = this.get(rule.id);
+    const prior = row?.reads === JSON.stringify(reads) ? JSON.parse(row.cursor) : [];
+    const result = this.sources?.run(rule, reads, prior) ?? invalid();
+    return { wake: !!result.prompt, summary: result.summary };
+  }
+
+  tick(rule: ScheduleRecord): string | undefined {
+    const row = this.get(rule.id);
+    if (!row) return rule.instruction;
+    let summary: string, prompt: string | undefined, cursor = row.cursor, errors = 0;
+    try {
+      const result = this.sources?.run(rule, JSON.parse(row.reads), JSON.parse(cursor)) ?? invalid();
+      cursor = JSON.stringify(result.cursor);
+      summary = result.summary;
+      prompt = result.prompt;
+    } catch {
+      errors = row.errors + 1;
+      summary = errors >= 3 ? "error_limit" : "Check failed";
+      if (errors >= 3) {
+        this.db.prepare("UPDATE schedules SET enabled = 0 WHERE id = ?").run(rule.id);
+        prompt = "Report that this scheduled check paused after three consecutive failures. Ask the owner to review its configuration.";
+      }
+    }
+    this.db.prepare(`UPDATE schedule_checks SET cursor=?,summary=?,checks=checks+1,wakes=wakes+?,errors=?
+      WHERE schedule_id=?`).run(cursor, summary, Number(!!prompt), errors, rule.id);
+    return prompt;
+  }
+}

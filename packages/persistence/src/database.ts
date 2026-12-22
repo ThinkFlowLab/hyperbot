@@ -160,3 +160,14 @@ export function migrateHistoryProgress(db: Sqlite): void {
     PRAGMA user_version = 78;
   `));
 }
+
+export function migrateScheduleChecks(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS schedule_checks (
+      schedule_id TEXT PRIMARY KEY NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+      reads TEXT NOT NULL, cursor TEXT NOT NULL DEFAULT '[]', summary TEXT NOT NULL DEFAULT '',
+      checks INTEGER NOT NULL DEFAULT 0, wakes INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    PRAGMA user_version = 79;
+  `));
+}
