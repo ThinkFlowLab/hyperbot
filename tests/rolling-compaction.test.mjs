@@ -345,3 +345,40 @@ test("fragment pressure on a large route leaves room for more than four short ex
   }
   assert.equal(calls, 1);
 });
+
+test("post it reuses a multi-step review verbatim without replaying tools or summarizing", { timeout: 45_000 }, async t => {
+  const { nativeProduct, answer, modelTurn } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const { inspect } = await import("./support/bot-call.mjs");
+  const sha = randomUUID().replaceAll("-", "") + "0123abcd";
+  const comments = ["src/cache.ts:117 — keep the cursor", "src/write.ts:42 — retry only once"];
+  const draft = [sha, ...comments].join("\n");
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const { input, kind } = inspect(body);
+    calls.push([kind, input]);
+    const { call, results, context } = modelTurn(body);
+    if (input === "post it") {
+      assert.equal(results.length, 0);
+      assert.ok(JSON.stringify(context).includes(JSON.stringify(draft).slice(1, -1)));
+      return answer(draft);
+    }
+    const files = context.input_artifacts.toSorted((a, b) => a.name.localeCompare(b.name));
+    if (results.length < 2) return call("read-" + results.length, "read_artifact", { artifact_id: files[results.length].id });
+    const text = results.map(result => JSON.parse(result.content).text);
+    return answer([sha, ...text].join("\n"));
+  });
+  const bot = await client.createBot("Reviewer", "Review both files before drafting.");
+  const chat = await client.createConversation(bot.id);
+  const artifactIds = [];
+  for (const comment of comments) {
+    const file = await client.uploadArtifact(artifactIds.length + ".txt", new Blob([comment]), randomUUID());
+    artifactIds.push(file.id);
+  }
+  const input = "Draft two inline comments.";
+  const { runs: [first] } = await client.postMessage(chat.id, { input, artifactIds }, randomUUID());
+  assert.equal((await client.waitForRun(first.id, undefined, t.signal)).output, draft);
+  const next = await client.sendMessage(chat.id, "post it", randomUUID());
+  assert.equal((await client.waitForRun(next.id, undefined, t.signal)).output, draft);
+  assert.deepEqual(calls, [input, input, input, "post it"].map(prompt => ["execution", prompt]));
+  assert.ok(!(await client.runUsage(next.id)).buckets.some(b => b.key === "context_compaction" && b.calls));
+});

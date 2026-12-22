@@ -146,3 +146,21 @@ test("the native window plugin can opt out without disabling conversation histor
   assert.match(JSON.stringify(calls.at(-1)), /XR77/);
   assert.doesNotMatch(JSON.stringify(calls), /Proactive window switching is currently disabled/);
 });
+
+test("warm history retains at least 95 percent of the token-weighted baseline", async () => {
+  const { warmCacheRates } = await import("./support/prefix-usage.mjs");
+  const rows = [
+    { pair: 0, enabled: 0, final: { input: 100, cached: 100 } },
+    { pair: 0, enabled: 1, final: { input: 100, cached: 20 } },
+    { pair: 1, enabled: 1, final: { input: 900, cached: 740 } },
+    { pair: 1, enabled: 0, final: { input: 900, cached: 700 } },
+  ];
+  assert.deepEqual(warmCacheRates(rows), { baseline: 0.8, current: 0.76, retained: true });
+  rows[2].final.cached--;
+  assert.equal(warmCacheRates(rows).retained, false);
+  assert.throws(() => warmCacheRates(rows.slice(1)), /both comparison/);
+  for (const row of rows) row.final.cached = 0;
+  assert.equal(warmCacheRates(rows).retained, false);
+  rows[0].final.input = 0;
+  assert.throws(() => warmCacheRates(rows), /Invalid/);
+});
