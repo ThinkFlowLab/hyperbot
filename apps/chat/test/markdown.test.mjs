@@ -15,6 +15,11 @@ const columns = ["#", "Link", "Title", "Author", "Labels", "Updated", "Comments"
 const reply = [
   "Here are the **open** issues with `priority:P0` and *details*:",
   "",
+  "| Summary | Result |",
+  "| --- | --- |",
+  "| The browser should display the full description of each change in the conversation without hiding the outcome in the next column. | Approved |",
+  `| ${"long".repeat(36)} | Pending |`,
+  "",
   `| ${columns.join(" | ")} |`,
   `| ${columns.map(() => "---").join(" | ")} |`,
   ...Array.from({ length: 6 }, (_, index) => `| ${index + 1} | [issue ${index + 1}](https://github.com/ThinkFlowLab/hyperbot/issues/${364 + index})`
@@ -63,10 +68,12 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
   await answer.waitFor();
 
   // GFM table rendered inside a horizontally scrollable wrapper.
-  const wrapper = answer.locator(".md-table-wrap");
+  const tables = answer.locator(".md-table-wrap");
+  assert.equal(await tables.count(), 2);
+  const wrapper = tables.last();
   assert.equal(await wrapper.locator("table").count(), 1);
-  assert.equal(await answer.locator("thead th").count(), columns.length);
-  assert.equal(await answer.locator("tbody tr").count(), 6);
+  assert.equal(await wrapper.locator("thead th").count(), columns.length);
+  assert.equal(await wrapper.locator("tbody tr").count(), 6);
   const scroll = await wrapper.evaluate((node) => {
     const style = getComputedStyle(node);
     return { overflowX: style.overflowX, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth,
@@ -79,6 +86,17 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
   assert.ok(logOverflow <= 1, `the table does not widen the chat log (overflow ${logOverflow})`);
   for (const width of [1100, 390]) {
     await page.setViewportSize({ width, height: 800 });
+    const comparison = await tables.first().evaluate(node => {
+      const [summary, result] = node.querySelectorAll("td");
+      const lines = document.createRange();
+      lines.selectNodeContents(summary);
+      return {
+        wrapped: lines.getClientRects().length > 1,
+        visible: result.getBoundingClientRect().right <= node.getBoundingClientRect().right,
+        overflow: node.scrollWidth - node.clientWidth,
+      };
+    });
+    assert.deepEqual(comparison, { wrapped: true, visible: true, overflow: 0 });
     const dimensions = await wrapper.evaluate(node => {
       const style = getComputedStyle(node);
       const bubble = node.closest(".message-text");

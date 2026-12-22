@@ -605,6 +605,11 @@ pre, code, kbd, samp { text-autospace: no-autospace; text-spacing-trim: space-al
 .md-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .md-table-wrap table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: .86rem; line-height: 1.45; }
 .md-table-wrap th, .md-table-wrap td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; white-space: nowrap; }
+/* Let short comparisons use the available lane. Keep wider datasets scrollable. */
+.md-table-wrap table:has(thead th:nth-child(-n+3):last-child) { width: 100%; }
+.md-table-wrap table:has(thead th:nth-child(-n+3):last-child) :is(th, td) {
+  white-space: normal; overflow-wrap: anywhere;
+}
 .md-table-wrap th { background: var(--soft); font-weight: 650; }
 .md-table-wrap tbody tr:last-child td { border-bottom: 0; }
 .md-table-wrap th + th, .md-table-wrap td + td { border-left: 1px solid var(--border); }
