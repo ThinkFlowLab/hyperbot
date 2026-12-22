@@ -423,7 +423,7 @@ test("page recovery coalesces explicit retries and respects shared budgets and p
   const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
   const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
   const url = "https://example.test/article";
-  for (const reason of ["timeout", "transport_error", "invalid_source", "unsupported_content", "http_status", "parse_failed"]) {
+  for (const reason of ["timeout", "transport_error", "non_public_resolution", "invalid_source", "unsupported_content", "http_status", "parse_failed"]) {
     const progress = new ResearchSessions().forRun("fixture");
     const attempts = [];
     const read = async (url, signal, extended) => {
@@ -439,6 +439,10 @@ test("page recovery coalesces explicit retries and respects shared budgets and p
     assert(first.pages.every(page => page.reason === reason && !!page.retryable === retry));
     await assert.rejects(check({ url }, AbortSignal.abort()), { name: "AbortError" });
     const next = await Promise.all([check({ url }), check({ url }), check({ urls: [url] })]);
+    if (reason === "non_public_resolution") {
+      assert.match(next[0].next, /DNS.*proxy/);
+      assert.match(first.next, /DNS.*proxy/);
+    }
     assert.equal(next[0].reused, !retry);
     assert.equal(!!next[0].retried, retry);
     assert.equal(next[0].retryable, false);

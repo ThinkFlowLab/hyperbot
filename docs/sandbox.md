@@ -19,7 +19,7 @@ HYPERBOT_SANDBOX_NETWORK=bridge
 This applies to all Bots using the built-in Docker runner or the example
 Python extension. Embedded hosts can use `dockerPythonSandboxPlugin({ network: "bridge" })`.
 Only `none` and `bridge` are accepted. A tool call cannot change the mode.
-The separate host tool `local_bash` stays offline.
+The separate host tool `local_bash` stays offline. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
 To verify HTTPS, run `curl -fsS --max-time 8 https://example.com/` in
 `sandbox_bash`. Restore `none` and restart to disable task networking.
 

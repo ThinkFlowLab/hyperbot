@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { artifactTextLimits, type AgentCoreRuntime } from "@hyperbot/core";
 import type { CachedPage, ResearchProgress } from "./research-progress.js";
 
+const dnsHint = "DNS returned a non-public address, possibly from a fake-IP proxy. The reader blocked the connection. Use another authorized source or report that live data could not be verified.";
 const urlParameter = { type: "string", minLength: 1, maxLength: 2048 };
 export const pageTool = {
   name: "fetch_webpage", version: "2", effect: "read",
@@ -87,7 +88,9 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     const evidence = page.status === "ok" ? evidenceDelta(page.text, source.origin + source.pathname, progress, !!earlier) : undefined;
     // Keep the source boundary visible before tool-result paging cuts the text.
     let next: string | undefined;
-    if (!batch && page.status === "ok" && page.truncated) {
+    if (page.reason === "non_public_resolution") {
+      next = dnsHint;
+    } else if (!batch && page.status === "ok" && page.truncated) {
       next = cached?.extended && earlier
         ? "This preview is truncated. Check the earlier batch attachment and its truncation flag if available."
         : "This inline extract is truncated. For more text, call fetch_webpage with the same URL in urls (one item) and check the attachment. read_tool_result only searches the stored extract.";
@@ -139,7 +142,8 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   const stale = summary.every(page => page.status === "ok" ? page.evidence?.new === 0
     : ["invalid_url", "unavailable", "retrieval_budget_exhausted"].includes(page.status));
   return { content: JSON.stringify({ pages: summary, ...(stale && { noNewEvidence: true }),
-    next: "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. Each entry has requestedUrl, status and untrustedPage.text. "
+    next: (summary.some(page => page.reason === "non_public_resolution") ? dnsHint + " " : "")
+      + "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. Each entry has requestedUrl, status and untrustedPage.text. "
       + (longBatch ? "Pass a listed offset to start at that entry or its tail_offset as offset for the end of the saved extract. Check truncated. " : "")
       + "For calculations with an available sandbox, pass the ID in artifact_ids and read inputs/1-web-pages.json.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
     artifact: { name: "web-pages.json", mediaType: "text/plain", bytes: Buffer.from(json) } };
