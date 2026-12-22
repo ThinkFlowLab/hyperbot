@@ -558,3 +558,29 @@ test("DNS refusals on distinct hosts stop mirror reads for this run and leave no
   assert.equal(JSON.parse((await fetch({ url: good }, "second")).content).status, "ok");
   assert.equal(calls.length, before + 1);
 });
+
+test("the local DSH example registers native reading and scopes downloads to search grants", async t => {
+  const { default: example } = await import("../examples/web-search-plugin.mjs");
+  const host = await activatePlugins([{
+    id: "local-reader", version: "1", provides: [agentServices.runtime, persistenceServices.store],
+    activate(host) {
+      host.provide(agentServices.runtime, {
+        async readWebpage(url) { return { status: "ok", url, text: "Evidence", title: "Test", truncated: false }; },
+        async downloadPublicFile() { return { status: "ok", name: "test.txt", bytes: Buffer.from("ok") }; },
+      });
+      host.provide(persistenceServices.store, { tools: { enabled: id => new Set(id === "enabled" ? ["web_search"] : []) } });
+    },
+  }, ...example.plugins]);
+  t.after(() => host.close());
+  const [{ value: tool }] = host.collect(toolServices.registered);
+  const [{ value: download }] = host.collect(toolServices.scoped);
+  assert.deepEqual(tool.definitions().map(t => t.name), ["web_search", "fetch_webpage"]);
+  const scope = { botId: "enabled", signal: AbortSignal.timeout(3000), runId: randomUUID() };
+  const page = await tool.execute("fetch_webpage", { url: "https://example.net" }, scope);
+  assert.equal(JSON.parse(page.content).untrustedPage.text, "Evidence");
+  assert.deepEqual(download.definitions({ botId: "other" }), []);
+  const [offer] = download.definitions(scope);
+  assert.equal(offer.definition.name, "download_public_file");
+  const result = await download.execute(offer, { url: "https://example.net/test.txt" }, scope);
+  assert.equal(result.artifact.bytes.toString(), "ok");
+});

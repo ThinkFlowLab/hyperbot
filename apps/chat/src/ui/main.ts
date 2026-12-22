@@ -9,7 +9,7 @@ import { reviewGmail } from "./gmail.js";
 import { renderMarkdown } from "./markdown.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import { automations } from "./automation-settings.js";
-import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
+import { botAvatarUrl, botSettings, toolTitle, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
 import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
 import { formatActiveStepBadge, formatActiveStepMeta, showTrajectory } from "./trajectory.js";
@@ -1217,11 +1217,6 @@ async function showGroupFiles(current: Thread) {
   };
 }
 
-const toolLabels: Record<string, string> = {
-  web_search: "Search the web", fetch_webpage: "Read public webpages",
-  ask_user: "Ask for clarification", save_text_artifact: "Save text files",
-};
-
 function newEntry(kind: "bot" | "group") {
   const bot = kind === "bot";
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
@@ -1230,7 +1225,7 @@ function newEntry(kind: "bot" | "group") {
     ${bot && overview.starterTools?.length ? `<fieldset class="starter-tools">
       <legend>Tools for this Bot</legend>
       ${overview.starterTools.map(name => `<label class="inline-form"><input type="checkbox" name="tool"
-        value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>${h(toolLabels[name] ?? name)}</label>`).join("")}
+        value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>${h(toolTitle(name))}</label>`).join("")}
       <small>Change these later in Settings → Tools.</small></fieldset>` : ""}
     ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
     <button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></form>`);

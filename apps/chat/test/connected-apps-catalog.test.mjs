@@ -391,6 +391,7 @@ test("Connected apps catalog: static policy mode renders slug-only apps without 
   await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
   const enable = panel.getByRole("button", { name: "Grant email and thread lookup" });
   await enable.waitFor();
+  await panel.getByText(/For a one-time Gmail search/).waitFor();
   await noOverflow(panel);
   const [{ id }] = await state.sdk.listConnections();
   assert.deepEqual(await state.sdk.listConnectionGrants(id), []);
