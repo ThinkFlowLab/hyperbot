@@ -57,8 +57,9 @@ test("style guards reject accidental overrides and extra composer content", () =
     /main.ts:\d+ unexpected composer element aside#extra/);
 });
 
-test("Chat text and control pairs meet WCAG AA in the light palette", () => {
-  const values = new Map([...css.matchAll(/--([\w-]+):\s*#([\da-f]+);/gi)].map(m => [m[1], m[2]]));
+for (const theme of ["light", "dark"]) test(`Chat text and control pairs meet WCAG AA in the ${theme} palette`, () => {
+  const palette = theme === "light" ? css.split('[data-appearance="dark"]:root')[0] : css;
+  const values = new Map([...palette.matchAll(/--([\w-]+):\s*#([\da-f]+);/gi)].map(m => [m[1], m[2]]));
   function luminance(key) {
     const hex = values.get(key);
     const rgb = (hex.length === 3 ? hex.replace(/./g, "$&$&") : hex).match(/../g).map(c => parseInt(c, 16) / 255);

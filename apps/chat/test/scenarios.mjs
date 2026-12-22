@@ -1109,3 +1109,34 @@ scenario("88-project-key", "Local setup verifies the project key and opens apps 
   await button(page, "Connected apps").click();
   await appRow(panel, "github").waitFor();
 }, { ...narrow, saveProjectKey: async key => key === "synthetic-invalid" ? "rejected" : assert.equal(key, "synthetic-key-for-this-test") });
+scenario("89-chat-settings", "Appearance and the send shortcut persist without disturbing a draft", async page => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await message(page).fill("Keep this draft");
+  const panel = await sheet(page, "Chat preferences", "Chat settings");
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  await panel.getByText("Dark", { exact: true }).click();
+  assert.equal(await scheme(), "dark");
+  await panel.getByText("System", { exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
+  await panel.getByLabel("Send messages with").selectOption("modifier");
+  await page.keyboard.press("Escape");
+  await expectValue(message(page), "Keep this draft");
+  await page.reload();
+  await page.locator("#message-text:enabled").waitFor();
+  assert.equal(await scheme(), "dark");
+  await message(page).fill("First");
+  await message(page).press("Enter");
+  await expectValue(message(page), "First\n");
+  await message(page).pressSequentially("Second");
+  await message(page).press("Control+Enter");
+  await text(page, "Completed: First Second").waitFor();
+});
+scenario("90-mobile-settings", "Mobile preferences fit the drawer and open app settings", async page => {
+  await button(page, "Open navigation").click();
+  const panel = await sheet(page, "Chat preferences", "Chat settings");
+  assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await button(panel, "Connected apps").click();
+  await catalogReady(dialog(page, "Connected apps"));
+}, { ...narrow, ...linked });
