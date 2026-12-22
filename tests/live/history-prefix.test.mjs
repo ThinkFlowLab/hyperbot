@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { deepSeekSettings, forwardDeepSeek } from "../support/live-dependencies.mjs";
 import { serveFixture, startModelStream } from "../support/openai.mjs";
-import { prefixUsage, warmCacheRates } from "../support/prefix-usage.mjs";
+import { historyDelivery, prefixUsage, warmCacheRates } from "../support/prefix-usage.mjs";
 import { spawnApi, spawnWorker, testDirectory } from "../support/process.mjs";
 
 test("compare three-turn private history layouts in both orders", { timeout: 360_000 }, async t => {
@@ -16,7 +16,7 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
     model: "deepseek-flash", key: randomUUID(),
     url: new URL(await serveFixture(t, async (request, response) => {
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
-      if (!body.stream || body.max_tokens !== 128 || body.thinking?.type !== "disabled") {
+      if (!body.stream || body.max_tokens !== 2048 || body.thinking?.type !== "disabled") {
         return response.writeHead(400).end();
       }
       const stream = startModelStream(response, { id: randomUUID(), model: body.model });
@@ -51,7 +51,9 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
       const messages = JSON.stringify(body.messages);
       assert(messages.includes(turn.marker) && messages.includes(turn.expected));
       if (!live) fixtureTurn = turn;
-      body.max_tokens = 128;
+      // Some gateways charge hidden reasoning to the same completion budget.
+      // Keep both layouts identical and still require an exact visible answer.
+      body.max_tokens = 2048;
       body.thinking = { type: "disabled" };
       await forwardDeepSeek(provider, request, response, JSON.stringify(body), body);
     } catch {
@@ -93,8 +95,9 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
         pending = { marker, expected, followup: turns.length > 0, split: Boolean(enabled && turns.length) };
         const run = await client.sendMessage(chat.id, input, randomUUID());
         const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(40_000));
-        assert.equal(result.state, "succeeded", "History comparison stopped before delivery");
-        assert(result.output?.trim() === expected, "History comparison answer mismatch");
+        const stage = historyDelivery(result, pair, enabled, turns.length + 1, calls);
+        assert.equal(result.state, "succeeded", "History comparison stopped before delivery: " + stage);
+        assert(result.output?.trim() === expected, "History comparison answer mismatch: " + stage);
         turns.push((await client.runUsage(run.id)).totals);
       }
       const usage = prefixUsage(turns);

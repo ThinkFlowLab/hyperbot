@@ -34,3 +34,10 @@ export function warmCacheRates(rows) {
   const current = rate(1);
   return { baseline, current, retained: current > 0 && current >= 0.95 * baseline };
 }
+
+// Keep provider text, table contents and run IDs out of public CI diagnostics.
+export function historyDelivery(result, pair, enabled, turn, calls) {
+  const reason = /^(?:output_truncated|model_(?:http_(?:401|402|403|429|5xx)|context_overflow|timeout|transport))$/
+    .test(result.lastModelFailure) ? result.lastModelFailure : "unclassified";
+  return `pair=${pair} layout=${enabled ? "split" : "inline"} turn=${turn} calls=${calls} failure=${reason}`;
+}
