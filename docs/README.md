@@ -33,7 +33,7 @@ Read [Core concepts](concepts.md) for the relationship between a Bot, a conversa
 | Files, images and editable presentations | [Upload and deliver files](sdk-guide.md#files-and-delivery) | [PowerPoint plugin](extensions.md#powerpoint-file-generation) |
 | Group members, mentions and Bot handoff | [Group routing](api.md#groups-and-handoffs) | [HTTP API and SDK](api.md) |
 | Search, connectors and scheduled work | [Web search](extensions.md#web-search) · [Composio, webhooks and schedules](automation.md) | [Setup and credentials](getting-started.md) |
-| Code execution and desktop control | [Offline Sandbox](sandbox.md) · [persistent Bot computers](computers.md) | [Desktop export errors](errors.md#desktop-file-export) |
+| Code execution and desktop control | [Task Sandbox](sandbox.md) · [persistent Bot computers](computers.md) | [Desktop export errors](errors.md#desktop-file-export) |
 | Host-owned history or tools | [Trusted host execution](api.md#trusted-host-execution) | [Standalone host example](../examples/trusted-host/README.md) |
 
 ## Verify and operate

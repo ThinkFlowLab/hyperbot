@@ -53,7 +53,7 @@ flowchart TB
 | [`@hyperbot/group-routing`](../packages/group-routing) | Choose which eligible group member handles an incoming message |
 | [`@hyperbot/group-team`](../packages/group-team) | Select and coordinate a team plan for group work |
 | [`@hyperbot/computer-shell`](../packages/computer-shell) | Opt-in command execution on a Bot's persistent Computer |
-| [`@hyperbot/sandbox`](../packages/sandbox) | Offline computation and file output in Docker |
+| [`@hyperbot/sandbox`](../packages/sandbox) | Docker computation and file output, offline by default |
 | [`@hyperbot/web-search`](../packages/web-search) | Configurable DSH web search and public evidence retrieval |
 | [`@hyperbot/pptx`](../packages/pptx) | Generate, validate and deliver editable slide decks |
 | [`@hyperbot/local-app`](../packages/local-app) | Shared local-app sessions, credentials and proxy helpers |

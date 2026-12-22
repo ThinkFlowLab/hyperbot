@@ -4,7 +4,7 @@ import { imageMediaType } from "@hyperbot/persistence/artifact-media";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 import { defaultOutputBytes, outputLimit } from "./output.js";
-import { DockerFailure, dockerPythonRunner } from "./docker.js";
+import { DockerFailure, dockerPythonRunner, type DockerSandboxOptions } from "./docker.js";
 import { packageParameter, parsePackages, type SandboxPackages } from "./packages.js";
 
 export interface SandboxRequest {
@@ -26,6 +26,7 @@ export interface SandboxResult {
 
 export interface SandboxRunner {
   readonly id: string;
+  readonly supportsNetwork?: boolean;
   readonly supportsBash?: boolean;
   readonly supportsPackages?: boolean;
   run(request: SandboxRequest, signal: AbortSignal): Promise<SandboxResult>;
@@ -58,12 +59,12 @@ function sandboxFailure(status: keyof typeof sandboxRecovery, error?: unknown) {
 }
 const calculate = {
   name: "sandbox_python", version: "3", effect: "read",
-  description: "Run Python in an isolated task sandbox to verify a calculation. Pass up to eight attached or same-task generated artifact IDs (16 MiB total). Read staged files in inputs/ and print the verified result. To inspect a derived file in a later step, set intermediate_filename and write output/<that name>. The artifact ID is private to this task. PNG, JPEG and WebP files can be up to 8 MiB. For larger images crop to the relevant region or reduce the image size. Networking is unavailable.",
+  description: "Run Python in an isolated task sandbox to verify a calculation. Pass up to eight attached or same-task generated artifact IDs (16 MiB total). Read staged files in inputs/ and print the verified result. To inspect a derived file in a later step, set intermediate_filename and write output/<that name>. The artifact ID is private to this task. PNG, JPEG and WebP files can be up to 8 MiB. For larger images crop to the relevant region or reduce the image size.",
   parameters: { type: "object", properties: { code, artifact_ids: inputs, intermediate_filename: { type: "string", pattern: "^" + filename + "$" } }, required: ["code"], additionalProperties: false },
 } satisfies ToolDefinition;
 const shell = {
   name: "sandbox_bash", version: "1", effect: "read",
-  description: "Run a Bash script in the isolated task sandbox for command-line work. Pass the IDs of task attachments to make them available under inputs/. Networking is unavailable. Use web tools or a granted computer_shell for remote URLs.",
+  description: "Run a Bash script in the isolated task sandbox for command-line work. Pass the IDs of task attachments to make them available under inputs/.",
   parameters: { type: "object", properties: { code, artifact_ids: inputs }, required: ["code"], additionalProperties: false },
 } satisfies ToolDefinition;
 const exportFile = {
@@ -73,7 +74,7 @@ const exportFile = {
     required: ["code", "filename"], additionalProperties: false },
 } satisfies ToolDefinition;
 
-export function dockerPythonSandboxPlugin(options: { cli?: string; image?: string } = {}): HyperbotPlugin {
+export function dockerPythonSandboxPlugin(options: DockerSandboxOptions = {}): HyperbotPlugin {
   return {
     id: "docker-task-sandbox", version: "1", provides: [sandboxRunnerService],
     async activate(host) { host.provide(sandboxRunnerService, await dockerPythonRunner(options)); },
@@ -90,13 +91,18 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
       const state = host.require(store);
       const storage = host.require(artifacts);
       const runner = host.require(sandboxRunnerService);
-      const withPackages = (tool: typeof calculate | typeof shell | typeof exportFile): ToolDefinition =>
-        runner.supportsPackages ? { ...tool, version: "2",
-          description: tool.description + " Declare missing tools or libraries in packages. Use them directly in code. The same task reuses its last installed set.",
-          parameters: { ...tool.parameters,
-          properties: { ...tool.parameters.properties, packages: packageParameter } } } : tool;
-      const readTools = (runner.supportsBash ? [calculate, shell] : [calculate]).map(withPackages);
-      const fileTool = withPackages(exportFile);
+      const networkHint = runner.supportsNetwork
+        ? " Networking is enabled for public downloads and APIs. Do not send private data or credentials."
+        : " Networking is unavailable. Use web tools or a granted computer_shell for remote URLs.";
+      const describe = (tool: typeof calculate | typeof shell | typeof exportFile): ToolDefinition => {
+        const description = tool.description + networkHint;
+        if (!runner.supportsPackages) return { ...tool, description };
+        return { ...tool, version: "2",
+          description: description + " Declare missing tools or libraries in packages. Use them directly in code. The same task reuses its last installed set.",
+          parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, packages: packageParameter } } };
+      };
+      const readTools = (runner.supportsBash ? [calculate, shell] : [calculate]).map(describe);
+      const fileTool = describe(exportFile);
       const installedPackages = (runId: string) => {
         for (const receipt of state.tools.completedResultsWithArgument(runId,
           [calculate.name, shell.name, exportFile.name], "packages")) {

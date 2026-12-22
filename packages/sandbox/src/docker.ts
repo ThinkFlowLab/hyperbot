@@ -64,11 +64,20 @@ async function imageWithPackages(cli: string, base: string, packages: SandboxPac
   return installedImage(cli, tag, signal);
 }
 
-export async function dockerPythonRunner({ cli = "docker", image = defaultSandboxImage }: { cli?: string; image?: string }): Promise<SandboxRunner> {
+export interface DockerSandboxOptions {
+  cli?: string;
+  image?: string;
+  /** Server setting. Only "none" (default) and "bridge" are accepted. */
+  network?: string;
+}
+
+export async function dockerPythonRunner({ cli = "docker", image = defaultSandboxImage, network = "none" }: DockerSandboxOptions): Promise<SandboxRunner> {
+  if (network !== "none" && network !== "bridge") throw new Error("HYPERBOT_SANDBOX_NETWORK must be none or bridge");
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,254}$/.test(image)) throw new Error("Specify an installed Python sandbox image");
   const launcher = await readFile(new URL("../runner/python.py", import.meta.url), "utf8");
   return {
-    id: "docker-python",
+    id: network === "bridge" ? "docker-python-bridge" : "docker-python",
+    supportsNetwork: network === "bridge",
     supportsBash: true,
     supportsPackages: image === defaultSandboxImage,
     async run(request, signal) {
@@ -98,11 +107,11 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
       const started = performance.now();
       try {
         await exec(cli, [
-          "create", "-i", "--name", name, "--pull=never", "--network=none", "--read-only",
+          "create", "-i", "--name", name, "--pull=never", `--network=${network}`, "--read-only",
           "--tmpfs", "/work:rw,nosuid,nodev,noexec,size=32m,mode=1777", "--memory=160m",
           "--memory-swap=160m", "--cpus=1", "--pids-limit=24", "--cap-drop=ALL",
           "--security-opt=no-new-privileges", "--user=10001:10001", "--workdir=/work",
-          "--entrypoint=python3", imageId, "-I", "-c", launcher,
+          "--entrypoint=python3", imageId, "-I", "-c", launcher, network,
         ], { timeout: 8000, maxBuffer: 2048 }).catch(error => {
           throw commandFailure("create", started, error);
         });

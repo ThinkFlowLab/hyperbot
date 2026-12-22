@@ -38,11 +38,18 @@ def main():
     script = ROOT / ("task.sh" if bash else "task.py")
     script.write_text(request["code"], encoding="utf-8")
     command = ["/bin/bash", "--noprofile", "--norc"] if bash else [sys.executable, "-I"]
+    env = {"PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath)), "LANG": "C.UTF-8"}
+    if sys.argv[1:] == ["bridge"]:
+        # Honor Docker client proxy configuration without inheriting the image environment.
+        for key in ("http_proxy", "https_proxy", "no_proxy"):
+            for name in (key, key.upper()):
+                if name in os.environ:
+                    env[name] = os.environ[name]
     with (ROOT / "stdout").open("w+b") as stdout, (ROOT / "stderr").open("w+b") as stderr:
         try:
             process = subprocess.run(
                 [*command, str(script)], cwd=ROOT, timeout=14, stdin=subprocess.DEVNULL,
-                stdout=stdout, stderr=stderr, env={"PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath)), "LANG": "C.UTF-8"},
+                stdout=stdout, stderr=stderr, env=env,
             )
         except subprocess.TimeoutExpired:
             return {"status": "timed_out", "exitCode": None, "stdout": prefix(stdout, 4000), "stderr": prefix(stderr, 2000)}

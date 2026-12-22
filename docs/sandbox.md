@@ -3,8 +3,31 @@
 When local tools are enabled and the installed Docker image `hyperbot-sandbox:python3.12` is available, the platform enables the offline calculation tools by default. The [Python sandbox extension](../examples/python-sandbox-plugin.mjs) also supports explicit per-Bot grants.
 
 - Use `sandbox_python` for calculations over explicitly attached files. Results include bounded stdout, stderr, an exit code, and the staged filenames.
-- Use `sandbox_bash` for offline command-line processing over the same scoped inputs. The default image includes curl. For example, `curl --silent --show-error "file://$PWD/inputs/1-values.csv"` reads a staged file. Use `set -o pipefail` when a pipeline must report a curl error. For public URLs, use a web tool or an authorized Bot computer shell.
+- Use `sandbox_bash` for command-line processing over the same scoped inputs. The default image includes curl. For example, `curl --silent --show-error "file://$PWD/inputs/1-values.csv"` reads a staged file. Use `set -o pipefail` when a pipeline must report a curl error. When offline, use a web tool or an authorized Bot computer shell for public URLs.
 - Use `sandbox_python_file` to deliver one generated file after approval. The resulting file appears in the original run.
+
+## Enable networking on a trusted deployment
+
+The Docker task sandbox defaults to `HYPERBOT_SANDBOX_NETWORK=none`. To allow
+downloads and API requests, set the following on the API server (or in the
+local launcher's `.env`), restart it and start a fresh task.
+
+```dotenv
+HYPERBOT_SANDBOX_NETWORK=bridge
+```
+
+This applies to all Bots using the built-in Docker runner or the example
+Python extension. Embedded hosts can use `dockerPythonSandboxPlugin({ network: "bridge" })`.
+Only `none` and `bridge` are accepted. A tool call cannot change the mode.
+The separate host tool `local_bash` stays offline.
+To verify HTTPS, run `curl -fsS --max-time 8 https://example.com/` in
+`sandbox_bash`. Restore `none` and restart to disable task networking.
+
+Bridge networking can reach internal services and send staged files off the
+host. Enforce destination restrictions outside the container. Docker client
+HTTP(S) proxy and no-proxy settings are visible to networked scripts, so use
+a proxy without embedded secrets. The runner does not forward server API
+keys. The 32 MiB workspace and 14-second script timeout still apply.
 
 ## Reading attached files
 
@@ -39,9 +62,9 @@ The image includes Bash, curl, jq, ripgrep, file, SQLite, ZIP utilities and Popp
 {"packages":{"apt":["tree"],"pip":["six==1.17.0"]},"code":"import six; print(six.__version__)"}
 ```
 
-The Docker provider installs named Debian packages and PyPI wheels in a separate build before starting the offline task. Only the package names enter that build. Later calls in the same task automatically reuse its last successful package set, including after worker resume. An explicit set replaces the previous selection. A fresh task starts with the base image. Docker caches identical environments across tasks. A failed install returns `package_install_failed` with a diagnostic and skips task execution. Providers using a custom base image expose their own capabilities.
+The Docker provider installs named Debian packages and PyPI wheels in a separate build before starting the task. Only the package names enter that build. Later calls in the same task automatically reuse its last successful package set, including after worker resume. An explicit set replaces the previous selection. A fresh task starts with the base image. Docker caches identical environments across tasks. A failed install returns `package_install_failed` with a diagnostic and skips task execution. Providers using a custom base image expose their own capabilities.
 
-The Docker provider uses an already installed Python image with networking disabled, a read-only root filesystem, a bounded temporary working directory, and resource limits. It copies only files authorized for the current run. Inputs are available under `inputs/`, and generated files must be written under `output/`. The container is removed at completion or cancellation.
+The Docker provider uses an already installed Python image with a read-only root filesystem, a bounded temporary working directory, and resource limits. It copies only files authorized for the current run. Inputs are available under `inputs/`, and generated files must be written under `output/`. The container is removed at completion or cancellation.
 
 ### Diagnose an unavailable Docker sandbox
 
