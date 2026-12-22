@@ -243,3 +243,50 @@ test("binary image inspection checks authorization, size and signature before re
   assert.equal(JSON.parse(result.content).text, "custom");
   assert.equal(file.mediaType, "application/octet-stream");
 });
+
+for (const vision of [true, false]) {
+  test(`group image reaches a terminal state with ${vision ? "an aborted vision response" : "a text-only model"}`,
+    { timeout: 65_000 }, async t => {
+      let image, aborted = 0, notice = false;
+      const { url } = await startFakeModel(t, (body, response) => {
+        const tool = body.messages.findLast(message => message.role === "tool");
+        const pixels = body.messages.some(({ content }) => Array.isArray(content)
+          && content.some(part => part.image_url?.url === `data:image/png;base64,${png}`));
+        if (pixels) {
+          aborted++;
+          response.destroy();
+          return;
+        }
+        if (tool) notice = tool.content.includes("The selected model cannot see this image.");
+        const message = !body.stream ? { role: "assistant", content: '{"decision":"respond","effort":"quick","reason":"fixture"}' }
+          : !tool ? { role: "assistant", content: null, tool_calls: [{ id: "group-image", type: "function",
+            function: { name: "read_artifact", arguments: JSON.stringify({ artifact_id: image.id }) } }] }
+            : { role: "assistant", content: notice ? "Cannot view this image." : "Missing notice." };
+        modelReply(response, body, message, { id: randomUUID(), model: "group-image" });
+      });
+      const { client } = await launchStack(t, {
+        model: { name: "group-image", url }, database: ":memory:", profile: "application",
+        tokens: { api: "group-image-owner-fixture", worker: "group-image-worker-fixture" },
+        env: { worker: { HYPERBOT_MODEL_ACCEPTS_IMAGES: vision ? "1" : "0" } },
+      });
+      const bot = await client.createBot("Reader", "Read the image.");
+      const group = await client.createGroup("Images");
+      await client.addGroupMember(group.id, "bot", bot.id);
+      image = await client.uploadArtifact("group.png", new Blob([Buffer.from(png, "base64")]), "photo", group.id);
+      const { runs: [run] } = await client.postGroupMessage(group.id, {
+        input: "What do you see?", artifactIds: [image.id], mentionedBotIds: [bot.id],
+      }, "ask");
+      const done = await client.waitForRun(run.id, undefined, AbortSignal.timeout(40_000));
+      assert.equal(aborted > 0, vision);
+      assert.equal(notice, !vision);
+      if (vision) {
+        assert.equal(done.state, "failed");
+        assert.deepEqual([done.error, done.lastModelFailure], ["execution_failed", "model_transport"]);
+      } else {
+        assert.deepEqual([done.state, done.output], ["succeeded", "Cannot view this image."]);
+      }
+      const page = await client.groupChat(group.id);
+      assert.equal(page.runs.find(entry => entry.run.id === run.id).run.state, done.state);
+      assert.equal(page.messages.filter(message => message.authorKind === "bot").length, vision ? 0 : 1);
+    });
+}
