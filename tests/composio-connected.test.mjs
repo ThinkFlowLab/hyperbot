@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { createApi } from "../packages/http/dist/api.js";
@@ -13,6 +14,8 @@ test("linking GitHub makes private reads available without catalog downloads or 
   const name = "GITHUB_GET_A_PULL_REQUEST";
   const parameters = { owner: "org", repo: "example", pull_number: 14 };
   let toolkit = "github", callback, lists = 0, loads = 0, scope, remote;
+  const write = "GITHUB_CREATE_AN_ISSUE";
+  let request = { name, parameters };
   const calls = [];
   const transport = {
     async resolveToolkitAuth() { return "ac_github"; },
@@ -23,7 +26,10 @@ test("linking GitHub makes private reads available without catalog downloads or 
     },
     async isActive() { return true; },
     async disableAccount() {},
-    async listToolkitTools() { lists++; return [name]; },
+    async listToolkitTools(app) {
+      lists++;
+      return app === "slack" ? ["SLACK_SEND_MESSAGE"] : [name, write, "GITHUB_CREATE_AN_ISSUE_COMMENT"];
+    },
     async loadTool() {
       loads++;
       return { toolkit, description: "Get a PR", parameters: { type: "object", properties: { repo: { type: "string" } } } };
@@ -39,8 +45,8 @@ test("linking GitHub makes private reads available without catalog downloads or 
     runtime: {
       async execute({ runId, tools }) {
         scope = store.toolScope(runId);
-        if (!tools.some(t => t.name === name)) return { protocol: 1, runId, output: "Unavailable" };
-        return { protocol: 1, runId, continuation: "fixture", tools: [{ name, parameters, interruptId: "pr", callId: "get" }] };
+        if (!tools.some(t => t.name === request.name)) return { protocol: 1, runId, output: "Unavailable" };
+        return { protocol: 1, runId, continuation: "fixture", tools: [{ ...request, interruptId: "pr", callId: "get" }] };
       },
       async resume(runId, _, replies) { return { protocol: 1, runId, output: replies[0].content }; },
     } });
@@ -53,8 +59,8 @@ test("linking GitHub makes private reads available without catalog downloads or 
     const run = await client.sendMessage(conversation.id, "Show me PR 14", randomUUID());
     return (await client.waitForRun(run.id, undefined, AbortSignal.timeout(5000))).output;
   }
-  async function connect() {
-    const link = await client.connectToolkit("github");
+  async function connect(app = "github") {
+    const link = await client.connectToolkit(app);
     callback.searchParams.set("connected_account_id", remote);
     callback.searchParams.set("status", "success");
     assert.equal((await fetch(new URL(callback.pathname + callback.search, base))).status, 200);
@@ -70,6 +76,7 @@ test("linking GitHub makes private reads available without catalog downloads or 
   assert.equal(reads({}).length, 6);
   for (const change of [{ groupId: "group" }, { triggerSource: "schedule" }, { userId: "stranger" }, { conversationId: null }]) {
     assert.deepEqual(reads(change), []);
+    assert(!connector.definitions({ ...scope, ...change }).some(tool => tool.binding.startsWith("connected:")));
   }
   toolkit = "other";
   assert.notEqual(await ask(), "Fixture PR");
@@ -77,12 +84,48 @@ test("linking GitHub makes private reads available without catalog downloads or 
   toolkit = "github";
   const second = await connect();
   assert.deepEqual(reads({}), []);
+  assert(!(await client.listConnections()).some(c => c.automaticTools));
   await client.revokeConnection(second);
   const grant = await client.grantConnection(id, { botId: bot.id, tool: name, fixedArguments: { repo: "restricted" } });
   assert.deepEqual(reads({}).filter(o => o.definition.name === name).map(o => o.binding), [grant.id]);
   await client.removeConnectionGrant(id, grant.id);
   assert.equal(await ask(), "Unavailable");
-  await client.revokeConnection(id);
-  assert.deepEqual(reads({}), []);
+  request = { name: "find_github_tools", parameters: { query: "create issue" } };
+  assert.deepEqual(JSON.parse(await ask()).matches, [write, "GITHUB_CREATE_AN_ISSUE_COMMENT"]);
+  request.parameters.query = write;
+  const found = JSON.parse(await ask());
+  assert.equal(found.slug, write);
+  assert.equal(found.parameters.properties.repo.type, "string");
+  const args = { owner: "org", repo: "example", title: "Test" };
+  async function propose(slug) {
+    request = { name: "use_github_tool", parameters: { slug, arguments: args } };
+    const run = await client.sendMessage(conversation.id, "Open an issue", randomUUID());
+    const signal = AbortSignal.timeout(5000);
+    let action;
+    while (!(action = (await client.listActions(run.id))[0])) await sleep(20, undefined, { signal });
+    assert.equal(action.kind, "approval");
+    assert.equal(action.connectionId, id);
+    assert.deepEqual(action.parameters, request.parameters);
+    return action;
+  }
+  async function approve(action) {
+    await client.resolveAction(action.id, { decision: "approve" });
+    await client.waitForRun(action.runId, undefined, AbortSignal.timeout(5000));
+  }
+  await approve(await propose(name)); // Removed private grant cannot be bypassed.
+  await approve(await propose("SLACK_SEND_MESSAGE"));
+  const valid = await propose(write);
   assert.equal(calls.length, 1);
+  await approve(valid);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], [calls[0][0], write, args]);
+  const pending = await propose(write);
+  await client.revokeConnection(id);
+  await assert.rejects(approve(pending));
+  toolkit = "slack";
+  await connect("slack");
+  request = { name: "find_slack_tools", parameters: { query: "send message" } };
+  assert.equal(JSON.parse(await ask()).slug, "SLACK_SEND_MESSAGE");
+  assert.deepEqual(reads({}), []);
+  assert.equal(calls.length, 2);
 });

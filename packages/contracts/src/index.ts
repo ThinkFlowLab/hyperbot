@@ -111,6 +111,7 @@ export interface ConnectorToolkit {
 }
 export interface AppConnection {
   id: string; toolkit: string; status: "active" | "revoked"; connectedAt: string;
+  automaticTools?: boolean;
   remoteRevocation?: "pending" | "confirmed";
 }
 export interface ConnectionLink { id: string; url: string; expiresAt: string; deviceCode?: string }

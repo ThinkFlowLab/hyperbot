@@ -10,8 +10,9 @@ type PendingAction = { id: string; kind: "approval" | "clarification" };
 const actionSelect = `SELECT a.id, c.run_id AS runId, r.bot_id AS botId, c.name AS toolName,
   CASE WHEN c.name = 'computer_request_takeover' THEN 'takeover' ELSE a.kind END AS kind, a.status,
   c.parameters, a.expires_at AS expiresAt, a.resolution, a.resolved_by AS resolvedBy, a.resolved_at AS resolvedAt,
-  g.connection_id AS connectionId FROM action_requests a
-  JOIN tool_calls c ON c.id = a.id JOIN runs r ON r.id = c.run_id LEFT JOIN connector_grants g ON g.id = c.binding`;
+  COALESCE(g.connection_id, account.id) AS connectionId FROM action_requests a
+  JOIN tool_calls c ON c.id = a.id JOIN runs r ON r.id = c.run_id LEFT JOIN connector_grants g ON g.id = c.binding
+  LEFT JOIN connector_accounts account ON account.id = substr(c.binding, 11) AND c.binding GLOB 'connected:*'`;
 export const actionEventKinds = "kind IN ('action.required', 'action.resolved', 'action.expired')";
 
 function decodeAction(row: ActionRow): ActionRequest {

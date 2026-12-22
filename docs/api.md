@@ -72,6 +72,8 @@ Private conversations with a human Bot owner and connection access can use `list
 
 With a discovered catalog and one active GitHub account, the account owner can ask their Bot in a private chat to look up a repository, get or list issues and pull requests, or list changed files. These six reads are available from the next message after linking. They create no persistent grants. A manual private grant or its revocation takes precedence for that operation. Groups, automation, hosted runs, static policies and multiple active GitHub accounts still require explicit grants.
 
+`GET /v1/connections` and `client.listConnections()` return `automaticTools: true` for eligible accounts. In the same private scope, the Bot can search actions with `find_<toolkit>_tools` and request approval with `use_<toolkit>_tool`. Each approval pins one account, action slug and argument object. Public tools, ambiguous accounts and explicit policies use manual grants. Clients should keep manual controls available when the field is absent.
+
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 
 ### Bot models

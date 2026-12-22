@@ -20,6 +20,7 @@ export interface ConnectorGateway extends ScopedToolProvider {
   readonly webhookSecret?: string;
   readonly triggerUpsertBinding: string | null;
   toolkits(options?: { fresh?: boolean }): ConnectorToolkit[] | Promise<ConnectorToolkit[]>;
+  automaticAccount?(toolkit: string, active: { toolkit: string; id: string }[]): string | undefined;
   toolkitTools?(account: AccountRecord): Promise<string[]>;
   resolveToolkitAuth?(toolkit: string): Promise<string | undefined>;
   acceptsToolkitAuth?(toolkit: string, authConfigId: string): boolean;

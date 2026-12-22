@@ -6,6 +6,7 @@ import { ConnectorFailure, platformServices, type BoundTool, type ConnectorTrans
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
+import { actionTools, matchTools } from "./actions.js";
 import { githubLookups } from "./github.js";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
 
@@ -205,20 +206,32 @@ export class ComposioProvider implements ConnectorGateway {
     if (this.canSearchGmail(scope)) tools.unshift({
       definition: { ...gmailLookup, version: this.executionVersion(gmailLookup.version) }, binding: gmailSearchTool,
     });
-    const github = this.connected(scope, "github");
-    if (github) for (const definition of githubLookups) {
-      if (!github.manual.has(definition.name)) tools.push({ binding: github.binding,
+    if (!this.discovery || scope.hostExecution || !this.canRequestConnector(scope)) return tools;
+    const active = this.store.connections.list(scope.userId).filter(a => a.status === "active");
+    for (const toolkit of new Set(active.map(a => a.toolkit))) {
+      const link = this.connected(scope, toolkit, active);
+      if (!link) continue;
+      const offers = actionTools(toolkit);
+      if (toolkit === "github") offers.push(...githubLookups.filter(tool => !link.manual.has(tool.name)));
+      for (const definition of offers) tools.push({ binding: link.binding,
         definition: { ...definition, version: this.executionVersion(definition.version) } });
     }
     return tools;
   }
 
-  private connected(scope: ToolScope, toolkit: string) {
-    if (!this.discovery || this.policy.has(toolkit) || scope.hostExecution || !this.canRequestConnector(scope)) return;
-    const accounts = this.store.connections.list(scope.userId).filter(a => a.toolkit === toolkit && a.status === "active");
+  automaticAccount(toolkit: string, active: { toolkit: string; id: string }[]) {
+    if (!this.discovery || this.policy.has(toolkit) || !/^[a-z0-9][a-z0-9_-]{0,52}$/.test(toolkit)) return;
+    const accounts = active.filter(a => a.toolkit === toolkit);
     if (accounts.length !== 1) return;
     const account = this.store.connections.account(accounts[0].id);
-    if (!account || account.authConfigId === publicConnectorAuthConfigId) return;
+    if (account && account.authConfigId !== publicConnectorAuthConfigId) return account.id;
+  }
+
+  private connected(scope: ToolScope, toolkit: string, active?: { toolkit: string; id: string }[]) {
+    if (scope.hostExecution || !this.canRequestConnector(scope)) return;
+    const id = this.automaticAccount(toolkit, active ?? this.store.connections.list(scope.userId).filter(a => a.status === "active"));
+    const account = id && this.store.connections.account(id);
+    if (!account || account.userId !== scope.userId || account.status !== "active") return;
     return { account, binding: "connected:" + account.id,
       manual: this.store.connections.privateToolHistory(account.id, scope.botId) };
   }
@@ -301,21 +314,41 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   private async executeConnected(tool: BoundTool, input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    const slug = tool.definition.name;
-    const definition = githubLookups.find(d => d.name === slug);
+    const toolkit = this.store.connections.account(tool.binding.slice("connected:".length))?.toolkit;
+    if (!toolkit) throw new Error("Connected account unavailable");
+    const [find, use] = actionTools(toolkit);
+    const direct = toolkit === "github" ? githubLookups.find(d => d.name === tool.definition.name) : undefined;
+    const definition = direct ?? [find, use].find(d => d.name === tool.definition.name);
+    const slug = direct?.name ?? String(input.slug ?? "");
     const load = () => {
       const scope = this.store.toolScope(context.runId);
       if (!scope || scope.userId !== context.userId || scope.appId !== context.appId || scope.botId !== context.botId
         || scope.conversationId !== context.conversationId || !this.canRequestConnector(context)) return;
-      const link = this.connected(scope, "github");
-      return link && link.binding === tool.binding && !link.manual.has(slug) ? link.account : undefined;
+      const link = this.connected(scope, toolkit);
+      return link && link.binding === tool.binding && !link.manual.has(slug) ? link : undefined;
     };
-    const account = load();
-    if (!account || !definition || definition.effect !== tool.definition.effect
+    const link = load();
+    if (!link || !definition || definition.effect !== tool.definition.effect
       || this.executionVersion(definition.version) !== tool.definition.version
       || !new Ajv({ strict: false }).validate(definition.parameters, input)) throw new Error("Connected tool unavailable");
+    const { account, manual } = link;
     const transport = this.transport;
     const allowed = () => !!load() && this.transport === transport;
+    if (!direct) {
+      const tools = (await this.toolkitTools(account)).filter(name => /^[A-Z][A-Z0-9_]{0,255}$/.test(name)
+        && !manual.has(name) && this.effect(toolkit, name) === "write");
+      if (!allowed()) throw new Error("Connected tool unavailable");
+      if (definition === find) {
+        const matches = matchTools(tools, String(input.query));
+        if (matches.length !== 1) return { content: JSON.stringify({ matches }) };
+        const schema = await transport.loadTool(matches[0]).catch(() => undefined);
+        if (schema?.toolkit !== toolkit || !allowed()) throw new Error("Connected tool unavailable");
+        const content = JSON.stringify({ slug: matches[0], parameters: schema.parameters });
+        return { content: (transport.redact?.(content) ?? content).slice(0, 16000).toWellFormed() };
+      }
+      if (!tools.includes(slug) || !isObject(input.arguments)) throw new Error("Connected tool unavailable");
+      input = input.arguments;
+    }
     const schema = await transport.loadTool(slug).catch(() => undefined);
     if (schema?.toolkit !== account.toolkit || schema.parameters.type !== "object"
       || !new Ajv({ strict: false }).validate(schema.parameters, input) || !allowed()) throw new Error("Connected tool unavailable");

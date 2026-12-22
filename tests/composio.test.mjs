@@ -689,7 +689,7 @@ test("connector tools reject groups, automation and stale scopes without creatin
   let calls = 0;
   const store = { ownsBot: (_, user) => user === "owner", toolScope: () => live,
     access: { isHuman: user => user !== "service", canUse: ctx => !ctx.appId },
-    connections: { scopedGrants: () => [], list: () => [{ status: "active", toolkit: "mail", id: "sensitive" }] } };
+    connections: { scopedGrants: () => [], account: () => undefined, list: () => [{ status: "active", toolkit: "mail", id: "sensitive" }] } };
   const gateway = new ComposioProvider(store, {
     async listToolkits() { return [{ slug: "mail", name: "sensitive", authMode: "key", keyUrl: "https://sensitive.test/",
       description: "sensitive", accessToken: "sensitive" }]; },

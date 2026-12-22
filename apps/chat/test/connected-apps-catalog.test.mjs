@@ -162,6 +162,8 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   assert.equal((await shown(panel)).length, 4);
 
   // Direct Connect on an OAuth app shows the pending authorization panel.
+  let toolRequests = 0;
+  page.on("request", (request) => { if (/\/api\/connections\/[^/]+\/tools$/.test(new URL(request.url()).pathname)) toolRequests++; });
   const posted = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/connections") posted.push(request.postDataJSON());
@@ -173,7 +175,10 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await state.applyLink();
   await panel.getByRole("button", { name: "Refresh after authorizing" }).click();
   await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
-  await panel.getByRole("button", { name: /Grant repository and issue reads/ }).waitFor();
+  await panel.getByText(/Ask your Bot about repositories, issues or pull requests/).waitFor();
+  assert.equal(await panel.locator("[data-account] details[open]").count(), 0);
+  assert.equal(toolRequests, 0);
+  assert.equal((await state.sdk.listConnections())[0].automaticTools, true);
   await panel.getByRole("button", { name: "Back to apps" }).click();
   await row(panel, "github").getByRole("button", { name: "Manage GitHub" }).waitFor();
   assert.equal(await row(panel, "github").locator("[data-connect-app]").isEnabled(), true);
@@ -210,10 +215,8 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   const githubAccount = panel.locator("[data-account]").filter({ has: page.getByRole("heading", { name: "github", exact: true }) });
 
   // Grant Bot tool access fetches /tools only after expanding, then Revoke tool.
-  let toolRequests = 0;
-  page.on("request", (request) => { if (/\/api\/connections\/[^/]+\/tools$/.test(new URL(request.url()).pathname)) toolRequests++; });
   assert.equal(toolRequests, 0);
-  await githubAccount.getByText("Grant Bot tool access").click();
+  await githubAccount.getByText("Manage group access and restrictions").click();
   const read = githubAccount.getByRole("button", { name: /Grant repository and issue reads/ });
   await read.waitFor();
   const accountId = await githubAccount.getAttribute("data-account");

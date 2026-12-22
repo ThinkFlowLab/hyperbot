@@ -977,7 +977,12 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     accounts.innerHTML = (active.length ? active.map((account) => '<section class="settings-section" data-account="' + h(account.id) + '" data-toolkit="' + h(account.toolkit) + '">'
       + '<div class="desktop-bar"><h3>' + h(account.toolkit) + '</h3>'
       + '<button type="button" data-disconnect="' + h(account.id) + '">Disconnect account</button></div>'
-      + (bots.length ? '<details><summary>Grant Bot tool access</summary><form data-grant="' + h(account.id) + '">'
+      + (account.automaticTools ? '<p class="muted" data-automatic-tools>'
+        + (account.toolkit === "github" ? 'Ask your Bot about repositories, issues or pull requests in private chat. Other actions need your approval.'
+          : 'Ask your Bot in private chat. Review each action before it runs.')
+        + ' Group chats need separate access.</p>' : "")
+      + (bots.length ? '<details><summary>' + (account.automaticTools ? "Manage group access and restrictions" : "Grant Bot tool access")
+        + '</summary><form data-grant="' + h(account.id) + '">'
         + '<div class="form-row"><label>Bot<select name="botId" required>' + choiceOptions(bots) + '</select></label>'
         + '<label>Scope<select name="groupId">' + choiceOptions(groups, '<option value="">Private</option>') + '</select></label></div>'
         + '<p role="status" class="muted" data-tool-status>Loading available tools…</p>'
@@ -1061,7 +1066,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         }
       }
       details.ontoggle = () => { if (details.open && !requested) void showTools(); };
-      if (newAccountId === id) details.open = true;
+      if (newAccountId === id && !section.querySelector("[data-automatic-tools]")) details.open = true;
       retryTools.onclick = () => void showTools();
       grant.onsubmit = (event) => {
         event.preventDefault();

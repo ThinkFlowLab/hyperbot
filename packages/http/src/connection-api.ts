@@ -55,7 +55,10 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
 
   app.get("/v1/connections", async (request, reply) => {
     if (!canAccess(request)) return issue(reply, 403, "scope_required");
-    return connections.list(request.principal.userId);
+    const accounts = connections.list(request.principal.userId);
+    const active = accounts.filter(account => account.status === "active");
+    return accounts.map(account => account.status === "active" && connector.automaticAccount?.(account.toolkit, active) === account.id
+      ? { ...account, automaticTools: true } : account);
   });
 
   app.get<{ Params: { id: string } }>("/v1/connections/link/:id", async (request, reply) => {
