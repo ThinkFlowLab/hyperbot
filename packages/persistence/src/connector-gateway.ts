@@ -3,8 +3,8 @@ import type { ConnectorTransport, ScopedToolProvider, ToolScope } from "@hyperbo
 import { pluginService } from "@hyperbot/runtime";
 import type { AccountRecord } from "./connections.js";
 
-export interface ConnectorToolkitPolicy {
-  authConfigId: string;
+export interface ConnectorToolkitPolicy extends Pick<ConnectorToolkit, "authMode" | "keyUrl" | "authStatus"> {
+  authConfigId?: string;
   tools: Record<string, "read" | "write">;
   triggers: string[];
 }
