@@ -34,7 +34,6 @@ from worker_protocol import HistoryCostReply
 from tool_effect_policy import tool_effect_scope
 from worker_protocol import (
     AgentHostGrant, AnswerFrame, AttachmentReadReply, AttachmentReadRequest, CompactContextReply, CompactContextRequest, Continuation, ErrorFrame, ExecutionRequest, HealthReply, OutputFrame, PauseFrame,
-    MemoryConsolidationReply, MemoryConsolidationRequest,
     MemoryExtractionReply, MemoryExtractionRequest, MemoryRecallReply, MemoryRecallRequest, MemoryReviewReply, MemoryReviewRequest,
     McpDiscoverRequest, McpDiscoverReply, McpCallRequest, McpCallReply, ModelCatalogReply, ModelSelection,
     ResumeRequest, RunRequest, SkillDiscoveryRequest, SkillDiscoveryReply, SkillLoadRequest, SkillLoadReply,
@@ -719,7 +718,6 @@ class WorkerHandler(BaseHTTPRequestHandler):
             "/internal/v1/history-cost": (ExecutionRequest, None),
             "/internal/v1/compact-context": (CompactContextRequest, None),
             "/internal/v1/extract-memory": (MemoryExtractionRequest, None),
-            "/internal/v1/consolidate-memory": (MemoryConsolidationRequest, None),
             "/internal/v1/review-memory": (MemoryReviewRequest, None),
             "/internal/v1/recall-memory": (MemoryRecallRequest, None),
             "/internal/v1/discover-skills": (SkillDiscoveryRequest, None),
@@ -795,11 +793,6 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 operation = extract_preferences(request, self.runtime.selected_name(request.model), self.runtime.api_base, self.runtime.api_key)
                 indices, aliases = self.await_worker(asyncio.wait_for(operation, timeout=25), 26)
                 response = MemoryExtractionReply(protocol=1, runId=request.runId, indices=indices, aliases=aliases)
-            elif isinstance(request, MemoryConsolidationRequest):
-                from memory_extraction import consolidate
-                operation = consolidate(request, self.runtime.selected_name(request.model), self.runtime.api_base, self.runtime.api_key)
-                observations = self.await_worker(asyncio.wait_for(operation, timeout=18), 19)
-                response = MemoryConsolidationReply(protocol=1, runId=request.runId, observations=observations)
             elif isinstance(request, MemoryReviewRequest):
                 from memory_extraction import review_preference
                 operation = review_preference(request, self.runtime.selected_name(request.model), self.runtime.api_base, self.runtime.api_key)

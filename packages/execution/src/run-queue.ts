@@ -855,23 +855,6 @@ export class Queue {
         this.store.parkHostTool!(run, call.id, parseHostWait({ ...approval, kind: "approval" }));
         return "waiting";
       }
-      const consolidate = this.runtime.consolidateMemory?.bind(this.runtime);
-      const state = this.agentState;
-      if (offer.kind === "scoped" && offer.provider.usesMemoryConsolidation && offer.definition.effect === "read"
-        && state && consolidate && context.conversationId && !context.groupId && !context.hostExecution && !context.triggerSource) {
-        let used = false;
-        context.consolidateMemory = async (topic, evidence) => {
-          signal.throwIfAborted();
-          if (used || !this.store.toolScope(run.id)) throw new Error("Consolidation unavailable");
-          used = true;
-          const budget = state.openBudget({ claim: run, purpose: "memory_consolidation" });
-          try {
-            return await consolidate(topic, evidence, signal, this.store.runModel(run.id), budget.grant);
-          } finally {
-            budget.close();
-          }
-        };
-      }
       const result = await withDeadline(this.registry.execute(offer, call.parameters, context), signal);
       signal.throwIfAborted();
       if (!this.store.toolContext(run.id, call.id, signal)) throw new Error("Run permission was removed");

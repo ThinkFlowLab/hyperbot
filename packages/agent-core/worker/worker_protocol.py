@@ -162,28 +162,6 @@ class MemoryReviewReply(RunRequest):
     index: int | None = Field(default=None, ge=0, le=7)
 
 
-class MemoryEvidence(ProtocolModel):
-    mentionedAt: str = Field(min_length=1, max_length=40)
-    text: str = Field(min_length=1, max_length=640)
-
-
-class MemoryObservation(ProtocolModel):
-    relation: Literal["repeated", "change", "conflict", "related"]
-    summary: str = Field(min_length=1, max_length=280)
-    sources: list[Annotated[int, Field(ge=0, le=11)]] = Field(min_length=2, max_length=12)
-
-
-class MemoryConsolidationRequest(RunRequest):
-    model: ModelSelection | None = None
-    usageHost: ModelBudgetGrant
-    topic: str = Field(min_length=1, max_length=512)
-    evidence: list[MemoryEvidence] = Field(min_length=2, max_length=12)
-
-
-class MemoryConsolidationReply(RunRequest):
-    observations: list[MemoryObservation] = Field(max_length=5)
-
-
 class MemoryRecallRequest(RunRequest):
     query: str = Field(max_length=8_192)
     documents: list[Annotated[str, Field(max_length=1_536)]] = Field(min_length=1, max_length=128)
@@ -715,7 +693,6 @@ HOST_REPLIES = {
 
 WIRE_MODELS = {model.__name__: model for model in (
     RunRequest, ExecutionRequest, ToolCatalogEntry, Continuation, ResumeRequest, HealthReply, ModelCatalogReply, HistoryCostReply, CompactContextRequest, CompactContextReply,
-    MemoryConsolidationRequest, MemoryConsolidationReply,
     MemoryExtractionRequest, MemoryExtractionReply, MemoryReviewRequest, MemoryReviewReply, MemoryRecallRequest, MemoryRecallReply,
     SkillDiscoveryRequest, SkillDiscoveryReply, SkillLoadRequest, SkillLoadReply, AttachmentReadRequest, AttachmentReadReply, WebpageReadRequest, WebpageReadReply,
     McpDiscoverRequest, McpDiscoverReply, McpCallRequest, McpCallReply, McpResourceDiscoverRequest,
