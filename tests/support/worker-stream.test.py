@@ -149,6 +149,12 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                                                      response=httpx.Response(code))
             self.assertEqual(model_failure_reason(wrapper), f"model_http_{code}")
 
+    def test_completion_reserve_adjusts_only_the_current_route(self):
+        from model_window import effective_window
+        self.assertEqual(effective_window(32768, 16384) * 4 // 5, 16384)
+        for value in (None, 0, 1000, True, "8192", 100000):
+            self.assertEqual(effective_window(32768, value), 32768)
+
     def test_deepseek_defaults_and_credential_scope(self):
         self.assertEqual(worker.model_settings({"DEEPSEEK_API_KEY": "official"}),
                          ("deepseek-flash", "https://api.deepseek.com", "official", True))

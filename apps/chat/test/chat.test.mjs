@@ -1046,7 +1046,6 @@ test("chat adapts when schedules and Bot memory are disabled separately from web
   assert.equal((await fetch(new URL(callback.pathname + callback.search, address))).status, 200);
   await refreshLink.click();
   await connections.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
-  await connections.locator("[data-show-accounts]").click();
   await connections.getByRole("button", { name: "Disconnect account", exact: true }).waitFor();
   assert.equal(await authorizeLink.count(), 0);
   assert.equal((await sdk.listConnections()).filter(({ status }) => status === "active").length, 1);

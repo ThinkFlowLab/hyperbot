@@ -28,8 +28,8 @@ configure_log_config({"level": logging.CRITICAL + 1, "output": [], "interface_ou
 
 from openjiuwen.core.runner.callback import decorator as callback_decorator, framework as callback_framework
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
-from model_window import model_window
 from visible_reply import VisibleReply, visible_text
+from model_window import effective_window, model_window
 from history_prefix import fixed_cost
 from worker_protocol import HistoryCostReply
 from tool_effect_policy import tool_effect_scope
@@ -188,7 +188,7 @@ class JiuwenRuntime:
             self.default_model = ModelSelection(id=model_name, acceptsImages=accepts_images)
         except ValueError:
             self.default_model = None
-        self.model_windows: dict[str, int] = {}
+        self.model_windows: dict[str, tuple[int, int | None]] = {}
         self.model_catalog_lock = asyncio.Lock()
         self.model_catalog_cache: tuple[float, ModelCatalogReply] | None = None
         self.worker_id = uuid4().hex
@@ -240,7 +240,8 @@ class JiuwenRuntime:
                 continue
             capacity = entry.get("context_length", entry.get("context_window"))
             if type(capacity) is int and 0 < capacity <= 2**53 - 1:
-                windows[model_id] = capacity
+                output = entry.get("max_tokens", entry.get("max_completion_tokens"))
+                windows[model_id] = (capacity, output if type(output) is int else None)
             if model_id in models:
                 continue
             try:
@@ -258,7 +259,8 @@ class JiuwenRuntime:
 
     def context_window(self, model):
         name = self.selected_name(model)
-        return model_window(name, self.model_windows.get(model.id if model else self.model_name))
+        capacity, output = self.model_windows.get(model.id if model else self.model_name, (None, None))
+        return effective_window(model_window(name, capacity), output)
 
     def lookup_receipt(self, execution_id: str) -> ExecutionReceipt | None:
         packed = self.packed.get(execution_id)

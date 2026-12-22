@@ -12,8 +12,8 @@ from urllib.parse import urlparse
 
 import httpx
 from openjiuwen.core.context_engine.context.context_utils import ContextUtils
-from model_window import model_window
 from visible_reply import visible_text
+from model_window import effective_window, model_window
 from openjiuwen.harness.persistent_agent.schema.protocol import TEXT_MAX_CHARS
 from openjiuwen.core.foundation.llm import (
     OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA, ModelClientConfig, ModelRequestConfig, ToolMessage, UserMessage,
@@ -205,6 +205,30 @@ def measured_cache(metadata):
     return {}
 
 
+def context_overflow(error):
+    # Inspect only the structured provider payload, never the outer exception text.
+    body = getattr(error, "body", None)
+    if body is None and isinstance(error, httpx.HTTPStatusError):
+        try:
+            if len(error.response.content) <= 16_384:
+                body = error.response.json()
+        except (ValueError, httpx.ResponseNotRead, RecursionError):
+            return False
+    if isinstance(body, dict):
+        body = body.get("error", body)
+    if not isinstance(body, dict):
+        return False
+    if body.get("code") in ("context_length_exceeded", "context_window_exceeded", "input_too_long"):
+        return True
+    message = body.get("message")
+    if not isinstance(message, str) or body.get("code") == "rate_limit_exceeded":
+        return False
+    text = message[:2048].lower()
+    return ("maximum context length" in text or "context window exceeded" in text
+            or "too many tokens in this context" in text or "too many tokens in the request" in text
+            or text.strip(" .") == "too many tokens")
+
+
 def model_failure_reason(error):
     """Retain a bounded category through Agent Core wrappers, never provider text."""
     seen = set()
@@ -214,6 +238,8 @@ def model_failure_reason(error):
         if isinstance(error, httpx.HTTPStatusError):
             status = error.response.status_code
         if type(status) is int and 400 <= status <= 599:
+            if status in (400, 429) and context_overflow(error):
+                return "model_context_overflow"
             return f"model_http_{status}"
         if isinstance(error, (TimeoutError, httpx.TimeoutException)):
             return "model_timeout"
@@ -496,6 +522,7 @@ def persistent_spec(request, system, model_name, api_base, api_key, native_group
         limit = ((capacity or model_window(model_name) or ContextUtils.resolve_context_max(model_name))
                  if request.nativeWindowTokens == "auto"
                  else request.nativeWindowTokens)
+        limit = effective_window(limit, model.model_request_config.max_tokens)
         window = {
             "enabled_features": {"construction", "window_management"},
             "context_engine_config": {"context_window_tokens": limit},
