@@ -493,7 +493,7 @@ export type RunEvent = {
 export type ExecutionEvent = { id: number; runId: string; attempt: number; at: string } & (
   | { type: "run.state_changed"; state: RunState; error?: string; failureStage?: RunFailureStage }
   | { type: "tool.state_changed"; callId: string; modelToolCallId: string; name: string;
-      status: "pending" | "ready" | "executing" | "complete" | "denied" | "failed" | "unknown" }
+      status: "pending" | "ready" | "executing" | "complete" | "denied" | "failed" | "unknown" | "skipped" }
   | { type: "tool.waiting"; wait: HostToolWait }
   | { type: "tool.wait_resolved"; callId: string; ok: boolean }
   | { type: "model.call_started" | "model.call_denied"; executionId: string; callId: string;

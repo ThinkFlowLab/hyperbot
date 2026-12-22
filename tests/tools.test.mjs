@@ -211,6 +211,7 @@ test("uncertain writes are persisted once and never replayed", async (t) => {
     runtime: {
       execute: async ({ runId }) => ({ protocol: 1, runId, continuation: "deadbeef", tools: [
         { interruptId: "approval-1", callId: "call-1", name: "write_once", parameters: { value: "approved" } },
+        { interruptId: "approval-2", callId: "call-2", name: "write_once", parameters: { value: "sibling" } },
       ] }),
       resume: async () => { resumes++; throw new Error("Must not resume an uncertain write"); },
       discard: async () => { discarded++; },
@@ -225,9 +226,15 @@ test("uncertain writes are persisted once and never replayed", async (t) => {
   await client.setBotTool(bot.id, "write_once", true);
   const run = await client.createRun(bot.id, "write", randomUUID());
   const action = await pending(client, run.id, "approval");
+  const [sibling] = (await client.listActions(run.id)).filter(item => item.id !== action.id);
+  await client.resolveAction(sibling.id, { decision: "approve" });
   await client.resolveAction(action.id, { decision: "approve" });
   assert.equal((await client.waitForRun(run.id, undefined, AbortSignal.timeout(6_000))).error, "tool_outcome_unknown");
   await client.resolveAction(action.id, { decision: "approve" });
+  const events = await Array.fromAsync(client.executionEvents(run.id));
+  const states = events.filter(e => e.type === "tool.state_changed" && e.modelToolCallId === "call-2");
+  assert.deepEqual(states.map(e => e.status), ["pending", "ready", "skipped"]);
+  assert.equal(store.actions.get(sibling.id).status, "approved");
   assert.deepEqual([writes, resumes, discarded], [1, 0, 1]);
 });
 

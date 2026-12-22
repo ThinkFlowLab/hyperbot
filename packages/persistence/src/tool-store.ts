@@ -16,7 +16,7 @@ export interface ToolCallRecord {
   effect: ToolDefinition["effect"] | null;
   binding: string | null;
   parameters: Record<string, unknown>;
-  status: "ready" | "pending" | "executing" | "complete" | "denied" | "failed" | "unknown";
+  status: "ready" | "pending" | "executing" | "complete" | "denied" | "failed" | "unknown" | "skipped";
   content: string | null;
   imageRef: string | null;
   hostApproval?: boolean;
@@ -162,7 +162,8 @@ export class ToolStore {
 
   interrupt(runId: string): void {
     this.db.prepare(`
-      UPDATE tool_calls SET status = CASE WHEN status = 'executing' THEN 'unknown' ELSE 'denied' END
+      UPDATE tool_calls SET status = CASE WHEN status = 'executing' THEN 'unknown'
+        WHEN status = 'ready' THEN 'skipped' ELSE 'denied' END
       WHERE run_id = ? AND status IN ('pending', 'ready', 'executing')
     `).run(runId);
     this.clearPause(runId);
