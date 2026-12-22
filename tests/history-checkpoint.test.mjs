@@ -17,12 +17,12 @@ async function setup(t, count, respond, { route = "small", dedicated, output, ca
     const text = body.messages.map(m => m.content).join("\n");
     if (text.includes("Respond with TEXT ONLY")) {
       helpers.push({ model: body.model, text, cap: body.max_tokens });
-      return respond(text, helpers.length);
+      return respond(text, helpers.length, body.max_tokens);
     }
     main.push({ model: body.model, text });
     return answer("Ready");
   }, { workerEnv: { HYPERBOT_MODEL: route },
-    models: ["small", "wide", "wide-2"].map(id => ({ id, context_window: id === "small" ? 8192 : 1048576 })),
+    models: ["small", "deepseek-flash", "wide", "wide-2"].map(id => ({ id, context_window: id.startsWith("wide") ? 1048576 : 8192 })),
     async configure(options) {
       database = options.database;
       const store = new Store(database);
@@ -58,6 +58,45 @@ async function setup(t, count, respond, { route = "small", dedicated, output, ca
 }
 
 const keep = text => answer(text.includes("Q89") ? "Project code Q89" : "Missing");
+
+test("8K reasoning checkpoints retry a truncated batch without losing the source or advancing the cursor", { timeout: 35000 }, async t => {
+  const { helpers, main, send, query } = await setup(t, 10, (text, i, cap) =>
+    i === 2 || cap < 1800 ? { ...answer("BAD-PARTIAL"), finishReason: "length" } : keep(text),
+    { route: "deepseek-flash", output: i => "Record-" + i + " " + "x".repeat(7800) });
+  const result = await send();
+  assert.equal(result.fallbackFrom, undefined);
+  assert.ok(helpers.length >= 3);
+  assert.ok(helpers[2].text.length < helpers[1].text.length);
+  assert.doesNotMatch(helpers[2].text, /START-SRC|BAD-PARTIAL/);
+  assert.match(helpers[2].text, /Project code Q89/);
+  for (const { text, cap } of helpers) assert.ok(Math.ceil(Buffer.byteLength(text) / 3) + cap <= 8192);
+  assert.match(main.at(-1).text, /Q89/);
+  const completed = [...helpers.filter((_, i) => i !== 1), ...main].map(h => h.text).join("\n");
+  assert.doesNotMatch(completed, /BAD-PARTIAL/);
+  for (let i = 0; i < 10; i++) assert.ok(completed.includes("Record-" + i + " "));
+  assert.equal(query("SELECT count(*) AS n FROM agent_model_calls WHERE purpose='context_compaction' AND usage IS NOT NULL").n, helpers.length);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 0);
+});
+
+test("persistent 8K truncation spends at most one retry and never publishes partial text", { timeout: 35000 }, async t => {
+  const { helpers, main, send, query } = await setup(t, 10, () =>
+    ({ ...answer("BAD-PARTIAL"), finishReason: "length" }), { route: "deepseek-flash" });
+  assert.equal((await send()).fallbackFrom?.id, "agent-core-full-compact");
+  assert.equal(helpers.length, 2);
+  assert.match(helpers[1].text, /START-SRC/);
+  assert.doesNotMatch(helpers[1].text + main.at(-1).text, /BAD-PARTIAL/);
+  assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 0);
+});
+
+test("a truncated 8K checkpoint cannot spend the main reply's reserved call on a retry", { timeout: 35000 }, async t => {
+  const { helpers, main, send, query } = await setup(t, 10, () =>
+    ({ ...answer("BAD-PARTIAL"), finishReason: "length" }), { route: "deepseek-flash", cap: 2 });
+  assert.equal((await send()).fallbackFrom?.id, "agent-core-full-compact");
+  assert.equal(helpers.length, 1);
+  assert.equal(main.length, 1);
+  assert.doesNotMatch(main[0].text, /BAD-PARTIAL/);
+  assert.equal(query("SELECT count(*) AS n FROM agent_model_calls WHERE purpose='context_compaction' AND denied=1").n, 1);
+});
 
 test("a truncated second batch cannot publish a digest and restarts resume the complete prefix", { timeout: 35000 }, async t => {
   const { stack, helpers, main, send, query } = await setup(t, 10, (text, i) =>

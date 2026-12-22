@@ -160,7 +160,13 @@ export class RollingSummary implements ContextCompressor {
     // Keep the most recent exchange even if that leaves less digest space.
     const reserve = this.checkpoint ? summaryBudget + 32 : 128;
     let protectedTail = this.recent.compact(tail, budget - reserve);
-    if (!protectedTail.length && this.checkpoint) protectedTail = this.recent.compact(tail.slice(-1), budget - 128);
+    if (this.checkpoint && protectedTail.length < this.minimumRecentTurns) {
+      // The digest maximum is not a fixed cost. Prioritize the requested
+      // exchanges while leaving at least 1 KiB for a smaller checkpoint.
+      const requested = tail.slice(-this.minimumRecentTurns);
+      protectedTail = this.recent.compact(requested, budget - Math.min(reserve, 1024 + 32));
+      if (!protectedTail.length) protectedTail = this.recent.compact(requested.slice(-1), budget - 128);
+    }
     while (keep.length < protectedTail.length && (keep.length < this.minimumRecentTurns ||
         estimateContextTokens(materializeContext(tail, keep)) < floor)) {
       keep.unshift(protectedTail[protectedTail.length - keep.length - 1]!);
@@ -168,7 +174,7 @@ export class RollingSummary implements ContextCompressor {
     // Prefer a complete exchange over a digest when even the header cannot fit.
     if (!keep.length && exact.length) return exact;
     const retained = estimateContextTokens(materializeContext(history, keep));
-    const target = retained + 128 <= softTarget ? softTarget : budget;
+    const target = retained + reserve <= softTarget ? softTarget : budget;
     // Validate the entire saved prefix before bounding the raw helper batch.
     // A verified digest remains one message even after hundreds of exchanges.
     const prefix = newer.slice(0, newer.length - keep.length);
