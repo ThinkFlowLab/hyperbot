@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import type { ScheduleCadence } from "@hyperbot/contracts";
+import type { ScheduleCadence, Schedule } from "@hyperbot/contracts";
 import { field, issue, requestKey, value } from "./http.js";
 import { validWallClock } from "@hyperbot/persistence/schedules";
 import type { RuntimeStore } from "@hyperbot/persistence";
@@ -36,9 +36,46 @@ export function registerScheduleApi(app: FastifyInstance, store: RuntimeStore, w
       && (!record.groupId || principal.scopes.includes("groups")) ? record : undefined;
   }
 
-  app.get<{ Querystring: { includeLatest?: string } }>("/v1/schedules", async ({ principal, query }, reply) => {
+  function checkable(id: string, request: FastifyRequest) {
+    const rule = owned(id, request);
+    return rule && rule.appId === request.principal.appId && store.access.isHuman(rule.userId)
+      && store.canConfigureAutomation(request.principal, rule.botId, rule) ? rule : undefined;
+  }
+
+  function describe(schedule: Schedule, request: FastifyRequest) {
+    const monitor = schedules.monitor;
+    if (!monitor) return schedule;
+    const configured = monitor.status(schedule.id);
+    if (!monitor.sources && !configured) return schedule;
+    const rule = checkable(schedule.id, request);
+    if (!rule) return schedule;
+    const available = [...(monitor.sources?.allowed(rule).keys() ?? [])];
+    return { ...schedule, check: { available, configured } };
+  }
+
+  app.post<{ Params: { id: string } }>("/v1/schedules/:id/check/test", async (request, reply) => {
+    const rule = checkable(request.params.id, request);
+    const reads = value(request.body, "reads");
+    if (!rule) return issue(reply, 404, "schedule_not_found");
+    if (!Array.isArray(reads)) return issue(reply, 400, "invalid_schedule_check");
+    try { return schedules.monitor.preview(rule, reads); }
+    catch { return issue(reply, 400, "invalid_schedule_check"); }
+  });
+  app.put<{ Params: { id: string } }>("/v1/schedules/:id/check", async (request, reply) => {
+    const rule = checkable(request.params.id, request);
+    if (!rule) return issue(reply, 404, "schedule_not_found");
+    if (value(request.body, "approved") !== true) return issue(reply, 403, "check_approval_required");
+    const reads = value(request.body, "reads");
+    if (reads !== null && !Array.isArray(reads)) return issue(reply, 400, "invalid_schedule_check");
+    try { schedules.monitor.configure(rule, reads); }
+    catch { return issue(reply, 400, "invalid_schedule_check"); }
+    return describe(schedules.view(rule), request);
+  });
+
+  app.get<{ Querystring: { includeLatest?: string } }>("/v1/schedules", async (request, reply) => {
+    const { principal, query } = request;
     if (!principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");
-    const rules = schedules.list(principal.userId, principal.scopes.includes("groups"));
+    const rules = schedules.list(principal.userId, principal.scopes.includes("groups")).map(rule => describe(rule, request));
     return query.includeLatest === "1" ? store.withLatestAutomation("schedule", rules, principal) : rules;
   });
   async function create({ body, principal, headers }: Pick<FastifyRequest, "body" | "principal" | "headers">, reply: FastifyReply) {

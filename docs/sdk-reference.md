@@ -75,6 +75,8 @@ listSchedules(options?: { includeLatest?: boolean; }): Promise<Schedule[]>;
 updateSchedule(id: string, edit: ScheduleEdit, key?: string): Promise<Schedule>;
 deleteSchedule(id: string, key?: string): Promise<void>;
 setScheduleEnabled(id: string, enabled: boolean): Promise<Schedule>;
+testScheduleCheck(id: string, reads: string[]): Promise<{ wake: boolean; summary: string; }>;
+setScheduleCheck(id: string, reads: string[] | null, approved: true): Promise<Schedule>;
 scheduleHistory(id: string): Promise<ScheduleOccurrence[]>;
 runScheduleNow(id: string, key: string): Promise<ScheduleOccurrence>;
 ```

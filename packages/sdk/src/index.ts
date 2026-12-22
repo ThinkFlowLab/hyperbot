@@ -295,6 +295,16 @@ export class HyperbotClient {
     return await this.readJson<Schedule>(response);
   }
 
+  testScheduleCheck(id: string, reads: string[]): Promise<{ wake: boolean; summary: string }> {
+    return this.request(`/v1/schedules/${encodeURIComponent(id)}/check/test`, { reads });
+  }
+
+  async setScheduleCheck(id: string, reads: string[] | null, approved: true): Promise<Schedule> {
+    return this.readJson<Schedule>(await this.fetch(`/v1/schedules/${encodeURIComponent(id)}/check`, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ reads, approved }),
+    }));
+  }
+
   scheduleHistory(id: string): Promise<ScheduleOccurrence[]> {
     return this.request(`/v1/schedules/${encodeURIComponent(id)}/history`);
   }
