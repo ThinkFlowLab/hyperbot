@@ -747,6 +747,7 @@ dialog.trajectory-sheet { width: min(960px, calc(100vw - 24px)); }
 }
 form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 [data-presets] .action-card { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0; }
-[data-presets] small { flex: 1 1 220px; overflow-wrap: anywhere; font-size: .84rem; line-height: 1.5; }
-[data-presets] button { border-radius: 20px; font-weight: 600; }
+[data-presets] small { white-space: pre-line; flex: 1 1 220px; overflow-wrap: anywhere; font-size: .84rem; line-height: 1.5; }
+[data-presets] button { max-width: 100%; border-radius: 20px; font-weight: 600; }
+[data-presets] button:disabled { color: var(--muted); background: var(--soft); opacity: 1; cursor: default; }
 [data-grant] details > :is(label, button) { margin-top: 10px; }
