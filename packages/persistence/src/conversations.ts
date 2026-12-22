@@ -4,7 +4,7 @@ import type { ArtifactReference, Conversation, ConversationDetails, Conversation
 import type { Sqlite } from "./database.js";
 
 type MessageRow = Omit<Message, "mentionedBotIds" | "artifacts" | "authorSubjectKind" | "replyTo" | "routing"> & {
-  mentionedBotIds: string; attachments: string; authorIsService: number; quote: string | null; routeDecision: string | null;
+  mentionedBotIds: string; attachments: string; sourceIds: string | null; authorIsService: number; quote: string | null; routeDecision: string | null;
 };
 type MessageInput = Pick<Message, "conversationId" | "authorKind" | "authorId" | "authorName" | "text">
   & { mentionedBotIds?: string[]; key?: string | null; runId?: string | null;
@@ -12,15 +12,21 @@ type MessageInput = Pick<Message, "conversationId" | "authorKind" | "authorId" |
 
 const messageColumns = `id, conversation_id AS conversationId, author_kind AS authorKind, author_id AS authorId,
   author_name AS authorName, source, text, mentions AS mentionedBotIds, at, run_id AS runId, attachments, group_route AS routeDecision,
+  CASE WHEN run_id IS NOT NULL AND attachments <> '[]' THEN (
+    SELECT json_group_array(c.id) FROM json_each(messages.attachments) file
+    JOIN tool_calls c ON c.id = json_extract(file.value, '$.id') AND c.run_id = messages.run_id
+    WHERE c.name = 'fetch_webpage'
+  ) END AS sourceIds,
   author_kind = 'user' AND EXISTS (SELECT 1 FROM users
     WHERE id = messages.author_id AND principal_kind = 'service') AS authorIsService,
   (SELECT json_object('messageId', q.id, 'authorName', q.author_name, 'text', substr(q.text, 1, 480))
     FROM messages q WHERE q.id = messages.reply_to_id AND q.conversation_id = messages.conversation_id
       AND q.sequence < messages.sequence) AS quote`;
 
-function decode({ attachments, mentionedBotIds, authorIsService, quote, routeDecision, ...row }: MessageRow): Message {
+function decode({ attachments, sourceIds, mentionedBotIds, authorIsService, quote, routeDecision, ...row }: MessageRow): Message {
   const artifacts = JSON.parse(attachments) as ArtifactReference[];
   return { ...row, mentionedBotIds: JSON.parse(mentionedBotIds) as string[],
+    ...(sourceIds && sourceIds !== "[]" ? { sourceArtifactIds: JSON.parse(sourceIds) as string[] } : {}),
     ...(authorIsService ? { authorSubjectKind: "service" } : {}), ...(artifacts.length ? { artifacts } : {}),
     ...(quote ? { replyTo: JSON.parse(quote) as MessageQuote } : {}),
     ...(routeDecision ? { routing: JSON.parse(routeDecision) as GroupRouteDecision } : {}) };

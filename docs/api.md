@@ -233,6 +233,8 @@ In a human-started group chat, asking one Bot to hand the conversation to a team
 
 The handing-off Bot can send a user-visible draft through `public_reply` before its teammate replies. The handoff summary stays internal. Bots already assigned to answer the same group message are excluded from automatic delegation.
 
+Private Bot replies may include `sourceArtifactIds`, a subset of the message's attachment IDs produced by batch webpage reads. Chat groups these under **Sources**. Downloads, references and access checks are unchanged. Clients can display all attachments when this field is absent.
+
 Use `replyToMessageId` to quote a message in the same conversation. Use `artifactIds` to reference files the current caller can access. A quoted message gives context without granting access to its attachments.
 
 ## Events and actions

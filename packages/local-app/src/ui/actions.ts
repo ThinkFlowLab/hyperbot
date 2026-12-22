@@ -103,6 +103,22 @@ export async function openArtifactPreview(id: string) {
     status.hidden = !preview.truncated;
     const text = $("pre", dialog);
     text.textContent = preview.text;
+    if (!preview.truncated && /\.json$/i.test(preview.name)) {
+      try {
+        const parsed = JSON.parse(preview.text);
+        // Bound indentation growth on deeply nested input.
+        const checkDepth = (value: unknown, depth: number): void => {
+          if (!value || typeof value !== "object") return;
+          if (depth > 32) throw new RangeError();
+          for (const child of Object.values(value)) checkDepth(child, depth + 1);
+        };
+        checkDepth(parsed, 0);
+        const formatted = JSON.stringify(parsed, null, 2);
+        // Keep the original text if parsing would change number literals or remove duplicate keys.
+        const tokens = (s: string) => s.replace(/"(?:[^"\\]|\\.)*"|\s+/g, token => token.startsWith('"') ? token : "");
+        if (tokens(formatted) === tokens(preview.text)) text.textContent = formatted;
+      } catch { /* Invalid or deeply nested JSON stays readable as plain text. */ }
+    }
     text.hidden = false;
     download.hidden = false;
   } catch (error) {

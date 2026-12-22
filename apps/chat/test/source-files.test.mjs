@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright";
+import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
+import { ToolRegistry } from "../../../packages/execution/dist/tools.js";
+import { createApi } from "../../../packages/http/dist/api.js";
+import { FileArtifactStore } from "../../../packages/persistence/dist/artifacts.js";
+import { Store } from "../../../packages/persistence/dist/store.js";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
+import { fetchPages, pageTool } from "../../../packages/web-search/dist/page-tool.js";
+import { ResearchSessions } from "../../../packages/web-search/dist/research-progress.js";
+import { testDirectory } from "../../../tests/support/process.mjs";
+import { createChatApp } from "../dist/server.js";
+
+test("Chat collapses batch sources and keeps a same-name deliverable visible", { timeout: 30000 }, async t => {
+  const store = new Store(":memory:");
+  const token = "chat-source-files-admin";
+  const accessKey = "chat-source-files-access";
+  const progress = new ResearchSessions();
+  const base = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    artifacts: new FileArtifactStore(await testDirectory(t, "chat-sources-")),
+    tools: new ToolRegistry([{
+      definitions: () => [pageTool, { ...pageTool, name: "export_report" }],
+      async execute(name, parameters, { signal, runId }) {
+        if (name === "export_report") return { content: "Saved", artifact: {
+          name: "web-pages.json", mediaType: "text/plain", text: '{"answer":42}' } };
+        return fetchPages(async url => ({ status: "ok", url, title: "Test", text: "Evidence", truncated: false }),
+          progress.forRun(runId), 10, parameters, signal);
+      },
+    }]),
+    runtime: {
+      async execute({ runId }) {
+        return { protocol: 1, runId, continuation: "batch", tools: ["fetch_webpage", "fetch_webpage", "export_report"]
+          .map((name, i) => ({ name, interruptId: "read-" + i, callId: "call-" + i,
+            parameters: { urls: ["https://example.test/" + i] } })) };
+      },
+      async resume(runId) { return { protocol: 1, runId, output: "Research complete." }; },
+    },
+  });
+  t.after(() => base.close());
+  const baseUrl = await base.listen({ port: 0, host: "127.0.0.1" });
+  const client = new HyperbotClient(baseUrl, token);
+  const bot = await client.createBot("Reader", "Read sources.", { enabledTools: ["fetch_webpage", "export_report"] });
+  const conversation = await client.createConversation(bot.id);
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(await chat.listen({ port: 0, host: "127.0.0.1" }) + "/#bot/" + bot.id + "/" + conversation.id);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Message", { exact: true }).fill("Research");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByText("Research complete.", { exact: true }).waitFor();
+  const links = page.getByRole("link", { name: "web-pages.json" });
+  assert.equal(await links.count(), 1);
+  await page.reload();
+  await page.getByText("Sources (2)").click();
+  assert.equal(await links.count(), 3);
+  const sources = page.locator("details").filter({ hasText: "Sources (2)" });
+  assert.equal(await sources.getByRole("button", { name: /Reference/ }).count(), 2);
+  await sources.getByRole("button", { name: /Preview/ }).first().click();
+  const json = await page.locator("#artifact-preview pre:visible").innerText();
+  assert.match(json, /\n  \{/);
+  assert.equal(JSON.parse(json)[0].untrustedPage.text, "Evidence");
+});
