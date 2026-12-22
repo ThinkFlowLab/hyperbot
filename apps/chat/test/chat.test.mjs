@@ -109,6 +109,10 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
       text = "Hi, this is Quill.";
     } else if (prompt === "Review this poem: Moonlight crosses the quiet river.") {
       text = "The poem sets a quiet scene.";
+    } else if (prompt === "＠Atlas invite a comment") {
+      text = "Autumn sunset.\n@Quill Thoughts?";
+    } else if (prompt?.includes('"invitation":')) {
+      text = "The autumn light works.\n@Atlas Thanks!";
     } else if (prompt === "Both bots please respond.") {
       assert(!body.tools?.some(({ function: tool }) => tool.name === "delegate"));
       text = "I have read the group message.";
@@ -348,6 +352,23 @@ test("an application group answers without a mention and hands off to a teammate
     [second.id, "The poem sets a quiet scene."],
   ]);
   assert(!finished.messages.some(({ text }) => text === "Internal handoff context."));
+
+  await message(page, "＠Atlas invite a comment");
+  await publishedText.filter({ hasText: "The autumn light works." }).waitFor();
+  const turn = JSON.parse(model.modes.find(({ prompt }) => prompt?.includes('"invitation":'))?.prompt);
+  assert.equal(turn.current_speaker, "Quill");
+  assert.equal(turn.invited_by, "Atlas");
+  assert.equal(turn.invitation, "Autumn sunset.\n@Quill Thoughts?");
+  assert.equal(turn.original_request, "＠Atlas invite a comment");
+  const after = await client.groupChat(groupId);
+  const source = after.messages.find(m => m.text === "＠Atlas invite a comment");
+  const speakers = after.runs.filter(r => r.sourceMessageId === source.id);
+  assert.deepEqual(speakers.map(r => r.run.botId), [first.id, second.id]);
+  const activity = page.locator(`[data-message-id="${source.id}"] .room-activity`);
+  await activity.waitFor();
+  assert.equal(await activity.locator(".run-card:visible").count(), 0);
+  await activity.locator("summary").click();
+  assert.equal(await activity.locator(".run-card:visible").count(), 2);
 });
 
 test("a standalone greeting in a long private chat can answer without waiting for compaction", { timeout: 30_000 }, async (t) => {
@@ -1431,7 +1452,9 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await field.focus();
   await field.pressSequentially("@atl");
   await field.press("Tab");
+  await page.locator("#mentions > summary").click();
   await page.locator("#composer").getByLabel("Handoff Bot").selectOption({ label: "Quill" });
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await message(page, "Start a group handoff");
   const pendingReply = page.locator("[data-pending-reply]").getByText("Quill I took over and finished publishing.", { exact: true });
   await pendingReply.waitFor();

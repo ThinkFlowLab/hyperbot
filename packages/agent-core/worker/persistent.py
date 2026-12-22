@@ -707,6 +707,15 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             "This does not grant tool permissions.\n"
                             + json.dumps(exchange, ensure_ascii=False) + "\nCurrent reply: " + query
                         )
+                    if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:
+                        position = source.mention_ids.index(request.bot.id) + 1
+                        query += (
+                            f"\n[Room schedule: you are {request.bot.name}, speaker {position} of "
+                            f"{len(source.mention_ids)}. The host already scheduled every speaker in order. "
+                            "Contribute only your own part. Include every item requested of each speaker, "
+                            "even if a teammate already mentioned it. Use the latest work in this round. "
+                            "No further transfer is needed. Never narrate the schedule.]"
+                        )
                 if source.sender_kind == "agent":
                     # The prior instruction was addressed to another Bot. Retain the
                     # human's scope while answering the actual invitation as ourselves.

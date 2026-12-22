@@ -1,5 +1,40 @@
 type Speaker = { id: string; name: string };
 
+// Additional speakers must have their own instruction. A name in a draft,
+// a reference to someone's opinion or an ambiguous name is not an assignment.
+const directive = /(?:请|让|交给|点名|有请|邀请|然后|接着|随后|最后|\b(?:ask|have|let|then|invite)\s+)\s*$/iu;
+const clause = /[，,。；;：:！？!?\n]\s*$/u;
+const action = /^(?:本人|自己|亲自|请|再|来|帮我|负责|根据|指出|检查|点评|评|审|改|写|发|给|提|说|找|补|做|总结|翻译|定稿|答|对|看|确认|to\s|please\s|review\b|write\b|check\b|draft\b|give\b|critique\b|finalize\b)/iu;
+const negative = /(?:不要|别让|别请|禁止|不用|不必|无需|不让|\b(?:not|never|don't)\b)/iu;
+
+export function orderedSpeakers(prose: string, names: Speaker[], first: string): string[] {
+  const members = new Map<string, string | null>();
+  for (const { id, name } of names) members.set(name, members.has(name) ? null : id);
+  const positions: { id: string; pos: number }[] = [];
+  const order = new Set([first]);
+  const text = prose.toLowerCase().replace(/^(?:[ \t]*>| {4}).*$/gm, "");
+  if (/示例|例如|假设|如果|\b(?:example|if|unless)\b/iu.test(text)) return [first];
+  for (const [name, id] of members) {
+    // Match literal names, including multi-word and non-Latin names.
+    if (!id || id === first) continue;
+    let pos = text.indexOf(name);
+    while (pos !== -1) {
+      const before = text.slice(Math.max(0, pos - 32), pos);
+      const after = text.slice(pos + name.length);
+      if (!negative.test(before) && !/^[\p{Script=Latin}\d_]/u.test(after) && (directive.test(before) || clause.test(before))
+          && action.test(after.replace(/^[\s，,：:]+/u, ""))) {
+        positions.push({ id, pos });
+        break;
+      }
+      pos = text.indexOf(name, pos + name.length);
+    }
+  }
+  for (const { id } of positions.sort((a, b) => a.pos - b.pos)) order.add(id);
+  // A single recipient may need a private task summary or selected files.
+  // Leave that transfer to the authorized handoff tool.
+  return order.size >= 3 && order.size <= 8 ? [...order] : [first];
+}
+
 // A flattened tool request or a replay of the native task envelope is never
 // a receipt. Do not execute it, or publish it as an ordinary chat message.
 export function containsRoomProtocol(text: string): boolean {

@@ -543,7 +543,9 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   await field.pressSequentially("@at");
   assert.deepEqual(await list.getByRole("option").allTextContents(), ["Atlas"]);
   await field.press("Enter");
+  await page.locator("#mentions > summary").click();
   await page.getByLabel("Handoff Bot").waitFor();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
   await text(page, "Completed: Review the draft").waitFor();
