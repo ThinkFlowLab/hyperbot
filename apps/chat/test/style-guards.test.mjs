@@ -15,7 +15,7 @@ function checkStyles(sheet) {
     const lines = matches.map(m => clean.slice(0, m.index).split("\n").length);
     assert.fail(`chat.css ${label} exceeds ${max} on lines ${lines.join(", ")}`);
   }
-  limit(/#[a-f\d]{3,8}\b/gi, 119, "hex color");
+  limit(/#[a-f\d]{3,8}\b/gi, 86, "hex color");
   limit(/z-index\s*:\s*-?\d+/gi, 8, "numeric z-index");
   limit(/dialog[^{}]*?#notice\b/g, 2, "dialog notice");
 }
