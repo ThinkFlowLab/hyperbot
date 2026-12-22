@@ -28,6 +28,8 @@ on:
     secrets:
       HYPERBOT_COMPOSIO_API_KEY:
         required: false
+      HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID:
+        required: false
       LLMBOTS_API_KEY:
         required: false
       DEEPSEEK_API_KEY:
@@ -49,7 +51,10 @@ jobs:
   connector:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/composio.yml
+    with:
+      resolve_pinned_github: true
     secrets:
+      HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: ${{ secrets.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID }}
       HYPERBOT_COMPOSIO_API_KEY: ${{ secrets.HYPERBOT_COMPOSIO_API_KEY }}
 
   desktops:

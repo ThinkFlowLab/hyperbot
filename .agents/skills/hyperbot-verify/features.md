@@ -49,6 +49,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Chat diagnostics | `node --test apps/chat/test/trajectory.test.mjs` | Check usage and trajectory navigation, Bot selection and sign-out at landscape phone height. |
 | Usage attribution | `node --test tests/{usage,schedules,webhooks,handoff,conversation-cache}.test.mjs` | Compare daily and aggregate calls across source, child runs, rule IDs and deleted schedules. |
 | Conversation usage | `node --test tests/{conversation-cache,usage,specialist-reassignment}.test.mjs` | Include private specialist calls and denials, isolate coordinator prefix changes. |
+| Pinned connector read | `node --test tests/composio-read-acceptance.test.mjs` and `python tests/support/ci-workloads.test.py` | Check secret forwarding to the read-only job, no discovery without a pin and no change to group writes. |
 | Weekly caps | `node --test tests/{task-budget,model-caps,usage,profiles}.test.mjs` | Check all four scopes after reopening the database, on Sunday and exactly at Monday UTC. |
 | Model usage receipts | `node --test tests/usage.test.mjs` and `python tests/support/worker-stream.test.py` | Interrupt before and after the write, verify single accounting and no new inference. Preserve gaps on persistent failure. |
 | Binary image files | `node --test tests/uploads.test.mjs` | Check the original binary receipt, explicit vision read, custom reader priority, mismatched signatures, size limits, permission checks and restart. |

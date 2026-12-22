@@ -111,6 +111,16 @@ test("manual INT-08 resolves only the pinned connection without substituting ano
   assert(missingLiveConfiguration("live-group", env).includes("HYPERBOT_COMPOSIO_LIVE_USER_ID"));
   assert.deepEqual(await composioReadSettings(env, lookup), { apiKey: "key", userId: "owner", remoteId: selected.id,
     authConfigId: "ac_config", repository: { owner: "octocat", repo: "Hello-World" } });
+  const nightly = { ...env, HYPERBOT_COMPOSIO_DISCOVER_GITHUB: "false", HYPERBOT_COMPOSIO_RESOLVE_PINNED: "true" };
+  assert.deepEqual(missingLiveConfiguration("composio", nightly), []);
+  assert.deepEqual(await composioReadSettings(nightly, lookup), await composioReadSettings(env, lookup));
+  assert(missingLiveConfiguration("live-group", nightly).includes("HYPERBOT_COMPOSIO_LIVE_USER_ID"));
+  for (const partial of [{ HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: " " }, { HYPERBOT_COMPOSIO_LIVE_USER_ID: "owner" },
+    { HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID: "ac_test" }]) {
+    const config = { ...nightly, ...partial };
+    assert(missingLiveConfiguration("composio", config).length);
+    await assert.rejects(composioReadSettings(config, () => assert.fail("must not discover")), /Configure the Composio/);
+  }
   const badPin = { ...env, HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: "ca_a/../b" };
   assert.equal(await composioReadSettings(badPin, () => assert.fail("invalid ID reached Composio")), undefined);
   for (const change of [{ id: "ca_other" }, { status: "EXPIRED" }, { toolkit: { slug: "gmail" } }]) {
