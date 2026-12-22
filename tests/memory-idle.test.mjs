@@ -123,7 +123,7 @@ test("missed durable changes get one scoped recheck and still require conflict r
   assert.deepEqual(notes.map(m => [m.text, m.version, m.updatedFrom.runId]), [[change, 2, correction]]);
 });
 
-test("idle capture keeps the original private request and excludes steering and quoted corrections", t => {
+test("idle capture excludes the entire steered run, stale retries and quoted corrections", t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const store = new Store(":memory:");
   t.after(() => store.close());
@@ -146,9 +146,18 @@ test("idle capture keeps the original private request and excludes steering and 
   store.finish(first.id, "succeeded", "OK", null);
   store.releaseRunLease(active);
   t.mock.timers.tick(60001);
+  assert.equal(store.memoryCaptureSource(first.id), undefined);
+  assert.equal(store.claimMemoryCapture(60000), undefined);
+
+  // Simulate a retry already queued by an older host before the upgrade.
+  store.db.prepare(`INSERT INTO memory_capture_jobs (run_id, implementation, available_at, attempts)
+    VALUES (?, ?, ?, 1)`).run(first.id, JSON.stringify(["native", "1"]), Date.now());
+  assert.equal(store.claimMemoryCapture(), undefined);
+  const next = send("I always prefer buses.");
+  finish(next);
   const job = store.claimMemoryCapture(60000);
-  assert.equal(job.runId, first.id);
-  assert.equal(store.memoryCaptureSource(job.runId).message, "I always prefer trains.");
+  assert.equal(job.runId, next.id);
+  assert.equal(store.memoryCaptureSource(job.runId).message, "I always prefer buses.");
   store.finishMemoryCapture(job);
   assert.equal(store.claimMemoryCapture(60000), undefined);
 
