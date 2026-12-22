@@ -1,3 +1,4 @@
+export { importMcpJson } from "./import.js";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { AutomationSource } from "@hyperbot/contracts";
@@ -69,7 +70,7 @@ function allows(grant: McpToolGrant, scope: ToolScope): boolean {
 }
 
 function configuredServers(servers: readonly McpServerProfile[]) {
-  if (!servers.length || servers.length > 8) throw new Error("Configure between one and eight MCP servers");
+  if (servers.length > 8) throw new Error("Configure at most eight MCP servers");
   const endpointNames = new Set<string>();
   const toolNames = new Set<string>();
   return servers.map((profile) => {
