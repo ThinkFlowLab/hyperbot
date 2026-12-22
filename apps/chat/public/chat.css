@@ -658,3 +658,4 @@ dialog.trajectory-sheet { width: min(960px, calc(100vw - 24px)); }
   .trajectory-inspector-pane .inspector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wf-rows { max-height: none; }
 }
+form[data-grant] [data-presets] { display: grid; gap: 6px; font-size: .87rem; }

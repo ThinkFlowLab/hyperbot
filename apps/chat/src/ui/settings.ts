@@ -352,6 +352,66 @@ export function resetConnectorCatalog() {
   catalogCache = undefined;
 }
 
+const githubPresets = [
+  { title: "repository and issue reads", tools: ["GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
+    "GITHUB_LIST_REPOSITORY_ISSUES", "GITHUB_GET_A_PULL_REQUEST", "GITHUB_LIST_PULL_REQUESTS"] },
+  { title: "issue comments", tools: ["GITHUB_CREATE_AN_ISSUE_COMMENT"] },
+  { title: "issue creation", tools: ["GITHUB_CREATE_AN_ISSUE"] },
+];
+
+function offerGithubGrants(form: HTMLFormElement, path: string, slugs: string[], refresh: () => Promise<void>) {
+  const panel = form.querySelector<HTMLElement>("[data-presets]");
+  if (!panel) return;
+  const offered = new Set(slugs);
+  const result = document.createElement("p");
+  result.setAttribute("role", "status");
+  for (const { title, tools } of githubPresets) {
+    const available = tools.filter(tool => offered.has(tool));
+    if (!available.length) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Grant " + title;
+    const preview = document.createElement("small");
+    preview.textContent = available.map(name => name.slice(7).replaceAll("_", " ").toLowerCase()).join(", ");
+    panel.append(button, preview);
+    button.onclick = async () => {
+      const value = formValues(form);
+      const botId = value("botId");
+      const groupId = value("groupId") || null;
+      if (value("args")) {
+        result.textContent = "Use Advanced to authorize a tool with fixed arguments.";
+        return;
+      }
+      const controls = [...form.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>(
+        "button:enabled, select:enabled, input:enabled")];
+      controls.forEach(control => control.disabled = true);
+      let granted = 0;
+      result.textContent = "Checking existing grants…";
+      try {
+        const existing = await api<ConnectionGrant[]>(path + "/grants");
+        for (const tool of available) {
+          if (!form.isConnected) break;
+          if (existing.some(g => g.botId === botId && (g.groupId ?? null) === groupId && g.tool === tool)) continue;
+          result.textContent = "Granting " + tool + "…";
+          await api(path + "/grants", { botId, groupId: groupId ?? undefined, tool });
+          granted++;
+        }
+        result.textContent = granted + " granted, " + (available.length - granted) + " unchanged.";
+      } catch {
+        result.textContent = "Could not finish. " + granted + " granted. Check the list before retrying.";
+      } finally {
+        await refresh();
+        controls.forEach(control => control.disabled = false);
+      }
+    };
+  }
+  if (!panel.childElementCount) return;
+  panel.prepend("For the selected Bot and scope, across repositories accessible to this account");
+  panel.append(result);
+  panel.hidden = false;
+  $<HTMLDetailsElement>("details", form).open = false;
+}
+
 function filterConnectorOptions(input: HTMLInputElement, select: HTMLSelectElement,
                                 status: HTMLElement, emptyMessage: string) {
   const options = Array.from(select.options);
@@ -613,12 +673,13 @@ export function connections(bots: Bot[], groups: Group[]) {
       + (bots.length ? '<details><summary>Grant Bot tool access</summary><form data-grant="' + h(account.id) + '">'
         + '<div class="form-row"><label>Bot<select name="botId" required>' + choiceOptions(bots) + '</select></label>'
         + '<label>Scope<select name="groupId">' + choiceOptions(groups, '<option value="">Private</option>') + '</select></label></div>'
+        + (account.toolkit === "github" ? '<div data-presets hidden></div><details open><summary>Advanced</summary>' : "")
         + '<label>Find a tool<input type="search" data-filter-tool></label>'
         + '<label>Tools<select name="tool" required disabled></select></label>'
         + '<p role="status" class="muted" data-tool-status>Loading available tools…</p>'
         + '<button type="button" data-tool-retry hidden>Retry loading tools</button>'
         + '<label>Fixed arguments (JSON, optional)<input name="args" placeholder=\'{"owner":"team","repo":"example"}\'></label>'
-        + '<button type="submit" disabled>Authorize</button></form></details>' : "") + "</section>").join("")
+        + '<button type="submit" disabled>Authorize</button>' + (account.toolkit === "github" ? "</details>" : "") + "</form></details>" : "") + "</section>").join("")
       : '<p class="panel-empty">No connected accounts yet.</p>')
       + (unconfirmed.length ? '<section class="settings-section"><h3>Pending remote revocations</h3>'
         + '<ul class="settings-list">' + unconfirmed.map((account) => '<li><strong>' + h(account.toolkit) + '</strong>'
@@ -664,6 +725,7 @@ export function connections(bots: Bot[], groups: Group[]) {
           if (!isOpen() || !section.isConnected) return;
           tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(slug) + "</option>").join("");
           filterConnectorOptions($<HTMLInputElement>("[data-filter-tool]", grant!), tools, toolStatus, "No matching tools.");
+          offerGithubGrants(grant!, path, slugs, showGrants);
         } catch {
           if (!isOpen() || !section.isConnected) return;
           toolStatus.textContent = "Could not load available tools.";

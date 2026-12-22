@@ -62,6 +62,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Shared Chat events | `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs` | All tabs joining existing channels reach Connected, share one stream and survive leader changes. |
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
+| GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |
