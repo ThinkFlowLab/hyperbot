@@ -124,3 +124,14 @@ test("Chat serves the Markdown renderer and renders pending and streaming replie
   assert.match(main, /text\.innerHTML = renderMarkdown\(run\.outputPreview \?\? ""\)/);
   // Persisted content is checked in Chromium by markdown.test.mjs and message-actions.test.mjs.
 });
+
+test("streamed bare URLs stay plain text until the host arrives", () => {
+  for (const prefix of ["https://", "http://", "HTTPS://"]) {
+    for (const ending of ["", " more", "<", '"', "'"]) {
+      const partial = renderMarkdown("Source " + prefix + ending);
+      assert.ok(partial.includes(prefix));
+      assert.doesNotMatch(partial, /<a /);
+    }
+    assert.match(renderMarkdown("Source " + prefix + "example.org/doc"), /<a /);
+  }
+});

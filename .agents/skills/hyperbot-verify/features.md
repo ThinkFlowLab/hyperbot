@@ -82,6 +82,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
 | Connector redaction | `node --test tests/credential-results.test.mjs` | Check escaped values, short words and transport failures. |
+| Finance manual access | After building Chat, run `node --test --test-name-pattern=HX-23 apps/chat/test/advanced-product-materials.e2e.mjs` | Verify exact four-page reconstruction, revoked access, task isolation and regrant. |
 | Text artifact pagination | `node --test tests/{host-attachment-tools,handoff,tool-results}.test.mjs` | Read 20 KiB in four pages, fit escaped JSON to host limits and find literal text with Unicode offsets. |
 | Tool result pagination | `node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs tests/tool-discovery.test.mjs` | Follow the original result ID to the end of a large response. Bound escaped JSON and preserve Unicode across pages. |
 | MCP read-only grants | `node --test tests/{mcp,worker-protocol}.test.mjs` | Test explicit hints, missing annotations, forged calls and drift before dispatch. |
@@ -91,6 +92,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Workflow and informational query guidance, discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
 | Chat style guards | `node --test apps/chat/test/style-guards.test.mjs` | Check zero raw colors or numeric layers outside the palette, AA contrast and a single dialog notice slot. |
+| Streaming web evidence and saved preferences | Run `node --test tests/chat-markdown.test.mjs` and `HYPERBOT_GAIA_CASE="HB-0(48\|88\|89\|90)" node --test apps/chat/test/gaia-100.browser.mjs` | Stream a partial URL and open Add memory before pinning each preference. |
 | Chat message rendering | `node --test tests/chat-markdown.test.mjs apps/chat/test/markdown.test.mjs apps/chat/test/message-actions.test.mjs` | Check streamed and saved Bot replies, private edits and group messages. Human text stays literal. Verify wrapping in two-column comparisons and check wide tables for edge shadows and horizontal scrolling on desktop and mobile. |
 | Group mention panel | `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | At 320px and desktop widths check legend inset, aligned controls, Done spacing and Escape focus return. |
 | Long Chat history | `HYPERBOT_BROWSER_CASE="^8[234]-" node --test apps/chat/test/scenarios.test.mjs` | Preserve a visible message through delayed image loads and streaming, redraw after blur, and hold the upload width. |

@@ -140,7 +140,7 @@ export function renderInline(text: string, depth = 0): string {
     }
     if ((char === "h" || char === "H") && /^https?:\/\//i.test(text.slice(i, i + 8))
       && (i === 0 || !/[\w/@.\-]/.test(text[i - 1]!))) {
-      const match = /^https?:\/\/[^\s<>"'\x60]+/i.exec(text.slice(i))![0];
+      const match = /^https?:\/\/[^\s<>"'\x60]+/i.exec(text.slice(i))?.[0] ?? "";
       const bare = trimBareUrl(match);
       const href = safeHref(bare);
       if (href) {
