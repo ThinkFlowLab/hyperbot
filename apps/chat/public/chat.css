@@ -799,6 +799,8 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 [data-presets] button { max-width: 100%; border-radius: 20px; font-weight: 600; }
 [data-presets] button:disabled { color: var(--muted); background: var(--soft); opacity: 1; cursor: default; }
 [data-grant] details > :is(label, button) { margin-top: 10px; }
+[data-grant] details > small { display: block; margin-top: 5px; overflow-wrap: anywhere; color: var(--muted); }
+[data-grant] details > button { width: 100%; }
 
 .nav-item[data-activity]::after {
   content: ""; flex: none; margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--user);
