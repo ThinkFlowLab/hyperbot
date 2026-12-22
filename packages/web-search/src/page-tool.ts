@@ -3,7 +3,7 @@ import { artifactTextLimits, type AgentCoreRuntime } from "@hyperbot/core";
 import type { CachedPage, ResearchProgress } from "./research-progress.js";
 
 const dnsHint = "DNS returned a non-public address, possibly from a fake-IP proxy. The reader blocked the connection. Report the DNS or proxy limitation if the source cannot be verified.";
-const stopHint = "DNS blocked multiple hosts. Stop trying mirrors or searching for copies. Report the network or proxy limitation and ask for the source text.";
+const stopHint = "DNS blocked multiple hosts. Report skipped sources as untested. Stop trying mirrors or searching for copies. Report the network or proxy limitation and ask for the source text.";
 const urlParameter = { type: "string", minLength: 1, maxLength: 2048 };
 export const pageTool = {
   name: "fetch_webpage", version: "2", effect: "read",
@@ -64,7 +64,7 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     let earlier = extendedPages.get(key) ?? (cached?.retry === "available" ? undefined : cached?.preview);
     if (batch && earlier && !extendedPages.has(key) && (await earlier).truncated) earlier = extendedPages.get(key);
     if (!earlier && progress.blockedHosts.size >= 2) {
-      return { status: "unavailable", reason: "non_public_resolution", retryable: false, next: stopHint,
+      return { status: "unavailable", reason: "skipped_after_dns_failures", retryable: false, next: stopHint,
         remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined };
     }
     if (!cached && progress.pages.size >= budget) {

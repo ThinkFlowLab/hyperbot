@@ -547,8 +547,11 @@ test("DNS refusals on distinct hosts stop mirror reads for this run and leave no
   assert.match(JSON.parse(batch.content).next, /stop.*mirror/i);
   const before = calls.length;
   assert.ok(before <= 7, "only the already running slice can finish");
+  const { pages } = JSON.parse(batch.content);
+  assert.equal(pages.filter(p => p.reason === "non_public_resolution").length, 4);
+  assert.equal(pages.filter(p => p.reason === "skipped_after_dns_failures").length, 8);
   const blocked = JSON.parse((await fetch({ url: "https://mirror.test/" })).content);
-  assert.equal(blocked.reason, "non_public_resolution");
+  assert.equal(blocked.reason, "skipped_after_dns_failures");
   assert.equal(blocked.remainingPages, 16 - before);
   assert.equal(JSON.parse((await fetch({ url: good })).content).untrustedPage.text, "Evidence");
   assert.equal(calls.length, before);
