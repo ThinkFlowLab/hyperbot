@@ -135,3 +135,5 @@ await client.setScheduleCheck(schedule.id, ["issues"], true);
 ```
 
 A preview leaves the cursor, counts and destination unchanged. Return false, null, undefined, an empty string or `{ wake: false, summary }` for a silent tick. True uses the scheduled instruction. A string or `{ prompt, key?, summary? }` wakes the destination. Use stable keys for deduplication across restarts. The cursor retains the last 64 keys within 64 KiB. After three consecutive errors, one alert is queued and automatic checks pause. Resume after repairing the source. **Run now** explicitly runs the original instruction.
+
+In Chat, open **Automations**, find the schedule and expand **Silent check**. Select the permitted sources and choose **Test check**. Review the preview, confirm the change and choose **Save check**. Changing the selection clears confirmation. The summary shows checks and wakes. To restore prompt-only dispatch, clear all sources, approve and save.

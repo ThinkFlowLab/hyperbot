@@ -179,6 +179,10 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     if (key !== undefined && !validKey(key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
     return client.createSchedule(spec, key);
   });
+  app.post<WithBody<{ reads: string[] }>>("/api/schedules/:id/check/test", ({ params, body, localClient }) =>
+    localClient.testScheduleCheck(params.id, body.reads));
+  app.put<WithBody<{ reads: string[] | null; approved: true }>>("/api/schedules/:id/check", ({ params, body, localClient }) =>
+    localClient.setScheduleCheck(params.id, body.reads, body.approved));
   app.get<Id>("/api/schedules/:id/history", ({ params, localClient: client }) => client.scheduleHistory(params.id));
   app.put<WithBody<{ enabled: boolean }>>("/api/schedules/:id", ({ params, body, localClient: client }) => client.setScheduleEnabled(params.id, body.enabled));
   app.patch<WithBody<ScheduleEdit & { key?: string }>>("/api/schedules/:id", ({ params, body: { key, ...edit }, localClient: client }, reply) => {
