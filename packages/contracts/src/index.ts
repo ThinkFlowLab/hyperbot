@@ -247,7 +247,12 @@ export interface ScheduleEdit {
   groupId?: string | null;
   handoffBotId?: string | null;
 }
+export interface ScheduleCheck {
+  available: string[];
+  configured?: { reads: string[]; checks: number; wakes: number; errors: number; summary: string };
+}
 export interface Schedule extends Omit<ScheduleSpec, keyof AutomationDestination>, SavedAutomationDestination {
+  check?: ScheduleCheck;
   id: string;
   enabled: boolean;
   nextRunAt: string | null;

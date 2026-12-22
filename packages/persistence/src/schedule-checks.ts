@@ -34,7 +34,9 @@ export class ScheduleChecks {
     const scope = Object.freeze({ userId, appId, botId, groupId, conversationId, handoffBotId });
     const allowed = new Map<string, () => Observation>();
     for (const [name, source] of this.sources) {
-      if (source.effect === "read" && source.granted(scope) === true) allowed.set(name, () => {
+      try { if (source.effect !== "read" || source.granted(scope) !== true) continue; }
+      catch { continue; }
+      allowed.set(name, () => {
         if (source.effect !== "read" || source.granted(scope) !== true) invalid();
         return source.snapshot(scope);
       });

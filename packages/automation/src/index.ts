@@ -1,3 +1,5 @@
+import { persistenceServices } from "@hyperbot/persistence/ports";
+import { ScheduleChecks, parseReads, type CheckSource } from "@hyperbot/persistence/schedule-checks";
 import { automationServices } from "@hyperbot/core";
 import type { BackgroundRunner, HyperbotPlugin } from "@hyperbot/runtime";
 import { nativeWebhookIngress } from "./webhook.js";
@@ -41,4 +43,17 @@ export function automationPlugins({ schedules, webhooks }: {
     } },
   );
   return plugins;
+}
+
+export type { CheckSource } from "@hyperbot/persistence/schedule-checks";
+
+export function scheduleChecksPlugin(sources: ReadonlyMap<string, CheckSource>): HyperbotPlugin {
+  const snapshot = new Map(sources);
+  for (const name of snapshot.keys()) parseReads([name]);
+  return { id: "schedule-checks", version: "1", requires: [persistenceServices.store], activate(host) {
+    const { monitor } = host.require(persistenceServices.store).schedules;
+    if (!monitor || monitor.sources) throw new Error("Schedule check registry unavailable");
+    monitor.sources = new ScheduleChecks(snapshot);
+    host.onDispose(() => { monitor.sources = undefined; });
+  } };
 }
