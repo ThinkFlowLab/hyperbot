@@ -67,6 +67,7 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
     HYPERBOT_DESKTOP_SOCKET: "/unused", HYPERBOT_COMPOSIO_API_KEY: "unused" });
   const solo = new HyperbotClient(minimal.address, token);
   const caps = await solo.capabilities();
+  await assert.rejects(solo.mcpCalls(), { status: 404 });
   for (const feature of ["desktop-cua", "app-connections", "connection-settings", "group-chat", "webhooks", "schedules"]) assert(!caps.features.includes(feature));
   const bot = await solo.createBot("Profile test", "Answer plainly.");
   const computer = await solo.botComputer(bot.id);

@@ -1,3 +1,4 @@
+import { mcpDiagnostics } from "@hyperbot/core";
 import { executionServices } from "@hyperbot/execution";
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 import { createApi } from "./api.js";
@@ -11,8 +12,10 @@ export const httpPlugin: HyperbotPlugin = {
   version: "1",
   provides: [httpServices.api],
   requires: [executionServices.queue],
+  optional: [mcpDiagnostics],
   activate(host) {
     const queueFactory = host.require(executionServices.queue);
-    host.provide(httpServices.api, (options) => createApi({ ...options, queueFactory }));
+    const mcpCalls = host.get(mcpDiagnostics);
+    host.provide(httpServices.api, (options) => createApi({ ...options, queueFactory, mcpCalls }));
   },
 };

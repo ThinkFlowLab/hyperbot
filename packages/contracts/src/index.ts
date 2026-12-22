@@ -121,6 +121,22 @@ export interface AppConnection {
 }
 export interface ConnectionLink { id: string; url: string; expiresAt: string }
 export type ConnectionLinkStatus = { status: "pending" | "expired" } | { status: "active" | "revoked"; connectionId: string };
+export interface McpCallEntry {
+  id: number;
+  botId: string;
+  runId: string;
+  server: string;
+  tool: string;
+  startedAt: number;
+  durationMs: number;
+  status: "ok" | "tool-error" | "failed";
+  errorCode?: string;
+  argKeys: string[];
+  argBytes: number;
+  resultBytes: number;
+}
+export interface McpCalls { entries: McpCallEntry[]; oldestAt: number | null; newestAt: number | null }
+
 export interface ConnectionGrantSpec {
   botId: string;
   groupId?: string;

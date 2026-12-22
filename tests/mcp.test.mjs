@@ -59,6 +59,14 @@ test("native MCP tools enforce grants, approvals, server schema and single write
 
   const read = await wait((await create("Read the bulletin.")).id);
   assert.equal(read.output, "Notes from MCP.");
+  const [{ id, server: name, runId }] = (await client.mcpCalls()).entries;
+  assert.deepEqual([name, runId], ["bulletin", read.id]);
+  assert.deepEqual((await client.mcpCalls(id)).entries, []);
+  await assert.rejects(client.mcpCalls(-1), { status: 400 });
+  const app = await client.createApplication("Other app", ["bots"]);
+  const user = await client.createUser("Other user");
+  const other = new HyperbotClient(server.address, await client.issueAppCredential(app.id, user.id));
+  assert.deepEqual((await other.mcpCalls()).entries, []);
   const denied = await wait((await create("Read the bulletin.", fixture.other)).id);
   assert.equal(denied.output, "Unavailable.");
   assert.equal(fixture.state.reads, 1);
@@ -109,13 +117,21 @@ test("native MCP tools enforce grants, approvals, server schema and single write
 
   const pending = await pendingWrite();
   assert.equal(fixture.state.writes.length, 0);
+  const log = await client.mcpCalls(id);
+  assert.ok(log.entries.some(c => c.status === "tool-error"));
+  assert.ok(!log.entries.some(c => c.runId === pending.run.id));
+  assert.doesNotMatch(JSON.stringify(log), /private-value|echoed|DOC-73|bulletin entry|Notes from/);
   await stop(server.child);
   server = await launch();
   client = new HyperbotClient(server.address, token);
+  assert.deepEqual((await client.mcpCalls()).entries, []);
   await client.resolveAction(pending.action.id, { decision: "approve" });
   assert.equal((await wait(pending.run.id)).output, "Bulletin updated.");
   assert.deepEqual(fixture.state.writes, ["First bulletin entry."]);
 
+  const writes = await client.mcpCalls();
+  assert.deepEqual(writes.entries.map(e => e.argKeys), [["text"]]);
+  assert.doesNotMatch(JSON.stringify(writes), /First bulletin entry/);
   const changed = await pendingWrite();
   fixture.state.schemaChanged = true;
   await client.resolveAction(changed.action.id, { decision: "approve" });

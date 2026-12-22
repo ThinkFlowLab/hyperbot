@@ -177,6 +177,7 @@ runSummary(id: string): Promise<RunSummary>;
 runContext(id: string, attempt?: number): Promise<RunContext>;
 usage({ from, to, botId, groupBy, conversationId }?: UsageQuery): Promise<UsageReport>;
 runUsage(id: string, attempt?: number): Promise<UsageReport>;
+mcpCalls(afterId?: number): Promise<McpCalls>;
 trajectory({ conversationId, groupId, botId, limit }?: TrajectoryQuery): Promise<TrajectoryReport>;
 runTrajectory(id: string, attempt?: number): Promise<TrajectoryRun>;
 steerRun(runId: string, text: string, key: string, expectedAttempt?: number): Promise<RunSteeringReceipt>;

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { AutomationSource } from "@hyperbot/contracts";
-import { agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
+import { McpLog } from "./log.js";
+import { mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
   type ScopedToolProvider, type ToolScope } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 
@@ -106,6 +107,7 @@ function configuredServers(servers: readonly McpServerProfile[]) {
 }
 
 type ActiveTool = {
+  server: string;
   grants: readonly McpToolGrant[];
   offer: BoundTool;
   invoke(parameters: Record<string, unknown>, signal: AbortSignal): Promise<McpCallReply>;
@@ -117,7 +119,10 @@ export function mcpPlugin(servers: readonly McpServerProfile[]): HyperbotPlugin 
     version: "1",
     requires: [agentServices.runtime],
     contributes: [toolServices.scoped],
+    provides: [mcpDiagnostics],
     async activate(host) {
+      const log = new McpLog();
+      host.provide(mcpDiagnostics, log);
       const runtime = host.require(agentServices.runtime);
       const discover = runtime.discoverMcp?.bind(runtime);
       const invoke = runtime.invokeMcp?.bind(runtime);
@@ -139,7 +144,7 @@ export function mcpPlugin(servers: readonly McpServerProfile[]): HyperbotPlugin 
             const tool = toolCatalog.get(remote);
             if (!tool || tool.parameters.type !== "object") throw new Error(`MCP catalog is missing a valid tool named ${remote}`);
             const binding = createHash("sha256").update(JSON.stringify([server, exposed, remote, effect, tool.revision])).digest("hex");
-            return { grants, invoke: (parameters, signal) => invoke!(server, tool, parameters, signal), offer: {
+            return { server: server.name, grants, invoke: (parameters, signal) => invoke!(server, tool, parameters, signal), offer: {
               binding,
               definition: { name: exposed, version: binding.slice(0, 40), description: tool.description, parameters: tool.parameters, effect },
             } };
@@ -148,7 +153,7 @@ export function mcpPlugin(servers: readonly McpServerProfile[]): HyperbotPlugin 
             const resource = resourceCatalog.get(uri);
             if (!resource) throw new Error(`MCP catalog is missing the configured resource for ${exposed}`);
             const binding = createHash("sha256").update(JSON.stringify([server, exposed, "resource", uri, resource.revision])).digest("hex");
-            return { grants, invoke: (_parameters, signal) => readResource!(server, resource, signal), offer: {
+            return { server: server.name, grants, invoke: (_parameters, signal) => readResource!(server, resource, signal), offer: {
               binding, definition: { name: exposed, version: binding.slice(0, 40), description: resource.description, effect: "read",
                 parameters: { type: "object", properties: {}, additionalProperties: false } },
             } };
@@ -166,7 +171,8 @@ export function mcpPlugin(servers: readonly McpServerProfile[]): HyperbotPlugin 
             throw new ToolNotDispatched("The MCP tool is no longer authorized.");
           }
           context.signal.throwIfAborted();
-          const result = await selected.invoke(parameters, context.signal);
+          const result = await log.measure(context, selected.server, tool.definition.name, parameters,
+            () => selected.invoke(parameters, context.signal));
           if (result.status === "changed") throw new ToolNotDispatched("The MCP tool definition changed. Refresh the catalog before trying again.");
           if (result.status === "unavailable") throw new ToolNotDispatched("The MCP server could not complete this request.");
           if (result.status === "failed") {
