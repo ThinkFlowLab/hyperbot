@@ -64,6 +64,9 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
     </form>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
+    ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
+    ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
+      ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
     <label>Find a tool<input type="search" data-settings-tool-search autocomplete="off"></label>
     <p role="status" class="panel-empty" data-settings-tool-empty hidden>No matching tools.</p>
     <ul class="settings-list panel-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
@@ -116,7 +119,8 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   const toolRows = [...view.querySelectorAll<HTMLElement>("#bot-tools-panel li")];
   function filterTools() {
     const query = search.value.trim().toLowerCase();
-    for (const row of toolRows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(query);
+    for (const row of toolRows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(query)
+      && !row.querySelector<HTMLInputElement>("[data-tool]")?.dataset.tool?.toLowerCase().includes(query);
     noMatch.hidden = toolRows.some((row) => !row.hidden);
   }
   search.oninput = filterTools;
@@ -298,12 +302,15 @@ function memoryHistory(revisions: MemoryRevision[], user: LocalUser) {
   }).join("")}</ul>`;
 }
 
-function toolTitle(tool: string) {
+export function toolTitle(tool: string) {
   const names: Record<string, string> = {
     computer_view: "View computer screen", computer_input: "Control the computer", computer_request_takeover: "Request human takeover",
     computer_read_window: "Read the active window", computer_browser_read: "List browser tabs", computer_browser_input: "Control the browser",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
-    ask_user: "Ask the user", save_text_artifact: "Deliver a text file", get_utc_time: "Get UTC time",
+    ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
+    web_search: "Search the web", fetch_webpage: "Read public webpages", schedule_follow_up: "Schedule a follow-up",
+    generate_pptx: "Create a PowerPoint file", sandbox_python_file: "Generate files with Python",
+    sandbox_python: "Run sandboxed Python", sandbox_bash: "Run sandboxed Bash", computer_shell: "Run commands on the Bot computer",
   };
   return names[tool] ?? tool;
 }
@@ -396,6 +403,11 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
   const offered = new Set(slugs);
   const result = document.createElement("p");
   result.setAttribute("role", "status");
+  if (toolkit === "gmail" && offered.has("GMAIL_FETCH_EMAILS")) {
+    const hint = document.createElement("small");
+    hint.textContent = "This grants ongoing access. For a one-time Gmail search, review the exact query in your Bot’s private chat instead.";
+    panel.append(hint);
+  }
   const presets = toolkit === "github" ? githubPresets : suggestedTools(toolkit, slugs);
   for (const { title, tools } of presets) {
     const available = tools.filter(tool => offered.has(tool));

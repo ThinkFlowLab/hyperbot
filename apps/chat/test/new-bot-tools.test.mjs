@@ -36,6 +36,13 @@ test("New Bot only grants selected tools and standalone Chat leaves them uncheck
     const bot = (await client.listBots()).find(b => b.name === name);
     const enabled = (await client.listBotTools(bot.id)).filter(tool => tool.enabled).map(tool => tool.name).sort();
     assert.deepEqual(enabled, preselectTools ? ["ask_user", "fetch_webpage", "save_text_artifact"] : []);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Tools", exact: true }).click();
+    const search = page.getByLabel("Find a tool");
+    await search.fill("web_search");
+    assert.equal(await page.getByLabel(/Search the web/).isChecked(), false);
+    await search.fill("Read public webpages");
+    assert.equal(await page.getByLabel(/Read public webpages/).isChecked(), preselectTools);
     await page.close();
   }
 });
