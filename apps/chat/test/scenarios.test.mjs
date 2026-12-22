@@ -51,7 +51,14 @@ async function fixture(t, entry) {
       parameters: { type: "object", properties: { query: { type: "string" } } } }; },
     async disableAccount() {},
   }, policy, new URL("http://127.0.0.1")) : undefined;
-  const api = createApi({ store, token, connector, runtime, modelCatalog, memories: store, retriever: new KeywordMemories(),
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const api = createApi({ store, token, connector, runtime: { ...runtime, async execute(request, target) {
+    if (request.input !== "Stream a report") return runtime.execute(request);
+    target.onOutput("Drafting now");
+    await release.promise;
+    return finish(request.runId, "Final report");
+  } }, modelCatalog, memories: store, retriever: new KeywordMemories(),
     compressor: new RecentTurns(), logger: false });
   t.after(() => api.close());
   const baseUrl = await api.listen({ host: "127.0.0.1", port: 0 });
@@ -76,7 +83,7 @@ async function fixture(t, entry) {
   const app = createChatApp({ baseUrl, credential: token, accessKey });
   t.after(() => app.close());
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
-  return { sdk, atlas, quill, group, address, accessKey, applyLink };
+  return { sdk, atlas, quill, group, release, address, accessKey, applyLink };
 }
 
 test("Recorded Chat acceptance", { timeout: 420_000 }, async (t) => {
@@ -86,7 +93,7 @@ test("Recorded Chat acceptance", { timeout: 420_000 }, async (t) => {
   assert.equal(new Set(scenarios.map(({ id }) => id)).size, scenarios.length);
   for (const entry of scenarios) {
     if (process.env.HYPERBOT_BROWSER_CASE && !new RegExp(process.env.HYPERBOT_BROWSER_CASE).test(entry.id)) continue;
-    await t.test(`${entry.id} ${entry.title}`, { timeout: 18_000 }, async (caseTest) => {
+    await t.test(`${entry.id} ${entry.title}`, { timeout: entry.timeout ?? 18_000 }, async (caseTest) => {
       const state = await fixture(caseTest, entry);
       const recording = await recordedContext(browser, entry.id, entry.viewport && { viewport: entry.viewport });
       const page = await recording.context.newPage();

@@ -1,3 +1,4 @@
+import { rgbPng } from "../../../tests/support/png.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -817,3 +818,95 @@ scenario("81-standalone-task-panel", "A standalone task separates the request, a
   await text(detail, /Tool result: .*Markdown/).waitFor();
   assert.equal(await detail.locator(".sheet-body").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
 }, { screenshot: true });
+
+scenario("82-history-anchor", "Paging and streaming preserve the visible message across delayed images", async (page, state) => {
+  const { group, sdk, atlas, release } = state;
+  const image = rgbPng(240, 180, Buffer.alloc(240 * 180 * 3, 125));
+  const code = "中  a  文";
+  const article = ["# Report", "| Name | Description |", "| --- | --- |", "| X | " + "wide".repeat(90) + " |",
+    "", "```", code, "```", ...Array(9).fill("Paragraph\n")].join("\n");
+  const name = "image".repeat(24) + "-sample.png";
+  let images = 0;
+  await page.route("**/api/artifacts/*/image", async route => {
+    await new Promise(resolve => setTimeout(resolve, 200 + (images++ % 7) * 100));
+    await route.fulfill({ contentType: "image/png", body: image });
+  });
+  await page.route("**/api/groups/*/chat*", async route => {
+    const end = Number(new URL(route.request().url()).searchParams.get("before") ?? 360);
+    const messages = Array.from({ length: 60 }, (_, i) => {
+      const n = end - 60 + i;
+      return { id: "history-" + n, authorKind: "bot", authorName: atlas.name, authorId: atlas.id, mentionedBotIds: [],
+        at: new Date(1700000000000 + n).toISOString(), text: i === 36 ? article : "History " + n,
+        artifacts: i >= 54 && end >= 240 && end < 360 ?
+          [{ id: "chart-" + n, name, mediaType: "image/png" }] : [] };
+    });
+    await route.fulfill({ json: { messages, runs: [], eventCursor: 0, before: end > 60 ? String(end - 60) : null } });
+  });
+  await select(page, "Editorial team");
+  await page.locator("#chat-log").evaluate(node => { node.style.overflowAnchor = "none"; });
+  const footer = page.locator(".composer-wrap");
+  const bottom = (await footer.boundingBox()).y;
+  const log = page.locator("#chat-log");
+  const y = locator => locator.evaluate(node => node.getBoundingClientRect().y);
+  for (let i = 0; i < 5; i++) {
+    await log.evaluate(node => { node.scrollTop = 0; });
+    const anchor = log.locator('[data-message-id="history-' + (300 - 60 * i) + '"]');
+    const before = await y(anchor);
+    await button(page, "Load earlier messages").click();
+    await log.locator('[data-message-id="history-' + (240 - 60 * i) + '"]').waitFor();
+    if (i < 2) await log.locator(".artifact-image img").evaluateAll(nodes =>
+      Promise.all(nodes.map(img => { img.loading = "eager"; return img.decode(); })));
+    assert(Math.abs(await y(anchor) - before) <= 4, "anchor drift after prepend " + i);
+    assert.equal(await y(footer), bottom);
+  }
+  assert(images >= 12);
+  const download = log.getByRole("link", { name, exact: true }).first();
+  assert.equal(await download.textContent(), name);
+  assert(await download.locator("span").evaluate(node => node.scrollWidth > node.clientWidth));
+  assert.equal(await log.locator("[data-message-id]").count(), 360);
+  const currentY = () => log.evaluate(node => node.querySelector('[data-message-id="history-60"]').getBoundingClientRect().y);
+  const top = await currentY();
+  await sdk.postGroupMessage(group.id, { input: "Stream a report", mentionedBotIds: [atlas.id] }, randomUUID());
+  await text(page, "Drafting now").waitFor();
+  assert(Math.abs(await currentY() - top) <= 4, `scroll moved from ${top} to ${await currentY()}`);
+  release.resolve();
+  await text(page, "Final report").waitFor();
+  assert(Math.abs(await currentY() - top) <= 4, `scroll moved from ${top} to ${await currentY()}`);
+  const pre = log.locator("pre code").first();
+  assert.equal((await pre.textContent()).trim(), code);
+  assert.equal(await pre.evaluate(node => getComputedStyle(node).textAutospace), "no-autospace");
+  await log.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  assert(await y(text(page, "Final report")) < bottom);
+}, { ...members, timeout: 45_000 });
+
+scenario("83-answer-refresh", "A waiting answer keeps its draft and replays background changes on blur", async (page, { sdk, group, atlas, quill }) => {
+  await select(page, "Editorial team");
+  const post = (bot, input) => sdk.postGroupMessage(group.id, { input, mentionedBotIds: [bot.id] }, randomUUID());
+  await post(atlas, "Ask a question");
+  const answer = page.getByRole("textbox", { name: "Answer" });
+  await answer.fill("Still editing");
+  const { runs: [run] } = await post(quill, "Background request");
+  await sdk.waitForRun(run.id, undefined, AbortSignal.timeout(3000));
+  await page.waitForTimeout(300);
+  assert(await answer.evaluate(node => document.activeElement === node));
+  await answer.blur();
+  await text(page, "Completed: Background request").waitFor();
+  assert.equal(await answer.inputValue(), "Still editing");
+}, members);
+
+scenario("84-upload-width", "The busy upload label retains its space", async page => {
+  const ready = Promise.withResolvers();
+  await page.route("**/api/artifacts/uploads*", async route => { await ready.promise; await route.continue(); });
+  const buttonBox = () => page.locator("#attach-files").boundingBox();
+  const idle = await buttonBox();
+  const sendX = (await sendButton(page).boundingBox()).x;
+  try {
+    await attach(page, [png]);
+    await button(page, "Uploading…").waitFor();
+    assert.equal((await buttonBox()).width, idle.width);
+    assert.equal((await sendButton(page).boundingBox()).x, sendX);
+  } finally { ready.resolve(); }
+  await button(page, "Remove reference chart.png").waitFor();
+  assert.equal(await button(page, "Attach files").textContent(), "+");
+  assert.equal((await buttonBox()).width, idle.width);
+});

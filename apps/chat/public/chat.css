@@ -204,8 +204,10 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 details[data-sources] { margin-top: 6px; font-size: .83rem; }
 details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .artifact { display: flex; padding: 7px 2px 0; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .83rem; overflow-wrap: anywhere; }
+.artifact a[download]:has(span) { display: inline-flex; min-width: 0; max-width: 100%; }
+.artifact a[download] span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .artifact-image { flex-basis: 100%; }
-.artifact-image img { display: block; max-width: min(280px, 100%); max-height: 220px; border-radius: 8px; object-fit: contain; }
+.artifact-image img { display: block; width: 280px; max-width: 100%; aspect-ratio: 4 / 3; contain: size; border-radius: 8px; object-fit: contain; }
 
 .composer-wrap { padding: 8px 24px max(19px, env(safe-area-inset-bottom)); background: var(--canvas); }
 .composer {
@@ -465,6 +467,10 @@ dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
 }
 
 /* Markdown rendered in assistant messages (issue #364). */
+.message-text.markdown, .panel-text { text-wrap: pretty; text-autospace: normal; }
+:is(h1, h2, h3), .empty p { text-wrap: balance; }
+pre, code, kbd, samp { text-autospace: no-autospace; text-spacing-trim: space-all; }
+.badge, time, [role="timer"] { font-variant-numeric: tabular-nums; }
 .message-text.markdown { white-space: normal; }
 .line.answer .message-text.markdown:has(.md-table-wrap, .md-code-block) { width: 100%; }
 .md > :first-child { margin-top: 0; }
@@ -643,6 +649,17 @@ dialog.trajectory-sheet { width: min(960px, calc(100vw - 24px)); }
 .traj-flag[data-flag="subagent"] { background: #e5f4ec; color: #28634c; }
 .trajectory-waterfall { display: grid; gap: 10px; padding: 10px 12px 12px; border-top: 1px solid var(--border); background: #fcfcff; }
 .wf-axis { display: flex; justify-content: space-between; font-size: .73rem; color: var(--muted); padding: 0 64px 0 186px; font-variant-numeric: tabular-nums; }
+@supports (animation-timeline: scroll(self)) {
+  dialog :is(.wf-rows, .trajectory-runs) {
+    animation: scroll-edges linear both;
+    animation-timeline: scroll(self);
+  }
+  @keyframes scroll-edges {
+    from { mask-image: linear-gradient(black calc(100% - 6px), transparent); }
+    1%, 99% { mask-image: linear-gradient(transparent, black 6px, black calc(100% - 6px), transparent); }
+    to { mask-image: linear-gradient(transparent, black 6px); }
+  }
+}
 .wf-rows { display: grid; gap: 4px; max-height: 280px; overflow: auto; }
 .wf-row {
   width: 100%; display: grid; grid-template-columns: 180px minmax(0, 1fr) 58px; align-items: center; gap: 8px;

@@ -47,6 +47,10 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 ## Browser applications
 
+In Chat, **Load earlier messages** keeps your current message in view as
+image previews load. While you type a clarification, background replies
+appear when you leave the answer field. Your draft stays in the card.
+
 Create an application and a credential for a human user. For a local development instance, use the built SDK from a Node.js shell script in the repository root.
 
 ```js

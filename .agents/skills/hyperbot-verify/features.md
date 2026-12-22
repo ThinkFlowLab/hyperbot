@@ -67,6 +67,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Chat style guards | `node --test apps/chat/test/style-guards.test.mjs` | Lower existing color, layer and notice counts when debt is removed. Keep new composer elements explicit. |
 | Chat message rendering | `node --test tests/chat-markdown.test.mjs apps/chat/test/markdown.test.mjs apps/chat/test/message-actions.test.mjs` | Check streamed and saved Bot replies, private edits and group messages. Human text stays literal. Check wide tables for edge shadows and horizontal scrolling on desktop and mobile. |
 | Group mention panel | `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | At 320px and desktop widths check legend inset, aligned controls, Done spacing and Escape focus return. |
+| Long Chat history | `HYPERBOT_BROWSER_CASE="^8[234]-" node --test apps/chat/test/scenarios.test.mjs` | Preserve a visible message through delayed image loads and streaming, redraw after blur, and hold the upload width. |
 | Shared Chat events | `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs` | All tabs joining existing channels reach Connected, share one stream and survive leader changes. |
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
