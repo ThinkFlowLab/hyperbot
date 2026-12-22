@@ -2548,19 +2548,16 @@ export class Store implements MemoryStore {
     return this.modelUsage.denied(claim.id, claim.leaseId);
   }
 
-  helperBudgetOperation(target: { claim: ClaimedRun; summaryModelId?: string; privateCheckpoint?: boolean; purpose?: "memory_consolidation" } | { job: MemoryCaptureJob }, body: unknown): unknown {
+  helperBudgetOperation(target: { claim: ClaimedRun; summaryModelId?: string; privateCheckpoint?: boolean } | { job: MemoryCaptureJob }, body: unknown): unknown {
+    if ("purpose" in target) return undefined; // Reject retired helper grants, including scratch access.
     return this.db.transaction(() => {
       const run = this.runRecord("claim" in target ? target.claim.id : target.job.runId);
       if (!run || !isWorkerMessage("HostRequest", body)) return undefined;
       if ("claim" in target) {
         if (run.state !== "running" || !this.authorized(run)
           || !this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", run.id, target.claim.leaseId)) return undefined;
-        // Only a compaction grant has a private scratch slot. It never gives
+        // The helper grant has a single private scratch slot. It never gives
         // access to the agent window store or to another conversation.
-        if (target.purpose === "memory_consolidation") {
-          if (body.operation !== "admit" && body.operation !== "report") return undefined;
-          return this.applyModelBudget(run, target.claim.leaseId, target.purpose, body);
-        }
         if (body.operation === "get" || body.operation === "put") {
           if (body.key !== "history-progress-v3" || !run.conversationId || run.groupId || run.triggerSource
             || this.hostExecutionRequest(run.id)) return undefined;
