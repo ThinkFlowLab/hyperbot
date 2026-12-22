@@ -67,6 +67,12 @@ export class ConnectionStore {
     return { status: link.expiresAt <= Date.now() ? "expired" : "pending" };
   }
 
+  cancelLink(id: string, principal: Principal): boolean {
+    return this.db.prepare(`UPDATE connector_links SET expires_at = 0
+      WHERE id = ? AND owner_id = ? AND application_id IS ? AND completed_at IS NULL`)
+      .run(id, principal.userId, principal.appId).changes === 1;
+  }
+
   activateLink(link: LinkRecord): boolean {
     return this.db.transaction(() => {
       const current = this.db.get<{ completedAt: string | null }>(

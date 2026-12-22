@@ -32,7 +32,7 @@ async function fixture(t, { discovery = true } = {}) {
     async link(userId, config, url) {
       const remoteId = "fixture-" + config + "-" + ++counter;
       callback = { remoteId, url, userId };
-      return { remoteId, url: "https://example.test/authorize" };
+      return { remoteId, url: "https://example.test/authorize", deviceCode: remote.deviceCode };
     },
     async isActive({ remoteId }) { return remoteId === callback?.remoteId; },
     async loadTool(slug) { return { toolkit: slug.split("_")[0].toLowerCase(), description: slug,
@@ -403,5 +403,34 @@ test("Connected apps catalog: static policy mode renders slug-only apps without 
   await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
   await row(panel, "gmail").getByRole("button", { name: "Manage Gmail" }).waitFor();
   await noOverflow(panel);
+  assert.deepEqual(errors, []);
+});
+
+test("Authorization copy, cancellation and redacted retry", async t => {
+  const state = await fixture(t, { discovery: false });
+  state.remote.deviceCode = "ABCD-1234";
+  const { page, errors } = await openBrowser(t);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await signIn(page, state.address);
+  const panel = await openDialog(page);
+  const connect = row(panel, "github").locator("[data-connect-app]");
+  const card = panel.locator("[data-authorization]");
+  await connect.click();
+  await card.getByText("ABCD-1234").waitFor();
+  const link = card.getByRole("link", { name: "Open authorization page" });
+  await link.evaluate(node => node.addEventListener("click", event => event.preventDefault(), { once: true }));
+  await link.click();
+  await card.getByRole("link", { name: "Open again" }).waitFor();
+  for (const [label, expected] of [["Copy link", "https://example.test/authorize"], ["Copy code", "ABCD-1234"]]) {
+    await card.getByRole("button", { name: label }).click();
+    await page.waitForFunction(async value => await navigator.clipboard.readText() === value, expected);
+    await card.getByText("Copied").first().waitFor();
+  }
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await card.waitFor({ state: "hidden" });
+  state.remote.link = async () => { throw Object.assign(new Error("?client_secret=private"), { status: 429 }); };
+  await connect.click();
+  await card.getByText(/rate limiting/).waitFor();
+  assert.doesNotMatch(await card.innerText(), /private|client_secret|ABCD-1234/);
   assert.deepEqual(errors, []);
 });

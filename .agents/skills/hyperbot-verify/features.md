@@ -72,6 +72,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
+| Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |
 | GAIA webpage extracts | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Match clipped inline reads to the first successful batch reread in the same run. Preserve counts only and reject impossible totals. |

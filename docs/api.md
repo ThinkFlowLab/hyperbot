@@ -49,6 +49,20 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 
 ### Connected app catalog
 
+`POST /v1/connections/link` may return a short, user-facing `deviceCode` with
+the authorization URL. Treat both as private. Chat lets the owner reopen or
+copy the link, copy the code, or cancel. Provider client secrets stay in the
+server configuration and are never submitted by the Chat settings form.
+
+`DELETE /v1/connections/link/:id` or `client.cancelConnectionLink(id)` expires
+a pending link for the same user and application. It returns 204 on success,
+including repeats. Completed or inaccessible links return 404. Cancellation
+blocks late callbacks and leaves existing accounts and grants intact.
+
+Catalog and authorization failures return 502 with `connector_dns_failed`,
+`connector_auth_rejected`, `connector_rate_limited` or `connector_timeout`
+when identifiable. Other failures keep the existing operation-specific code.
+
 `GET /v1/connectors` and `client.connectorToolkits()` return the apps that can be connected, as `ConnectorToolkit` entries: `slug`, optional `name`, and the `tools` and `triggers` allowed by a static toolkit policy (`HYPERBOT_COMPOSIO_TOOLKITS`). When the Composio project catalog is discovered instead, entries can also carry optional display metadata: `description` (a short summary) and `categories` (display labels). Providers, older catalog caches and static policy mode may omit either field, so clients should treat both as optional. Pass `?fresh=1` or `{ fresh: true }` to refresh a cached catalog.
 
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.

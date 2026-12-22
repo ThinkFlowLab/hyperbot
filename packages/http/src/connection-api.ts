@@ -10,6 +10,18 @@ declare module "fastify" {
   interface FastifyContextConfig { connectorCallback?: boolean }
 }
 
+function connectorFailure(error: unknown, fallback: string) {
+  for (let depth = 0; depth < 3 && isObject(error); depth++, error = error.cause) {
+    const status = error.status ?? error.statusCode ?? value(error.response, "status");
+    if (status === 401 || status === 403) return "connector_auth_rejected";
+    if (status === 429) return "connector_rate_limited";
+    if (error.code === "ENOTFOUND" || error.code === "EAI_AGAIN") return "connector_dns_failed";
+    if (status === 408 || status === 504 || error.name === "TimeoutError" || error.code === "ETIMEDOUT"
+        || error.code === "UND_ERR_CONNECT_TIMEOUT") return "connector_timeout";
+  }
+  return fallback;
+}
+
 export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore, connector: ConnectorGateway,
                                       stop: (runId: string, pause?: ToolPause) => void) {
   const { connections } = store;
@@ -29,7 +41,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
   app.get<{ Querystring: { fresh?: string } }>("/v1/connectors", async (request, reply) => {
     if (!canAccess(request)) return issue(reply, 403, "scope_required");
     try { return await connector.toolkits({ fresh: request.query.fresh === "1" }); }
-    catch { return issue(reply, 502, "connector_catalog_unavailable"); }
+    catch (error) { return issue(reply, 502, connectorFailure(error, "connector_catalog_unavailable")); }
   });
 
   app.get<{ Params: { id: string } }>("/v1/connections/:id/tools", async (request, reply) => {
@@ -38,7 +50,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     try {
       return await (connector.toolkitTools?.(account)
         ?? Object.keys(connector.policy.get(account.toolkit)?.tools ?? {}));
-    } catch { return issue(reply, 502, "connector_catalog_unavailable"); }
+    } catch (error) { return issue(reply, 502, connectorFailure(error, "connector_catalog_unavailable")); }
   });
 
   app.get("/v1/connections", async (request, reply) => {
@@ -49,6 +61,12 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
   app.get<{ Params: { id: string } }>("/v1/connections/link/:id", async (request, reply) => {
     if (!canAccess(request)) return issue(reply, 403, "scope_required");
     return connections.linkStatus(request.params.id, request.principal) ?? issue(reply, 404, "connection_not_found");
+  });
+
+  app.delete<{ Params: { id: string } }>("/v1/connections/link/:id", async (request, reply) => {
+    if (!canAccess(request)) return issue(reply, 403, "scope_required");
+    if (!connections.cancelLink(request.params.id, request.principal)) return issue(reply, 404, "connection_not_found");
+    return reply.code(204).send();
   });
 
   app.post("/v1/connections/link", async (request, reply) => {
@@ -78,9 +96,11 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
       if (link.protocol !== "https:" || link.username || link.password || !result.remoteId) throw new Error("Invalid Connect Link");
       if (!store.access.canUsePrincipal(request.principal, "connections")) return issue(reply, 403, "scope_revoked");
       connections.saveLink(id, state, request.principal, toolkit, authConfigId, result.remoteId, expiry);
-      return reply.code(201).send({ id, url: link.href, expiresAt: new Date(expiry).toISOString() });
-    } catch {
-      return issue(reply, 502, "connector_link_unavailable");
+      const code = result.deviceCode;
+      const deviceCode = typeof code === "string" && /^[A-Z0-9-]{4,24}$/i.test(code) ? code : undefined;
+      return reply.header("Cache-Control", "no-store").code(201).send({ id, url: link.href, expiresAt: new Date(expiry).toISOString(), deviceCode });
+    } catch (error) {
+      return issue(reply, 502, connectorFailure(error, "connector_link_unavailable"));
     }
   });
 

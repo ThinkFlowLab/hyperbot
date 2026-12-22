@@ -110,7 +110,7 @@ export interface AppConnection {
   id: string; toolkit: string; status: "active" | "revoked"; connectedAt: string;
   remoteRevocation?: "pending" | "confirmed";
 }
-export interface ConnectionLink { id: string; url: string; expiresAt: string }
+export interface ConnectionLink { id: string; url: string; expiresAt: string; deviceCode?: string }
 export type ConnectionLinkStatus = { status: "pending" | "expired" } | { status: "active" | "revoked"; connectionId: string };
 export interface McpCallEntry {
   id: number;
