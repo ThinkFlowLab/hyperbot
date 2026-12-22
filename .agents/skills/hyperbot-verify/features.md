@@ -15,6 +15,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, status filters, failed saves, counts and memory editor visibility. |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
 | Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
+| Exact follow-up copies | `node --test tests/compacted-history.test.mjs` | Recover the original three comments from this chat after compaction and verify the full output. |
 | Private compaction recovery | `.venv/bin/python tests/support/history-progress.test.py` and `node --test tests/history-checkpoint.test.mjs` | Check multibyte splits, cursor invalidation, grant isolation, metered 8K truncation retry and exhaustion, rolling retries, model changes and complete digests. |
 | Approval reviewer | `node --test tests/{approval-review,action-inbox,profiles}.test.mjs` | Check one settlement, denial, manual fallback, cancellation and profile omission. |
 | Approval evidence | `node --test tests/review-evidence.test.mjs` | Check scope escape, stale files, model changes and metadata-only review. |
