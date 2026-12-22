@@ -482,9 +482,16 @@ export class Store implements MemoryStore {
     return teamProgress ? { ...run, teamProgress } : run;
   }
 
+  // The execution column is reserved for one-to-one handoffs. Project the
+  // separate one-to-many specialist relation only when presenting a run.
+  private presentedRun(run: Run): Run {
+    const parent = !run.conversationId && !run.groupId && this.specialist(run.id);
+    return parent ? { ...run, parentRunId: parent.rootId } : run;
+  }
+
   visibleRun(id: string, principal: Principal): Run | undefined {
     const run = this.db.get<Run>(`SELECT ${runColumns} FROM runs WHERE id = ? AND ${visibleRunFilter}`, id, ...visibility(principal));
-    return run && this.modelUsage.withFailure(this.withTeamProgress(run), principal);
+    return run && this.presentedRun(this.modelUsage.withFailure(this.withTeamProgress(run), principal));
   }
 
   visibleRunSummary(id: string, principal: Principal): RunSummary | undefined {
@@ -517,7 +524,7 @@ export class Store implements MemoryStore {
 
   private summarizeRun(row: SummaryRow, principal: Principal): RunSummary {
     const summary = runSummary(row, principal.userId);
-    summary.run = this.modelUsage.withFailure(summary.run, principal);
+    summary.run = this.presentedRun(this.modelUsage.withFailure(summary.run, principal));
     if (row.ownerId === principal.userId && row.conversationId && !row.groupId) {
       const tasks = this.subagents(row);
       if (tasks.length) summary.subagents = tasks;

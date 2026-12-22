@@ -308,6 +308,8 @@ attempt to inspect its model and tool calls. The endpoint returns 404
 for a missing or inaccessible run. Treat diagnostic summaries as private
 even when recognized credentials are masked.
 
+Private specialists expose the coordinator as `parentRunId`. The coordinator trajectory includes specialists from the selected attempt in `childRunIds`. A `wait_agent` span identifies the child through `childRunId` during the wait and after the result returns. For SQLite diagnostics, join `subagent_tasks.child_id` to `runs.id` and use `root_id` for the coordinator. The `wait_call` column tracks a live wait and clears on resumption. The tool receipt retains the resolved child ID.
+
 ## Model usage by run
 
 `GET /v1/runs/:id/usage?attempt=0` returns totals, purpose buckets and

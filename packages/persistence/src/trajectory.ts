@@ -136,6 +136,7 @@ type ModelCallRow = {
 };
 
 type ToolCallRow = {
+  childId: string | null;
   id: string;
   name: string;
   parameters: string;
@@ -177,7 +178,7 @@ export class TrajectoryStore {
   forRun(runId: string, attempt?: number, nowMs = Date.now()): TrajectoryRun | undefined {
     const run = this.db.get<RunRow>(`
       SELECT r.id, r.bot_id AS botId, b.name AS botName, r.conversation_id AS conversationId,
-             r.group_id AS groupId, r.parent_run_id AS parentRunId, r.state,
+             r.group_id AS groupId, COALESCE(r.parent_run_id, (SELECT root_id FROM subagent_tasks WHERE child_id = r.id)) AS parentRunId, r.state,
              r.execution_attempt AS attempt, r.input
       FROM runs r
       LEFT JOIN bots b ON b.id = r.bot_id
@@ -215,7 +216,7 @@ export class TrajectoryStore {
     }
     const rows = this.db.all<RunRow>(`
       SELECT runs.id, runs.bot_id AS botId, b.name AS botName, runs.conversation_id AS conversationId,
-             runs.group_id AS groupId, runs.parent_run_id AS parentRunId, runs.state,
+             runs.group_id AS groupId, COALESCE(runs.parent_run_id, (SELECT root_id FROM subagent_tasks WHERE child_id = runs.id)) AS parentRunId, runs.state,
              runs.execution_attempt AS attempt, runs.input
       FROM runs
       LEFT JOIN bots b ON b.id = runs.bot_id
@@ -258,6 +259,11 @@ export class TrajectoryStore {
 
     const toolRows = this.db.all<ToolCallRow>(`
       SELECT c.id, c.name, c.parameters, c.status, c.effect,
+             CASE WHEN c.name = 'wait_agent' THEN (
+               SELECT child_id FROM subagent_tasks s WHERE s.root_id = c.run_id AND s.attempt = c.attempt
+               AND (s.wait_call = c.id OR (c.status = 'complete' AND json_valid(c.content)
+                 AND json_extract(c.content, '$.id') = s.child_id))
+             ) END AS childId,
              t.started_ms AS timingStart, t.finished_ms AS timingEnd
       FROM tool_calls c
       LEFT JOIN step_timing t
@@ -281,14 +287,17 @@ export class TrajectoryStore {
     `, run.id, attempt);
 
     const childRows = this.db.all<ChildRunRow>(`
-      SELECT r.id, b.name AS botName, r.state, r.input,
+      SELECT r.id, COALESCE(s.name, b.name) AS botName, r.state, r.input,
              (SELECT MIN(at) FROM events e WHERE e.run_id = r.id) AS firstAt,
              (SELECT MAX(at) FROM events e WHERE e.run_id = r.id) AS lastAt
       FROM runs r
       LEFT JOIN bots b ON b.id = r.bot_id
-      WHERE r.parent_run_id = ?
+      LEFT JOIN subagent_tasks s ON s.child_id = r.id
+      WHERE r.parent_run_id = ? OR r.id IN (
+        SELECT child_id FROM subagent_tasks WHERE root_id = ? AND attempt = ?
+      )
       ORDER BY r.rowid
-    `, run.id);
+    `, run.id, run.id, attempt);
 
     const candidateStarts: number[] = [];
     const runningStartMs = parseTimeMs(firstRunning?.at);
@@ -362,6 +371,7 @@ export class TrajectoryStore {
         startOffsetMs: Math.max(0, startMs - baseMs),
         durationMs,
         effect: t.effect ?? null,
+        ...(t.childId && { childRunId: t.childId }),
         summary: summarizeToolParameters(t.parameters),
       });
     }
