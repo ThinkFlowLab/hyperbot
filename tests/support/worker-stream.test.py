@@ -157,6 +157,23 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         for value in (None, 0, 1000, True, "8192", 100000):
             self.assertEqual(effective_window(32768, value), 32768)
 
+    def test_route_output_is_reserved_once_for_auto_explicit_and_matching_hosted_routes(self):
+        from types import SimpleNamespace as Record
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        runtime.model_windows["fixture"] = (32768, 16384)
+        request = Record(model=Record(id="fixture"), bot=Record(name="Bot", id="bot"), replyPacing=None,
+                         runId="run", tools=[], toolCatalog=None, runHooks=None, steeringRevision=None,
+                         hostHistory=None, nativeToolIterations=3, nativeFinalization=None, triggerSource=None)
+        for connection in (None, Record(baseUrl=runtime.api_base, apiKey="fixture")):
+            for tokens, expected in (("auto", 20480), (32768, 20480), (24576, 10240)):
+                request.nativeWindowTokens = tokens
+                spec = runtime.native_spec(request, "fixture", Record(groupId="group", modelConnection=connection))
+                self.assertEqual(spec.context_engine_config["context_window_tokens"], expected)
+        self.assertEqual(runtime.route_limits(request.model), (32768, 16384))
+        other = Record(baseUrl="https://other.invalid/v1", apiKey="fixture")
+        spec = runtime.native_spec(request, "fixture", Record(groupId="group", modelConnection=other))
+        self.assertEqual(spec.context_engine_config["context_window_tokens"], 24576)
+
     def test_deepseek_defaults_and_credential_scope(self):
         self.assertEqual(worker.model_settings({"DEEPSEEK_API_KEY": "official"}),
                          ("deepseek-flash", "https://api.deepseek.com", "official", True))

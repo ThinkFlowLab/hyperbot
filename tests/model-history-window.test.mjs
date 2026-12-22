@@ -13,6 +13,11 @@ test("pressure reserves generation and headroom before the 80 percent ceiling", 
   assert.deepEqual(historyWindow("deepseek-flash", 1048576), { budget: 727040 * 3, retain: 126812 * 3 });
   assert.equal(historyWindow("generic", 1000000).budget, 800000 * 3);
   assert.equal(historyWindow("large", 2000000).budget, 2400000);
+  assert.deepEqual(historyWindow("large-output", 32768, 16384), { budget: 36864, retain: 7863 });
+  assert.equal(historyWindow("deepseek-flash", 32768, 16384).budget, 36864);
+  const advertised = new NativeHistory({ compactContext: assert.fail,
+    contextLimits: async () => ({ capacity: 32768, output: 16384 }), historyCost: async () => 5000 });
+  assert.equal((await advertised.forModel({ id: "route" }, t.signal, 24576, {})).tokenBudget, (8192 - 5000 - 2457) * 3);
   const policy = new NativeHistory({ compactContext: assert.fail, contextWindow: async () => 128000 });
   const explicit = await policy.forModel({ id: "small" }, t.signal, 16384);
   assert.equal(explicit.tokenBudget, 12288 * 3);
@@ -84,19 +89,20 @@ test("charge the observed fixed inputs against the smaller active window before 
 test("per-Bot routes resolve native, provider and unknown windows independently", { timeout: 35000 }, async t => {
   const { client } = await nativeProduct(t, () => answer("Received."), {
     models: ["deepseek-flash", "gpt-4o", { id: "large-output", context_length: 32768, max_tokens: 16384 },
+      { id: "completion", context_length: 32768, max_tokens: null, max_completion_tokens: 16384 },
       { id: "custom", context_length: 32768 }, { id: "unknown", context_length: -8 }],
     apiEnv: { HYPERBOT_PROFILE: "minimal" },
   });
   const bot = await client.createBot("Analyst", "Review text.");
   const chat = await client.createConversation(bot.id);
   const snapshots = [];
-  for (const [modelId, budget] of [["deepseek-flash", 2181120], ["large-output", 46080], ["custom", 73728], ["unknown", 32000], ["gpt-4o", 288000]]) {
+  for (const [modelId, budget] of [["deepseek-flash", 2181120], ["large-output", 36864], ["completion", 36864], ["custom", 73728], ["unknown", 32000], ["gpt-4o", 288000]]) {
     await client.updateBot(bot.id, { modelId });
     const run = await client.sendMessage(chat.id, "Review the last entry.", randomUUID());
     const result = await client.waitForRun(run.id, undefined, t.signal);
     assert.equal(result.state, "succeeded", result.error);
     const snapshot = await client.runContext(run.id);
-    if (modelId === "unknown" || modelId === "deepseek-flash") assert.equal(snapshot.tokenBudget, budget, modelId);
+    if (["unknown", "deepseek-flash", "large-output", "completion"].includes(modelId)) assert.equal(snapshot.tokenBudget, budget, modelId);
     else assert.ok(snapshot.tokenBudget > budget * 0.6 && snapshot.tokenBudget <= budget, modelId);
     snapshots.push(snapshot);
   }

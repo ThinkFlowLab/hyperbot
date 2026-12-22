@@ -239,7 +239,9 @@ class JiuwenRuntime:
                 continue
             capacity = entry.get("context_length", entry.get("context_window"))
             if type(capacity) is int and 0 < capacity <= 2**53 - 1:
-                output = entry.get("max_tokens", entry.get("max_completion_tokens"))
+                output = entry.get("max_tokens")
+                if type(output) is not int or not 0 < output < capacity:
+                    output = entry.get("max_completion_tokens")
                 windows[model_id] = (capacity, output if type(output) is int else None)
             if model_id in models:
                 continue
@@ -256,10 +258,13 @@ class JiuwenRuntime:
         # Only use metadata from the existing authorized catalog lookup.
         self.model_windows = {key: windows[key] for key in models if key in windows}
 
-    def context_window(self, model):
+    def route_limits(self, model):
         name = self.selected_name(model)
         capacity, output = self.model_windows.get(model.id if model else self.model_name, (None, None))
-        return effective_window(model_window(name, capacity), output)
+        return model_window(name, capacity), output
+
+    def rollover_window(self, model):
+        return effective_window(*self.route_limits(model))
 
     def lookup_receipt(self, execution_id: str) -> ExecutionReceipt | None:
         packed = self.packed.get(execution_id)
@@ -556,9 +561,12 @@ class JiuwenRuntime:
         if connection is not None:
             if request.model is None:
                 raise ValueError("A host model connection requires a selected model")
-            return persistent_spec(request, system, request.model.id, connection.baseUrl, connection.apiKey, bool(grant.groupId))
+            # Never borrow metadata from another provider serving the same model id.
+            limits = self.route_limits(request.model) if connection.baseUrl.rstrip("/") == self.api_base.rstrip("/") else (None, None)
+            return persistent_spec(request, system, request.model.id, connection.baseUrl, connection.apiKey,
+                                   bool(grant.groupId), *limits)
         return persistent_spec(request, system, self.selected_name(request.model), self.api_base, self.api_key,
-                               bool(grant.groupId), self.context_window(request.model))
+                               bool(grant.groupId), *self.route_limits(request.model))
 
     def selected_name(self, model: ModelSelection | None) -> str:
         name = model.id if model else self.model_name
@@ -692,10 +700,12 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 # concurrent requests and caches both successful and failed lookups.
                 if requested and self.runtime.default_model and self.headers.get("X-Hyperbot-Resolve-Catalog") == "1":
                     self.await_worker(self.runtime.model_catalog(), 4)
-                window = self.runtime.context_window(selection)
+                window, output = self.runtime.route_limits(selection)
                 headers["X-Hyperbot-Context-Model"] = selection.id
                 if window:
                     headers["X-Hyperbot-Context-Tokens"] = str(window)
+                    if type(output) is int and 0 < output < window:
+                        headers["X-Hyperbot-Output-Tokens"] = str(output)
             self.send_json(200, HealthReply.model_validate(pending.result(timeout=0.75)).model_dump(), headers)
         except ValueError:
             self.send_error_reply(400, "invalid_model")
@@ -757,7 +767,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 if request.agentHost or request.history or request.hostHistory is not None:
                     raise ValueError("Expected fixed inputs only")
                 cost = fixed_cost(request, *self.runtime.agent_inputs(request),
-                                  capacity=self.runtime.context_window(request.model))
+                                  capacity=self.runtime.rollover_window(request.model))
                 self.send_json(200, HistoryCostReply(protocol=1, runId=request.runId, tokens=cost).model_dump())
                 return
             if isinstance(request, ExecutionRequest) and (request.agentHost is None or request.agentHost.executionId != execution_id):
@@ -785,7 +795,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             if isinstance(request, CompactContextRequest):
                 from context_compaction import PROCESSOR, compact_history
                 native = compact_history(request, self.runtime.selected_name(request.model), self.runtime.api_base,
-                                         self.runtime.api_key, capacity=self.runtime.context_window(request.model))
+                                         self.runtime.api_key, capacity=self.runtime.rollover_window(request.model))
                 # The inner processor limits each batch to 21 seconds.
                 # Keep the overall deadline independent of the call allowance.
                 timeout = 255 if request.layout and request.usageHost and not request.usageHost.modelConnection else 21

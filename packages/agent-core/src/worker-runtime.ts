@@ -41,12 +41,14 @@ function controlBudgetMs(): number {
 
 function readWindow(headers: Headers, id: string | null) {
   const tokens = Number(headers.get("x-hyperbot-context-tokens"));
-  return id && headers.get("x-hyperbot-context-model") === id && Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+  if (!id || headers.get("x-hyperbot-context-model") !== id || !Number.isSafeInteger(tokens) || tokens <= 0) return undefined;
+  const output = Number(headers.get("x-hyperbot-output-tokens"));
+  return { capacity: tokens, ...(Number.isSafeInteger(output) && output > 0 && output < tokens && { output }) };
 }
 
 export class WorkerRuntime implements AgentCoreRuntime {
   readonly usesPersistentAgent = true;
-  private workerModel?: { window?: number; workerId: string; protocol: number; agentCore?: string; toolCatalog?: 1; acceptsImages?: boolean; model?: BotModel };
+  private workerModel?: { window?: ReturnType<typeof readWindow>; workerId: string; protocol: number; agentCore?: string; toolCatalog?: 1; acceptsImages?: boolean; model?: BotModel };
 
   constructor(private baseUrl: URL, private token: string, private streamIdleMs = Math.max(95_000, controlBudgetMs() + 2_000)) {}
 
@@ -91,6 +93,10 @@ export class WorkerRuntime implements AgentCoreRuntime {
   }
 
   async contextWindow(model: BotModel, signal: AbortSignal, resolveCatalog = false) {
+    return (await this.contextLimits(model, signal, resolveCatalog))?.capacity;
+  }
+
+  async contextLimits(model: BotModel, signal: AbortSignal, resolveCatalog = false) {
     const current = this.workerModel;
     if (!resolveCatalog && current?.model?.id === model.id) return current.window;
     // Private conversations resolve their route before sizing history.
