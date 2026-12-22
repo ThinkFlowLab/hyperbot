@@ -20,7 +20,12 @@ test("New Bot only grants selected tools and standalone Chat leaves them uncheck
     const page = await browser.newPage();
     page.setDefaultTimeout(7500);
     await page.goto(await chat.listen({ host: "127.0.0.1", port: 0 }));
-    await page.getByLabel("Access key").fill(accessKey);
+    const key = page.getByLabel("Access key");
+    await key.fill(accessKey);
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    assert.equal(await key.getAttribute("type"), "text");
+    await page.getByRole("button", { name: "Hide", exact: true }).click();
+    assert.equal(await key.getAttribute("type"), "password");
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "New Bot", exact: true }).first().click();
     await page.setViewportSize({ width: 390, height: 720 });
@@ -30,7 +35,16 @@ test("New Bot only grants selected tools and standalone Chat leaves them uncheck
     await form.getByLabel("Bot instructions").fill("Help me.");
     assert.equal(await form.getByLabel("Search the web").isChecked(), preselectTools);
     assert.equal(await form.getByLabel("Read public webpages").isChecked(), preselectTools);
+    const preset = name => form.getByRole("button", { name, exact: true });
+    await preset("Basics").click();
+    assert.deepEqual(await form.locator('[name=tool]:checked').evaluateAll(nodes => nodes.map(n => n.value)),
+      ["ask_user", "save_text_artifact"]);
+    await form.getByText("2 selected").waitFor();
+    await preset(preselectTools ? "All listed" : "None").click();
     await form.getByLabel("Search the web").uncheck();
+    if (preselectTools) assert.equal(await preset("All listed").getAttribute("aria-pressed"), "false");
+    assert.equal(await form.getByLabel("Name").inputValue(), name);
+    assert(await form.evaluate(el => el.scrollWidth === el.clientWidth));
     await form.getByRole("button", { name: "Create and chat" }).click();
     await page.getByRole("heading", { name, exact: true, level: 1 }).waitFor();
     const bot = (await client.listBots()).find(b => b.name === name);
