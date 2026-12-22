@@ -23,6 +23,7 @@ test("task limits pool specialist receipts by root attempt and respect model sel
   bind.run(second, root, 0, "b");
   let limit = { scope: "bot", period: "attempt", calls: 1 };
   const usage = new ModelUsageStore(db, { limits: () => [limit] });
+  assert.equal(usage.currentLimits("local-owner", null, botId, { where: "1", bindings: [] }), undefined);
   const admit = (runId, callId, modelId = "main", attempt = 0) => db.transaction(() => usage.admit({
     runId, botId, modelId, attempt, purpose: "agent", userId: "local-owner", appId: null, automated: false,
   }, "execution", callId));

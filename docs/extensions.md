@@ -278,6 +278,14 @@ reset on Monday at 00:00 UTC, including weeks across a year boundary. An attempt
 the current run attempt. User limits apply alongside server, Bot and model
 limits. Usage reports remain scoped to the requesting application.
 
+Policies may implement `describe({ userId, appId, botId })` to publish
+calendar limits without admitting a model call. Use the supplied owner
+and application scope. A Bot ID is supplied only for an owner querying
+that Bot with Bot access. Include `modelId` for model limits. An
+`automatedOnly` limit restricts when the host enforces the cap. As with
+admission, its counter includes all matching calls in the window.
+See [current model limits](api.md#current-model-limits) for visibility.
+
 To share a budget across a coordinator and its private specialists, use
 `modelCapsPlugin({ server: [{ period: "task", calls: 24 }] })`. Each root
 attempt gets 24 calls in total, including calls from spawned and forked

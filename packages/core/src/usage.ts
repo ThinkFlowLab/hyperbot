@@ -29,6 +29,8 @@ export interface ModelUsageLimit {
 export interface ModelUsagePolicy {
   id: string;
   version: string;
+  describe?(scope: Readonly<{ userId: string; appId: string | null; botId?: string }>):
+    readonly (ModelUsageLimit & { modelId?: string; automatedOnly?: boolean })[];
   limits(scope: Readonly<ModelUsageScope>): readonly ModelUsageLimit[];
 }
 

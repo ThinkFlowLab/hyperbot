@@ -735,7 +735,22 @@ export interface ConversationCache extends CacheCoverage {
   changes: { model: number; tools: number; system: number; compactions: number };
 }
 
+export interface UsageLimitStatus {
+  scope: "server" | "bot" | "model" | "user";
+  period: "day" | "week" | "month";
+  calls?: number;
+  tokens?: number;
+  automatedOnly?: boolean;
+  botId?: string;
+  modelId?: string;
+  usedCalls: number;
+  usedTokens: number;
+  windowStart: string;
+  resetsAt: string;
+}
+
 export interface UsageReport {
+  limits?: UsageLimitStatus[];
   series?: (UsageCounts & { day: string; key: string | null })[];
   /** Populated for a conversation query. Top-level coverage is for main agent calls. */
   cache?: ConversationCache;
