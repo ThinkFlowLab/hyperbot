@@ -98,6 +98,21 @@ the entire report to automation. Keys combine the trigger type and ID, such as
 is gone, `schedule:deleted:<name>` retains historical calls. Deleted rules with
 the same recorded type and name share a bucket.
 
+### Current model limits
+
+When a policy exposes calendar limits, `GET /v1/usage` and `client.usage()`
+also return `limits`. Each entry gives the scope and period, configured
+`calls` or `tokens`, visible `usedCalls` and `usedTokens` (input plus output),
+and UTC timestamps `windowStart` and `resetsAt`. Request `botId` to include
+that owned Bot's caps. Model entries include `modelId`.
+
+The counters cover the current day, Monday-based week or month independently
+of report dates and conversation filters. A user, model or server cap can
+span more calls than the current application may see. Its counters include
+only the caller's visible contribution across Bots. Shared capacity can
+therefore run out sooner. An empty array means no matching calendar caps.
+The field is absent for run reports and policies without introspection.
+
 ### Cache measurements
 
 `usage()` and `runUsage()` include `cachedInputTokens` in totals and buckets.

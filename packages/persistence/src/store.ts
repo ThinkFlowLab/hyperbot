@@ -2523,10 +2523,15 @@ export class Store implements MemoryStore {
   }
 
   usageForOwner(principal: Principal, from: number, to: number, botId?: string, groupBy?: UsageDimension, conversationId?: string, series?: "day") {
-    return this.modelUsage.forOwner(principal.userId, principal.appId, from, to, botId, groupBy, {
+    const visibilityScope = {
       where: `${visibleRunFilter} AND (? OR runs.group_id IS NULL)`,
       bindings: [...visibility(principal), Number(this.features.enabled("group-chat"))],
-    }, conversationId, series);
+    };
+    const { userId, appId } = principal;
+    const report = this.modelUsage.forOwner(userId, appId, from, to, botId, groupBy, visibilityScope, conversationId, series);
+    const owned = botId && principal.scopes.includes("bots") && this.ownsBot(botId, userId) ? botId : undefined;
+    const limits = this.modelUsage.currentLimits(userId, appId, owned, visibilityScope);
+    return limits ? { ...report, limits } : report;
   }
 
   trajectoryForRun(id: string, principal: Principal, attempt?: number): TrajectoryRun | undefined {

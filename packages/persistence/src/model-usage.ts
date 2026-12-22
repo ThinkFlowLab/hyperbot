@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { conversationCache } from "./conversation-cache.js";
-import type { Run, UsageCounts, UsageDimension, UsageReport } from "@hyperbot/contracts";
+import type { Run, UsageCounts, UsageDimension, UsageLimitStatus, UsageReport } from "@hyperbot/contracts";
 import type { Principal } from "./access.js";
 import type { ModelUsageLimit, ModelUsagePolicy, ModelUsageScope } from "@hyperbot/core";
 import { AgentStateConflict } from "./agent-state.js";
@@ -187,6 +187,38 @@ export class ModelUsageStore {
       SELECT runs.id FROM runs WHERE runs.conversation_id = ? AND ${visible})`;
     params.push(conversationId, ...bindings);
     return { ...this.summarize(scoped, params, groupBy, series), cache: conversationCache(this.db, scoped, params) };
+  }
+
+  currentLimits(userId: string, appId: string | null, botId: string | undefined,
+                visibility: { where: string; bindings: (string | number | null)[] }): UsageLimitStatus[] | undefined {
+    if (!this.policy?.describe) return;
+    const now = Date.now();
+    const result: UsageLimitStatus[] = [];
+    // Shared caps are enforced globally. Report only the caller's visible contribution.
+    const windows = new Map<string, UsageReport>();
+    for (const limit of this.policy.describe({ userId, appId, botId })) {
+      const { period, scope, modelId, automatedOnly, calls, tokens } = limit;
+      if (period === "attempt" || period === "task" || !validModelUsageLimit(limit)) continue;
+      if ((scope === "bot" && !botId) || (scope === "model" && !modelId)) continue;
+      const { start, end } = capWindow(period, now);
+      const key = `${period}:${scope === "bot"}`;
+      let report = windows.get(key);
+      if (!report) {
+        const sql = `FROM agent_model_calls c JOIN runs ON runs.id = c.run_id
+          WHERE c.started_at >= ? AND c.started_at < ? AND runs.owner_id = ? AND runs.application_id IS ?
+          AND (? IS NULL OR runs.bot_id = ?) AND ${visibility.where}`;
+        const bot = scope === "bot" ? botId! : null;
+        report = this.summarize(sql, [start, end, userId, appId, bot, bot, ...visibility.bindings], "model");
+        windows.set(key, report);
+      }
+      const usage = scope === "model" ? report.buckets.find(b => b.key === modelId) : report.totals;
+      result.push({ scope, period, ...(scope === "bot" && { botId }), ...(scope === "model" && { modelId }),
+        ...(automatedOnly === true && { automatedOnly }), ...(calls !== undefined && { calls }),
+        ...(tokens !== undefined && { tokens }), usedCalls: usage?.calls ?? 0,
+        usedTokens: usage ? usage.inputTokens + usage.outputTokens : 0,
+        windowStart: new Date(start).toISOString(), resetsAt: new Date(end).toISOString() });
+    }
+    return result;
   }
 
   private summarize(sql: string, params: (string | number | null)[], groupBy?: UsageDimension, series?: "day"): UsageReport {

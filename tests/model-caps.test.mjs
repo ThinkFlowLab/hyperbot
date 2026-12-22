@@ -32,6 +32,8 @@ test("model limits span Bots and survive restart without consuming another model
   assert.equal((await run(restarted, b)).error, "model_budget_exceeded");
   assert.deepEqual(seen, ["worker-small", "hyperbot-product-e2e"]);
   const usage = await restarted.usage({ groupBy: "model" });
+  assert.deepEqual(usage.limits.map(l => [l.scope, l.modelId, l.usedCalls, l.calls]),
+    [["server", undefined, 2, 2], ["model", "worker-small", 1, 1]]);
   assert.deepEqual(usage.buckets.map(b => [b.key, b.calls, b.deniedCalls]),
     [["hyperbot-product-e2e", 1, 1], ["worker-small", 1, 1]]);
 });
@@ -63,13 +65,17 @@ test("owner budgets span Bots and applications while reports remain scoped", { t
   assert.equal(pair.filter(run => run.error === "model_budget_exceeded").length, 1);
   assert.equal(calls, 1);
   for (const [api, run] of [[client, pair[0]], [viaApp, pair[1]]]) {
-    const { totals } = await api.usage();
+    const { totals, limits } = await api.usage();
+    assert.deepEqual(limits.map(l => [l.scope, l.period, l.usedCalls]), [
+      ["user", "day", totals.calls], ["user", "month", totals.calls],
+    ]);
     assert.equal(totals.calls, Number(run.state === "succeeded"));
     assert.equal(totals.deniedCalls, Number(run.error === "model_budget_exceeded"));
   }
   const restarted = await boot();
   assert.equal((await submit(restarted.client, one)).error, "model_budget_exceeded");
   const second = new HyperbotClient(restarted.address, otherCredential);
+  assert.deepEqual((await second.usage()).limits, []);
   const three = await second.createBot("Three", "Answer briefly.");
   assert.equal((await submit(second, three)).state, "succeeded");
   assert.equal(calls, 2);
@@ -101,4 +107,36 @@ test("one remaining daily call admits the release answer and blocks the next sub
   assert.equal(modelTurn(requests[0]).context.current_request, oneCallReleaseTask);
   assert(requests[0].tools.some(tool => tool.function.name === "search_sessions"));
   assert(!requests[0].messages.some(m => m.role === "system" && m.content.startsWith("Write a brief opening line")));
+});
+
+test("weekly status is independent of report dates and hides other users' Bot caps", { timeout: 45_000 }, async t => {
+  const { Store } = await import("../packages/persistence/dist/store.js");
+  let bot;
+  const { client, address } = await nativeProduct(t, () => ({
+    ...answer("OK"), usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+  }), {
+    async configure({ directory, database }) {
+      const store = new Store(database);
+      bot = store.createBot("Analyst", "Read.");
+      store.close();
+      return { HYPERBOT_PROFILE: await usageProfile(directory, {
+        bots: { [bot.id]: [{ period: "week", tokens: 80 }, { period: "attempt", calls: 2 }] },
+      }) };
+    },
+  });
+  const task = await client.createRun(bot.id, "Confirm", randomUUID());
+  assert.equal((await client.waitForRun(task.id, undefined, t.signal)).state, "succeeded");
+  const report = await client.usage({ botId: bot.id, from: "2020-01-01", to: "2020-01-01" });
+  assert.equal(report.totals.calls, 0);
+  assert.equal(report.limits.length, 1);
+  const [cap] = report.limits;
+  assert.deepEqual([cap.scope, cap.botId, cap.period, cap.tokens, cap.usedCalls, cap.usedTokens],
+    ["bot", bot.id, "week", 80, 1, 10]);
+  assert.equal(new Date(cap.windowStart).getUTCDay(), 1);
+  assert.ok(cap.windowStart.endsWith("T00:00:00.000Z"));
+  assert.equal(Date.parse(cap.resetsAt) - Date.parse(cap.windowStart), 604800000);
+  const app = await client.createApplication("Limited", ["bots"]);
+  const other = await client.createUser("Other");
+  const reader = new HyperbotClient(address, await client.issueAppCredential(app.id, other.id));
+  assert.deepEqual((await reader.usage({ botId: bot.id })).limits, []);
 });

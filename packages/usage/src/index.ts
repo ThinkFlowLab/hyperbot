@@ -22,6 +22,10 @@ export function modelCapsPlugin(caps: ModelCaps): HyperbotPlugin {
       host.provide(usageServices.policy, {
         id: "agent-model-caps",
         version: "1",
+        describe({ userId, botId }) {
+          return [...server, ...(users.get(userId) ?? []), ...(botId ? bots.get(botId) ?? [] : []),
+            ...Array.from(models, ([modelId, limits]) => limits.map(limit => ({ ...limit, modelId }))).flat()];
+        },
         limits({ botId, userId, modelId, automated }: Readonly<ModelUsageScope>) {
           const selected = modelId === null ? [] : models.get(modelId) ?? [];
           return [...server, ...(users.get(userId) ?? []), ...(bots.get(botId) ?? []), ...selected]

@@ -405,6 +405,7 @@ test("owner usage attributes child calls to their source and returns daily routi
   assert.equal(after.totals.calls, 4);
   assert.equal(counts(after)["schedule:deleted:Morning"], 2);
   assert.equal((await client.usage(range)).series, undefined);
+  assert.equal((await client.usage(range)).limits, undefined);
   assert.deepEqual((await client.usage({ ...range, series: "day" })).series.map(b => [b.key, b.calls]), [[null, 7], [null, 2]]);
   await assert.rejects(client.usage({ series: "week" }), { status: 400, code: "invalid_usage_query" });
 });
