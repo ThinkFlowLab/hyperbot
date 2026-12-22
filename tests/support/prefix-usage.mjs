@@ -16,3 +16,21 @@ export function prefixUsage(turns) {
   }
   return { final: usage(turns.slice(-1)), full: usage(turns) };
 }
+
+// Compare equal numbers of warmed turns, weighting each by its real input size.
+export function warmCacheRates(rows) {
+  function rate(enabled) {
+    const group = rows.filter(r => r.enabled === enabled);
+    assert.deepEqual(group.map(r => r.pair).sort(), [0, 1], "Expected both comparison orders");
+    let cached = 0, input = 0;
+    for (const { final } of group) {
+      assert(final.input > 0 && final.cached >= 0 && final.cached <= final.input, "Invalid warmed usage");
+      cached += final.cached;
+      input += final.input;
+    }
+    return cached / input;
+  }
+  const baseline = rate(0);
+  const current = rate(1);
+  return { baseline, current, retained: current > 0 && current >= 0.95 * baseline };
+}

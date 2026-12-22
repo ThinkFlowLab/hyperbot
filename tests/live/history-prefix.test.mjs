@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { deepSeekSettings, forwardDeepSeek } from "../support/live-dependencies.mjs";
 import { serveFixture, startModelStream } from "../support/openai.mjs";
-import { prefixUsage } from "../support/prefix-usage.mjs";
+import { prefixUsage, warmCacheRates } from "../support/prefix-usage.mjs";
 import { spawnApi, spawnWorker, testDirectory } from "../support/process.mjs";
 
 test("compare three-turn private history layouts in both orders", { timeout: 360_000 }, async t => {
@@ -106,7 +106,7 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
     }
   }
   assert.equal(calls, 12);
-  const last = rows.filter(r => r.enabled).reduce((n, r) => n + r.final.cached, 0);
-  assert.ok(last > 0, "Neither warmed history reported any cached tokens");
-  t.diagnostic(JSON.stringify({ live, model: name, calls, rows }));
+  const rates = warmCacheRates(rows);
+  t.diagnostic(JSON.stringify({ live, model: name, calls, rows, rates }));
+  assert.ok(rates.retained, "Expected warmed cache hits and at least 95% of the inline history hit rate");
 });

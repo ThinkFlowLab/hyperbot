@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '0 18 * * *'
   workflow_dispatch:
+    inputs:
+      nightly_memory:
+        description: Include the scheduled synthetic and LongMemEval memory benchmarks
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ci_evidence_run_id:
@@ -35,6 +40,8 @@ jobs:
   model:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/deepseek.yml
+    with:
+      nightly_memory: ${{ github.event_name == 'schedule' || inputs.nightly_memory == true }}
     secrets:
       LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}

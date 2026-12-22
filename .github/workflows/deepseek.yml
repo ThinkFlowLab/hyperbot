@@ -3,6 +3,10 @@ name: DeepSeek API acceptance
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      nightly_memory:
+        type: boolean
+        default: false
     outputs:
       available:
         value: ${{ jobs.live-model.outputs.available }}
@@ -21,7 +25,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     environment: deepseek
-    timeout-minutes: ${{ github.event_name == 'schedule' && 32 || 12 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.nightly_memory) && 32 || 24 }}
     env:
       DEEPSEEK_MODEL: deepseek-flash
     outputs:
@@ -50,6 +54,7 @@ jobs:
       - run: python -m pip install -r packages/agent-core/worker/requirements.txt
         if: steps.availability.outputs.available == 'true'
       - run: pnpm build
+        id: build
         if: steps.availability.outputs.available == 'true'
       - name: Verify the configured DeepSeek scenarios
         run: |
@@ -72,8 +77,8 @@ jobs:
           HYPERBOT_MINIMAL_LIVE: "1"
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-      - name: Compare private history cache usage on the nightly schedule
-        if: github.event_name == 'schedule' && steps.availability.outputs.available == 'true'
+      - name: Compare private history cache usage and verify compaction
+        if: ${{ !cancelled() && steps.availability.outputs.available == 'true' && steps.build.outcome == 'success' }}
         run: node --test tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
@@ -81,7 +86,7 @@ jobs:
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       - name: Evaluate 200 synthetic Bot memory cases on Nightly
-        if: github.event_name == 'schedule' && !cancelled()
+        if: (github.event_name == 'schedule' || inputs.nightly_memory) && !cancelled()
         env:
           HYPERBOT_TEST_PYTHON: python
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
@@ -91,28 +96,28 @@ jobs:
           test -n "$LLMBOTS_API_KEY$DEEPSEEK_API_KEY" || { echo "::error::Missing Nightly memory credential"; exit 1; }
           node --test tests/live/memory-benchmark.mjs
       - name: Publish memory counts and synthetic case IDs
-        if: github.event_name == 'schedule' && !cancelled() && hashFiles('memory-results.json') != ''
+        if: (github.event_name == 'schedule' || inputs.nightly_memory) && !cancelled() && hashFiles('memory-results.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: memory-results
           path: memory-results.json
           retention-days: 14
       - name: Download pinned public LongMemEval inputs
-        if: github.event_name == 'schedule' && !cancelled()
+        if: (github.event_name == 'schedule' || inputs.nightly_memory) && !cancelled()
         id: corpus
         run: |
           mkdir -p "$RUNNER_TEMP/longmem"
           curl -fsSL --retry 3 --max-time 180 -o "$RUNNER_TEMP/longmem/s.json" https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json
           curl -fsSL --retry 3 --max-time 30 -o "$RUNNER_TEMP/longmem/judge.py" https://raw.githubusercontent.com/xiaowu0162/LongMemEval/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/evaluate_qa.py
       - name: Check cross-session LongMemEval answers
-        if: github.event_name == 'schedule' && !cancelled() && steps.corpus.outcome == 'success'
+        if: (github.event_name == 'schedule' || inputs.nightly_memory) && !cancelled() && steps.corpus.outcome == 'success'
         env:
           HYPERBOT_TEST_PYTHON: python
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: node tests/live/long-memory.mjs "$RUNNER_TEMP/longmem"
       - name: Publish only LongMemEval category totals
-        if: github.event_name == 'schedule' && !cancelled() && hashFiles('long-memory.json') != ''
+        if: (github.event_name == 'schedule' || inputs.nightly_memory) && !cancelled() && hashFiles('long-memory.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: long-memory

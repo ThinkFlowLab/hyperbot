@@ -333,15 +333,21 @@ node --test tests/prefix-stability.test.mjs tests/conversation-cache.test.mjs \
   tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs
 ```
 
-PR and push CI use scripted model responses. The scheduled integration
-job runs all three live scenarios when DeepSeek credentials are available.
+PR and push CI use scripted model responses. Scheduled integration and manual
+DeepSeek acceptance run all three live scenarios when credentials are available.
+To repeat the full scheduled integration on main, dispatch `integration.yml`
+with `nightly_memory=true`. This includes the 200 synthetic memory cases and
+LongMemEval. Ordinary manual runs omit those two benchmarks.
 
 - The layout comparison makes 12 calls. A relay reconstructs the earlier
   inline layout for the control. Two pairs reverse the order and each chat
   uses its own random table. Compare `final.cached / final.input` between
   the default history prefix (`enabled: 1`) and the control. Use `full` for
   warmup costs. The test checks answers, receipt coverage and at least one
-  nonzero warmed read. Cache eviction and timing can change the difference.
+  nonzero warmed read. Across both orders, sum cached tokens and divide by
+  total input tokens for the final turns of each layout. The default must
+  retain at least 95% of the control hit rate. Cache eviction and timing can
+  change the difference.
 - The pressure scenario allows at most 12 calls. It checks more than 64 KiB
   of shared history, a session search, a matched summary request and a
   short acceptance of the latest offer. The lookup value and project PIN

@@ -12,6 +12,27 @@ import yaml
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_manual_nightly_memory_is_opt_in_and_keeps_schedule(self):
+        def workflow(name):
+            return yaml.safe_load(Path(f".github/workflows/{name}.yml").read_text())
+        integration, model = workflow("integration"), workflow("deepseek")
+        for spec, event in [(integration, "workflow_dispatch"), (model, "workflow_call")]:
+            option = spec[True][event]["inputs"]["nightly_memory"]
+            self.assertEqual(option["type"], "boolean")
+            self.assertIs(option["default"], False)
+        self.assertIn("github.event_name == 'schedule' || inputs.nightly_memory == true",
+                      integration["jobs"]["model"]["with"]["nightly_memory"])
+        job = model["jobs"]["live-model"]
+        self.assertIn("refs/heads/main", job["if"])
+        steps = job["steps"]
+        cache = next(s for s in steps if "history-prefix.test.mjs" in s.get("run", ""))
+        self.assertIn("steps.build.outcome == 'success'", cache["if"])
+        self.assertNotIn("schedule", cache["if"])
+        self.assertEqual(sum("inputs.nightly_memory" in s.get("if", "") for s in steps), 5)
+        for step in steps:
+            if "inputs.nightly_memory" in step.get("if", ""):
+                self.assertIn("(github.event_name == 'schedule' || inputs.nightly_memory) && !cancelled()", step["if"])
+
     def test_only_success_unblocks_the_next_level(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
         gate = jobs.pop("required-checks")
