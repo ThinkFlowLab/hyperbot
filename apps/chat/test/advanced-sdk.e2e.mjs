@@ -169,7 +169,7 @@ test("HX-52 Chromium and the SDK settle the same approval once", { timeout: 40_0
   await page.goto(await chat.listen({ host: "127.0.0.1", port: 0 }));
   await page.getByLabel("Access key").fill(accessKey);
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("heading", { name: "Handover", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Handover", exact: true, level: 1 }).waitFor();
   const card = page.getByRole("region", { name: "Approval required" });
   const workbench = new HyperbotClient(address, token);
   const receipts = [];
