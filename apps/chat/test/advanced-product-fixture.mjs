@@ -54,3 +54,8 @@ export async function send(page, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);
   await page.getByRole("button", { name: /^Send/ }).click();
 }
+
+export async function steer(page, text) {
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.getByRole("button", { name: "Steer", exact: true }).click();
+}

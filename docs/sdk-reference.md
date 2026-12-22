@@ -181,7 +181,7 @@ trajectory({ conversationId, groupId, botId, limit }?: TrajectoryQuery): Promise
 runTrajectory(id: string, attempt?: number): Promise<TrajectoryRun>;
 steerRun(runId: string, text: string, key: string, expectedAttempt?: number): Promise<RunSteeringReceipt>;
 runSteering(runId: string, attempt?: number): Promise<RunSteeringReceipt[]>;
-cancelRun(id: string, expectedAttempt?: number): Promise<Run>;
+cancelRun(id: string, expectedAttempt?: number, options?: { onlyIfQueued?: boolean; }): Promise<Run>;
 retryHandoff(runId: string, idempotencyKey: string, expectedAttempt?: number): Promise<Run>;
 retryAutomation(runId: string, idempotencyKey: string, expectedAttempt?: number): Promise<Run>;
 ```

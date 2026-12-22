@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
-import { browserHarness, approvalCard, eventually } from "../../apps/chat/test/advanced-product-fixture.mjs";
+import { browserHarness, approvalCard, eventually, steer } from "../../apps/chat/test/advanced-product-fixture.mjs";
 import { answer, modelTurn, postFiles } from "../../apps/chat/test/advanced-product-native-fixture.mjs";
 import { officeProduct, renderOffice, runOffice } from "../../apps/chat/test/advanced-product-office-fixture.mjs";
 import { finish, token } from "../../apps/chat/test/advanced-sdk-fixture.mjs";
@@ -591,8 +591,7 @@ test("HX-24 a real desktop export, Chat reconnect and Host/Worker restart preser
   assert.equal(before.parameters.name, "before-correction.pptx");
   const dispatch = original.waitForResponse((response) =>
     response.request().method() === "POST" && response.url().endsWith("/dispatch"));
-  await original.getByRole("textbox", { name: "Message" }).fill(update);
-  await original.getByRole("button", { name: /^Send/ }).click();
+  await steer(original, update);
   assert.equal((await (await dispatch).json()).steering.runId, task.run.id);
   await original.close();
   const restarted = await setup.boot({ replaceWorker: true });

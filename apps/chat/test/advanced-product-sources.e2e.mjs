@@ -9,7 +9,7 @@ import { Store } from "../../../packages/persistence/dist/index.js";
 import { pdfWithText } from "../../../tests/support/attachment-reader.mjs";
 import { rgbPng } from "../../../tests/support/png.mjs";
 import { writeMcpProfile } from "../../../tests/support/mcp.mjs";
-import { approvalCard, browserHarness, eventually, send } from "./advanced-product-fixture.mjs";
+import { approvalCard, browserHarness, eventually, send, steer } from "./advanced-product-fixture.mjs";
 import { answer, modelTurn, nativeProduct, postFiles } from "./advanced-product-native-fixture.mjs";
 import { finish, pendingAction } from "./advanced-sdk-fixture.mjs";
 
@@ -453,7 +453,7 @@ test("HX-17 short confirmation starts the last offered research and a later Chat
     assert(active);
     const dispatched = page.waitForResponse((response) =>
       response.request().method() === "POST" && response.url().endsWith("/dispatch"));
-    await send(page, superseding);
+    await steer(page, superseding);
     const { steering, runs } = await (await dispatched).json();
     assert.deepEqual(runs, []);
     assert.equal(steering.runId, active.id);

@@ -1710,12 +1710,12 @@ export class Store implements MemoryStore {
     });
   }
 
-  cancelRun(run: Run, expectedAttempt?: number): { run: Run; stopped: { runId: string; pause?: ToolPause }[] } | "attempt_changed" {
+  cancelRun(run: Run, expectedAttempt?: number, onlyIfQueued = false): { run: Run; stopped: { runId: string; pause?: ToolPause }[] } | "attempt_changed" {
     return this.db.transaction(() => {
       const stopped: { runId: string; pause?: ToolPause }[] = [];
       const current = this.getRun(run.id)!;
       if (expectedAttempt !== undefined && expectedAttempt !== (current.attempt ?? 0)) return "attempt_changed";
-      if (isTerminal(current.state)) return { run: current, stopped };
+      if (isTerminal(current.state) || (onlyIfQueued && current.state !== "queued")) return { run: current, stopped };
       const coordinator = this.groupTeam.task(current.id)?.coordinatorId;
       const root = this.getRun(coordinator ?? current.parentRunId ?? current.id)!;
       const ids = [...this.groupTeam.draftIds(root.id), ...this.subagents(root).map(task => task.id), root.id, ...(root.childRunId ? [root.childRunId] : [])];

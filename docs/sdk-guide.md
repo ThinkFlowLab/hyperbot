@@ -109,7 +109,9 @@ not guarantee a different provider or independent human judgment.
 
 Generate an idempotency key once per user action and persist it before submitting. If the response is lost, retry the same operation with the same payload and key. Generate a fresh key for a new message.
 
-To implement Chat-style follow-ups, pass `steerIfActive: true` on a text message. The service checks the active conversation, eligibility, grants, quotes and attachments. A returned steering receipt belongs to the original run. If the response contains new runs, track those IDs instead. A `pending` receipt records submission; query `runSteering(run.id)` to check subsequent receipt by the Worker.
+Chat uses **Send follow-up** or Enter to queue a separate turn for the same Bot. Use `postMessage` with `steerIfActive: false` for that behavior. **Remove from queue** calls `cancelRun(run.id, run.attempt, { onlyIfQueued: true })`. **Edit queued message** withdraws it and restores the draft for resubmission. Cancelled runs remain in history.
+
+For **Steer**, pass `steerIfActive: true` on a text message. The service checks the active conversation, eligibility, grants, quotes and attachments. A returned steering receipt belongs to the original run. If the response contains new runs, track those IDs instead. A `pending` receipt records submission; query `runSteering(run.id)` to check subsequent receipt by the Worker.
 
 ## Stream progress, reconnect and finish
 

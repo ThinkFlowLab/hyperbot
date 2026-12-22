@@ -10,7 +10,7 @@ import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { replyToModelCatalog, modelReply } from "../../../tests/support/openai.mjs";
 import { spawnApi, spawnWorker } from "../../../tests/support/process.mjs";
 import { steeringFixture } from "../../../tests/support/steering.mjs";
-import { approvalCard, browserHarness, send } from "./advanced-product-fixture.mjs";
+import { approvalCard, browserHarness, send, steer } from "./advanced-product-fixture.mjs";
 import { finish, pendingAction } from "./advanced-sdk-fixture.mjs";
 
 test("HX-20 Chat restores a pending audience choice and applies a steering update to the same brief", { timeout: 38_000 }, async (t) => {
@@ -96,7 +96,7 @@ test("HX-20 Chat restores a pending audience choice and applies a steering updat
     const initial = await pendingAction(client, run.id);
     const dispatched = original.waitForResponse((response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `/api/conversations/${conversation.id}/dispatch`);
-    await send(original, change);
+    await steer(original, change);
     const { steering } = await (await dispatched).json();
     assert.deepEqual([steering.runId, steering.status], [run.id, "pending"]);
     assert.equal((await client.listActions(run.id))[0].id, initial.id);

@@ -323,7 +323,10 @@ function drawWorkspace(current: Thread) {
       <div class="composer-actions"><div class="actions"><div id="mention-controls"></div>
         ${has("artifact-uploads") ? `<input id="attachment-picker" type="file" multiple hidden>
           <button id="attach-files" type="button" disabled>Attach files</button>` : ""}</div>
-        <button class="primary" id="send-message" type="submit" disabled>Send <span aria-hidden="true">↑</span></button>
+        <div class="actions">
+          <button type="submit" id="steer-message" hidden title="Adjust the current task at its next step">Steer</button>
+          <button class="primary" id="send-message" type="submit" disabled><span>Send</span> <span aria-hidden="true">↑</span></button>
+        </div>
       </div></form></footer>`;
   drawHeader(current);
   const composer = $<HTMLFormElement>("#composer");
@@ -341,7 +344,8 @@ function drawWorkspace(current: Thread) {
   }
   composer.onsubmit = (event) => {
     event.preventDefault();
-    if (!$<HTMLButtonElement>("#send-message", composer).disabled) void runComposerOperation(() => send(current));
+    if (!$<HTMLButtonElement>("#send-message", composer).disabled) void runComposerOperation(
+      () => send(current, event.submitter?.id === "steer-message"));
   };
   input.oninput = () => updateSendButton(current);
   const picker = composer.querySelector<HTMLInputElement>("#attachment-picker");
@@ -450,7 +454,7 @@ function drawMentions(current: Thread) {
   const handoff = node.querySelector<HTMLSelectElement>("#handoff");
   if (handoff) {
     handoff.value = current.handoff;
-    handoff.onchange = () => { current.handoff = handoff.value; };
+    handoff.onchange = () => { current.handoff = handoff.value; updateSendButton(current); };
   }
 }
 
@@ -458,8 +462,18 @@ function updateSendButton(current: Thread) {
   if (thread !== current) return;
   const composer = $<HTMLFormElement>("#composer");
   const field = $<HTMLTextAreaElement>("#message-text", composer);
-  $<HTMLButtonElement>("#send-message", composer).disabled = field.disabled
+  const send = $<HTMLButtonElement>("#send-message", composer);
+  const steer = $<HTMLButtonElement>("#steer-message", composer);
+  const active = [...current.runs.values()].some(run => !isDone(run.state) && !run.triggerSource
+    && (!current.mentions.size || current.mentions.has(run.botId)));
+  const label = $("span", send);
+  const action = active ? "Send follow-up" : "Send";
+  if (label.textContent !== action) label.textContent = action;
+  steer.hidden = !active || !has("run-steering") || !has("message-quotes") || !!current.quote
+    || !!current.references.size || !!current.handoff || current.mentions.size > 1;
+  send.disabled = field.disabled
     || composer.getAttribute("aria-busy") === "true" || (!field.value.trim() && !current.references.size);
+  steer.disabled = steer.hidden || send.disabled || field.value.trim().length > 2000;
 }
 
 function drawReferences(current: Thread) {
@@ -490,7 +504,7 @@ function draftText(current: Thread) {
   return input;
 }
 
-async function send(current: Thread) {
+async function send(current: Thread, steerIfActive: boolean) {
   const field = $<HTMLTextAreaElement>("#message-text");
   const input = field.value.trim();
   if ((!input && !current.references.size) || current !== thread) return;
@@ -498,10 +512,14 @@ async function send(current: Thread) {
   const replyToMessageId = current.quote?.messageId;
   const artifactIds = [...current.references.keys()];
   const mentionedBotIds = [...current.mentions];
+  if (!steerIfActive && current.kind === "group" && !mentionedBotIds.length && !replyToMessageId) {
+    const active = new Set([...current.runs.values()].filter(run => !isDone(run.state) && !run.triggerSource)
+      .map(run => run.botId));
+    if (active.size === 1) mentionedBotIds.push(...active);
+  }
   const handoffBotId = current.handoff || undefined;
-  const steerIfActive = has("run-steering");
   const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input,
-    [...mentionedBotIds].sort(), handoffBotId, replyToMessageId, [...artifactIds].sort()]);
+    [...mentionedBotIds].sort(), handoffBotId, replyToMessageId, [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : [])]);
   if (current !== thread) return;
   const { key } = pending;
   if (current.kind === "bot" && current.conversationId) {
@@ -934,7 +952,10 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
         ? desktopButton(run.botId, nameOf(run.botId), run.id, undefined, runAttempt(run)) : ""}
       ${owned && has("run-steering") && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
         ? `<button type="button" data-cmd="steer" data-id="${h(run.id)}">Add instruction</button>` : ""}
-      ${owned && !isDone(run.state) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop task</button>` : ""}
+      ${owned && run.state === "queued" && !run.triggerSource ? `
+        <button type="button" data-cmd="edit-queued" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Edit queued message</button>
+        <button type="button" data-cmd="remove-queued" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Remove from queue</button>`
+        : owned && !isDone(run.state) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop task</button>` : ""}
       ${owned && handoffEndedEarly(run) && current.retryableHandoffs.has(run.id)
         ? `<button type="button" data-cmd="retry-handoff" data-id="${h(run.id)}" data-attempt="${h(run.attempt ?? 0)}">Retry handoff</button>` : ""}
       ${current.kind === "group" ? `<button type="button" data-cmd="artifacts" data-id="${h(run.id)}">Files</button>` : ""}
@@ -986,6 +1007,7 @@ function pruneCopyTexts() {
 
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
+  updateSendButton(current);
   const log = $("#chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   const oldHeight = log.scrollHeight;
@@ -1609,10 +1631,34 @@ async function perform(button: HTMLButtonElement) {
     case "gmail-search": return reviewGmail(id, button.dataset.query ?? "", refreshActions);
     case "resolve": return resolveAction(id, button.dataset.decision ?? "", button.dataset.answer);
     case "steer": return addRunInstruction(id, overview.user.id);
+    case "edit-queued":
+    case "remove-queued":
     case "cancel": {
       const previous = current?.runs.get(id);
+      const edit = button.dataset.cmd === "edit-queued";
+      const field = document.querySelector<HTMLTextAreaElement>("#message-text");
+      const source = current && threadMessage(current, current.source.get(id) ?? "");
+      if (edit && (!source || !field || field.value || current?.references.size || current?.quote || current?.mentions.size)) {
+        notice("Clear your draft before editing a queued message.");
+        return;
+      }
       try {
-        const run = await api<Run>(`/api/runs/${segment(id)}/cancel`, { expectedAttempt: Number(button.dataset.attempt) });
+        const run = await api<Run>(`/api/runs/${segment(id)}/cancel`, {
+          expectedAttempt: Number(button.dataset.attempt), onlyIfQueued: button.dataset.cmd !== "cancel",
+        });
+        if (button.dataset.cmd !== "cancel" && run.state !== "cancelled") {
+          notice("This task has already started. Its instructions are unchanged.");
+        } else if (edit && source && field && current && current === thread && !field.value && !current.references.size
+          && !current.quote && !current.mentions.size) {
+          field.value = source.text;
+          current.references = new Map((source.artifacts ?? []).map(file => [file.id, file]));
+          current.quote = source.replyTo;
+          if (current.kind === "group") current.mentions = new Set([run.botId]);
+          saveDraft(current, field.value);
+          drawMentions(current);
+          field.focus();
+          notice("Removed from the queue. Edit your message and send it again.");
+        }
         if (current && current === thread && current.runs.get(id) === previous) {
           current.runs.set(run.id, run);
           drawLog(current);

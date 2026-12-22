@@ -431,7 +431,9 @@ export function createApi(options: Options) {
     if (!run || !store.canManageRun(run.id, principal.userId)) return issue(reply, 404, "run_not_found");
     const expectedAttempt = value(body, "expectedAttempt");
     if (!validExpectedAttempt(expectedAttempt)) return issue(reply, 400, "invalid_request");
-    const result = store.cancelRun(run, expectedAttempt);
+    const onlyIfQueued = value(body, "onlyIfQueued");
+    if (onlyIfQueued !== undefined && typeof onlyIfQueued !== "boolean") return issue(reply, 400, "invalid_request");
+    const result = store.cancelRun(run, expectedAttempt, onlyIfQueued);
     if (result === "attempt_changed") return issue(reply, 409, "run_attempt_changed");
     for (const stopped of result.stopped) queue.cancel(stopped.runId, stopped.pause);
     return result.run;

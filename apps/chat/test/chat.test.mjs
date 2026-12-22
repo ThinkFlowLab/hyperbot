@@ -372,7 +372,7 @@ test("a standalone greeting in a long private chat can answer without waiting fo
   assert.deepEqual(JSON.parse(request.content).input_artifacts.map(({ id }) => id), [attachment.id]);
 });
 
-test("Chat sends plain follow-ups to the current Agent Core run in private and group conversations", { timeout: 38_000 }, async (t) => {
+test("Chat separates steering and queued follow-ups in private and group conversations", { timeout: 38_000 }, async (t) => {
   let releaseProgress;
   const model = await fixtureModel(t, undefined, () => releaseProgress.promise);
   const worker = await spawnWorker(t, workerToken, { name: "chat-fixture", url: model.base, key: "local-fixture" });
@@ -407,7 +407,9 @@ test("Chat sends plain follow-ups to the current Agent Core run in private and g
     const instruction = `Use a concise style for ${name}.`;
     const suffix = room ? `/api/groups/${id}/messages` : `/api/conversations/${id}/dispatch`;
     const sent = page.waitForResponse((response) => response.url() === website + suffix && response.request().method() === "POST");
-    await message(page, instruction);
+    const field = page.getByRole("textbox", { name: "Message" });
+    await field.fill(instruction);
+    await page.getByRole("button", { name: "Steer", exact: true }).click();
     const response = await sent;
     assert(response.ok());
     const submission = await response.json();
@@ -420,8 +422,32 @@ test("Chat sends plain follow-ups to the current Agent Core run in private and g
     });
     assert.equal(retry.status(), 200);
     assert.deepEqual(await retry.json(), submission);
+    const followUp = async (input, enter = false) => {
+      const queued = page.waitForResponse(r => r.url() === website + suffix && r.request().method() === "POST");
+      await field.fill(input);
+      if (enter) await field.press("Enter");
+      else await page.getByRole("button", { name: "Send follow-up" }).click();
+      const { runs, steering } = await (await queued).json();
+      assert.equal(steering, undefined);
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0].state, "queued");
+      return runs[0];
+    };
+    const withdrawn = await followUp("Drop this question.");
+    await page.getByRole("button", { name: "Remove from queue" }).click();
+    assert.equal((await client.waitForRun(withdrawn.id, undefined, t.signal)).state, "cancelled");
+    const draft = await followUp("First draft.");
+    await page.reload();
+    await page.getByRole("button", { name: "Edit queued message" }).click();
+    await page.waitForFunction(() => document.querySelector("#message-text").value === "First draft.");
+    assert.equal((await client.getRun(draft.id)).state, "cancelled");
+    const next = await followUp("A separate question.", true);
+    assert.equal((await client.cancelRun(steering.runId, 0, { onlyIfQueued: true })).state, "waiting_user");
+    assert.equal((await client.getRun(next.id)).state, "queued");
+    assert.equal((await client.runSteering(steering.runId)).length, 1);
     await page.getByRole("button", { name: "Markdown", exact: true }).click();
     await client.waitForRun(steering.runId, undefined, AbortSignal.timeout(10_000));
+    assert.equal((await client.waitForRun(next.id, undefined, t.signal)).output, "Ready to continue.");
     await page.getByText("The briefing format is confirmed.", { exact: true }).waitFor();
     await progress.waitFor({ state: "hidden" });
     const events = await Array.fromAsync(client.events(steering.runId, 0, AbortSignal.timeout(10_000)));

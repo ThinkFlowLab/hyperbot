@@ -193,7 +193,7 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 #composer-files:not([hidden]) { margin: 4px 0; }
 #composer-files button { border-radius: 20px; min-height: 30px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; background: var(--soft); }
 #send-message { flex: none; white-space: nowrap; }
-.composer-actions { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; }
+.composer-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px; }
 #mention-controls { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .85rem; }
 #mentions { position: relative; }
 #mentions summary { border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
