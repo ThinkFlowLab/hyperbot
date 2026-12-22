@@ -994,6 +994,8 @@ function drawLog(current: Thread, forceScroll = false) {
   if (focused?.matches("input")) return;
   const focusKey = focused instanceof HTMLButtonElement ? { ...focused.dataset } : undefined;
   const openMenuState = captureOpenMessageMenu(log, focused);
+  const expandedSources = new Set([...log.querySelectorAll<HTMLDetailsElement>("details[data-sources][open]")]
+    .map(node => node.dataset.sources));
   const recent = current.kind === "bot" ? renderPrivate(current) : renderGroup(current);
   const located = current.located ? [current.located.source, current.located.reply]
     .filter((message): message is GroupMessage => !!message && !current.messages.has(message.id)) : [];
@@ -1004,6 +1006,9 @@ function drawLog(current: Thread, forceScroll = false) {
   log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
     ${recent || `<div class="empty">${threadAvatar(current)}<h2>${h(current.name)}</h2>
       <p>${current.kind === "group" ? "Send a message or mention a Bot." : "Send a message to start the conversation."}</p></div>`}</div>`;
+  for (const node of log.querySelectorAll<HTMLDetailsElement>("details[data-sources]")) {
+    if (expandedSources.has(node.dataset.sources)) node.open = true;
+  }
   if (forceScroll || nearBottom || oldHeight === 0) log.scrollTop = log.scrollHeight;
   else log.scrollTop = oldTop;
   if (openMenuState) restoreOpenMessageMenu(openMenuState);
@@ -1105,6 +1110,9 @@ function renderPrivate(current: Thread) {
     const source = current.messages.get(current.source.get(run.id) ?? "");
     const reply = replies.get(run.id);
     const replyFiles = reply?.artifacts ?? [];
+    const sourceIds = new Set(reply?.sourceArtifactIds);
+    const files = replyFiles.filter(file => !sourceIds.has(file.id));
+    const sources = replyFiles.filter(file => sourceIds.has(file.id));
     const instructions = (source && updates.get(source.id)) ?? [];
     const ownSource = !source || source.authorKind === "user";
     return `<article class="turn" data-run-anchor="${h(run.id)}" tabindex="-1">
@@ -1119,7 +1127,9 @@ function renderPrivate(current: Thread) {
         ${isHidden(reply) ? '<div class="message-text muted" data-deleted-reply>Message deleted</div>'
           : run.output ? `<div class="byline">${h(current.name)}</div>${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
           outputPreview(run, current.name)}
-        ${replyFiles.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
+        ${files.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
+        ${sources.length ? `<details data-sources="${h(run.id)}"><summary>Sources (${sources.length})</summary>
+          ${sources.map(file => fileLink(file, has("run-input-artifacts"))).join("")}</details>` : ""}
         ${runCard(current, run, true, replyFiles)}
       </div></div></article>`;
   }).join("");

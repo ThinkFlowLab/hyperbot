@@ -299,6 +299,8 @@ export interface Message {
   routing?: GroupRouteDecision;
   replyTo?: MessageQuote;
   artifacts?: ArtifactReference[];
+  /** IDs of supporting sources within this reply's attachments. */
+  sourceArtifactIds?: string[];
   at: string;
   runId: string | null;
 }
