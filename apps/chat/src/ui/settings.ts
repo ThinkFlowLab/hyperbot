@@ -54,39 +54,30 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       { id: "bot-profile-panel", label: "Profile" }, { id: "bot-tools-panel", label: "Tools" },
       ...(memoryEnabled ? [{ id: "bot-memory-panel", label: "Memory" }] : []),
     ])}
-    <section class="settings-section panel-section" id="bot-profile-panel"><h3>Bot profile</h3><form id="bot-profile">
+    <section class="settings-section" id="bot-profile-panel"><div class="panel-section"><h3>Bot profile</h3><form id="bot-profile">
+      <div class="profile-avatar-field">
+        <button type="button" data-pick-avatar aria-label="Change avatar">${avatar(bot.name, "bot", botAvatarUrl(bot))}<small>Edit</small></button>
+        <input hidden aria-label="Upload avatar" name="avatar" type="file" accept="image/png,image/jpeg,image/webp">
+        <span role="status" data-filename></span>
+        ${bot.hasAvatar ? '<label class="inline-form"><input name="removeAvatar" type="checkbox">Remove current avatar</label>' : ""}
+      </div>
       <label>Display name<input name="name" required maxlength="100" value="${h(bot.name)}"></label>
       <label>Bot instructions<textarea name="instructions" rows="3" required maxlength="4000">${h(bot.instructions)}</textarea></label>
       <label>Model<select name="modelId" aria-label="Model" disabled><option>Loading models…</option></select></label>
-      <div class="profile-avatar-field">${avatar(bot.name, "bot", botAvatarUrl(bot))}
-        <label>Upload avatar<input name="avatar" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
-      ${bot.hasAvatar ? '<label class="inline-form"><input name="removeAvatar" type="checkbox">Remove current avatar</label>' : ""}
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
-    </form>${position ? locationForm(position.location) : ""}</section>
+    </form></div>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
     ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
     ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
       ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
-    <label>Find a tool<input type="search" data-settings-tool-search autocomplete="off"></label>
+    <label>Find a tool<input type="search" data-settings-tool-search placeholder="Search tools…" autocomplete="off"></label>
     <p role="status" class="panel-empty" data-settings-tool-empty hidden>No matching tools.</p>
-    <ul class="settings-list panel-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
-      <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(tool.description)}</small></span></label></li>`).join("")}</ul></section>
-    ${memoryEnabled ? `<section class="settings-section panel-section" id="bot-memory-panel" hidden><h3>Bot Memory</h3>
+    <span class="muted" data-enabled-count></span>
+    <ul class="settings-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
+      <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(toolHint(tool))}</small></span></label></li>`).join("")}</ul></section>
+    ${memoryEnabled ? `<section class="settings-section" id="bot-memory-panel" hidden><div class="settings-section panel-section"><h3>Bot Memory</h3>
       <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use saved memories and search past chats</label>
       <p class="muted">Switch off to pause recall and learning. Saved notes and the current conversation remain available to you.</p>
-      ${owner ? `<details class="panel-section"><summary>My private Bots</summary>
-        ${capture ? `<label class="inline-form"><input type="checkbox" id="owner-capture" ${owner.capture ? "checked" : ""}>Learn preferences across my private Bots</label>
-        <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
-        <form id="owner-memory"><label>Preference shared with my private Bots
-          <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
-          <label>Share this preference with<select name="audience"><option value="all">All my private Bots</option>
-            <option value="selected" ${owner.preferenceBotIds ? "selected" : ""}>Selected private Bots</option></select></label>
-          <fieldset id="selected-bots" ${owner.preferenceBotIds ? "" : "hidden"}><legend>Only while private</legend>
-            ${bots.filter(item => !item.shared).map(item => `<label class="inline-form">
-              <input type="checkbox" name="recipient" value="${h(item.id)}" ${owner.preferenceBotIds?.includes(item.id) ? "checked" : ""}>
-              ${h(item.name)}</label>`).join("")}</fieldset>
-          <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
-          <button type="submit">Save shared preference</button></form></details>` : ""}
       ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
       ${undo && memories.some(m => m.id === undo.before.id && m.version === undo.version) ?
         '<button type="button" id="undo-memory">Undo last edit</button>' : ""}
@@ -101,6 +92,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <button type="button" data-memory-history="${h(item.id)}" aria-expanded="false"
           aria-controls="memory-history-${h(item.id)}">Revision history</button></div>
         <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : `<p class="panel-empty">No saved memories yet.${capture ? `<span id="capture-hint" ${capture.enabled ? "hidden" : ""}> Automatic capture is off.</span>` : ""}</p>`}
+    <details id="memory-editor" ${editing ? "open" : ""}><summary>${editing ? "Edit note" : "+ Add memory"}</summary>
     <form id="memory-form">
       ${editing ? `<p class="muted">Current note · v${editing.version} ${h(describe(editing))}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
       <label>${editing ? "Edit memory" : "New memory"}<textarea name="text" rows="2" required maxlength="1000">${h(editing?.text)}</textarea></label>
@@ -110,15 +102,34 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <label class="inline-form"><input name="pinned" type="checkbox" ${editing?.pinned ? "checked" : ""}>Pin as a preference</label>
       <div class="panel-actions"><button class="primary" type="submit">${editing ? "Save changes" : "Save memory"}</button>
       ${editing ? '<button type="button" data-close-memory-edit>Cancel editing</button>' : ""}</div>
-    </form></section>` : ""}</div>`);
+    </form></details></div>
+      ${owner ? `<details class="panel-section"><summary>My private Bots</summary>
+        ${capture ? `<label class="inline-form"><input type="checkbox" id="owner-capture" ${owner.capture ? "checked" : ""}>Learn preferences across my private Bots</label>
+        <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
+        <form id="owner-memory"><label>Preference shared with my private Bots
+          <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
+          <label>Share this preference with<select name="audience"><option value="all">All my private Bots</option>
+            <option value="selected" ${owner.preferenceBotIds ? "selected" : ""}>Selected private Bots</option></select></label>
+          <fieldset id="selected-bots" ${owner.preferenceBotIds ? "" : "hidden"}><legend>Only while private</legend>
+            ${bots.filter(item => !item.shared).map(item => `<label class="inline-form">
+              <input type="checkbox" name="recipient" value="${h(item.id)}" ${owner.preferenceBotIds?.includes(item.id) ? "checked" : ""}>
+              ${h(item.name)}</label>`).join("")}</fieldset>
+          <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
+          <button type="submit">Save shared preference</button></form></details>` : ""}
+    </section>` : ""}</div>`);
   const view = $("[data-bot-settings]", dialog);
   bindPanelTabs(view, initialPanel);
+  const editor = view.querySelector<HTMLDetailsElement>("#memory-editor");
+  if (editor) editor.ontoggle = () => {
+    if (editor.open && !editing) $("#memory-form .panel-actions", editor).scrollIntoView({ block: "nearest" });
+  };
   if (editing) $<HTMLTextAreaElement>('#memory-form textarea', view).focus();
   const search = $<HTMLInputElement>("[data-settings-tool-search]", view);
   const noMatch = $("[data-settings-tool-empty]", view);
   const toolRows = [...view.querySelectorAll<HTMLElement>("#bot-tools-panel li")];
   function filterTools() {
     const query = search.value.trim().toLowerCase();
+    $("[data-enabled-count]", view).textContent = `${view.querySelectorAll("input[data-tool]:checked").length} of ${tools.length} enabled`;
     for (const row of toolRows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(query)
       && !row.querySelector<HTMLInputElement>("[data-tool]")?.dataset.tool?.toLowerCase().includes(query);
     noMatch.hidden = toolRows.some((row) => !row.hidden);
@@ -138,10 +149,15 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   });
   const file = $<HTMLInputElement>('input[name="avatar"]', profile);
   const removeAvatar = profile.querySelector<HTMLInputElement>('input[name="removeAvatar"]');
-  if (removeAvatar) {
-    file.onchange = () => { if (file.files?.length) removeAvatar.checked = false; };
-    removeAvatar.onchange = () => { if (removeAvatar.checked) file.value = ""; };
-  }
+  $("[data-pick-avatar]", profile).onclick = () => file.click();
+  const filename = $("[data-filename]", profile);
+  file.onchange = () => {
+    filename.textContent = file.files?.[0]?.name ?? "";
+    if (removeAvatar && file.files?.length) removeAvatar.checked = false;
+  };
+  if (removeAvatar) removeAvatar.onchange = () => {
+    if (removeAvatar.checked) file.value = filename.textContent = "";
+  };
   profile.onsubmit = (event) => {
     event.preventDefault();
     void submitted(profile, async () => {
@@ -162,7 +178,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     box.disabled = true;
     try { await api(`${path}/tools`, { name: box.dataset.tool, enabled: box.checked }, "PUT"); }
     catch (error) { box.checked = !box.checked; noticeError(error); }
-    finally { box.disabled = false; }
+    finally { box.disabled = false; filterTools(); }
   };
   function showCapture(enabled: boolean) {
     const hint = dialog.querySelector<HTMLElement>("#capture-hint");
@@ -312,7 +328,20 @@ export function toolTitle(tool: string) {
     generate_pptx: "Create a PowerPoint file", sandbox_python_file: "Generate files with Python",
     sandbox_python: "Run sandboxed Python", sandbox_bash: "Run sandboxed Bash", computer_shell: "Run commands on the Bot computer",
   };
-  return names[tool] ?? tool;
+  return Object.hasOwn(names, tool) ? names[tool]! : tool.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+}
+
+function toolHint(tool: BotTool) {
+  switch (tool.name) {
+    case "ask_user": return "Pause to ask a question";
+    case "get_utc_time": return "Check the current date and time";
+    case "save_text_artifact": return "Attach a downloadable file";
+    case "web_search": return "Find public pages by keyword";
+    case "fetch_webpage": return "Read text from a public URL";
+    case "schedule_follow_up": return "Propose a reminder for later";
+    default: return { read: "Read information", write: "Can make changes", user_input: "Ask for input",
+      desktop: "Use the Bot computer", handoff: "Delegate to another Bot" }[tool.effect];
+  }
 }
 
 function authorizationPanel(link: ConnectionLink, status: ConnectionLinkStatus["status"]) {

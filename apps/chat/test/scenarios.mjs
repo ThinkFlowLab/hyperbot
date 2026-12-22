@@ -345,6 +345,12 @@ scenario("38-edit-profile", "Renaming a Bot updates the sheet and navigation", a
 });
 scenario("39-select-model", "A model choice persists on reopening settings", async (page, { sdk, atlas }) => {
   let settings = await setting(page);
+  assert(await settings.getByLabel("Upload avatar").isHidden());
+  const chooser = page.waitForEvent("filechooser");
+  await button(settings, "Change avatar").click();
+  await (await chooser).setFiles({ ...png, buffer: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwN1/1HwAEGQIobSx3vgAAAABJRU5ErkJggg==", "base64") });
+  await text(settings, png.name).waitFor();
   await settings.getByLabel("Model", { exact: true }).selectOption("fixture-text");
   const change = page.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith(atlas.id));
   await button(settings, "Save profile").click();
@@ -354,14 +360,23 @@ scenario("39-select-model", "A model choice persists on reopening settings", asy
   settings = await setting(page);
   await settings.getByRole("option", { name: "fixture-text" }).waitFor({ state: "attached" });
   await expectValue(settings.getByLabel("Model", { exact: true }), "fixture-text");
+  assert((await sdk.getBot(atlas.id)).hasAvatar);
+  const remove = settings.getByLabel("Remove current avatar");
+  await remove.check();
+  await button(settings, "Save profile").click();
+  await remove.waitFor({ state: "detached" });
+  assert(!(await sdk.getBot(atlas.id)).hasAvatar);
 });
 scenario("40-tool-toggle", "Disabling a Bot tool survives reopening settings", async (page) => {
   let settings = await setting(page);
   await tab(settings, "Tools").click();
   const box = () => settings.getByRole("checkbox", { name: /^Ask for clarification/ });
   const changed = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/tools"));
+  const count = settings.locator("[data-enabled-count]");
+  const before = parseInt(await count.innerText());
   await box().uncheck();
   assert((await changed).ok());
+  await text(settings, new RegExp("^" + (before - 1) + " of [0-9]+ enabled$")).waitFor();
   await button(settings, "Close").click();
   settings = await setting(page);
   await tab(settings, "Tools").click();
@@ -370,6 +385,13 @@ scenario("40-tool-toggle", "Disabling a Bot tool survives reopening settings", a
 scenario("41-create-memory", "Save a pinned private Bot memory", async (page, { sdk, atlas }) => {
   const settings = await setting(page);
   await tab(settings, "Memory").click();
+  assert(await settings.getByLabel("New memory").isHidden());
+  await text(settings, "+ Add memory").click();
+  await page.waitForFunction(() => {
+    const save = document.querySelector("#memory-form button");
+    const { x, y, width, height } = save.getBoundingClientRect();
+    return document.elementFromPoint(x + width / 2, y + height - 1) === save;
+  });
   await settings.getByLabel("New memory").fill("Lead with findings.");
   await settings.getByLabel("Pin as a preference").check();
   await button(settings, "Save memory").click();
@@ -804,6 +826,13 @@ scenario("78-tool-search", "Bot settings shows a clear no-results state and filt
   const settings = await setting(page);
   await tab(settings, "Tools").click();
   const search = settings.getByLabel("Find a tool");
+  assert.equal(await search.getAttribute("placeholder"), "Search tools…");
+  assert(await settings.locator("#bot-tools-panel li").evaluateAll(rows => rows.length > 0 && rows.every(row => {
+    const hint = row.querySelector("small");
+    return !row.querySelector("strong").textContent.includes("_") && hint.textContent.length < 50
+      && getComputedStyle(hint).whiteSpace === "nowrap"
+      && row.querySelector("input").getBoundingClientRect().left >= hint.getBoundingClientRect().right;
+  })));
   await search.fill("no such tool");
   await text(settings, "No matching tools.").waitFor();
   await search.fill("ask for clarification");
