@@ -2145,6 +2145,7 @@ export class Store implements MemoryStore {
           SELECT 1 FROM memory_capture_jobs active JOIN runs owner ON owner.id = active.run_id
           WHERE owner.bot_id = run.bot_id AND active.lease IS NOT NULL AND active.available_at > ?
         )
+        AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = candidate.run_id)
         AND (? = 0 OR NOT EXISTS (
           SELECT 1 FROM runs recent LEFT JOIN messages response ON response.run_id = recent.id
           WHERE recent.bot_id = run.bot_id AND (recent.state IN ('queued', 'running') OR response.at > ?)
@@ -2165,8 +2166,8 @@ export class Store implements MemoryStore {
     if (this.db.get("SELECT 1 FROM runs WHERE id = ? AND memory_command = 1", runId)) return undefined;
     if (hosted) return { botId: run.botId, userId: run.ownerId, message: hosted.input };
     if (!run.conversationId || !run.originMessageId) return undefined;
-    // Capture only the original standalone request. Steering is run context,
-    // and a quote can embed another speaker or depend on an attachment.
+    // A correction on any attempt can supersede the entire original request.
+    if (this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", runId)) return undefined;
     const message = this.conversations.message(run.conversationId, run.originMessageId);
     if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.artifacts?.length || message.replyTo) return undefined;
     return { botId: run.botId, userId: run.ownerId, message: message.text };

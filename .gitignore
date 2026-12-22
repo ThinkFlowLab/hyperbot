@@ -7,6 +7,8 @@ __pycache__/
 .env.*
 !.env.example
 data/
+composio.key
+composio.key.*
 logs/
 test-results/
 .DS_Store

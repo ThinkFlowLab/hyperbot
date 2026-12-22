@@ -1146,6 +1146,9 @@ A host can replace the default memory capture runner with
 the platform override list in place of the default runner. Install a memory
 adapter and the normal Agent Core capture plugin as usual.
 
+Both capture runners skip the entire private request when in-flight steering
+may have corrected or retracted it. A later standalone request remains eligible.
+
 The plugin processes new eligible owner messages after a quiet interval
 (1 ms to one day). It waits while that Bot has active runs or a recent reply.
 It uses the existing SQLite job, lease, retry policy, model budget, exact

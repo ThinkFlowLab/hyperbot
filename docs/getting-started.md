@@ -6,6 +6,12 @@ For a pinned prebuilt Linux x64 server and standalone client packages, follow th
 
 After the [quickstart](../README.md#quickstart) build and `pnpm build:chat`, run `pnpm full` to start the API, Worker, and Chat with web search and the other bundled plugins. `local_bash` is available without Docker; build `hyperbot-sandbox:python3.12` only if you also want the Docker sandbox tools. Details are in the [README](../README.md#full-local-app).
 
+### Connect apps locally
+
+With the default single-user `pnpm full` launcher, open **Connected apps**, follow the Composio link and paste your project API key into **Project API key**. Choose **Save key**, then restart `pnpm full` and reload Chat. The launcher stores the key as plain text in `composio.key` in the local data directory with owner-only permissions. Keep this directory private. Saving checks the format only. Verify access by loading the app catalog. Replace a saved key under **Composio project key**. Use the same project to keep existing account links valid.
+
+Custom profiles, managed credentials, multi-user Chat and environment-based setups use the server configuration below. The local file is ignored in these modes. Never paste keys into messages.
+
 ## Personal bot
 
 Complete the [quickstart](../README.md#quickstart) and keep `pnpm bot:serve` running. Each `pnpm bot` command uses the same private conversation. The launcher generates local credentials and starts the API and worker on loopback. Set `HYPERBOT_PERSONAL_DIR` to choose a data directory, or `HYPERBOT_PYTHON` to select a different Python 3.12 executable.
