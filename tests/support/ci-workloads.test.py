@@ -33,6 +33,18 @@ class WorkflowTests(unittest.TestCase):
             if "inputs.nightly_memory" in step.get("if", ""):
                 self.assertIn("(github.event_name == 'schedule' || inputs.nightly_memory) && !cancelled()", step["if"])
 
+    def test_only_connector_receives_the_pinned_read_account(self):
+        jobs = yaml.safe_load(Path(".github/workflows/integration.yml").read_text())["jobs"]
+        key = "HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID"
+        self.assertEqual([job for job, spec in jobs.items() if key in spec.get("secrets", {})], ["connector"])
+        self.assertEqual(jobs["connector"]["secrets"][key], "${{ secrets." + key + " }}")
+        self.assertIs(jobs["connector"]["with"]["resolve_pinned_github"], True)
+        smoke = yaml.safe_load(Path(".github/workflows/composio.yml").read_text())
+        self.assertIs(smoke[True]["workflow_call"]["inputs"]["resolve_pinned_github"]["default"], False)
+        check = next(s for s in smoke["jobs"]["live-connector"]["steps"] if s.get("id") == "availability")
+        self.assertIn("inputs.resolve_pinned_github", check["env"]["HYPERBOT_COMPOSIO_RESOLVE_PINNED"])
+        self.assertIn("secrets." + key, check["env"][key])
+
     def test_only_success_unblocks_the_next_level(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
         gate = jobs.pop("required-checks")

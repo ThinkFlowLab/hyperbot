@@ -8,6 +8,10 @@ on:
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      resolve_pinned_github:
+        type: boolean
+        default: false
     outputs:
       available:
         value: ${{ jobs.live-connector.outputs.available }}
@@ -41,6 +45,7 @@ jobs:
         env: &connector_env
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_COMPOSIO_DISCOVER_GITHUB: ${{ github.event_name == 'workflow_dispatch' && inputs.discover_github == true }}
+          HYPERBOT_COMPOSIO_RESOLVE_PINNED: ${{ inputs.resolve_pinned_github == true }}
           TELEMETRY_DISABLED: "true"
           HYPERBOT_COMPOSIO_API_KEY: ${{ secrets.HYPERBOT_COMPOSIO_API_KEY }}
           HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID || secrets.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID }}

@@ -206,8 +206,11 @@ Leave the user and auth config IDs
 unset for discovery. Setting either requires the full explicit configuration.
 The read targets `octocat/Hello-World` unless the repository variable is set.
 The test checks the account owner again before granting the read. It stops
-if the account is ambiguous or disabled. Discovered IDs stay in memory. Scheduled
-runs and write tests still require explicit configuration.
+if the account is ambiguous or disabled. Discovered IDs stay in memory. Trusted
+integration forwards the account ID secret to the read-only job. With a
+pinned ID and neither user nor auth config ID set, it resolves only that
+account. An API key alone never enables scheduled discovery. Write tests
+still require the full explicit configuration in `live-acceptance`.
 
 The `composio-github-integration-evidence` artifact distinguishes `passed`, `unsupported` (the provider catalog lacks the read tool), `credential_blocked` (missing configuration, inactive account, or an authentication or permission response), and `failed`. A configured case that cannot complete fails the job. The public integration reports contain fixed scenario IDs, provider, backend, execution mode and outcome. They contain no account IDs, response bodies or message content.
 

@@ -18,7 +18,8 @@ const liveConfiguration = new Map([
 ]);
 
 function discoverGithub(env) {
-  return env.HYPERBOT_COMPOSIO_DISCOVER_GITHUB === "true"
+  const pinned = env.HYPERBOT_COMPOSIO_RESOLVE_PINNED === "true" && env.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID?.trim();
+  return (env.HYPERBOT_COMPOSIO_DISCOVER_GITHUB === "true" || Boolean(pinned))
     && !env.HYPERBOT_COMPOSIO_LIVE_USER_ID?.trim()
     && !env.HYPERBOT_COMPOSIO_LIVE_AUTH_CONFIG_ID?.trim();
 }
