@@ -744,8 +744,8 @@ test("host executions without conversationId mount read-only Bot memory tools fo
   const search = new BotMemorySearch(store, db, new KeywordMemories());
   const names = (scope) => search.definitions(scope).map(({ definition }) => definition.name);
   assert.deepEqual(names(hosted), ["search_bot_memory", "read_bot_memory"]);
-  assert.deepEqual(names({ ...hosted, userId: "reader" }), ["search_bot_memory"]);
-  assert.deepEqual(names({ ...hosted, groupId: "g1" }), ["search_bot_memory"]);
+  assert.deepEqual(names({ ...hosted, userId: "reader" }), []);
+  assert.deepEqual(names({ ...hosted, groupId: "g1" }), []);
   assert.deepEqual(names({ ...hosted, triggerSource: "schedule" }), []);
   assert.deepEqual(names(base), []);
 
@@ -761,8 +761,8 @@ test("host executions without conversationId mount read-only Bot memory tools fo
   // Memories remain Bot-scoped; a peer Bot does not see them through the host path.
   const peerScope = { ...hosted, botId: peer.id, runId: "peer-host-run" };
   store.toolScope = (runId) => runId === "peer-host-run" ? peerScope : hosted;
-  const peerOffer = search.definitions(peerScope)[0];
-  const peerResult = await search.execute(peerOffer, { query: "short SD", limit: 2 }, {
+  assert.deepEqual(names(peerScope), []);
+  const peerResult = await search.execute(offer, { query: "short SD", limit: 2 }, {
     ...peerScope, signal: new AbortController().signal, callId: "call-2",
   });
   assert.deepEqual(JSON.parse(peerResult.content).matches, []);
