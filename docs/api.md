@@ -78,6 +78,22 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 
 An owner can call `client.updateBot(botId, { modelId, expectedVersion })`. Pass `null` to inherit the Worker default. The model choice is part of the Bot profile revision recorded at enqueue. An inheriting run records the Worker default when it first prepares execution. Attempts and supported continuations keep the recorded selection. Inspect the resolved model using `client.runContext(runId)` after context preparation.
 
+### Model usage by source and day
+
+Use `client.usage({ groupBy: "source", series: "day", from: "2026-03-01", to: "2026-03-07" })`
+or `GET /v1/usage?groupBy=source&series=day&from=2026-03-01&to=2026-03-07`.
+The inclusive UTC range applies to calls. `series` contains one row per active
+day and key, alongside the aggregate `totals` and `buckets`. Without `groupBy`
+the daily key is null. Omit `series` to keep the original response shape.
+
+`source` attributes handoffs and specialists to their initiating run. Automation
+takes precedence over group delivery. Keys are `routine`, `group`, `user`
+(private messages) and `task` (standalone calls). `groupBy=routine` restricts
+the entire report to automation. Keys combine the trigger type and ID, such as
+`schedule:abc`, `webhook:abc` or `composio:abc`. When the originating record
+is gone, `schedule:deleted:<name>` retains historical calls. Deleted rules with
+the same recorded type and name share a bucket.
+
 ### Cache measurements
 
 `usage()` and `runUsage()` include `cachedInputTokens` in totals and buckets.

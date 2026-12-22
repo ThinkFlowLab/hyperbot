@@ -707,7 +707,7 @@ export const isTerminal = (state: RunState): boolean =>
   state === "succeeded" || state === "failed" || state === "interrupted" || state === "cancelled";
 
 export type ModelCallPurpose = "agent" | "context_compaction" | "memory_capture" | "memory_consolidation" | "reply_opening";
-export type UsageDimension = "bot" | "model" | "purpose" | "day";
+export type UsageDimension = "bot" | "model" | "purpose" | "day" | "source" | "routine";
 export interface UsageCounts {
   calls: number;
   measuredCalls: number;
@@ -736,6 +736,7 @@ export interface ConversationCache extends CacheCoverage {
 }
 
 export interface UsageReport {
+  series?: (UsageCounts & { day: string; key: string | null })[];
   /** Populated for a conversation query. Top-level coverage is for main agent calls. */
   cache?: ConversationCache;
   /** Run IDs distinguish the coordinator and private specialists even on the same model. */
@@ -754,6 +755,7 @@ export interface UsageQuery {
   to?: string;
   botId?: string;
   groupBy?: UsageDimension;
+  series?: "day";
 }
 
 export type TrajectorySpanKind = "model" | "tool" | "steering" | "subagent" | "worker_reconnect";
