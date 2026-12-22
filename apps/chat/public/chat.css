@@ -219,7 +219,7 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .composer textarea:focus-visible { outline: none; }
 .composer textarea:placeholder-shown { height: 38px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .composer textarea::placeholder { color: var(--muted); opacity: 1; }
-#attach-files, #send-message { border-radius: 20px; min-width: 38px; min-height: 38px; }
+#attach-files, #send-message { border-radius: 20px; min-width: 37px; }
 #attach-files { padding: 0; font-size: 1.4rem; line-height: 1; }
 #send-message.primary { background: var(--user); border-color: transparent; }
 #send-message.primary:enabled:hover { background: var(--focus); }
