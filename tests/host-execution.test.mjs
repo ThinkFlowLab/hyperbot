@@ -642,6 +642,14 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
     ...parallelRequest, externalId: "bad-host-inline-limit",
     toolResultLimits: { inlineLimit: 24_576, hostInlineLimit: 512 },
   }), { status: 400 });
+  await assert.rejects(client.submitHostExecution({
+    ...parallelRequest, externalId: "bad-skill-inline-limit",
+    toolResultLimits: { inlineLimit: 24_576, skillInlineLimit: 512 },
+  }), { status: 400 });
+  await assert.rejects(client.submitHostExecution({
+    ...parallelRequest, externalId: "oversized-skill-inline-limit",
+    toolResultLimits: { inlineLimit: 24_576, skillInlineLimit: 128_001 },
+  }), { status: 400 });
   const hostInline = await client.submitHostExecution({
     ...parallelRequest, externalId: "host-inline-limit", input: "Run two serial host tools.",
     toolResultLimits: { inlineLimit: 1_024, hostInlineLimit: 57_344, pageSize: 1_024 },

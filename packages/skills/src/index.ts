@@ -30,7 +30,7 @@ export const skillReadCapabilities = Object.freeze({
   version: 1,
   defaultDocumentBytes: 7168,
   defaultResourceBytes: 4096,
-  maxDocumentBytes: 32_768,
+  maxDocumentBytes: 49_152,
   maxResourceBytes: 16_384,
   maxBundleBytes: 65_536,
 });
