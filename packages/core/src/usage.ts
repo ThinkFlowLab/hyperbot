@@ -21,7 +21,7 @@ export interface ModelUsageScope {
 
 export interface ModelUsageLimit {
   scope: "server" | "bot" | "model" | "user";
-  period: "attempt" | "task" | "day" | "month";
+  period: "attempt" | "task" | "day" | "week" | "month";
   calls?: number;
   tokens?: number;
 }

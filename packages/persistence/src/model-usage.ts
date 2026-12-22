@@ -35,8 +35,17 @@ const dimensions = {
 } satisfies Record<UsageDimension, string>;
 const positive = (value: number | undefined) => value === undefined || (Number.isSafeInteger(value) && value >= 0);
 
+function capWindow(period: "day" | "week" | "month", now: number) {
+  const time = new Date(now);
+  const year = time.getUTCFullYear(), month = time.getUTCMonth();
+  if (period === "month") return { start: Date.UTC(year, month, 1), end: Date.UTC(year, month + 1, 1) };
+  const offset = period === "week" ? (time.getUTCDay() + 6) % 7 : 0;
+  const start = Date.UTC(year, month, time.getUTCDate() - offset);
+  return { start, end: start + (period === "week" ? 7 : 1) * 86_400_000 };
+}
+
 function validModelUsageLimit(limit: ModelUsageLimit): boolean {
-  return !!limit && ["server", "bot", "model", "user"].includes(limit.scope) && ["attempt", "task", "day", "month"].includes(limit.period)
+  return !!limit && ["server", "bot", "model", "user"].includes(limit.scope) && ["attempt", "task", "day", "week", "month"].includes(limit.period)
     && (limit.calls !== undefined || limit.tokens !== undefined) && positive(limit.calls) && positive(limit.tokens);
 }
 
@@ -108,12 +117,11 @@ export class ModelUsageStore {
         AND (? = 0 OR c.model_id IS ?)`,
         root, root, attempt, attempt, Number(limit.scope === "model"), scope.modelId)!;
     } else {
-      const time = new Date(now);
-      const start = Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), limit.period === "day" ? time.getUTCDate() : 1);
+      const { start, end } = capWindow(limit.period, now);
       counts = this.db.get<UsageCounts>(`SELECT ${counters} FROM agent_model_calls c JOIN runs r ON r.id = c.run_id
-        WHERE c.started_at >= ? AND (? IS NULL OR r.bot_id = ?) AND (? = 0 OR c.model_id IS ?)
+        WHERE c.started_at >= ? AND c.started_at < ? AND (? IS NULL OR r.bot_id = ?) AND (? = 0 OR c.model_id IS ?)
           AND (? = 0 OR r.owner_id = ?)`,
-        start, limit.scope === "bot" ? scope.botId : null, scope.botId, Number(limit.scope === "model"), scope.modelId,
+        start, end, limit.scope === "bot" ? scope.botId : null, scope.botId, Number(limit.scope === "model"), scope.modelId,
         Number(limit.scope === "user"), scope.userId)!;
     }
     // Keep one shared attempt call available to answer even on fallback.
