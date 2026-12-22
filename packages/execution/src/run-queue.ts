@@ -500,7 +500,7 @@ export class Queue {
     const request: ExecutionRequest = {
       protocol: 1, runId: run.id, bot, input, ...(model && { model }), ...(hooks && { runHooks: hooks }),
       ...(runSteeringRevision && { steeringRevision: runSteeringRevision }),
-      ...(!hosted && this.replyPacing && { replyPacing: this.replyPacing }),
+      ...(!hosted && !specialist && this.replyPacing && { replyPacing: this.replyPacing }),
       ...(hosted?.context.protectedInstructions && { protectedInstructions: hosted.context.protectedInstructions }),
       ...(window !== undefined && { nativeWindowTokens: window }),
       ...(hosted && hostWindow && { hostHistory: hosted.context.history.map(({ input, output }) => ({ input, output })) }),

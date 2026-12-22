@@ -57,7 +57,12 @@ test("a correct parent reply alone cannot verify a private reviewer handoff", { 
 test("private specialists fork completed history, wait on one slot and return one answer", { timeout: 45_000 }, async t => {
   const seen = [];
   let assignmentGuidance;
+  const openings = [];
   const { client } = await nativeProduct(t, body => {
+    if (body.messages[0]?.content?.startsWith("Write a brief opening line")) {
+      openings.push(JSON.parse(body.messages.at(-1).content).request);
+      return answer("Checking the request.");
+    }
     const { context, call, results } = modelTurn(body);
     const input = context.current_request;
     assignmentGuidance ??= body.tools?.find(({ function: tool }) => tool.name === "spawn_agent")?.function.description;
@@ -79,7 +84,7 @@ test("private specialists fork completed history, wait on one slot and return on
         assert.match(results[3].content, /Reviewed K87/);
         return answer("Final K87 and 42");
     }
-  }, { apiEnv: { HYPERBOT_MAX_ACTIVE_RUNS: "1" } });
+  }, { apiEnv: { HYPERBOT_MAX_ACTIVE_RUNS: "1" }, workerEnv: { HYPERBOT_MODEL: "deepseek-flash" } });
   const bot = await client.createBot("Owner", "Use specialists.");
   const conversation = await client.createConversation(bot.id);
   const send = async input => {
@@ -95,6 +100,15 @@ test("private specialists fork completed history, wait on one slot and return on
   assert(seen.some(input => input.endsWith("Check prior fact.")));
   const children = await client.listSubagents(final.id);
   assert.deepEqual(children.map(task => task.state), ["succeeded", "succeeded"]);
+  assert.deepEqual(openings, ["Research and check"]);
+  const trace = await client.runTrajectory(final.id);
+  const ids = children.map(task => task.id);
+  assert.deepEqual(trace.childRunIds, ids);
+  assert.deepEqual(trace.spans.filter(span => span.category === "wait_agent").map(span => span.childRunId), ids);
+  for (const id of ids) {
+    assert.equal((await client.getRun(id)).parentRunId, final.id);
+    assert.equal((await client.runTrajectory(id)).parentRunId, final.id);
+  }
   assert.equal((await client.getRun(children[0].id)).input, "Find the number.");
   assert.equal((await client.listRuns(conversation.id)).length, 2);
   const total = (await client.runUsage(final.id)).totals.calls;

@@ -69,7 +69,7 @@ export function prefixInvalidations(db: Sqlite, runId: string, attempt: number):
 export function runTrace(db: Sqlite, runId: string, attempt: number | undefined): RunTrace | undefined {
   const record = db.get<Omit<RunTrace, "triggerEventHash"> & { externalEventId: string | null }>(`
     SELECT r.id AS runId, r.bot_id AS botId, e.execution_id AS executionId, e.worker_id AS workerId,
-      r.conversation_id AS conversationId, r.parent_run_id AS parentRunId,
+      r.conversation_id AS conversationId, COALESCE(r.parent_run_id, (SELECT root_id FROM subagent_tasks WHERE child_id = r.id)) AS parentRunId,
       COALESCE(r.trigger_source, CASE WHEN r.origin_message_id IS NULL THEN 'task' ELSE 'chat' END) AS triggerSource,
       COALESCE(s.schedule_id, w.webhook_id, t.trigger_id, r.origin_message_id) AS triggerId,
       s.id AS triggerOccurrenceId, COALESCE(w.external_id, t.event_id) AS externalEventId,
