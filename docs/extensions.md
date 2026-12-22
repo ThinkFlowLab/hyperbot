@@ -105,6 +105,24 @@ Add a plugin in the profile for each service you supply. Use the exported `acces
 
 Import `persistenceServices` from `@hyperbot/persistence/ports` to declare dependencies on host storage without loading SQLite. The package root also exports the same service identifiers for existing plugins.
 
+For opt-in review of newly created local write approvals, install `approvalReviewer` from `@hyperbot/execution` in a trusted profile with the SQLite action inbox. The default and minimal profiles do not load it.
+
+```ts
+approvalReviewer({
+  rules: [
+    { tool: "project_test", botId, version: "1", parameters: {}, risk: "low",
+      operation: "test", root: "/srv/project", files: ["package.json"] },
+    { tool: "erase_project", risk: "critical" },
+  ],
+  current: () => activeReviewer,
+  audit: entry => recordDecision(entry),
+});
+```
+
+Only register dedicated, bounded local build or test operations with exact parameters, version and binding (include `binding` for bound tools). Do not register general shells. Deployments own the risk classification. Critical rules deny immediately. High risk, ambiguous rules, group requests and automated runs never auto-approve. Existing grants and dispatch checks still apply.
+
+Return the same model object with a stable `revision` until it changes. Its `evaluate(input, signal)` receives operation, risk and anonymous file sizes and line counts. An `allow` settles one pending action. A `deny` or `critical` response refuses it. Everything else remains manual. Linux descriptor checks require `/proc/self/fd`. Up to three files of 32 KiB each are read twice under a 30-second deadline. Store audit events by action ID. A late verdict after a human decision is recorded as `superseded`.
+
 `@hyperbot/persistence` exports `stateServices.conversation`, `stateServices.approvals`, and `stateServices.agentSession`. The default plugins are `sqlite-conversations`, `sqlite-approvals`, and `sqlite-agent-sessions`. A replacement provides a synchronous factory that receives the host’s opened SQLite connection after migrations. Reuse `sqliteStateFactories` to delegate to the standard implementation. Keep writes, receipts, and event cursors on the supplied connection so they commit with the host transaction.
 
 ## Semantic memory

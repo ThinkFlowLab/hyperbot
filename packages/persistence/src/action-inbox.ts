@@ -25,9 +25,21 @@ function decodeAction(row: ActionRow): ActionRequest {
 export class ActionInbox {
   constructor(private db: Sqlite) {}
 
+  private reviewer?: (action: ActionRequest) => void;
+
+  onApproval?: (reviewer: (action: ActionRequest) => void) => () => void = reviewer => {
+    if (this.reviewer) throw new Error("An approval reviewer is already registered");
+    this.reviewer = reviewer;
+    return () => { if (this.reviewer === reviewer) this.reviewer = undefined; };
+  };
+
   open({ id, kind }: PendingAction, expiresAt: number): void {
     this.db.prepare("INSERT INTO action_requests (id, kind, status, expires_at) VALUES (?, ?, 'pending', ?)")
       .run(id, kind, expiresAt);
+    if (kind === "approval" && this.reviewer) this.db.afterCommit(() => {
+      const action = this.get(id);
+      if (action?.status === "pending") this.reviewer?.(action);
+    });
   }
 
   get(id: string): ActionRequest | undefined {
