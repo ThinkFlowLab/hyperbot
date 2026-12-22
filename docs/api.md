@@ -293,6 +293,8 @@ For an unaddressed message, the router prefers the Bot whose reply was quoted, t
 
 A Bot can ask a teammate to join by starting a new line in its public reply with `@Name` and a question. The default router also accepts direct invitations such as `请 @Name 回复` or an invitation following Chinese sentence punctuation. The host checks group membership and handoff policy. Each Bot takes at most one turn per human message. Bot broadcasts, code blocks and quoted lines do not start a relay. Speakers see public replies to that same message, without importing unrelated later turns. An invitation conveys no private notes, file grants or approvals. Use `groupChat` or the group event stream to observe these later turns. Replaying a submission returns only the initial runs.
 
+Short confirmations can refer to an adjacent question from the same Bot to the same person. They never approve tools. When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
+
 A profile extension can replace the policy through `groupServices.router`. Its optional `addresses(text, members, author)` hook returns member IDs for directed steering and public invitations. A router without the hook receives no automatic Bot invitations. Service principals use explicit IDs to request a reply.
 
 In a human-started group chat, asking one Bot to hand the conversation to a teammate by name can also create a handoff. The active Bot's `delegate` tool lists eligible teammates from the group. The selected Bot replies under its own identity.
