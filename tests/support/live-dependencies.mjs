@@ -107,10 +107,12 @@ export function realtimeSubscription(triggers) {
   };
 }
 
+const gatewayBase = "https://api-4-agent-ci-infra.llmbots.co/v1";
+
 export function deepSeekSettings(env = process.env) {
   const model = env.DEEPSEEK_MODEL?.trim() || "deepseek-flash";
   const gateway = env.LLMBOTS_API_KEY?.trim();
-  if (gateway) return { model, key: gateway, url: new URL("https://api-4-agent-ci-infra.llmbots.co/v1"), endpointType: "llmbots" };
+  if (gateway) return { model, key: gateway, url: new URL(gatewayBase), endpointType: "llmbots" };
   const key = env.DEEPSEEK_API_KEY?.trim();
   assert.ok(key, "Set DEEPSEEK_API_KEY for the official DeepSeek API");
   return { model, key, url: new URL("https://api.deepseek.com"), endpointType: "deepseek-official" };
@@ -292,4 +294,18 @@ export async function forwardDeepSeek({ model, key, url }, request, response, ra
     else if (!response.destroyed) response.writeHead(502).end();
     return false;
   }
+}
+
+export function gaiaSettings(env = process.env) {
+  const searchKey = env.DEEPSEEK_API_KEY?.trim();
+  assert(searchKey, "The real web search provider requires DEEPSEEK_API_KEY");
+  const name = env.HYPERBOT_GAIA_MODEL?.trim() || "deepseek-flash";
+  const explicit = env.HYPERBOT_GAIA_MODEL_URL?.trim();
+  const url = explicit ? new URL(explicit) : deepSeekSettings(env).url;
+  const gateway = url.href === gatewayBase || url.href === gatewayBase + "/";
+  assert(gateway || ["https://api.deepseek.com/", "https://api.deepseek.com/v1", "https://api.deepseek.com/v1/"].includes(url.href),
+    "Unsupported GAIA inference endpoint");
+  const key = gateway ? env.LLMBOTS_API_KEY?.trim() : env.HYPERBOT_GAIA_MODEL_KEY?.trim() || searchKey;
+  assert(key, "Set LLMBOTS_API_KEY for LLMBots inference");
+  return { model: { name, url, key }, searchKey };
 }

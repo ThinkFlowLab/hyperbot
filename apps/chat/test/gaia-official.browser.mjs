@@ -16,6 +16,7 @@ import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { start, stop } from "../../../tests/support/process.mjs";
 import { writeProfile } from "../../../tests/support/profiles.mjs";
+import { gaiaSettings } from "../../../tests/support/live-dependencies.mjs";
 import { createChatApp } from "../dist/server.js";
 
 const root = resolve(process.env.HYPERBOT_GAIA_OFFICIAL_DIR || "test-results/gaia-official");
@@ -101,15 +102,11 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
 
 test("official GAIA 2023 validation set through Hyperbot and Chromium", async (t) => {
   assert.equal(process.env.HYPERBOT_GAIA_MODEL_MODE, "live");
-  const model = {
-    name: process.env.HYPERBOT_GAIA_MODEL?.trim() || "deepseek-flash",
-    url: new URL(process.env.HYPERBOT_GAIA_MODEL_URL?.trim() || "https://api.deepseek.com"),
-    key: process.env.HYPERBOT_GAIA_MODEL_KEY?.trim(),
-  };
-  assert(["https://api.deepseek.com/", "https://api.deepseek.com/v1", "https://api.deepseek.com/v1/"].includes(model.url.href),
-    "GAIA live evaluation requires the official DeepSeek endpoint");
-  assert(model.key, "Set HYPERBOT_GAIA_MODEL_KEY for live evaluation");
-  assert(process.env.DEEPSEEK_API_KEY, "The real web search provider requires DEEPSEEK_API_KEY");
+  const { model, searchKey } = gaiaSettings();
+  // Child processes inherit the harness environment. Pass each service only its own credential.
+  delete process.env.LLMBOTS_API_KEY;
+  delete process.env.DEEPSEEK_API_KEY;
+  delete process.env.HYPERBOT_GAIA_MODEL_KEY;
   const manifest = JSON.parse(await readFile(join(root, "questions.json"), "utf8"));
   assert.equal(manifest.length, 165);
   assert.equal(new Set(manifest.map(({ id }) => id)).size, 165);
@@ -157,7 +154,7 @@ test("official GAIA 2023 validation set through Hyperbot and Chromium", async (t
     HYPERBOT_MODEL_URL: model.url.href, HYPERBOT_MODEL_KEY: model.key, HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
   }, "Hyperbot worker listening at ", { includeDiagnostics: false });
   host = await start(t, process.execPath, "apps/server/dist/main.js", {
-    HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_URL: worker.address,
+    DEEPSEEK_API_KEY: searchKey, HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_URL: worker.address,
     HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_PROFILE: profile, HYPERBOT_DB: dbPath,
     HYPERBOT_MAX_ACTIVE_RUNS: String(concurrency), HYPERBOT_DESKTOP_IMAGE: desktopImage, HYPERBOT_COMPOSIO_API_KEY: "",
   }, "Hyperbot API listening at ", { includeDiagnostics: false });

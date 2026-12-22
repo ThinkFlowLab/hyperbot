@@ -223,3 +223,18 @@ test("the live group trigger rejects a matching message with the wrong commit SH
     },
   }), /did not identify the GitHub acceptance commit/);
 });
+
+test("official GAIA pins inference credentials independently from the search key", async () => {
+  const { gaiaSettings } = await import("./support/live-dependencies.mjs");
+  const env = { LLMBOTS_API_KEY: "gateway", DEEPSEEK_API_KEY: "search", HYPERBOT_GAIA_MODEL: "deepseek-flash" };
+  const { model, searchKey } = gaiaSettings(env);
+  assert.equal(model.url.href, "https://api-4-agent-ci-infra.llmbots.co/v1");
+  assert.equal(model.key, "gateway");
+  assert.equal(searchKey, "search");
+  assert.equal(gaiaSettings({ ...env, HYPERBOT_GAIA_MODEL_URL: "https://api.deepseek.com/v1" }).model.key, "search");
+  assert.equal(gaiaSettings({ ...env, LLMBOTS_API_KEY: "", HYPERBOT_GAIA_MODEL_KEY: "local" }).model.key, "local");
+  assert.equal(gaiaSettings({ DEEPSEEK_API_KEY: "official" }).model.key, "official");
+  assert.throws(() => gaiaSettings({ ...env, DEEPSEEK_API_KEY: " " }), /search/);
+  assert.throws(() => gaiaSettings({ ...env, HYPERBOT_GAIA_MODEL_URL: "https://other.example" }), /endpoint/);
+  assert.throws(() => gaiaSettings({ ...env, LLMBOTS_API_KEY: "", HYPERBOT_GAIA_MODEL_URL: model.url.href }), /LLMBOTS/);
+});

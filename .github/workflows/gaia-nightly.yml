@@ -20,7 +20,7 @@ jobs:
     env:
       HYPERBOT_GAIA_MODEL_MODE: live
       HYPERBOT_GAIA_MODEL: deepseek-flash
-      HYPERBOT_GAIA_MODEL_URL: https://api.deepseek.com
+      HYPERBOT_GAIA_MODEL_URL: https://api-4-agent-ci-infra.llmbots.co/v1
       HYPERBOT_GAIA_OFFICIAL_CONCURRENCY: "4"
       HYPERBOT_GAIA_OFFICIAL_EXTENSION: examples/gaia-validation-no-computer.mjs
       HYPERBOT_TEST_PYTHON: python
@@ -35,9 +35,10 @@ jobs:
         id: credentials
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
-          for requirement in HF_TOKEN DEEPSEEK_API_KEY; do
+          for requirement in HF_TOKEN LLMBOTS_API_KEY DEEPSEEK_API_KEY; do
             if [ -z "${!requirement}" ]; then
               echo "::error::Missing repository secret for $requirement"
               exit 1
@@ -75,7 +76,7 @@ jobs:
       - name: Run all 165 questions through the browser with the real model
         id: browser
         env:
-          HYPERBOT_GAIA_MODEL_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           umask 077
