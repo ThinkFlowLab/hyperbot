@@ -1197,6 +1197,24 @@ function pruneCopyTexts() {
   for (const key of copyTexts.keys()) if (!live.has(key)) copyTexts.delete(key);
 }
 
+const draftStarters = [
+  ["Plan a task", "Break this goal into steps and flag any missing information. My goal is "],
+  ["Draft a reply", "Draft a short, friendly reply to this message.\n\n"],
+  ["Compare options", "Compare the trade-offs and recommend an option. I'm choosing between "],
+] as const;
+
+function conversationStarters(current: Thread) {
+  const group = current.kind === "group";
+  const actions = group
+    ? `<button type="button" data-cmd="pick-mentions">Mention a Bot</button>
+       <button type="button" data-cmd="members">View group members</button>`
+    : draftStarters.map(([title], index) =>
+      `<button type="button" data-cmd="start-draft" data-id="${index}">${h(title)}</button>`).join("");
+  return `<div class="empty">${threadAvatar(current)}<h2>${h(current.name)}</h2>
+    <p>${group ? "Send a message or mention a Bot." : "Send a message to start the conversation."}</p>
+    <div class="draft-starters">${actions}</div></div>`;
+}
+
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
@@ -1235,8 +1253,7 @@ function drawLog(current: Thread, forceScroll = false) {
       <button type="button" data-cmd="clear-located">Back to latest messages</button></div>
     ${renderGroup(current, located)}</section>` : "";
   log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
-    ${recent || `<div class="empty">${threadAvatar(current)}<h2>${h(current.name)}</h2>
-      <p>${current.kind === "group" ? "Send a message or mention a Bot." : "Send a message to start the conversation."}</p></div>`}</div>`;
+    ${recent || conversationStarters(current)}</div>`;
   for (const node of log.querySelectorAll<HTMLDetailsElement>("details[data-sources]")) {
     if (expandedSources.has(node.dataset.sources)) node.open = true;
   }
@@ -1429,7 +1446,14 @@ async function showGroupFiles(current: Thread) {
   if (thread !== current) return;
   const dialog = controls("Group files", `<div class="sheet-body">${files.length ? `<ul class="settings-list panel-list">${files.map((file) =>
     `<li>${fileLink(file)}<button type="button" data-reference="${h(file.id)}" aria-label="Reference ${h(file.name)}">Reference</button></li>`).join("")}</ul>`
-    : '<p class="panel-empty">No shared files in this group yet.</p>'}</div>`);
+    : '<p class="panel-empty">No shared files in this group yet.</p>'}
+    ${has("artifact-uploads") ? '<button type="button" data-attach-group>Attach to a message</button>' : ""}</div>`);
+  const attach = dialog.querySelector<HTMLButtonElement>("[data-attach-group]");
+  if (attach) attach.onclick = () => {
+    if (thread !== current) return;
+    dialog.close();
+    $("#attach-files").click();
+  };
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("button[data-reference]")) button.onclick = () => {
     const file = files.find(({ id }) => id === button.dataset.reference);
     if (!file || thread !== current || !referenceArtifact(current, file)) return;
@@ -1731,6 +1755,23 @@ async function perform(button: HTMLButtonElement) {
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");
+    case "start-draft": {
+      const field = $<HTMLTextAreaElement>("#message-text");
+      const draft = draftStarters[Number(id)];
+      if (current?.kind !== "bot" || !draft || field.disabled || field.value) return;
+      field.value = draft[1];
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      return;
+    }
+    case "pick-mentions": {
+      const picker = document.querySelector<HTMLDetailsElement>("#mentions");
+      if (!picker || current?.kind !== "group") return;
+      picker.open = true;
+      picker.querySelector("input")?.focus();
+      return;
+    }
     case "inbox": return showInbox();
     case "open-action": return openAction(id);
     case "open-private-conversation":

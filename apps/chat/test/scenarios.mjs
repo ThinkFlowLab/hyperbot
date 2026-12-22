@@ -130,6 +130,11 @@ scenario("10-mobile-settings-overflow", "Bot settings stays inside a narrow view
 }, { ...narrow, screenshot: true });
 
 scenario("11-post-message", "Send a prompt and see the completed Bot reply", async (page) => {
+  await button(page, "Plan a task").click();
+  assert.match(await message(page).inputValue(), /Break this goal into steps/);
+  assert(await message(page).evaluate(el => el === document.activeElement));
+  assert.equal(await button(page, "Compare options").isVisible(), false);
+  assert.equal(await page.locator(".line").count(), 0);
   await send(page, "Summarize the plan.");
   await text(page, "Completed: Summarize the plan.").waitFor();
   await expectValue(message(page), "");
@@ -494,6 +499,9 @@ scenario("49-remove-member", "Removing a Bot makes it eligible to add again", as
 scenario("50-mention-bot", "A selected group mention reaches the run dispatch", async (page, { sdk, group, atlas }) => {
   await select(page, "Editorial team");
   const field = message(page);
+  await button(page, "Mention a Bot").click();
+  await page.locator("#mentions[open] input").first().waitFor();
+  await page.keyboard.press("Escape");
   const list = page.getByRole("listbox", { name: "Mention a Bot" });
   await field.pressSequentially("foo@bar.com");
   assert.equal(await field.inputValue(), "foo@bar.com");
@@ -533,6 +541,10 @@ scenario("51-group-files-empty", "The empty group files panel displays a useful 
   await select(page, "Editorial team");
   const panel = await sheet(page, "Group files");
   await text(panel, /No .* files/i).waitFor();
+  const chooser = page.waitForEvent("filechooser");
+  await button(panel, "Attach to a message").click();
+  await (await chooser).setFiles(file("agenda.txt", "Agenda"));
+  await page.locator("#composer-files").getByText(/agenda.txt/).waitFor();
 }, group);
 
 scenario("52-connectors-unconfigured", "Connected apps explains how to configure a missing project key", async (page) => {
