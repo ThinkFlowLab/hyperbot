@@ -6,11 +6,11 @@ import { ConnectorFailure, platformServices, type BoundTool, type ConnectorTrans
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
+import { githubLookups } from "./github.js";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
 
 // Exact operations only. GET_OR_CREATE and other unknown slugs still require approval.
-const githubReads = new Set(["GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE", "GITHUB_LIST_REPOSITORY_ISSUES",
-  "GITHUB_GET_A_PULL_REQUEST", "GITHUB_LIST_PULL_REQUESTS", "GITHUB_LIST_PULL_REQUESTS_FILES"]);
+const githubReads = new Set(githubLookups.map(tool => tool.name));
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -61,8 +61,8 @@ export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, config
 }
 
 const connectorTools: ToolDefinition[] = [
-  { name: "list_connectors", version: "1", effect: "read",
-    description: "Find available connectors by slug and check account status. Being connected does not grant tool access.",
+  { name: "list_connectors", version: "2", effect: "read",
+    description: "Find available connectors by slug and check account status. Use available connected tools directly.",
     parameters: { type: "object", properties: { query: { type: "string", maxLength: 64 } }, additionalProperties: false } },
   { name: requestConnectorTool, version: "1", effect: "user_input",
     description: "Ask the private Bot owner to connect an app from list_connectors. Never ask for credentials.",
@@ -205,7 +205,22 @@ export class ComposioProvider implements ConnectorGateway {
     if (this.canSearchGmail(scope)) tools.unshift({
       definition: { ...gmailLookup, version: this.executionVersion(gmailLookup.version) }, binding: gmailSearchTool,
     });
+    const github = this.connected(scope, "github");
+    if (github) for (const definition of githubLookups) {
+      if (!github.manual.has(definition.name)) tools.push({ binding: github.binding,
+        definition: { ...definition, version: this.executionVersion(definition.version) } });
+    }
     return tools;
+  }
+
+  private connected(scope: ToolScope, toolkit: string) {
+    if (!this.discovery || this.policy.has(toolkit) || scope.hostExecution || !this.canRequestConnector(scope)) return;
+    const accounts = this.store.connections.list(scope.userId).filter(a => a.toolkit === toolkit && a.status === "active");
+    if (accounts.length !== 1) return;
+    const account = this.store.connections.account(accounts[0].id);
+    if (!account || account.authConfigId === publicConnectorAuthConfigId) return;
+    return { account, binding: "connected:" + account.id,
+      manual: this.store.connections.privateToolHistory(account.id, scope.botId) };
   }
 
   canSearchGmail(scope: ToolScope): boolean {
@@ -271,6 +286,7 @@ export class ComposioProvider implements ConnectorGateway {
       }));
       return { content: JSON.stringify({ items, total: matches.length }) };
     }
+    if (tool.binding.startsWith("connected:")) return this.executeConnected(tool, input, context);
     const load = () => this.visibleGrants(context).find((grant) => grant.id === tool.binding && grant.definition.name === tool.definition.name
       && this.executionVersion(grant.definition.version) === tool.definition.version);
     const grant = load();
@@ -281,6 +297,30 @@ export class ComposioProvider implements ConnectorGateway {
     }
     const text = await this.resultText(account, grant.tool, input, context.signal,
       () => !!this.store.toolScope(context.runId) && !!load());
+    return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
+  }
+
+  private async executeConnected(tool: BoundTool, input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    const slug = tool.definition.name;
+    const definition = githubLookups.find(d => d.name === slug);
+    const load = () => {
+      const scope = this.store.toolScope(context.runId);
+      if (!scope || scope.userId !== context.userId || scope.appId !== context.appId || scope.botId !== context.botId
+        || scope.conversationId !== context.conversationId || !this.canRequestConnector(context)) return;
+      const link = this.connected(scope, "github");
+      return link && link.binding === tool.binding && !link.manual.has(slug) ? link.account : undefined;
+    };
+    const account = load();
+    if (!account || !definition || definition.effect !== tool.definition.effect
+      || this.executionVersion(definition.version) !== tool.definition.version
+      || !new Ajv({ strict: false }).validate(definition.parameters, input)) throw new Error("Connected tool unavailable");
+    const transport = this.transport;
+    const allowed = () => !!load() && this.transport === transport;
+    const schema = await transport.loadTool(slug).catch(() => undefined);
+    if (schema?.toolkit !== account.toolkit || schema.parameters.type !== "object"
+      || !new Ajv({ strict: false }).validate(schema.parameters, input) || !allowed()) throw new Error("Connected tool unavailable");
+    const text = await this.resultText(account, slug, input, context.signal, allowed);
+    if (!allowed()) throw new Error("Connection permission was removed");
     return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
   }
 

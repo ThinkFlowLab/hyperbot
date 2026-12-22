@@ -70,6 +70,8 @@ Providers can also declare `authMode` as `none`, `oauth`, `key` or `custom`. Key
 
 Private conversations with a human Bot owner and connection access can use `list_connectors` to search slugs and read account status. The result contains up to 40 entries and a total. A `request_connector` call asks the user to open Connected apps. Only the human can authorize. Resolve the clarification with `decision: "answer"` and text `Connected` after linking or `Decline` to skip. The request creates no account or tool grants. Group and automated runs receive neither tool.
 
+With a discovered catalog and one active GitHub account, the account owner can ask their Bot in a private chat to look up a repository, get or list issues and pull requests, or list changed files. These six reads are available from the next message after linking. They create no persistent grants. A manual private grant or its revocation takes precedence for that operation. Groups, automation, hosted runs, static policies and multiple active GitHub accounts still require explicit grants.
+
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 
 ### Bot models
