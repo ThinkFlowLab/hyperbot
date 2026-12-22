@@ -86,13 +86,31 @@ function navIcon(path: string) {
 function signIn() {
   resetConnectorCatalog();
   root.innerHTML = `<main class="sign-in"><section>${brand}
-    <h1>Sign in to chat</h1><form id="sign-in"><label>Access key<input type="password" name="key" required autofocus autocomplete="current-password"></label>
-    <button class="primary" type="submit">Continue</button></form></section></main>`;
+    <h1>Sign in to chat</h1>
+    <p class="muted" id="key-hint">Use the Chat access key from your launcher or workspace administrator.</p>
+    <form id="sign-in">
+      <label for="chat-key">Access key</label>
+      <div class="key-field"><input type="password" id="chat-key" name="key" required autofocus
+        aria-describedby="key-hint" autocomplete="current-password" placeholder="Paste your Chat key">
+        <button type="button" aria-controls="chat-key">Show</button></div>
+      <button class="primary" type="submit">Continue</button>
+    </form>
+    <details><summary>Where do I find it?</summary>
+      <p>For pnpm full, look for “Chat access key” in the first startup output or accessKey in chat-access.json in the local data directory. Composio keys go in Connected apps after sign-in.</p>
+    </details></section></main>`;
   root.setAttribute("aria-busy", "false");
   const form = $<HTMLFormElement>("#sign-in");
+  const key = $<HTMLInputElement>("#chat-key", form);
+  const toggle = $<HTMLButtonElement>(".key-field button", form);
+  function reveal(visible: boolean) {
+    key.type = visible ? "text" : "password";
+    toggle.textContent = visible ? "Hide" : "Show";
+  }
+  toggle.onclick = () => reveal(key.type === "password");
   form.onsubmit = (event) => {
     event.preventDefault();
     void submitted(form, async () => {
+      reveal(false);
       await api("/api/sign-in", { key: formValues(form)("key") });
       await start();
     });
@@ -292,7 +310,12 @@ function drawNav() {
 
 function emptyWorkspace() {
   $("#workspace").innerHTML = `<header class="workspace-heading"><button class="icon-button mobile-nav" data-cmd="navigation" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false">☰</button><h1>Chat</h1></header>
-    <div class="empty"><h2>Start a conversation</h2>${has("direct-runs") ? '<button class="primary" type="button" data-cmd="new-bot">New Bot</button>' : ""}</div>`;
+    <div class="empty welcome">${brand}<h2>Start a conversation</h2>
+      <p>${has("direct-runs") ? "Create a Bot and tell it how you want it to help." : "Create a group to bring your team together."}</p>
+      <div class="actions">
+        ${has("direct-runs") ? '<button class="primary" type="button" data-cmd="new-bot">New Bot</button>' : ""}
+        ${has("group-chat") ? '<button type="button" data-cmd="new-group">New group</button>' : ""}
+      </div></div>`;
 }
 
 async function select(selection: Selection, history: "push" | "replace" = "replace") {
@@ -1174,6 +1197,24 @@ function pruneCopyTexts() {
   for (const key of copyTexts.keys()) if (!live.has(key)) copyTexts.delete(key);
 }
 
+const draftStarters = [
+  ["Plan a task", "Break this goal into steps and flag any missing information. My goal is "],
+  ["Draft a reply", "Draft a short, friendly reply to this message.\n\n"],
+  ["Compare options", "Compare the trade-offs and recommend an option. I'm choosing between "],
+] as const;
+
+function conversationStarters(current: Thread) {
+  const group = current.kind === "group";
+  const actions = group
+    ? `<button type="button" data-cmd="pick-mentions">Mention a Bot</button>
+       <button type="button" data-cmd="members">View group members</button>`
+    : draftStarters.map(([title], index) =>
+      `<button type="button" data-cmd="start-draft" data-id="${index}">${h(title)}</button>`).join("");
+  return `<div class="empty">${threadAvatar(current)}<h2>${h(current.name)}</h2>
+    <p>${group ? "Send a message or mention a Bot." : "Send a message to start the conversation."}</p>
+    <div class="draft-starters">${actions}</div></div>`;
+}
+
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
@@ -1212,8 +1253,7 @@ function drawLog(current: Thread, forceScroll = false) {
       <button type="button" data-cmd="clear-located">Back to latest messages</button></div>
     ${renderGroup(current, located)}</section>` : "";
   log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
-    ${recent || `<div class="empty">${threadAvatar(current)}<h2>${h(current.name)}</h2>
-      <p>${current.kind === "group" ? "Send a message or mention a Bot." : "Send a message to start the conversation."}</p></div>`}</div>`;
+    ${recent || conversationStarters(current)}</div>`;
   for (const node of log.querySelectorAll<HTMLDetailsElement>("details[data-sources]")) {
     if (expandedSources.has(node.dataset.sources)) node.open = true;
   }
@@ -1406,7 +1446,14 @@ async function showGroupFiles(current: Thread) {
   if (thread !== current) return;
   const dialog = controls("Group files", `<div class="sheet-body">${files.length ? `<ul class="settings-list panel-list">${files.map((file) =>
     `<li>${fileLink(file)}<button type="button" data-reference="${h(file.id)}" aria-label="Reference ${h(file.name)}">Reference</button></li>`).join("")}</ul>`
-    : '<p class="panel-empty">No shared files in this group yet.</p>'}</div>`);
+    : '<p class="panel-empty">No shared files in this group yet.</p>'}
+    ${has("artifact-uploads") ? '<button type="button" data-attach-group>Attach to a message</button>' : ""}</div>`);
+  const attach = dialog.querySelector<HTMLButtonElement>("[data-attach-group]");
+  if (attach) attach.onclick = () => {
+    if (thread !== current) return;
+    dialog.close();
+    $("#attach-files").click();
+  };
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("button[data-reference]")) button.onclick = () => {
     const file = files.find(({ id }) => id === button.dataset.reference);
     if (!file || thread !== current || !referenceArtifact(current, file)) return;
@@ -1418,16 +1465,45 @@ async function showGroupFiles(current: Thread) {
 function newEntry(kind: "bot" | "group") {
   const bot = kind === "bot";
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
-    <label>Name<input name="name" required maxlength="100" autocomplete="off"></label>
+    <label>Name<input name="name" required maxlength="100" autocomplete="off" placeholder="${bot ? "Research assistant" : "Project team"}"></label>
     ${bot ? '<label>Bot instructions<textarea name="instructions" rows="4" required maxlength="4000" placeholder="What should this bot do?"></textarea></label>' : ""}
     ${bot && overview.starterTools?.length ? `<fieldset class="starter-tools">
       <legend>Tools for this Bot</legend>
-      ${overview.starterTools.map(name => `<label class="inline-form"><input type="checkbox" name="tool"
-        value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>${h(toolTitle(name))}</label>`).join("")}
-      <small>Change these later in Settings → Tools.</small></fieldset>` : ""}
+      <div class="panel-heading">
+        <div class="starter-choices" role="group" aria-label="Tool presets">
+          <button type="button" data-preset="none">None</button>
+          ${overview.starterTools.some(name => name === "ask_user" || name === "save_text_artifact") &&
+            overview.starterTools.some(name => name === "web_search" || name === "fetch_webpage")
+            ? '<button type="button" data-preset="basic">Basics</button>' : ""}
+          <button type="button" data-preset="all">All listed</button>
+        </div><small role="status"></small>
+      </div>
+      <div class="starter-grid">${overview.starterTools.map(name => `<label class="inline-form">
+        <input type="checkbox" name="tool" value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>
+        ${h(toolTitle(name))}</label>`).join("")}</div>
+      <small>Adjust anytime in Settings → Tools.</small></fieldset>` : ""}
     ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
-    <button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></form>`);
+    ${bot ? "" : '<p class="muted">Add people and Bots after creating the group.</p>'}
+    <div class="panel-actions"><button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></div></form>`);
   const form = $<HTMLFormElement>("#new-entry");
+  const starters = form.querySelector<HTMLElement>(".starter-tools");
+  if (starters) {
+    const boxes = [...starters.querySelectorAll<HTMLInputElement>("input")];
+    const presets = [...starters.querySelectorAll<HTMLButtonElement>("[data-preset]")];
+    const includes = (preset: string | undefined, tool: string) => preset === "all" ||
+      (preset === "basic" && (tool === "ask_user" || tool === "save_text_artifact"));
+    function update() {
+      $('[role="status"]', form).textContent = `${boxes.filter(box => box.checked).length} selected`;
+      for (const button of presets) button.setAttribute("aria-pressed",
+        String(boxes.every(box => box.checked === includes(button.dataset.preset, box.value))));
+    }
+    for (const button of presets) button.onclick = () => {
+      for (const box of boxes) box.checked = includes(button.dataset.preset, box.value);
+      update();
+    };
+    starters.onchange = update;
+    update();
+  }
   form.onsubmit = (event) => {
     event.preventDefault();
     void submitted(form, async () => {
@@ -1679,6 +1755,23 @@ async function perform(button: HTMLButtonElement) {
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");
+    case "start-draft": {
+      const field = $<HTMLTextAreaElement>("#message-text");
+      const draft = draftStarters[Number(id)];
+      if (current?.kind !== "bot" || !draft || field.disabled || field.value) return;
+      field.value = draft[1];
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      return;
+    }
+    case "pick-mentions": {
+      const picker = document.querySelector<HTMLDetailsElement>("#mentions");
+      if (!picker || current?.kind !== "group") return;
+      picker.open = true;
+      picker.querySelector("input")?.focus();
+      return;
+    }
     case "inbox": return showInbox();
     case "open-action": return openAction(id);
     case "open-private-conversation":

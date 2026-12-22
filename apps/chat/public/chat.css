@@ -200,6 +200,12 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .mentioned { color: var(--focus); font-weight: 700; margin-right: 8px; }
 .older { margin: 0 auto 20px; display: block; }
 .empty { min-height: min(40vh, 350px); display: flex; padding: 28px; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: var(--muted); text-align: center; }
+.draft-starters { display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; margin-top: 6px; }
+.draft-starters button { min-height: 38px; border-radius: 22px; background: var(--paper); font-weight: 550; }
+.draft-starters button:hover { background: var(--soft); }
+#workspace:has(#message-text:is(:disabled, :not(:placeholder-shown))) .draft-starters,
+#workspace:has(#mentions) .draft-starters [data-cmd="members"],
+#workspace:not(:has(#mentions)) .draft-starters [data-cmd="pick-mentions"] { display: none; }
 .empty h2 { color: var(--ink); font-size: 1.13rem; }
 .empty .avatar { width: 49px; height: 49px; flex-basis: 49px; font-size: 1.2rem; }
 .run-card, .action-card {
@@ -282,7 +288,18 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .sign-in { min-height: 100dvh; display: grid; padding: 20px; place-items: center; background: var(--nav); }
 .sign-in section { width: min(400px, 100%); padding: 28px; border: 1px solid var(--border); border-radius: 17px; background: var(--paper); }
 .sign-in h1 { margin: 22px 0 12px; font-size: 1.36rem; }
-.sign-in p { margin-bottom: 12px; }
+.sign-in p { line-height: 1.55; margin-bottom: 18px; }
+#sign-in { gap: 7px; font-size: .88rem; }
+#sign-in .primary { justify-self: stretch; min-height: 42px; margin-top: 6px; border-radius: 12px; }
+.key-field { position: relative; }
+#chat-key { width: 100%; padding-right: 64px; min-height: 44px; }
+.key-field button { position: absolute; right: 4px; top: 4px; padding: 4px 9px; border: 0; min-height: 36px; }
+.sign-in details { margin-top: 18px; color: var(--muted); font-size: .84rem; }
+.sign-in details p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.welcome { flex: 1; }
+.welcome .brand { color: var(--ink); margin-bottom: 16px; }
+.welcome .actions { margin-top: 10px; justify-content: center; }
+.welcome p { max-width: 32ch; line-height: 1.5; }
 dialog {
   border: 1px solid var(--border); border-radius: 18px; padding: 0; width: min(640px, calc(100vw - 28px));
   max-height: min(88dvh, 900px); color: inherit; background: var(--paper);
@@ -473,8 +490,17 @@ dialog input[type="file"]::file-selector-button {
 }
 dialog label.inline-form:has(> input[type="checkbox"]) { display: flex; align-items: center; }
 dialog .inline-form input[type="checkbox"] { flex: none; margin: 0; }
-.starter-tools { min-width: 0; border: 1px solid var(--border); border-radius: 10px; font-size: .87rem; }
-.starter-tools small { color: var(--muted); }
+.starter-tools { min-width: 0; margin: 0; padding: 0; border: 0; font-size: .87rem; }
+.starter-tools legend { padding: 0; margin-bottom: 6px; font-weight: 640; }
+.starter-tools small { color: var(--muted); font-size: .79rem; }
+.starter-choices { display: flex; padding: 3px; border-radius: 12px; background: var(--soft); }
+.starter-choices button { min-height: 32px; border: 0; background: transparent; padding: 4px 9px; font-size: .82rem; }
+.starter-choices button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.starter-choices button[aria-pressed="true"]:hover { background: var(--accent-hover); }
+.starter-grid { margin: 8px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr)); gap: 5px; }
+.starter-grid label { cursor: pointer; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 10px; }
+.starter-grid label:has(:checked) { background: var(--soft); }
+.starter-grid input { width: 16px; height: 16px; }
 dialog input[type="checkbox"] { accent-color: var(--accent); }
 dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { width: 100%; max-width: 100%; text-overflow: ellipsis; }
 .tool-filter { display: flex; padding: 3px; border-radius: 12px; background: var(--soft); }
@@ -579,6 +605,11 @@ pre, code, kbd, samp { text-autospace: no-autospace; text-spacing-trim: space-al
 .md-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .md-table-wrap table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: .86rem; line-height: 1.45; }
 .md-table-wrap th, .md-table-wrap td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; white-space: nowrap; }
+/* Let short comparisons use the available lane. Keep wider datasets scrollable. */
+.md-table-wrap table:has(thead th:nth-child(-n+3):last-child) { width: 100%; }
+.md-table-wrap table:has(thead th:nth-child(-n+3):last-child) :is(th, td) {
+  white-space: normal; overflow-wrap: anywhere;
+}
 .md-table-wrap th { background: var(--soft); font-weight: 650; }
 .md-table-wrap tbody tr:last-child td { border-bottom: 0; }
 .md-table-wrap th + th, .md-table-wrap td + td { border-left: 1px solid var(--border); }
@@ -804,6 +835,8 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 [data-presets] button { max-width: 100%; border-radius: 20px; font-weight: 600; }
 [data-presets] button:disabled { color: var(--muted); background: var(--soft); opacity: 1; cursor: default; }
 [data-grant] details > :is(label, button) { margin-top: 10px; }
+[data-grant] details > small { display: block; margin-top: 5px; overflow-wrap: anywhere; color: var(--muted); }
+[data-grant] details > button { width: 100%; }
 
 .nav-item[data-activity]::after {
   content: ""; flex: none; margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--user);

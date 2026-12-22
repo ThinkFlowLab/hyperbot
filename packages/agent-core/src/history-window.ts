@@ -1,16 +1,17 @@
 import { RollingSummary, type AgentCoreRuntime } from "@hyperbot/core";
 import type { BotModel, ExecutionRequest } from "@hyperbot/contracts";
 
-export function historyWindow(model: string, capacity: number) {
+export function historyWindow(model: string, capacity: number, advertised?: number) {
   // DSH reserves completion and headroom separately. Scale both for small routes.
   const headroom = Math.min(65_536, Math.floor(capacity / 8));
-  const output = /^(deepseek-(v4-(flash|pro)|flash|pro|v4\.1-flash-1017))$/.test(model)
+  const fallback = /^(deepseek-(v4-(flash|pro)|flash|pro|v4\.1-flash-1017))$/.test(model)
     ? Math.min(256_000, Math.floor(capacity / 4)) : headroom;
+  const output = advertised && advertised > 0 && advertised < capacity ? advertised : fallback;
   const messages = capacity - output;
   const pressure = Math.floor(Math.min(capacity * 0.8, messages - headroom));
   // Mirror Agent Core's 3-character estimate conservatively in UTF-8 bytes.
   // Leave room for non-history fields inside the 4 MB Worker envelope.
-  const budget = Math.min(2_400_000, pressure * 3);
+  const budget = Math.max(0, Math.min(2_400_000, pressure * 3));
   const retain = Math.min(Math.floor(messages * 0.16) * 3, Math.floor(budget / 3));
   return { budget, retain };
 }
@@ -23,16 +24,20 @@ export class NativeHistory extends RollingSummary {
   }
 
   async forModel(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest) {
-    const window = await this.agent.contextWindow?.(model, signal, frame !== undefined);
-    const capacity = Math.min(window ?? Infinity, limit ?? Infinity);
+    const limits = this.agent.contextLimits
+      ? await this.agent.contextLimits(model, signal, frame !== undefined)
+      : { capacity: await this.agent.contextWindow?.(model, signal, frame !== undefined), output: undefined };
+    const capacity = Math.min(limits?.capacity ?? Infinity, limit ?? Infinity);
     if (!Number.isSafeInteger(capacity) || capacity < 1) return this;
-    const { budget, retain } = historyWindow(model.id, capacity);
+    const { budget, retain } = historyWindow(model.id, capacity, limits?.output);
     if (!frame) return new RollingSummary(this.agent.compactContext.bind(this.agent), this.id, this.version, budget, this.minimumRecentTurns, 1024, retain, this.checkpoint);
     // PersistentAgent checks the whole request at 80%. Reserve a tool exchange
     // and the live execution header in addition to the measured fixed inputs.
     const overhead = await this.agent.historyCost?.(frame, signal) ?? 0;
     const reserve = Math.min(4096, Math.floor(capacity / 10));
-    const free = Math.max(0, Math.floor(capacity * 0.8) - overhead - reserve);
+    const rollover = Math.min(Math.floor(capacity * 0.8),
+      limits?.output && limits.output < capacity ? capacity - limits.output : capacity);
+    const free = Math.max(0, rollover - overhead - reserve);
     const available = Math.min(budget, free * 3);
     const layout = { ...frame, input: ".", memories: [] };
     // Only use a route explicitly configured by the host and available in

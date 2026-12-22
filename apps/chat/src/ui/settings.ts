@@ -460,7 +460,9 @@ export function resetConnectorCatalog() {
 const githubPresets = [
   { title: "repository and issue reads", tools: ["GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
     "GITHUB_LIST_REPOSITORY_ISSUES", "GITHUB_GET_A_PULL_REQUEST", "GITHUB_LIST_PULL_REQUESTS"] },
-  { title: "issue comments", tools: ["GITHUB_CREATE_AN_ISSUE_COMMENT"] },
+  { title: "issue comments (top-level issue or PR)", tools: ["GITHUB_CREATE_AN_ISSUE_COMMENT"] },
+  { title: "PR reviews and inline comments", tools: ["GITHUB_LIST_PULL_REQUESTS_FILES",
+    "GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST", "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST"] },
   { title: "issue creation", tools: ["GITHUB_CREATE_AN_ISSUE"] },
 ];
 
@@ -510,6 +512,8 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
   for (const { title, tools } of presets) {
     const available = tools.filter(tool => offered.has(tool));
     if (!available.length) continue;
+    if (tools.includes("GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST") &&
+      !available.some(tool => tool.startsWith("GITHUB_CREATE_"))) continue;
     const button = document.createElement("button");
     button.type = "button";
     const preview = document.createElement("small");
@@ -575,8 +579,26 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
   return update;
 }
 
-function filterConnectorOptions(input: HTMLInputElement, select: HTMLSelectElement,
-                                status: HTMLElement, emptyMessage: string) {
+function actionName(toolkit: string, slug: string) {
+  const prefix = toolkit.toUpperCase() + "_";
+  const name = slug.startsWith(prefix) ? slug.slice(prefix.length) : slug;
+  const words = name.replaceAll("_", " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function filterConnectorOptions(form: HTMLFormElement, select: HTMLSelectElement) {
+  const input = $<HTMLInputElement>("[data-filter-tool]", form);
+  const status = $("[data-tool-results]", form);
+  const identifier = $("[data-tool-id]", form);
+  const selectedTool = () => { identifier.textContent = select.value; };
+  select.onchange = selectedTool;
+  // Searching should never submit a grant for the first matching tool.
+  input.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      if (!select.disabled) select.focus();
+    }
+  };
   const options = Array.from(select.options);
   const submit = select.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
   const normalize = (value: string) => value.toLowerCase().replace(/[_-]+/g, " ").trim();
@@ -584,15 +606,15 @@ function filterConnectorOptions(input: HTMLInputElement, select: HTMLSelectEleme
     option, text: normalize(`${option.textContent} ${option.value}`),
   }));
   const update = () => {
-    const query = normalize(input.value);
+    const terms = normalize(input.value).split(/\s+/);
     const selected = select.value;
-    const matches = searchable.filter(({ text }) => text.includes(query)).map(({ option }) => option);
+    const matches = searchable.filter(({ text }) => terms.every(term => text.includes(term))).map(({ option }) => option);
     select.replaceChildren(...matches);
     if (matches.some(({ value }) => value === selected)) select.value = selected;
     select.disabled = matches.length === 0;
     if (submit) submit.disabled = select.disabled;
-    status.textContent = select.disabled ? emptyMessage : "";
-    status.hidden = !select.disabled;
+    status.textContent = select.disabled ? "No matching tools." : `${matches.length} of ${options.length} tools`;
+    selectedTool();
   };
   input.oninput = update;
   update();
@@ -948,8 +970,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         + '<p role="status" class="muted" data-tool-status>Loading available tools…</p>'
         + '<button type="button" data-tool-retry hidden>Retry loading tools</button>'
         + '<div data-presets hidden></div><details hidden><summary>Advanced</summary>'
-        + '<label>Find a tool<input type="search" data-filter-tool></label>'
-        + '<label>Tools<select name="tool" required disabled></select></label>'
+        + '<label>Find a tool<input type="search" data-filter-tool autocomplete="off" placeholder="Search by action or ID"></label>'
+        + '<small role="status" data-tool-results></small>'
+        + '<label>Tools<select name="tool" required disabled></select></label><small data-tool-id></small>'
         + '<label>Fixed arguments (JSON, optional)<input name="args" placeholder=\'{"owner":"team","repo":"example"}\'></label>'
         + '<button type="submit" disabled>Authorize</button></details></form></details>' : "")
       + '<ul class="settings-list" data-grants></ul></section>').join("")
@@ -960,6 +983,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     for (const section of accounts.querySelectorAll<HTMLElement>("[data-account]")) {
       const id = section.dataset.account!;
       const path = "/api/connections/" + segment(id);
+      const toolkit = section.dataset.toolkit!;
       const grants = $("[data-grants]", section);
       let latest: ConnectionGrant[] | undefined;
       let updateCards: (() => void) | undefined;
@@ -971,7 +995,8 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
           if (request !== revision || !isOpen() || !section.isConnected) return;
           latest = items;
           updateCards?.();
-          grants.innerHTML = items.map((grant) => '<li><span><strong>' + h(grant.tool) + '</strong>'
+          grants.innerHTML = items.map((grant) => '<li><span><strong>' + h(actionName(toolkit, grant.tool)) + '</strong>'
+            + '<small>' + h(grant.tool) + '</small>'
             + '<small>' + h(bots.find(({ id }) => id === grant.botId)?.name ?? "Bot") + (grant.groupId
               ? " · " + h(groups.find(({ id }) => id === grant.groupId)?.name ?? "Group chat") : " · Private")
             + (Object.keys(grant.fixedArguments).length ? " · Restricted" : "") + '</small></span>'
@@ -993,7 +1018,6 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       void showGrants();
       const grant = section.querySelector<HTMLFormElement>("form[data-grant]");
       if (!grant) continue;
-      const toolkit = section.dataset.toolkit!;
       if (activeBotId && bots.some(bot => bot.id === activeBotId)) $<HTMLSelectElement>('[name="botId"]', grant).value = activeBotId;
       const details = $<HTMLDetailsElement>("details", section);
       const tools = $<HTMLSelectElement>('select[name="tool"]', grant);
@@ -1007,8 +1031,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         try {
           const slugs = await api<string[]>(path + "/tools");
           if (!isOpen() || !section.isConnected) return;
-          tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(slug) + "</option>").join("");
-          filterConnectorOptions($<HTMLInputElement>("[data-filter-tool]", grant!), tools, toolStatus, "No matching tools.");
+          tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(actionName(toolkit, slug)) + "</option>").join("");
+          toolStatus.hidden = true;
+          filterConnectorOptions(grant!, tools);
           updateCards = offerGrants(grant!, path, toolkit, slugs, showGrants, () => latest);
           const advanced = $<HTMLDetailsElement>("details", grant!);
           advanced.open = $("[data-presets]", grant!).hidden;

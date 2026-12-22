@@ -480,7 +480,7 @@ class HostWindowStore(BaseKVStore):
         return BasedKVStorePipeline(execute)
 
 
-def persistent_spec(request, system, model_name, api_base, api_key, native_group, capacity=None):
+def persistent_spec(request, system, model_name, api_base, api_key, native_group, capacity=None, route_output=None):
     paced = request.replyPacing == "adaptive-v1" and supports_thinking_switch(model_name) and not request.triggerSource
     card = AgentCard(id=request.bot.id, name=request.bot.name, description="Hyperbot task")
     model = TeamModelConfig(
@@ -522,7 +522,7 @@ def persistent_spec(request, system, model_name, api_base, api_key, native_group
         limit = ((capacity or model_window(model_name) or ContextUtils.resolve_context_max(model_name))
                  if request.nativeWindowTokens == "auto"
                  else request.nativeWindowTokens)
-        limit = effective_window(limit, model.model_request_config.max_tokens)
+        limit = effective_window(limit, route_output)
         window = {
             "enabled_features": {"construction", "window_management"},
             "context_engine_config": {"context_window_tokens": limit},
