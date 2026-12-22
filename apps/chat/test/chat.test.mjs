@@ -268,6 +268,26 @@ test("an application group answers without a mention and hands off to a teammate
   await page.getByLabel("Access key").fill(accessKey);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Routing room", exact: true }).click();
+  const trigger = page.locator("#mentions > summary");
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    await trigger.click();
+    const card = page.getByRole("group", { name: "Choose bots to respond" });
+    await card.waitFor();
+    const panel = await card.boundingBox();
+    const button = await trigger.boundingBox();
+    const legend = await card.locator("legend").boundingBox();
+    assert.ok(legend.y >= panel.y + 6 && Math.abs(panel.x - button.x) < 1);
+    assert.ok(panel.x + panel.width <= width);
+    assert.equal(button.height, (await page.locator("#attach-files").boundingBox()).height);
+    const last = await card.locator("label").last().boundingBox();
+    assert.ok((await card.getByText("Done").boundingBox()).y >= last.y + 6);
+    await card.getByText("Done").focus();
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+    assert.ok(await trigger.evaluate(el => document.activeElement === el));
+  }
+  await page.setViewportSize({ width: 1280, height: 780 });
   await message(page, "Who can help?");
   const publishedText = page.locator("[data-message-id] > .message-text");
   await publishedText.filter({ hasText: /^Ready to continue\.$/ }).waitFor();

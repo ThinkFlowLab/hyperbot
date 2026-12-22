@@ -59,6 +59,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
 | Chat message rendering | `node --test tests/chat-markdown.test.mjs apps/chat/test/markdown.test.mjs apps/chat/test/message-actions.test.mjs` | Check streamed and saved Bot replies, private edits and group messages. Human text stays literal. Check wide tables for edge shadows and horizontal scrolling on desktop and mobile. |
+| Group mention panel | `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | At 320px and desktop widths check legend inset, aligned controls, Done spacing and Escape focus return. |
 | Shared Chat events | `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs` | All tabs joining existing channels reach Connected, share one stream and survive leader changes. |
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |

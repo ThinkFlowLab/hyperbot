@@ -2163,6 +2163,13 @@ matchMedia("(max-width: 730px)").addEventListener("change", ({ matches }) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
+  const picker = document.querySelector<HTMLDetailsElement>("#mentions[open]");
+  if (picker) {
+    event.preventDefault();
+    picker.open = false;
+    picker.querySelector("summary")?.focus();
+    return;
+  }
   if (!root.querySelector(".layout.nav-open")) return;
   event.preventDefault();
   setNavigationOpen(false, true);
