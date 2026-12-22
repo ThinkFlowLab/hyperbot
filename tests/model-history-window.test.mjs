@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { writeProfile } from "./support/profiles.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 import { historyWindow, NativeHistory } from "../packages/agent-core/dist/history-window.js";
@@ -225,4 +227,52 @@ test("every claimed source reaches the helper across a route shrink and an overs
   assert.equal(helpers.length, failAt);
   assert.equal(ctx.fallbackFrom.id, "agent-core-full-compact");
   assert.ok(ctx.fragments.every(f => f.kind === "source"));
+});
+
+test("two native rollovers keep a live correction and the requested tool schemas", { timeout: 35000 }, async t => {
+  const submitted = Promise.withResolvers();
+  let database, step = 0;
+  const observed = [];
+  const stack = await nativeProduct(t, async body => {
+    if (!body.tools) return answer("Checking.");
+    const { call } = modelTurn(body);
+    const tools = body.tools.map(tool => tool.function.name);
+    observed.push({ tools, corrections: body.messages.filter(message =>
+      message.role === "user" && message.content.includes("Correction V-882")).length });
+    switch (step++) {
+      case 0: return call("load", "tool_search", { query: "read_file list_files save_text_artifact" });
+      case 1: {
+        const run = await submitted.promise;
+        await stack.client.steerRun(run.id, "Correction V-882. Use 975 GBP.", randomUUID(), 0);
+        return call("superseded", "read_file", {});
+      }
+      case 2: return call("contract", "read_file", {});
+      case 3: return call("signed", "list_files", { key: "Q-936" });
+      default: return answer("Complete.");
+    }
+  }, {
+    models: ["deepseek-flash"], workerEnv: { HYPERBOT_MODEL: "deepseek-flash" },
+    async configure(options) {
+      database = options.database;
+      const extension = fileURLToPath(new URL("./support/rollover-registers.mjs", import.meta.url));
+      return { HYPERBOT_PROFILE: await writeProfile(options.directory, [extension], [], "minimal") };
+    },
+  });
+  const { client } = stack;
+  const bot = await client.createBot("Acceptance", "Follow the current user request and use only the authorized sources.");
+  for (const name of ["read_file", "list_files", "save_text_artifact"]) await client.setBotTool(bot.id, name, true);
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Audit order A14 using the contract and signed registers.", randomUUID());
+  submitted.resolve(run);
+  const result = await client.waitForRun(run.id, undefined, t.signal);
+  assert.equal(result.state, "succeeded", result.error);
+  assert.deepEqual(observed.map(o => o.corrections), [0, 0, 1, 1, 1]);
+  for (const { tools } of observed.slice(1)) {
+    assert(tools.includes("read_file") && tools.includes("list_files") && tools.includes("save_text_artifact"));
+    assert(!tools.includes("read_bot_memory"));
+  }
+  const store = new Store(database);
+  try {
+    assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM agent_events WHERE run_id = ? AND type = 'window.switched'").get(run.id).n, 2);
+  } finally { store.close(); }
 });

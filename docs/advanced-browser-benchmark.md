@@ -553,6 +553,10 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 ## Context compaction
 
+HX-65, HX-66, HX-68 and HX-69 use a 16,384-token working window so the
+same seeded history exercises compaction on large and small providers.
+The model-window tests separately check history that fits without compaction.
+
 ### HX-65 · C · Preserve revised decisions through repeated compaction
 
 **User request** — Build a release checklist using the agreed rules. Explain when the current decision superseded the previous one.
@@ -583,7 +587,7 @@ These 73 scenarios test what an application user can accomplish through Hyperbot
 
 **Fixture and procedure** — Cache a summary containing marker X. Change application scope, model and compaction policy version. Use the original scope and model as a reuse control. Capture actual native compaction calls and inputs.
 
-**Pass criteria** — Compatible work may reuse its summary. Other identities and incompatible policies rebuild from authorized history. Check absence of X in model input and artifacts, readable decision sources and observable model, policy and source versions.
+**Pass criteria** — A compatible model switch in the same private scope reuses the saved summary without a new compaction call. Other identities and incompatible policies rebuild from authorized history. Check absence of X in model input and artifacts, readable decision sources and observable model, policy and source versions.
 
 ## Adaptive replies and streaming
 

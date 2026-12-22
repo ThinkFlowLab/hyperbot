@@ -32,7 +32,7 @@ test("HX-23 a long finance manual stays paginated and task-scoped when invoice p
     const requested = context.current_request;
     if (requested === separateTask) {
       if (!results.length) return call("outside", "read_artifact", { artifact_id: manualId, offset: 1000 });
-      assert.equal(JSON.parse(results.at(-1).content).error, "tool_read_failed");
+      assert.equal(JSON.parse(results.at(-1).content).error, "artifact_out_of_scope");
       assert(!results.at(-1).content.includes("Maintenance exception"));
       return answer("The old page is unavailable to this task.");
     }
@@ -118,7 +118,7 @@ test("HX-37 quoted and uploaded same-name workbooks use distinct IDs and regrant
     if (input.current_request === prior) return answer("Revision recorded.");
     if (!results.length) return call("older", "read_artifact", { artifact_id: oldFile.id });
     if (input.current_request === quotedOnly) {
-      assert.equal(JSON.parse(results[0].content).error, "tool_read_failed");
+      assert.equal(JSON.parse(results[0].content).error, "artifact_out_of_scope");
       return answer("A quote does not authorize reading its old file.");
     }
     assert.equal(input.quoted_message.messageId, quoted.id);
