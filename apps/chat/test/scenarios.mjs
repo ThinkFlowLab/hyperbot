@@ -100,7 +100,13 @@ scenario("05-session-reload", "A signed-in browser can reload the app", async (p
 scenario("06-empty-workspace", "An empty workspace offers Bot creation", async (page) => {
   await page.getByRole("heading", { name: "Start a conversation" }).waitFor();
   await page.getByRole("main").getByRole("button", { name: "New Bot" }).click();
-  await dialog(page, "New Bot").waitFor();
+  const editor = dialog(page, "New Bot");
+  await editor.waitFor();
+  await button(editor, "Close").click();
+  await page.setViewportSize({ width: 320, height: 550 });
+  await button(page, /Meeting notes/).click();
+  await expectValue(editor.getByLabel("Name"), "Meeting notes");
+  assert.match(await editor.getByLabel("Bot instructions").inputValue(), /open questions/);
 }, { empty: true });
 scenario("07-create-bot", "Create a Bot and open its conversation", async (page, { sdk }) => {
   const editor = await sheet(page, "New Bot");
@@ -113,6 +119,15 @@ scenario("07-create-bot", "Create a Bot and open its conversation", async (page,
 scenario("08-cancel-create", "Dismiss Bot creation without saving", async (page, { sdk }) => {
   const editor = await sheet(page, "New Bot");
   await editor.getByLabel("Name").fill("Unsaved");
+  const checked = () => editor.locator('[name="tool"]:checked').evaluateAll(nodes => nodes.map(n => n.value));
+  const tools = await checked();
+  await text(editor, "Start from a template").click();
+  await button(editor, /Research partner/).click();
+  await expectValue(editor.getByLabel("Name"), "Unsaved");
+  assert.deepEqual(await checked(), tools);
+  await editor.getByLabel("Bot instructions").fill("Keep this draft");
+  await text(editor, "Start from a template").click();
+  assert(await button(editor, /Writing coach/).isDisabled());
   await button(editor, "Close").click();
   await editor.waitFor({ state: "hidden" });
   assert.equal((await sdk.listBots()).length, 2);
