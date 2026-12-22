@@ -110,7 +110,10 @@ printf '%s\n' 'sha256:${"a".repeat(64)}'
   const scopedLocal = host.collect(toolServices.scoped).find(({ owner }) => owner.id === "local-bash-tools");
   assert.ok(scopedLocal);
   assert.deepEqual(scopedLocal.value.definitions().map(({ definition }) => definition.name), ["local_bash"]);
-  assert.equal(scopedLocal.value.definitions()[0].definition.effect, "read");
+  const { definition } = scopedLocal.value.definitions()[0];
+  assert.equal(definition.effect, "read");
+  assert.deepEqual(definition.parameters.properties.mode.enum, ["read-only", "workspace-write"]);
+  assert.match(definition.description, /Outbound network.*disabled.*web_search.*fetch_webpage/);
 
   assert.equal(host.provider(sandboxRunnerService)?.id, "docker-task-sandbox");
   const scoped = host.collect(toolServices.scoped).find(({ owner }) => owner.id === "task-sandbox-tools");

@@ -352,9 +352,9 @@ async def read_webpage(url, extended=False):
     except TimeoutError:
         reason = "timeout"
     except NonPublicResolution:
-        reason = "invalid_source"
+        reason = "non_public_resolution"
     except aiohttp.ClientConnectorError as error:
-        reason = "invalid_source" if isinstance(error.os_error, NonPublicResolution) else "transport_error"
+        reason = "non_public_resolution" if isinstance(error.os_error, NonPublicResolution) else "transport_error"
     except (OSError, aiohttp.ClientError):
         reason = "transport_error"
     except ValueError:

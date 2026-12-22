@@ -4180,6 +4180,7 @@
                 "parse_failed",
                 "unsupported_content",
                 "invalid_source",
+                "non_public_resolution",
                 "unsupported_encoding"
               ],
               "type": "string"

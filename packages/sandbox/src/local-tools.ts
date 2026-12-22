@@ -6,12 +6,14 @@ import { defaultLocalWorkspace, runLocalBash, type LocalBashMode } from "./local
 
 const modes = new Set<LocalBashMode>(["read-only", "workspace-write"]);
 
+const networkHint = "Outbound networking is disabled. For remote data use web_search, fetch_webpage or a connected app if available.";
+
 const localBash = {
   name: "local_bash",
   version: "1",
   effect: "read",
   description:
-    "Run offline Bash in an isolated workspace. Files persist across calls within this run. Prefer sandbox_bash when available.",
+    "Run offline Bash in an isolated workspace. Files persist across calls within this run. Prefer sandbox_bash when available. " + networkHint,
   parameters: {
     type: "object",
     additionalProperties: false,
@@ -95,7 +97,7 @@ export { localBash as localBashToolDefinition };
 function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>>): string {
   const { stdout, stderr, ...metadata } = result;
   const encode = (out: string, err: string) => JSON.stringify({
-    ...metadata, stdout: out, stderr: err,
+    ...metadata, ...(metadata.next && { next: metadata.next + " " + networkHint }), stdout: out, stderr: err,
     truncation: {
       stdout: out.length < stdout.length || stdout.endsWith("\n...[stdout truncated]"),
       stderr: err.length < stderr.length || stderr.endsWith("\n...[stderr truncated]"),
