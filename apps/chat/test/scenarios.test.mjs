@@ -54,6 +54,7 @@ async function fixture(t, entry) {
   const release = Promise.withResolvers();
   t.after(() => release.resolve());
   const api = createApi({ store, token, connector, runtime: { ...runtime, async execute(request, target) {
+    if (entry.failReceiver && store.getRun(request.runId)?.parentRunId) throw new Error("receiver unavailable");
     if (request.input === "Fail in background") {
       await release.promise;
       throw new Error("offline fixture failed");
