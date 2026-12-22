@@ -42,7 +42,11 @@ class ProfileModel:
             "For example, for owning a poodle: [HX-n] | pets | dog breed | animal care | canine companion. "
             "Only use actual marker numbers. Mandatory phrase languages: " + self.languages
         )
-        return await self.model.invoke(messages=[{"role": "system", "content": instruction}, *messages])
+        response = await self.model.invoke(messages=[{"role": "system", "content": instruction}, *messages])
+        # A clipped but parseable object can silently drop later records.
+        if getattr(response, "finish_reason", None) == "length":
+            return response.model_copy(update={"content": ""})
+        return response
 
 
 async def extract_preferences(request, model_name: str, api_base: str, api_key: str) -> tuple[list[int], list[list[str]]]:
@@ -60,11 +64,11 @@ async def extract_preferences(request, model_name: str, api_base: str, api_key: 
         episodic_memory_definition="无。",
     )
     messages = [UserMessage(content=f"{statement} [HX-{number}]") for number, statement in enumerate(request.statements, 1)]
-    async with helper_model(client_config, preference_model_config(model_name, api_base), request.usageHost) as model:
+    async with helper_model(client_config, preference_model_config(model_name, client_config.api_base), request.usageHost) as model:
         params = ExtractMemoryParams("owner", "bot", messages, [], ProfileModel(model, request.statements))
         try:
             result = await LongTermMemoryExtractor.extract_long_term_memory(
-                params, datetime.now(timezone.utc).isoformat(), config, retries=1)
+                params, datetime.now(timezone.utc).isoformat(), config, retries=2)
         except HelperBudgetDenied:
             return [], []
     return profile_indices(result, request.statements)
@@ -104,7 +108,7 @@ async def review_preference(request, model_name: str, api_base: str, api_key: st
                                       api_base=connection.baseUrl if connection else api_base, verify_ssl=True)
     new_id = "new"
     existing = {str(index): text for index, text in enumerate(request.existing)}
-    request_config = preference_model_config(model_name, api_base)
+    request_config = preference_model_config(model_name, client_config.api_base)
     try:
         async with helper_model(client_config, request_config, request.usageHost) as model:
             actions = await MemUpdateChecker().check({new_id: request.text}, existing, model, retries=1)

@@ -38,6 +38,41 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                           ("deepseek-flash", "https://api-4-agent-ci-infra.llmbots.co.example/v1")]:
             self.assertIsNone(preference_model_config(name, url).model_dump().get("thinking"))
 
+    async def test_memory_batch_retries_only_an_unusable_response_and_honors_denial(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from openjiuwen.core.foundation.llm import AssistantMessage
+        import memory_extraction as capture
+
+        model = AsyncMock()
+        connection = SimpleNamespace(baseUrl="https://api-4-agent-ci-infra.llmbots.co/v1", apiKey="fixture")
+        request = SimpleNamespace(statements=["I prefer tea.", "I read French.", "I use metric units."],
+                                  usageHost=SimpleNamespace(modelConnection=connection))
+
+        @asynccontextmanager
+        async def helper(config, options, grant):
+            self.assertIs(grant, request.usageHost)
+            self.assertEqual(options.model_dump()["thinking"], {"type": "disabled"})
+            yield model
+
+        def reply(content, reason="stop"):
+            return AssistantMessage(content=content, finish_reason=reason)
+
+        ok = reply('{"user_profile":["[HX-1]", "[HX-2]", "[HX-3]"]}')
+        truncated = reply('{"user_profile":["[HX-2]"]}', "length")
+        for responses, expected in [
+            ([truncated, ok], [0, 1, 2]), ([reply(""), ok], [0, 1, 2]),
+            ([truncated, truncated], []), ([reply('{"user_profile":[]}')], []),
+            ([reply(""), capture.HelperBudgetDenied()], []),
+        ]:
+            model.invoke.reset_mock()
+            model.invoke.side_effect = responses
+            with patch.object(capture, "helper_model", helper):
+                indices, _ = await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
+            self.assertEqual(indices, expected)
+            self.assertEqual(model.invoke.await_count, len(responses))
+
     def test_static_prompt_and_gated_turn_context(self):
         names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
                  "sandbox_bash", "spawn_agent", "read_artifact"]
