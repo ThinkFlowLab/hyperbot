@@ -276,8 +276,8 @@ function drawNav() {
     <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
-      ${has("model-usage") ? '<button class="nav-item utility" data-cmd="usage" type="button"><span aria-hidden="true">∑</span>Model usage</button>' : ""}
-  ${has("run-trajectory") ? '<button class="nav-item utility" data-cmd="trajectory" type="button"><span aria-hidden="true">▤</span>Trajectory</button>' : ""}
+      ${has("model-usage") ? `<button class="nav-item utility" data-cmd="usage" type="button">${navIcon('M4 20V4m0 16h16 M9 16v-4m5 4V6m5 10V9')}Model usage</button>` : ""}
+      ${has("run-trajectory") ? `<button class="nav-item utility" data-cmd="trajectory" type="button">${navIcon('M3 5h8v3H3z M9 11h9v3H9z M15 17h6v3h-6z')}Trajectory</button>` : ""}
       ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
     `;
   paintActivity();
