@@ -493,6 +493,16 @@ current switch. Direct owner management remains available. See the
 [SDK guide](sdk-guide.md#private-bot-preferences) and
 [memory evaluation](memory-evaluation.md).
 
+Use `client.updateOwnerMemory({ capture: null })` to restore per-Bot defaults
+without changing explicit inclusions or exclusions. The same value is
+accepted by `PATCH /v1/me/memory`.
+
+`GET /v1/bots/:id/history-search` returns the Bot's stored `enabled` choice
+and profile `available` flag. The human owner can PUT `{"enabled":false}`
+to hide past-chat lookup and consolidation and block subsequent reads.
+Saved notes and the active conversation remain usable. Pausing memory
+takes precedence without erasing this choice.
+
 ### Saved location
 
 Location is off by default. A human Bot owner with the Bots scope can use

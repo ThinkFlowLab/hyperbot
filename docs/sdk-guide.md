@@ -307,6 +307,11 @@ Use `runContext(run.id, attempt)` to inspect the selected history, compaction po
 
 ### Private Bot preferences
 
+Use `await client.setHistorySearch(bot.id, false)` to disable previous chat
+lookup separately. Read the stored choice with `await client.historySearch(bot.id)`.
+Use `await client.updateOwnerMemory({ capture: null })` to return to individual
+Bot learning settings.
+
 The human owner can set one preference for private Bots within the signed-in
 application. Capture extracts separate Bot notes. It never writes the shared
 preference. Use the [owner policy](api.md#owner-memory) to pause capture

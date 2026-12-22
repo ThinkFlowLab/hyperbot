@@ -31,7 +31,7 @@ export type ConversationDetails =
   | (Group & { kind: "group"; workspaceId: string });
 export type MemoryVisibility = "private" | "shared";
 export interface OwnerMemory { preferenceBotIds?: string[]; capture: boolean | null; preference: string }
-export interface OwnerMemoryEdit { preferenceBotIds?: string[] | null; capture?: boolean; preference?: string }
+export interface OwnerMemoryEdit { preferenceBotIds?: string[] | null; capture?: boolean | null; preference?: string }
 export interface MemorySettings { tags?: string[]; visibility?: MemoryVisibility; pinned?: boolean }
 export interface MemoryEdit extends MemorySettings { text?: string; expectedVersion?: number }
 export interface MemoryFact {

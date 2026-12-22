@@ -150,6 +150,15 @@ export function migratePreferenceAudience(db: Sqlite): void {
   });
 }
 
+export function migrateHistorySearch(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_history_exclusions (
+      bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE
+    ) STRICT;
+    PRAGMA user_version = 79;
+  `));
+}
+
 export function migrateHistoryProgress(db: Sqlite): void {
   db.transaction(() => db.exec(`
     CREATE TABLE IF NOT EXISTS history_progress (

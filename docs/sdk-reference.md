@@ -193,6 +193,8 @@ ownerMemory(): Promise<OwnerMemory>;
 updateOwnerMemory(edit: OwnerMemoryEdit): Promise<OwnerMemory>;
 memoryUse(botId: string): Promise<{ enabled: boolean; }>;
 setMemoryUse(botId: string, enabled: boolean): Promise<{ enabled: boolean; }>;
+historySearch(botId: string): Promise<{ enabled: boolean; available: boolean; }>;
+setHistorySearch(botId: string, enabled: boolean): Promise<void>;
 memoryCapture(botId: string): Promise<{ enabled: boolean; }>;
 setMemoryCapture(botId: string, enabled: boolean): Promise<{ enabled: boolean; }>;
 memoryProfile(botId: string, groupId?: string): Promise<MemoryProfile>;

@@ -19,7 +19,8 @@ function allowed(store: RuntimeStore, scope: ToolScope) {
   return store.features.enabled("session-search") && store.features.enabled("context-history")
     && store.features.enabled("bot-memory") && store.features.enabled("local-tools")
     && !!scope.conversationId && !scope.groupId && !scope.triggerSource && !scope.hostExecution
-    && store.memoryEnabled(scope.botId) && store.ownsBot(scope.botId, scope.userId) && !store.isTeamDraft(scope.runId);
+    && store.memoryEnabled(scope.botId) && store.historySearchEnabled(scope.botId)
+    && store.ownsBot(scope.botId, scope.userId) && !store.isTeamDraft(scope.runId);
 }
 
 // Only bounded, authorized owner excerpts enter the ranker or the model. Never include a past assistant's claims.

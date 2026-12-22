@@ -669,6 +669,16 @@ export class HyperbotClient {
     return await this.readJson<{ enabled: boolean }>(response);
   }
 
+  historySearch(botId: string): Promise<{ enabled: boolean; available: boolean }> {
+    return this.request(`/v1/bots/${encodeURIComponent(botId)}/history-search`);
+  }
+
+  async setHistorySearch(botId: string, enabled: boolean): Promise<void> {
+    await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/history-search`, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+    });
+  }
+
   memoryCapture(botId: string): Promise<{ enabled: boolean }> {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/memory-capture`);
   }

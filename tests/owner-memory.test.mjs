@@ -42,6 +42,17 @@ test("owner memory is explicit, revocable and restricted to private Bots", async
   const fresh = await client.createBot("New", "Assist.", { personalCapture: true });
   const excluded = await client.createBot("Excluded", "Assist.", { personalCapture: false });
   assert.deepEqual(await client.memoryCapture(fresh.id), { enabled: true });
+  await client.setHistorySearch(a.id, false);
+  assert.deepEqual(await client.historySearch(a.id), { enabled: false, available: true });
+  assert.equal((await client.historySearch(b.id)).enabled, true);
+  assert.equal((await client.memoryUse(a.id)).enabled, true);
+  await assert.rejects(client.setHistorySearch(a.id, "false"), { status: 400 });
+  await assert.rejects(client.setHistorySearch(randomUUID(), true), { status: 404 });
+  await client.updateOwnerMemory({ capture: true });
+  await client.updateOwnerMemory({ capture: null });
+  assert.equal((await client.ownerMemory()).capture, null);
+  assert.equal((await client.memoryCapture(b.id)).enabled, false);
+  assert.equal((await client.memoryCapture(fresh.id)).enabled, true);
   await client.updateOwnerMemory({ capture: false });
   assert.deepEqual(await client.memoryCapture(fresh.id), { enabled: false });
   const preference = "Use metric units.";

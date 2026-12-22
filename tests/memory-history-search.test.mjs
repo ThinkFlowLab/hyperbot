@@ -54,6 +54,12 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   assert.deepEqual((await call({ id: secret }, "read_session_turn")).turns, []);
   assert.equal((await call({ query: "通勤" })).turns[0].id, first);
   assert.deepEqual((await call({ query: 'bicycle" OR "May' })).turns, []);
+  store.setHistorySearch(bot.id, false);
+  assert.deepEqual(provider.definitions(scope), []);
+  assert.deepEqual((await call(next)).turns, []);
+  assert.deepEqual((await call({ id: first }, "read_session_turn")).turns, []);
+  store.setHistorySearch(bot.id, true);
+  assert.equal(provider.definitions(scope).length, 2);
   store.setMemoryEnabled(bot.id, false);
   assert.deepEqual(provider.definitions(scope), []);
   assert.deepEqual((await call(next)).turns, []);

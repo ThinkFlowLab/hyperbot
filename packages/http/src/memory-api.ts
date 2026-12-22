@@ -49,7 +49,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
       || preferenceBotIds.some(id => typeof id !== "string" || !store.ownsBot(id, request.principal.userId))
       || new Set(preferenceBotIds).size !== preferenceBotIds.length)) return issue(reply, 400, "invalid_owner_memory");
     if ((capture === undefined && preference === undefined && preferenceBotIds === undefined)
-      || (capture !== undefined && (!captureAvailable || typeof capture !== "boolean"))
+      || (capture !== undefined && (!captureAvailable || (capture !== null && typeof capture !== "boolean")))
       || (preference !== undefined && (typeof preference !== "string" || preference.length > 1000 || !preference.isWellFormed()))) {
       return issue(reply, 400, "invalid_owner_memory");
     }
@@ -64,6 +64,19 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_memory_setting");
     store.setMemoryEnabled(request.params.id, enabled);
     return { enabled };
+  });
+  app.get<{ Params: BotParams }>("/v1/bots/:id/history-search", async (request, reply) => {
+    if (!owner(request, request.params.id)) return issue(reply, 404, "bot_not_found");
+    return { enabled: store.historySearchEnabled(request.params.id),
+      available: store.features.enabled("session-search") && store.features.enabled("local-tools") && store.features.enabled("context-history") };
+  });
+  app.put<{ Params: BotParams }>("/v1/bots/:id/history-search", async (request, reply) => {
+    if (!owner(request, request.params.id)) return issue(reply, 404, "bot_not_found");
+    if (!personal(request)) return issue(reply, 403, "human_required");
+    const enabled = value(request.body, "enabled");
+    if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_memory_setting");
+    store.setHistorySearch(request.params.id, enabled);
+    return reply.code(204).send();
   });
   if (captureAvailable) {
     app.get<{ Params: BotParams }>("/v1/bots/:id/memory-capture", async (request, reply) =>
