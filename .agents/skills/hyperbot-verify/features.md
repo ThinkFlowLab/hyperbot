@@ -46,7 +46,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Model failures | After building Chat, run `node --test tests/usage.test.mjs apps/chat/test/chat.test.mjs` | Output truncation with and without partial tool arguments, token accounting, owner and application isolation, current attempt, redacted guidance on reload without another model call |
 | Worker replay | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/recovery.test.mjs` | Check static trust and output sections, gated tools and turn notices, saturation, bounded compact storage, ownership, expiry, cancellation and stream offsets. |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
-| Chat diagnostics | `node --test apps/chat/test/trajectory.test.mjs` | Check usage and trajectory navigation, Bot selection and sign-out at landscape phone height. |
+| Chat diagnostics | `node --test apps/chat/test/trajectory.test.mjs` | Check usage tabs, stale responses, cache coverage, quota bars and trajectory navigation, Bot selection and sign-out at landscape phone height. |
 | Usage attribution | `node --test tests/{usage,schedules,webhooks,handoff,conversation-cache}.test.mjs` | Compare daily and aggregate calls across source, child runs, rule IDs and deleted schedules. |
 | Conversation usage | `node --test tests/{conversation-cache,usage,specialist-reassignment}.test.mjs` | Include private specialist calls and denials, isolate coordinator prefix changes. |
 | Weekly caps | `node --test tests/{task-budget,model-caps,usage,profiles}.test.mjs` | Check all four scopes after reopening the database, on Sunday and exactly at Monday UTC. |

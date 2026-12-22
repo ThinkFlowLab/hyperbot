@@ -1,10 +1,11 @@
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
-  RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, UsageReport, WebhookCreation } from "@hyperbot/contracts";
+  RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
+import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
 import { renderMarkdown } from "./markdown.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
@@ -1739,29 +1740,6 @@ async function refreshActions() {
   if (thread?.kind === "bot") await refreshPrivate(thread);
 }
 
-async function showModelUsage() {
-  const { totals, buckets } = await api<UsageReport>("/api/usage?groupBy=bot");
-  const format = new Intl.NumberFormat();
-  const number = (value: number) => h(format.format(value));
-  controls("Model usage", `<div class="sheet-body">
-    <p class="muted">This month (UTC)</p>
-    <dl class="usage-totals">
-      <div><dt>Model calls</dt><dd>${number(totals.calls)}</dd></div>
-      <div><dt>Reported tokens</dt><dd>${number(totals.inputTokens + totals.outputTokens)}</dd></div>
-      <div><dt>Denied calls</dt><dd>${number(totals.deniedCalls)}</dd></div>
-    </dl>
-    ${totals.unknownCalls + totals.unreportedCalls
-      ? `<p class="muted">Token counts are unavailable for ${number(totals.unknownCalls + totals.unreportedCalls)} calls.</p>` : ""}
-    ${buckets.length ? `<table class="usage-table">
-      <thead><tr><th scope="col">Bot</th><th scope="col">Calls</th><th scope="col">Reported tokens</th><th scope="col">Denied</th></tr></thead>
-      <tbody>${buckets.map(({ key, calls, inputTokens, outputTokens, deniedCalls }) => `<tr>
-        <th scope="row">${h(overview.bots.find(({ id }) => id === key)?.name ?? key ?? "Bot")}</th>
-        <td>${number(calls)}</td><td>${number(inputTokens + outputTokens)}</td><td>${number(deniedCalls)}</td>
-      </tr>`).join("")}</tbody>
-    </table>` : ""}
-  </div>`);
-}
-
 async function perform(button: HTMLButtonElement) {
   const { cmd, id = "" } = button.dataset;
   const current = thread;
@@ -1871,7 +1849,7 @@ async function perform(button: HTMLButtonElement) {
         $("#message-text").focus();
       }
       break;
-    case "usage": return showModelUsage();
+    case "usage": return showModelUsage(overview.bots, has("schedules"));
     case "trajectory": return showTrajectory({
       conversationId: current?.conversationId,
       groupId: current?.kind === "group" ? current.id : undefined,

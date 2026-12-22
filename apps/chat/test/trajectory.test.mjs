@@ -157,6 +157,48 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   await usage.click();
   const report = page.getByRole("dialog", { name: "Model usage" });
   await report.locator(".usage-totals").waitFor();
+  assert.equal(await report.locator("progress").count(), 0);
+  const old = Promise.withResolvers();
+  const issued = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  await page.route("**/api/schedules", route => route.fulfill({ json: [
+    { id: "s", name: "Daybreak", check: { configured: { checks: 9, wakes: 2 } } },
+  ] }));
+  await page.route("**/api/usage**", async route => {
+    const query = new URL(route.request().url()).searchParams;
+    assert.equal(query.get("series"), "day");
+    const day = query.get("to");
+    const from = query.get("from");
+    const group = query.get("groupBy");
+    const stale = group === "source" && from === day.slice(0, 8) + "01" && !issued.started;
+    if (stale) { issued.started = true; issued.resolve(); await old.promise; }
+    const key = stale ? "stale" : group === "source" ? "user" : group === "routine" ? "schedule:s" : "flash";
+    const row = { key, calls: 1, inputTokens: 7, outputTokens: 3, deniedCalls: 0, cachedInputTokens: group === "source" ? 0 : null };
+    await route.fulfill({ json: { totals: row, buckets: [row], series: [{ ...row, day }],
+      limits: [{ scope: "user", period: "week", usedTokens: 10, tokens: 40, resetsAt: day }] } });
+    if (stale) done.resolve();
+  });
+  const tab = name => report.getByRole("tab", { name });
+  await tab("By Bot").press("ArrowRight");
+  await issued.promise;
+  const period = report.getByRole("combobox", { name: "Period" });
+  await period.selectOption("seven");
+  await report.getByRole("rowheader", { name: "You" }).waitFor();
+  old.resolve();
+  await done.promise;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await report.getByRole("cell").last().innerText(), "0");
+  assert.equal(await report.getByText("stale").count(), 0);
+  assert.equal(await report.getByRole("progressbar").evaluate(el => el.position), 0.25);
+  assert.equal(await report.getByRole("img", { name: "Daily reported tokens" }).getAttribute("viewBox"), "0 0 70 100");
+  await tab("By routine").click();
+  await report.getByRole("rowheader", { name: /Daybreak .*9 checks .*2 wakes/ }).waitFor();
+  await tab("By model").click();
+  await period.selectOption("week");
+  await report.getByRole("rowheader", { name: "flash" }).waitFor();
+  assert.equal(await report.getByRole("cell").last().innerText(), "—");
+  await page.unroute("**/api/usage**");
+  await page.unroute("**/api/schedules");
   await page.setViewportSize({ width: 320, height: 550 });
   assert(await report.evaluate(el => el.scrollWidth === el.clientWidth));
   await report.getByRole("button", { name: "Close" }).click();

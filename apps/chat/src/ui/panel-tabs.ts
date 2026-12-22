@@ -7,7 +7,7 @@ export function panelTabBar(label: string, tabs: { id: string; label: string }[]
   </div>`;
 }
 
-export function bindPanelTabs(view: HTMLElement, initial?: string) {
+export function bindPanelTabs(view: HTMLElement, initial?: string, onSelect?: (id: string) => void) {
   const buttons = [...view.querySelectorAll<HTMLButtonElement>('.panel-tabs [role="tab"]')];
   function select(active: HTMLButtonElement) {
     view.scrollTop = 0;
@@ -24,6 +24,7 @@ export function bindPanelTabs(view: HTMLElement, initial?: string) {
       }
       if (selected) view.dataset.activePanel = id;
     }
+    onSelect?.(view.dataset.activePanel!);
   }
   for (const [index, button] of buttons.entries()) {
     button.onclick = () => select(button);
