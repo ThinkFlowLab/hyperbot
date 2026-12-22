@@ -172,15 +172,6 @@ test("HX-19 forty turns keep both policy revisions while one-off US spelling sur
       assert(!text.includes(weekly));
       return answer("Organisation by division for next week.");
     }
-    if (text.includes("Please remember this British preference")) {
-      if (!results.length) return call("spelling", "propose_bot_memory", { text: preference });
-      return answer("Preference approved.");
-    }
-    if (text.includes("Please propose the dinar preference")) {
-      if (!results.length) return call("currency", "propose_bot_memory", { text: denied });
-      assert.match(results.at(-1).content, /declined|denied/i);
-      return answer("Currency preference was declined.");
-    }
     return answer("Board discussion recorded.");
   }, {
     async configure({ directory }) {
@@ -202,14 +193,10 @@ export default { apiVersion: 1, id: "board-history-fixture", version: "1", plugi
   });
   const { client } = setup;
   const bot = await client.createBot("Board administrator", "Follow recorded policy and authorized spelling preferences.",
-    { enabledTools: ["save_text_artifact", "propose_bot_memory"] });
-  for (const [input, accepted] of [["Please remember this British preference", true], ["Please propose the dinar preference", false]]) {
-    const preferences = await client.createConversation(bot.id);
-    const request = await client.sendMessage(preferences.id, input, randomUUID());
-    const action = await pendingAction(client, request.id);
-    await client.resolveAction(action.id, { decision: accepted ? "approve" : "deny" });
-    assert.equal((await finish(client, request.id)).state, "succeeded");
-  }
+    { enabledTools: ["save_text_artifact"] });
+  await client.addMemory(bot.id, preference, { pinned: true });
+  const revoked = await client.addMemory(bot.id, denied, { pinned: true });
+  await client.deleteMemory(bot.id, revoked.id, revoked.version);
   assert.deepEqual((await client.listMemories(bot.id)).map(({ text }) => text), [preference]);
 
   const board = await client.createConversation(bot.id);

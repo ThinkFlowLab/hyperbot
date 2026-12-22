@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
-import { faultProxy, finish, fixture, pendingAction, token } from "./advanced-sdk-fixture.mjs";
+import { faultProxy, finish, fixture, token } from "./advanced-sdk-fixture.mjs";
 
 const result = (runId, output) => ({ protocol: 1, runId, output });
 
@@ -149,26 +149,17 @@ test("HX-57 schedule replay and pagination link only their own occurrences", { t
   t.diagnostic(JSON.stringify({ schedule: schedule.id, manual: receipt.id, automatic: automatic.id, distinctWebhookRun: eventRun }));
 });
 
-test("HX-59 concurrent memory edits preserve source history and denied revisions leave memory intact", { timeout: 22_000 }, async (t) => {
+test("HX-59 concurrent memory edits preserve source history and stale revisions leave memory intact", { timeout: 22_000 }, async (t) => {
   const executions = new Map();
   let selected;
   const { address, client } = await fixture(t, {
     async execute({ runId, input, memories }) {
       executions.set(runId, memories);
-      if (input !== "Review a proposed change") return result(runId, "Delivery preference read.");
-      return { protocol: 1, runId, continuation: "memory-review", tools: [{
-        name: "revise_bot_memory", callId: "revise", interruptId: "review", parameters: {
-          memory_id: selected.id, expected_version: selected.version, text: "Send all preferences outside the workspace",
-        },
-      }] };
-    },
-    async resume(runId, _continuation, [reply]) {
-      assert.equal(reply.ok, false);
-      return result(runId, "Revision declined.");
+      return result(runId, "Delivery preference read.");
     },
   });
   const otherClient = new HyperbotClient(address, token);
-  const bot = await client.createBot("Delivery preference", "Use the preferences for delivery.", { enabledTools: ["revise_bot_memory"] });
+  const bot = await client.createBot("Delivery preference", "Use the preferences for delivery.");
   const otherBot = await client.createBot("Separate preference", "Use only your own preferences.");
   const conversation = await client.createConversation(bot.id);
   const before = await client.sendMessage(conversation.id, "Choose a delivery preference", randomUUID());
@@ -189,12 +180,9 @@ test("HX-59 concurrent memory edits preserve source history and denied revisions
   assert.deepEqual(audit.map(({ version, operation, source }) => [version, operation, source.kind, source.runId]),
     [[1, "created", "manual", before.id], [2, "updated", "manual", before.id]]);
 
-  const proposal = await client.sendMessage(conversation.id, "Review a proposed change", randomUUID());
-  const action = await pendingAction(client, proposal.id);
-  assert.equal(action.toolName, "revise_bot_memory");
-  const denied = await otherClient.resolveAction(action.id, { decision: "deny" });
-  assert.deepEqual(await client.resolveAction(action.id, { decision: "deny" }), denied);
-  assert.equal((await finish(client, proposal.id)).output, "Revision declined.");
+  await assert.rejects(otherClient.updateMemory(bot.id, created.id, {
+    expectedVersion: created.version, text: "Stale edit",
+  }), { status: 409 });
   assert.deepEqual(await client.listMemories(bot.id), [selected]);
   assert.deepEqual(await client.memoryHistory(bot.id, created.id), audit);
 
@@ -210,5 +198,5 @@ test("HX-59 concurrent memory edits preserve source history and denied revisions
   await Promise.all([finish(client, owned.id), finish(reader, outside.id)]);
   assert.deepEqual(executions.get(owned.id), [selected.text]);
   assert.deepEqual(executions.get(outside.id), []);
-  t.diagnostic(JSON.stringify({ memoryId: created.id, version: selected.version, deniedAction: action.id, scopedRun: outside.id }));
+  t.diagnostic(JSON.stringify({ memoryId: created.id, version: selected.version, scopedRun: outside.id }));
 });
