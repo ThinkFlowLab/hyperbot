@@ -153,6 +153,7 @@ const errors: Record<string, string> = {
   // Connectors and automations.
   gmail_search_in_progress: "This Gmail search is already running.",
   gmail_search_unavailable: "Could not search Gmail through Composio. Check the connected account and retry.",
+  connection_required: "Finish connecting the requested app in Connected apps first.",
   connection_not_found: "This connected account is unavailable. Refresh Connections and check its authorization.",
   connection_grant_not_found: "This access grant is unavailable. Refresh Connections.",
   connection_grant_conflict: "This access grant changed or already exists. Review the current grants before editing.",

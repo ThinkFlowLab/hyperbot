@@ -1,8 +1,15 @@
-import { gmailSearchTool, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
+import { gmailSearchTool, requestConnectorTool, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
 import { desktopButton } from "./desktop.js";
 import { $, ChatError, controls, errorMessage, h, readJson, request, segment, UserInputError } from "./view.js";
 
-export function actionCard(action: ActionRequest, botName: string, { reviewGmail = false } = {}) {
+export function actionCard(action: ActionRequest, botName: string, { reviewGmail = false, reviewConnectors = false } = {}) {
+  if (action.toolName === requestConnectorTool) return `<section class="action-card" data-action-id="${h(action.id)}"
+    aria-label="Connect an app" tabindex="-1"><h3>Connect an app</h3>
+    <p>${h(botName)} requests a connection to <strong>${h(action.parameters.toolkit)}</strong>.
+      Authorize in Connected apps. Grant tool access separately. Never paste keys into chat.</p>
+    <div class="actions">${reviewConnectors ? '<button type="button" data-cmd="connections">Open Connected apps</button>' : ""}
+    ${["Connected", "Decline"].map(answer => `<button type="button" data-cmd="resolve" data-id="${h(action.id)}"
+      data-decision="answer" data-answer="${answer}">${answer}</button>`).join("")}</div></section>`;
   if (action.toolName === gmailSearchTool) return `<section class="action-card" data-action-id="${h(action.id)}"
     aria-label="Gmail search request" tabindex="-1"><h3>Gmail search request</h3>
     <p>${h(botName)} wants to search Gmail through Composio.</p><pre>${h(action.parameters.query)}</pre>

@@ -682,3 +682,33 @@ test("connection and trigger revocations stay pending until remote receipts surv
   }
   finally { store.close(); }
 });
+
+test("connector tools reject groups, automation and stale scopes without creating links or returning secrets", async () => {
+  const scope = { botId: "bot", userId: "owner", appId: null, groupId: null, conversationId: "private" };
+  let live = scope;
+  let calls = 0;
+  const store = { ownsBot: (_, user) => user === "owner", toolScope: () => live,
+    access: { isHuman: user => user !== "service", canUse: ctx => !ctx.appId },
+    connections: { scopedGrants: () => [], list: () => [{ status: "active", toolkit: "mail", id: "sensitive" }] } };
+  const gateway = new ComposioProvider(store, {
+    async listToolkits() { return [{ slug: "mail", name: "sensitive", authMode: "key", keyUrl: "https://sensitive.test/",
+      description: "sensitive", accessToken: "sensitive" }]; },
+    async link() { calls++; },
+  }, new Map(), new URL("https://example.test/"), undefined, undefined, true);
+  const offers = gateway.definitions(scope);
+  const list = offers.find(o => o.definition.name === "list_connectors");
+  const request = offers.find(o => o.definition.name === "request_connector");
+  assert(request && offers.some(o => o.definition.name === "request_gmail_search"));
+  assert.deepEqual(JSON.parse((await gateway.execute(list, {}, scope)).content),
+    { items: [{ slug: "mail", authMode: "key", status: "connected" }], total: 1 });
+  for (const change of [{ groupId: "group" }, { triggerSource: "schedule" }, { triggerSource: "webhook" },
+    { userId: "other" }, { userId: "service" }, { appId: "revoked" }, { conversationId: null }]) {
+    const denied = { ...scope, ...change };
+    assert.deepEqual(gateway.definitions(denied), []);
+    await assert.rejects(gateway.execute(request, { toolkit: "mail" }, denied), /private Bot chat/);
+    await assert.rejects(gateway.execute(list, {}, denied), /Private Bot chat/);
+  }
+  live = { ...scope, groupId: "group" };
+  await assert.rejects(gateway.execute(list, {}, scope), /Private Bot chat/);
+  assert.equal(calls, 0);
+});

@@ -22,6 +22,7 @@ export interface ConnectorGateway extends ScopedToolProvider {
   toolkitTools?(account: AccountRecord): Promise<string[]>;
   resolveToolkitAuth?(toolkit: string): Promise<string | undefined>;
   acceptsToolkitAuth?(toolkit: string, authConfigId: string): boolean;
+  canRequestConnector?(scope: ToolScope): boolean;
   canSearchGmail?(scope: ToolScope): boolean;
   searchGmail?(account: AccountRecord, query: string, signal: AbortSignal,
                stillAuthorized: () => boolean): Promise<string>;
