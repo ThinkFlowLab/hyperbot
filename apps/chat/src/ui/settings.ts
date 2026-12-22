@@ -53,7 +53,7 @@ function bindAvatar(profile: HTMLFormElement, bot: Bot) {
     pick.disabled = reset.disabled = save.disabled = true;
     status.textContent = "Preparing preview…";
     try { show(await cropAvatar(picked), picked.name); }
-    catch (error) { status.textContent = errorMessage(error); }
+    catch (error) { show(undefined); status.textContent = errorMessage(error); }
     finally { pick.disabled = reset.disabled = save.disabled = false; }
   };
   return () => draft ? draft.toDataURL("image/png").split(",")[1] : draft;
@@ -180,12 +180,12 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       const value = formValues(profile);
       const chosenModel = value("modelId") || null;
       const modelId = model.disabled || chosenModel === (bot.modelId ?? null) ? undefined : chosenModel;
-      const field = $(".profile-avatar-field", profile);
-      field.inert = true;
+      const avatar = readAvatar();
+      profile.inert = true;
       const updated = await api<Bot>(path, {
-        name: value("name"), instructions: value("instructions"), avatar: readAvatar(), expectedVersion: bot.profileVersion,
+        name: value("name"), instructions: value("instructions"), avatar, expectedVersion: bot.profileVersion,
         modelId,
-      }, "PATCH").finally(() => { field.inert = false; });
+      }, "PATCH").finally(() => { profile.inert = false; });
       onSaved(updated);
       if (dialog.open && profile.isConnected) await reopen(editingId);
     });
