@@ -5,13 +5,13 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
-| Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |
 | Private shell | `node --test tests/local-bash.test.mjs` | Check sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Only the original successful private owner request qualifies. Steering corrections and quote replies stay out of automatic capture. |
 | Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
+| Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
 | Private compaction recovery | `.venv/bin/python tests/support/history-progress.test.py` and `node --test tests/history-checkpoint.test.mjs` | Check multibyte splits, cursor invalidation, grant isolation, metered 8K truncation retry and exhaustion, rolling retries, model changes and complete digests. |
 | Confirmation and tool budgets | `node --test tests/rolling-compaction.test.mjs tests/model-history-window.test.mjs tests/agent-run-limit.test.mjs` | Check configured recent exchanges across routes and tight digest budgets, model capacity changes, large checkpoint recovery, private history overflow, digest reuse after 256 sources and a restart, stale source rejection, rejected summary growth and exact recent exchanges, preserve a draft, require one approval, and check finalization and uncapped benchmark profiles. |
 | Release measurements | `python tests/support/ci-evidence.test.py` | Distinguish verified replies, incorrect answers, execution failures and workflow outcome. Check cost separately from the exact-commit score and reject unmatched baseline comparisons. |
