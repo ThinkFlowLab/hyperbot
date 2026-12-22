@@ -45,6 +45,12 @@ Agent Core exposes the shell through `tool_search`. Once discovered, the shell s
 
 ## Human takeover
 
+In Chat or Task Workbench, click the desktop after taking control to send
+keystrokes, including Escape and Tab, to the computer. Double-tap Option
+or Alt to focus **Return computer** without releasing the lease. Escape
+then closes the viewer. Escape also closes the viewer while watching or
+editing the paste and URL fields.
+
 1. Watch for an `action.required` event with a takeover action. Request control with `takeOverComputer(botId, { actionId, expectedAttempt })`. For a task without a takeover action, use `{ runId, expectedAttempt }`. Use the displayed run's attempt.
 2. Show the frame with `computerFrame`. A delegated operator supplies the run ID and current lease token. The corresponding HTTP frame request uses `X-Hyperbot-Computer-Lease`.
 3. Send input with `sendComputerInput(botId, lease.token, input)`. The five-minute input lease is exclusive and scoped to the operator, credential, computer, and task attempt. The reference apps stop accepting input when they lose the connection or current frame.
