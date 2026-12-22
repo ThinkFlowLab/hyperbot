@@ -667,12 +667,7 @@ export class Queue {
         if (id === "owner-preference") return this.store.ownerPreference(scope) === text;
         return store.findMemories(scope.botId, id ?? text).some((memory) => {
           if (!inAudience(memory, scope.groupId) || memory.botId !== scope.botId || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
-          if (memoryText(memory.text) === text && (version == null || memory.version === version)) return true;
-          // The current run may acknowledge its own approved revision to a memory it was allowed to read.
-          const source = memory.updatedFrom;
-          return !!id && !sharedOnly && source.kind === "agent" && source.userId === scope.userId
-            && source.runId === run.id && !!source.actionId
-            && this.store.tools.completedMemoryRevision(run.id, run.attempt ?? 0, source.actionId, id, memory.version);
+          return memoryText(memory.text) === text && (version == null || memory.version === version);
         });
       });
     } catch {

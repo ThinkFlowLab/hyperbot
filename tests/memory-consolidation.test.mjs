@@ -39,4 +39,6 @@ test("default private chat keeps session search without a separate synthesis too
   assert.ok(tools.includes("search_sessions"));
   assert.ok(tools.includes("read_session_turn"));
   assert.ok(!tools.includes("consolidate_sessions"));
+  assert.ok(!tools.includes("search_bot_memory"));
+  assert.ok(!tools.includes("read_bot_memory"));
 });

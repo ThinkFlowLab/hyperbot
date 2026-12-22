@@ -30,7 +30,7 @@ Tools that reveal saved Bot notes return `memoryReferences: [{ id, version, text
 
 ## Replace a plugin
 
-With Bot memory enabled, `bot-memory-search` provides `toolServices.memorySearch`. Replace this scoped tool provider to change the chat search interface, or replace `agentServices.memoryRecall` to change the ranking used by both automatic recall and active search. Storage adapters may implement `iterateMemories(botId, visibility)` to stream candidates.
+With Bot memory enabled, `bot-memory-search` provides `toolServices.memorySearch`. Replace this scoped tool provider to change the chat search interface, or replace `agentServices.memoryRecall` to change the ranking used by both automatic recall and active search. The bundled provider offers note lookup only if this audience has a live note. A Bot with no notes can still use eligible conversation history. Pausing Bot memory also hides history search and read tools. Storage adapters may implement `iterateMemories(botId, visibility)` to stream candidates.
 
 Core profiles load `agent-core`, `agent-native-services`, `agent-context`, `agent-models`, `bot-memory-recall`, and `bot-memory-capture`. Profiles with the corresponding features enabled also load `bot-computer`, `connector-composio`, `automation-schedule`, and `automation-webhook`. Include a `plugins` array in a `ServerExtensionV1` module to replace one by ID or add a plugin. Declared service dependencies determine startup order. Declare an optional dependency in `optional` and read it using `host.get(service)`. The provider starts first when installed. `onDispose` registers cleanup for shutdown and failed startup. A replacement supplies the same services to existing consumers. Computer and connector plugins provide `platformServices.computerBackend` and `platformServices.connectorTransport`. Increment their plugin version when the provider changes. The service host includes the plugin identity in the durable compatibility binding for these external providers.
 
@@ -329,7 +329,33 @@ When the optional `@hyperbot/sandbox` package, Docker and the local `hyperbot-sa
 
 In private conversations, files delivered in the Bot's immediately preceding reply or quoted Bot reply are in scope for the follow-up. Jiuwen Agent Core reads PDFs up to 32 MiB in that path.
 
+## Capability packs
+
+An embedded host can use `CapabilityPacks` from `@hyperbot/platform` to
+choose already-granted MCP tools and Skill documents per Bot.
+
+```ts
+const guide = { kind: "skill", id: "guide" } as const;
+const lookup = { kind: "mcp", id: "reports.lookup" } as const;
+const packs = new CapabilityPacks([guide, lookup]);
+packs.define("research", [guide, lookup]);
+packs.attach(bot.id, "research");
+const document = packs.select(guide, guideDocument);
+const tool = packs.select(lookup, lookupProfile);
+```
+
+Pass selected entries to the existing providers, omitting undefined
+entries and empty servers. Keep each ID bound to its original capability.
+After an edit call `sync` with the full catalog, rebuild the selections and
+republish them before dispatch. Static providers require profile reactivation.
+Keep explicit deny rules in the host policy independently of pack membership.
+
 ## MCP tools and resources
+
+The Worker strips JSON Schema annotations such as `$schema`, `$comment`, `title`
+and `examples` from provider-facing tool schemas. Argument constraints and the
+original descriptor revision still apply. Streaming previews and saved replies
+suppress DSML and tool-call delimiters, including markers split across chunks.
 
 Add `mcpPlugin` from `@hyperbot/mcp` to the profile. Each entry describes an MCP server, its allowed tools and resources, and the Bot and operator grants for each capability.
 
@@ -416,7 +442,7 @@ export default {
 
 Each additional provider declares a contribution to `toolServices.registered` or `toolServices.scoped`. The runtime collects providers with their plugin IDs and versions. Use `provides` and `host.provide` for single-owner services such as `toolServices.local`.
 
-Provide `toolServices.local`, `toolServices.memory`, `toolServices.attachments`, `toolServices.handoff`, or `executionToolServices.desktop` in a profile to replace that bundled tool provider. These services can be supplied by separate plugins. The desktop service is a factory that receives the store, the selected Computer manager, and the artifact store and returns a tool provider with the desktop run lifecycle methods. Attachment and handoff providers use the scoped tool contract. The host records each replacement's identity and checks it along with the tool definition when resuming paused work. The bundled providers retain their existing durable bindings.
+Provide `toolServices.local`, `toolServices.memorySearch`, `toolServices.attachments`, `toolServices.handoff`, or `executionToolServices.desktop` in a profile to replace that bundled tool provider. These services can be supplied by separate plugins. The desktop service is a factory that receives the store, the selected Computer manager, and the artifact store and returns a tool provider with the desktop run lifecycle methods. Attachment and handoff providers use the scoped tool contract. The host records each replacement's identity and checks it along with the tool definition when resuming paused work. The bundled providers retain their existing durable bindings.
 
 Enable the tool for a bot with `setBotTool(botId, "release_channel", true)`. Use `effect: "write"` for operations that require approval. Write tool implementations should report an unknown outcome when an external operation may have run without a receipt. The host records tool definitions and implementation versions when it asks for approval and rechecks them when continuing a run.
 
@@ -485,7 +511,7 @@ An alternate `AgentRuntime` can import the recovery errors from `@hyperbot/core`
 | `toolServices.attachmentReader` | Add text extraction for authorized task attachments. `supports` receives file metadata. `read` receives verified bytes, a character offset, and an abort signal. Return `{ text, nextOffset }` with up to 1,000 Unicode characters and a forward offset up to 100,000, or `null` at the end. The server keeps built-in image handling and falls back to its text or desktop-staging behavior for unclaimed formats. Increment the reader's version when extraction changes. Pending tool calls retain the original binding. |
 | `toolServices.local`, `toolServices.registered` | Replace built-in local tools or add names. An independent provider version lets unchanged tools retain compatible approvals across extension updates. |
 | `agentServices.memoryCapture` | Extract grounded private preferences. The built-in provider also offers the optional `review` method backed by Agent Core’s semantic conflict checker. The SQLite adapter applies a version-checked batch via `reconcileCapturedMemories`. A custom provider or store can omit review support and use exact deduplication. |
-| `toolServices.memory`, `toolServices.attachments`, `toolServices.handoff` | Select the Bot memory proposal, task attachment reading, and group handoff tools independently. The host authorizes scoped operations and routes memory writes through the approval flow. |
+| `toolServices.memorySearch`, `toolServices.attachments`, `toolServices.handoff` | Select the Bot memory search, task attachment reading, and group handoff tools independently. The host authorizes scoped operations and rechecks access to notes before use. |
 | `executionToolServices.desktop` | Select the Agent's desktop tool provider while reusing the active Computer manager and its run lifecycle checks. |
 | `computerServices.manager`, `connectorServices.gateway` | Select the Computer manager or connector gateway independently of its backend or transport. These ports are exported by `@hyperbot/execution/computers` and `@hyperbot/persistence`. Pending tool operations bind to the selected provider. |
 | `toolServices.scoped` | Offer tools dynamically using the authorized run's `ToolScope`. Return only tools that run may use. The host validates their schemas and checks the module version and provider binding again before execution. The provider receives its original binding when the tool runs. |

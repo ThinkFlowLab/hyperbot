@@ -170,6 +170,7 @@ function filterNavigation() {
 
 function setNavigationOpen(open: boolean, returnFocus = false) {
   $(".layout").classList.toggle("nav-open", open);
+  paintActivity();
   $("#workspace").inert = open;
   const toggle = document.querySelector<HTMLButtonElement>(".mobile-nav");
   toggle?.setAttribute("aria-expanded", String(open));
@@ -178,6 +179,85 @@ function setNavigationOpen(open: boolean, returnFocus = false) {
     (target && !target.hidden ? target : $("#navigation-search")).focus({ preventScroll: true });
   } else if (returnFocus) toggle?.focus({ preventScroll: true });
 }
+
+const appTitle = document.title;
+const working = new Map<string, { row: string; feed: EventFeed }>();
+const settled = new Map<string, number>();
+const pendingRows = new Map<string, string>();
+const unread = new Map<string, "failed" | "unread">();
+let focusedTab = document.hasFocus();
+function paintActivity() {
+  const visible = focusedTab && !document.hidden;
+  if (visible && thread && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
+  const total = inbox.length + unread.size;
+  document.title = !visible && total ? `(${total}) ${appTitle}` : appTitle;
+  const active = new Set([...working.values()].map(item => item.row));
+  const pending = new Set(pendingRows.values());
+  const descriptions = { pending: "Needs attention", failed: "Failed or interrupted", working: "Working", unread: "Unread reply" };
+  for (const button of document.querySelectorAll<HTMLButtonElement>('#nav-items [data-cmd="select"]')) {
+    const id = button.dataset.id!;
+    const state = pending.has(id) ? "pending" : unread.get(id) === "failed" ? "failed"
+      : active.has(id) ? "working" : unread.get(id);
+    if (state) {
+      button.dataset.activity = state;
+      button.setAttribute("aria-description", descriptions[state]);
+    } else {
+      delete button.dataset.activity;
+      button.removeAttribute("aria-description");
+    }
+  }
+}
+
+function trackRun(run: Run) {
+  if (working.has(run.id) || isDone(run.state) || (settled.get(run.id) ?? -1) >= (run.attempt ?? 0)) return;
+  const row = run.groupId ?? run.botId;
+  // Follow only outstanding tasks. Their conversation feed closes on navigation.
+  const { id, attempt } = run;
+  const feed = observeEvents<RunEvent>(`/api/runs/${segment(id)}/events`, 0, event => {
+    if (event.type !== "run.state_changed" || (event.attempt ?? 0) < (attempt ?? 0) || !isDone(event.state)) return;
+    if (working.get(id)?.feed !== feed) return;
+    feed.close();
+    working.delete(id);
+    settled.set(id, event.attempt ?? 0);
+    if (settled.size > 256) settled.delete(settled.keys().next().value!);
+    if (event.state !== "cancelled") unread.set(row, event.state === "succeeded" ? "unread" : "failed");
+    paintActivity();
+  }, state => {
+    if (state === "unavailable") {
+      working.delete(id);
+      paintActivity();
+    }
+  });
+  working.set(id, { row, feed });
+  paintActivity();
+}
+
+function locateActions(items: ActionRequest[]) {
+  for (const id of pendingRows.keys()) if (!items.some(item => item.id === id)) pendingRows.delete(id);
+  for (const item of items) {
+    if (pendingRows.has(item.id)) continue;
+    const known = working.get(item.runId)?.row;
+    if (known) pendingRows.set(item.id, known);
+    else void api<Run>(`/api/runs/${segment(item.runId)}`).then(run => {
+      if (!inbox.some(action => action.id === item.id)) return;
+      pendingRows.set(item.id, run.groupId ?? run.botId);
+      trackRun(run);
+      paintActivity();
+    }).catch(() => { /* Never guess that an unscoped action belongs to a private chat. */ });
+  }
+}
+
+function clearActivity() {
+  for (const item of working.values()) item.feed.close();
+  working.clear();
+  settled.clear();
+  pendingRows.clear();
+  unread.clear();
+  document.title = appTitle;
+}
+window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
+window.addEventListener("blur", () => { focusedTab = false; paintActivity(); });
+document.addEventListener("visibilitychange", paintActivity);
 
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
@@ -200,6 +280,7 @@ function drawNav() {
   ${has("run-trajectory") ? '<button class="nav-item utility" data-cmd="trajectory" type="button"><span aria-hidden="true">▤</span>Trajectory</button>' : ""}
       ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
     `;
+  paintActivity();
   filterNavigation();
   if (focused?.cmd) {
     const replacement = [...document.querySelectorAll<HTMLButtonElement>("#navigation button[data-cmd]")]
@@ -615,6 +696,7 @@ async function send(current: Thread, steerIfActive: boolean) {
       if (steering) notice("Added to the current task.");
     } else {
       const run = await api<Run>(`${path}/messages`, { input, key });
+      trackRun(run);
       if (!current.runs.has(run.id)) current.runs.set(run.id, run);
     }
   } else if (current.kind === "group") {
@@ -656,6 +738,7 @@ async function send(current: Thread, steerIfActive: boolean) {
 function loadDispatch(current: Thread, message: Message | GroupMessage, runs: Run[]) {
   current.messages.set(message.id, message);
   for (const run of runs) {
+    trackRun(run);
     if (!current.runs.has(run.id)) current.runs.set(run.id, run);
     current.source.set(run.id, message.id);
   }
@@ -921,6 +1004,7 @@ async function refreshArtifacts(current: Thread, ids: string[], { requireFiles =
 
 function updateInbox(items: ActionRequest[]) {
   inbox = items;
+  locateActions(items);
   if (!document.querySelector("#nav-items")) return;
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>("#nav-items button") : null;
   const cmd = focused?.dataset.cmd;
@@ -1093,6 +1177,7 @@ function pruneCopyTexts() {
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
+  for (const run of current.runs.values()) trackRun(run);
   const log = $("#chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   const oldHeight = log.scrollHeight;
@@ -1589,6 +1674,7 @@ async function perform(button: HTMLButtonElement) {
       inboxVersion++;
       thread = undefined;
       inbox = [];
+      clearActivity();
       drafts.clear();
       pendingDispatches.clear();
       pendingBotCreations.clear();
@@ -2320,6 +2406,7 @@ window.addEventListener("hashchange", navigateFromHash);
 void start();
 
 window.addEventListener("pagehide", () => {
+  clearActivity();
   clearTimeout(thread?.liveStepTimer);
   thread?.events?.close();
   inboxFeed?.close();

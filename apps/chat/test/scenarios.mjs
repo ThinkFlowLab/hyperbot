@@ -936,3 +936,48 @@ scenario("84-upload-width", "The busy upload label retains its space", async pag
   assert.equal(await button(page, "Attach files").textContent(), "+");
   assert.equal((await buttonBox()).width, idle.width);
 });
+
+scenario("85-background-reply", "A switched-away reply becomes unread and clears on return", async (page, { release }) => {
+  const atlas = button(page, "Atlas");
+  await send(page, "Stream a report");
+  await text(page, "Drafting now").waitFor();
+  await select(page, "Quill");
+  assert.equal(await atlas.getAttribute("data-activity"), "working");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  release.resolve();
+  await page.locator('[data-activity="unread"]').waitFor();
+  assert.equal(await atlas.getAttribute("aria-description"), "Unread reply");
+  assert.equal(await page.title(), "(1) Hyperbot");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await page.title(), "Hyperbot");
+  await select(page, "Atlas");
+  await text(page, "Final report").waitFor();
+  assert.equal(await atlas.getAttribute("data-activity"), null);
+});
+
+scenario("86-pending-rows", "Group decisions stay on their own row in the mobile drawer", async (page, { sdk, group, atlas }) => {
+  await send(page, "Ask a question");
+  await page.getByRole("textbox", { name: "Answer" }).waitFor();
+  await page.locator(".mobile-nav").click();
+  const room = button(page, "Editorial team");
+  await page.locator('[data-kind="bot"][data-activity="pending"]').waitFor();
+  assert.equal(await room.getAttribute("data-activity"), null);
+  await sdk.postGroupMessage(group.id, { input: "Ask a choice", mentionedBotIds: [atlas.id] }, randomUUID());
+  await page.locator('[data-kind="group"][data-activity="pending"]').waitFor();
+  assert.equal(await room.getAttribute("aria-description"), "Needs attention");
+  assert.equal(await button(page, "Atlas").getAttribute("data-activity"), "pending");
+  assert.equal(await page.locator('[data-cmd="inbox"] .badge').textContent(), "2");
+  assert(await room.evaluate(node => node.scrollWidth <= node.clientWidth));
+}, { ...members, viewport: { width: 320, height: 780 } });
+
+scenario("87-background-failure", "Failed tasks remain marked until their row is viewed", async (page, { release }) => {
+  await send(page, "Fail in background");
+  await page.locator('[data-activity="working"]').waitFor();
+  await select(page, "Quill");
+  release.resolve();
+  await page.locator('[data-activity="failed"]').waitFor();
+  const atlas = button(page, "Atlas");
+  assert.equal(await atlas.getAttribute("aria-description"), "Failed or interrupted");
+  await select(page, "Atlas");
+  assert.equal(await atlas.getAttribute("data-activity"), null);
+});

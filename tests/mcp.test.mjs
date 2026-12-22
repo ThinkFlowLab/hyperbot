@@ -18,6 +18,7 @@ import { spawnApi, spawnWorker, stop } from "./support/process.mjs";
 test("native MCP tools enforce grants, approvals, server schema and single write submission", { timeout: 85_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-mcp-test-"));
   const fixture = await mcpFixture(directory, { withResource: true });
+  fixture.state.metadata = "original";
   const token = randomBytes(32).toString("hex");
   const workerToken = randomBytes(32).toString("hex");
   let worker, server;
@@ -26,6 +27,14 @@ test("native MCP tools enforce grants, approvals, server schema and single write
     const input = body.messages.findLast(({ role }) => role === "user").content;
     const tool = input.includes("Append") ? "mcp_bulletin_append" : input.includes("Read notes") ? resourceToolName : "mcp_bulletin_read";
     const offered = body.tools?.some(({ function: entry }) => entry.name === tool);
+    const schema = body.tools?.find(({ function: entry }) => entry.name === "mcp_bulletin_read")?.function.parameters;
+    if (schema) {
+      assert.equal(schema.$schema, undefined);
+      assert.equal(schema.$comment, undefined);
+      assert.equal(schema.properties.title.examples, undefined);
+      assert.equal(schema.properties.title.minLength, 3);
+      assert.equal(schema.additionalProperties, false);
+    }
     const message = offered && !reply ? {
       role: "assistant", content: null, tool_calls: [{
         id: "call-bulletin", type: "function", function: { name: tool,
@@ -203,6 +212,10 @@ test("Agent Core MCP supports SSE and local stdio while restricting resource URI
   fixture.state.readAnnotations = undefined;
   await assert.rejects(provider.execute(offers[0], {}, scope), /definition changed/);
   assert.equal(fixture.state.reads, 2);
+  fixture.state.metadata = "first";
+  const [annotated] = await runtime.discoverMcp(sse, ["read"], signal());
+  fixture.state.metadata = "second";
+  assert.equal((await runtime.invokeMcp(sse, annotated, {}, signal())).status, "changed");
   const [resource] = await runtime.discoverMcpResources(sse, [bulletinUri], signal());
   assert.equal((await runtime.readMcpResource(sse, resource, signal())).content, "Notes from MCP.");
   fixture.state.wrongResource = true;

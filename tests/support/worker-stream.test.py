@@ -16,6 +16,18 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    def test_split_markers_keep_visible_text(self):
+        self.assertEqual(worker.visible_text("ok</DS"), "ok")
+        for hidden in ("</DSML invoke>", "<｜DSML｜function_calls><｜DSML｜invoke name='x'>secret"
+                       "</｜DSML｜invoke></｜DSML｜function_calls>", "<tool_call>secret</tool_call>"):
+            text = "2 < 3" + hidden + "<div>ok</div>"
+            for index in range(len(text) + 1):
+                output = worker.StepOutput()
+                output.append(text[:index])
+                output.append(text[index:])
+                self.assertEqual("".join(piece for piece, _ in output.parts), "2 < 3<div>ok</div>")
+            self.assertEqual(worker.visible_text(text), "2 < 3<div>ok</div>")
+
     def test_static_prompt_and_gated_turn_context(self):
         names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
                  "sandbox_bash", "spawn_agent", "read_artifact"]
