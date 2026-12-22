@@ -171,3 +171,30 @@ export function migrateScheduleChecks(db: Sqlite): void {
     PRAGMA user_version = 79;
   `));
 }
+
+// SQLite requires a table rebuild to extend a CHECK constraint. Keep row order
+// for trajectory replay and leave referencing actions and images in place.
+export function migrateSkippedTools(db: Sqlite): void {
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      const owned = db.all<{ sql: string }>(`SELECT sql FROM sqlite_schema WHERE tbl_name = 'tool_calls'
+        AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY rowid`);
+      db.exec(`CREATE TABLE updated_calls (
+        id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL REFERENCES runs(id),
+        continuation TEXT NOT NULL, interrupt_id TEXT NOT NULL, model_call_id TEXT NOT NULL, name TEXT NOT NULL,
+        version TEXT NOT NULL, parameters TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('ready', 'pending',
+        'executing', 'complete', 'denied', 'failed', 'unknown', 'skipped')), content TEXT, binding TEXT,
+        attempt INTEGER NOT NULL CHECK (attempt >= 0), effect TEXT CHECK (effect IN ('read', 'write', 'user_input',
+        'desktop', 'handoff')), host_approval INTEGER NOT NULL DEFAULT 0 CHECK(host_approval IN (0, 1)),
+        memory_refs TEXT CHECK(json_valid(memory_refs)), UNIQUE (run_id, attempt, interrupt_id), UNIQUE (run_id, attempt,
+        model_call_id) ) STRICT;
+        INSERT INTO updated_calls SELECT * FROM tool_calls ORDER BY rowid;
+        DROP TABLE tool_calls;
+        ALTER TABLE updated_calls RENAME TO tool_calls;`);
+      for (const { sql } of owned) db.exec(sql);
+      if (db.get("PRAGMA foreign_key_check")) throw new Error("Broken references during tool call upgrade");
+      db.exec("PRAGMA user_version = 80");
+    });
+  } finally { db.exec("PRAGMA foreign_keys = ON"); }
+}

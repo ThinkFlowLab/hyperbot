@@ -712,3 +712,74 @@ test("connector tools reject groups, automation and stale scopes without creatin
   await assert.rejects(gateway.execute(list, {}, scope), /Private Bot chat/);
   assert.equal(calls, 0);
 });
+
+test("discovery uses audited reads, bounded connector diagnostics and conservative writes", async t => {
+  const store = new Store(":memory:");
+  const other = "GITHUB_GET_OR_CREATE_KEY";
+  const reads = [read, "GITHUB_GET_AN_ISSUE", "GITHUB_LIST_REPOSITORY_ISSUES"];
+  const transport = {
+    async resolveToolkitAuth() { return publicConnectorAuthConfigId; },
+    async listToolkitTools() { return [...reads, write, other]; },
+    async loadTool() { return { toolkit: "github", description: "Test", parameters: { type: "object" } }; },
+    async execute(_, tool) {
+      if (tool === read) throw Object.assign(new Error(secret), { status: 403, code: secret });
+      if (tool === reads[1]) throw Object.assign(new Error(secret), { code: "ETIMEDOUT" });
+      if (tool === write) throw Object.assign(new Error(secret), { response: { status: 502 } });
+      throw Object.assign(new Error(secret), { status: secret });
+    },
+  };
+  const url = new URL("http://127.0.0.1");
+  const connector = new ComposioProvider(store, transport, new Map(), url, undefined, undefined, true);
+  const app = createApi({ store, token: ownerToken, connector, memories: store, retriever: new KeywordMemories(),
+    compressor: new RecentTurns(), runtime: {
+      async execute({ runId, input, tools }) {
+        assert(tools.some(tool => tool.name === input));
+        return { protocol: 1, runId, continuation: "fixture", tools: [
+          { interruptId: "test", callId: "test", name: input, parameters: {} },
+        ] };
+      },
+      async resume(runId, _, replies) { return { protocol: 1, runId, output: replies[0].content }; },
+    } });
+  t.after(() => app.close());
+  const diagnostics = [];
+  store.observeRuns(event => diagnostics.push(event));
+  const client = new HyperbotClient(await app.listen({ port: 0, host: "127.0.0.1" }), ownerToken);
+  const link = await client.connectToolkit("github");
+  const { connectionId } = await client.connectionLinkStatus(link.id);
+  const bot = await client.createBot("Reader", "Use the requested GitHub tool.");
+  const policy = new Map([["github", { authConfigId: publicConnectorAuthConfigId, tools: { [read]: "write" } }]]);
+  const restricted = new ComposioProvider(store, transport, policy, url, undefined, undefined, true);
+  const legacy = await restricted.toolDefinition(store.connections.account(connectionId), read, {});
+  assert.equal(legacy.effect, "write");
+  const old = await client.createBot("Old", "Keep my approval requirement.");
+  store.connections.registerGrant(connectionId, old.id, null, legacy, {});
+  const oldRun = await client.createRun(old.id, read, randomUUID());
+  let pending;
+  const wait = AbortSignal.timeout(5000);
+  while (!(pending = (await client.listActions(oldRun.id))[0])) await sleep(20, undefined, { signal: wait });
+  assert.equal(pending.kind, "approval");
+  await client.resolveAction(pending.id, { decision: "deny" });
+  for (const tool of [...reads, write, other]) {
+    const grant = await client.grantConnection(connectionId, { botId: bot.id, tool });
+    assert.equal(grant.effect, reads.includes(tool) ? "read" : "write");
+  }
+  for (const [i, name] of reads.entries()) {
+    const { id } = await client.createRun(bot.id, name, randomUUID());
+    const result = await client.waitForRun(id, undefined, AbortSignal.timeout(5000));
+    assert.equal(result.state, "succeeded");
+    const receipt = JSON.parse(result.output);
+    assert.equal(receipt.error, "tool_read_failed");
+    assert.equal(receipt.upstream_code, ["403", "timeout", "upstream_failure"][i]);
+    assert(!result.output.includes(secret));
+  }
+  const { id } = await client.createRun(bot.id, write, randomUUID());
+  const signal = AbortSignal.timeout(5000);
+  let action;
+  while (!(action = (await client.listActions(id))[0])) await sleep(20, undefined, { signal });
+  await client.resolveAction(action.id, { decision: "approve" });
+  assert.equal((await client.waitForRun(id, undefined, signal)).error, "tool_outcome_unknown");
+  assert(diagnostics.some(e => e.code === "connector_http_403"));
+  assert(diagnostics.some(e => e.code === "connector_timeout"));
+  assert(diagnostics.some(e => e.code === "connector_http_502" && e.runId === id));
+  assert(!JSON.stringify(diagnostics).includes(secret));
+});

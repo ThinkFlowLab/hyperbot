@@ -4,7 +4,7 @@ import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrat
   type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
 import type { AgentRuntime, ArtifactStore, BoundToolCatalogEntry, ExecutionTarget, MemoryRetriever, MemoryStore, ResolveRunHooks,
   SteeringPolicy, ToolResult, ToolScope } from "@hyperbot/core";
-import { ContinuationUnavailable, KeywordMemories, maxDownloadedArtifactBytes, ToolNotDispatched, ToolReadFailed,
+import { ConnectorFailure, ContinuationUnavailable, KeywordMemories, maxDownloadedArtifactBytes, ToolNotDispatched, ToolReadFailed,
   WorkerInterrupted, WorkerUnavailable } from "@hyperbot/core";
 import { withDeadline } from "@hyperbot/runtime";
 import { isContextStrategy, isStandaloneGreeting, type ContextBuilder } from "./context.js";
@@ -926,6 +926,7 @@ export class Queue {
         throw error;
       }
       if (offer.definition.effect === "write" || offer.definition.effect === "desktop") {
+        if (error instanceof ConnectorFailure) this.report(error, run.id, error.diagnostic, "tool");
         this.store.finishTool(call.id, "unknown", "The tool outcome is unknown. Do not retry automatically.");
         throw new UnknownToolOutcome();
       }
@@ -936,7 +937,7 @@ export class Queue {
         }));
         return "complete";
       }
-      this.report(error, run.id, "tool_execution_failed", "tool");
+      this.report(error, run.id, error instanceof ConnectorFailure ? error.diagnostic : "tool_execution_failed", "tool");
       this.store.finishTool(call.id, "failed", JSON.stringify({
         error: "tool_read_failed", message: "The tool could not complete.", next: "Try an alternate granted tool or a more specific query. Explain any remaining blocker.",
         ...(error instanceof ToolReadFailed && {
