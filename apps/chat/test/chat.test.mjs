@@ -268,6 +268,26 @@ test("an application group answers without a mention and hands off to a teammate
   await page.getByLabel("Access key").fill(accessKey);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Routing room", exact: true }).click();
+  const trigger = page.locator("#mentions > summary");
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    await trigger.click();
+    const card = page.getByRole("group", { name: "Choose bots to respond" });
+    await card.waitFor();
+    const panel = await card.boundingBox();
+    const button = await trigger.boundingBox();
+    const legend = await card.locator("legend").boundingBox();
+    assert.ok(legend.y >= panel.y + 6 && Math.abs(panel.x - button.x) < 1);
+    assert.ok(panel.x + panel.width <= width);
+    assert.equal(button.height, (await page.locator("#attach-files").boundingBox()).height);
+    const last = await card.locator("label").last().boundingBox();
+    assert.ok((await card.getByText("Done").boundingBox()).y >= last.y + 6);
+    await card.getByText("Done").focus();
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+    assert.ok(await trigger.evaluate(el => document.activeElement === el));
+  }
+  await page.setViewportSize({ width: 1280, height: 780 });
   await message(page, "Who can help?");
   const publishedText = page.locator("[data-message-id] > .message-text");
   await publishedText.filter({ hasText: /^Ready to continue\.$/ }).waitFor();
@@ -1824,4 +1844,48 @@ test("Chat shows private specialist progress across reload and one final answer"
   } finally { release.resolve(); }
   await page.getByText("The report is ready.", { exact: true }).waitFor();
   assert.equal(await page.getByText("Private finding").count(), 0);
+});
+
+test("Chat explains truncated tool JSON without executing the partial write", { timeout: 35000 }, async t => {
+  const upstream = await startFakeModel(t, (body, response) => {
+    if (upstream.requests.length > 1) return modelReply(response, body,
+      { role: "assistant", content: "Incomplete sentence" }, { id: randomUUID(), model: "fixture", finishReason: "length" });
+    modelReply(response, body, { role: "assistant", content: null, tool_calls: [{
+      id: "partial", type: "function", function: { name: "save_text_artifact", arguments: '{"format":"text","text":"unfinished' },
+    }] }, { id: randomUUID(), model: "fixture", finishReason: "length",
+      usage: { prompt_tokens: 47, completion_tokens: 8192, total_tokens: 8239 } });
+  });
+  const database = join(await testDirectory(t, "chat-truncated-"), "state.sqlite");
+  const { server, client } = await launchStack(t, { model: { name: "fixture", url: upstream.url }, database,
+    tokens: { api: adminToken } });
+  const bot = await client.createBot("Writer", "Create files.", { enabledTools: ["save_text_artifact"] });
+  const conversation = await client.createConversation(bot.id);
+  const run = await client.sendMessage(conversation.id, "Save a long report.", randomUUID());
+  const done = await client.waitForRun(run.id, undefined, t.signal);
+  assert.equal(done.lastModelFailure, "output_truncated");
+  assert.equal(done.state, "failed");
+  assert.deepEqual(await client.listActions(run.id), []);
+  assert.deepEqual(await client.listArtifacts(run.id), []);
+  const chat = createChatApp({ baseUrl: server.address, credential: adminToken, accessKey });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(await chat.listen({ host: "127.0.0.1", port: 0 }) + `/#bot/${bot.id}/${conversation.id}`);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByText(/output limit.*smaller parts/).waitFor({ timeout: 5000 });
+  assert.doesNotMatch(await page.locator("body").innerText(), /unfinished/);
+  assert.equal(upstream.requests.length, 1);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    const row = db.prepare("SELECT usage FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent'").get(run.id);
+    const usage = JSON.parse(row.usage);
+    assert.equal(usage.reason, "output_truncated");
+    assert.equal(usage.output_tokens, 8192);
+  } finally { db.close(); }
+  const next = await client.sendMessage(conversation.id, "Write a paragraph.", randomUUID());
+  const partial = await client.waitForRun(next.id, undefined, t.signal);
+  assert.deepEqual([partial.state, partial.lastModelFailure], ["failed", "output_truncated"]);
 });

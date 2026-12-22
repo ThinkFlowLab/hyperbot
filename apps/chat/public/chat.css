@@ -25,7 +25,7 @@ h1, h2, h3, p, ul { margin: 0; }
 [hidden] { display: none !important; }
 button, input, textarea, select { font: inherit; }
 button, .button, select, summary { cursor: pointer; }
-button, .button, select {
+button, .button, select, #mentions summary {
   border: 1px solid var(--border);
   border-radius: 9px;
   min-height: 37px;
@@ -196,9 +196,14 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .composer-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px; }
 #mention-controls { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .85rem; }
 #mentions { position: relative; }
-#mentions summary { border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
-.mention-list { position: absolute; left: 0; bottom: calc(100% + 7px); z-index: 2; width: min(235px, 75vw); padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: white; box-shadow: 0 8px 22px #26283d23; }
-.mention-list label { display: flex; align-items: center; gap: 4px; padding: 5px 0; }
+#mentions summary { display: flex; align-items: center; list-style: none; }
+#mentions summary::-webkit-details-marker { display: none; }
+#mentions summary:hover { background: var(--soft); }
+.mention-list { margin: 0; min-width: 0; max-height: 48dvh; overflow: auto; position: absolute; left: 0; bottom: calc(100% + 7px); z-index: 2; width: min(235px, 75vw); padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: white; box-shadow: 0 8px 22px #26283d23; }
+.mention-list legend { float: left; width: 100%; padding: 0 0 6px; font-weight: 600; }
+.mention-list label { clear: both; display: flex; align-items: center; gap: 8px; padding: 5px 0; overflow-wrap: anywhere; }
+.mention-list input { margin: 0; flex: none; }
+.mention-list button { margin-top: 8px; }
 .mention-preview { color: #4f3daf; overflow-wrap: anywhere; }
 .handoff-select { display: flex; gap: 5px; align-items: center; }
 
@@ -658,3 +663,4 @@ dialog.trajectory-sheet { width: min(960px, calc(100vw - 24px)); }
   .trajectory-inspector-pane .inspector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wf-rows { max-height: none; }
 }
+form[data-grant] [data-presets] { display: grid; gap: 6px; font-size: .87rem; }

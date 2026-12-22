@@ -231,6 +231,7 @@ class CacheUsageRail(DeepAgentRail):
     def __init__(self, context):
         super().__init__()
         self.host = context.ports.budget
+        self.control = context.binding.control
         self.session = context.session
         self.prefix = context.extras.get(CACHE_USAGE)
         self.request, self.spec, _, grant, resumed = context.extras[HOST_HISTORY]
@@ -251,6 +252,11 @@ class CacheUsageRail(DeepAgentRail):
                 **measured_cache(getattr(ctx.inputs.response, "usage_metadata", None)),
                 "prefix": prefix_shape(self.request, ctx.inputs.messages, ctx.inputs.tools),
             }
+
+            if getattr(ctx.inputs.response, "finish_reason", None) == "length":
+                # Preserve token accounting and stop before dispatching incomplete arguments.
+                self.host.usage_details[call]["reason"] = "output_truncated"
+                self.control.mark_fatal(RuntimeError("output_truncated"))
 
     async def on_model_exception(self, ctx):
         call = ctx.extra.get("_persistent_model_call_id")
@@ -332,7 +338,7 @@ class HostPorts:
     async def report(self, execution, model_call_id, usage):
         details = self.usage_details.pop(model_call_id, {})
         receipt = usage.model_dump(mode="json")
-        if usage.status == "known" and "reason" not in details:
+        if usage.status == "known":
             receipt.update(details)
         elif usage.status == "unknown" and "reason" in details:
             receipt["reason"] = details["reason"]
