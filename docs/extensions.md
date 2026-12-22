@@ -529,6 +529,10 @@ Replace the `agent-context` plugin to supply a `ContextCompressor`. Declare `age
 
 Enable automatic capture for a Bot in its settings or through `client.setMemoryCapture(botId, true)`. Fresh personal and full-local launchers enable automatic capture for private Bots. Existing installations and standalone servers retain their previous opt-in settings. Under **Settings → Memory → My private Bots**, pause capture globally or save a preference explicitly for your private Bots. The bundled worker uses Agent Core’s `LongTermMemoryExtractor` for qualifying owner messages after their runs succeed. The host screens the message for likely credentials before sending candidates, uses validated evidence indices to retain the owner’s original text and checks authorization again before writing, and records the source run. Group messages, automations, attachment and quote messages, and existing history stay outside capture. The SQLite adapter deduplicates captured preferences and keeps a fingerprint when one is deleted. A custom memory store must implement `captureMemories` with its own idempotency receipt to run capture.
 
+## HTML downloads
+
+Enable `save_text_artifact` and ask the Bot to save an HTML report. The tool accepts `format: "html"` with up to 24,000 characters and requests approval before saving. Chat offers a UTF-8 `.html` download as `application/octet-stream` with no inline preview. Review the source before opening a downloaded file in a browser.
+
 ## PowerPoint file generation
 
 Load [the example PPTX extension](../examples/pptx-plugin.mjs) in your profile, or run the API with `HYPERBOT_PROFILE=examples/pptx.profile.json` after building the workspace. Enable `generate_pptx` under the Bot's tools. The `@hyperbot/pptx` plugin contributes a structured write tool to Jiuwen Agent Core. It takes a cover title, a filename, and content slides with optional speaker notes.

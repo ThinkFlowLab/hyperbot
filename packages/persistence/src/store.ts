@@ -2160,6 +2160,8 @@ export class Store implements MemoryStore {
     if (this.db.get("SELECT 1 FROM runs WHERE id = ? AND memory_command = 1", runId)) return undefined;
     if (hosted) return { botId: run.botId, userId: run.ownerId, message: hosted.input };
     if (!run.conversationId || !run.originMessageId) return undefined;
+    // Capture only the original standalone request. Steering is run context,
+    // and a quote can embed another speaker or depend on an attachment.
     const message = this.conversations.message(run.conversationId, run.originMessageId);
     if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.artifacts?.length || message.replyTo) return undefined;
     return { botId: run.botId, userId: run.ownerId, message: message.text };

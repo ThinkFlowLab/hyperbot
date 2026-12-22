@@ -146,12 +146,12 @@ const textTools = [
     },
   },
   {
-    name: "save_text_artifact", version: "1", description: "Request approval to save a requested plain-text or Markdown file. Report that it was saved only after this tool confirms success.", effect: "write",
+    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, Markdown or HTML file. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. Report that it was saved only after this tool confirms success.", effect: "write",
     parameters: {
       type: "object", properties: {
         name: { type: "string", minLength: 1, maxLength: 120 },
         text: { type: "string", minLength: 1, maxLength: 24_000 },
-        format: { type: "string", enum: ["text", "markdown"] },
+        format: { type: "string", enum: ["text", "markdown", "html"] },
       }, required: ["name", "text", "format"], additionalProperties: false,
     },
   },
@@ -163,6 +163,14 @@ export class LocalTextTools implements ToolProvider {
   async execute(name: string, parameters: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     context.signal.throwIfAborted();
     if (name === "get_utc_time") return { content: new Date().toISOString() };
+    if (name === "save_text_artifact" && parameters.format === "html") {
+      const stem = (parameters.name as string).trim().replace(/\.html?$/i, "").slice(0, 115).toWellFormed();
+      // Keep active content out of the preview and inline image routes.
+      return {
+        content: "The user approved saving this HTML download. Confirm delivery without repeating the source.",
+        artifact: { name: (stem || "report") + ".html", text: parameters.text as string, mediaType: "application/octet-stream" },
+      };
+    }
     if (name === "save_text_artifact") return {
       content: "The user approved saving this file.",
       artifact: {
