@@ -200,6 +200,12 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .mentioned { color: var(--focus); font-weight: 700; margin-right: 8px; }
 .older { margin: 0 auto 20px; display: block; }
 .empty { min-height: min(40vh, 350px); display: flex; padding: 28px; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: var(--muted); text-align: center; }
+.draft-starters { display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; margin-top: 6px; }
+.draft-starters button { min-height: 38px; border-radius: 22px; background: var(--paper); font-weight: 550; }
+.draft-starters button:hover { background: var(--soft); }
+#workspace:has(#message-text:is(:disabled, :not(:placeholder-shown))) .draft-starters,
+#workspace:has(#mentions) .draft-starters [data-cmd="members"],
+#workspace:not(:has(#mentions)) .draft-starters [data-cmd="pick-mentions"] { display: none; }
 .empty h2 { color: var(--ink); font-size: 1.13rem; }
 .empty .avatar { width: 49px; height: 49px; flex-basis: 49px; font-size: 1.2rem; }
 .run-card, .action-card {
