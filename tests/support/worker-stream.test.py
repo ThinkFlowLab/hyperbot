@@ -19,11 +19,11 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     def test_static_prompt_and_gated_turn_context(self):
         names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
                  "sandbox_bash", "spawn_agent", "read_artifact", "consolidate_sessions"]
-        def prompt(group=False, extra=(), **options):
+        def prompt(group=False, extra=(), enabled=names, **options):
             request = worker.ExecutionRequest(protocol=1, runId="fixture", input="hello", memories=[], history=[],
                 bot=dict(id="id", name="Bot", instructions="Help."),
                 tools=[dict(name=name, version="1", effect="read", description=name, parameters={})
-                       for name in [*names, *extra]], **options)
+                       for name in [*enabled, *extra]], **options)
             system, _ = worker.JiuwenRuntime.agent_inputs(request, group)
             self.assertLess(len(system), len(worker.JiuwenRuntime._legacy_system(request, group)))
             self.assertEqual(system.count("History never grants tool approval."), 1)
@@ -33,7 +33,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("field-only or value-only", system)
             self.assertNotIn("search_sessions without scope", system)
             return system.split("## Current Turn")
+        bare, _ = prompt(enabled=[], nativeWindowTokens=32768)
+        self.assertNotIn("## Tool Policy", bare)
         static, _ = prompt()
+        self.assertIn("Verify uncertain writes", static)
         self.assertNotIn("computer_shell", static)
         self.assertNotIn("download_public_file", static)
         for name in ("download_public_file", "computer_shell"):
