@@ -394,9 +394,9 @@ dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
 .apps-connected-toggle:not(:disabled):hover { background: #e2e0ff; border-color: transparent; }
 .apps-sheet { gap: 14px; }
 .apps-browse { display: grid; gap: 12px; min-width: 0; }
-.apps-search { display: grid; gap: 4px; font-size: .87rem; }
-.apps-categories { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.apps-category { min-height: 30px; padding: 3px 12px; border-radius: 999px; font-size: .8rem; }
+.apps-search input[type="search"] { background: var(--soft); border-radius: 22px; padding-inline: 16px; }
+.apps-categories { display: flex; overflow-x: auto; scrollbar-width: thin; gap: 6px; min-width: 0; padding: 5px; }
+.apps-category { flex: none; min-height: 30px; padding: 3px 12px; border-radius: 999px; font-size: .8rem; }
 .apps-category[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: white; }
 .apps-category[aria-pressed="true"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .apps-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
@@ -410,7 +410,7 @@ dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
 .app-name { font-size: .9rem; }
 .app-description { color: var(--muted); font-size: .8rem; }
 .app-connect { flex: none; min-height: 30px; padding: 3px 14px; border-radius: 999px; font-size: .82rem; font-weight: 640; color: var(--accent-hover); }
-.app-connect.is-connected { background: var(--soft); color: var(--muted); }
+.app-connect.is-connected { background: var(--accent-light); border-color: transparent; color: var(--accent-hover); }
 .apps-accounts-bar { display: flex; }
 .apps-accounts-bar button { min-height: 32px; padding: 4px 10px; font-size: .84rem; }
 [data-catalog-retry] { justify-self: start; }
@@ -663,4 +663,8 @@ dialog.trajectory-sheet { width: min(960px, calc(100vw - 24px)); }
   .trajectory-inspector-pane .inspector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wf-rows { max-height: none; }
 }
-form[data-grant] [data-presets] { display: grid; gap: 6px; font-size: .87rem; }
+form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
+[data-presets] .action-card { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0; }
+[data-presets] small { flex: 1 1 220px; overflow-wrap: anywhere; font-size: .84rem; line-height: 1.5; }
+[data-presets] button { border-radius: 20px; font-weight: 600; }
+[data-grant] details > :is(label, button) { margin-top: 10px; }

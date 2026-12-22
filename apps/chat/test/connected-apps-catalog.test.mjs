@@ -55,7 +55,7 @@ async function fixture(t, { discovery = true } = {}) {
     }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true);
   } else {
     connector = new ComposioProvider(store, remote, readConnectorPolicy(JSON.stringify({
-      gmail: { authConfigId: "fixture-gmail", tools: { GMAIL_FETCH_EMAILS: "read" } },
+      gmail: { authConfigId: "fixture-gmail", tools: { GMAIL_FETCH_EMAILS: "read", GMAIL_LIST_THREADS: "read", GMAIL_SEND_EMAIL: "write" } },
       github: { authConfigId: "fixture-github", tools: { GITHUB_GET_A_REPOSITORY: "read" } },
       google_calendar: { authConfigId: "fixture-calendar", tools: { GOOGLE_CALENDAR_LIST_EVENTS: "read" } },
     })), new URL("http://127.0.0.1"));
@@ -172,13 +172,15 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await state.applyLink();
   await panel.getByRole("button", { name: "Refresh after authorizing" }).click();
   await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
-  await row(panel, "github").getByRole("button", { name: "Connected: GitHub" }).waitFor();
-  assert.equal(await row(panel, "github").locator("[data-connect-app]").isDisabled(), true);
+  await panel.getByRole("button", { name: /Grant repository and issue reads/ }).waitFor();
+  await panel.getByRole("button", { name: "Back to apps" }).click();
+  await row(panel, "github").getByRole("button", { name: "Manage GitHub" }).waitFor();
+  assert.equal(await row(panel, "github").locator("[data-connect-app]").isEnabled(), true);
   await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
 
   // Direct Connect on a no-auth app activates immediately.
   await row(panel, "hackernews").getByRole("button", { name: "Connect Hacker News" }).click();
-  await row(panel, "hackernews").getByRole("button", { name: "Connected: Hacker News" }).waitFor();
+  await row(panel, "hackernews").getByRole("button", { name: "Manage Hacker News" }).waitFor();
   assert.deepEqual(posted, [{ toolkit: "github" }, { toolkit: "hackernews" }]);
   assert.equal(await panel.getByRole("link", { name: "Open authorization page" }).count(), 0);
   await panel.locator("[data-show-accounts]").filter({ hasText: "2 connected" }).waitFor();
@@ -273,7 +275,9 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   const again = await openDialog(page);
   await catalogReady(again);
   await again.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
-  await row(again, "hackernews").getByRole("button", { name: "Connected: Hacker News" }).waitFor();
+  await row(again, "hackernews").getByRole("button", { name: "Manage Hacker News" }).click();
+  await again.getByRole("button", { name: "Grant suggested tools" }).waitFor();
+  assert.equal(posted.length, 2, "Manage never requests a new account");
   assert.deepEqual(errors, []);
 });
 
@@ -361,6 +365,7 @@ test("Connected apps catalog: slow catalog never blocks accounts and ?fresh=1 ke
 
 test("Connected apps catalog: static policy mode renders slug-only apps without descriptions or categories", { timeout: 90_000 }, async (t) => {
   const state = await fixture(t, { discovery: false });
+  const selected = await state.sdk.createBot("Bento", "Review messages.");
   const { page, errors } = await openBrowser(t);
   await signIn(page, state.address);
   const panel = await openDialog(page);
@@ -375,13 +380,28 @@ test("Connected apps catalog: static policy mode renders slug-only apps without 
   await search.fill("google calendar");
   assert.deepEqual(await shown(panel), ["google_calendar"]);
   await search.fill("");
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Bento", exact: true }).click();
+  await page.getByRole("heading", { name: "Bento", level: 1 }).waitFor();
+  await openDialog(page);
   await row(panel, "gmail").getByRole("button", { name: "Connect Gmail" }).click();
   await panel.getByRole("link", { name: "Open authorization page" }).waitFor();
   await state.applyLink();
-  await panel.getByRole("button", { name: "Refresh after authorizing" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
+  const enable = panel.getByRole("button", { name: "Grant email and thread lookup" });
+  await enable.waitFor();
+  await noOverflow(panel);
+  const [{ id }] = await state.sdk.listConnections();
+  assert.deepEqual(await state.sdk.listConnectionGrants(id), []);
+  await enable.click();
+  await panel.getByText("2 granted, 0 unchanged.").waitFor();
+  const grants = await state.sdk.listConnectionGrants(id);
+  assert.deepEqual(grants.map(g => g.tool).sort(), ["GMAIL_FETCH_EMAILS", "GMAIL_LIST_THREADS"]);
+  assert(grants.every(g => g.botId === selected.id && g.groupId === null));
+  await panel.getByRole("button", { name: "Back to apps" }).click();
   await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
-  await row(panel, "gmail").getByRole("button", { name: "Connected: Gmail" }).waitFor();
+  await row(panel, "gmail").getByRole("button", { name: "Manage Gmail" }).waitFor();
   await noOverflow(panel);
   assert.deepEqual(errors, []);
 });
