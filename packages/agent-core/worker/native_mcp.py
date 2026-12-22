@@ -117,9 +117,14 @@ class McpOperations:
             parameters = tool.inputSchema
             if parameters.get("type") != "object":
                 raise ValueError("Unsupported MCP tool schema")
+            read_only = tool.annotations is not None and tool.annotations.readOnlyHint is True
+            descriptor = [tool.name, description, parameters, tool.outputSchema]
+            if read_only:
+                descriptor.append({"readOnlyHint": True})
             selected[tool.name] = {
+                "readOnlyHint": read_only,
                 "name": tool.name, "description": description, "parameters": parameters,
-                "revision": revision([tool.name, description, parameters, tool.outputSchema]),
+                "revision": revision(descriptor),
             }
         return selected
 
