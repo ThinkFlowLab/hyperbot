@@ -50,7 +50,8 @@ async function fixture(t, { discovery = true, agent = runtime } = {}) {
       },
       async listToolkitTools(toolkit) {
         return toolkit === "github" ? ["GITHUB_LOOKUP", "GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
-          "GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_DELETE_A_REPOSITORY"] : [toolkit.toUpperCase() + "_LOOKUP"];
+          "GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_DELETE_A_REPOSITORY", "GITHUB_LIST_PULL_REQUESTS_FILES",
+          "GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST", "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST"] : [toolkit.toUpperCase() + "_LOOKUP"];
       },
     }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true);
   } else {
@@ -237,10 +238,15 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   const complete = githubAccount.getByRole("button", { name: "Granted · repository and issue reads" });
   await complete.waitFor();
   assert(await complete.isDisabled());
-  await githubAccount.getByRole("button", { name: /Grant issue comments/ }).click();
+  await githubAccount.getByRole("button", { name: /Grant issue comments .*top-level issue or PR/ }).click();
   await githubAccount.getByText("1 granted, 0 unchanged.", { exact: true }).waitFor();
   assert.deepEqual(await actual(), ["GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_GET_AN_ISSUE", "GITHUB_GET_A_REPOSITORY"]);
-  for (let count = 3; count; count--) {
+  await githubAccount.getByRole("button", { name: "Grant PR reviews and inline comments" }).click();
+  await githubAccount.getByText("3 granted, 0 unchanged.", { exact: true }).waitFor();
+  assert.deepEqual(await actual(), ["GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_GET_AN_ISSUE", "GITHUB_GET_A_REPOSITORY",
+    "GITHUB_LIST_PULL_REQUESTS_FILES", "GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST",
+    "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST"].sort());
+  for (let count = 6; count; count--) {
     const buttons = githubAccount.getByRole("button", { name: "Revoke tool" });
     await buttons.first().click();
     await buttons.nth(count - 1).waitFor({ state: "hidden" });
@@ -249,6 +255,14 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await githubAccount.getByText("Advanced", { exact: true }).click();
   await githubAccount.locator('select[name="tool"]:enabled').waitFor();
   assert.equal(toolRequests, 1);
+  const toolSearch = githubAccount.getByLabel("Find a tool");
+  await toolSearch.fill("comment review GITHUB");
+  await githubAccount.getByText("1 of 8 tools").waitFor();
+  assert.equal(await githubAccount.locator("option:checked", { hasText: "Create a review comment" }).count(), 1);
+  await toolSearch.press("Enter");
+  assert(await githubAccount.locator('select[name="tool"]').evaluate(el => el === document.activeElement));
+  await toolSearch.fill("");
+  assert.equal(await githubAccount.locator("[data-tool-id]").textContent(), "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST");
   await githubAccount.locator('select[name="tool"]').selectOption("GITHUB_GET_A_REPOSITORY");
   await githubAccount.getByLabel("Fixed arguments", { exact: false }).fill('{"repo":"example"}');
   await read.click();
