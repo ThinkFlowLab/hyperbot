@@ -1,6 +1,7 @@
 """Unit tests for native-reader boundaries without networking or credentials."""
 
 import asyncio
+import os
 from io import BytesIO
 from pathlib import Path
 import shutil
@@ -368,6 +369,29 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         with patch.object(loop, "getaddrinfo", new=AsyncMock(return_value=[good])):
             result = await resolver.resolve("example.com", 443)
         self.assertEqual([(item["host"], item["port"]) for item in result], [("8.8.8.8", 443)])
+
+    async def test_proxy_is_opt_in_and_checked_again_on_redirect(self):
+        loop = asyncio.get_running_loop()
+        def answer(address):
+            return (socket.AF_INET, socket.SOCK_STREAM, 0, "", (address, 443))
+        proxy = "http://127.0.0.1:8080"
+        env = {"HYPERBOT_WEB_PROXY": proxy, "HYPERBOT_WEB_PROXY_HOSTS": "example.test"}
+        url = "https://example.test/"
+        fake = answer("198.18.0.53")
+        with patch.dict(os.environ, env), patch.object(loop, "getaddrinfo", new=AsyncMock(return_value=[fake])) as dns:
+            with patch("aiohttp.ClientSession.get") as get:
+                response = get.return_value.__aenter__.return_value
+                response.status = 302
+                response.headers = {"Location": "https://other.example.test/"}
+                get.return_value.__aenter__.side_effect = [response, webpage_reader.NonPublicResolution()]
+                self.assertEqual((await read_webpage(url))["reason"], "non_public_resolution")
+                self.assertEqual(get.call_count, 2)
+                self.assertEqual(get.call_args_list[0].kwargs["proxy"], proxy)
+                self.assertIsNone(get.call_args_list[1].kwargs.get("proxy"))
+            self.assertEqual((await read_webpage("http://example.test/"))["reason"], "non_public_resolution")
+            for addresses in [[fake, answer("8.8.8.8")], [answer("10.0.0.1")], [fake, answer("127.0.0.1")]]:
+                dns.return_value = addresses
+                self.assertEqual((await read_webpage(url))["reason"], "non_public_resolution")
 
     def test_unsafe_targets_are_rejected_before_fetching(self):
         for address in ("127.0.0.1", "169.254.169.254", "224.0.0.9", "fe80::1", "::ffff:192.168.10.2"):

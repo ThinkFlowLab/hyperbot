@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, redirect_stdout
 import ipaddress
 from itertools import chain, groupby, islice
 import json
+import os
 from pathlib import Path
 import sys
 import socket
@@ -298,8 +299,47 @@ class PublicResponseError(ValueError):
         self.status = status
 
 
+async def page_proxy(url):
+    """Only an operator-selected HTTPS origin can use the trusted CONNECT proxy."""
+    proxy = os.getenv("HYPERBOT_WEB_PROXY")
+    hosts = {item.strip().lower() for item in os.getenv("HYPERBOT_WEB_PROXY_HOSTS", "").split(",")}
+    target = urlsplit(url)
+    host = target.hostname
+    if not proxy or target.scheme != "https" or host not in hosts:
+        return None
+    # Match the wire hostname exactly. Never delegate IP literals or a
+    # private/mixed local result to the proxy, even if a host was misconfigured.
+    if (not host.isascii() or "." not in host or not host[-1].isalpha()
+            or any(not (c.isalnum() or c in ".-") for c in host)):
+        raise NonPublicResolution()
+    endpoint = urlsplit(proxy)
+    if (endpoint.scheme != "http" or not endpoint.hostname or endpoint.username is not None
+            or endpoint.path not in ("", "/") or endpoint.query or endpoint.fragment):
+        raise ValueError("Invalid web proxy")
+    answers = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    ips = [ipaddress.ip_address(row[4][0]) for row in answers]
+    if not ips or not (all(public_address(str(ip)) for ip in ips)
+                       or all(ip in ipaddress.ip_network("198.18.0.0/15") for ip in ips)):
+        raise NonPublicResolution()
+    return proxy
+
+
 @asynccontextmanager
-async def public_response(url, timeout):
+async def page_request(session, url, use_proxy):
+    proxy = await page_proxy(url) if use_proxy else None
+    if proxy:
+        # Only the operator's proxy may resolve locally. Never reuse this
+        # connector for direct requests or forward cookies across redirects.
+        async with aiohttp.ClientSession(headers=session.headers, trust_env=False, auto_decompress=False) as client:
+            async with client.get(url, proxy=proxy, allow_redirects=False) as response:
+                yield response
+    else:
+        async with session.get(url, allow_redirects=False) as response:
+            yield response
+
+
+@asynccontextmanager
+async def public_response(url, timeout, *, use_proxy=False):
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
     async with asyncio.timeout(timeout), aiohttp.ClientSession(
         connector=connector, trust_env=False, auto_decompress=False,
@@ -307,7 +347,7 @@ async def public_response(url, timeout):
     ) as session:
         for redirects in range(4):
             public_url(url)
-            async with session.get(url, allow_redirects=False) as response:
+            async with page_request(session, url, use_proxy) as response:
                 if response.status in _REDIRECT and response.headers.get("Location") and redirects < 3:
                     url = urljoin(url, response.headers["Location"])
                     continue
@@ -326,7 +366,7 @@ async def read_webpage(url, extended=False):
     reason = "invalid_source"
     status_code = None
     try:
-        async with public_response(url, 12) as response:
+        async with public_response(url, 12, use_proxy=True) as response:
             content_type = response.headers.get("Content-Type", "").lower()
             reason = "unsupported_content"
             if not content_type:
