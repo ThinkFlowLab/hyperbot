@@ -457,7 +457,7 @@ test("native group handoff keeps scoped context and resumes after both processes
   const judging = requests.filter(({ stage }) => stage === "participation");
   const scoutCalls = requests.filter(({ stage }) => stage === "scout");
   const writerCalls = requests.filter(({ stage }) => stage === "writer");
-  assert(requests.some(({ stage }) => stage === "compaction"));
+  assert.equal(requests.filter(({ stage }) => stage === "compaction").length, 0);
   assert.equal(judging.length, 2);
   const contents = ({ body }) => body.messages.map(({ content }) => content).join("\n");
   assert(contents(scoutCalls[0]).includes(before));

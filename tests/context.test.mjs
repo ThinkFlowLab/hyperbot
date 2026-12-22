@@ -125,6 +125,7 @@ test("context strategies enforce the history budget, persist provenance, and pro
     await peer.postGroupMessage(group.id, { input: "Message after the task" }, randomUUID());
   } finally { groupGate.resolve(); }
   await finish(meeting.id);
+  assert.deepEqual((await client.runContext(meeting.id)).strategy, changed.strategy);
   assert.deepEqual((await client.runContext(meeting.id)).fragments, [{ kind: "source", sourceId: before.message.id }]);
   const meetingMessages = calls.at(-1).body.messages.map(({ content }) => content).join("\n");
   assert(meetingMessages.includes(before.message.text));

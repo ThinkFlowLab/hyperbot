@@ -577,7 +577,7 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id, 
     if ending.spec_fingerprint != spec.fingerprint():
         # A pre-telemetry continuation must match its entire original publication.
         def publications():
-            for original in (spec, legacy_spec()) if legacy_spec else (spec,):
+            for original in (spec, *legacy_spec()) if legacy_spec else (spec,):
                 yield original
                 rails = [rail for rail in original.rails or () if rail.type != CACHE_USAGE]
                 yield original.model_copy(update={"rails": rails or None})
