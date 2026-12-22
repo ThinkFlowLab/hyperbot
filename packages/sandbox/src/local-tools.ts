@@ -6,7 +6,10 @@ import { defaultLocalWorkspace, runLocalBash, type LocalBashMode } from "./local
 
 const modes = new Set<LocalBashMode>(["read-only", "workspace-write"]);
 
-const networkHint = "Outbound networking is disabled. For remote data use web_search, fetch_webpage or a connected app if available.";
+const networkHint = "Outbound networking is disabled. PATH=/usr/bin:/bin. HOME and TMPDIR point to the workspace. "
+  + "Host CLIs outside these system paths, user configuration, credentials and host environment tokens are unavailable. "
+  + "Do not probe for them. Use web_search or fetch_webpage for public data, or a granted connected-app tool. "
+  + "If no tool supports the action, explain the missing permission.";
 
 const localBash = {
   name: "local_bash",

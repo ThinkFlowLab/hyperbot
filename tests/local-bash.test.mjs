@@ -114,6 +114,9 @@ printf '%s\n' 'sha256:${"a".repeat(64)}'
   assert.equal(definition.effect, "read");
   assert.deepEqual(definition.parameters.properties.mode.enum, ["read-only", "workspace-write"]);
   assert.match(definition.description, /Outbound network.*disabled.*web_search.*fetch_webpage/);
+  assert.match(definition.description, /PATH=\/usr\/bin:\/bin.*HOME.*TMPDIR.*workspace/);
+  assert.match(definition.description, /host CLIs.*credentials.*tokens.*unavailable/i);
+  assert.match(definition.description, /do not probe.*granted.*missing permission/i);
 
   assert.equal(host.provider(sandboxRunnerService)?.id, "docker-task-sandbox");
   const scoped = host.collect(toolServices.scoped).find(({ owner }) => owner.id === "task-sandbox-tools");
@@ -164,6 +167,8 @@ test("model shell isolates runs, server data, environment and loopback", async t
   }
   assert.equal(first.exitCode, 0, first.stderr);
   assert.notEqual(first.stdout.trim(), process.cwd());
+  const paths = await run('printf "%s\\n" "$PATH" "$HOME" "$TMPDIR"');
+  assert.deepEqual(paths.stdout.trim().split("\n"), ["/usr/bin:/bin", first.stdout.trim(), first.stdout.trim()]);
   const result = await run("cat marker; echo $HYPERBOT_TEST_PYTHON; cat " + files.map(f => JSON.stringify(f)).join(" "));
   assert.equal(result.stdout, "here\n\n");
   assert.notEqual(result.exitCode, 0);
