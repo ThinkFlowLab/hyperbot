@@ -28,6 +28,7 @@ configure_log_config({"level": logging.CRITICAL + 1, "output": [], "interface_ou
 
 from openjiuwen.core.runner.callback import decorator as callback_decorator, framework as callback_framework
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
+from visible_reply import VisibleReply, visible_text
 from model_window import effective_window, model_window
 from history_prefix import fixed_cost
 from worker_protocol import HistoryCostReply
@@ -70,19 +71,21 @@ class WorkerBusy(Exception):
 
 class StepOutput:
     def __init__(self):
+        self.visible = VisibleReply()
         self.parts: list[tuple[str, bool]] = []
         self.length = 0
         self.updated = asyncio.Event()
 
     def append(self, text: str):
-        piece = text[:64_000 - self.length]
+        piece = self.visible.feed(text)[:64_000 - self.length]
         if piece:
             self.parts.append((piece, False))
             self.length += len(piece)
             self.updated.set()
 
     def opening(self, text: str):
-        if not self.parts:
+        text = visible_text(text)
+        if text and not self.parts:
             self.parts.append((text, True))
             self.updated.set()
 

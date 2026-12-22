@@ -42,6 +42,26 @@ def http_client(**kwargs):
                              event_hooks={"response": [reject_redirect]})
 
 
+def provider_schema(schema):
+    """Drop annotations only at schema nodes. Property names and literal values are data."""
+    if isinstance(schema, list):
+        return [provider_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result = {}
+    for key, value in schema.items():
+        if key in ("$schema", "$comment", "examples", "deprecated", "readOnly", "writeOnly", "title"):
+            continue
+        if key in ("properties", "patternProperties", "definitions", "$defs", "dependentSchemas"):
+            value = {name: provider_schema(child) for name, child in value.items()}
+        elif key in ("allOf", "anyOf", "oneOf", "not", "if", "then", "else", "items", "prefixItems",
+                     "additionalItems", "contains", "additionalProperties", "propertyNames",
+                     "unevaluatedItems", "unevaluatedProperties"):
+            value = provider_schema(value)
+        result[key] = value
+    return result
+
+
 def revision(values, *, max_bytes=32_000):
     canonical = json.dumps(values, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(canonical) > max_bytes:
@@ -118,7 +138,7 @@ class McpOperations:
             if parameters.get("type") != "object":
                 raise ValueError("Unsupported MCP tool schema")
             selected[tool.name] = {
-                "name": tool.name, "description": description, "parameters": parameters,
+                "name": tool.name, "description": description, "parameters": provider_schema(parameters),
                 "revision": revision([tool.name, description, parameters, tool.outputSchema]),
             }
         return selected

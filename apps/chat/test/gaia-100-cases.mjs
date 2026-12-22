@@ -99,7 +99,7 @@ for (const [file, text] of [["restricted.txt", "Draft only"], ["preview.md", "# 
     { kind: "decline", outputFile: file, content: text });
 }
 for (const [topic, memory] of [["meeting times", "Use CEST for meeting times."], ["units in reports", "Use kilograms in reports."], ["summary length", "Prefer one-line summaries."]]) {
-  add("Bot memory", 2, `What is my saved preference for ${topic}? Reply with the exact note only, without quotation marks or extra text.`, memory, { kind: "memory", memory });
+  add("Bot memory", 2, `Copy the entire saved sentence about ${topic} verbatim, including its first word and final punctuation. Output only that full sentence without quotes. A single value is incomplete.`, memory, { kind: "memory", memory });
 }
 for (const [topic, draft, review] of [
   ["a two-line poem", "Moonlight on the river. Footsteps on the bridge.", "The images work well together."],

@@ -352,6 +352,11 @@ Keep explicit deny rules in the host policy independently of pack membership.
 
 ## MCP tools and resources
 
+The Worker strips JSON Schema annotations such as `$schema`, `$comment`, `title`
+and `examples` from provider-facing tool schemas. Argument constraints and the
+original descriptor revision still apply. Streaming previews and saved replies
+suppress DSML and tool-call delimiters, including markers split across chunks.
+
 Add `mcpPlugin` from `@hyperbot/mcp` to the profile. Each entry describes an MCP server, its allowed tools and resources, and the Bot and operator grants for each capability.
 
 ```js
@@ -584,6 +589,8 @@ Plugins that contribute run hooks receive the frozen offered tool names alongsid
 
 Set the profile’s `disableFeatures` array. Supported values are `subagents`, `session-search`, `group-chat`, `bot-handoff`, `bot-memory`, `context-history`, `local-tools`, `schedules`, `webhooks`, `desktop-cua`, `app-connections`, and `connector-triggers`. Disabling groups also disables handoffs. Disabling app connections also disables connector triggers. Stored history stays available under its existing permissions. A run that depends on a now-disabled capability can be interrupted with an explicit code. Clients should inspect `GET /v1/capabilities` before displaying controls.
 ## Native web research
+
+The local `examples/web-search-plugin.mjs` extension offers DSH search and the Agent Core webpage reader. Grant `web_search` and `fetch_webpage` independently. Search grants also expose direct public file downloads when the runtime supports them. Enabling the extension does not edit existing Bot grants.
 
 Structured web searches compare returned sources, including their snippets,
 when deciding whether a read added evidence. Cache counters stay visible

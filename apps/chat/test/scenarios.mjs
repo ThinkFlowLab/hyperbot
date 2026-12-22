@@ -358,7 +358,7 @@ scenario("39-select-model", "A model choice persists on reopening settings", asy
 scenario("40-tool-toggle", "Disabling a Bot tool survives reopening settings", async (page) => {
   let settings = await setting(page);
   await tab(settings, "Tools").click();
-  const box = () => settings.getByRole("checkbox", { name: /^Ask the user/ });
+  const box = () => settings.getByRole("checkbox", { name: /^Ask for clarification/ });
   const changed = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/tools"));
   await box().uncheck();
   assert((await changed).ok());
@@ -806,8 +806,8 @@ scenario("78-tool-search", "Bot settings shows a clear no-results state and filt
   const search = settings.getByLabel("Find a tool");
   await search.fill("no such tool");
   await text(settings, "No matching tools.").waitFor();
-  await search.fill("ask the user");
-  await settings.getByRole("checkbox", { name: /Ask the user/ }).waitFor();
+  await search.fill("ask for clarification");
+  await settings.getByRole("checkbox", { name: /Ask for clarification/ }).waitFor();
   assert.equal(await settings.getByRole("checkbox", { name: /Get UTC time/ }).count(), 0);
 }, { ...narrow, screenshot: true });
 

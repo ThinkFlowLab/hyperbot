@@ -9,7 +9,7 @@ import { reviewGmail } from "./gmail.js";
 import { renderMarkdown } from "./markdown.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import { automations } from "./automation-settings.js";
-import { botAvatarUrl, botSettings, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
+import { botAvatarUrl, botSettings, toolTitle, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
 import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
 import { formatActiveStepBadge, formatActiveStepMeta, showTrajectory } from "./trajectory.js";
@@ -276,8 +276,8 @@ function drawNav() {
     <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
-      ${has("model-usage") ? '<button class="nav-item utility" data-cmd="usage" type="button"><span aria-hidden="true">∑</span>Model usage</button>' : ""}
-  ${has("run-trajectory") ? '<button class="nav-item utility" data-cmd="trajectory" type="button"><span aria-hidden="true">▤</span>Trajectory</button>' : ""}
+      ${has("model-usage") ? `<button class="nav-item utility" data-cmd="usage" type="button">${navIcon('M4 20V4m0 16h16 M9 16v-4m5 4V6m5 10V9')}Model usage</button>` : ""}
+      ${has("run-trajectory") ? `<button class="nav-item utility" data-cmd="trajectory" type="button">${navIcon('M3 5h8v3H3z M9 11h9v3H9z M15 17h6v3h-6z')}Trajectory</button>` : ""}
       ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
     `;
   paintActivity();
@@ -1415,11 +1415,6 @@ async function showGroupFiles(current: Thread) {
   };
 }
 
-const toolLabels: Record<string, string> = {
-  web_search: "Search the web", fetch_webpage: "Read public webpages",
-  ask_user: "Ask for clarification", save_text_artifact: "Save text files",
-};
-
 function newEntry(kind: "bot" | "group") {
   const bot = kind === "bot";
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
@@ -1428,7 +1423,7 @@ function newEntry(kind: "bot" | "group") {
     ${bot && overview.starterTools?.length ? `<fieldset class="starter-tools">
       <legend>Tools for this Bot</legend>
       ${overview.starterTools.map(name => `<label class="inline-form"><input type="checkbox" name="tool"
-        value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>${h(toolLabels[name] ?? name)}</label>`).join("")}
+        value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>${h(toolTitle(name))}</label>`).join("")}
       <small>Change these later in Settings → Tools.</small></fieldset>` : ""}
     ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
     <button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></form>`);
