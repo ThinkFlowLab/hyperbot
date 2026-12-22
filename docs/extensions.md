@@ -255,7 +255,7 @@ A downstream plugin can contribute a synchronous selector to `runHookServices.po
 
 Agent Core records a receipt for each admitted model call and reports tokens when the provider supplies them. Receipts include Agent execution, native context compaction and Bot memory extraction. Receipts store model and call metadata along with token counts. Chat shows current-month usage. Apps use `usage({ from, to, botId, groupBy })` for the submitting user and application scope and `runUsage(runId, attempt)` for a task in that scope. Dates are inclusive UTC days based on model-call admission. Groups include `bot`, `model`, `purpose` and `day`. Older runs retain existing token data in their run reports. Date-range totals use calls with a timestamp, which are recorded after the migration.
 
-Add `modelCapsPlugin` in a profile extension to set server, Bot and model limits. Daily and monthly model limits pool calls across Bots using that model ID, including private specialists. All matching limits apply. An attempt limit counts calls in that run attempt. Custom plugins provide `usageServices.policy` and select limits from the authorized model call scope.
+Add `modelCapsPlugin` in a profile extension to set server, Bot and model limits. Daily, weekly and monthly model limits pool calls across Bots using that model ID, including private specialists. All matching limits apply. An attempt limit counts calls in that run attempt. Custom plugins provide `usageServices.policy` and select limits from the authorized model call scope.
 
 ```ts
 import { modelCapsPlugin } from "@hyperbot/usage";
@@ -273,7 +273,8 @@ export default {
 
 Use `users` to limit a run owner's model calls across Bots and application
 credentials. The server takes the owner ID from the stored run. Daily and
-monthly limits reset at UTC boundaries. An attempt limit applies only to
+monthly limits reset at UTC boundaries. Weekly limits (`period: "week"`)
+reset on Monday at 00:00 UTC, including weeks across a year boundary. An attempt limit applies only to
 the current run attempt. User limits apply alongside server, Bot and model
 limits. Usage reports remain scoped to the requesting application.
 

@@ -101,3 +101,35 @@ test("extended admissions apply only to private checkpoints and each call ID is 
   }
   assert.equal(usage.forRun(runId, 0).totals.calls, 80);
 });
+
+test("weekly call and token caps survive restart and reset at Monday UTC in all scopes", async t => {
+  const { modelCapsPlugin } = await import("../packages/usage/dist/index.js");
+  const path = join(await testDirectory(t, "weekly-"), "state.sqlite");
+  const store = new Store(path);
+  const botId = store.createBot("Clerk", "Verify").id;
+  const runId = store.enqueue(botId, null, "Verify", randomUUID()).run.id;
+  store.close();
+  const scope = { runId, botId, modelId: "main", attempt: 0, purpose: "agent", userId: "local-owner", appId: null, automated: false };
+  let monday = Date.parse("2027-01-04T00:00:00.000Z");
+  for (const [target, id] of [["server"], ["users", scope.userId], ["bots", botId], ["models", scope.modelId]]) {
+    for (const cap of [{ calls: 1 }, { tokens: 7 }]) {
+      const limits = [{ period: "week", ...cap }];
+      let policy;
+      modelCapsPlugin({ [target]: id ? { [id]: limits } : limits }).activate({ provide: (_, value) => { policy = value; } });
+      const execution = randomUUID();
+      const admit = (call, now) => {
+        const db = new Sqlite(path);
+        try {
+          const usage = new ModelUsageStore(db, policy);
+          const ok = db.transaction(() => usage.admit(scope, execution, call, now));
+          if (ok) usage.report(runId, execution, call, { status: "known", input_tokens: 4, output_tokens: 3 });
+          return ok;
+        } finally { db.close(); }
+      };
+      assert.equal(admit("first", monday - 7 * 86400000), true);
+      assert.equal(admit("sunday", monday - 1), false);
+      assert.equal(admit("monday", monday), true);
+      monday += 14 * 86400000;
+    }
+  }
+});
