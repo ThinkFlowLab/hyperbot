@@ -1,6 +1,7 @@
 """Bridge the host's durable run updates into the Agent Core steering queue."""
 
 import asyncio
+import re
 
 from openjiuwen.core.foundation.llm import (
     OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA,
@@ -16,12 +17,22 @@ RUN_STEERING = "hyperbot_run_steering"
 SUPERSEDED = "hyperbot_tool_plan_superseded"
 
 
+_REPLACE_TASK = re.compile(
+    r"^(?:更正[，,：:。\s]*)?(?:(?:之前|前面|原来|刚才)的?(?:内容|任务|要求)(?:都|全部)?不要了|"
+    r"(?:忽略|取消|放弃)(?:之前|前面|原来|刚才)的?(?:内容|任务|要求)|"
+    r"(?:forget|discard|ignore|cancel) (?:the |my )?(?:previous|earlier|original) (?:task|request|draft))"
+    r"[。！.!，,：:\s]+(?:改为|改成|现在|请|instead\b|now\b|write\b).+", re.I | re.S,
+)
+
+
 class HostSteeringRail(DeepAgentRail):
     priority = 300
 
-    def __init__(self, host):
+    def __init__(self, host, *, group=False, original=None):
         super().__init__()
         self.host = host
+        self.group = group
+        self.original = original
         self.instructions = {}
         self.queued = set()
         self.offered = set()
@@ -48,17 +59,49 @@ class HostSteeringRail(DeepAgentRail):
             if instruction_id not in self.queued:
                 self.queued.add(instruction_id)
                 if not self.contains(checkpoint, instruction_id):
-                    ctx.push_steering(f"{self.marker(instruction_id)} from the task owner:\n{entry['text']}")
+                    update = f"{self.marker(instruction_id)} from the task owner:"
+                    if self.group:
+                        # Agent Core can retain a just-generated assistant draft when
+                        # draining an update. It was never delivered to the room.
+                        update += (
+                            " Apply this update before replying. Return only the revised result. Preserve required words exactly. "
+                            "If the owner replaces the task, discard the previous subject, constraints and draft "
+                            "completely. Do not combine versions, quote the draft or explain the correction. "
+                            "Retain only requirements that still apply."
+                        )
+                    ctx.push_steering(f"{update}\n{entry['text']}")
 
     async def before_invoke(self, ctx):
         ctx.bind_steering_queue(asyncio.Queue())
         await self.pull(ctx, window_messages(ctx.session))
+
+    def drop_replaced_draft(self, context):
+        # Remove only this invocation's uncommitted plain-text exchange. The
+        # durable conversation, prior turns and tool/approval history stay intact.
+        if not self.group or not self.original:
+            return
+        for key, entry in self.instructions.items():
+            if entry["received"] or not _REPLACE_TASK.match(entry["text"].strip()):
+                continue
+            messages = context.get_messages(with_history=False)
+            for index in range(len(messages) - 1, 0, -1):
+                if not self.matches(messages[index], key):
+                    continue
+                start = index - 1
+                draft = messages[start]
+                if isinstance(draft, AssistantMessage) and not draft.tool_calls:
+                    start -= 1
+                if start >= 0 and messages[start].role == "user" and messages[start].content == self.original:
+                    context.set_messages(messages[:start] + messages[index:], with_history=False)
+                    self.original = None
+                return
 
     async def before_model_call(self, ctx):
         ctx.extra.pop(SUPERSEDED, None)
         # Core keeps prompt attachments through rollover, including recovery
         # from a saved window. Only mark authenticated owner updates.
         if self.instructions:
+            self.drop_replaced_draft(ctx.context)
             for message in ctx.context.get_messages():
                 if any(self.matches(message, key) for key in self.instructions):
                     message.metadata[PROMPT_ATTACHMENT_HISTORY_METADATA_KEY] = True
@@ -94,4 +137,5 @@ class HostSteeringRail(DeepAgentRail):
 
 
 def build_host_steering(_params, context):
-    return HostSteeringRail(context.extras[RUN_STEERING])
+    host, original = context.extras[RUN_STEERING]
+    return HostSteeringRail(host, group=context.ports.group_chat is not None, original=original)

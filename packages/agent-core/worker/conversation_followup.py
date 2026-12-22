@@ -28,6 +28,25 @@ _ACTION_OFFER = re.compile(
 )
 
 
+_CONTINUE = re.compile(r"(?:[\s,，。.!！]+)(?:请)?(?:继续(?:吧)?|接着做|go ahead|continue)[\s.!！。]*$", re.I)
+
+
+def accepted_group_question(request, snapshot):
+    """Only ground a short reply in a question from this Bot to the same human."""
+    if (request.triggerSource or request.handoff or request.quotedMessage or request.inputArtifacts
+            or not _AFFIRMATIVE.fullmatch(_CONTINUE.sub("", request.input.strip()))):
+        return None
+    history = snapshot["messages"]
+    if len(history) < 2:
+        return None
+    previous, question = history[-2:]
+    if (question["authorKind"] != "bot" or question["authorId"] != request.bot.id
+            or previous["authorKind"] != "user" or previous["authorId"] != snapshot["source"]["authorId"]
+            or not re.search(r"[?？]", question["text"][-600:])):
+        return None
+    return {"human_request": previous["text"][:3000], "your_last_question": question["text"][-900:]}
+
+
 def accepts_last_offer(request):
     return bool(_AFFIRMATIVE.fullmatch(request.input.strip())
                 and _ACTION_OFFER.search(request.history[-1].output))

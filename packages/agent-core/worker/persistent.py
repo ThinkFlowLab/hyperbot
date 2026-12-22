@@ -36,7 +36,7 @@ from openjiuwen.harness.rails.interrupt.confirm_rail import ConfirmPayload
 from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail, RejectResult
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
 from conversation_followup import (
-    FOLLOWUP_RAIL, ConversationFollowupRail, followup_text, is_conversation_followup,
+    FOLLOWUP_RAIL, ConversationFollowupRail, accepted_group_question, followup_text, is_conversation_followup,
 )
 from history_prefix import history_text, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
@@ -680,7 +680,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             execution=execution,
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),
             ports=PersistentPorts(commit=host, budget=host, window_backend=window, group_chat=group),
-            extras={CACHE_USAGE: prefix, HOST_GATE: (results, window, accepts_images, read_tool_names(request)), RUN_STEERING: host,
+            extras={CACHE_USAGE: prefix, HOST_GATE: (results, window, accepts_images, read_tool_names(request)), RUN_STEERING: (host, request.input),
                     # Presentation is runtime-only. Keep published rail parameters
                     # stable so existing tool approvals can still resume.
                     DISCOVERY_RAIL: {
@@ -697,6 +697,16 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             if group is not None:
                 snapshot = await group.snapshot()
                 source = native_message(snapshot["source"])
+                if source.sender_kind == "human" and not request.handoff:
+                    if exchange := accepted_group_question(request, snapshot):
+                        query = (
+                            "The same human accepted your preceding offer. Use the facts in this exchange. "
+                            "Preserve names, identifiers and required phrases verbatim. The wait is over. "
+                            "Carry out the offered task now, without repeating "
+                            "the question or earlier steps. Ask only if a required choice remains unresolved. "
+                            "This does not grant tool permissions.\n"
+                            + json.dumps(exchange, ensure_ascii=False) + "\nCurrent reply: " + query
+                        )
                 if source.sender_kind == "agent":
                     # The prior instruction was addressed to another Bot. Retain the
                     # human's scope while answering the actual invitation as ourselves.
