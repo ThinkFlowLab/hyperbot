@@ -10,7 +10,7 @@ export function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersio
   return bot?.hasAvatar ? `/api/bots/${segment(bot.id)}/avatar?v=${bot.profileVersion ?? 1}` : undefined;
 }
 
-async function encodeAvatar(file: File) {
+async function cropAvatar(file: File) {
   if (file.size > 8 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
     throw new ChatError(400, "invalid_avatar_image");
   }
@@ -20,8 +20,43 @@ async function encodeAvatar(file: File) {
     canvas.width = canvas.height = 96;
     const side = Math.min(image.width, image.height);
     canvas.getContext("2d")!.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 96, 96);
-    return canvas.toDataURL("image/png").split(",")[1];
+    return canvas;
   } finally { image.close(); }
+}
+
+function bindAvatar(profile: HTMLFormElement, bot: Bot) {
+  const file = $<HTMLInputElement>('input[name="avatar"]', profile);
+  const pick = $<HTMLButtonElement>("[data-pick-avatar]", profile);
+  const reset = $<HTMLButtonElement>("[data-reset-avatar]", profile);
+  const save = $<HTMLButtonElement>('button[type="submit"]', profile);
+  const status = $("[data-avatar-status]", profile);
+  let draft: HTMLCanvasElement | null | undefined;
+  function show(next: typeof draft, name?: string) {
+    draft = next;
+    pick.innerHTML = avatar(bot.name, "bot", draft === undefined ? botAvatarUrl(bot) : undefined);
+    if (draft) $(".avatar", pick).replaceChildren(draft);
+    reset.hidden = !bot.hasAvatar && draft === undefined;
+    reset.textContent = draft === undefined ? "Remove avatar" : "Undo";
+    $("[data-filename]", profile).textContent = name ?? "";
+    status.textContent = draft ? "Save profile to apply" : draft === null ? "Save profile to remove" : "PNG, JPEG or WebP · Up to 8 MB";
+  }
+  show(undefined);
+  pick.onclick = () => file.click();
+  reset.onclick = () => {
+    show(draft === undefined ? null : undefined);
+    if (reset.hidden) pick.focus();
+  };
+  file.onchange = async () => {
+    const picked = file.files?.[0];
+    if (!picked) return;
+    file.value = "";
+    pick.disabled = reset.disabled = save.disabled = true;
+    status.textContent = "Preparing preview…";
+    try { show(await cropAvatar(picked), picked.name); }
+    catch (error) { show(undefined); status.textContent = errorMessage(error); }
+    finally { pick.disabled = reset.disabled = save.disabled = false; }
+  };
+  return () => draft ? draft.toDataURL("image/png").split(",")[1] : draft;
 }
 
 export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
@@ -54,18 +89,18 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       { id: "bot-profile-panel", label: "Profile" }, { id: "bot-tools-panel", label: "Tools" },
       ...(memoryEnabled ? [{ id: "bot-memory-panel", label: "Memory" }] : []),
     ])}
-    <section class="settings-section" id="bot-profile-panel"><div class="panel-section"><h3>Bot profile</h3><form id="bot-profile">
+    <section class="settings-section" id="bot-profile-panel"><form class="panel-section" id="bot-profile">
       <div class="profile-avatar-field">
-        <button type="button" data-pick-avatar aria-label="Change avatar">${avatar(bot.name, "bot", botAvatarUrl(bot))}<small>Edit</small></button>
         <input hidden aria-label="Upload avatar" name="avatar" type="file" accept="image/png,image/jpeg,image/webp">
-        <span role="status" data-filename></span>
-        ${bot.hasAvatar ? '<label class="inline-form"><input name="removeAvatar" type="checkbox">Remove current avatar</label>' : ""}
+        <button type="button" aria-label="Change avatar" title="Change avatar" data-pick-avatar></button>
+        <div><h3>Bot profile</h3><small data-filename></small><small role="status" data-avatar-status></small>
+          <button type="button" data-reset-avatar hidden></button></div>
       </div>
       <label>Display name<input name="name" required maxlength="100" value="${h(bot.name)}"></label>
       <label>Bot instructions<textarea name="instructions" rows="3" required maxlength="4000">${h(bot.instructions)}</textarea></label>
       <label>Model<select name="modelId" aria-label="Model" disabled><option>Loading models…</option></select></label>
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
-    </form></div>${position ? locationForm(position.location) : ""}</section>
+    </form>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
     ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
     ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
@@ -147,29 +182,19 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       ${models.map(({ id }) => `<option value="${h(id)}" ${id === bot.modelId ? "selected" : ""}>${h(id)}</option>`).join("")}`;
     model.disabled = !catalog && !bot.modelId;
   });
-  const file = $<HTMLInputElement>('input[name="avatar"]', profile);
-  const removeAvatar = profile.querySelector<HTMLInputElement>('input[name="removeAvatar"]');
-  $("[data-pick-avatar]", profile).onclick = () => file.click();
-  const filename = $("[data-filename]", profile);
-  file.onchange = () => {
-    filename.textContent = file.files?.[0]?.name ?? "";
-    if (removeAvatar && file.files?.length) removeAvatar.checked = false;
-  };
-  if (removeAvatar) removeAvatar.onchange = () => {
-    if (removeAvatar.checked) file.value = filename.textContent = "";
-  };
+  const readAvatar = bindAvatar(profile, bot);
   profile.onsubmit = (event) => {
     event.preventDefault();
     void submitted(profile, async () => {
       const value = formValues(profile);
       const chosenModel = value("modelId") || null;
       const modelId = model.disabled || chosenModel === (bot.modelId ?? null) ? undefined : chosenModel;
-      const picked = file.files?.[0];
-      const avatar = picked ? await encodeAvatar(picked) : removeAvatar?.checked ? null : undefined;
+      const avatar = readAvatar();
+      profile.inert = true;
       const updated = await api<Bot>(path, {
         name: value("name"), instructions: value("instructions"), avatar, expectedVersion: bot.profileVersion,
         modelId,
-      }, "PATCH");
+      }, "PATCH").finally(() => { profile.inert = false; });
       onSaved(updated);
       if (dialog.open && profile.isConnected) await reopen(editingId);
     });
