@@ -37,6 +37,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("## Tool Policy", bare)
         static, _ = prompt()
         self.assertIn("Verify uncertain writes", static)
+        self.assertNotIn("private team drafts", static)
         self.assertNotIn("computer_shell", static)
         self.assertNotIn("download_public_file", static)
         for name in ("download_public_file", "computer_shell"):
@@ -50,7 +51,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                               teamDrafts=[dict(author="peer", status="available", output="notes")],
                               protectedInstructions="trusted")
         self.assertEqual(prefix, static)
-        self.assertRegex(turn, r"(?s)read_artifact.*quoted message.*private team drafts.*trusted$")
+        self.assertRegex(turn, r"(?s)read_artifact.*quoted message.*private team drafts.*Answer directly when they suffice.*trusted$")
         self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
 
     def test_upgrade_requires_the_entire_previous_publication(self):

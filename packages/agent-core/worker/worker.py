@@ -526,8 +526,8 @@ class JiuwenRuntime:
         if request.quotedMessage:
             context.append("Use the quoted message as historical background for the current request.")
         if request.teamDrafts:
-            context.append("As coordinator, synthesize the private team drafts and disclose meaningful gaps."
-                           " Keep drafts private unless the user requests attribution.")
+            context.append("As coordinator, synthesize the private team drafts. Answer directly when they suffice."
+                           " Disclose meaningful gaps. Keep drafts private unless the user requests attribution.")
         if context:
             sections.append("## Current Turn\n" + "\n".join(context))
         if request.protectedInstructions is not None:
