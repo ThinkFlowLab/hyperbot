@@ -307,6 +307,8 @@ test("two native rollovers keep a live correction and the requested tool schemas
   });
   const { client } = stack;
   const bot = await client.createBot("Acceptance", "Follow the current user request and use only the authorized sources.");
+  // Keep the unrequested memory reader discoverable while testing schema selection.
+  await client.addMemory(bot.id, "Use metric units for distance.");
   for (const name of ["read_file", "list_files", "save_text_artifact"]) await client.setBotTool(bot.id, name, true);
   const chat = await client.createConversation(bot.id);
   const run = await client.sendMessage(chat.id, "Audit order A14 using the contract and signed registers.", randomUUID());
