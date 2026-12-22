@@ -83,13 +83,14 @@ test("charge the observed fixed inputs against the smaller active window before 
 
 test("per-Bot routes resolve native, provider and unknown windows independently", { timeout: 35000 }, async t => {
   const { client } = await nativeProduct(t, () => answer("Received."), {
-    models: ["deepseek-flash", "gpt-4o", { id: "custom", context_length: 32768 }, { id: "unknown", context_length: -8 }],
+    models: ["deepseek-flash", "gpt-4o", { id: "large-output", context_length: 32768, max_tokens: 16384 },
+      { id: "custom", context_length: 32768 }, { id: "unknown", context_length: -8 }],
     apiEnv: { HYPERBOT_PROFILE: "minimal" },
   });
   const bot = await client.createBot("Analyst", "Review text.");
   const chat = await client.createConversation(bot.id);
   const snapshots = [];
-  for (const [modelId, budget] of [["deepseek-flash", 2181120], ["custom", 73728], ["unknown", 32000], ["gpt-4o", 288000]]) {
+  for (const [modelId, budget] of [["deepseek-flash", 2181120], ["large-output", 46080], ["custom", 73728], ["unknown", 32000], ["gpt-4o", 288000]]) {
     await client.updateBot(bot.id, { modelId });
     const run = await client.sendMessage(chat.id, "Review the last entry.", randomUUID());
     const result = await client.waitForRun(run.id, undefined, t.signal);

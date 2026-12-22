@@ -53,7 +53,7 @@ export class ModelUsageStore {
     if (call.status !== "unknown") return run;
     switch (call.reason) {
       case "model_http_401": case "model_http_402": case "model_http_403": case "model_http_429":
-      case "model_timeout": case "model_transport": return { ...run, lastModelFailure: call.reason };
+      case "model_context_overflow": case "model_timeout": case "model_transport": return { ...run, lastModelFailure: call.reason };
       default: return /^model_http_5[0-9]{2}$/.test(call.reason) ? { ...run, lastModelFailure: "model_http_5xx" } : run;
     }
   }

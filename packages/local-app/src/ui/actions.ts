@@ -161,6 +161,7 @@ const runFailures: Record<string, string> = {
 };
 
 const modelFailures: Record<NonNullable<Run["lastModelFailure"]>, string> = {
+  model_context_overflow: "The request exceeds the model context window. Shorten it, remove large attachments or use a larger model.",
   output_truncated: "The model reached its output limit. Ask for a shorter answer or split the task into smaller parts.",
   model_http_401: "The model provider rejected the credentials (401). Check the API key used by the Worker.",
   model_http_402: "The model provider requested payment (402). Check the account balance and billing settings.",

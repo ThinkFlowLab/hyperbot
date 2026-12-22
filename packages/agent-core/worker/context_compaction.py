@@ -166,8 +166,8 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
         for entry in request.messages
     ]
     # For rolling passes, spend more of the window on input. Bound the
-    # intermediate digest and reserve framing space separately. The normal
-    # 80% trigger on the main conversation remains unchanged.
+    # intermediate digest and reserve framing space separately. The
+    # main conversation uses 80% of the effective window after output reservation.
     directive = instruction(request.budget, output)
     reasoning_route = supports_thinking_switch(model_name)
     if window and not batch_fits(pending, limit, directive):

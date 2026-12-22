@@ -5,6 +5,14 @@ from openjiuwen.core.context_engine.context.context_utils import (
 )
 
 
+def effective_window(capacity, output):
+    # Core rolls over at 4/5 of its configured window. Lower that boundary
+    # only when the route reserves more than the default fifth for generation.
+    if capacity and type(output) is int and capacity // 5 < output < capacity:
+        return (capacity - output) * 5 // 4
+    return capacity
+
+
 def model_window(name: str, advertised: int | None = None) -> int | None:
     # Current provider aliases may precede the installed Agent Core catalog.
     route = {"deepseek-flash": "deepseek-v4-flash", "deepseek-pro": "deepseek-v4-pro"}.get(name, name)
