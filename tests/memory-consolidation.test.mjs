@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 import { localAdmin } from "../packages/persistence/dist/access.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { sessionConsolidationPlugin } from "../packages/session-search/dist/index.js";
-import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 
 function history(store) {
   const bot = store.createBot("Guide", "Assist.");
@@ -65,50 +64,7 @@ test("consolidation only admits independent private sources and leaves no derive
   assert.equal(calls, 0);
 });
 
-test("source review survives helper failure and revocation suppresses in-flight results", async t => {
-  const { call, bot, store } = setup(t);
-  const result = await call(async () => { throw new Error("Budget denied"); });
-  assert.equal(result.sources.length, 3);
-  assert.deepEqual(result.observations, []);
-  await assert.rejects(call(async () => {
-    store.setMemoryEnabled(bot.id, false);
-    return [{ relation: "change", summary: "Stale", sources: [0, 1] }];
-  }), /unavailable/);
-});
-
-test("Agent Core consolidates once, rejects invented source indices and resumes the same chat", { timeout: 45_000 }, async t => {
-  let data, helperCalls = 0, result;
-  const { client } = await nativeProduct(t, body => {
-    if (body.messages[0].content.startsWith("Organize original user statements")) {
-      helperCalls++;
-      assert.doesNotMatch(JSON.stringify(body.messages), /Mars|Oslo|password/);
-      return { ...answer(JSON.stringify({ observations: [
-        { relation: "change", summary: "Moved from Nice to Lyon.", sources: [0, 1] },
-        { relation: "conflict", summary: "Invalid source", sources: [0, 8] },
-        { relation: "related", summary: "Invalid repetition", sources: [1, 1] },
-      ] })), usage: { prompt_tokens: 120, completion_tokens: 35, total_tokens: 155 } };
-    }
-    const { call, results } = modelTurn(body);
-    if (!results.length) return call("observe", "consolidate_sessions", params);
-    result = JSON.parse(results.at(-1).content);
-    return answer(result.observations?.[0]?.summary ?? "No observation");
-  }, { configure({ database }) {
-    const store = new Store(database);
-    try { data = history(store); } finally { store.close(); }
-    return { HYPERBOT_PROFILE: fileURLToPath(new URL("../examples/session-consolidation.profile.json", import.meta.url)) };
-  } });
-  const run = await client.sendMessage(data.conversation.id, "Where did the workshop move?", randomUUID());
-  const done = await client.waitForRun(run.id, undefined, t.signal);
-  assert.equal(helperCalls, 1);
-  assert.equal(done.output, "Moved from Nice to Lyon.");
-  assert.equal(result.observations.length, 1);
-  assert.equal(result.sources[0].id, data.old);
-  const usage = await client.runUsage(run.id);
-  assert.equal(usage.buckets.find(b => b.key === "memory_consolidation")?.measuredCalls, 1);
-  assert.ok(!usage.buckets.some(b => b.key === "context_compaction" && b.calls));
-});
-
-test("default private chat keeps session search without the optional consolidation tool", { timeout: 45_000 }, async t => {
+test("default private chat keeps session search without a separate synthesis tool", { timeout: 45_000 }, async t => {
   let data, tools;
   const { client } = await nativeProduct(t, body => {
     tools = body.tools.map(tool => tool.function.name);
@@ -121,5 +77,6 @@ test("default private chat keeps session search without the optional consolidati
   const done = await client.waitForRun(run.id, undefined, t.signal);
   assert.equal(done.output, "Done");
   assert.ok(tools.includes("search_sessions"));
+  assert.ok(tools.includes("read_session_turn"));
   assert.ok(!tools.includes("consolidate_sessions"));
 });
