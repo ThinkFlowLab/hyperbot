@@ -164,3 +164,11 @@ test("warm history retains at least 95 percent of the token-weighted baseline", 
   rows[0].final.input = 0;
   assert.throws(() => warmCacheRates(rows), /Invalid/);
 });
+
+test("history delivery diagnostics include only the failed stage and bounded model reason", async () => {
+  const { historyDelivery } = await import("./support/prefix-usage.mjs");
+  const result = { lastModelFailure: "output_truncated", output: "private table", error: "provider body" };
+  assert.equal(historyDelivery(result, 0, 1, 2, 5), "pair=0 layout=split turn=2 calls=5 failure=output_truncated");
+  assert.equal(historyDelivery({ ...result, lastModelFailure: "model_http_429 private" }, 1, 0, 1, 7),
+    "pair=1 layout=inline turn=1 calls=7 failure=unclassified");
+});

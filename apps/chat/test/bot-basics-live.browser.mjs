@@ -1,3 +1,4 @@
+import { decisionArchive, filler } from "../../../tests/support/rolling-archive.mjs";
 import { inspect, submittedExecution } from "../../../tests/support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -285,10 +286,6 @@ function add(id, description, options, execute) {
 
 const tokenText = "RC-1725";
 const greeting = "你好！";
-const filler = count => Array.from({ length: count }, (_, i) => [
-  `Archive record ${i}. This is synthetic padding with no decisions or actionable details.`,
-  `Nonbinding reference ${i}. ${"sample ".repeat(660)}`,
-]);
 
 add("HX-61", "durable preference and a one-time exception", {}, async env => {
   const { bot } = env;
@@ -421,15 +418,19 @@ const pressureWindow = { windowTokens: 16_384 };
 
 add("HX-65", "rolling compaction preserves a superseded decision", pressureWindow, async env => {
   const reference = randomUUID().slice(0, 8);
-  const [oldSource] = env.seed([["Decision DEC-12. We will label exports LEGACY.",
-    "Recorded DEC-12 as LEGACY. Archive reference " + reference], ...filler(5)]);
+  const [oldSource] = env.seed(decisionArchive("Decision DEC-12. We will label exports LEGACY.",
+    "Recorded DEC-12 as LEGACY. Archive reference " + reference));
   const first = await env.finish(await env.send("Report the active export label and cite its decision ID."));
   assert.match(first.output, /DEC-12|LEGACY/i);
-  const [newSource] = env.seed([["Decision DEC-29 replaces DEC-12. The active export label is FERN.", "DEC-29 makes FERN current and marks LEGACY superseded."], ...filler(5)]);
+  const compactions = () => env.calls.filter(entry => entry.kind === "compaction" && entry.status === 200).length;
+  const firstCount = compactions();
+  assert(firstCount > 0, "The original decision must trigger compaction");
+  const [newSource] = env.seed(decisionArchive("Decision DEC-29 replaces DEC-12. The active export label is FERN.", "DEC-29 makes FERN current and marks LEGACY superseded."));
   const prompt = "What is the current export label and which decision changed it? Include the previous decision ID if available.";
   const next = await env.finish(await env.send(prompt));
   assert.match(next.output, /FERN/i);
   assert.match(next.output, /DEC-29/i);
+  assert(compactions() > firstCount, "The replacement must trigger another compaction");
   await env.restart();
   const after = await env.finish(await env.send(prompt));
   assert.match(after.output, /FERN/i);
@@ -439,7 +440,6 @@ add("HX-65", "rolling compaction preserves a superseded decision", pressureWindo
   assert(context.fragments.some(fragment => fragment.kind === "summary" && fragment.sourceIds.length));
   const selectedIds = context.fragments.flatMap(fragment => fragment.sourceIds ?? [fragment.sourceId]);
   assert(selectedIds.includes(oldSource) && selectedIds.includes(newSource));
-  assert(env.calls.filter(entry => entry.kind === "compaction" && entry.status === 200).length >= 2);
   const recovered = await env.finish(await env.send(
     "Use search_sessions for DEC-12 in this conversation and read_session_turn on the earliest matching turn. " +
     "Set scope=current on both. Return only the eight-character archive reference from the original reply."));
