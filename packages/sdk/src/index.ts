@@ -1,4 +1,4 @@
-import type { LocationInput, SavedLocation } from "@hyperbot/contracts";
+import type { McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
   type MemoryFact, type MemoryProfile, type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
@@ -608,6 +608,10 @@ export class HyperbotClient {
   runUsage(id: string, attempt?: number): Promise<UsageReport> {
     const query = attempt === undefined ? "" : `?attempt=${encodeURIComponent(String(attempt))}`;
     return this.request(`/v1/runs/${encodeURIComponent(id)}/usage${query}`);
+  }
+
+  mcpCalls(afterId = 0): Promise<McpCalls> {
+    return this.request(`/v1/mcp/calls?afterId=${encodeURIComponent(String(afterId))}`);
   }
 
   trajectory({ conversationId, groupId, botId, limit }: TrajectoryQuery = {}): Promise<TrajectoryReport> {

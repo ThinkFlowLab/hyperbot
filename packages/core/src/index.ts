@@ -90,6 +90,11 @@ export interface McpCatalogResource {
   revision: string;
 }
 
+export interface McpDiagnostics {
+  read(userId: string, appId: string | null, afterId: number, visible: (runId: string) => boolean): import("@hyperbot/contracts").McpCalls;
+}
+export const mcpDiagnostics = pluginService<McpDiagnostics>("mcp-diagnostics");
+
 export interface McpCallReply {
   status: "completed" | "changed" | "unavailable" | "failed";
   content: string;

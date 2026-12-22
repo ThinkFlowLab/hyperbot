@@ -28,6 +28,7 @@ const runStates: readonly RunState[] =
   ["queued", "running", "waiting_user", "waiting_computer", "waiting_child", "succeeded", "failed", "interrupted", "cancelled"];
 
 interface Options extends ExecutionSessionOptions {
+  mcpCalls?: import("@hyperbot/core").McpDiagnostics;
   closeStoreOnClose?: boolean;
   token: string;
   identity?: IdentityProvider;
@@ -133,6 +134,15 @@ export function createApi(options: Options) {
   app.addHook("onListen", async () => execution.startBackground());
   if (closeStoreOnClose) app.addHook("onClose", async () => { store.close(); });
 
+  const calls = options.mcpCalls;
+  if (calls) app.get<{ Querystring: { afterId?: string } }>("/v1/mcp/calls", ({ principal, query }, reply) => {
+    if (!principal.scopes.includes("bots") && !principal.scopes.includes("groups")) return issue(reply, 403, "scope_required");
+    const cursor = query.afterId ?? "0";
+    if (typeof cursor !== "string" || !/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor))) {
+      return issue(reply, 400, "invalid_mcp_cursor");
+    }
+    return calls.read(principal.userId, principal.appId, Number(cursor), id => !!store.visibleRun(id, principal));
+  });
   registerAdminApi(app, store, (id, pause) => queue.cancel(id, pause));
   registerWorkspaceApi(app, store, (id, pause) => queue.cancel(id, pause));
   const canSteerConversation = steeringPolicy && resumable ? queue.canSteerConversation.bind(queue) : undefined;

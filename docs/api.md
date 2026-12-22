@@ -304,6 +304,18 @@ Other possible values are `model_http_401`, `model_http_402`, `model_http_403`,
 The field is absent when the latest call lacks a recognized failure or the
 reader lacks usage access. Shared events omit it. Provider text stays private.
 
+## MCP diagnostics
+
+When the MCP plugin is installed, `GET /v1/mcp/calls?afterId=0` or
+`client.mcpCalls(afterId)` returns up to 100 completed calls in completion
+order. Pass the last entry ID to continue. Only the original user and
+application can read entries for runs still visible to them. The in-memory
+buffer retains the last 2,000 completions and resets on restart. Reset
+the cursor on restart. Page time bounds are start times in Unix milliseconds.
+Duration starts at dispatch after approval. Argument keys are limited to
+32 identifiers. The endpoint exposes byte counts and fixed status categories
+and omits argument values, result bodies and upstream errors.
+
 ## Run trajectory
 
 Check for the `run-trajectory` capability before displaying diagnostics.
