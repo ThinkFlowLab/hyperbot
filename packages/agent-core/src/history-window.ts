@@ -16,6 +16,8 @@ export function historyWindow(model: string, capacity: number) {
 }
 
 export class NativeHistory extends RollingSummary {
+  readonly nativeGroupHistory = true;
+
   constructor(private agent: AgentCoreRuntime, private summaryModelId?: string, minimumRecentTurns = 2) {
     // Version 3 excludes earlier digests that could have been truncated.
     super(agent.compactContext.bind(agent), "agent-core-full-compact",

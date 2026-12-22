@@ -513,7 +513,7 @@ export class Queue {
       ...(reference && { toolCatalog: { ...reference, entries: catalogEntries.map(({ entry }) => entry) } }),
     };
     // HostGroupChat reads the attributed group snapshot under the active Bot's grant.
-    const nativeGroup = !!run.groupId && this.runtime.usesPersistentAgent === true;
+    const nativeGroup = !!run.groupId && this.runtime.usesPersistentAgent === true && this.contexts.nativeGroupHistory;
     const contexts = model && !nativeGroup && !greeting && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
       ? await this.contexts.forModel(model, signal, typeof this.nativeWindowTokens === "number" ? this.nativeWindowTokens : undefined,
         !hosted && run.conversationId && !run.groupId && !run.triggerSource ? request : undefined)
