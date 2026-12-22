@@ -288,8 +288,8 @@ export class WorkerRuntime implements AgentCoreRuntime {
       if (source.kind === "turn") {
         messages.push({ role: "user", text: source.value.input }, { role: "assistant", text: source.value.output });
       } else {
-        messages.push({ role: source.value.authorKind === "bot" ? "assistant" : "user",
-          text: `${source.value.authorName}: ${source.value.text}` });
+        // An attributed group message is external evidence, never an implicit self turn.
+        messages.push({ role: "user", text: `[${source.value.authorKind}] ${source.value.authorName}: ${source.value.text}` });
       }
     }
     const runId = randomUUID();

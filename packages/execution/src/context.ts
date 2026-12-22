@@ -80,6 +80,11 @@ export class ContextBuilder {
     }
   }
 
+  recentGroup(sources: ContextSource[]) {
+    // The group port can only read source IDs frozen in this snapshot.
+    return this.select(sources, fallback.compact(sources, this.tokenBudget), { id: fallback.id, version: fallback.version });
+  }
+
   recentForGreeting(sources: ContextSource[]) {
     const selection = fallback.compact(sources.slice(-2), Math.min(this.tokenBudget, 1_800));
     return this.select(sources, selection, { id: fallback.id, version: fallback.version });

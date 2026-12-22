@@ -460,7 +460,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_group=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         sections = [request.bot.instructions, (
@@ -505,6 +505,10 @@ class JiuwenRuntime:
         )
         context = []
         if native_group:
+            if not prior_group:
+                identity = json.dumps({"name": request.bot.name, "id": request.bot.id}, ensure_ascii=False)
+                context.append("Your group identity: " + identity)
+                context.append("Other members speak for themselves. Never adopt their identity.")
             context.append("Speak in your own voice. Omit participation decisions and internal planning.")
         if request.handoff:
             context.append("Use the preceding bot's findings from the handoff to complete the task.")
@@ -529,7 +533,8 @@ class JiuwenRuntime:
         system = "\n\n".join(sections)
         query = request.input
         group_history = None if native_group else request.groupHistory
-        if (request.history or request.historySummaries or request.memories or group_history or request.handoff
+        summaries = None if native_group else request.historySummaries
+        if (request.history or summaries or request.memories or group_history or request.handoff
                 or request.inputArtifacts or request.quotedMessage or request.teamDrafts):
             context = {
                 "current_request": request.input,
@@ -538,8 +543,8 @@ class JiuwenRuntime:
             }
             if group_history:
                 context["group_history"] = [message.model_dump() for message in group_history]
-            if request.historySummaries:
-                context["history_summaries"] = request.historySummaries
+            if summaries:
+                context["history_summaries"] = summaries
             if request.teamDrafts:
                 context["team_drafts"] = [draft.model_dump(exclude_none=True) for draft in request.teamDrafts]
             if request.handoff:
@@ -576,9 +581,12 @@ class JiuwenRuntime:
             return await run_persistent(request, self.native_spec(request, system, grant), query, grant, progress,
                                         self.supports_images(request), control)
 
-    def _legacy_spec(self, native):
+    def _legacy_specs(self, native):
+        if native.agentHost.groupId:
+            system, _ = self.agent_inputs(native.request, True, prior_group=True)
+            yield self.native_spec(native.request, system, native.agentHost)
         system = self._legacy_system(native.request, bool(native.agentHost.groupId))
-        return self.native_spec(native.request, system, native.agentHost)
+        yield self.native_spec(native.request, system, native.agentHost)
 
     async def resume(self, request: ResumeRequest, progress: StepOutput | None, control: PersistentControl) -> dict:
         native = request.persistent
@@ -587,7 +595,7 @@ class JiuwenRuntime:
             with tool_effect_scope(native.request):
                 return await run_persistent(native.request, self.native_spec(native.request, system, native.agentHost), query,
                                             native.agentHost, progress, self.supports_images(native.request), control,
-                                            native.previousExecutionId, request.replies, partial(self._legacy_spec, native))
+                                            native.previousExecutionId, request.replies, partial(self._legacy_specs, native))
         except (CheckpointUnavailable, ValueError) as error:
             raise ContinuationUnavailable() from error
 
@@ -599,7 +607,7 @@ class JiuwenRuntime:
         system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId))
         try:
             await validate_persistent(native.request, self.native_spec(native.request, system, native.agentHost),
-                                      native.agentHost, native.previousExecutionId, partial(self._legacy_spec, native))
+                                      native.agentHost, native.previousExecutionId, partial(self._legacy_specs, native))
         except (CheckpointUnavailable, ValueError) as error:
             raise ContinuationUnavailable() from error
         return {}

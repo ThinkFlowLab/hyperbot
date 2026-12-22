@@ -68,6 +68,21 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(turn, r"(?s)read_artifact.*quoted message.*private team drafts.*Answer directly when they suffice.*trusted$")
         self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
 
+    def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
+        from types import SimpleNamespace
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="who are you?", memories=[],
+            history=[], historySummaries=["I am bot-b"], bot=dict(id="id-a", name="bot-a", instructions="test bot"))
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        system, query = runtime.agent_inputs(request, True)
+        self.assertIn('"name": "bot-a"', system)
+        self.assertEqual(query, request.input)
+        self.assertIn("I am bot-b", runtime.agent_inputs(request)[1])
+        grant = SimpleNamespace(groupId="group", modelConnection=None)
+        prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        self.assertNotIn("Your group identity", prior.system_prompt)
+        self.assertEqual(legacy.system_prompt, runtime._legacy_system(request, True))
+        self.assertNotEqual(prior.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())
+
     def test_upgrade_requires_the_entire_previous_publication(self):
         from types import SimpleNamespace
         from persistent import matches_agent_core_0_1_21, persistent_spec

@@ -512,18 +512,20 @@ export class Queue {
       ...context, ...(tools.length ? { tools } : {}),
       ...(reference && { toolCatalog: { ...reference, entries: catalogEntries.map(({ entry }) => entry) } }),
     };
-    const contexts = model && !greeting && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
+    // HostGroupChat reads the attributed group snapshot under the active Bot's grant.
+    const nativeGroup = !!run.groupId && this.runtime.usesPersistentAgent === true;
+    const contexts = model && !nativeGroup && !greeting && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
       ? await this.contexts.forModel(model, signal, typeof this.nativeWindowTokens === "number" ? this.nativeWindowTokens : undefined,
         !hosted && run.conversationId && !run.groupId && !run.triggerSource ? request : undefined)
       : this.contexts;
-    const rolling = greeting ? undefined : contexts.rollingStrategy;
+    const rolling = greeting || nativeGroup ? undefined : contexts.rollingStrategy;
     const { history, previous } = hosted ? { history: this.store.historyBefore(run) } : this.store.features.enabled("context-history")
       ? rolling ? this.store.rollingHistoryBefore(run, rolling, contexts.historyLimit, contexts.checkpoint?.portable) : { history: this.store.historyBefore(run) }
       : { history: [] };
     const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
       && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
       ? contexts.draftFollowup(input, history) : undefined;
-    const usesContextCompressor = !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
+    const usesContextCompressor = !nativeGroup && !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
     const budget = usesContextCompressor ? this.agentState?.openBudget({
       claim: run, summaryModelId: contexts.checkpoint?.summaryModelId,
       privateCheckpoint: !!contexts.checkpoint,
@@ -538,6 +540,7 @@ export class Queue {
         .finally(() => budget?.close())
       : hosted ? contexts.supplied(history, hosted.context.revision) : undefined;
     const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
+      : nativeGroup ? contexts.recentGroup(history)
       : draft ?? (greeting ? contexts.recentForGreeting(history)
       : await contexts.build(history, signal,
         (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
