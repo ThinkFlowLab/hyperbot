@@ -47,6 +47,8 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 ## Browser applications
 
+In the Chat sidebar, **Model usage** shows this month’s calls and tokens. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
+
 In Chat, **Load earlier messages** keeps your current message in view as
 image previews load. While you type a clarification, background replies
 appear when you leave the answer field. Your draft stays in the card.
@@ -74,7 +76,11 @@ Export `.env` in the terminal that starts each app, as shown above.
 
 In Chat, create a Bot or group. Use **+** beside the message field to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. You can also use **@ Mentions**. Open **Needs attention** for approvals, questions, and computer requests. In the Workbench, create a standalone task or link it to a private conversation, inspect its execution history, and download delivered files. Two apps authorized for the same user can work on the same task.
 
+In a Bot’s **Settings**, select the avatar to preview the square crop. Choose **Undo** to discard a replacement or removal, or **Save profile** to apply it. Location has separate controls. **Tools** shows how many tools are enabled and saves each switch immediately. Under **Memory**, use **+ Add memory** for a note on this Bot or **My private Bots** for shared preferences.
+
 **Connected apps** is available by default in the personal and application profiles for Chat credentials with the `connections` scope. Set `HYPERBOT_COMPOSIO_API_KEY` on the Hyperbot server using a key from your own Composio project to load its app catalog. Each user authorizes their own connected accounts in Chat. Return to Chat after authorization to open **Grant Bot tool access**. If the account is still pending, choose **Refresh after authorizing**. For existing accounts, choose **Manage** on the app card. Check the Bot and scope, then enable a suggested set in one step. GitHub separates reads, issue creation and comments. Gmail, Google Calendar, Google Drive, Slack and Notion have lookup presets. Other apps can suggest up to six lookup actions by name. Review the actions before enabling them. Existing grants keep their restrictions. Use **Advanced** to search individual tools and set fixed arguments. A grant can apply to private conversations or a selected group. Discovered tools require approval for each execution. Toolkits that require custom authentication need a Composio project auth configuration before they can be connected. [Server settings](operations.md#configuration)
+
+In **Grant Bot tool access**, choose a Bot and scope to see which suggested actions still need access. Retrying adds only missing grants. Actions marked **restricted** keep their fixed arguments.
 
 For a private Gmail lookup, ask your Bot to search for specific messages. The conversation shows the query and opens Composio authorization if the Gmail account needs to be connected. Choose **Search once** to run that query and continue the existing task.
 

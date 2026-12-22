@@ -10,7 +10,7 @@ export function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersio
   return bot?.hasAvatar ? `/api/bots/${segment(bot.id)}/avatar?v=${bot.profileVersion ?? 1}` : undefined;
 }
 
-async function encodeAvatar(file: File) {
+async function cropAvatar(file: File) {
   if (file.size > 8 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
     throw new ChatError(400, "invalid_avatar_image");
   }
@@ -20,8 +20,43 @@ async function encodeAvatar(file: File) {
     canvas.width = canvas.height = 96;
     const side = Math.min(image.width, image.height);
     canvas.getContext("2d")!.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 96, 96);
-    return canvas.toDataURL("image/png").split(",")[1];
+    return canvas;
   } finally { image.close(); }
+}
+
+function bindAvatar(profile: HTMLFormElement, bot: Bot) {
+  const file = $<HTMLInputElement>('input[name="avatar"]', profile);
+  const pick = $<HTMLButtonElement>("[data-pick-avatar]", profile);
+  const reset = $<HTMLButtonElement>("[data-reset-avatar]", profile);
+  const save = $<HTMLButtonElement>('button[type="submit"]', profile);
+  const status = $("[data-avatar-status]", profile);
+  let draft: HTMLCanvasElement | null | undefined;
+  function show(next: typeof draft, name?: string) {
+    draft = next;
+    pick.innerHTML = avatar(bot.name, "bot", draft === undefined ? botAvatarUrl(bot) : undefined);
+    if (draft) $(".avatar", pick).replaceChildren(draft);
+    reset.hidden = !bot.hasAvatar && draft === undefined;
+    reset.textContent = draft === undefined ? "Remove avatar" : "Undo";
+    $("[data-filename]", profile).textContent = name ?? "";
+    status.textContent = draft ? "Save profile to apply" : draft === null ? "Save profile to remove" : "PNG, JPEG or WebP · Up to 8 MB";
+  }
+  show(undefined);
+  pick.onclick = () => file.click();
+  reset.onclick = () => {
+    show(draft === undefined ? null : undefined);
+    if (reset.hidden) pick.focus();
+  };
+  file.onchange = async () => {
+    const picked = file.files?.[0];
+    if (!picked) return;
+    file.value = "";
+    pick.disabled = reset.disabled = save.disabled = true;
+    status.textContent = "Preparing preview…";
+    try { show(await cropAvatar(picked), picked.name); }
+    catch (error) { show(undefined); status.textContent = errorMessage(error); }
+    finally { pick.disabled = reset.disabled = save.disabled = false; }
+  };
+  return () => draft ? draft.toDataURL("image/png").split(",")[1] : draft;
 }
 
 export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
@@ -54,36 +89,30 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       { id: "bot-profile-panel", label: "Profile" }, { id: "bot-tools-panel", label: "Tools" },
       ...(memoryEnabled ? [{ id: "bot-memory-panel", label: "Memory" }] : []),
     ])}
-    <section class="settings-section panel-section" id="bot-profile-panel"><h3>Bot profile</h3><form id="bot-profile">
+    <section class="settings-section" id="bot-profile-panel"><form class="panel-section" id="bot-profile">
+      <div class="profile-avatar-field">
+        <input hidden aria-label="Upload avatar" name="avatar" type="file" accept="image/png,image/jpeg,image/webp">
+        <button type="button" aria-label="Change avatar" title="Change avatar" data-pick-avatar></button>
+        <div><h3>Bot profile</h3><small data-filename></small><small role="status" data-avatar-status></small>
+          <button type="button" data-reset-avatar hidden></button></div>
+      </div>
       <label>Display name<input name="name" required maxlength="100" value="${h(bot.name)}"></label>
       <label>Bot instructions<textarea name="instructions" rows="3" required maxlength="4000">${h(bot.instructions)}</textarea></label>
       <label>Model<select name="modelId" aria-label="Model" disabled><option>Loading models…</option></select></label>
-      <div class="profile-avatar-field">${avatar(bot.name, "bot", botAvatarUrl(bot))}
-        <label>Upload avatar<input name="avatar" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
-      ${bot.hasAvatar ? '<label class="inline-form"><input name="removeAvatar" type="checkbox">Remove current avatar</label>' : ""}
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
     </form>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
-    <label>Find a tool<input type="search" data-settings-tool-search autocomplete="off"></label>
+    ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
+    ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
+      ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
+    <label>Find a tool<input type="search" data-settings-tool-search placeholder="Search tools…" autocomplete="off"></label>
     <p role="status" class="panel-empty" data-settings-tool-empty hidden>No matching tools.</p>
-    <ul class="settings-list panel-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
-      <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(tool.description)}</small></span></label></li>`).join("")}</ul></section>
-    ${memoryEnabled ? `<section class="settings-section panel-section" id="bot-memory-panel" hidden><h3>Bot Memory</h3>
+    <span class="muted" data-enabled-count></span>
+    <ul class="settings-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
+      <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(toolHint(tool))}</small></span></label></li>`).join("")}</ul></section>
+    ${memoryEnabled ? `<section class="settings-section" id="bot-memory-panel" hidden><div class="settings-section panel-section"><h3>Bot Memory</h3>
       <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use saved memories and search past chats</label>
       <p class="muted">Switch off to pause recall and learning. Saved notes and the current conversation remain available to you.</p>
-      ${owner ? `<details class="panel-section"><summary>My private Bots</summary>
-        ${capture ? `<label class="inline-form"><input type="checkbox" id="owner-capture" ${owner.capture ? "checked" : ""}>Learn preferences across my private Bots</label>
-        <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
-        <form id="owner-memory"><label>Preference shared with my private Bots
-          <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
-          <label>Share this preference with<select name="audience"><option value="all">All my private Bots</option>
-            <option value="selected" ${owner.preferenceBotIds ? "selected" : ""}>Selected private Bots</option></select></label>
-          <fieldset id="selected-bots" ${owner.preferenceBotIds ? "" : "hidden"}><legend>Only while private</legend>
-            ${bots.filter(item => !item.shared).map(item => `<label class="inline-form">
-              <input type="checkbox" name="recipient" value="${h(item.id)}" ${owner.preferenceBotIds?.includes(item.id) ? "checked" : ""}>
-              ${h(item.name)}</label>`).join("")}</fieldset>
-          <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
-          <button type="submit">Save shared preference</button></form></details>` : ""}
       ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
       ${undo && memories.some(m => m.id === undo.before.id && m.version === undo.version) ?
         '<button type="button" id="undo-memory">Undo last edit</button>' : ""}
@@ -98,6 +127,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <button type="button" data-memory-history="${h(item.id)}" aria-expanded="false"
           aria-controls="memory-history-${h(item.id)}">Revision history</button></div>
         <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : `<p class="panel-empty">No saved memories yet.${capture ? `<span id="capture-hint" ${capture.enabled ? "hidden" : ""}> Automatic capture is off.</span>` : ""}</p>`}
+    <details id="memory-editor" ${editing ? "open" : ""}><summary>${editing ? "Edit note" : "+ Add memory"}</summary>
     <form id="memory-form">
       ${editing ? `<p class="muted">Current note · v${editing.version} ${h(describe(editing))}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
       <label>${editing ? "Edit memory" : "New memory"}<textarea name="text" rows="2" required maxlength="1000">${h(editing?.text)}</textarea></label>
@@ -107,16 +137,36 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <label class="inline-form"><input name="pinned" type="checkbox" ${editing?.pinned ? "checked" : ""}>Pin as a preference</label>
       <div class="panel-actions"><button class="primary" type="submit">${editing ? "Save changes" : "Save memory"}</button>
       ${editing ? '<button type="button" data-close-memory-edit>Cancel editing</button>' : ""}</div>
-    </form></section>` : ""}</div>`);
+    </form></details></div>
+      ${owner ? `<details class="panel-section"><summary>My private Bots</summary>
+        ${capture ? `<label class="inline-form"><input type="checkbox" id="owner-capture" ${owner.capture ? "checked" : ""}>Learn preferences across my private Bots</label>
+        <p class="muted">Each Bot keeps its own notes. Turning this off pauses all automatic capture.</p>` : ""}
+        <form id="owner-memory"><label>Preference shared with my private Bots
+          <textarea name="preference" maxlength="1000" rows="2">${h(owner.preference)}</textarea></label>
+          <label>Share this preference with<select name="audience"><option value="all">All my private Bots</option>
+            <option value="selected" ${owner.preferenceBotIds ? "selected" : ""}>Selected private Bots</option></select></label>
+          <fieldset id="selected-bots" ${owner.preferenceBotIds ? "" : "hidden"}><legend>Only while private</legend>
+            ${bots.filter(item => !item.shared).map(item => `<label class="inline-form">
+              <input type="checkbox" name="recipient" value="${h(item.id)}" ${owner.preferenceBotIds?.includes(item.id) ? "checked" : ""}>
+              ${h(item.name)}</label>`).join("")}</fieldset>
+          <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
+          <button type="submit">Save shared preference</button></form></details>` : ""}
+    </section>` : ""}</div>`);
   const view = $("[data-bot-settings]", dialog);
   bindPanelTabs(view, initialPanel);
+  const editor = view.querySelector<HTMLDetailsElement>("#memory-editor");
+  if (editor) editor.ontoggle = () => {
+    if (editor.open && !editing) $("#memory-form .panel-actions", editor).scrollIntoView({ block: "nearest" });
+  };
   if (editing) $<HTMLTextAreaElement>('#memory-form textarea', view).focus();
   const search = $<HTMLInputElement>("[data-settings-tool-search]", view);
   const noMatch = $("[data-settings-tool-empty]", view);
   const toolRows = [...view.querySelectorAll<HTMLElement>("#bot-tools-panel li")];
   function filterTools() {
     const query = search.value.trim().toLowerCase();
-    for (const row of toolRows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(query);
+    $("[data-enabled-count]", view).textContent = `${view.querySelectorAll("input[data-tool]:checked").length} of ${tools.length} enabled`;
+    for (const row of toolRows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(query)
+      && !row.querySelector<HTMLInputElement>("[data-tool]")?.dataset.tool?.toLowerCase().includes(query);
     noMatch.hidden = toolRows.some((row) => !row.hidden);
   }
   search.oninput = filterTools;
@@ -132,24 +182,19 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       ${models.map(({ id }) => `<option value="${h(id)}" ${id === bot.modelId ? "selected" : ""}>${h(id)}</option>`).join("")}`;
     model.disabled = !catalog && !bot.modelId;
   });
-  const file = $<HTMLInputElement>('input[name="avatar"]', profile);
-  const removeAvatar = profile.querySelector<HTMLInputElement>('input[name="removeAvatar"]');
-  if (removeAvatar) {
-    file.onchange = () => { if (file.files?.length) removeAvatar.checked = false; };
-    removeAvatar.onchange = () => { if (removeAvatar.checked) file.value = ""; };
-  }
+  const readAvatar = bindAvatar(profile, bot);
   profile.onsubmit = (event) => {
     event.preventDefault();
     void submitted(profile, async () => {
       const value = formValues(profile);
       const chosenModel = value("modelId") || null;
       const modelId = model.disabled || chosenModel === (bot.modelId ?? null) ? undefined : chosenModel;
-      const picked = file.files?.[0];
-      const avatar = picked ? await encodeAvatar(picked) : removeAvatar?.checked ? null : undefined;
+      const avatar = readAvatar();
+      profile.inert = true;
       const updated = await api<Bot>(path, {
         name: value("name"), instructions: value("instructions"), avatar, expectedVersion: bot.profileVersion,
         modelId,
-      }, "PATCH");
+      }, "PATCH").finally(() => { profile.inert = false; });
       onSaved(updated);
       if (dialog.open && profile.isConnected) await reopen(editingId);
     });
@@ -158,7 +203,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     box.disabled = true;
     try { await api(`${path}/tools`, { name: box.dataset.tool, enabled: box.checked }, "PUT"); }
     catch (error) { box.checked = !box.checked; noticeError(error); }
-    finally { box.disabled = false; }
+    finally { box.disabled = false; filterTools(); }
   };
   function showCapture(enabled: boolean) {
     const hint = dialog.querySelector<HTMLElement>("#capture-hint");
@@ -298,14 +343,30 @@ function memoryHistory(revisions: MemoryRevision[], user: LocalUser) {
   }).join("")}</ul>`;
 }
 
-function toolTitle(tool: string) {
+export function toolTitle(tool: string) {
   const names: Record<string, string> = {
     computer_view: "View computer screen", computer_input: "Control the computer", computer_request_takeover: "Request human takeover",
     computer_read_window: "Read the active window", computer_browser_read: "List browser tabs", computer_browser_input: "Control the browser",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
-    ask_user: "Ask the user", save_text_artifact: "Deliver a text file", get_utc_time: "Get UTC time",
+    ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
+    web_search: "Search the web", fetch_webpage: "Read public webpages", schedule_follow_up: "Schedule a follow-up",
+    generate_pptx: "Create a PowerPoint file", sandbox_python_file: "Generate files with Python",
+    sandbox_python: "Run sandboxed Python", sandbox_bash: "Run sandboxed Bash", computer_shell: "Run commands on the Bot computer",
   };
-  return names[tool] ?? tool;
+  return Object.hasOwn(names, tool) ? names[tool]! : tool.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+}
+
+function toolHint(tool: BotTool) {
+  switch (tool.name) {
+    case "ask_user": return "Pause to ask a question";
+    case "get_utc_time": return "Check the current date and time";
+    case "save_text_artifact": return "Attach a downloadable file";
+    case "web_search": return "Find public pages by keyword";
+    case "fetch_webpage": return "Read text from a public URL";
+    case "schedule_follow_up": return "Propose a reminder for later";
+    default: return { read: "Read information", write: "Can make changes", user_input: "Ask for input",
+      desktop: "Use the Bot computer", handoff: "Delegate to another Bot" }[tool.effect];
+  }
 }
 
 function authorizationPanel(link: ConnectionLink, status: ConnectionLinkStatus["status"]) {
@@ -391,20 +452,48 @@ function suggestedTools(toolkit: string, slugs: string[]) {
   return [{ title: "suggested tools", tools: ranked.slice(0, 6) }];
 }
 
-function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs: string[], refresh: () => Promise<void>) {
+function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs: string[], refresh: () => Promise<void>,
+                     grants: () => ConnectionGrant[] | undefined) {
+  const updateCards: Array<(active: Map<string, ConnectionGrant> | undefined) => void> = [];
+  const bot = $<HTMLSelectElement>('[name="botId"]', form);
+  const scope = $<HTMLSelectElement>('[name="groupId"]', form);
+  function update() {
+    const current = grants()?.filter(g => g.botId === bot.value && g.groupId === (scope.value || null));
+    const active = current && new Map(current.map(g => [g.tool, g]));
+    for (const render of updateCards) render(active);
+  }
   const panel = $("[data-presets]", form);
   const offered = new Set(slugs);
   const result = document.createElement("p");
   result.setAttribute("role", "status");
+  if (toolkit === "gmail" && offered.has("GMAIL_FETCH_EMAILS")) {
+    const hint = document.createElement("small");
+    hint.textContent = "This grants ongoing access. For a one-time Gmail search, review the exact query in your Bot’s private chat instead.";
+    panel.append(hint);
+  }
   const presets = toolkit === "github" ? githubPresets : suggestedTools(toolkit, slugs);
   for (const { title, tools } of presets) {
     const available = tools.filter(tool => offered.has(tool));
     if (!available.length) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = "Grant " + title;
     const preview = document.createElement("small");
-    preview.textContent = available.map(name => name.slice(toolkit.length + 1).replaceAll("_", " ").toLowerCase()).join(", ");
+    const describe = (tool: string) => tool.slice(toolkit.length + 1).replaceAll("_", " ").toLowerCase();
+    updateCards.push(active => {
+      const remaining = available.filter(tool => !active?.has(tool));
+      const complete = remaining.length === 0;
+      button.disabled = bot.disabled || complete;
+      button.textContent = (complete ? "Granted · " : "Grant ") + title;
+      const lines = [];
+      if (remaining.length) lines.push((active ? "To grant · " : "") + remaining.map(describe).join(", "));
+      const enabled = available.flatMap(tool => {
+        const grant = active?.get(tool);
+        if (!grant) return [];
+        return [describe(tool) + (Object.keys(grant.fixedArguments).length ? " (restricted)" : "")];
+      });
+      if (enabled.length) lines.push("Granted · " + enabled.join(", "));
+      preview.textContent = lines.join("\n");
+    });
     const card = document.createElement("div");
     card.className = "action-card";
     card.append(preview, button);
@@ -427,7 +516,7 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
         for (const tool of available) {
           if (!form.isConnected || !form.closest("dialog[open]")) return;
           if (existing.some(g => g.botId === botId && (g.groupId ?? null) === groupId && g.tool === tool)) continue;
-          result.textContent = "Enabling " + tool.slice(toolkit.length + 1).replaceAll("_", " ").toLowerCase() + "…";
+          result.textContent = "Enabling " + describe(tool) + "…";
           await api(path + "/grants", { botId, groupId: groupId ?? undefined, tool });
           granted++;
         }
@@ -437,15 +526,18 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
       } finally {
         await refresh();
         controls.forEach(control => control.disabled = false);
+        update();
       }
     };
   }
   if (!panel.childElementCount) return;
   panel.prepend(toolkit === "github" ? "Applies across repositories accessible to this account."
     : "Review these actions before granting access to this account.");
-  form.onchange = () => { result.textContent = ""; };
+  form.onchange = () => { result.textContent = ""; update(); };
   panel.append(result);
   panel.hidden = false;
+  update();
+  return update;
 }
 
 function filterConnectorOptions(input: HTMLInputElement, select: HTMLSelectElement,
@@ -608,13 +700,18 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
       const description = typeof item.description === "string" ? item.description.trim() : "";
       const categories = appCategories(item);
       const connected = connectedToolkits.has(item.slug);
+      const key = item.authMode === "key" && item.keyUrl ? URL.parse(item.keyUrl) : null;
+      const needsClient = !connected && item.authStatus === "needs-client";
       return '<li class="app-row" data-app="' + h(item.slug) + '" data-app-categories="' + h(categories.join("\n")) + '"'
         + ' data-app-search="' + h(normalizeAppText([name, item.slug, description].join(" "))) + '">'
         + avatar(name) + '<span class="app-copy"><strong class="app-name">' + h(name) + "</strong>"
         + (description ? '<small class="app-description" title="' + h(description) + '">' + h(description) + "</small>" : "")
+        + (key?.protocol === "https:" && !key.username && !key.password
+          ? `<a href="${h(key.href)}" target="_blank" rel="noopener noreferrer">Get ${h(name)} API key</a>` : "")
+        + (needsClient ? '<small>Ask the operator to configure an OAuth client ID.</small>' : "")
         + '</span><button type="button" class="app-connect' + (connected ? " is-connected" : "") + '" data-connect-app="' + h(item.slug) + '"'
         + ' aria-label="' + (connected ? "Manage " : "Connect ") + h(name) + '"'
-        + (connecting !== undefined ? " disabled" : "") + ">" + (connected ? "✓ Manage" : "Connect") + "</button></li>";
+        + (connecting !== undefined || needsClient ? " disabled" : "") + ">" + (connected ? "✓ Manage" : "Connect") + "</button></li>";
     }).join("");
     for (const button of grid.querySelectorAll<HTMLButtonElement>("[data-connect-app]")) button.onclick = () => void connectApp(button);
     if (catalogStatus.dataset.state !== "empty") { catalogStatus.textContent = ""; catalogStatus.hidden = true; }
@@ -778,13 +875,20 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
       const id = section.dataset.account!;
       const path = "/api/connections/" + segment(id);
       const grants = $("[data-grants]", section);
+      let latest: ConnectionGrant[] | undefined;
+      let updateCards: (() => void) | undefined;
+      let revision = 0;
       async function showGrants() {
+        const request = ++revision;
         try {
           const items = await api<ConnectionGrant[]>(path + "/grants");
-          if (!isOpen() || !section.isConnected) return;
+          if (request !== revision || !isOpen() || !section.isConnected) return;
+          latest = items;
+          updateCards?.();
           grants.innerHTML = items.map((grant) => '<li><span><strong>' + h(grant.tool) + '</strong>'
             + '<small>' + h(bots.find(({ id }) => id === grant.botId)?.name ?? "Bot") + (grant.groupId
-              ? " · " + h(groups.find(({ id }) => id === grant.groupId)?.name ?? "Group chat") : "") + '</small></span>'
+              ? " · " + h(groups.find(({ id }) => id === grant.groupId)?.name ?? "Group chat") : " · Private")
+            + (Object.keys(grant.fixedArguments).length ? " · Restricted" : "") + '</small></span>'
             + '<button type="button" data-revoke="' + h(grant.id) + '">Revoke tool</button></li>').join("");
           for (const button of grants.querySelectorAll<HTMLButtonElement>("[data-revoke]")) button.onclick = async () => {
             button.disabled = true;
@@ -793,7 +897,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
             finally { button.disabled = false; }
           };
         } catch {
-          if (!isOpen() || !section.isConnected) return;
+          if (request !== revision || !isOpen() || !section.isConnected) return;
+          latest = undefined;
+          updateCards?.();
           grants.innerHTML = '<li><span>Could not load tool grants.</span><button type="button">Retry</button></li>';
           $("button", grants).onclick = () => void showGrants();
         }
@@ -817,7 +923,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
           if (!isOpen() || !section.isConnected) return;
           tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(slug) + "</option>").join("");
           filterConnectorOptions($<HTMLInputElement>("[data-filter-tool]", grant!), tools, toolStatus, "No matching tools.");
-          offerGrants(grant!, path, toolkit, slugs, showGrants);
+          updateCards = offerGrants(grant!, path, toolkit, slugs, showGrants, () => latest);
           const advanced = $<HTMLDetailsElement>("details", grant!);
           advanced.open = $("[data-presets]", grant!).hidden;
           advanced.hidden = false;

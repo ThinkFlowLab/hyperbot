@@ -1,4 +1,4 @@
-import type { AppConnection, AppScope, ArtifactReference, BotModelCatalog, ContextStrategy, GroupRouteDecision, Memory, MemoryRevision } from "@hyperbot/contracts";
+import type { ConnectorToolkit, AppConnection, AppScope, ArtifactReference, BotModelCatalog, ContextStrategy, GroupRouteDecision, Memory, MemoryRevision } from "@hyperbot/contracts";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import type { ArtifactStore, MemoryStore } from "./index.js";
 
@@ -89,11 +89,11 @@ export interface VerifiedTriggerEvent {
 export interface ConnectorTransport {
   /** Remove resolved credential values before returning tool text to the model. */
   redact?(text: string): string;
-  listToolkits?(options?: { fresh?: boolean }): Promise<{
+  listToolkits?(options?: { fresh?: boolean }): Promise<(Pick<ConnectorToolkit, "authMode" | "keyUrl" | "authStatus"> & {
     slug: string; name: string; noAuth: boolean;
     /** Optional catalog metadata; custom transports may omit it. */
     description?: string; categories?: string[];
-  }[]>;
+  })[]>;
   listToolkitTools?(toolkit: string, authConfigId?: string): Promise<string[]>;
   resolveToolkitAuth?(toolkit: string): Promise<string | undefined>;
   /** Stable receipt binding when the provider can resume an uncertain trigger upsert. */

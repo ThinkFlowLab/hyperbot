@@ -138,3 +138,32 @@ test("large tool catalogs use two pages, share requests and expire per configura
   await load();
   assert.equal(calls.length, 6);
 });
+
+test("auth guidance never exposes configuration and missing OAuth clients cannot start a link", async t => {
+  const keyUrl = "https://example.test/keys";
+  const policy = readConnectorPolicy(JSON.stringify({
+    search: { authMode: "key", keyUrl, authConfigId: "private-config", tools: {} },
+    mail: { authMode: "oauth", tools: {} },
+    public: { authMode: "none", tools: {} },
+    legacy: { authMode: "custom", authConfigId: "private-config", tools: {} },
+    managed: { authMode: "oauth", authConfigId: "private-config", tools: {} },
+  }));
+  let links = 0;
+  const sdk = await serve(t, store => new ComposioProvider(store, { ...remote,
+    async link(...args) { links++; return remote.link(...args); } }, policy, new URL("http://127.0.0.1")));
+  const catalog = await sdk.connectorToolkits();
+  assert.doesNotMatch(JSON.stringify(catalog), /private-config/);
+  assert.deepEqual(catalog.map(t => [t.authMode, t.keyUrl, t.authStatus]), [
+    ["key", keyUrl, undefined], ["oauth", undefined, "needs-client"], ["none", undefined, undefined],
+    ["custom", undefined, undefined], ["oauth", undefined, undefined],
+  ]);
+  await assert.rejects(sdk.connectToolkit("mail"), { status: 409 });
+  assert.equal(links, 0);
+  await sdk.connectToolkit("managed");
+  assert.equal(links, 1);
+  for (const bad of ["javascript:alert(1)", "https://user:pass@example.test", "http://example.test"]) {
+    assert.throws(() => readConnectorPolicy(JSON.stringify({ search: {
+      authMode: "key", keyUrl: bad, authConfigId: "example", tools: {},
+    } })), /authentication metadata/);
+  }
+});

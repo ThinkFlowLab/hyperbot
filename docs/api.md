@@ -45,6 +45,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Automatic Bot memory | `GET/PUT /v1/bots/:id/memory-capture` | `memoryCapture`, `setMemoryCapture` |
 | Actions | `GET /v1/actions/inbox`, `POST /v1/actions/:id/resolve` | `listActions`, `actionInbox`, `resolveAction` |
 | Schedules | `GET/POST /v1/schedules`, `PATCH/DELETE /v1/schedules/:id`, `PUT /v1/schedules/:id/state`, `POST /v1/schedules/:id/run` | `listSchedules`, `createSchedule`, `updateSchedule`, `deleteSchedule`, `setScheduleEnabled`, `scheduleHistory`, `runScheduleNow` |
+| Schedule checks | `POST /v1/schedules/:id/check/test` previews `{ reads: string[] }`. `PUT /v1/schedules/:id/check` requires `approved: true` and an array of reads or `null` to remove. Requires the owning human and application. The schedule list includes optional `check.available` and `check.configured` counters. |
 | Files and delivery | `POST /v1/artifacts/uploads`, `GET /v1/artifacts/:id/image`, `/download`, `GET /v1/runs/:id/artifacts`, `/deliveries` | `uploadArtifact`, `artifactImage`, `downloadArtifact`, `listArtifacts`, `publishArtifact`, `retryResultDelivery` |
 
 ### Connected app catalog
@@ -64,6 +65,10 @@ Catalog and authorization failures return 502 with `connector_dns_failed`,
 when identifiable. Other failures keep the existing operation-specific code.
 
 `GET /v1/connectors` and `client.connectorToolkits()` return the apps that can be connected, as `ConnectorToolkit` entries: `slug`, optional `name`, and the `tools` and `triggers` allowed by a static toolkit policy (`HYPERBOT_COMPOSIO_TOOLKITS`). When the Composio project catalog is discovered instead, entries can also carry optional display metadata: `description` (a short summary) and `categories` (display labels). Providers, older catalog caches and static policy mode may omit either field, so clients should treat both as optional. Pass `?fresh=1` or `{ fresh: true }` to refresh a cached catalog.
+
+Providers can also declare `authMode` as `none`, `oauth`, `key` or `custom`. Key entries may include a public HTTPS `keyUrl` for obtaining a key. Never put credentials in this URL. A static OAuth policy without an `authConfigId` reports `authStatus: "needs-client"` and linking returns 409 until an operator configures the client. A static `none` entry uses the public account flow. Existing entries without these fields retain their original behavior.
+
+Private conversations with a human Bot owner and connection access can use `list_connectors` to search slugs and read account status. The result contains up to 40 entries and a total. A `request_connector` call asks the user to open Connected apps. Only the human can authorize. Resolve the clarification with `decision: "answer"` and text `Connected` after linking or `Decline` to skip. The request creates no account or tool grants. Group and automated runs receive neither tool.
 
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 

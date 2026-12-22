@@ -141,6 +141,30 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
     activeRunId,
   );
 
+  const nav = page.locator("#nav-utilities");
+  await page.setViewportSize({ width: 667, height: 320 });
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  const usage = nav.getByRole("button", { name: "Model usage" });
+  const trajectory = nav.getByRole("button", { name: "Trajectory", exact: true });
+  for (const control of [page.locator("#nav-items [aria-current]"), usage, trajectory,
+    page.getByRole("button", { name: "Sign out" })]) {
+    await control.click({ trial: true });
+    assert(await control.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + 10, r.y + r.height / 2));
+    }));
+  }
+  await usage.click();
+  const report = page.getByRole("dialog", { name: "Model usage" });
+  await report.locator(".usage-totals").waitFor();
+  await page.setViewportSize({ width: 320, height: 550 });
+  assert(await report.evaluate(el => el.scrollWidth === el.clientWidth));
+  await report.getByRole("button", { name: "Close" }).click();
+  await trajectory.click();
+  await page.getByRole("dialog", { name: "Trajectory" }).locator(".trajectory-kpis").waitFor();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   // 2. Open opt-in Trajectory dialog from nav utility button
   await page.locator("#nav-utilities").getByRole("button", { name: "Trajectory", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Trajectory" });

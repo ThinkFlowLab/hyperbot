@@ -118,3 +118,20 @@ The first model attempt for the webhook fails. After restart the operator checks
 - Group scenarios verify the selected Bot's reply identity and its visible context. A handoff limits the second Bot to the selected artifacts. After an interrupted publication, replay delivers one reply and one attachment to the initiating group. [Group routing](../apps/chat/test/advanced-product-group.e2e.mjs) · [Handoff and recovery](../tests/handoff.test.mjs)
 - The conversational follow-up test approves a weekly schedule in `Asia/Shanghai` and advances the scheduler through two automatic occurrences. Each result appears in the proposing group with the same Bot identity. Removing and re-adding the Bot leaves a pending proposal closed. [Conversational schedules](../tests/conversation-schedules.test.mjs)
 - Signed Webhook and simulated Composio requests reject invalid signatures. Concurrent retries of a valid delivery return the same run ID. Revoking a connection or grant stops affected queued work and prevents paused tools from executing. [Webhooks](../tests/webhooks.test.mjs) · [Composio](../tests/composio.test.mjs)
+
+## Silent schedule checks
+
+Install `scheduleChecksPlugin` from `@hyperbot/automation` in a profile with schedules. Use synchronous, trusted, read-only snapshots from a local cache. Refresh that cache outside the scheduling transaction. The program is a list of up to 25 source names. It cannot run arbitrary code, fetch a URL or invoke other Bot tools.
+
+```ts
+scheduleChecksPlugin(new Map([["issues", {
+  effect: "read",
+  granted: scope => scope.botId === botId && scope.userId === ownerId && !scope.groupId && !scope.appId,
+  snapshot: () => latest ? { key: latest.id, prompt: "Review the new issue" } : false,
+}]]));
+await client.testScheduleCheck(schedule.id, ["issues"]);
+// Only after the owner confirms the selected sources
+await client.setScheduleCheck(schedule.id, ["issues"], true);
+```
+
+A preview leaves the cursor, counts and destination unchanged. Return false, null, undefined, an empty string or `{ wake: false, summary }` for a silent tick. True uses the scheduled instruction. A string or `{ prompt, key?, summary? }` wakes the destination. Use stable keys for deduplication across restarts. The cursor retains the last 64 keys within 64 KiB. After three consecutive errors, one alert is queued and automatic checks pause. Resume after repairing the source. **Run now** explicitly runs the original instruction.

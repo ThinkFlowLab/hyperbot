@@ -105,6 +105,24 @@ Add a plugin in the profile for each service you supply. Use the exported `acces
 
 Import `persistenceServices` from `@hyperbot/persistence/ports` to declare dependencies on host storage without loading SQLite. The package root also exports the same service identifiers for existing plugins.
 
+For opt-in review of newly created local write approvals, install `approvalReviewer` from `@hyperbot/execution` in a trusted profile with the SQLite action inbox. The default and minimal profiles do not load it.
+
+```ts
+approvalReviewer({
+  rules: [
+    { tool: "project_test", botId, version: "1", parameters: {}, risk: "low",
+      operation: "test", root: "/srv/project", files: ["package.json"] },
+    { tool: "erase_project", risk: "critical" },
+  ],
+  current: () => activeReviewer,
+  audit: entry => recordDecision(entry),
+});
+```
+
+Only register dedicated, bounded local build or test operations with exact parameters, version and binding (include `binding` for bound tools). Do not register general shells. Deployments own the risk classification. Critical rules deny immediately. High risk, ambiguous rules, group requests and automated runs never auto-approve. Existing grants and dispatch checks still apply.
+
+Return the same model object with a stable `revision` until it changes. Its `evaluate(input, signal)` receives operation, risk and anonymous file sizes and line counts. An `allow` settles one pending action. A `deny` or `critical` response refuses it. Everything else remains manual. Linux descriptor checks require `/proc/self/fd`. Up to three files of 32 KiB each are read twice under a 30-second deadline. Store audit events by action ID. A late verdict after a human decision is recorded as `superseded`.
+
 `@hyperbot/persistence` exports `stateServices.conversation`, `stateServices.approvals`, and `stateServices.agentSession`. The default plugins are `sqlite-conversations`, `sqlite-approvals`, and `sqlite-agent-sessions`. A replacement provides a synchronous factory that receives the host’s opened SQLite connection after migrations. Reuse `sqliteStateFactories` to delegate to the standard implementation. Keep writes, receipts, and event cursors on the supplied connection so they commit with the host transaction.
 
 ## Semantic memory
@@ -352,6 +370,24 @@ Keep explicit deny rules in the host policy independently of pack membership.
 
 ## MCP tools and resources
 
+To import Claude Desktop or Cursor `mcpServers` or VS Code `servers`, pass the file contents to `importMcpJson` from `@hyperbot/mcp`. The returned `servers` list starts empty. Show only `entries` metadata in previews. No files are modified, no commands run, and source environment and Authorization values are discarded. Review the original command, arguments, working directory and endpoint before enabling an entry. Use only a dedicated secret map for that server.
+
+```ts
+const config = importMcpJson(sourceText);
+const local = config.entries.find(entry => entry.name === "bulletin");
+if (local && operatorApproved) config.servers.push(local.enable({
+  approved: true, command: "/opt/tools/bulletin", env: { API_KEY: secret },
+  tools: [{ name: "append", grants: [{ botId, userId }] }],
+}));
+```
+
+Local commands require an absolute executable and explicit approval. For HTTP or SSE pass a new `authorization` when required. Other headers and URL credentials or query strings are unsupported. Each selected tool starts with write approval. Leave the list empty to keep all servers disabled.
+
+The Worker strips JSON Schema annotations such as `$schema`, `$comment`, `title`
+and `examples` from provider-facing tool schemas. Argument constraints and the
+original descriptor revision still apply. Streaming previews and saved replies
+suppress DSML and tool-call delimiters, including markers split across chunks.
+
 Add `mcpPlugin` from `@hyperbot/mcp` to the profile. Each entry describes an MCP server, its allowed tools and resources, and the Bot and operator grants for each capability.
 
 ```js
@@ -396,6 +432,8 @@ Tools appear as `mcp_bulletin_read` and `mcp_bulletin_append`. Set an explicit `
 Streamable HTTP is the default transport. For a legacy SSE server set `transport: "sse"` and supply its SSE URL. Use HTTPS or literal loopback HTTP. The host mounts a loopback relay per server. The Worker receives a temporary bearer nonce and must share the host’s loopback network. SSE message endpoints must stay on the original origin. Use a host-only `credential` with a non-secret `id` and an asynchronous `resolve(refresh, signal)` returning the complete Authorization header. The relay calls it with `refresh: true` once after a 401. Change the ID when switching accounts so old tool bindings expire. A fixed `authorization` still works without refresh. Never set both. Removing a mount closes the listener and cancels outstanding requests. No credential is exported to a Bot shell. [MCP transport reference](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 For a local process set `transport: "stdio"`, provide an absolute `command`, and optionally set `args`, an absolute `cwd`, and `env`. The executable runs on the Worker host with its process permissions. The transport passes the SDK's standard process environment and any variables named explicitly in the profile. Configure executables you trust.
+
+Set `readOnly: true` on a server to offer only tools explicitly configured with `effect: "read"` that also advertise `readOnlyHint: true`. Missing hints fail closed. Changing a positive hint invalidates the previously selected tool before dispatch. A server hint cannot override a local write classification. Only connect trusted servers because a hint cannot guarantee remote behavior.
 
 The configured resource appears as `mcp_bulletin_resource_today`, a read-only tool bound to that exact catalog URI. A profile can grant just resources, just tools, or both. Hyperbot checks the resource descriptor on every read and delivers up to 4,096 characters of text. Resource identifiers travel in MCP messages to the configured server.
 
@@ -584,6 +622,8 @@ Plugins that contribute run hooks receive the frozen offered tool names alongsid
 
 Set the profile’s `disableFeatures` array. Supported values are `subagents`, `session-search`, `group-chat`, `bot-handoff`, `bot-memory`, `context-history`, `local-tools`, `schedules`, `webhooks`, `desktop-cua`, `app-connections`, and `connector-triggers`. Disabling groups also disables handoffs. Disabling app connections also disables connector triggers. Stored history stays available under its existing permissions. A run that depends on a now-disabled capability can be interrupted with an explicit code. Clients should inspect `GET /v1/capabilities` before displaying controls.
 ## Native web research
+
+The local `examples/web-search-plugin.mjs` extension offers DSH search and the Agent Core webpage reader. Grant `web_search` and `fetch_webpage` independently. Search grants also expose direct public file downloads when the runtime supports them. Enabling the extension does not edit existing Bot grants.
 
 Structured web searches compare returned sources, including their snippets,
 when deciding whether a read added evidence. Cache counters stay visible

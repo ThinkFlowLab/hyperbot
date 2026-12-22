@@ -1,3 +1,4 @@
+export { importMcpJson } from "./import.js";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { AutomationSource } from "@hyperbot/contracts";
@@ -30,6 +31,7 @@ export interface McpResourceProfile {
 }
 
 export type McpServerProfile = McpConnection & {
+  readOnly?: boolean;
   /** A non-secret account/revision identifier and a host-only resolver. */
   credential?: { id: string; resolve: AuthorizationSource };
   tools?: readonly McpToolProfile[];
@@ -72,7 +74,7 @@ function allows(grant: McpToolGrant, scope: ToolScope): boolean {
 }
 
 function configuredServers(servers: readonly McpServerProfile[]) {
-  if (!servers.length || servers.length > 8) throw new Error("Configure between one and eight MCP servers");
+  if (servers.length > 8) throw new Error("Configure at most eight MCP servers");
   const endpointNames = new Set<string>();
   const toolNames = new Set<string>();
   return servers.map((profile) => {
@@ -80,6 +82,7 @@ function configuredServers(servers: readonly McpServerProfile[]) {
     if (!serverName.test(name) || endpointNames.has(name) || (!tools.length && !resources.length) || tools.length > 32 || resources.length > 32) {
       throw new Error("Invalid MCP server profile");
     }
+    if (profile.readOnly !== undefined && typeof profile.readOnly !== "boolean") throw new Error("Invalid MCP read-only option");
     endpointNames.add(name);
     const label = name.replaceAll("-", "_");
     function register(exposed: string, grants: readonly McpToolGrant[]) {
@@ -94,7 +97,7 @@ function configuredServers(servers: readonly McpServerProfile[]) {
       const exposed = exposedName ?? `mcp_${label}_${remote.replace(/[^A-Za-z0-9_-]/g, "_")}`;
       if (!remoteName.test(remote) || listed.has(remote) || (effect !== "read" && effect !== "write")) throw new Error("Invalid MCP tool profile");
       listed.add(remote);
-      return { remote, exposed, grants: register(exposed, grants), effect };
+      return { remote, exposed, readOnly: profile.readOnly === true, grants: register(exposed, grants), effect };
     });
     const uris = new Set<string>();
     const resourceEntries = resources.map(({ name: alias, uri, exposedName, grants }) => {
@@ -176,7 +179,9 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
         const toolCatalog = new Map(tools.map((tool) => [tool.name, tool]));
         const resourceCatalog = new Map(resources.map((resource) => [resource.uri, resource]));
         return [
-          ...entries.map(({ remote, exposed, grants, effect }): ActiveTool => {
+          ...entries.filter(({ readOnly, effect, remote }) => !readOnly ||
+            (effect === "read" && toolCatalog.get(remote)?.readOnlyHint === true)
+          ).map(({ remote, exposed, grants, effect }): ActiveTool => {
             const tool = toolCatalog.get(remote);
             if (!tool || tool.parameters.type !== "object") throw new Error(`MCP catalog is missing a valid tool named ${remote}`);
             const binding = createHash("sha256").update(JSON.stringify([identity, exposed, remote, effect, tool.revision])).digest("hex");

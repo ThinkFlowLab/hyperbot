@@ -5,18 +5,27 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
+| Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify private approval, filtered status, scope loss, automation and group rejection. |
+| Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |
 | Private shell | `node --test tests/local-bash.test.mjs` | Check sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Only the original successful private owner request qualifies. Steering corrections and quote replies stay out of automatic capture. |
 | Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
+| Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, counts and memory editor visibility. |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
+| Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
 | Private compaction recovery | `.venv/bin/python tests/support/history-progress.test.py` and `node --test tests/history-checkpoint.test.mjs` | Check multibyte splits, cursor invalidation, grant isolation, metered 8K truncation retry and exhaustion, rolling retries, model changes and complete digests. |
+| Approval reviewer | `node --test tests/{approval-review,action-inbox,profiles}.test.mjs` | Check one settlement, denial, manual fallback, cancellation and profile omission. |
+| Approval evidence | `node --test tests/review-evidence.test.mjs` | Check scope escape, stale files, model changes and metadata-only review. |
 | Confirmation and tool budgets | `node --test tests/rolling-compaction.test.mjs tests/model-history-window.test.mjs tests/agent-run-limit.test.mjs` | Check configured recent exchanges across routes and tight digest budgets, model capacity changes, large checkpoint recovery, private history overflow, digest reuse after 256 sources and a restart, stale source rejection, rejected summary growth and exact recent exchanges, preserve a draft, require one approval, and check finalization and uncapped benchmark profiles. |
 | Release measurements | `python tests/support/ci-evidence.test.py` | Distinguish verified replies, incorrect answers, execution failures and workflow outcome. Check cost separately from the exact-commit score and reject unmatched baseline comparisons. |
 | Context overflow | `node --test tests/usage.test.mjs tests/model-history-window.test.mjs` | Distinguish provider 400 and 429 overflow from rate limits, recover on the next turn and reserve generation space per route. |
 | Recovery fault matrix | `python tests/support/recovery-matrix.test.py` and `python tests/support/recovery-matrix.py` with the Worker dependencies | All four categories pass independently three times. Missing or skipped checks, failed rounds and runner errors must fail the gate. |
 | Agent Core upgrades | In L3, set `HYPERBOT_PREVIOUS_PYTHON` to the base interpreter and `HYPERBOT_TEST_PYTHON` to the candidate for the handoff, approval and goal restart tests. | Resume previous checkpoints with current grants and reject changed publications. |
+| Schedule check API | `node --test tests/schedule-check-api.test.mjs` | Measure model calls and conversation history before and after a wake. |
+| Silent schedules | `node --test tests/{schedule-monitor,schedules,sqlite-baseline}.test.mjs` | Check atomic advancement, restart deduplication, failure pause and a single alert. |
+| Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |
 | CI levels | `python tests/support/redlines.py` and `python tests/support/ci-workloads.test.py` | L1 → L2 → L3 dependencies, no skipped red lines and an independent L4 schedule |
 | CI preparation | `python tests/support/ci-workloads.test.py` | Both commands overlap after the frozen install. Either failure blocks testing. Only the desktop job adds the Office dependencies. |
 | CI latency and Docker | `python tests/support/ci-workloads.test.py` | Run latency once before the image build. Require its artifact. Collect both Docker reports even if the first test fails. |
@@ -32,6 +41,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Model failures | After building Chat, run `node --test tests/usage.test.mjs apps/chat/test/chat.test.mjs` | Output truncation with and without partial tool arguments, token accounting, owner and application isolation, current attempt, redacted guidance on reload without another model call |
 | Worker replay | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/recovery.test.mjs` | Check static trust and output sections, gated tools and turn notices, saturation, bounded compact storage, ownership, expiry, cancellation and stream offsets. |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
+| Chat diagnostics | `node --test apps/chat/test/trajectory.test.mjs` | Check usage and trajectory navigation, Bot selection and sign-out at landscape phone height. |
 | Model usage receipts | `node --test tests/usage.test.mjs` and `python tests/support/worker-stream.test.py` | Interrupt before and after the write, verify single accounting and no new inference. Preserve gaps on persistent failure. |
 | Binary image files | `node --test tests/uploads.test.mjs` | Check the original binary receipt, explicit vision read, custom reader priority, mismatched signatures, size limits, permission checks and restart. |
 | Group image fallback | `node --test tests/uploads.test.mjs` | Abort a vision response after pixels arrive and verify the terminal group state. Confirm a text-only route receives the explicit notice without pixels. |
@@ -60,11 +70,14 @@ from the [quickstart](../../../docs/quickstart.md).
 | Webpage recovery | `node --test tests/web-search.test.mjs tests/web-read-progress.test.mjs tests/gaia-capability-system.test.mjs` | Verify opt-in HTTPS proxy routing and run-level DNS stops. Recover a broken body once. Distinguish blocked DNS answers from malformed URLs. Retain refusals, shared budgets and duplicate suppression. |
 | Partial web search | `node --test tests/web-search.test.mjs` | A failed query preserves independent sources in DSH text and SDK results. Missing credentials and cancellation still stop the batch. |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
+| MCP import | `node --test tests/mcp-import.test.mjs` | Confirm a clean preview, empty startup and explicit per-tool grants. |
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
 | Connector redaction | `node --test tests/credential-results.test.mjs` | Check escaped values, short words and transport failures. |
 | Tool result pagination | `node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs tests/tool-discovery.test.mjs` | Follow the original result ID to the end of a large response. Bound escaped JSON and preserve Unicode across pages. |
+| MCP read-only grants | `node --test tests/{mcp,worker-protocol}.test.mjs` | Test explicit hints, missing annotations, forged calls and drift before dispatch. |
+| Provider compatibility | `node --test tests/{mcp,streaming,worker-protocol}.test.mjs` | Check strict schema acceptance, revision drift, split markers and clean saved replies. |
 | Short PDF reads | `node --test tests/pdf-visual-reader.test.mjs tests/gaia-capability-system.test.mjs` | Verify final text on the first read, older host pagination against the same cache, continuation offsets and escaped text limits |
 | Recover compacted messages | `node --test tests/compacted-history.test.mjs` | Read the original across Unicode page boundaries and reject IDs from another chat. |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |

@@ -1170,10 +1170,11 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Atlas settings" });
   await settings.getByRole("tab", { name: "Tools", exact: true }).click();
-  for (const toolName of ["Ask the user", "Deliver a text file", "Request human takeover"]) {
+  for (const toolName of ["Ask for clarification", "Save text files", "Request human takeover"]) {
     await settings.getByRole("checkbox", { name: new RegExp(toolName) }).check();
   }
   await settings.getByRole("tab", { name: "Memory", exact: true }).click();
+  await settings.getByText("+ Add memory", { exact: true }).click();
   const pinned = settings.getByLabel("Pin as a preference");
   assert.equal(await pinned.evaluate(el => getComputedStyle(el).flexGrow), "0");
   assert.equal(await pinned.evaluate(el => getComputedStyle(el.parentElement).display), "flex");

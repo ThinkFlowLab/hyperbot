@@ -3,8 +3,8 @@ import type { ConnectorTransport, ScopedToolProvider, ToolScope } from "@hyperbo
 import { pluginService } from "@hyperbot/runtime";
 import type { AccountRecord } from "./connections.js";
 
-export interface ConnectorToolkitPolicy {
-  authConfigId: string;
+export interface ConnectorToolkitPolicy extends Pick<ConnectorToolkit, "authMode" | "keyUrl" | "authStatus"> {
+  authConfigId?: string;
   tools: Record<string, "read" | "write">;
   triggers: string[];
 }
@@ -22,6 +22,7 @@ export interface ConnectorGateway extends ScopedToolProvider {
   toolkitTools?(account: AccountRecord): Promise<string[]>;
   resolveToolkitAuth?(toolkit: string): Promise<string | undefined>;
   acceptsToolkitAuth?(toolkit: string, authConfigId: string): boolean;
+  canRequestConnector?(scope: ToolScope): boolean;
   canSearchGmail?(scope: ToolScope): boolean;
   searchGmail?(account: AccountRecord, query: string, signal: AbortSignal,
                stillAuthorized: () => boolean): Promise<string>;

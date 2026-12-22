@@ -1583,6 +1583,7 @@
       "tools": [
         {
           "name": "read",
+          "readOnlyHint": true,
           "description": "Read a bulletin.",
           "parameters": {
             "type": "object"
@@ -1592,6 +1593,22 @@
       ]
     },
     "valid": true
+  },
+  {
+    "name": "MCP read hints must be booleans",
+    "schema": "McpDiscoverReply",
+    "value": {
+      "protocol": 1,
+      "runId": "mcp-fixture",
+      "tools": [{
+        "name": "read",
+        "readOnlyHint": "true",
+        "description": "Read a bulletin.",
+        "parameters": { "type": "object" },
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }]
+    },
+    "valid": false
   },
   {
     "name": "MCP catalog cannot carry credentials",

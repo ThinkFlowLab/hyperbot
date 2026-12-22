@@ -70,6 +70,7 @@ export interface McpStdioEndpoint {
 export type McpConnection = McpEndpoint | McpStdioEndpoint;
 
 export interface McpCatalogTool {
+  readOnlyHint?: boolean;
   name: string;
   description: string;
   parameters: Record<string, unknown>;

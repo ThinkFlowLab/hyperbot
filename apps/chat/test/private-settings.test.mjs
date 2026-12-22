@@ -36,7 +36,7 @@ test("private settings grant one saved location and isolate shared preferences",
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator('#connection-state[data-status="connected"]').waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByText("Location · Off").click();
+  await page.locator("#bot-profile-panel > details.panel-section").getByText("Location · Off").click();
   assert.equal(await client.botLocation(bot.id), null);
   const locate = page.getByText("Use my current location");
   await page.context().grantPermissions([], { origin: website });
@@ -83,7 +83,7 @@ test("private settings grant one saved location and isolate shared preferences",
   assert.deepEqual(await client.memoryUse(bot.id), { enabled: false });
   await page.locator("#memory-use").check();
   await page.locator("#memory-capture:enabled").waitFor();
-  await page.getByText("My private Bots", { exact: true }).click();
+  await page.locator("#bot-memory-panel > details.panel-section").getByText("My private Bots", { exact: true }).click();
   await page.locator("#owner-capture").check();
   await page.getByLabel("Preference shared with my private Bots").fill("Use metric units.");
   await page.getByText("Save shared preference").click();

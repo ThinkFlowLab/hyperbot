@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
+import { activatePlugins } from "../packages/runtime/dist/index.js";
+import { agentServices, toolServices } from "../packages/core/dist/index.js";
+import { mcpPlugin } from "../packages/mcp/dist/index.js";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { bulletinUri, mcpFixture, resourceToolName } from "./support/mcp.mjs";
@@ -15,6 +18,7 @@ import { spawnApi, spawnWorker, stop } from "./support/process.mjs";
 test("native MCP tools enforce grants, approvals, server schema and single write submission", { timeout: 85_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-mcp-test-"));
   const fixture = await mcpFixture(directory, { withResource: true });
+  fixture.state.metadata = "original";
   const token = randomBytes(32).toString("hex");
   const workerToken = randomBytes(32).toString("hex");
   let worker, server;
@@ -23,6 +27,14 @@ test("native MCP tools enforce grants, approvals, server schema and single write
     const input = body.messages.findLast(({ role }) => role === "user").content;
     const tool = input.includes("Append") ? "mcp_bulletin_append" : input.includes("Read notes") ? resourceToolName : "mcp_bulletin_read";
     const offered = body.tools?.some(({ function: entry }) => entry.name === tool);
+    const schema = body.tools?.find(({ function: entry }) => entry.name === "mcp_bulletin_read")?.function.parameters;
+    if (schema) {
+      assert.equal(schema.$schema, undefined);
+      assert.equal(schema.$comment, undefined);
+      assert.equal(schema.properties.title.examples, undefined);
+      assert.equal(schema.properties.title.minLength, 3);
+      assert.equal(schema.additionalProperties, false);
+    }
     const message = offered && !reply ? {
       role: "assistant", content: null, tool_calls: [{
         id: "call-bulletin", type: "function", function: { name: tool,
@@ -179,6 +191,36 @@ test("Agent Core MCP supports SSE and local stdio while restricting resource URI
   const sse = { name: "sse-notes", transport: "sse", url: `${url}/sse`, authorization: credential };
   const [tool] = await runtime.discoverMcp(sse, ["read"], signal());
   assert.equal((await runtime.invokeMcp(sse, tool, {}, signal())).content, "Notes from MCP.");
+  assert.equal(tool.readOnlyHint, false);
+  fixture.state.readAnnotations = { readOnlyHint: true };
+  let resolutions = 0;
+  const grant = { botId: "bot", userId: "owner" };
+  const scope = { ...grant, appId: null, groupId: null, signal: signal(), runId: "fixture" };
+  const plugins = await activatePlugins([{ id: "fixture", version: "1", provides: [agentServices.runtime],
+    activate: host => host.provide(agentServices.runtime, runtime) },
+    mcpPlugin([{ ...sse, authorization: undefined, readOnly: true,
+      credential: { id: "reader", resolve: async () => { resolutions++; return credential; } }, tools: [
+      { name: "read", effect: "read", grants: [grant] },
+      { name: "append", effect: "write", grants: [grant] },
+    ] }], 14000)]);
+  t.after(() => plugins.close());
+  const provider = plugins.collect(toolServices.scoped)[0].value;
+  const offers = provider.definitions(scope);
+  assert.ok(resolutions > 0, "SSE discovery resolves the credential on the host");
+  const initial = resolutions;
+  assert.deepEqual(offers.map(o => o.definition.name), ["mcp_sse_notes_read"]);
+  assert.equal((await provider.execute(offers[0], {}, scope)).content, "Notes from MCP.");
+  assert.ok(resolutions > initial, "a read resolves fresh credentials");
+  const forged = { ...offers[0], definition: { ...offers[0].definition, name: "mcp_sse_notes_append" } };
+  await assert.rejects(provider.execute(forged, { text: "blocked" }, scope), /no longer authorized/);
+  assert.deepEqual(fixture.state.writes, []);
+  fixture.state.readAnnotations = undefined;
+  await assert.rejects(provider.execute(offers[0], {}, scope), /definition changed/);
+  assert.equal(fixture.state.reads, 2);
+  fixture.state.metadata = "first";
+  const [annotated] = await runtime.discoverMcp(sse, ["read"], signal());
+  fixture.state.metadata = "second";
+  assert.equal((await runtime.invokeMcp(sse, annotated, {}, signal())).status, "changed");
   const [resource] = await runtime.discoverMcpResources(sse, [bulletinUri], signal());
   assert.equal((await runtime.readMcpResource(sse, resource, signal())).content, "Notes from MCP.");
   fixture.state.wrongResource = true;
@@ -210,4 +252,31 @@ for await (const line of createInterface({ input: process.stdin })) {
   const [localResource] = await runtime.discoverMcpResources(stdio, [bulletinUri], signal());
   assert.equal((await runtime.readMcpResource(stdio, localResource, signal())).content, "Read from a local process.");
   await assert.rejects(runtime.discoverMcp({ ...stdio, command: "node" }, ["status"], signal()));
+});
+
+test("read-only MCP requires local read classification plus an explicit server hint", async t => {
+  const grant = { userId: "owner", botId: "bot" };
+  const scope = { ...grant, appId: null, groupId: null };
+  const names = ["missing", "no", "ok", "write", "default"];
+  let calls = 0;
+  const plugins = await activatePlugins([{ id: "runtime", version: "1", provides: [agentServices.runtime],
+    activate: host => host.provide(agentServices.runtime, {
+      async discoverMcp() {
+        return names.map(name => ({ name, parameters: { type: "object" }, description: "fixture", revision: "v1",
+          ...(name === "missing" ? {} : { readOnlyHint: name !== "no" }) }));
+      },
+      async invokeMcp() { calls++; return { status: "completed", content: "ok" }; },
+    }) },
+    mcpPlugin([{ name: "restricted", url: "https://example.test/mcp", readOnly: true,
+      tools: names.map(name => ({ name, grants: [grant],
+        effect: name === "default" ? undefined : name === "write" ? "write" : "read" })) }])]);
+  t.after(() => plugins.close());
+  const provider = plugins.collect(toolServices.scoped)[0].value;
+  const offers = provider.definitions(scope);
+  assert.deepEqual(offers.map(o => o.definition.name), ["mcp_restricted_ok"]);
+  for (const name of ["missing", "no", "write", "default"]) {
+    const forged = { ...offers[0], definition: { ...offers[0].definition, name: "mcp_restricted_" + name } };
+    await assert.rejects(provider.execute(forged, {}, scope), /no longer authorized/);
+  }
+  assert.equal(calls, 0);
 });

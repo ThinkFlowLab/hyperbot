@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { gmailSearchTool, isArtifactImage, maxUploadBytes } from "@hyperbot/contracts";
+import { gmailSearchTool, requestConnectorTool, isArtifactImage, maxUploadBytes } from "@hyperbot/contracts";
 import type { ActionRequest, ActionResolution, Artifact, ArtifactPreview } from "@hyperbot/contracts";
 import type { ArtifactStore } from "@hyperbot/core";
 import { field, issue, requestKey, value } from "./http.js";
@@ -172,6 +172,19 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
     if (Date.parse(action.expiresAt) <= Date.now() || !store.canExecute(action.runId)) {
       wake();
       return issue(reply, 409, "action_unavailable");
+    }
+    if (action.toolName === requestConnectorTool) {
+      const scope = store.toolScope(action.runId);
+      const { principal } = request;
+      if (!scope || scope.userId !== principal.userId || scope.appId !== principal.appId ||
+        !store.access.canUsePrincipal(principal, "connections") || !connector?.canRequestConnector?.(scope)) {
+        return issue(reply, 409, "action_unavailable");
+      }
+      if (resolution.decision !== "answer" || !["Connected", "Decline"].includes(resolution.text)) {
+        return issue(reply, 400, "invalid_action_response");
+      }
+      if (resolution.text === "Connected" && !store.connections.list(scope.userId).some(account =>
+        account.status === "active" && account.toolkit === action.parameters.toolkit)) return issue(reply, 409, "connection_required");
     }
     const updated = store.resolveAction(action, resolution, { id: request.principal.userId });
     wake();

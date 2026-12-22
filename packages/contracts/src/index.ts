@@ -103,6 +103,9 @@ export function parseApplicationOrigin(value: unknown): string | undefined {
 
 /** Optional catalog metadata. Categories holds display labels; providers may omit either field. */
 export interface ConnectorToolkit {
+  authMode?: "none" | "oauth" | "key" | "custom";
+  keyUrl?: string;
+  authStatus?: "needs-client";
   slug: string; name?: string; tools: string[]; triggers: string[];
   description?: string; categories?: string[];
 }
@@ -247,7 +250,12 @@ export interface ScheduleEdit {
   groupId?: string | null;
   handoffBotId?: string | null;
 }
+export interface ScheduleCheck {
+  available: string[];
+  configured?: { reads: string[]; checks: number; wakes: number; errors: number; summary: string };
+}
 export interface Schedule extends Omit<ScheduleSpec, keyof AutomationDestination>, SavedAutomationDestination {
+  check?: ScheduleCheck;
   id: string;
   enabled: boolean;
   nextRunAt: string | null;
@@ -522,6 +530,7 @@ export interface ActionRequest {
   resolvedBy?: string;
   resolvedAt?: string;
 }
+export const requestConnectorTool = "request_connector";
 export const gmailSearchTool = "request_gmail_search";
 export type ActionSubmission = ActionResolution | { decision: "search_gmail"; connectionId: string };
 export type ActionResolution = { decision: "approve" | "deny" } | { decision: "answer"; text: string };

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
-import { gmailSearchTool, type ConnectorToolkit, type ToolDefinition } from "@hyperbot/contracts";
+import { gmailSearchTool, requestConnectorTool, type ConnectorToolkit, type ToolDefinition } from "@hyperbot/contracts";
 import { platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
-import { connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
+import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
 
@@ -35,6 +35,16 @@ export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, config
   } };
 }
 
+const connectorTools: ToolDefinition[] = [
+  { name: "list_connectors", version: "1", effect: "read",
+    description: "Find available connectors by slug and check account status. Being connected does not grant tool access.",
+    parameters: { type: "object", properties: { query: { type: "string", maxLength: 64 } }, additionalProperties: false } },
+  { name: requestConnectorTool, version: "1", effect: "user_input",
+    description: "Ask the private Bot owner to connect an app from list_connectors. Never ask for credentials.",
+    parameters: { type: "object", properties: { toolkit: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" } },
+      required: ["toolkit"], additionalProperties: false } },
+];
+
 const gmailReadTool = "GMAIL_FETCH_EMAILS";
 const gmailLookup: ToolDefinition = {
   name: gmailSearchTool, version: "1", effect: "user_input",
@@ -45,15 +55,34 @@ const gmailLookup: ToolDefinition = {
 
 const slugPattern = /^[A-Z][A-Z0-9_]{0,63}$/;
 
+function authMetadata(item: { authMode?: unknown; keyUrl?: unknown; authStatus?: unknown }) {
+  const { authMode, keyUrl, authStatus } = item;
+  const meta: Pick<ConnectorToolkit, "authMode" | "keyUrl" | "authStatus"> = {};
+  if (authMode === "key" || authMode === "oauth" || authMode === "custom" || authMode === "none") meta.authMode = authMode;
+  if (authMode === "oauth" && authStatus === "needs-client") meta.authStatus = authStatus;
+  if (authMode === "key" && typeof keyUrl === "string" && keyUrl.length <= 2048) {
+    const url = URL.parse(keyUrl);
+    if (url?.protocol === "https:" && !url.username && !url.password) meta.keyUrl = url.href;
+  }
+  return meta;
+}
+
 export function readConnectorPolicy(input: string): ConnectorPolicy {
   const data: unknown = JSON.parse(input);
   if (!isObject(data) || !Object.keys(data).length) throw new Error("Configure one or more Composio toolkits");
   const policy = new Map<string, ConnectorToolkitPolicy>();
   for (const [slug, value] of Object.entries(data)) {
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(slug) || !isObject(value)
-      || typeof value.authConfigId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value.authConfigId)
       || !isObject(value.tools) || (value.triggers !== undefined && !Array.isArray(value.triggers))) {
       throw new Error("Invalid Composio toolkit configuration");
+    }
+    const meta = authMetadata(value);
+    const authConfigId = meta.authMode === "none" ? publicConnectorAuthConfigId : value.authConfigId;
+    if (authConfigId === undefined && meta.authMode === "oauth") meta.authStatus = "needs-client";
+    else if (typeof authConfigId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(authConfigId)
+      || meta.authStatus) throw new Error("Invalid Composio toolkit configuration");
+    if (meta.authMode !== value.authMode || (value.keyUrl !== undefined && !meta.keyUrl)) {
+      throw new Error("Invalid connector authentication metadata");
     }
     const tools: ConnectorToolkitPolicy["tools"] = {};
     for (const [name, effect] of Object.entries(value.tools)) {
@@ -66,7 +95,7 @@ export function readConnectorPolicy(input: string): ConnectorPolicy {
     if (!triggers.every((v): v is string => typeof v === "string" && slugPattern.test(v) && v.startsWith(`${slug.toUpperCase()}_`))) {
       throw new Error("Invalid Composio trigger policy");
     }
-    policy.set(slug, { authConfigId: value.authConfigId, tools, triggers: [...new Set(triggers)] });
+    policy.set(slug, { ...meta, authConfigId, tools, triggers: [...new Set(triggers)] });
   }
   return policy;
 }
@@ -101,10 +130,10 @@ export class ComposioProvider implements ConnectorGateway {
                 ? (category as { name: string }).name : "";
             return label.trim() ? [label.trim()] : [];
           }) : [];
-        return { slug, name, tools: [], triggers: [], ...(description ? { description } : {}),
+        return { slug, name, ...authMetadata(item), tools: [], triggers: [], ...(description ? { description } : {}),
           ...(categories.length ? { categories: [...new Set(categories)] } : {}) };
       }));
-    return Array.from(this.policy, ([slug, config]) => ({ slug, tools: Object.keys(config.tools), triggers: config.triggers }));
+    return Array.from(this.policy, ([slug, config]) => ({ slug, ...authMetadata(config), tools: Object.keys(config.tools), triggers: config.triggers }));
   }
 
   async toolkitTools(account: AccountRecord): Promise<string[]> {
@@ -133,6 +162,9 @@ export class ComposioProvider implements ConnectorGateway {
     const tools = this.visibleGrants(scope).map(({ definition, id }) => ({
       definition: this.transportIdentity ? { ...definition, version: this.executionVersion(definition.version) } : definition, binding: id,
     }));
+    if (this.canRequestConnector(scope)) for (const definition of connectorTools) {
+      tools.push({ definition: { ...definition, version: this.executionVersion(definition.version) }, binding: definition.name });
+    }
     if (this.canSearchGmail(scope)) tools.unshift({
       definition: { ...gmailLookup, version: this.executionVersion(gmailLookup.version) }, binding: gmailSearchTool,
     });
@@ -140,7 +172,11 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   canSearchGmail(scope: ToolScope): boolean {
-    return !!this.effect("gmail", gmailReadTool) && scope.groupId === null && !!scope.conversationId && !scope.triggerSource
+    return !!this.effect("gmail", gmailReadTool) && this.canRequestConnector(scope);
+  }
+
+  canRequestConnector(scope: ToolScope): boolean {
+    return scope.groupId === null && !!scope.conversationId && !scope.triggerSource
       && this.store.access.isHuman(scope.userId) && this.store.ownsBot(scope.botId, scope.userId)
       && this.store.access.canUse(scope, "connections");
   }
@@ -180,6 +216,24 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   async execute(tool: BoundTool, input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    if (tool.definition.name === requestConnectorTool) throw new Error("Only a human can authorize apps in a private Bot chat.");
+    if (tool.definition.name === "list_connectors") {
+      const allowed = () => {
+        const scope = this.store.toolScope(context.runId);
+        return scope && scope.userId === context.userId && scope.appId === context.appId && scope.botId === context.botId
+          && this.canRequestConnector(scope) && this.canRequestConnector(context);
+      };
+      if (!allowed() || tool.binding !== "list_connectors") throw new Error("Private Bot chat required");
+      const catalog = await this.toolkits();
+      if (!allowed()) throw new Error("Private Bot chat required");
+      const active = new Set(this.store.connections.list(context.userId).filter(c => c.status === "active").map(c => c.toolkit));
+      const query = String(input.query ?? "").trim().toLowerCase();
+      const matches = catalog.filter(c => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(c.slug) && c.slug.includes(query));
+      const items = matches.slice(0, 40).map(({ slug, authMode, authStatus }) => ({
+        slug, authMode, status: active.has(slug) ? "connected" : authStatus ?? "available",
+      }));
+      return { content: JSON.stringify({ items, total: matches.length }) };
+    }
     const load = () => this.visibleGrants(context).find((grant) => grant.id === tool.binding && grant.definition.name === tool.definition.name
       && this.executionVersion(grant.definition.version) === tool.definition.version);
     const grant = load();
