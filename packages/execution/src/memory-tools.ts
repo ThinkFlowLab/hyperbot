@@ -18,6 +18,12 @@ const revision = {
   }, required: ["memory_id", "expected_version", "text"], additionalProperties: false },
 } satisfies ToolDefinition;
 
+function alreadySaved(memory: MemoryStore, scope: ToolScope, text: string) {
+  return memory.findMemories(scope.botId, text).some(note => note.botId === scope.botId && note.text === text
+    && note.visibility === "private" && !note.expiresAt && !note.createdFrom.groupId && !note.createdFrom.fact
+    && note.createdFrom.userId === scope.userId && note.updatedFrom.userId === scope.userId);
+}
+
 export class MemoryTools implements ToolProvider {
   constructor(private memory: MemoryStore, private ownsBot: (scope: ToolScope) => boolean) {}
   definitions() { return [proposal, revision]; }
@@ -48,7 +54,9 @@ export class MemoryTools implements ToolProvider {
       }
       return { content: "The approved private Bot memory revision was saved." };
     }
-    this.memory.addMemory(context.botId, parameters.text.trim(), {}, source);
+    const text = parameters.text.trim();
+    if (alreadySaved(this.memory, context, text)) return { content: "Already saved in private memory." };
+    this.memory.addMemory(context.botId, text, {}, source);
     return { content: "The approved private Bot memory was saved." };
   }
 }
@@ -65,6 +73,7 @@ export function runMemoryCommand(memory: MemoryStore | undefined, scope: ToolSco
   if (text.length > 1_000) return "Shorten the memory command to 1000 characters or fewer.";
   const source: MemorySource = { kind: "conversation", userId: scope.userId, runId: scope.runId, actionId: null };
   if (command[1].toLowerCase() === "remember" || command[1] === "\u8bb0\u4f4f") {
+    if (alreadySaved(memory, scope, text)) return "Already saved in private memory.";
     beforeWrite();
     memory.addMemory(scope.botId, text, {}, source);
     return "Saved to private memory.";

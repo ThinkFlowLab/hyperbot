@@ -2158,6 +2158,10 @@ export class Store implements MemoryStore {
       || run.triggerSource || (!hosted && !this.access.isHuman(run.ownerId))
       || !this.ownsBot(run.botId, run.ownerId) || !this.authorized(run)) return undefined;
     if (this.db.get("SELECT 1 FROM runs WHERE id = ? AND memory_command = 1", runId)) return undefined;
+    // A proposed write owns this turn, including denials and retries. The
+    // capture runner checks this again after extraction, before committing.
+    if (this.db.get(`SELECT 1 FROM tool_calls WHERE run_id = ? AND effect = 'write'
+      AND name IN ('propose_bot_memory', 'revise_bot_memory') LIMIT 1`, runId)) return undefined;
     if (hosted) return { botId: run.botId, userId: run.ownerId, message: hosted.input };
     if (!run.conversationId || !run.originMessageId) return undefined;
     // Capture only the original standalone request. Steering is run context,

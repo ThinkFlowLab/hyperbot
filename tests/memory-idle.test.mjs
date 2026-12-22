@@ -165,3 +165,47 @@ test("idle capture keeps the original private request and excludes steering and 
   store.groups.addMember(group.id, "bot", bot.id);
   excluded(store.postGroup(group.id, "I always prefer walking.", [bot.id], null, randomUUID(), localAdmin).dispatch.runs[0]);
 });
+
+test("owner decisions on either write tool exclude the turn from automatic capture", async t => {
+  const { createApi } = await import("../packages/http/dist/api.js");
+  const { HyperbotClient } = await import("../packages/sdk/dist/index.js");
+  const { KeywordMemories, RecentTurns } = await import("../packages/core/dist/index.js");
+  const { setTimeout: sleep } = await import("node:timers/promises");
+  const store = new Store(":memory:");
+  const token = randomUUID();
+  const proposal = "propose_bot_memory", revision = "revise_bot_memory";
+  let tool, note;
+  const app = createApi({ store, token, memories: store, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+    runtime: {
+      async execute({ runId }) {
+        const parameters = { text: "Prefer short captions.", ...(tool === revision && {
+          memory_id: note.id, expected_version: note.version }) };
+        return { protocol: 1, runId, continuation: "owner", tools: [
+          { name: tool, callId: "save", interruptId: "approval", parameters },
+        ] };
+      },
+      async resume(runId) { return { protocol: 1, runId, output: "Done." }; },
+    },
+  });
+  t.after(() => app.close());
+  store.configureMemoryCapture({ id: "fixture", version: "1" });
+  const client = new HyperbotClient(await app.listen({ host: "127.0.0.1", port: 0 }), token);
+  const bot = await client.createBot("Guide", "Assist.", { enabledTools: [proposal, revision] });
+  store.setMemoryCapture(bot.id, true);
+  const chat = await client.createConversation(bot.id);
+  for (const [name, decision] of [[proposal, "deny"], [proposal, "approve"], [revision, "deny"], [proposal, "approve"]]) {
+    tool = name;
+    const run = await client.sendMessage(chat.id, "I always prefer short captions.", randomUUID());
+    const signal = AbortSignal.timeout(6000);
+    let action;
+    while (!(action = (await client.listActions(run.id))[0])) await sleep(20, undefined, { signal });
+    assert.equal(action.toolName, name);
+    await client.resolveAction(action.id, { decision });
+    assert.equal((await client.waitForRun(run.id, undefined, signal)).state, "succeeded");
+    assert.equal(store.memoryCaptureSource(run.id), undefined);
+    assert.equal(store.claimMemoryCapture(0), undefined);
+    const notes = await client.listMemories(bot.id);
+    assert.equal(notes.length, note || decision === "approve" ? 1 : 0);
+    note = notes[0];
+  }
+});

@@ -461,6 +461,11 @@ partial export and restart. A memory provider without pagination returns
 `501 memory_export_unavailable`. The existing list endpoint keeps its default
 limit of 500 notes with SQLite.
 
+A private turn with a save or revision proposal is excluded from automatic
+learning across all attempts. This includes declined requests. Explicit
+remember commands reuse an identical durable personal note without changing
+its provenance. Pausing memory also removes past-chat lookup tools.
+
 ### Owner memory
 
 Human owners with the Bots scope can read `GET /v1/me/memory` with

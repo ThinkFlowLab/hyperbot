@@ -157,6 +157,8 @@ test("Bot memory preserves provenance, scopes recall, and gates Agent Core propo
   const command = await send(chat, "\u8bb0\u4f4f\u6211 like the briefing signature");
   assert.equal((await finish(command)).output, "Saved to private memory.");
   assert.equal(requests.length, 0);
+  await finish(await send(chat, "remember: 我 like the briefing signature"));
+  assert.equal((await admin.listMemories(bot.id)).length, 1);
   const [fromChat] = await admin.listMemories(bot.id);
   assert.equal(fromChat.text, "\u6211 like the briefing signature");
   assert.deepEqual(fromChat.createdFrom, { kind: "conversation", userId: user.id, runId: command.id, actionId: null });
