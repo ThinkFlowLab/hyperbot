@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { rgbPng } from "../../../tests/support/png.mjs";
-import { approvalCard, browserHarness, send } from "./advanced-product-fixture.mjs";
+import { approvalCard, browserHarness, steer } from "./advanced-product-fixture.mjs";
 import { answer, modelTurn, postFiles } from "./advanced-product-native-fixture.mjs";
 import { officeApproval, officeProduct, pdfPageHash, renderOffice, runOffice } from "./advanced-product-office-fixture.mjs";
 import { finish, pendingAction } from "./advanced-sdk-fixture.mjs";
@@ -110,7 +110,7 @@ test("HX-14 a corrected board presentation replaces its unapproved draft and eve
   assert.equal(old.parameters.name, "board-draft.pptx");
   const response = page.waitForResponse((response) =>
     response.request().method() === "POST" && response.url().endsWith("/dispatch"));
-  await send(page, clarification);
+  await steer(page, clarification);
   assert.equal((await (await response).json()).steering.runId, task.run.id);
   await approvalCard(page).filter({ hasText: "board-draft.pptx" }).getByRole("button", { name: "Deny", exact: true }).click();
   await approvalCard(page).filter({ hasText: "board-final.pptx" }).getByRole("button", { name: "Allow once" }).click();
@@ -320,7 +320,7 @@ test("HX-39 failed workbook generation leaves successful files accessible and on
     const original = checksum(await (await setup.client.downloadArtifact(existing.id)).arrayBuffer());
     const dispatched = page.waitForResponse((response) =>
       response.request().method() === "POST" && response.url().endsWith("/dispatch"));
-    await send(page, change);
+    await steer(page, change);
     assert.equal((await (await dispatched).json()).steering.runId, task.run.id);
     await choice.click();
     await approve("workbook.xlsx");
