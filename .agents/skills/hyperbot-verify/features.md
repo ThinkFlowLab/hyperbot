@@ -45,6 +45,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Worker replay | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/recovery.test.mjs` | Check static trust and output sections, gated tools and turn notices, saturation, bounded compact storage, ownership, expiry, cancellation and stream offsets. |
 | Worker protocol | `node --test tests/worker-protocol.test.mjs tests/usage.test.mjs` | Shared fixtures accepted in both languages and usage preserved after restart |
 | Chat diagnostics | `node --test apps/chat/test/trajectory.test.mjs` | Check usage and trajectory navigation, Bot selection and sign-out at landscape phone height. |
+| Conversation usage | `node --test tests/{conversation-cache,usage,specialist-reassignment}.test.mjs` | Include private specialist calls and denials, isolate coordinator prefix changes. |
 | Model usage receipts | `node --test tests/usage.test.mjs` and `python tests/support/worker-stream.test.py` | Interrupt before and after the write, verify single accounting and no new inference. Preserve gaps on persistent failure. |
 | Binary image files | `node --test tests/uploads.test.mjs` | Check the original binary receipt, explicit vision read, custom reader priority, mismatched signatures, size limits, permission checks and restart. |
 | Group image fallback | `node --test tests/uploads.test.mjs` | Abort a vision response after pixels arrive and verify the terminal group state. Confirm a text-only route receives the explicit notice without pixels. |

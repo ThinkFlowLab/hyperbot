@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -100,4 +102,60 @@ test("a summary tool request cannot dispatch or publish a digest", { timeout: 45
   assert.equal(snapshot.fallbackFrom.id, "agent-core-full-compact");
   assert.doesNotMatch(JSON.stringify(snapshot), /REJECTED/);
   assert.equal((await client.usage({ conversationId: chat.id })).cache.calls, main);
+});
+
+test("conversation totals include private specialist usage without changing the coordinator cache", { timeout: 40000 }, async t => {
+  const { client, directory } = await nativeProduct(t, body => {
+    const { call, results, context } = modelTurn(body);
+    const child = context.current_request.includes("private research");
+    const message = child ? answer("Found 42.") :
+      !results.length ? call("lookup", "spawn_agent", { name: "lookup", role: "research", task: "Find the count." }) :
+      results.length === 1 ? call("wait", "wait_agent", { name: "lookup" }) : answer("Total 42.");
+    const input = child ? 200 : 100;
+    return { ...message, usage: { prompt_tokens: input, completion_tokens: 4, total_tokens: input + 4,
+      prompt_tokens_details: { cached_tokens: child ? 40 : 10 } } };
+  });
+  const bot = await client.createBot("Counter", "Delegate the count.");
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Check the count.", randomUUID());
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Total 42.");
+  const [child] = await client.listSubagents(run.id);
+  assert.equal(child.state, "succeeded");
+  const db = new DatabaseSync(join(directory, "state.sqlite"));
+  try {
+    db.prepare("UPDATE agent_model_calls SET model_id = 'specialist' WHERE run_id = ?").run(child.id);
+    db.prepare(`INSERT INTO agent_model_calls(run_id,execution_id,call_id,attempt,purpose,model_id,started_at,denied)
+      VALUES (?, 'fixture', 'denied', 0, 'agent', 'specialist', ?, 1)`).run(child.id, Date.now());
+  } finally { db.close(); }
+  const query = { conversationId: chat.id, groupBy: "model" };
+  const report = await client.usage(query);
+  const task = await client.runUsage(run.id);
+  assert.deepEqual(report.totals, task.totals);
+  assert.deepEqual(report.buckets, task.byModel);
+  const specialist = report.buckets.find(row => row.key === "specialist");
+  assert.deepEqual([specialist.inputTokens, specialist.outputTokens, specialist.cachedInputTokens, specialist.deniedCalls], [200, 4, 40, 1]);
+  assert.equal(report.cache.calls, 3);
+  assert.deepEqual(report.cache.changes, { model: 0, system: 0, tools: 0, compactions: 0 });
+  assert.equal(report.cache.byModelPurpose.find(row => row.model === "specialist").cachedInputTokens, 40);
+  const other = await client.createBot("Other", "Keep separate.");
+  for (const filter of [{ botId: other.id }, { conversationId: (await client.createConversation(bot.id)).id }]) {
+    const isolated = await client.usage({ ...query, ...filter });
+    assert.equal(isolated.totals.calls + isolated.totals.deniedCalls, 0);
+    assert.deepEqual(isolated.cache.byModelPurpose, []);
+  }
+
+  // Simulate inconsistent legacy links. Both ends must remain in scope.
+  const legacy = new DatabaseSync(join(directory, "state.sqlite"));
+  try {
+    legacy.exec("INSERT INTO applications(id, name, scopes) VALUES ('foreign', 'Foreign', '[]')");
+    const bind = legacy.prepare("UPDATE runs SET application_id = ? WHERE id = ?");
+    bind.run("foreign", child.id);
+    const direct = (await client.usage(query)).totals;
+    assert.deepEqual([direct.calls, direct.deniedCalls, direct.inputTokens], [3, 0, 300]);
+    bind.run(null, child.id);
+    legacy.prepare("UPDATE runs SET owner_id = 'another-owner' WHERE id = ?").run(run.id);
+    const hidden = await client.usage(query);
+    assert.equal(hidden.totals.calls + hidden.totals.deniedCalls, 0);
+    assert.deepEqual(hidden.cache.byModelPurpose, []);
+  } finally { legacy.close(); }
 });

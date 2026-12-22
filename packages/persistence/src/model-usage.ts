@@ -153,13 +153,18 @@ export class ModelUsageStore {
 
   forOwner(userId: string, appId: string | null, from: number, to: number, botId: string | undefined,
            groupBy: UsageDimension | undefined, visibility: { where: string; bindings: (string | number | null)[] }, conversationId?: string): UsageReport {
+    const visible = `runs.owner_id = ? AND runs.application_id IS ? AND (? IS NULL OR runs.bot_id = ?)
+      AND ${visibility.where}`;
+    const bindings = [userId, appId, botId ?? null, botId ?? null, ...visibility.bindings];
     const sql = `FROM agent_model_calls c JOIN runs ON runs.id = c.run_id
-      WHERE runs.owner_id = ? AND runs.application_id IS ? AND c.started_at >= ? AND c.started_at < ?
-      AND (? IS NULL OR runs.bot_id = ?) AND ${visibility.where}`;
-    const params = [userId, appId, from, to, botId ?? null, botId ?? null, ...visibility.bindings];
+      ${conversationId ? "LEFT JOIN subagent_tasks st ON st.child_id = runs.id" : ""}
+      WHERE c.started_at >= ? AND c.started_at < ? AND ${visible}`;
+    const params = [from, to, ...bindings];
     if (!conversationId) return this.summarize(sql, params, groupBy);
-    const scoped = sql + " AND runs.conversation_id = ?";
-    params.push(conversationId);
+    // Verify both the billed run and its coordinator. Apply the date range to calls only.
+    const scoped = sql + ` AND COALESCE(st.root_id, runs.id) IN (
+      SELECT runs.id FROM runs WHERE runs.conversation_id = ? AND ${visible})`;
+    params.push(conversationId, ...bindings);
     return { ...this.summarize(scoped, params, groupBy), cache: conversationCache(this.db, scoped, params) };
   }
 
