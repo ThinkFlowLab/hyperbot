@@ -694,7 +694,7 @@ readable host can still be fetched with the usual address checks. A fresh
 success clears the streak. The run remembers up to 256 hosts per outcome.
 Already running reads can finish and cached results remain
 available. Batches with no readable pages return diagnostics without a file.
-Older failed batches require a quote or explicit reference for follow-up use.
+Supporting page batches require a quote or explicit file reference for follow-up use. Attachment and quote guidance travels with the current input to keep the system prompt stable.
 
 Enable the variant with `webSearchToolPlugin({ nativeReader: true })`. Set `searchQueries` and `fetchedPages` in the profile to adjust the independent research budgets. The plugin deduplicates results within an active run and reports new sources and remaining retrieval opportunities. Pass one URL for inline text or up to sixteen URLs to save a JSON attachment with per-source text, availability and truncation flags. The example research profile allows 96 distinct pages per run. A sandbox can process up to eight authorized inputs totaling 16 MiB offline, including files produced in the same run. Inline reads return up to 12,000 characters, and batch reads retain up to 131,072 per page.
 

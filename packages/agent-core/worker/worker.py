@@ -465,7 +465,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_prompt=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_prompt=False, turn_hints=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         sections = [request.bot.instructions, (
@@ -528,13 +528,16 @@ class JiuwenRuntime:
                                    " or label claims unverified.")
                 else:
                     context.append("Say when you cannot verify a copy.")
+        hints = []
         if request.inputArtifacts:
             reader = next((name for name in ("read_hyperbot_artifact", "read_artifact") if name in offered), None)
             if reader:
-                context.append(f"Use {reader} to inspect attached files. Answer from document text and page previews"
+                hints.append(f"Use {reader} to inspect attached files. Answer from document text and page previews"
                                " when sufficient, without opening another copy.")
         if request.quotedMessage:
-            context.append("Use the quoted message as historical background for the current request.")
+            hints.append("Use the quoted message as historical background for the current request.")
+        if turn_hints:
+            context.extend(hints)
         if request.teamDrafts:
             context.append("As coordinator, synthesize the private team drafts. Answer directly when they suffice."
                            " Disclose meaningful gaps. Keep drafts private unless the user requests attribution.")
@@ -553,6 +556,8 @@ class JiuwenRuntime:
                 "prior_turns": [turn.model_dump() for turn in request.history],
                 "bot_notes": request.memories,
             }
+            if hints and not turn_hints:
+                context["turn_guidance"] = hints
             if group_history:
                 context["group_history"] = [message.model_dump() for message in group_history]
             if summaries:
@@ -597,8 +602,10 @@ class JiuwenRuntime:
                                         self.supports_images(request), control)
 
     def _legacy_specs(self, native):
-        system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_prompt=True)
-        yield self.native_spec(native.request, system, native.agentHost)
+        # Reconstruct the exact pre-migration system prompt for paused checkpoints.
+        for prior in (False, True) if native.request.inputArtifacts or native.request.quotedMessage else (True,):
+            system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_prompt=prior, turn_hints=True)
+            yield self.native_spec(native.request, system, native.agentHost)
         system = self._legacy_system(native.request, bool(native.agentHost.groupId))
         yield self.native_spec(native.request, system, native.agentHost)
 

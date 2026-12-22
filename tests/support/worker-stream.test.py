@@ -70,8 +70,26 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                               teamDrafts=[dict(author="peer", status="available", output="notes")],
                               protectedInstructions="trusted")
         self.assertEqual(prefix, static)
-        self.assertRegex(turn, r"(?s)read_artifact.*quoted message.*private team drafts.*Answer directly when they suffice.*trusted$")
+        self.assertRegex(turn, r"(?s)private team drafts.*Answer directly when they suffice.*trusted$")
+        attachment = dict(id="a"*36, name="a.txt", mediaType="text/plain", size=1)
+        quote = dict(messageId="id", authorName="user", text="quote")
+        self.assertEqual(prompt(inputArtifacts=[attachment]), prompt())
+        self.assertEqual(prompt(quotedMessage=quote), prompt())
+        self.assertEqual(prompt(inputArtifacts=[attachment], quotedMessage=quote), prompt())
         self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
+
+    def test_quote_guidance_moves_to_query_without_losing_checkpoint_compatibility(self):
+        from types import SimpleNamespace
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="review", memories=[], history=[],
+            bot=dict(id="id", name="Bot", instructions="Help."),
+            quotedMessage=dict(messageId="id", authorName="user", text="quote"))
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        system, query = runtime.agent_inputs(request)
+        self.assertNotIn("Use the quoted message", system)
+        self.assertIn("Use the quoted message", query)
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        old = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        self.assertIn("Use the quoted message", old.system_prompt)
 
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
         from types import SimpleNamespace
