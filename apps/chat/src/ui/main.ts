@@ -1142,7 +1142,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
     ${run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
-    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true })).join("")}
+    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewConnectors: has("app-connections") })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
         canPreview: has("artifact-preview") })).join("")}</section>`;
@@ -1562,7 +1562,7 @@ async function openAction(id: string) {
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
       ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(failure(current.error, current.lastModelFailure))}</p>` : ""}
       </section>
-      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true })).join("")}
+      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewConnectors: has("app-connections") })).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}
       ${files.length ? `<section class="panel-section settings-section"><h3>Files</h3>
         ${files.map((item) => artifactLink(item, { canPreview: has("artifact-preview") })).join("")}</section>` : ""}`;

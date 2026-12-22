@@ -525,6 +525,7 @@ export interface ActionRequest {
   resolvedBy?: string;
   resolvedAt?: string;
 }
+export const requestConnectorTool = "request_connector";
 export const gmailSearchTool = "request_gmail_search";
 export type ActionSubmission = ActionResolution | { decision: "search_gmail"; connectionId: string };
 export type ActionResolution = { decision: "approve" | "deny" } | { decision: "answer"; text: string };

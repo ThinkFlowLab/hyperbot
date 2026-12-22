@@ -67,6 +67,8 @@ when identifiable. Other failures keep the existing operation-specific code.
 
 Providers can also declare `authMode` as `none`, `oauth`, `key` or `custom`. Key entries may include a public HTTPS `keyUrl` for obtaining a key. Never put credentials in this URL. A static OAuth policy without an `authConfigId` reports `authStatus: "needs-client"` and linking returns 409 until an operator configures the client. A static `none` entry uses the public account flow. Existing entries without these fields retain their original behavior.
 
+Private conversations with a human Bot owner and connection access can use `list_connectors` to search slugs and read account status. The result contains up to 40 entries and a total. A `request_connector` call asks the user to open Connected apps. Only the human can authorize. Resolve the clarification with `decision: "answer"` and text `Connected` after linking or `Decline` to skip. The request creates no account or tool grants. Group and automated runs receive neither tool.
+
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 
 ### Bot models

@@ -24,7 +24,7 @@ const discovered = [
   { slug: "slack", name: "Slack", noAuth: false, description: "Team messaging channels", categories: ["Productivity"] },
 ];
 
-async function fixture(t, { discovery = true } = {}) {
+async function fixture(t, { discovery = true, agent = runtime } = {}) {
   const store = new Store(":memory:");
   let callback;
   let counter = 0;
@@ -60,7 +60,7 @@ async function fixture(t, { discovery = true } = {}) {
       google_calendar: { authConfigId: "fixture-calendar", tools: { GOOGLE_CALENDAR_LIST_EVENTS: "read" } },
     })), new URL("http://127.0.0.1"));
   }
-  const api = createApi({ store, token, connector, runtime, modelCatalog, memories: store, retriever: new KeywordMemories(),
+  const api = createApi({ store, token, connector, runtime: agent, modelCatalog, memories: store, retriever: new KeywordMemories(),
     compressor: new RecentTurns(), logger: false });
   t.after(() => api.close());
   const baseUrl = await api.listen({ host: "127.0.0.1", port: 0 });
@@ -472,5 +472,42 @@ test("Authorization copy, cancellation and redacted retry", async t => {
   await connect.click();
   await card.getByText(/rate limiting/).waitFor();
   assert.doesNotMatch(await card.innerText(), /private|client_secret|ABCD-1234/);
+  assert.deepEqual(errors, []);
+});
+
+test("private connector requests need a human and an active connection before resuming", { timeout: 30000 }, async t => {
+  const agent = {
+    async execute({ runId, tools, input }) {
+      assert(tools.some(t => t.name === "request_connector" && t.effect === "user_input"));
+      assert(tools.some(t => t.name === "list_connectors" && t.effect === "read"));
+      if (input === "List connected apps") return { protocol: 1, runId, continuation: "list", tools: [
+        { callId: "list", interruptId: "list", name: "list_connectors", parameters: { query: "github" } }] };
+      return { protocol: 1, runId, continuation: "fixture", tools: [
+        { callId: "request", interruptId: "request", name: "request_connector", parameters: { toolkit: "github" } }] };
+    },
+    async resume(runId, _, [result]) { return finish(runId, "Connection result " + result.content); },
+  };
+  const state = await fixture(t, { agent });
+  const { page, errors } = await openBrowser(t);
+  await signIn(page, state.address);
+  await page.getByRole("textbox", { name: "Message" }).fill("Connect GitHub");
+  await page.getByRole("button", { name: "Send" }).click();
+  const card = page.getByRole("region", { name: "Connect an app" });
+  await card.getByText("github", { exact: true }).waitFor();
+  assert.equal(await card.getByRole("link").count(), 0);
+  const [action] = await state.sdk.listActions();
+  await assert.rejects(state.sdk.resolveAction(action.id, { decision: "answer", text: "Connected" }), { status: 409 });
+  await assert.rejects(state.sdk.resolveAction(action.id, { decision: "answer", text: "private token" }), { status: 400 });
+  await card.getByRole("button", { name: "Open Connected apps" }).click();
+  const panel = dialog(page);
+  await row(panel, "github").getByRole("button", { name: "Connect GitHub" }).click();
+  await panel.getByRole("link", { name: "Open authorization page" }).waitFor();
+  await state.applyLink();
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await card.getByRole("button", { name: "Connected", exact: true }).click();
+  await page.getByText("Connection result Connected", { exact: true }).waitFor();
+  await page.getByRole("textbox", { name: "Message" }).fill("List connected apps");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByText('Connection result {"items":[{"slug":"github","status":"connected"}],"total":1}', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });
