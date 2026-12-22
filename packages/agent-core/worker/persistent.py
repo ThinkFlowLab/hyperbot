@@ -525,7 +525,7 @@ def matches_agent_core_0_1_21(spec, fingerprint):
     return sha256(encoded.encode()).hexdigest() == fingerprint
 
 
-async def paused_tools(window, session_id, run_id, spec, previous_execution_id):
+async def paused_tools(window, session_id, run_id, spec, previous_execution_id, legacy_spec=None):
     key = f"pa:{spec.card.id}:{session_id}:state"
     raw = await window.get(key, restore_images=False)
     if raw is None:
@@ -538,8 +538,13 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id):
         raise CheckpointUnavailable()
     if ending.spec_fingerprint != spec.fingerprint():
         # A pre-telemetry continuation must match its entire original publication.
-        rails = [rail for rail in spec.rails or () if rail.type != CACHE_USAGE]
-        for candidate in (spec, spec.model_copy(update={"rails": rails or None})):
+        def publications():
+            for original in (spec, legacy_spec()) if legacy_spec else (spec,):
+                yield original
+                rails = [rail for rail in original.rails or () if rail.type != CACHE_USAGE]
+                yield original.model_copy(update={"rails": rails or None})
+
+        for candidate in publications():
             if ending.spec_fingerprint == candidate.fingerprint():
                 spec = candidate
                 break
@@ -572,10 +577,10 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id):
     return calls, spec
 
 
-async def validate_persistent(request, spec, grant, previous_execution_id):
+async def validate_persistent(request, spec, grant, previous_execution_id, legacy_spec=None):
     async with host_client(grant) as http:
         await paused_tools(HostWindowStore(HostPorts(http, grant.url)), grant.sessionId or request.runId,
-                           request.runId, spec, previous_execution_id)
+                           request.runId, spec, previous_execution_id, legacy_spec)
 
 
 async def invocation_events(events, binding):
@@ -598,7 +603,7 @@ async def invocation_events(events, binding):
                     await instance.agent_callback_manager.clear()
 
 
-async def run_persistent(request, spec, query, grant, progress, accepts_images, control, previous_execution_id=None, replies=None):
+async def run_persistent(request, spec, query, grant, progress, accepts_images, control, previous_execution_id=None, replies=None, legacy_spec=None):
     execution = ExecutionContext(
         namespace_id="hyperbot", agent_id=request.bot.id, session_id=grant.sessionId or request.runId, request_id=request.runId,
         execution_id=grant.executionId, source_ref=request.runId, principal_ref=grant.principalId,
@@ -613,7 +618,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         results = {}
         confirmation = None
         if previous_execution_id is not None:
-            calls, spec = await paused_tools(window, execution.session_id, request.runId, spec, previous_execution_id)
+            calls, spec = await paused_tools(window, execution.session_id, request.runId, spec, previous_execution_id, legacy_spec)
             host.spec = spec
             execution = replace(execution, config_fingerprint=spec.fingerprint())
             by_interrupt = {reply.interruptId: reply for reply in replies}

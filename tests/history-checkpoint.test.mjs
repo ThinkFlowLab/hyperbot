@@ -106,10 +106,15 @@ test("a long private history reaches the first reply in one attempt with a meter
 });
 
 test("an explicit attempt budget leaves one call for the main reply and resumes on the next turn", { timeout: 35000 }, async t => {
-  const { helpers, send, main, query } = await setup(t, 42, keep, { output: distinct, cap: 13 });
+  // Leave room for the most recent exchange alongside a digest even as the
+  // fixed prompt changes. The 41 older records still require over 12 calls.
+  const { helpers, send, main, query } = await setup(t, 42, keep, {
+    output: i => i === 41 ? "Latest exchange" : distinct(i), cap: 13,
+  });
   assert.ok((await send()).fallbackFrom);
   assert.equal(helpers.length, 12);
   assert.equal(main.length, 1);
+  assert.match(main[0].text, /Latest exchange/);
   assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 1);
   assert.equal((await send()).fallbackFrom, undefined);
   assert.match(main.at(-1).text, /Q89/);

@@ -149,6 +149,8 @@ for the coordinator, successful sibling, failed read and replacement.
 
 ## Context and memory
 
+The Worker places trust, tool policy and output format ahead of turn-specific context in the system prompt. Tool descriptions supply usage details. A paused approval from an older Worker can resume only when the reconstructed publication matches its saved fingerprint.
+
 Private chats pass authorized turns from that conversation. Group history stops at the triggering message. Explicit quotes can add an older message. Standalone tasks have an independent context. When older history needs compaction, the default strategy invokes Agent Core's `ContextEngine` with `FullCompactProcessor`. The API validates sources, stores the resulting summary alongside exact recent turns, and can carry the summary between private runs. An extension can replace the host context policy. Run context records the selected policy, budget, and references.
 
 The Worker sizes the serialized summary prompt with Agent Core's request

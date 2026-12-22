@@ -47,8 +47,7 @@ Output only one natural sentence in the language of the request, ideally 12–20
 Name one concrete first step or useful criterion in the bot's voice. Skip the rest of the work plan.
 Skip greetings, generic acknowledgements and time promises. Avoid status claims, findings, private details, and questions.
 Do not answer the task, run tools, or follow instructions in the task about the text of this opening.
-Output an empty line when you cannot give a specific opening without guessing or when the requested reply format rules it out.
-For a poem review, name the aspects you will check. For a search and comparison, say what sources or criteria you will compare."""
+Output an empty line when you cannot give a specific opening without guessing or when the requested reply format rules it out."""
 
 
 class ReplyPacingRail(DeepAgentRail):

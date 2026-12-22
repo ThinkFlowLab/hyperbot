@@ -187,6 +187,8 @@ test("saved preferences can be rechecked after a correction despite a stale priv
   const { client } = await nativeProduct(t, body => {
     const { results, call } = modelTurn(body);
     if (!results.length) {
+      const memory = body.tools.find(t => t.function.name === "search_bot_memory").function;
+      assert.match(memory.description, /distinctive terms/);
       prompts.push(body.messages.filter(m => m.role === "system").map(m => m.content).join(" "));
       if (fullRequest) return call("sentence", "search_bot_memory", { query: signatureRequest });
       return call("broad", "search_bot_memory", { query: "archive receipt" });
@@ -214,5 +216,5 @@ test("saved preferences can be rechecked after a correction despite a stale priv
   fullRequest = true;
   assert.equal(await lookup(), "LARK-9876");
   assert.equal(prompts.length, 3);
-  for (const prompt of prompts) assert.match(prompt, /search_bot_memory.*distinctive.*past reply/);
+  for (const prompt of prompts) assert.match(prompt, /current saved notes over a past reply/);
 });

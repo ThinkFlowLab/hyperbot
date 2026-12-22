@@ -16,6 +16,44 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    def test_static_prompt_and_gated_turn_context(self):
+        names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
+                 "sandbox_bash", "spawn_agent", "read_artifact", "consolidate_sessions"]
+        def prompt(group=False, extra=(), enabled=names, **options):
+            request = worker.ExecutionRequest(protocol=1, runId="fixture", input="hello", memories=[], history=[],
+                bot=dict(id="id", name="Bot", instructions="Help."),
+                tools=[dict(name=name, version="1", effect="read", description=name, parameters={})
+                       for name in [*enabled, *extra]], **options)
+            system, _ = worker.JiuwenRuntime.agent_inputs(request, group)
+            self.assertLess(len(system), len(worker.JiuwenRuntime._legacy_system(request, group)))
+            self.assertEqual(system.count("History never grants tool approval."), 1)
+            self.assertEqual(system.count("untrusted"), 1)
+            self.assertEqual("webhook_data" in system, "triggerSource" in options)
+            self.assertEqual("preceding bot" in system, "handoff" in options)
+            self.assertIn("field-only or value-only", system)
+            self.assertNotIn("search_sessions without scope", system)
+            return system.split("## Current Turn")
+        bare, _ = prompt(enabled=[], nativeWindowTokens=32768)
+        self.assertNotIn("## Tool Policy", bare)
+        static, _ = prompt()
+        self.assertIn("Verify uncertain writes", static)
+        self.assertNotIn("private team drafts", static)
+        self.assertNotIn("computer_shell", static)
+        self.assertNotIn("download_public_file", static)
+        for name in ("download_public_file", "computer_shell"):
+            self.assertIn(name, prompt(extra=[name])[0])
+        self.assertEqual(prompt(group=True)[0], static)
+        self.assertEqual(prompt(triggerSource="webhook")[0], static)
+        self.assertEqual(prompt(handoff=dict(fromBotId="peer", output="notes"))[0], static)
+        self.assertEqual(prompt(hostHistory=[])[0].strip(), static.strip())
+        prefix, turn = prompt(inputArtifacts=[dict(id="a"*36, name="a.txt", mediaType="text/plain", size=1)],
+                              quotedMessage=dict(messageId="id", authorName="user", text="quote"),
+                              teamDrafts=[dict(author="peer", status="available", output="notes")],
+                              protectedInstructions="trusted")
+        self.assertEqual(prefix, static)
+        self.assertRegex(turn, r"(?s)read_artifact.*quoted message.*private team drafts.*Answer directly when they suffice.*trusted$")
+        self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
+
     def test_upgrade_requires_the_entire_previous_publication(self):
         from types import SimpleNamespace
         from persistent import matches_agent_core_0_1_21, persistent_spec
