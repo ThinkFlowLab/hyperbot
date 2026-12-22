@@ -171,7 +171,8 @@ async function checkReaders(t, hostReader, nativeReader, longReport = false) {
     const names = body.tools.map(tool => tool.function.name);
     assert.equal(names.filter(name => name === hostReader).length, 1);
     assert.equal(names.filter(name => name === nativeReader).length, 1);
-    const description = body.tools.find(tool => tool.function.name === nativeReader).function.description;
+    const { description, parameters } = body.tools.find(tool => tool.function.name === nativeReader).function;
+    assert.equal(parameters.properties.find.maxLength, 80);
     assert.match(description, /JSON/);
     assert.match(description, /next_offset/);
     if (nativeReader === "read_artifact") assert.ok(!names.includes("read_hyperbot_artifact"));
@@ -189,13 +190,14 @@ test("plain text paging preserves Unicode and stops before an invalid continuati
   const reader = new AttachmentTools(store, {});
   const scope = { botId: "bot", runId: "run", signal: new AbortController().signal };
   const load = (offset) => reader.execute(tool, { artifact_id: id, offset }, scope).then(r => JSON.parse(r.content));
-  const page = "🐬".repeat(1000);
-  bytes = Buffer.from("\uFEFF" + page.repeat(101) + "extra");
+  const page = "🐬".repeat(6000);
+  store.hostExecutionRequest = () => ({ toolResultLimits: { inlineLimit: 16384 } });
+  bytes = Buffer.from("\uFEFF" + page.repeat(18) + "extra");
   const [tool] = reader.definitions(scope);
   const max = tool.definition.parameters.properties.offset.maximum;
   assert.equal(max, 100_000);
-  assert.deepEqual(await load(0), { text: page, next_offset: 1000 });
-  assert.deepEqual(await load(max - 1000), { text: page, next_offset: max });
+  assert.deepEqual(await load(0), { text: page, next_offset: 6000 });
+  assert.deepEqual(await load(max - 6000), { text: page, next_offset: max });
   assert.deepEqual(await load(max), { text: page, next_offset: null, truncated: true });
   assert.deepEqual(await load(max - 1), { text: page, next_offset: null, truncated: true });
   bytes = Buffer.from("a".repeat(max) + page);
@@ -226,7 +228,7 @@ test("JSON text reads preserve stored metadata, offsets and the host inline limi
     assert.equal(uploadMediaType(file.name, bytes), "text/plain");
     assert.deepEqual(await read(), { text: data, next_offset: null });
     assert.equal(file.mediaType, "application/octet-stream");
-    assert.deepEqual(await read(1000), { text: [...data].slice(1000, 2000).join(""), next_offset: 2000 });
+    assert.deepEqual(await read(1000), { text: [...data].slice(1000).join(""), next_offset: null });
     for (const invalid of [Buffer.from([0xff]), Buffer.from("safe\0hidden")]) {
       bytes = invalid;
       assert.equal(uploadMediaType(file.name, bytes), "application/octet-stream");
@@ -235,16 +237,58 @@ test("JSON text reads preserve stored metadata, offsets and the host inline limi
   }
   bytes = Buffer.from(data);
   inlineLimit = 2048;
-  assert.equal((await read()).next_offset, 1000);
+  const first = await read();
+  assert(first.next_offset > 1000);
+  assert.equal(first.text + (await read(first.next_offset)).text, data);
   inlineLimit = undefined;
   bytes = Buffer.from(JSON.stringify("x".repeat(5998)));
   assert.equal((await read()).next_offset, null);
   bytes = Buffer.from(JSON.stringify("x".repeat(5999)));
-  assert.equal((await read()).next_offset, 1000);
+  assert.equal((await read()).next_offset, 6000);
   bytes = Buffer.from(JSON.stringify("\n".repeat(2200)));
   assert.equal((await read()).next_offset, null);
   bytes = Buffer.from(JSON.stringify("\n".repeat(2800)));
-  assert.equal((await read()).next_offset, 1000);
+  const escaped = await read();
+  assert(escaped.next_offset > 1000);
+  assert.equal(escaped.text + (await read(escaped.next_offset)).text, bytes.toString());
   file.name = "unknown.binary";
   assert.equal((await read()).media_type, "application/octet-stream");
+});
+
+test("20 KiB text reads fit the inline envelope and find uses literal Unicode offsets", async () => {
+  const id = randomUUID();
+  let inlineLimit = 8192, data = "x".repeat(20480);
+  const store = {
+    tools: { artifacts: () => [], readContent: () => Buffer.from(data) },
+    authorizedInputArtifacts: () => [{ id, name: "web-pages.json", mediaType: "text/plain", size: Buffer.byteLength(data) }],
+    hostExecutionRequest: () => ({ toolResultLimits: { inlineLimit } }),
+  };
+  const reader = new AttachmentTools(store, {});
+  const scope = { runId: "run", signal: AbortSignal.timeout(4000) };
+  async function load(offset = 0, find) {
+    const { content } = await reader.execute({}, { artifact_id: id, offset, find }, scope);
+    assert(content.length <= inlineLimit);
+    return JSON.parse(content);
+  }
+  let copy = "", pages = 0;
+  while (pages < 5) {
+    const result = await load(copy.length);
+    copy += result.text;
+    pages++;
+    if (result.next_offset === null) break;
+    assert.equal(result.next_offset, copy.length);
+  }
+  assert.equal(copy, data);
+  assert.equal(pages, 4);
+  inlineLimit = 1024;
+  data = "🐬".repeat(7100) + "lead [Tag.1]" + "\u0001".repeat(2400);
+  const hit = await load(400, "[tag.1]");
+  assert.match(hit.text, /lead \[Tag\.1\]/);
+  assert.equal(hit.next_offset, 7105 - 64 + [...hit.text].length);
+  assert.equal((await load(hit.next_offset)).text[0], "\u0001");
+  assert.equal((await load(0, "[tagx1]")).status, "not_found");
+  assert.equal((await load(7106, "[tag.1]")).status, "not_found");
+  data = "x".repeat(100000) + "boundary";
+  assert.match((await load(0, "boundary")).text, /boundary/);
+  assert.equal((await load(0, "oundary")).status, "not_found");
 });
