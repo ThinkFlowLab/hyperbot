@@ -9,8 +9,7 @@ import { githubLookups } from "./github.js";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
 
 // Exact operations only. GET_OR_CREATE and other unknown slugs still require approval.
-const githubReads = new Set(["GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE", "GITHUB_LIST_REPOSITORY_ISSUES",
-  "GITHUB_GET_A_PULL_REQUEST", "GITHUB_LIST_PULL_REQUESTS", "GITHUB_LIST_PULL_REQUESTS_FILES"]);
+const githubReads = new Set(githubLookups.map(tool => tool.name));
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
