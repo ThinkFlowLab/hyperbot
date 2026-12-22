@@ -69,6 +69,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | HTML article collections | `node --test tests/gaia-capability-system.test.mjs` | A correction in a later article reaches both the inline answer and the downloaded batch. Preserve the main region, links, order and clipping flags. |
 | Batch source positions | `node --test tests/web-search.test.mjs tests/gaia-capability-system.test.mjs tests/host-attachment-tools.test.mjs` | Jump to a later source through the native reader and hosted alias. Preserve short files, truncation, missing pages and offset bounds. |
 | Webpage recovery | `node --test tests/web-search.test.mjs tests/web-read-progress.test.mjs tests/gaia-capability-system.test.mjs` | Verify opt-in HTTPS proxy routing and run-level DNS stops. Recover a broken body once. Distinguish blocked DNS answers from malformed URLs. Retain refusals, shared budgets and duplicate suppression. |
+| Split DNS | `node --test tests/{web-read-progress,web-search}.test.mjs` | Check blocked hosts, cached reads, fresh successes and mirror budget protection. |
 | Partial web search | `node --test tests/web-search.test.mjs` | A failed query preserves independent sources in DSH text and SDK results. Missing credentials and cancellation still stop the batch. |
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | MCP import | `node --test tests/mcp-import.test.mjs` | Confirm a clean preview, empty startup and explicit per-tool grants. |

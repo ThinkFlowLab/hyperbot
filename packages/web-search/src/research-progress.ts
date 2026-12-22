@@ -14,6 +14,8 @@ export interface ResearchProgress {
   searches: Map<string, Promise<WebSearchReply>>;
   pages: Map<string, CachedPage>;
   blockedHosts: Set<string>;
+  readableHosts: Set<string>;
+  dnsFailures: number;
   evidence: Set<string>;
   sources: Set<string>;
   updatedAt: number;
@@ -39,7 +41,8 @@ export class ResearchSessions {
       this.runs.delete(id);
     }
     const progress: ResearchProgress = cached && now - cached.updatedAt <= retentionMs
-      ? cached : { searches: new Map(), pages: new Map(), blockedHosts: new Set<string>(), evidence: new Set(), sources: new Set(), updatedAt: now };
+      ? cached : { searches: new Map(), pages: new Map(), blockedHosts: new Set<string>(),
+        readableHosts: new Set<string>(), dnsFailures: 0, evidence: new Set(), sources: new Set(), updatedAt: now };
     progress.updatedAt = now;
     this.runs.set(runId, progress);
     return progress;

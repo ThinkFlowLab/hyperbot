@@ -584,3 +584,34 @@ test("the local DSH example registers native reading and scopes downloads to sea
   const result = await download.execute(offer, { url: "https://example.net/test.txt" }, scope);
   assert.equal(result.artifact.bytes.toString(), "ok");
 });
+
+test("split DNS suppresses failed hosts, preserves live ones and resets only on fresh successes", async () => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions(), calls = [];
+  const read = async url => {
+    calls.push(url);
+    const ok = new URL(url).hostname === "good.test" && !url.endsWith("/blocked");
+    return { status: ok ? "ok" : "unavailable", reason: ok ? undefined : "non_public_resolution",
+      url, title: "", text: ok ? "Evidence" : "", truncated: false };
+  };
+  const get = async (path, run = "split") => JSON.parse((await fetchPages(read, sessions.forRun(run), 12,
+    { url: "https://" + path }, AbortSignal.timeout(1000))).content);
+  assert.equal((await get("good.test/start")).status, "ok");
+  assert.equal((await get("b.test/")).reason, "non_public_resolution");
+  assert.equal((await get("B.test./two")).reason, "skipped_after_dns_failures");
+  assert.equal((await get("c.test/")).reason, "non_public_resolution");
+  assert.equal((await get("c.test/new")).remainingPages, 9);
+  assert.equal((await get("good.test/start")).reused, true);
+  assert.equal((await get("mirror.test/")).reason, "skipped_after_dns_failures");
+  assert.equal(calls.length, 3);
+  assert.equal((await get("good.test/next")).status, "ok");
+  assert.equal((await get("b.test/again")).reason, "skipped_after_dns_failures");
+  assert.equal((await get("another.test/")).reason, "non_public_resolution");
+  assert.equal((await get("good.test/blocked")).reason, "non_public_resolution");
+  assert.equal((await get("good.test/later")).reason, "skipped_after_dns_failures");
+  assert.equal((await get("x.test/", "outage")).reason, "non_public_resolution");
+  assert.equal((await get("y.test/", "outage")).reason, "non_public_resolution");
+  assert.equal((await get("z.test/", "outage")).reason, "skipped_after_dns_failures");
+  assert.equal(calls.length, 8);
+});

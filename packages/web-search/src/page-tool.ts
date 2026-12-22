@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { artifactTextLimits, type AgentCoreRuntime } from "@hyperbot/core";
-import type { CachedPage, ResearchProgress } from "./research-progress.js";
+import { trimResearchCache, type CachedPage, type ResearchProgress } from "./research-progress.js";
 
 const dnsHint = "DNS returned a non-public address, possibly from a fake-IP proxy. The reader blocked the connection. Report the DNS or proxy limitation if the source cannot be verified.";
-const stopHint = "DNS blocked multiple hosts. Report skipped sources as untested. Stop trying mirrors or searching for copies. Report the network or proxy limitation and ask for the source text.";
+const stopHint = "DNS blocked multiple hosts. Previously readable hosts may still work. Report skipped sources as untested. Stop trying mirrors or searching for copies. Report the network or proxy limitation and ask for the source text.";
 const urlParameter = { type: "string", minLength: 1, maxLength: 2048 };
 export const pageTool = {
   name: "fetch_webpage", version: "2", effect: "read",
@@ -63,12 +63,14 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     // Only a new tool call may spend a retry. Share in-flight reads and all slices of one batch.
     let earlier = extendedPages.get(key) ?? (cached?.retry === "available" ? undefined : cached?.preview);
     if (batch && earlier && !extendedPages.has(key) && (await earlier).truncated) earlier = extendedPages.get(key);
-    if (!earlier && progress.blockedHosts.size >= 2) {
-      return { status: "unavailable", reason: "skipped_after_dns_failures", retryable: false, next: stopHint,
-        remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined };
-    }
     if (!cached && progress.pages.size >= budget) {
       return { status: "retrieval_budget_exhausted", next: "Use the sources already read." };
+    }
+    const host = source.hostname.replace(/\.$/, "");
+    const stopped = progress.dnsFailures >= 2;
+    if (!earlier && (progress.blockedHosts.has(host) || (stopped && !progress.readableHosts.has(host)))) {
+      return { status: "unavailable", reason: "skipped_after_dns_failures", retryable: false, next: stopped ? stopHint : dnsHint,
+        remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined };
     }
     signal.throwIfAborted();
     const pending = earlier ?? readPage(key, signal, batch).catch(() => ({
@@ -93,9 +95,20 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     const evidence = page.status === "ok" ? evidenceDelta(page.text, source.origin + source.pathname, progress, !!earlier) : undefined;
     // Keep the source boundary visible before tool-result paging cuts the text.
     let next: string | undefined;
+    // Only fresh reads change DNS state. Replaying a cached success cannot reopen the run.
+    if (!earlier && page.status === "ok" && !progress.blockedHosts.has(host)) {
+      progress.readableHosts.add(host);
+      trimResearchCache(progress.readableHosts, 256);
+      progress.dnsFailures = 0;
+    }
     if (page.reason === "non_public_resolution") {
-      if (progress.blockedHosts.size < 2) progress.blockedHosts.add(source.hostname.replace(/\.$/, ""));
-      next = progress.blockedHosts.size >= 2 ? stopHint : dnsHint;
+      if (!earlier && !progress.blockedHosts.has(host)) {
+        progress.blockedHosts.add(host);
+        trimResearchCache(progress.blockedHosts, 256);
+        progress.readableHosts.delete(host);
+        progress.dnsFailures++;
+      }
+      next = progress.dnsFailures >= 2 ? stopHint : dnsHint;
     } else if (!batch && page.status === "ok" && page.truncated) {
       next = cached?.extended && earlier
         ? "This preview is truncated. Check the earlier batch attachment and its truncation flag if available."
@@ -147,7 +160,7 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   });
   const stale = summary.every(page => page.status === "ok" ? page.evidence?.new === 0
     : ["invalid_url", "unavailable", "retrieval_budget_exhausted"].includes(page.status));
-  const dns = progress.blockedHosts.size >= 2 ? stopHint : summary.some(page => page.reason === "non_public_resolution") ? dnsHint : "";
+  const dns = progress.dnsFailures >= 2 ? stopHint : summary.some(page => page.reason === "non_public_resolution" || page.reason === "skipped_after_dns_failures") ? dnsHint : "";
   if (!summary.some(page => page.status === "ok")) {
     return { content: JSON.stringify({ next: dns || "No pages were readable. Check the per-source reasons.",
       pages: summary, noNewEvidence: true, remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }) };

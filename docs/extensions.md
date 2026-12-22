@@ -678,8 +678,11 @@ range `198.18.0.0/15`. Redirects are checked individually. Other requests
 and file downloads retain direct public-address checks. The reader ignores
 ambient proxy settings. Unset both variables to revert.
 
-After DNS policy refusals on two different hosts, the run stops starting
-new page reads. Already running reads can finish and cached results remain
+A DNS policy refusal stops new reads on that host. After two distinct refusals
+without a fresh successful read, new hosts are skipped too. A previously
+readable host can still be fetched with the usual address checks. A fresh
+success clears the streak. The run remembers up to 256 hosts per outcome.
+Already running reads can finish and cached results remain
 available. Batches with no readable pages return diagnostics without a file.
 Older failed batches require a quote or explicit reference for follow-up use.
 
