@@ -310,3 +310,35 @@ test("an interrupted usage report recovers once without repeating inference", { 
     } finally { db.close(); }
   }
 });
+
+test("context overflow is distinct from throttling and later turns recover", { timeout: 60000 }, async t => {
+  let failure;
+  const upstream = await startFakeModel(t, (body, response) => {
+    if (!failure) return modelReply(response, body, { role: "assistant", content: "Recovered" },
+      { id: randomUUID(), model: "fixture" });
+    response.writeHead(failure.status, { "content-type": "application/json", "retry-after": "0" });
+    response.end(JSON.stringify({ error: { code: failure.code, message: failure.message + " private diagnostic" } }));
+  });
+  const { client } = await launchStack(t, {
+    model: { name: "fixture", url: upstream.url }, database: ":memory:", profile: "application",
+  });
+  const bot = await client.createBot("Analyst", "Answer briefly.");
+  const chat = await client.createConversation(bot.id);
+  async function send(input) {
+    const run = await client.sendMessage(chat.id, input, randomUUID());
+    return client.waitForRun(run.id, undefined, t.signal);
+  }
+  for (const [status, code, message, expected] of [
+    [400, "context_length_exceeded", "input exceeds limit", "model_context_overflow"],
+    [429, "bad_request", "Too many tokens in this context", "model_context_overflow"],
+    [429, "rate_limit_exceeded", "Too many tokens per minute", "model_http_429"],
+  ]) {
+    failure = { status, code, message };
+    const failed = await send("Test " + status);
+    assert.deepEqual([failed.state, failed.lastModelFailure], ["failed", expected]);
+    assert.ok(!JSON.stringify(failed).includes("private diagnostic"));
+    failure = null;
+    assert.equal((await send("Try a short question.")).output, "Recovered");
+  }
+  assert.ok(!JSON.stringify(upstream.requests).includes("private diagnostic"));
+});

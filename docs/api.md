@@ -295,6 +295,10 @@ the current attempt. Auxiliary calls and earlier attempts are excluded.
 
 A response cut off at the output limit reports `output_truncated`, even when
 the provider reported token counts. Split the task before retrying.
+A provider context rejection (400 or 429) reports `model_context_overflow`.
+Shorten the input or choose a larger window. A plain 429 remains a rate limit.
+The Worker accounts for the model catalog's `max_tokens` or `max_completion_tokens`
+when reserving generation space. A failed request never changes another Bot's budget.
 Other possible values are `model_http_401`, `model_http_402`, `model_http_403`,
 `model_http_429`, `model_http_5xx`, `model_timeout` and `model_transport`.
 The field is absent when the latest call lacks a recognized failure or the
