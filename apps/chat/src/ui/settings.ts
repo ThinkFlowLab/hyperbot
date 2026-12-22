@@ -653,15 +653,15 @@ function projectSetup(local: boolean, configured: boolean) {
     ${local ? `<form method="post" data-project-key>
       <label>Project API key<input type="password" autocomplete="new-password" spellcheck="false" required
         minlength="12" maxlength="512" placeholder="Paste your Composio key"></label>
-      <small>Saved on this computer for the local server. Restart pnpm full to apply it.</small>
-      <button class="primary" type="submit">Save key</button>
+      <small>Verified with Composio before saving on this computer.</small>
+      <button class="primary" type="submit">Verify and save</button>
       <p role="status" hidden></p></form>`
     : `<p>Ask your server administrator to set <code>HYPERBOT_COMPOSIO_API_KEY</code> and restart the API.</p>
        <button type="button" data-copy-variable>Copy variable name</button>`}
     </section>`;
 }
 
-function bindProjectSetup(dialog: HTMLDialogElement, setup?: { restartRequired: boolean }) {
+function bindProjectSetup(dialog: HTMLDialogElement, refresh: () => void, setup?: { configured: boolean }) {
   const copy = dialog.querySelector<HTMLButtonElement>("[data-copy-variable]");
   if (copy) copy.onclick = async () => showCopyFeedback(copy, await copyText("HYPERBOT_COMPOSIO_API_KEY"), "Copy variable name");
   const form = dialog.querySelector<HTMLFormElement>("[data-project-key]");
@@ -669,8 +669,6 @@ function bindProjectSetup(dialog: HTMLDialogElement, setup?: { restartRequired: 
   const input = $<HTMLInputElement>("input", form);
   const status = $('[role="status"]', form);
   function message(text: string) { status.textContent = text; status.hidden = false; }
-  const saved = "Key saved. Restart pnpm full, reload Chat and open Connected apps to check the catalog.";
-  if (setup.restartRequired) message(saved);
   dialog.addEventListener("close", () => { input.value = ""; }, { once: true });
   form.onsubmit = event => {
     event.preventDefault();
@@ -679,24 +677,34 @@ function bindProjectSetup(dialog: HTMLDialogElement, setup?: { restartRequired: 
       input.value = "";
       if (!/^[!-~]{12,512}$/.test(key)) return message("Paste only the project key, without spaces.");
       input.disabled = true;
+      message("Verifying with Composio…");
       try {
         await api("/api/local/composio-key", { key });
-        setup.restartRequired = true;
-        message(saved);
-      } catch { message("Could not save this key. Check your local server and try again."); }
+        setup.configured = true;
+        resetConnectorCatalog();
+        if (form.isConnected && dialog.open) {
+          refresh();
+          notice("Project key verified and saved.");
+        }
+      } catch (error) {
+        message(error instanceof ChatError && error.code === "invalid_project_key"
+          ? "Composio rejected this key. Check the project and try again."
+          : "Could not verify or save this key. Nothing changed. Try again.");
+      }
       finally { input.disabled = false; }
     });
   };
 }
 
-export function connections(bots: Bot[], groups: Group[], activeBotId?: string, configured = true, setup?: { restartRequired: boolean }) {
-  if (!configured) {
+export function connections(bots: Bot[], groups: Group[], activeBotId?: string, configured = true, setup?: { configured: boolean }) {
+  const refresh = () => connections(bots, groups, activeBotId, true, setup);
+  if (!configured && !setup?.configured) {
     const dialog = controls("Connected apps", `<div class="sheet-body">${projectSetup(!!setup, false)}</div>`);
-    bindProjectSetup(dialog, setup);
+    bindProjectSetup(dialog, refresh, setup);
     return;
   }
   const dialog = controls("Connected apps", '<div class="sheet-body apps-sheet" data-connection-view>'
-    + (setup ? `<details ${setup.restartRequired ? "open" : ""}><summary>Composio project key</summary>${projectSetup(true, true)}</details>` : "")
+    + (setup ? `<details><summary>Composio project key</summary>${projectSetup(true, true)}</details>` : "")
     + '<div data-authorization hidden></div>'
     + '<section class="apps-browse" data-apps-browse aria-label="App catalog">'
     + '<label class="apps-search">Find an app<input type="search" id="filter-toolkit" autocomplete="off" placeholder="Search apps"></label>'
@@ -711,7 +719,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     + '<div data-accounts><p role="status">Loading connected accounts…</p></div>'
     + '</section>'
     + '</div>');
-  bindProjectSetup(dialog, setup);
+  bindProjectSetup(dialog, refresh, setup);
   dialog.classList.add("apps-dialog");
   const heading = $(".sheet-heading", dialog);
   const connectedToggle = document.createElement("button");

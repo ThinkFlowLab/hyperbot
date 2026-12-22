@@ -13,6 +13,7 @@ export const publicConnectorAuthConfigId = "hyperbot-public-toolkit";
 
 /** Account linking and scoped tools exposed by a profile's connector gateway. */
 export interface ConnectorGateway extends ScopedToolProvider {
+  readonly configured?: boolean;
   readonly transport: ConnectorTransport;
   readonly policy: ConnectorPolicy;
   readonly publicUrl: URL;

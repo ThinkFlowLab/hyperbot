@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
 import { gmailSearchTool, requestConnectorTool, type ConnectorToolkit, type ToolDefinition } from "@hyperbot/contracts";
@@ -11,16 +12,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, configured, external }: {
-  policy?: string; publicUrl?: string; webhookSecret?: string; configured: boolean; external: ReadonlySet<string>;
+export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, configured, external, localKey }: {
+  localKey?: string; policy?: string; publicUrl?: string; webhookSecret?: string; configured: boolean; external: ReadonlySet<string>;
 }): HyperbotPlugin {
   const { gateway } = connectorServices;
   const { store } = persistenceServices;
   const { connectorTransport } = platformServices;
-  return { id: gateway.id, version: "1", provides: [gateway], requires: [store], optional: [connectorTransport], activate(host) {
+  return { id: gateway.id, version: "1", provides: [gateway], requires: [store], optional: [connectorTransport], async activate(host) {
     const transport = host.get(connectorTransport);
-    if (!transport && !policy && !configured) return host.provide(gateway, null);
-    if (!publicUrl || !transport || (!policy && !transport.listToolkits)) {
+    if (!transport && !policy && !configured && !localKey) return host.provide(gateway, null);
+    if (!publicUrl || (!localKey && (!transport || (!policy && !transport.listToolkits)))) {
       throw new Error("Configure the Hyperbot public URL and a Composio credential or connector transport with a toolkit policy");
     }
     const url = new URL(publicUrl);
@@ -28,9 +29,29 @@ export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, config
     if ((url.protocol !== "https:" && !(loopback && url.protocol === "http:")) || url.username || url.password) {
       throw new Error("Hyperbot public URL for Composio must use HTTPS outside loopback");
     }
+    if (localKey && !transport) {
+      const { ComposioSdkTransport } = await import("./index.js");
+      let current: { stamp: string; client: ConnectorTransport } | undefined;
+      // The launcher only replaces the key by atomic rename. Each client owns its caches.
+      const load = () => {
+        const file = statSync(localKey, { bigint: true, throwIfNoEntry: false });
+        if (!file) return current = undefined;
+        const stamp = file.ino + ":" + file.ctimeNs;
+        if (stamp !== current?.stamp) {
+          const key = readFileSync(localKey, "utf8").trim();
+          if (!key) return current = undefined;
+          current = { stamp, client: new ComposioSdkTransport(key, { catalogPath: localKey + ".catalog.json" }) };
+        }
+        return current.client;
+      };
+      const resolve = () => {
+        try { return load(); } catch { return current = undefined; }
+      };
+      return host.provide(gateway, new ComposioProvider(host.require(store), resolve, new Map(), url, webhookSecret, undefined, true));
+    }
     const owner = host.provider(connectorTransport);
     const revision = owner && external.has(owner.id) ? [owner.id, owner.version] : undefined;
-    host.provide(gateway, new ComposioProvider(host.require(store), transport, policy ? readConnectorPolicy(policy) : new Map(),
+    host.provide(gateway, new ComposioProvider(host.require(store), transport!, policy ? readConnectorPolicy(policy) : new Map(),
       url, webhookSecret, revision, !policy));
   } };
 }
@@ -103,8 +124,9 @@ export function readConnectorPolicy(input: string): ConnectorPolicy {
 export class ComposioProvider implements ConnectorGateway {
   private readonly transportIdentity: readonly string[] | undefined;
 
-  constructor(private store: RuntimeStore, readonly transport: ConnectorTransport, readonly policy: ConnectorPolicy,
+  constructor(private store: RuntimeStore, private source: ConnectorTransport | (() => ConnectorTransport | undefined), readonly policy: ConnectorPolicy,
               readonly publicUrl: URL, readonly webhookSecret?: string, pluginIdentity?: readonly string[], private readonly discovery = false) {
+    const transport = source;
     const identity = [...pluginIdentity ?? []];
     if ("id" in transport && typeof transport.id === "string" && "version" in transport && typeof transport.version === "string") {
       identity.push(transport.id, transport.version);
@@ -112,7 +134,16 @@ export class ComposioProvider implements ConnectorGateway {
     this.transportIdentity = identity.length ? identity : undefined;
   }
 
+  get configured() { return typeof this.source !== "function" || !!this.source(); }
+
+  get transport(): ConnectorTransport {
+    const transport = typeof this.source === "function" ? this.source() : this.source;
+    if (!transport) throw new Error("Composio is not configured");
+    return transport;
+  }
+
   get triggerUpsertBinding(): string | null {
+    if (!this.configured) return null;
     const binding = this.transport.triggerUpsertBinding;
     return binding ? this.executionVersion(binding) : null;
   }
@@ -159,6 +190,7 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   definitions(scope: ToolScope): BoundTool[] {
+    if (!this.configured) return [];
     const tools = this.visibleGrants(scope).map(({ definition, id }) => ({
       definition: this.transportIdentity ? { ...definition, version: this.executionVersion(definition.version) } : definition, binding: id,
     }));
@@ -176,7 +208,7 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   canRequestConnector(scope: ToolScope): boolean {
-    return scope.groupId === null && !!scope.conversationId && !scope.triggerSource
+    return this.configured && scope.groupId === null && !!scope.conversationId && !scope.triggerSource
       && this.store.access.isHuman(scope.userId) && this.store.ownsBot(scope.botId, scope.userId)
       && this.store.access.canUse(scope, "connections");
   }
@@ -249,9 +281,11 @@ export class ComposioProvider implements ConnectorGateway {
 
   private async resultText(...args: Parameters<ConnectorTransport["execute"]>) {
     try {
-      const data = await this.transport.execute(...args);
+      const transport = this.transport;
+      const data = await transport.execute(args[0], args[1], args[2], args[3],
+        () => this.configured && this.transport === transport && args[4]());
       const text = typeof data === "string" ? data : JSON.stringify(data);
-      return text && this.transport.redact ? this.transport.redact(text) : text;
+      return text && transport.redact ? transport.redact(text) : text;
     } catch {
       args[3].throwIfAborted();
       throw new Error("Connector tool failed");

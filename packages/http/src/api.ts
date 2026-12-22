@@ -270,7 +270,7 @@ export function createApi(options: Options) {
       ...(principal.scopes.includes("computers") && computers?.canExportFiles ? ["desktop-artifact-export"] : []),
       ...(principal.scopes.includes("computers") && computers?.canStageArtifacts ? ["desktop-artifact-input"] : []),
       ...(features.enabled("app-connections") && principal.scopes.includes("connections") ? ["connection-settings"] : []),
-      ...(connector && principal.scopes.includes("connections") ? ["app-connections"] : []),
+      ...(connector && connector.configured !== false && principal.scopes.includes("connections") ? ["app-connections"] : []),
       ...(connectorTriggersEnabled && principal.scopes.includes("connections") && principal.scopes.includes("bots")
         ? ["connector-triggers"] : []),
     ],

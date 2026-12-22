@@ -1090,17 +1090,22 @@ scenario("87-background-failure", "Failed tasks remain marked until their row is
   assert.equal(await atlas.getAttribute("data-activity"), null);
 });
 
-scenario("88-project-key", "Local setup clears the project key and explains restart", async page => {
+scenario("88-project-key", "Local setup verifies the project key and opens apps immediately", async page => {
   await button(page, "Open navigation").click();
   const panel = await sheet(page, "Connected apps");
   const input = panel.getByLabel("Project API key");
   assert.equal(await input.getAttribute("type"), "password");
-  await input.fill("synthetic-key-for-this-test");
-  await button(panel, "Save key").click();
-  await text(panel, /Key saved/).waitFor();
+  await input.fill("synthetic-invalid");
+  await button(panel, "Verify and save").click();
+  await text(panel, /Composio rejected/).waitFor();
   assert.equal(await input.inputValue(), "");
+  await page.route("**/api/connectors*", route => route.fulfill({ json: [{ slug: "github", name: "GitHub" }] }));
+  await page.route("**/api/connections", route => route.fulfill({ json: [] }));
+  await input.fill("synthetic-key-for-this-test");
+  await button(panel, "Verify and save").click();
+  await appRow(panel, "github").waitFor();
   assert(!await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes("synthetic-key-for-this-test")));
   await button(panel, "Close").click();
   await button(page, "Connected apps").click();
-  await text(panel, /Key saved/).waitFor();
-}, { ...narrow, saveProjectKey: async key => assert.equal(key, "synthetic-key-for-this-test") });
+  await appRow(panel, "github").waitFor();
+}, { ...narrow, saveProjectKey: async key => key === "synthetic-invalid" ? "rejected" : assert.equal(key, "synthetic-key-for-this-test") });
