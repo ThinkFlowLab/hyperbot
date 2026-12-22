@@ -47,6 +47,8 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 ## Browser applications
 
+In the Chat sidebar, **Model usage** shows this month’s calls and tokens. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
+
 In Chat, **Load earlier messages** keeps your current message in view as
 image previews load. While you type a clarification, background replies
 appear when you leave the answer field. Your draft stays in the card.
