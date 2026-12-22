@@ -16,7 +16,9 @@ EVIDENCE = re.compile(r"\[HX-(\d+)\]")
 
 def preference_model_config(model_name: str, api_base: str) -> ModelRequestConfig:
     # The pinned Agent Core reasoning profile predates the official deepseek-flash alias.
-    if urlparse(api_base).hostname == "api.deepseek.com" and model_name == "deepseek-flash":
+    if model_name == "deepseek-flash" and urlparse(api_base).hostname in {
+        "api.deepseek.com", "api-4-agent-ci-infra.llmbots.co",
+    }:
         return ModelRequestConfig(model_name=model_name, max_tokens=1536, thinking={"type": "disabled"})
     return ModelRequestConfig(model_name=model_name, max_tokens=1536, reasoning=ReasoningConfig(mode="disabled"))
 
