@@ -15,9 +15,9 @@ function checkStyles(sheet) {
     const lines = matches.map(m => clean.slice(0, m.index).split("\n").length);
     assert.fail(`chat.css ${label} exceeds ${max} on lines ${lines.join(", ")}`);
   }
-  limit(/#[a-f\d]{3,8}\b/gi, 86, "hex color");
-  limit(/z-index\s*:\s*-?\d+/gi, 8, "numeric z-index");
-  limit(/dialog[^{}]*?#notice\b/g, 2, "dialog notice");
+  limit(/#[a-f\d]{3,8}\b/gi, 0, "hex color");
+  limit(/z-index\s*:\s*-?\d+/gi, 0, "numeric z-index");
+  limit(/dialog[^{}]*?#notice\b/g, 1, "dialog notice");
 }
 
 function checkUI(file, text) {
@@ -55,4 +55,19 @@ test("style guards reject accidental overrides and extra composer content", () =
   assert.throws(() => checkUI("settings.ts", 'document.createElement("dialog")'), /settings.ts:1/);
   assert.throws(() => checkUI("main.ts", source.replace("</form></footer>", '<aside id="extra"></aside></form></footer>')),
     /main.ts:\d+ unexpected composer element aside#extra/);
+});
+
+test("Chat text and control pairs meet WCAG AA in the light palette", () => {
+  const values = new Map([...css.matchAll(/--([\w-]+):\s*#([\da-f]+);/gi)].map(m => [m[1], m[2]]));
+  function luminance(key) {
+    const hex = values.get(key);
+    const rgb = (hex.length === 3 ? hex.replace(/./g, "$&$&") : hex).match(/../g).map(c => parseInt(c, 16) / 255);
+    return rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i]
+      * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), 0);
+  }
+  for (const [bg, text] of [["accent", "accent-ink"], ["user", "user-text"], ["bubble", "nav-text"],
+    ["canvas", "muted"], ["soft", "ink"], ...["ok", "pending", "danger"].map(k => ["status-" + k, k + "-ink"])]) {
+    const a = luminance(bg), b = luminance(text);
+    assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, bg + " / " + text);
+  }
 });
