@@ -59,7 +59,7 @@ function bindAvatar(profile: HTMLFormElement, bot: Bot) {
   return () => draft ? draft.toDataURL("image/png").split(",")[1] : draft;
 }
 
-export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
+export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], canConnect: boolean, editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
   const path = `/api/bots/${segment(botId)}`;
   const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
   const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
@@ -75,7 +75,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       return undefined;
     }),
   ]);
-  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, memoryId, view.dataset.activePanel, previous);
+  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, canConnect, memoryId, view.dataset.activePanel, previous);
   const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
   const factOf = (item: Memory) => item.updatedFrom?.fact ?? item.createdFrom?.fact;
@@ -105,7 +105,11 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
     ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
       ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
-    <label>Find a tool<input type="search" data-settings-tool-search placeholder="Search tools…" autocomplete="off"></label>
+    <div class="tools-search">
+      <label for="bot-tool-query">Find a tool</label>
+      ${canConnect ? '<button data-cmd="connections" type="button" aria-haspopup="dialog">Manage apps</button>' : ""}
+      <input id="bot-tool-query" type="search" data-settings-tool-search placeholder="Search tools…" autocomplete="off">
+    </div>
     <div class="panel-heading">
       <div class="tool-filter" role="group" aria-label="Filter by tool status">
         <button type="button" aria-pressed="true" data-filter="all">All</button>
@@ -1013,6 +1017,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
           const advanced = $<HTMLDetailsElement>("details", grant!);
           advanced.open = $("[data-presets]", grant!).hidden;
           advanced.hidden = false;
+          advanced.ontoggle = () => {
+            if (advanced.open && isOpen() && details.open) advanced.scrollIntoView({ block: "nearest" });
+          };
         } catch {
           if (!isOpen() || !section.isConnected) return;
           toolStatus.textContent = "Could not load available tools.";

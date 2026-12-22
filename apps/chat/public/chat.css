@@ -477,6 +477,11 @@ dialog .inline-form input[type="checkbox"] { flex: none; margin: 0; }
 .starter-tools small { color: var(--muted); }
 dialog input[type="checkbox"] { accent-color: var(--accent); }
 dialog .panel-section :is(input:not([type="checkbox"]), textarea, select) { width: 100%; max-width: 100%; text-overflow: ellipsis; }
+.tools-search { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+.tools-search input { grid-column: 1 / -1; }
+.tools-search button { border-radius: 20px; font-size: .82rem; font-weight: 600; }
+#bot-profile-panel > details { margin-top: 6px; }
+#bot-profile-panel > details[open] { scroll-margin-block: 8px; }
 .tool-filter { display: flex; padding: 3px; border-radius: 12px; background: var(--soft); }
 .tool-filter button { min-height: 34px; padding: 4px 10px; font-size: .84rem; border: 0; background: transparent; }
 .tool-filter button[aria-pressed="true"] { color: var(--paper); background: var(--accent); }

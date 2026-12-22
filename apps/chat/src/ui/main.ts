@@ -1690,7 +1690,8 @@ async function perform(button: HTMLButtonElement) {
         if (thread === current) { pruneMentions(current); drawHeader(current); drawMentions(current); showMembers(current); }
       }
       break;
-    case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user, profileChanged, overview.bots); break;
+    case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user,
+      profileChanged, overview.bots, has("connection-settings") || has("app-connections")); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
     case "copy-code": {
@@ -1795,8 +1796,29 @@ async function perform(button: HTMLButtonElement) {
         return receipt;
       },
     }, undefined, undefined, current?.kind === "bot" ? current.id : undefined);
-    case "connections": return connections(ownedBots(), overview.groups, current?.kind === "bot" ? current.id : undefined,
-      has("app-connections"), overview.projectKeySetup);
+    case "connections": {
+      const dialog = $<HTMLDialogElement>("#sheet");
+      const settings = button.closest<HTMLElement>("[data-bot-settings]");
+      const header = settings && $(".sheet-heading", dialog);
+      const scroll = settings?.scrollTop ?? 0;
+      connections(ownedBots(), overview.groups, current?.kind === "bot" ? current.id : undefined,
+        has("app-connections"), overview.projectKeySetup);
+      if (!settings || !header) return;
+      // Preserve the actual form controls, including pending edits and uploaded avatar.
+      const saved = document.createElement("div");
+      saved.hidden = true;
+      saved.append(settings);
+      dialog.append(saved);
+      dialog.addEventListener("close", () => {
+        if (dialog.open || thread !== current || !saved.isConnected) return;
+        if (dialog.contains($("#notice"))) document.body.append($("#notice"));
+        dialog.replaceChildren(header, settings);
+        dialog.showModal();
+        settings.scrollTop = scroll;
+        button.focus({ preventScroll: true });
+      }, { once: true });
+      return;
+    }
     case "done-mentions":
       $<HTMLDetailsElement>("#mentions").open = false;
       $("#message-text").focus();
