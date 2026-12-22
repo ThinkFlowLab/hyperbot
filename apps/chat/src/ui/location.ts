@@ -16,6 +16,10 @@ export function locationForm(saved: SavedLocation | null) {
 export function bindLocation(dialog: HTMLDialogElement, path: string, saved: SavedLocation | null) {
   const form = dialog.querySelector<HTMLFormElement>("#location-form");
   if (!form) return;
+  const section = form.closest("details")!;
+  section.ontoggle = () => {
+    if (section.open) section.scrollIntoView({ block: "nearest" });
+  };
   const place = form.querySelector("input")!;
   const status = form.querySelector<HTMLElement>('[role="status"]')!;
   const remove = form.querySelector<HTMLButtonElement>("[data-forget]")!;

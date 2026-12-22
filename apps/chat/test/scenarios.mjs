@@ -602,6 +602,16 @@ scenario("56-filter-tools", "Search within a connected account's available tools
   await panel.locator('select[name="tool"]:enabled').waitFor();
   await panel.getByLabel("Find a tool").fill("fetch emails");
   await expectValue(panel.locator('select[name="tool"]'), "GMAIL_FETCH_EMAILS");
+  await button(panel, "Close").click();
+  await select(page, "Quill");
+  const settings = await sheet(page, "Settings", "Quill settings");
+  await tab(settings, "Tools").click();
+  await button(settings, "Manage apps").click();
+  const apps = await connectedAccounts(dialog(page, "Connected apps"));
+  await text(apps, "Grant Bot tool access").click();
+  assert.equal(await apps.locator('select[name="botId"] option:checked').innerText(), "Quill");
+  await page.keyboard.press("Escape");
+  await settings.getByLabel("Find a tool").waitFor();
 }, linked);
 scenario("57-disconnect-app", "Disconnecting the account removes its tools", async (page) => {
   const panel = await connectedAccounts(await sheet(page, "Connected apps"));
@@ -879,6 +889,12 @@ scenario("77-settings-tabs", "Settings keeps an edited draft while switching tab
   await settings.getByLabel("Find a tool").waitFor();
   assert.equal(await tab(settings, "Tools").getAttribute("aria-selected"), "true");
   assert.equal(await tab(settings, "Tools").evaluate((node) => node === document.activeElement), true);
+  await settings.getByLabel("Find a tool").fill("ask");
+  await button(settings, "Manage apps").click();
+  const apps = dialog(page, "Connected apps");
+  await text(apps, "HYPERBOT_COMPOSIO_API_KEY").waitFor();
+  await button(apps, "Close").click();
+  await expectValue(settings.getByLabel("Find a tool"), "ask");
   await tab(settings, "Profile").click();
   await expectValue(name, "Draft display name");
 }, { ...narrow, screenshot: true });
