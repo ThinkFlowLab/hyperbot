@@ -16,9 +16,10 @@ export function historyWindow(model: string, capacity: number) {
 }
 
 export class NativeHistory extends RollingSummary {
-  constructor(private agent: AgentCoreRuntime, private summaryModelId?: string) {
+  constructor(private agent: AgentCoreRuntime, private summaryModelId?: string, minimumRecentTurns = 2) {
     // Version 3 excludes earlier digests that could have been truncated.
-    super(agent.compactContext.bind(agent), "agent-core-full-compact", "3", 32_000, 2, 32, undefined, {});
+    super(agent.compactContext.bind(agent), "agent-core-full-compact",
+      minimumRecentTurns === 2 ? "3" : `3-recent-${minimumRecentTurns}`, 32_000, minimumRecentTurns, 32, undefined, {});
   }
 
   async forModel(model: BotModel, signal: AbortSignal, limit?: number, frame?: ExecutionRequest) {
@@ -26,7 +27,7 @@ export class NativeHistory extends RollingSummary {
     const capacity = Math.min(window ?? Infinity, limit ?? Infinity);
     if (!Number.isSafeInteger(capacity) || capacity < 1) return this;
     const { budget, retain } = historyWindow(model.id, capacity);
-    if (!frame) return new RollingSummary(this.agent.compactContext.bind(this.agent), this.id, this.version, budget, 2, 1024, retain, this.checkpoint);
+    if (!frame) return new RollingSummary(this.agent.compactContext.bind(this.agent), this.id, this.version, budget, this.minimumRecentTurns, 1024, retain, this.checkpoint);
     // PersistentAgent checks the whole request at 80%. Reserve a tool exchange
     // and the live execution header in addition to the measured fixed inputs.
     const overhead = await this.agent.historyCost?.(frame, signal) ?? 0;
@@ -48,7 +49,7 @@ export class NativeHistory extends RollingSummary {
     return new RollingSummary((input, abort) => this.agent.compactContext({
       ...input, layout, ...(summaryModel && { model: summaryModel }),
     }, abort),
-      this.id, this.version, available, 2, 1024, Math.min(retain, Math.floor(available / 3)), {
+      this.id, this.version, available, this.minimumRecentTurns, 1024, Math.min(retain, Math.floor(available / 3)), {
         // Bound the whole scan independently of its per-batch call allowance.
         portable: true, timeoutMs: 260_000, summaryModelId: summaryModel?.id,
       });
