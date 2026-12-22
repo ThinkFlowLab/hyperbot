@@ -240,7 +240,10 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 #send-message { flex: none; white-space: nowrap; }
 .composer:not(.compact) .composer-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px; }
 #mention-controls { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .85rem; }
-#mentions { position: relative; }
+.composer, #mentions { position: relative; }
+#mention-suggestions [role="option"] { padding: 6px; cursor: pointer; overflow-wrap: anywhere; }
+#mention-suggestions [aria-selected="true"] { background: var(--accent-light); font-weight: 600; }
+#mention-suggestions [role="option"]:hover { background: var(--soft); }
 #mentions summary { display: flex; align-items: center; list-style: none; }
 #mentions summary::-webkit-details-marker { display: none; }
 #mentions summary:hover { background: var(--soft); }

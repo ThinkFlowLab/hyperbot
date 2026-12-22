@@ -439,9 +439,35 @@ scenario("49-remove-member", "Removing a Bot makes it eligible to add again", as
 }, members);
 scenario("50-mention-bot", "A selected group mention reaches the run dispatch", async (page, { sdk, group, atlas }) => {
   await select(page, "Editorial team");
-  await message(page).press("@");
-  await page.getByRole("checkbox", { name: "Atlas", exact: true }).check();
-  await button(page, "Done").click();
+  const field = message(page);
+  const list = page.getByRole("listbox", { name: "Mention a Bot" });
+  await field.pressSequentially("foo@bar.com");
+  assert.equal(await field.inputValue(), "foo@bar.com");
+  assert.equal(await list.count(), 0);
+  for (const key of ["@", "Enter"]) await field.dispatchEvent("keydown", { key, isComposing: true });
+  assert.equal(await list.count(), 0);
+  await field.press("Space");
+  await field.press("@");
+  await list.waitFor();
+  await field.press("ArrowDown");
+  assert.equal(await field.getAttribute("aria-activedescendant"), "mention-1");
+  await field.press("ArrowUp");
+  assert.equal(await field.getAttribute("aria-activedescendant"), "mention-0");
+  await field.press("Escape");
+  assert(await field.evaluate(node => document.activeElement === node && node.selectionStart === node.value.length));
+  assert.equal(await field.inputValue(), "foo@bar.com @");
+  await field.fill("");
+  await field.evaluate(node => {
+    node.value = "@";
+    node.dispatchEvent(new InputEvent("input", { isComposing: true, bubbles: true }));
+  });
+  assert.equal(await list.count(), 0);
+  await field.fill("");
+  await field.pressSequentially("@at");
+  assert.deepEqual(await list.getByRole("option").allTextContents(), ["Atlas"]);
+  await field.press("Enter");
+  await page.getByLabel("Handoff Bot").waitFor();
+  assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
   await text(page, "Completed: Review the draft").waitFor();
   const turn = (await sdk.listGroupMessages(group.id)).find(({ text }) => text === "Review the draft");

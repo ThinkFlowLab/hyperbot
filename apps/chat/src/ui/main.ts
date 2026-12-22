@@ -394,17 +394,17 @@ function drawWorkspace(current: Thread) {
     };
     input.onpaste = (event) => addFiles(Array.from(event.clipboardData?.files ?? []));
   }
+  const suggest = current.kind === "group" ? mentionPicker(current, input) : undefined;
   input.onkeydown = (event) => {
     if (event.isComposing) return;
+    if (suggest?.(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && !$<HTMLButtonElement>("#send-message").disabled) {
       event.preventDefault();
       composer.requestSubmit();
-    }
-    const mentions = document.querySelector<HTMLDetailsElement>("#mentions");
-    if (event.key === "@" && current.kind === "group" && mentions) {
-      event.preventDefault();
-      mentions.open = true;
-      mentions.querySelector<HTMLInputElement>("input")?.focus();
     }
   };
 }
@@ -431,6 +431,75 @@ function drawHeader(current: Thread) {
   if (picker) picker.onchange = () => void select({ kind: "bot", id: current.id, conversationId: picker.value }, "push");
 }
 
+function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
+  const list = document.createElement("div");
+  list.id = "mention-suggestions";
+  list.className = "mention-list";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Mention a Bot");
+  field.setAttribute("aria-autocomplete", "list");
+  let choices: GroupMember[] = [];
+  let active = 0;
+  let start = 0;
+  function close() {
+    list.remove();
+    field.removeAttribute("aria-controls");
+    field.removeAttribute("aria-activedescendant");
+  }
+  function select(index: number) {
+    const id = choices[index]?.id;
+    close();
+    if (!id || !current.members.some(item => item.kind === "bot" && item.id === id)) return;
+    if (current.mentions.size >= 8 && !current.mentions.has(id)) return notice("A message can mention up to 8 bots.");
+    current.mentions.add(id);
+    if (current.mentions.size !== 1 || current.handoff === id) current.handoff = "";
+    field.setRangeText("", start, field.selectionStart, "end");
+    drawMentions(current);
+    updateSendButton(current);
+    field.focus();
+  }
+  function highlight(index: number) {
+    active = (index + choices.length) % choices.length;
+    Array.from(list.children).forEach((item, i) => item.setAttribute("aria-selected", String(i === active)));
+    const option = list.children[active]!;
+    field.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+  field.addEventListener("input", event => {
+    close();
+    const prefix = field.value.slice(0, field.selectionStart);
+    const token = /(?:^|\s)@([^\s@]*)$/u.exec(prefix);
+    if (!token || (event instanceof InputEvent && event.isComposing)) return;
+    start = prefix.lastIndexOf("@");
+    choices = current.members.filter(m => m.kind === "bot" && m.name.toLowerCase().includes(token[1]!.toLowerCase()));
+    if (!choices.length) return;
+    const manual = document.querySelector<HTMLDetailsElement>("#mentions");
+    if (manual) manual.open = false;
+    list.innerHTML = choices.map((bot, i) => `<div role="option" id="mention-${i}">${h(bot.name)}</div>`).join("");
+    $("#mention-controls").prepend(list);
+    field.setAttribute("aria-controls", list.id);
+    highlight(0);
+  });
+  field.addEventListener("blur", close);
+  field.addEventListener("click", close);
+  field.addEventListener("compositionstart", close);
+  list.onmousedown = e => e.preventDefault();
+  list.onclick = e => {
+    if (e.target instanceof HTMLElement && e.target.parentNode === list) select([...list.children].indexOf(e.target));
+  };
+  return (key: string) => {
+    if (!list.isConnected) return false;
+    if (key === "ArrowDown" || key === "ArrowUp") highlight(active + (key === "ArrowDown" ? 1 : -1));
+    else if (key === "Enter" || key === "Tab") select(active);
+    else if (key === "Escape") close();
+    else {
+      if (["Home", "End", "ArrowLeft", "ArrowRight"].includes(key)) close();
+      return false;
+    }
+    return true;
+  };
+}
+
 function drawMentions(current: Thread) {
   const node = $("#mention-controls");
   drawReferences(current);
@@ -438,6 +507,7 @@ function drawMentions(current: Thread) {
   const items = current.members.filter(({ kind }) => kind === "bot");
   if (!items.length) { node.innerHTML = ""; return; }
   const wasOpen = node.querySelector<HTMLDetailsElement>("details")?.open;
+  const popup = node.querySelector<HTMLElement>("#mention-suggestions");
   const currentItems = items.filter(({ id }) => current.mentions.has(id));
   const canHandoff = has("bot-handoff") && currentItems.length === 1 && items.length > 1;
   node.innerHTML = `<details id="mentions" ${wasOpen ? "open" : ""}><summary>@ Mentions${currentItems.length ? ` · ${currentItems.length}` : ""}</summary>
@@ -447,6 +517,7 @@ function drawMentions(current: Thread) {
     ${canHandoff ? `<label class="handoff-select">Handoff Bot <select id="handoff"><option value="">None</option>${choiceOptions(items
       .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}
     ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name }) => `@${h(name)}`).join(" ")}</span>` : ""}`;
+  if (popup) node.prepend(popup);
   for (const box of node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
     box.onchange = () => {
       if (box.checked && current.mentions.size >= 8) { box.checked = false; notice("A message can mention up to 8 bots."); return; }
@@ -479,6 +550,8 @@ function updateSendButton(current: Thread) {
   if (label.textContent !== action) label.textContent = action;
   steer.hidden = !active || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
+  const placeholder = !steer.hidden ? "Steer this task or send a follow-up" : current.kind === "bot" ? "Message " + current.name : "Message the group";
+  if (field.placeholder !== placeholder) field.placeholder = placeholder;
   send.disabled = field.disabled
     || composer.getAttribute("aria-busy") === "true" || (!field.value.trim() && !current.references.size);
   steer.disabled = steer.hidden || send.disabled || field.value.trim().length > 2000;

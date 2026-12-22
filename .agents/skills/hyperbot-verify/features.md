@@ -71,6 +71,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
+| Mention keyboard navigation | Run Chat scenario 50 and the steering test | Check email input, IME, arrows, Escape, Tab, handoff and the active-task cue. |
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |
 | GAIA webpage extracts | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Match clipped inline reads to the first successful batch reread in the same run. Preserve counts only and reject impossible totals. |
 | GAIA read diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Split cache reuse, source failures and explicit rereads. Omit private data and leave inconsistent counts blank. |
