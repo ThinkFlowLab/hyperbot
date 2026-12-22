@@ -21,6 +21,8 @@ export type SummarizeContext = (input: Readonly<{
 }>, signal?: AbortSignal) => string | Promise<string>;
 
 export interface ContextCompressor extends ContextStrategy {
+  /** Let the native group port consume attributed messages without a summary call. */
+  readonly nativeGroupHistory?: true;
   readonly reuseSummary?: true;
   /** Checkpoints must fit intact. Only private portable checkpoints may cross model routes. */
   readonly checkpoint?: Readonly<{ portable?: boolean; summaryModelId?: string; timeoutMs?: number }>;
