@@ -14,6 +14,10 @@ export function runMemoryCommand(memory: MemoryStore | undefined, scope: ToolSco
   const source: MemorySource = { kind: "conversation", userId: scope.userId, runId: scope.runId, actionId: null };
   if (command[1].toLowerCase() === "remember" || command[1] === "\u8bb0\u4f4f") {
     beforeWrite();
+    const saved = memory.findMemories(scope.botId, text).some(note => note.botId === scope.botId && note.text === text
+      && note.visibility === "private" && !note.expiresAt && !note.createdFrom.groupId && !note.createdFrom.fact
+      && note.createdFrom.userId === scope.userId && note.updatedFrom.userId === scope.userId);
+    if (saved) return "Already saved in private memory.";
     memory.addMemory(scope.botId, text, {}, source);
     return "Saved to private memory.";
   }
