@@ -381,6 +381,24 @@ scenario("40-tool-toggle", "Disabling a Bot tool survives reopening settings", a
   settings = await setting(page);
   await tab(settings, "Tools").click();
   assert.equal(await box().isChecked(), false);
+  const search = settings.getByLabel("Find a tool");
+  await search.fill("ASK_USER");
+  await button(settings, "Enabled").click();
+  await text(settings, "No matching tools.").waitFor();
+  await button(settings, "Disabled").click();
+  await box().waitFor();
+  assert.equal(await search.inputValue(), "ASK_USER");
+  await page.route("**/api/bots/*/tools", route => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
+  await box().press("Space");
+  await settings.locator('input[data-tool="ask_user"]:enabled:not(:checked)').waitFor();
+  assert.equal(parseInt(await settings.locator("[data-enabled-count]").innerText()), before - 1);
+  await box().press("Space");
+  await text(settings, "No matching tools.").waitFor();
+  await button(settings, "Clear filters").click();
+  assert(await box().isChecked());
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await button(settings, "All").getAttribute("aria-pressed"), "true");
+  assert(await search.evaluate(el => document.activeElement === el));
 });
 scenario("41-create-memory", "Save a pinned private Bot memory", async (page, { sdk, atlas }) => {
   const settings = await setting(page);
