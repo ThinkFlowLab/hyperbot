@@ -81,6 +81,8 @@ Use `rotateWebhookSecret(id, { idempotencyKey, replacement })` for retryable rot
 
 ## Composio
 
+The server caches discovered tool names for five minutes per toolkit and authentication configuration. A static policy takes precedence. Disconnecting an account or revoking a grant takes effect independently of this cache.
+
 Set `HYPERBOT_COMPOSIO_API_KEY` and `HYPERBOT_PUBLIC_URL` on the API process. Add a toolkit policy to pin allowed tools or configure event subscriptions. Expose `/v1/connections/callback` for account linking. To receive events, register `/v1/hooks/composio` in Composio and set `HYPERBOT_COMPOSIO_WEBHOOK_SECRET`. Use the authorization config ID from your Composio project.
 
 ```sh

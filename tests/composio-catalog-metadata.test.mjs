@@ -109,3 +109,32 @@ test("custom transports without metadata and static toolkit policy stay backward
   const fixed = await serve(t, (store) => new ComposioProvider(store, remote, policy, new URL("http://127.0.0.1")));
   assert.deepEqual(await fixed.connectorToolkits(), [{ slug: "github", tools: ["GITHUB_GET_A_REPOSITORY"], triggers: [] }]);
 });
+
+test("large tool catalogs use two pages, share requests and expire per configuration", async (t) => {
+  const transport = new ComposioSdkTransport("fixture-catalog");
+  const calls = [];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const items = Array.from({ length: 1332 }, (_, index) => ({ slug: "GITHUB_" + index, toolkit: { slug: "github" } }));
+  t.mock.method(transport.client, "getClient", () => ({ tools: { async list(params) {
+    calls.push(params);
+    const start = Number(params.cursor ?? 0);
+    const end = start + params.limit;
+    return { items: [...items.slice(start, end), items[0], { slug: "OTHER", toolkit: { slug: "other" } }],
+      next_cursor: end < items.length ? String(end) : null };
+  } } }));
+  const load = () => transport.listToolkitTools("github", "first");
+  const [tools, shared] = await Promise.all([load(), load()]);
+  assert.deepEqual(tools, items.map(item => item.slug).sort());
+  assert.equal(shared, tools);
+  assert.deepEqual(calls.map(call => call.cursor), [undefined, "1000"]);
+  assert.ok(calls.every(call => call.toolkit_slug === "github" && !("auth_config_ids" in call)));
+  now += 90_000;
+  await load();
+  assert.equal(calls.length, 2);
+  await transport.listToolkitTools("github", "second");
+  assert.equal(calls.length, 4);
+  now += 300_000;
+  await load();
+  assert.equal(calls.length, 6);
+});

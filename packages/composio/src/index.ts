@@ -68,22 +68,20 @@ export class ComposioSdkTransport implements ConnectorTransport {
     const cached = this.toolCatalog.get(scope);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
     for (const [key, entry] of this.toolCatalog) if (entry.expiresAt <= Date.now()) this.toolCatalog.delete(key);
-    const value = this.fetchToolkitTools(toolkit, authConfigId).catch((error: unknown) => {
+    const value = this.fetchToolkitTools(toolkit).catch((error: unknown) => {
       if (this.toolCatalog.get(scope)?.value === value) this.toolCatalog.delete(scope);
       throw error;
     });
-    this.toolCatalog.set(scope, { value, expiresAt: Date.now() + 60_000 });
+    this.toolCatalog.set(scope, { value, expiresAt: Date.now() + 300_000 });
     return value;
   }
 
-  private async fetchToolkitTools(toolkit: string, authConfigId?: string): Promise<string[]> {
+  private async fetchToolkitTools(toolkit: string): Promise<string[]> {
     const tools = new Set<string>();
     const signal = AbortSignal.timeout(20_000);
     let cursor: string | undefined;
     do {
-      const page = await this.client.getClient().tools.list({ toolkit_slug: toolkit, limit: 100, cursor,
-        ...(authConfigId && authConfigId !== publicConnectorAuthConfigId && { auth_config_ids: [authConfigId] }),
-      }, { signal });
+      const page = await this.client.getClient().tools.list({ toolkit_slug: toolkit, limit: 1000, cursor }, { signal });
       for (const tool of page.items) if (tool.toolkit.slug === toolkit) tools.add(tool.slug);
       if (cursor && page.next_cursor === cursor) throw new Error("Composio did not advance the tool cursor");
       cursor = page.next_cursor ?? undefined;
