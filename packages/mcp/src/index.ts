@@ -2,6 +2,7 @@ export { importMcpJson } from "./import.js";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { AutomationSource } from "@hyperbot/contracts";
+import { loopback, type AuthorizationSource } from "./proxy.js";
 import { McpLog } from "./log.js";
 import { secretRedactor, mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
   type ScopedToolProvider, type ToolScope } from "@hyperbot/core";
@@ -31,6 +32,8 @@ export interface McpResourceProfile {
 
 export type McpServerProfile = McpConnection & {
   readOnly?: boolean;
+  /** A non-secret account/revision identifier and a host-only resolver. */
+  credential?: { id: string; resolve: AuthorizationSource };
   tools?: readonly McpToolProfile[];
   resources?: readonly McpResourceProfile[];
 };
@@ -105,7 +108,11 @@ function configuredServers(servers: readonly McpServerProfile[]) {
       uris.add(uri);
       return { uri, exposed, grants: register(exposed, grants) };
     });
-    return { server: endpoint(profile), entries, resourceEntries };
+    const credential = profile.credential;
+    if (credential !== undefined && (!credential || profile.transport === "stdio" || profile.authorization !== undefined
+      || !remoteName.test(credential.id) || typeof credential.resolve !== "function")) throw new Error("Invalid MCP credential source");
+    return { server: endpoint(profile), entries, resourceEntries,
+      credential: credential && { id: credential.id, resolve: credential.resolve } };
   });
 }
 
@@ -120,7 +127,7 @@ type Server = ReturnType<typeof configuredServers>[number];
 type State = "connecting" | "ready" | "error" | "needs-approval";
 type Mount = {
   key: string; processKey?: string; state: State; tools: ActiveTool[];
-  controller: AbortController; loading?: Promise<void>;
+  resolver?: AuthorizationSource; controller: AbortController; loading?: Promise<void>;
 };
 type Update = { refresh?: readonly string[]; approveStdio?: readonly string[] };
 export const mcpLifecycle = pluginService<{
@@ -149,12 +156,14 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
       const discoverResources = runtime.discoverMcpResources?.bind(runtime);
       const readResource = runtime.readMcpResource?.bind(runtime);
 
-      async function load({ server, entries, resourceEntries }: Server, signal: AbortSignal): Promise<ActiveTool[]> {
+      async function load({ server, entries, resourceEntries, credential }: Server, signal: AbortSignal, lifetime: AbortSignal): Promise<ActiveTool[]> {
         if (entries.length && (!discover || !invoke)) throw new Error("The selected Agent Core runtime does not support MCP tools");
         if (resourceEntries.length && (!discoverResources || !readResource)) throw new Error("The selected Agent Core runtime does not support MCP resources");
+        const client = server.transport === "stdio" ? server : await loopback(server, lifetime, credential?.resolve);
+        const identity = credential ? [server, credential.id] : server;
         const [tools, resources] = await Promise.all([
-          entries.length ? discover!(server, entries.map(({ remote }) => remote), signal) : [],
-          resourceEntries.length ? discoverResources!(server, resourceEntries.map(({ uri }) => uri), signal) : [],
+          entries.length ? discover!(client, entries.map(({ remote }) => remote), signal) : [],
+          resourceEntries.length ? discoverResources!(client, resourceEntries.map(({ uri }) => uri), signal) : [],
         ]).catch((cause: unknown) => { throw new Error(`Could not load MCP catalog for ${server.name}`, { cause }); });
         const auth = server.transport === "stdio" ? "" : server.authorization ?? "";
         const redact = secretRedactor(server.transport === "stdio" ? Object.values(server.env ?? {}) :
@@ -175,8 +184,8 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
           ).map(({ remote, exposed, grants, effect }): ActiveTool => {
             const tool = toolCatalog.get(remote);
             if (!tool || tool.parameters.type !== "object") throw new Error(`MCP catalog is missing a valid tool named ${remote}`);
-            const binding = createHash("sha256").update(JSON.stringify([server, exposed, remote, effect, tool.revision])).digest("hex");
-            return { server: server.name, grants, invoke: (parameters, signal) => protect(() => invoke!(server, tool, parameters, signal)), offer: {
+            const binding = createHash("sha256").update(JSON.stringify([identity, exposed, remote, effect, tool.revision])).digest("hex");
+            return { server: server.name, grants, invoke: (parameters, signal) => protect(() => invoke!(client, tool, parameters, signal)), offer: {
               binding,
               definition: { name: exposed, version: binding.slice(0, 40), description: redact(tool.description), parameters: tool.parameters, effect },
             } };
@@ -184,8 +193,8 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
           ...resourceEntries.map(({ uri, exposed, grants }): ActiveTool => {
             const resource = resourceCatalog.get(uri);
             if (!resource) throw new Error(`MCP catalog is missing the configured resource for ${exposed}`);
-            const binding = createHash("sha256").update(JSON.stringify([server, exposed, "resource", uri, resource.revision])).digest("hex");
-            return { server: server.name, grants, invoke: (_parameters, signal) => protect(() => readResource!(server, resource, signal)), offer: {
+            const binding = createHash("sha256").update(JSON.stringify([identity, exposed, "resource", uri, resource.revision])).digest("hex");
+            return { server: server.name, grants, invoke: (_parameters, signal) => protect(() => readResource!(client, resource, signal)), offer: {
               binding, definition: { name: exposed, version: binding.slice(0, 40), description: redact(resource.description), effect: "read",
                 parameters: { type: "object", properties: {}, additionalProperties: false } },
             } };
@@ -213,23 +222,23 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
           const processKey = server.transport === "stdio" ? digest(server) : undefined;
           const approved = initial || options.approveStdio?.includes(name) ||
             (old?.processKey === processKey && old?.state !== "needs-approval");
-          if (old?.key === key && !options.refresh?.includes(name)
+          if (old?.key === key && old.resolver === config.credential?.resolve && !options.refresh?.includes(name)
               && !(old.state === "needs-approval" && approved)) continue;
           remove(name);
-          const mount: Mount = { key, processKey, state: "connecting", tools: [], controller: new AbortController() };
+          const mount: Mount = { key, processKey, resolver: config.credential?.resolve, state: "connecting", tools: [], controller: new AbortController() };
           mounts.set(name, mount);
           if (processKey && !approved) {
             mount.state = "needs-approval";
             continue;
           }
           const signal = AbortSignal.any([mount.controller.signal, AbortSignal.timeout(14_000)]);
-          signal.addEventListener("abort", () => { if (mount.state === "connecting") mount.state = "error"; }, { once: true });
-          mount.loading = load(config, signal).then(tools => {
+          signal.addEventListener("abort", () => { if (mount.state === "connecting") { mount.state = "error"; mount.controller.abort(); } }, { once: true });
+          mount.loading = load(config, signal, mount.controller.signal).then(tools => {
             if (mounts.get(name) !== mount) return;
             if (signal.aborted) { mount.state = "error"; return; }
             mount.tools = tools;
             mount.state = "ready";
-          }, () => { mount.state = "error"; });
+          }, () => { mount.state = "error"; mount.controller.abort(); });
         }
         let timer: ReturnType<typeof setTimeout> | undefined;
         const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); });

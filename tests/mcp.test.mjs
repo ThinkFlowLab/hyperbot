@@ -193,19 +193,24 @@ test("Agent Core MCP supports SSE and local stdio while restricting resource URI
   assert.equal((await runtime.invokeMcp(sse, tool, {}, signal())).content, "Notes from MCP.");
   assert.equal(tool.readOnlyHint, false);
   fixture.state.readAnnotations = { readOnlyHint: true };
+  let resolutions = 0;
   const grant = { botId: "bot", userId: "owner" };
   const scope = { ...grant, appId: null, groupId: null, signal: signal(), runId: "fixture" };
   const plugins = await activatePlugins([{ id: "fixture", version: "1", provides: [agentServices.runtime],
     activate: host => host.provide(agentServices.runtime, runtime) },
-    mcpPlugin([{ ...sse, readOnly: true, tools: [
+    mcpPlugin([{ ...sse, authorization: undefined, readOnly: true,
+      credential: { id: "reader", resolve: async () => { resolutions++; return credential; } }, tools: [
       { name: "read", effect: "read", grants: [grant] },
       { name: "append", effect: "write", grants: [grant] },
     ] }], 14000)]);
   t.after(() => plugins.close());
   const provider = plugins.collect(toolServices.scoped)[0].value;
   const offers = provider.definitions(scope);
+  assert.ok(resolutions > 0, "SSE discovery resolves the credential on the host");
+  const initial = resolutions;
   assert.deepEqual(offers.map(o => o.definition.name), ["mcp_sse_notes_read"]);
   assert.equal((await provider.execute(offers[0], {}, scope)).content, "Notes from MCP.");
+  assert.ok(resolutions > initial, "a read resolves fresh credentials");
   const forged = { ...offers[0], definition: { ...offers[0].definition, name: "mcp_sse_notes_append" } };
   await assert.rejects(provider.execute(forged, { text: "blocked" }, scope), /no longer authorized/);
   assert.deepEqual(fixture.state.writes, []);
