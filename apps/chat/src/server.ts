@@ -4,7 +4,7 @@ import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, 
 
 const starters = ["web_search", "fetch_webpage", "ask_user", "save_text_artifact"];
 
-export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean }): LocalApp {
+export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; saveProjectKey?: (key: string) => Promise<void> }): LocalApp {
   const { app } = openLocalApp(options, "hyperbot_chat_session");
   mountAssets(app, {
     "/": [new URL("../public/index.html", import.meta.url), "text/html; charset=utf-8"],
@@ -38,6 +38,19 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return localClient.runTrajectory(params.id, attempt);
   });
 
+  const saveKey = "accounts" in options && options.accounts.length !== 1 ? undefined : options.saveProjectKey;
+  let restartRequired = false;
+  if (saveKey) app.post<{ Body: { key: string } }>("/api/local/composio-key", { bodyLimit: 1024 }, async ({ body, localClient }, reply) => {
+    const key = typeof body?.key === "string" ? body.key.trim() : "";
+    if (!/^[!-~]{12,512}$/.test(key)) return reply.code(400).send({ error: "invalid_project_key" });
+    if (!(await localClient.capabilities()).features.includes("connection-settings")) {
+      return reply.code(403).send({ error: "connections_unavailable" });
+    }
+    await saveKey(key);
+    restartRequired = true;
+    return { restartRequired };
+  });
+
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);
     const [bots, groups] = await Promise.all([
@@ -45,7 +58,8 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       features.includes("group-chat") ? client.listGroups() : [],
     ]);
     const starterTools = starters.filter(name => botTools?.includes(name));
-    return { user, features, bots, groups, starterTools, preselectTools: options.preselectTools };
+    return { user, features, bots, groups, starterTools, preselectTools: options.preselectTools,
+      projectKeySetup: saveKey && features.includes("connection-settings") ? { restartRequired } : undefined };
   });
   app.post<{ Body: { name: string; instructions: string; key?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });

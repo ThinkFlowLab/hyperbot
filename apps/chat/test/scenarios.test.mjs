@@ -84,7 +84,7 @@ async function fixture(t, entry) {
   const quill = entry.empty ? null : await sdk.createBot("Quill", "Review the results.");
   const group = entry.group ? await sdk.createGroup("Editorial team") : null;
   if (group && entry.members) for (const bot of [atlas, quill]) await sdk.addGroupMember(group.id, "bot", bot.id);
-  const app = createChatApp({ baseUrl, credential: token, accessKey });
+  const app = createChatApp({ baseUrl, credential: token, accessKey, saveProjectKey: entry.saveProjectKey });
   t.after(() => app.close());
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   return { sdk, atlas, quill, group, release, address, accessKey, applyLink };

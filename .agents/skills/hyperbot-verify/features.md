@@ -7,6 +7,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | --- | --- | --- |
 | Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify private approval, filtered status, scope loss, automation and group rejection. |
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
+| Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, reload after restart and no key in responses. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |
 | Private shell | `node --test tests/local-bash.test.mjs` | Check sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |

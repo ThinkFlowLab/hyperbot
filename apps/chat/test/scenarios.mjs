@@ -538,6 +538,9 @@ scenario("51-group-files-empty", "The empty group files panel displays a useful 
 scenario("52-connectors-unconfigured", "Connected apps explains how to configure a missing project key", async (page) => {
   const panel = await sheet(page, "Connected apps");
   await text(panel, "HYPERBOT_COMPOSIO_API_KEY").waitFor();
+  assert.equal(await panel.locator("input[type=password]").count(), 0);
+  assert.equal(await page.evaluate(async () => (await fetch("/api/local/composio-key", { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "synthetic-project-key" }) })).ok), false);
 });
 scenario("53-filter-app", "App catalog filtering selects the matching toolkit", async (page) => {
   const panel = await sheet(page, "Connected apps");
@@ -1041,3 +1044,18 @@ scenario("87-background-failure", "Failed tasks remain marked until their row is
   await select(page, "Atlas");
   assert.equal(await atlas.getAttribute("data-activity"), null);
 });
+
+scenario("88-project-key", "Local setup clears the project key and explains restart", async page => {
+  await button(page, "Open navigation").click();
+  const panel = await sheet(page, "Connected apps");
+  const input = panel.getByLabel("Project API key");
+  assert.equal(await input.getAttribute("type"), "password");
+  await input.fill("synthetic-key-for-this-test");
+  await button(panel, "Save key").click();
+  await text(panel, /Key saved/).waitFor();
+  assert.equal(await input.inputValue(), "");
+  assert(!await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes("synthetic-key-for-this-test")));
+  await button(panel, "Close").click();
+  await button(page, "Connected apps").click();
+  await text(panel, /Key saved/).waitFor();
+}, { ...narrow, saveProjectKey: async key => assert.equal(key, "synthetic-key-for-this-test") });
