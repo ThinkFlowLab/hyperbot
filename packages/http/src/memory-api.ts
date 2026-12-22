@@ -1,5 +1,4 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { projectMemories } from "@hyperbot/memory";
 import type { MemoryFact, MemorySettings, MemorySource } from "@hyperbot/contracts";
 import { isMemoryDeadline, type MemoryStore } from "@hyperbot/core";
 import { field, issue, value } from "./http.js";
@@ -83,14 +82,6 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     typeof group === "string" && !!group.trim() && group.length <= 128 && principal.scopes.includes("groups")
       && store.groups.hasMember(group, "user", principal.userId) && store.groups.hasMember(group, "bot", id);
   const live = (id: string) => memories.iterateMemories?.(id) ?? memories.listMemories(id, Number.MAX_SAFE_INTEGER);
-
-  app.get<{ Params: BotParams }>("/v1/bots/:id/memory-profile", async (request, reply) => {
-    const { id } = request.params;
-    const group = value(request.query, "groupId");
-    if (!owner(request, id) || (group !== undefined && !member(request, id, group))) return issue(reply, 404, "bot_not_found");
-    return reply.header("Cache-Control", "no-store").send(projectMemories(live(id), id, group,
-      runId => store.visibleRun(runId, request.principal)?.conversationId));
-  });
 
   function provenance(request: FastifyRequest, botId: string): MemorySource | undefined {
     const { body, principal } = request;

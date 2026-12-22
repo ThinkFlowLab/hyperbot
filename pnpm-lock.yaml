@@ -256,9 +256,6 @@ importers:
       '@hyperbot/execution':
         specifier: workspace:*
         version: link:../execution
-      '@hyperbot/memory':
-        specifier: workspace:*
-        version: link:../memory
       '@hyperbot/persistence':
         specifier: workspace:*
         version: link:../persistence

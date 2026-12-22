@@ -195,7 +195,6 @@ memoryUse(botId: string): Promise<{ enabled: boolean; }>;
 setMemoryUse(botId: string, enabled: boolean): Promise<{ enabled: boolean; }>;
 memoryCapture(botId: string): Promise<{ enabled: boolean; }>;
 setMemoryCapture(botId: string, enabled: boolean): Promise<{ enabled: boolean; }>;
-memoryProfile(botId: string, groupId?: string): Promise<MemoryProfile>;
 listMemories(botId: string): Promise<Memory[]>;
 exportMemories(botId: string): Promise<Memory[]>;
 addMemory(botId: string, text: string, settings?: MemorySettings & { sourceRunId?: string; groupId?: string; fact?: MemoryFact; }): Promise<Memory>;

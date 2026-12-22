@@ -39,15 +39,6 @@ export interface MemoryFact {
   state: "current" | "planned" | "ended";
   effectiveAt: string;
 }
-export const profileDimensions = ["constraint", "preference", "routine", "goal", "interest", "background"] as const;
-export type ProfileDimension = typeof profileDimensions[number];
-
-export interface MemoryProfile {
-  dimensions: { kind: ProfileDimension; sources: { id: string; version: number; text: string }[] }[];
-  observations: { topic: string; conversations: number; sources: { id: string; version: number }[] }[];
-  facts: { id: string; version: number; text: string; fact: MemoryFact; recordedAt: string | null }[];
-  preferences: { id: string; version: number; text: string }[];
-}
 export interface MemorySource {
   /** Immutable audience on the creation revision. */
   groupId?: string;
