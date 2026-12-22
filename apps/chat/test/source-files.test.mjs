@@ -35,8 +35,9 @@ test("Chat collapses batch sources and keeps a same-name deliverable visible", {
       },
     }]),
     runtime: {
-      async execute({ runId }) {
-        return { protocol: 1, runId, continuation: "batch", tools: ["fetch_webpage", "fetch_webpage", "export_report"]
+      async execute({ runId, input }) {
+        const tools = input === "Sources only" ? ["fetch_webpage"] : ["fetch_webpage", "fetch_webpage", "export_report"];
+        return { protocol: 1, runId, continuation: "batch", tools: tools
           .map((name, i) => ({ name, interruptId: "read-" + i, callId: "call-" + i,
             parameters: { urls: ["https://example.test/" + i] } })) };
       },
@@ -75,11 +76,26 @@ test("Chat collapses batch sources and keeps a same-name deliverable visible", {
   const [good, failed, deliverable] = reply.artifacts;
   const followup = await client.sendMessage(conversation.id, "Review another project.", randomUUID());
   await client.waitForRun(followup.id);
-  assert.deepEqual(store.tools.inputArtifacts(followup.id).map(a => a.id), [good.id, deliverable.id]);
-  const { runs: [explicit] } = await client.postMessage(conversation.id,
-    { input: "Inspect this failure.", artifactIds: [failed.id] }, randomUUID());
+  assert.deepEqual(store.tools.inputArtifacts(followup.id).map(a => a.id), [deliverable.id]);
+  const { runs: [quote] } = await client.postMessage(conversation.id,
+    { input: "Review these sources.", replyToMessageId: reply.id }, randomUUID());
+  await client.waitForRun(quote.id);
+  assert.deepEqual(store.tools.inputArtifacts(quote.id).map(a => a.id), [good.id, failed.id, deliverable.id]);
+  for (const input of ["vllm-omni", "lgtm"]) {
+    const sourceRun = await client.sendMessage(conversation.id, "Sources only", randomUUID());
+    await client.waitForRun(sourceRun.id);
+    const latest = (await client.conversationMessages(conversation.id)).at(-1);
+    assert.deepEqual(latest.sourceArtifactIds, [latest.artifacts[0].id]);
+    const next = await client.sendMessage(conversation.id, input, randomUUID());
+    await client.waitForRun(next.id);
+    assert.deepEqual(store.tools.inputArtifacts(next.id), []);
+  }
+  const key = randomUUID();
+  const inspect = artifactIds => client.postMessage(conversation.id, { input: "Inspect these sources.", artifactIds }, key);
+  const { runs: [explicit] } = await inspect([good.id, failed.id]);
   await client.waitForRun(explicit.id);
-  assert.deepEqual(store.tools.inputArtifacts(explicit.id).map(a => a.id), [failed.id]);
+  assert.deepEqual(store.tools.inputArtifacts(explicit.id).map(a => a.id), [good.id, failed.id].sort());
+  assert.equal((await inspect([failed.id, good.id])).runs[0].id, explicit.id);
 });
 
 test("approved HTML is a downloadable file and never executes in Chat", { timeout: 25000 }, async t => {
