@@ -92,6 +92,36 @@ test("toolReply keeps 8192/3000 defaults and honors host toolResultLimits", asyn
   const secondPage = JSON.parse(second.content);
   assert.equal(secondPage.next_offset, 24_000);
   assert.ok(second.content.length <= hostLimits.inlineLimit);
+
+  // Native read_skill honors skillInlineLimit independently of inlineLimit and fetch_webpage.
+  const skillLimits = { inlineLimit: 24_576, hostInlineLimit: 57_344, skillInlineLimit: 49_152, pageSize: 12_000 };
+  const largeSkill = "s".repeat(32_000);
+  assert.equal(toolReply(completedCall(largeSkill, { name: "read_skill" }), true, skillLimits), largeSkill);
+  assert.equal(JSON.parse(toolReply(completedCall(largeSkill, { name: "fetch_webpage" }), true, skillLimits)).status, "partial");
+  // A host tool named read_skill follows hostInlineLimit (falling back to inlineLimit), not skillInlineLimit.
+  assert.equal(JSON.parse(toolReply(completedCall(largeSkill, { name: "read_skill", hostWait: true }), true,
+    { inlineLimit: 24_576, skillInlineLimit: 49_152, pageSize: 12_000 })).status, "partial");
+  assert.equal(toolReply(completedCall("s".repeat(52_000), { name: "read_skill", hostWait: true }), true, skillLimits),
+    "s".repeat(52_000));
+  // A read_skill result exceeding skillInlineLimit pages within inlineLimit so continuations never re-page.
+  const oversizedSkill = "k".repeat(52_000);
+  const skillCallId = "00000000-0000-0000-0000-000000000003";
+  const skillFirst = JSON.parse(toolReply(completedCall(oversizedSkill, { id: skillCallId, name: "read_skill" }), true, skillLimits));
+  assert.equal(skillFirst.status, "partial");
+  assert.equal(skillFirst.next_offset, 12_000);
+  assert.ok(JSON.stringify(skillFirst).length <= skillLimits.inlineLimit);
+  const skillPages = new ToolResultPages({
+    hostExecutionRequest: () => ({ toolResultLimits: skillLimits }),
+    tools: {
+      completedResult: () => oversizedSkill,
+      completedCall: () => ({ content: oversizedSkill, name: "read_skill" }),
+    },
+  });
+  const skillSecond = await skillPages.execute(undefined, { result_id: skillCallId, offset: skillFirst.next_offset },
+    { runId: "r", signal: AbortSignal.timeout(3_000) });
+  const skillSecondPage = JSON.parse(skillSecond.content);
+  assert.equal(skillSecondPage.next_offset, 24_000);
+  assert.ok(skillSecond.content.length <= skillLimits.inlineLimit);
 });
 
 test("only complete top-level read hints survive paging within the encoded limit", () => {

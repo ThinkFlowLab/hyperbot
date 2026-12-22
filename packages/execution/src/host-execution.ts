@@ -80,18 +80,21 @@ function parseRequest(value: unknown): HostExecutionRequest | undefined {
   }
   let parsedToolResultLimits: HostExecutionRequest["toolResultLimits"] | undefined;
   if (toolResultLimits !== undefined) {
-    if (!fields(toolResultLimits, ["inlineLimit", "hostInlineLimit", "pageSize"])) return;
-    const { inlineLimit, hostInlineLimit, pageSize } = toolResultLimits;
+    if (!fields(toolResultLimits, ["inlineLimit", "hostInlineLimit", "skillInlineLimit", "pageSize"])) return;
+    const { inlineLimit, hostInlineLimit, skillInlineLimit, pageSize } = toolResultLimits;
     if (inlineLimit !== undefined && (typeof inlineLimit !== "number" || !Number.isSafeInteger(inlineLimit)
       || inlineLimit < 1_024 || inlineLimit > 28_672)) return;
     if (hostInlineLimit !== undefined && (typeof hostInlineLimit !== "number" || !Number.isSafeInteger(hostInlineLimit)
       || hostInlineLimit < 1_024 || hostInlineLimit > maxStoredToolResult)) return;
+    if (skillInlineLimit !== undefined && (typeof skillInlineLimit !== "number" || !Number.isSafeInteger(skillInlineLimit)
+      || skillInlineLimit < 1_024 || skillInlineLimit > maxStoredToolResult)) return;
     if (pageSize !== undefined && (typeof pageSize !== "number" || !Number.isSafeInteger(pageSize)
       || pageSize < 512 || pageSize > 24_576)) return;
-    if (inlineLimit !== undefined || hostInlineLimit !== undefined || pageSize !== undefined) {
+    if (inlineLimit !== undefined || hostInlineLimit !== undefined || skillInlineLimit !== undefined || pageSize !== undefined) {
       parsedToolResultLimits = {
         ...(inlineLimit !== undefined && { inlineLimit }),
         ...(hostInlineLimit !== undefined && { hostInlineLimit }),
+        ...(skillInlineLimit !== undefined && { skillInlineLimit }),
         ...(pageSize !== undefined && { pageSize }),
       };
     }

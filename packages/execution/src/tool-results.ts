@@ -8,7 +8,7 @@ const defaultPageSize = 3_000;
 const defaultInlineLimit = 8_192;
 const name = "read_tool_result";
 
-export type ToolResultLimits = { inlineLimit?: number; hostInlineLimit?: number; pageSize?: number };
+export type ToolResultLimits = { inlineLimit?: number; hostInlineLimit?: number; skillInlineLimit?: number; pageSize?: number };
 
 const definition = {
   name, version: "1", effect: "read",
@@ -25,8 +25,10 @@ function endAt(text: string, offset: number) {
   return next >= 0xdc00 && next <= 0xdfff ? offset - 1 : offset;
 }
 
-export function effectiveInlineLimit(limits?: ToolResultLimits, hostTool = false): number {
-  return (hostTool ? limits?.hostInlineLimit : undefined) ?? limits?.inlineLimit ?? defaultInlineLimit;
+export function effectiveInlineLimit(limits?: ToolResultLimits, hostTool = false, toolName?: string): number {
+  if (hostTool) return limits?.hostInlineLimit ?? limits?.inlineLimit ?? defaultInlineLimit;
+  if (toolName === "read_skill" && limits?.skillInlineLimit !== undefined) return limits.skillInlineLimit;
+  return limits?.inlineLimit ?? defaultInlineLimit;
 }
 
 // A provider can report progress for the complete read. Never infer it from
@@ -63,7 +65,7 @@ function page(id: string, text: string, offset: number, limits?: ToolResultLimit
 }
 
 export function toolReply(call: ToolCallRecord, canPage: boolean, limits?: ToolResultLimits) {
-  const inlineLimit = effectiveInlineLimit(limits, Boolean(call.hostWait));
+  const inlineLimit = effectiveInlineLimit(limits, Boolean(call.hostWait), call.name);
   const content = call.content ?? "The tool did not complete.";
   if (content.length <= inlineLimit) return content;
   if (canPage && call.status === "complete") {
@@ -86,7 +88,7 @@ export class ToolResultPages implements ScopedToolProvider {
     const result = completed ? completed.content : this.store.tools.completedResult(runId, id);
     let offset = Number(parameters.offset);
     const limits = this.store.hostExecutionRequest?.(runId)?.toolResultLimits;
-    const inlineLimit = effectiveInlineLimit(limits, Boolean(completed?.hostWait));
+    const inlineLimit = effectiveInlineLimit(limits, Boolean(completed?.hostWait), completed?.name);
     if (!result || result.length <= inlineLimit || offset >= result.length) {
       return { content: JSON.stringify({ error: "tool_result_unavailable", message: "Use a result ID and offset reported by a tool in this task." }) };
     }

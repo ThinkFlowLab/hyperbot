@@ -9,7 +9,7 @@ import { skillCatalogPlugin, skillReadCapabilities } from "../packages/skills/di
 import { toolReply, ToolResultPages } from "../packages/execution/dist/tool-results.js";
 
 const scope = { runId: "skill-run", botId: "bot", userId: "user", appId: null, groupId: null };
-const limits = { documentBytes: 32_768, resourceBytes: 16_384 };
+const limits = { documentBytes: 49_152, resourceBytes: 16_384 };
 
 async function fixture(t, bytes = 26_000) {
   const root = await realpath(await testDirectory(t, "skill-limits-"));
@@ -88,7 +88,7 @@ test("source byte caps, resource caps and bundle caps stay hard bounded", async 
   assert.equal((await f.execute({ name: f.entry.name, path: "references/large.md" })).content.length, 12_000);
   f.entry.readLimits = undefined;
   assert.deepEqual(f.provider.definitions(scope), [], "legacy resource limit remains 4 KB");
-  for (const invalid of [{ documentBytes: 32_769 }, { resourceBytes: 16_385 }, { documentBytes: NaN }, { resourceBytes: 0 }]) {
+  for (const invalid of [{ documentBytes: 49_153 }, { resourceBytes: 16_385 }, { documentBytes: NaN }, { resourceBytes: 0 }]) {
     f.entry.readLimits = invalid;
     assert.deepEqual(f.provider.definitions(scope), []);
   }
@@ -96,8 +96,9 @@ test("source byte caps, resource caps and bundle caps stay hard bounded", async 
   f.entry.resources = Array.from({ length: 5 }, (_, i) => ({ path: `references/${i}.md`, file: pathToFileURL(reference) }));
   assert.deepEqual(f.provider.definitions(scope), [], "the complete Skill bundle must fit 64 KB");
   f.entry.resources = [];
-  await writeFile(join(f.root, "SKILL.md"), "界".repeat(12_000));
+  await writeFile(join(f.root, "SKILL.md"), "界".repeat(17_000));
   assert.deepEqual(f.provider.definitions(scope), [], "limits count bytes, not just Unicode characters");
+  assert.equal(skillReadCapabilities.maxDocumentBytes, 49_152);
   assert.equal(skillReadCapabilities.maxBundleBytes, 65_536);
 });
 
