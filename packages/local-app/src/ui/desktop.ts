@@ -107,7 +107,7 @@ export function openDesktop(target: Target, returned: () => void) {
     paste.hidden = openUrl.hidden = !interactive;
     screen.classList.toggle("interactive", interactive);
     const inputStatus = pendingHandback ? "Return status could not be confirmed. You can retry."
-      : interactive ? "You have control. Click the screen to use the mouse and keyboard."
+      : interactive ? "You have control. Click the screen to send Esc and Tab to the computer. Double-tap Option/Alt to return to controls."
       : active ? "Controls will be available when the screen returns."
       : heldForAnotherTask ? "This computer is under takeover elsewhere. Return to the task or Bot page where you took over." : "";
     if (owner.textContent !== inputStatus) owner.textContent = inputStatus;
@@ -207,6 +207,7 @@ export function openDesktop(target: Target, returned: () => void) {
   });
   screen.onclick = (event) => {
     if (!frameInputLease() || !computer) return;
+    screen.focus();
     const { left, top, width, height } = screen.getBoundingClientRect();
     const x = Math.floor((event.clientX - left) * computer.width / width);
     const y = Math.floor((event.clientY - top) * computer.height / height);
@@ -220,8 +221,33 @@ export function openDesktop(target: Target, returned: () => void) {
     void input({ type: "scroll", amount: Math.min(8, Math.max(1, Math.round(Math.abs(event.deltaY) / 45))),
       direction: event.deltaY < 0 ? "up" : "down" });
   }, { passive: false });
+  // Keep the dialog's normal Escape behavior outside the captured screen.
+  dialog.addEventListener("cancel", event => {
+    if (frameInputLease() && document.activeElement === screen) event.preventDefault();
+  }, { signal: controller.signal });
+  let altDown = false;
+  let lastTap = -Infinity;
+  function resetAlt() {
+    altDown = false;
+    lastTap = -Infinity;
+  }
+  screen.onblur = resetAlt;
+  screen.onkeyup = event => {
+    if (!altDown || event.key !== "Alt" || !frameInputLease()) return resetAlt();
+    event.preventDefault();
+    altDown = false;
+    if (event.timeStamp - lastTap <= 400) release.focus();
+    else lastTap = event.timeStamp;
+  };
   screen.onkeydown = (event) => {
-    if (!frameInputLease() || event.key === "Tab" || event.key === "Escape") return;
+    if (!frameInputLease()) return resetAlt();
+    if (event.key === "Alt") {
+      event.preventDefault();
+      if (event.repeat || event.ctrlKey || event.shiftKey || event.metaKey) return resetAlt();
+      altDown = true;
+      return;
+    }
+    resetAlt();
     const key = event.key === " " ? "Space" : event.key === "Backspace" ? "BackSpace" : event.key;
     if (!keyNames.has(key) && !/^[a-zA-Z0-9]$/.test(key)) return;
     event.preventDefault();
