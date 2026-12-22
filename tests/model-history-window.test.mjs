@@ -19,6 +19,32 @@ test("pressure reserves generation and headroom before the 80 percent ceiling", 
   assert.equal(policy.tokenBudget, 32000);
 });
 
+test("native history keeps the configured exact exchanges out of the helper across routes", async t => {
+  const { nativeHistoryPlugin } = await import("../packages/agent-core/dist/index.js");
+  const calls = [];
+  const agent = { contextWindow: async model => model.id === "known" ? 8000 : undefined,
+    compactContext: async ({ sources }) => { calls.push(sources); return "Earlier topics."; } };
+  let policy;
+  const host = { require: () => agent, provide: (_, value) => { policy = value; } };
+  assert.throws(() => nativeHistoryPlugin(undefined, { minimumRecentTurns: 5 }).activate(host), /recent turns/);
+  nativeHistoryPlugin(undefined, { minimumRecentTurns: 4 }).activate(host);
+  assert.notEqual(policy.version, new NativeHistory(agent).version);
+  const history = Array.from({ length: 40 }, (_, i) => ({ kind: "turn", id: String(i),
+    value: { input: "review", output: i === 36 ? "line 73 @ 12abcde" : "x".repeat(1400) } }));
+  for (const [id, frame] of [["known", {}], ["known"], ["unknown"]]) {
+    const route = await policy.forModel({ id }, t.signal, undefined, frame);
+    const fragments = await route.compact(history, route.tokenBudget, t.signal);
+    assert.deepEqual(fragments.slice(-4).map(f => f.sourceId), ["36", "37", "38", "39"]);
+    assert.ok(calls.at(-1).every(source => Number(source.id) < 36));
+    const followUp = [...history, { kind: "turn", id: "40", value: { input: "post it", output: "OK" } }];
+    const before = calls.length;
+    const reused = await route.compact(followUp, route.tokenBudget, t.signal, fragments[0]);
+    assert.ok(reused.some(f => f.sourceId === "36"));
+    assert.equal(calls.length, before);
+  }
+  assert.equal(calls.length, 3);
+});
+
 test("charge the observed fixed inputs against the smaller active window before selecting history", async t => {
   const frame = { input: "Review this.", history: [], memories: ["Pinned note"] };
   const policy = new NativeHistory({
