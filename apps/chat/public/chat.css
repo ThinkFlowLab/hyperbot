@@ -433,6 +433,16 @@ dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
 }
 .md-code-block pre code { display: block; padding: 0; background: none; color: inherit; font: .84rem/1.5 ui-monospace, "SF Mono", Consolas, monospace; overflow-wrap: normal; }
 .md-table-wrap { display: block; max-width: 100%; margin: .4em 0 .6em; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 8px; }
+/* The two covers travel with the table and hide each edge shadow at its limit. */
+.md-table-wrap {
+  scrollbar-width: thin;
+  scrollbar-color: #9da6c0 var(--soft);
+  background:
+    linear-gradient(var(--paper), var(--paper)) left / 20px 100% no-repeat local,
+    linear-gradient(var(--paper), var(--paper)) right / 20px 100% no-repeat local,
+    linear-gradient(to right, #38426530, transparent) left / 18px 100% no-repeat scroll,
+    linear-gradient(to left, #38426530, transparent) right / 18px 100% no-repeat scroll;
+}
 .md-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .md-table-wrap table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: .86rem; line-height: 1.45; }
 .md-table-wrap th, .md-table-wrap td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; white-space: nowrap; }
