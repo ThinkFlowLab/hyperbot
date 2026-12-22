@@ -2,7 +2,7 @@
 
 The scheduled **Hyperbot trusted integration** workflow runs a 200-case
 synthetic suite against the deployed Agent Core Worker and a disposable SQLite
-store. It uses the official DeepSeek API for profile extraction and conflict
+store. It uses the [configured DeepSeek endpoint](operations.md) for profile extraction and conflict
 resolution. No personal account, application database, tools or browser is
 needed. The suite measures individual memory operations. It does not measure
 the accuracy of complete assistant conversations.

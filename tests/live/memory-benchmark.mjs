@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { memoryState } from "../support/memory-state.mjs";
+import { deepSeekSettings } from "../support/live-dependencies.mjs";
 import { spawnWorker } from "../support/process.mjs";
 import { english, chinese, topics, corrections, unrelated } from "../support/memory-cases.mjs";
 import { WorkerRuntime } from "../../packages/agent-core/dist/worker-runtime.js";
@@ -14,9 +15,8 @@ import { recallMemories } from "../../packages/memory/dist/index.js";
 
 test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
   const token = randomUUID();
-  const key = process.env.DEEPSEEK_API_KEY;
-  if (!key) throw new Error("Missing DeepSeek credentials");
-  const worker = await spawnWorker(t, token, { name: "deepseek-flash", key, url: "https://api.deepseek.com" },
+  const { model, key, url } = deepSeekSettings();
+  const worker = await spawnWorker(t, token, { name: model, key, url: url.href },
     {}, process.env.HYPERBOT_TEST_PYTHON, { includeDiagnostics: false });
   const runtime = new WorkerRuntime(new URL(worker.address), token);
   const capture = new AgentCoreMemoryCapture(runtime);
@@ -62,7 +62,7 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     check("correction", i, result.kind === "replace" && result.index === at);
   }
   const total = Object.values(stats).reduce((n, row) => n + row.total, 0);
-  const report = { model: "deepseek-flash", total, passed: total - failures.length, stats, failures };
+  const report = { model, total, passed: total - failures.length, stats, failures };
   console.log(JSON.stringify(report));
   if (process.env.MEMORY_REPORT) await writeFile(process.env.MEMORY_REPORT, JSON.stringify(report, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {

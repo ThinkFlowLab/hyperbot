@@ -78,6 +78,7 @@ jobs:
       reference_e2e_already_verified: true
       exclude_live_group: true
     secrets:
+      LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       HYPERBOT_COMPOSIO_API_KEY: ${{ secrets.HYPERBOT_COMPOSIO_API_KEY }}
 

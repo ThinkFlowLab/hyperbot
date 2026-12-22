@@ -6,6 +6,8 @@ on:
       available:
         value: ${{ jobs.group-briefing.outputs.available }}
     secrets:
+      LLMBOTS_API_KEY:
+        required: false
       DEEPSEEK_API_KEY:
         required: false
       HYPERBOT_COMPOSIO_API_KEY:
@@ -40,6 +42,7 @@ jobs:
         env: &live_group_env
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_LIVE_GROUP_ACCEPTANCE: "1"
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           HYPERBOT_COMPOSIO_API_KEY: ${{ secrets.HYPERBOT_COMPOSIO_API_KEY }}
           HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID: ${{ vars.HYPERBOT_COMPOSIO_LIVE_ACCOUNT_ID }}

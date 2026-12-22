@@ -226,6 +226,8 @@ The scenarios use a local model fixture by default. Set `HYPERBOT_GAIA_LIVE_WEB=
 
 The trusted integration uses GitHub environments `deepseek`, `composio`, and `live-acceptance`. Set the repository Actions secret `DEEPSEEK_API_KEY` for official inference and search. The full group test requires a dedicated GitHub test repository, the Composio account, authorization config and enabled commit trigger, and a GitHub token with write access scoped to that repository. The read-only group scenario uses a signed fixture event and never creates a repository commit.
 
+To route trusted integration inference through LLMBots, set the repository Actions secret `LLMBOTS_API_KEY`. It selects the fixed HTTPS endpoint `https://api-4-agent-ci-infra.llmbots.co/v1` for model tests, memory evaluations, live group and desktop browser tests. Remove it to restore the official endpoint. A failed gateway request never retries with the official key. Keep `DEEPSEEK_API_KEY` for official search and the separate 165-question GAIA workflow. Pull request checks use fixtures and receive neither credential.
+
 The trusted integration summary records live passes, live failures and scenarios skipped because configuration is missing. A configured scenario must pass the provider checks. The release candidate requires CI, the advanced SDK E2E suite, and the headless distribution and previous SDK checks. It runs configured DeepSeek and read-only Composio checks. The separate live GitHub write scenario runs in scheduled trusted integration and is excluded from manual release candidates. Gmail acceptance uses the Chromium fixture in reference E2E.
 
 ```sh

@@ -48,7 +48,7 @@ export function prompt(templates, q, reply) {
 }
 
 async function judge(model, content) {
-  const response = await fetch(model.url + "/chat/completions", {
+  const response = await fetch(model.url.replace(/\/$/, "") + "/chat/completions", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(60000),
     headers: { authorization: "Bearer " + model.key, "content-type": "application/json" },
     body: JSON.stringify({ model: model.name, messages: [{ role: "user", content }],
@@ -60,21 +60,20 @@ async function judge(model, content) {
   return /^yes\b/i.test(text);
 }
 
-export async function evaluate(t, folder, full, key) {
+export async function evaluate(t, folder, full, model) {
   const data = JSON.parse(verified(folder + "/s.json", "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"));
   // Read only literal evaluation templates from the pinned upstream file. Never execute it.
   const source = verified(folder + "/judge.py", "ecce9c4c79dc89d99534ac17b383a5cbb5b9f0c69ee98adaf0684742e3d95251");
   const templates = [...source.matchAll(/^ +template = (".+")/gm)].map(([,p]) => JSON.parse(p));
   const rows = select(data, full);
   const total = full ? 500 : 84;
-  if (templates.length !== 5 || rows.length !== total || !key) throw new Error("Benchmark prerequisites failed");
+  if (templates.length !== 5 || rows.length !== total || !model.key) throw new Error("Benchmark prerequisites failed");
   const database = (await testDirectory(t, "hb-long-memory-")) + "/benchmark.db";
   const store = new Store(database);
   const queue = [];
   try {
     for (const q of rows) queue.push({ bot: seed(store, q), q });
   } finally { store.close(); }
-  const model = { name: "deepseek-flash", key, url: "https://api.deepseek.com" };
   const { client } = await launchStack(t, { model, database, profile: "application",
     env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "4" } } });
   const stats = Object.fromEntries(categories.map(k => [k, { correct: 0, total: 0, runErrors: 0, judgeErrors: 0 }]));

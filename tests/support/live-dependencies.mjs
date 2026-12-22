@@ -27,7 +27,7 @@ export function missingLiveConfiguration(scenario, env = process.env) {
   const required = scenario === "composio" && discoverGithub(env)
     ? ["HYPERBOT_COMPOSIO_API_KEY"] : liveConfiguration.get(scenario);
   assert.ok(required, "Unknown live acceptance scenario");
-  return required.filter((name) => !env[name]?.trim());
+  return required.filter(name => !env[name]?.trim() && !(name === "DEEPSEEK_API_KEY" && env.LLMBOTS_API_KEY?.trim()));
 }
 
 function composioClient(apiKey) {
@@ -109,6 +109,8 @@ export function realtimeSubscription(triggers) {
 
 export function deepSeekSettings(env = process.env) {
   const model = env.DEEPSEEK_MODEL?.trim() || "deepseek-flash";
+  const gateway = env.LLMBOTS_API_KEY?.trim();
+  if (gateway) return { model, key: gateway, url: new URL("https://api-4-agent-ci-infra.llmbots.co/v1"), endpointType: "llmbots" };
   const key = env.DEEPSEEK_API_KEY?.trim();
   assert.ok(key, "Set DEEPSEEK_API_KEY for the official DeepSeek API");
   return { model, key, url: new URL("https://api.deepseek.com"), endpointType: "deepseek-official" };

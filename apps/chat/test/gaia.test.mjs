@@ -3,11 +3,22 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { acceptanceModel } from "./gaia-100-fixture.mjs";
 import { renderMarkdown } from "../dist/ui/markdown.js";
 import { verifyOfficialReply } from "../../../tests/support/gaia-run-evidence.mjs";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { browserGaia, startGaiaBrowser } from "../../../tests/support/gaia-browser.mjs";
 import { checkInvoice, documentation, python3Pathlib } from "../../../tests/support/gaia-fixtures.mjs";
+
+test("live browser credentials stay bound to the selected inference endpoint", () => {
+  const env = { HYPERBOT_GAIA_MODEL_MODE: "live", LLMBOTS_API_KEY: "gateway", DEEPSEEK_API_KEY: "official" };
+  const gateway = acceptanceModel(env);
+  assert.equal(gateway.url.href, "https://api-4-agent-ci-infra.llmbots.co/v1");
+  assert.equal(gateway.key, "gateway");
+  assert.equal(acceptanceModel({ ...env, HYPERBOT_GAIA_MODEL_URL: "https://api.deepseek.com" }).key, "official");
+  assert.throws(() => acceptanceModel({ ...env, HYPERBOT_GAIA_MODEL_URL: "https://other.example" }), /HYPERBOT_GAIA_MODEL_KEY/);
+  assert.deepEqual(acceptanceModel({ LLMBOTS_API_KEY: "unused" }), { mode: "fixture", name: "gaia100" });
+});
 
 test("official delivery checks visible paragraphs without accepting an incomplete reply", async t => {
   const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
