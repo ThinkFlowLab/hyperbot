@@ -8,7 +8,7 @@ After the [quickstart](../README.md#quickstart) build and `pnpm build:chat`, run
 
 ### Connect apps locally
 
-With the default single-user `pnpm full` launcher, open **Connected apps**, follow the Composio link and paste your project API key into **Project API key**. Choose **Save key**, then restart `pnpm full` and reload Chat. The launcher stores the key as plain text in `composio.key` in the local data directory with owner-only permissions. Keep this directory private. Saving checks the format only. Verify access by loading the app catalog. Replace a saved key under **Composio project key**. Use the same project to keep existing account links valid.
+With the default single-user `pnpm full` launcher, open **Connected apps**, follow the Composio link and paste your project API key into **Project API key**. Choose **Verify and save**. Chat checks project access with Composio and opens the app catalog immediately. A failed check leaves the previous key in place. The launcher stores the key as plain text in `composio.key` in the local data directory with owner-only permissions. Keep this directory private. Replace a saved key under **Composio project key**. Use the same project to keep existing account links valid.
 
 Custom profiles, managed credentials, multi-user Chat and environment-based setups use the server configuration below. The local file is ignored in these modes. Never paste keys into messages.
 

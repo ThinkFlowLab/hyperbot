@@ -17,7 +17,7 @@ import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOp
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
 
-type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { restartRequired: boolean } };
+type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
 type Draft = { input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
@@ -1946,9 +1946,11 @@ async function perform(button: HTMLButtonElement) {
       const saved = document.createElement("div");
       saved.hidden = true;
       saved.append(settings);
-      dialog.append(saved);
+      root.append(saved);
       dialog.addEventListener("close", () => {
-        if (dialog.open || thread !== current || !saved.isConnected) return;
+        if (!saved.isConnected) return;
+        saved.remove();
+        if (dialog.open || thread !== current) return;
         if (dialog.contains($("#notice"))) document.body.append($("#notice"));
         dialog.replaceChildren(header, settings);
         dialog.showModal();

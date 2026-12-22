@@ -112,9 +112,8 @@ async function serve() {
     shutdown.signal.throwIfAborted();
     if (migrationStatus !== 0) throw new Error(`Hyperbot database migration failed (${migrationStatus}).`);
     const workerUrl = await startReadyWorker("0", shutdown.signal);
-    const localKey = localKeyPath && existsSync(localKeyPath) ? readFileSync(localKeyPath, "utf8").trim() : "";
     server = launch(process.execPath, serverFile, { ...serverEnv, HYPERBOT_WORKER_URL: workerUrl,
-      HYPERBOT_COMPOSIO_API_KEY: process.env.HYPERBOT_COMPOSIO_API_KEY || localKey });
+      HYPERBOT_LOCAL_COMPOSIO_FILE: localKeyPath });
     const baseUrl = await ready(server, "Hyperbot API", shutdown.signal);
     const client = new HyperbotClient(baseUrl, token);
     // Initialize only fresh local installations. Never change an existing owner's choice.
@@ -160,8 +159,8 @@ async function serve() {
     console.log("Plugins: web search + webpage fetch, PowerPoint; Computer Shell when a desktop is configured.");
     console.log("Sandbox: local_bash (OS-confined host commands) is on; Docker sandbox tools also load when image hyperbot-sandbox:python3.12 is present.");
     console.log("Desktop: set HYPERBOT_DESKTOP_IMAGE for persistent Bot computers (enables computer_shell).");
-    if (!localKey && !process.env.HYPERBOT_COMPOSIO_API_KEY) console.log(localKeyPath
-      ? "Connected apps: add a Composio project key in Chat, then restart pnpm full."
+    if (!existsSync(localKeyPath) && !process.env.HYPERBOT_COMPOSIO_API_KEY) console.log(localKeyPath
+      ? "Connected apps: add a Composio project key in Chat."
       : "Connected apps: set HYPERBOT_COMPOSIO_API_KEY for Composio.");
 
     const port = new URL(workerUrl).port;

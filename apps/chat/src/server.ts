@@ -4,7 +4,7 @@ import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, 
 
 const starters = ["web_search", "fetch_webpage", "ask_user", "save_text_artifact"];
 
-export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; saveProjectKey?: (key: string) => Promise<void> }): LocalApp {
+export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; saveProjectKey?: (key: string) => Promise<void | "rejected" | "unavailable"> }): LocalApp {
   const { app } = openLocalApp(options, "hyperbot_chat_session");
   mountAssets(app, {
     "/": [new URL("../public/index.html", import.meta.url), "text/html; charset=utf-8"],
@@ -39,16 +39,21 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   });
 
   const saveKey = "accounts" in options && options.accounts.length !== 1 ? undefined : options.saveProjectKey;
-  let restartRequired = false;
+  let saving = false;
   if (saveKey) app.post<{ Body: { key: string } }>("/api/local/composio-key", { bodyLimit: 1024 }, async ({ body, localClient }, reply) => {
     const key = typeof body?.key === "string" ? body.key.trim() : "";
     if (!/^[!-~]{12,512}$/.test(key)) return reply.code(400).send({ error: "invalid_project_key" });
     if (!(await localClient.capabilities()).features.includes("connection-settings")) {
       return reply.code(403).send({ error: "connections_unavailable" });
     }
-    await saveKey(key);
-    restartRequired = true;
-    return { restartRequired };
+    if (saving) return reply.code(409).send({ error: "key_update_pending" });
+    saving = true;
+    try {
+      const result = await saveKey(key);
+      if (result === "rejected") return reply.code(400).send({ error: "invalid_project_key" });
+      if (result === "unavailable") return reply.code(502).send({ error: "verification_unavailable" });
+      return { configured: true };
+    } finally { saving = false; }
   });
 
   app.get("/api/overview", async ({ localClient: client }) => {
@@ -59,7 +64,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     ]);
     const starterTools = starters.filter(name => botTools?.includes(name));
     return { user, features, bots, groups, starterTools, preselectTools: options.preselectTools,
-      projectKeySetup: saveKey && features.includes("connection-settings") ? { restartRequired } : undefined };
+      projectKeySetup: saveKey && features.includes("connection-settings") ? { configured: features.includes("app-connections") } : undefined };
   });
   app.post<{ Body: { name: string; instructions: string; key?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });

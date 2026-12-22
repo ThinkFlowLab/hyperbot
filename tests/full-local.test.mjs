@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
@@ -98,7 +99,20 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
     });
   });
 
+  const mock = join(directory, "mock-composio.mjs");
+  await writeFile(mock, `
+    const original = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (!String(url).startsWith("https://backend.composio.dev/")) return original(url, opts);
+      const key = new Headers(opts.headers).get("x-api-key");
+      if (key === "invalid-project-key") return new Response("denied", { status: 401 });
+      if (key === "network-error-key") throw new Error("network unavailable");
+      if (String(url).includes("/auth_configs?limit=1") && opts.redirect === "error") return Response.json({ items: [] });
+      return Response.json({ items: [{ slug: key === "replacement-key" ? "gmail" : "github", name: "Fixture" }] });
+    };
+  `);
   const env = {
+    NODE_OPTIONS: "--import=" + pathToFileURL(mock).href,
     HYPERBOT_FULL_DIR: directory,
     HYPERBOT_PERSONAL_DIR: directory,
     HYPERBOT_MODEL: "full-serve-fixture",
@@ -162,12 +176,22 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   const path = join(directory, "composio.key");
   assert.equal((await chat("local/composio-key", { key: "invalid key" })).status, 400);
   assert(!existsSync(path));
+  assert(!(await client.capabilities()).features.includes("app-connections"));
+  assert.equal((await chat("local/composio-key", { key: "invalid-project-key" })).status, 400);
+  assert(!existsSync(path));
   const key = "fixture-" + randomUUID();
-  assert.deepEqual(await (await chat("local/composio-key", { key })).json(), { restartRequired: true });
+  assert.deepEqual(await (await chat("local/composio-key", { key })).json(), { configured: true });
   assert.equal(await readFile(path, "utf8"), key);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert(!(await (await chat("overview")).text()).includes(key));
   assert(!launcher.diagnostics().includes(key));
+  assert((await client.capabilities()).features.includes("app-connections"));
+  assert.equal((await client.connectorToolkits())[0].slug, "github");
+  assert.equal((await chat("local/composio-key", { key: "network-error-key" })).status, 502);
+  assert.equal(await readFile(path, "utf8"), key);
+  assert.equal((await client.connectorToolkits())[0].slug, "github");
+  assert.ok((await chat("local/composio-key", { key: "replacement-key" })).ok);
+  assert.equal((await client.connectorToolkits())[0].slug, "gmail");
   await stop(launcher.child);
   const restarted = await start(t, process.execPath, "examples/full-local-server.mjs", env, "Hyperbot full local ready at ");
   const next = JSON.parse(await readFile(join(directory, "session.json"), "utf8"));

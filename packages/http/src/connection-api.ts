@@ -76,6 +76,10 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     const id = randomUUID();
     const state = randomBytes(32).toString("base64url");
     const callback = new URL("/v1/connections/callback", connector.publicUrl);
+    if (callback.port === "0" && ["127.0.0.1", "localhost", "[::1]"].includes(callback.hostname)) {
+      const address = app.server.address();
+      if (address && typeof address !== "string") callback.port = String(address.port);
+    }
     callback.searchParams.set("hb_state", state);
     try {
       const authConfigId = await (connector.resolveToolkitAuth?.(toolkit) ?? connector.policy.get(toolkit)?.authConfigId);
