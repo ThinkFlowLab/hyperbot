@@ -487,6 +487,8 @@ scenario("55-composio-link", "A pending authorization updates to a verified conn
 scenario("56-filter-tools", "Search within a connected account's available tools", async (page) => {
   const panel = await connectedAccounts(await sheet(page, "Connected apps"));
   await text(panel, "Grant Bot tool access").click();
+  await panel.locator("[data-presets] button").first().waitFor();
+  await panel.locator("form[data-grant] summary").click();
   await panel.locator('select[name="tool"]:enabled').waitFor();
   await panel.getByLabel("Find a tool").fill("fetch emails");
   await expectValue(panel.locator('select[name="tool"]'), "GMAIL_FETCH_EMAILS");
@@ -544,6 +546,8 @@ scenario("62-file-send-clears-chips", "Submitting an attachment clears the chip 
 scenario("63-no-tool-results", "No tools match, then clearing search restores authorization controls", async (page) => {
   const panel = await connectedAccounts(await sheet(page, "Connected apps"));
   await text(panel, "Grant Bot tool access").click();
+  await panel.locator("[data-presets] button").first().waitFor();
+  await panel.locator("form[data-grant] summary").click();
   const filter = panel.getByLabel("Find a tool");
   await panel.locator('select[name="tool"]:enabled').waitFor();
   await filter.fill("no such tool");
@@ -633,6 +637,8 @@ scenario("68-tools-on-demand", "An account only fetches available tools after op
   await button(panel, "Disconnect account").waitFor();
   assert.equal(requests, 0);
   await text(panel, "Grant Bot tool access").click();
+  await panel.locator("[data-presets] button").first().waitFor();
+  await panel.locator("form[data-grant] summary").click();
   await panel.locator('select[name="tool"]:enabled').waitFor();
   assert.equal(requests, 1);
 }, linked);

@@ -1602,7 +1602,7 @@ async function perform(button: HTMLButtonElement) {
       },
     }, undefined, undefined, current?.kind === "bot" ? current.id : undefined);
     case "connections": return has("app-connections")
-      ? connections(ownedBots(), overview.groups)
+      ? connections(ownedBots(), overview.groups, current?.kind === "bot" ? current.id : undefined)
       : controls("Connected apps", `<div class="sheet-body"><p>No connector provider is configured.</p>
         <p>Set <code>HYPERBOT_COMPOSIO_API_KEY</code> on the Hyperbot server using a key from your Composio project. Then return here to connect your accounts and choose which tools a Bot can use.</p></div>`);
     case "done-mentions":
