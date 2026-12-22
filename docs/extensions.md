@@ -329,6 +329,27 @@ When the optional `@hyperbot/sandbox` package, Docker and the local `hyperbot-sa
 
 In private conversations, files delivered in the Bot's immediately preceding reply or quoted Bot reply are in scope for the follow-up. Jiuwen Agent Core reads PDFs up to 32 MiB in that path.
 
+## Capability packs
+
+An embedded host can use `CapabilityPacks` from `@hyperbot/platform` to
+choose already-granted MCP tools and Skill documents per Bot.
+
+```ts
+const guide = { kind: "skill", id: "guide" } as const;
+const lookup = { kind: "mcp", id: "reports.lookup" } as const;
+const packs = new CapabilityPacks([guide, lookup]);
+packs.define("research", [guide, lookup]);
+packs.attach(bot.id, "research");
+const document = packs.select(guide, guideDocument);
+const tool = packs.select(lookup, lookupProfile);
+```
+
+Pass selected entries to the existing providers, omitting undefined
+entries and empty servers. Keep each ID bound to its original capability.
+After an edit call `sync` with the full catalog, rebuild the selections and
+republish them before dispatch. Static providers require profile reactivation.
+Keep explicit deny rules in the host policy independently of pack membership.
+
 ## MCP tools and resources
 
 Add `mcpPlugin` from `@hyperbot/mcp` to the profile. Each entry describes an MCP server, its allowed tools and resources, and the Bot and operator grants for each capability.

@@ -17,6 +17,7 @@ import { platformPlugins } from "./platform-plugins.js";
 import { loadProfile } from "./profile.js";
 import { loadServerExtensions } from "./server-extension.js";
 
+export { CapabilityPacks, type CapabilityRef } from "./capability-packs.js";
 export { computerBackendPlugin } from "./platform-plugins.js";
 export { loadProfile } from "./profile.js";
 export { loadServerExtension, loadServerExtensions } from "./server-extension.js";
