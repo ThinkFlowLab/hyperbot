@@ -168,6 +168,11 @@ description: Organize a status report for the operator.
 Start with the current status. Then list blockers and the next action.
 ```
 
+The tool descriptions guide the model to search for or read a Skill only
+when a user asks to perform its workflow or invokes `/name`. For example,
+asking what a GitHub project does should skip an issue-filing Skill.
+Asking to file an issue can use it. The catalog still enforces grants.
+
 The shared catalog reads authorized metadata first. A small catalog lists names and descriptions in `read_skill`. Above 2,048 characters the model gets `search_skills`. The host shortlists up to 1,024 summaries and Agent Core BM25 and Symphony select up to five. Only the selected document goes to `SkillUseRail` and `SkillTool`. The optional PPTX plugin contributes `make-presentation` to this catalog and keeps `generate_pptx` for file creation.
 
 By default, use a UTF-8 `SKILL.md` of at most 7,168 bytes with single-line `name` and `description` fields in its YAML frontmatter. The catalog reads through the closing delimiter within the document byte limit and applies the description and discovery budgets above. To require an explicit user command, set `disable-model-invocation: true` in the header or `userOnly: true` on the entry. A message beginning with `/status-report` makes that Skill eligible for the turn. Grant checks still apply.

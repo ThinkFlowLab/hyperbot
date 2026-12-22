@@ -65,6 +65,10 @@ test("native Skills reach authorized PersistentAgent runs and stay outside other
   assert(!JSON.stringify(seen[before].body).includes(marker), "skill content stays out of the initial model request");
   assert.deepEqual(seen[before].skill.function.parameters.properties.name.enum, ["status-report"]);
   assert(seen[before].skill.function.parameters.properties.path);
+  const guidance = seen[before].skill.function.description;
+  assert.match(guidance, /only when the user requests the matching workflow/i);
+  assert.match(guidance, /explicitly invokes \/name/i);
+  assert.match(guidance, /skip .*informational questions/i);
   const root = seen.slice(before).find(({ reply }) => reply?.content.includes("Read an attached Skill resource"));
   assert(root?.reply.content.includes("references/format.txt"));
   assert(root.reply.content.includes("references/part-11.txt"));
