@@ -78,6 +78,21 @@ test("Automations panel supports Set up in chat, automatic destination discovery
   await page.getByRole("button", { name: "Automations", exact: true }).click();
   await panel.getByText("New schedule", { exact: true }).click();
   const newForm = panel.locator("#new-schedule");
+  await page.setViewportSize({ width: 375, height: 640 });
+  const create = newForm.getByRole("button", { name: "Create schedule", exact: true });
+  await create.waitFor();
+  const onScreen = el => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  };
+  assert(await create.evaluate(onScreen));
+  const view = panel.locator("[data-automation-view]");
+  await view.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  assert(await panel.getByRole("tab", { name: "Schedules" }).evaluate(onScreen));
+  await panel.getByRole("tab", { name: "Webhooks" }).click();
+  assert.equal(await view.evaluate(el => el.scrollTop), 0);
+  await panel.getByRole("tab", { name: "Schedules" }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
   const botSelect = newForm.getByLabel("Run Bot");
   const destSelect = newForm.getByLabel("Deliver to");
   assert.equal(await botSelect.inputValue(), bot.id);

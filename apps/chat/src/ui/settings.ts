@@ -101,7 +101,8 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <label>Model<select name="modelId" aria-label="Model" disabled><option>Loading models…</option></select></label>
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
     </form>${position ? locationForm(position.location) : ""}</section>
-    <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
+    <section class="settings-section panel-section" id="bot-tools-panel" hidden>
+    <div class="panel-heading"><h3>Tools</h3><small class="muted">Changes save automatically</small></div>
     ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
     ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
       ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
@@ -118,7 +119,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <span role="status">No matching tools.</span> <button type="button" data-clear-tools>Clear filters</button>
     </div>
     <ul class="settings-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
-      <span><strong>${h(toolTitle(tool.name))}</strong><small>${h(toolHint(tool))}</small></span></label></li>`).join("")}</ul></section>
+      <span><strong>${h(toolTitle(tool.name))}</strong><small title="${h(toolHint(tool))}">${h(toolHint(tool))}</small></span></label></li>`).join("")}</ul></section>
     ${memoryEnabled ? `<section class="settings-section" id="bot-memory-panel" hidden><div class="settings-section panel-section"><h3>Bot Memory</h3>
       <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use saved memories and search past chats</label>
       <p class="muted">Switch off to pause recall and learning. Saved notes and the current conversation remain available to you.</p>
@@ -165,7 +166,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   bindPanelTabs(view, initialPanel);
   const editor = view.querySelector<HTMLDetailsElement>("#memory-editor");
   if (editor) editor.ontoggle = () => {
-    if (editor.open && !editing) $("#memory-form .panel-actions", editor).scrollIntoView({ block: "nearest" });
+    if (editor.open && !editing) editor.scrollIntoView({ block: "start" });
   };
   if (editing) $<HTMLTextAreaElement>('#memory-form textarea', view).focus();
   const search = $<HTMLInputElement>("[data-settings-tool-search]", view);
@@ -177,10 +178,10 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   });
   let mode = "all";
   function filterTools() {
-    const query = search.value.trim().toLowerCase();
+    const terms = search.value.trim().toLowerCase().split(/\s+/);
     for (const button of filters) button.setAttribute("aria-pressed", String(mode === button.dataset.filter));
     for (const { row, box, keywords } of toolRows) {
-      row.hidden = !keywords.includes(query) || (mode !== "all" && box.checked !== (mode === "on"));
+      row.hidden = !terms.every(term => keywords.includes(term)) || (mode !== "all" && box.checked !== (mode === "on"));
     }
     const enabled = toolRows.filter(({ box }) => box.checked).length;
     $("[data-enabled-count]", view).textContent = `${enabled} of ${tools.length} enabled`;

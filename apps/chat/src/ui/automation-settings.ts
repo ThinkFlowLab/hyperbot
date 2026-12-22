@@ -89,11 +89,11 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     ? `<button type="button" data-cmd="open-private-conversation" data-id="${h(botId)}"
         data-conversation="${h(conversationId)}">Open destination chat</button>` : "";
   const emptyHandoff = '<option value="">No handoff</option>';
-  const common = `<label>Name<input name="name" required maxlength="100"></label>
+  const common = `<label>Name<input name="name" required maxlength="100" placeholder="Weekly report"></label>
     <div class="form-row"><label>Run Bot<select name="botId" required>${botOptions}</select></label>
     <label>Deliver to<select name="destination">${destinationOptions()}</select></label></div>
     ${features.includes("bot-handoff") ? `<label data-handoff hidden>Handoff Bot<select name="handoffBotId">${emptyHandoff}</select></label>` : ""}
-    <label>Task instructions<textarea name="instruction" rows="3" required maxlength="4000"></textarea></label>`;
+    <label>Task instructions<textarea name="instruction" rows="3" required maxlength="4000" placeholder="What should the Bot do?"></textarea></label>`;
   const payload = '<label>Allowed payload fields, comma-separated<input name="payload" placeholder="event, title, url"></label>';
   const dialog = controls("Automations", `<div class="sheet-body" data-automation-view>
     ${panelTabBar("Automation types", [
@@ -130,7 +130,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       <div class="form-row"><label>Start time<input name="startAtLocal" type="datetime-local" required></label>
       <label>Time zone<input name="timeZone" required value="${h(Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label></div>
       <label>Repeat<select name="cadence"><option value="once">Once</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option>
-        <option value="weekly">Weekly</option></select></label><button type="submit" class="primary">Create schedule</button></form></details>` : ""}</section>` : ""}
+        <option value="weekly">Weekly</option></select></label><div class="panel-actions"><button type="submit" class="primary">Create schedule</button></div></form></details>` : ""}</section>` : ""}
     ${webhooksEnabled ? `<section class="settings-section panel-section" id="webhook-panel"><h3>Webhook</h3>${hooks.length ? `<ul class="settings-list panel-list">${hooks.map((hook) => `<li class="stacked">
       <strong>${h(hook.name)}</strong><small>${h(botName(hook.botId))} · ${h(destination(hook))} · ${hook.authentication === "bearer" ? "Bearer" : "HMAC"} · ${hook.enabled ? "Enabled" : "Disabled"}</small>
       <code>/v1/hooks/${h(hook.id)}</code>${latestSummary(hook.latestResult)}<div class="actions">
@@ -144,7 +144,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       ${bots.length ? `<details class="panel-disclosure"><summary>New Webhook</summary><form id="new-hook">${common}${payload}
         ${bearerEnabled ? `<label>Authentication<select name="authentication"><option value="bearer">Bearer token</option>
           <option value="hmac-sha256">HMAC-SHA256 signature</option></select></label>` : ""}
-        <button type="submit" class="primary">Create Webhook</button></form></details>` : ""}</section>` : ""}
+        <div class="panel-actions"><button type="submit" class="primary">Create Webhook</button></div></form></details>` : ""}</section>` : ""}
     ${connectorsEnabled ? `<section class="settings-section panel-section" id="app-events-panel"><h3>Composio app events</h3>
       ${triggers.length ? `<ul class="settings-list panel-list">${triggers.map((trigger) => `<li class="stacked"><strong>${h(trigger.name)}</strong>
         <small>${h(botName(trigger.botId))} · ${h(destination(trigger))} · ${trigger.enabled ? "Enabled" : "Disabled"}</small><code>${h(trigger.trigger)}</code>
@@ -160,12 +160,17 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
         })), '<option value="">Select an account</option>')}</select></label>
         <label>Event type<select name="trigger" required><option value="">Select an event type</option></select></label>
         <label>Event configuration (JSON)<textarea name="triggerConfig" rows="2" placeholder='{"owner":"team","repo":"example"}'></textarea></label>
-        ${common}${payload}<button type="submit" class="primary">Subscribe</button></form></details>` : ""}
+        ${common}${payload}<div class="panel-actions"><button type="submit" class="primary">Subscribe</button></div></form></details>` : ""}
       ${!triggerAccounts.length ? '<p class="muted">Connect an account that supports event subscriptions in Connected apps to create a rule.</p>' : ""}</section>` : ""}
     </div>`);
 
   const view = $("[data-automation-view]", dialog);
   bindPanelTabs(view, issued ? "webhook-panel" : previousView?.dataset.activePanel);
+  for (const editor of view.querySelectorAll<HTMLDetailsElement>("section > .panel-disclosure")) {
+    editor.ontoggle = () => {
+      if (editor.open) editor.scrollIntoView({ block: "start" });
+    };
+  }
   const receipt = $("[data-webhook-receipt]", view);
   const active = () => dialog.open && view.isConnected;
   const reload = (webhook?: WebhookDialogReceipt) => automations(bots, groups, features, actions, webhook, view, selectedBotId);
@@ -196,6 +201,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
   function bindDestinations(form: HTMLFormElement | null, initial?: { destination?: string; handoffBotId?: string }) {
     if (!form) return;
     const bot = $<HTMLSelectElement | HTMLInputElement>('[name="botId"]', form);
+    if (!initial && defaultBotId) bot.value = defaultBotId;
     const target = $<HTMLSelectElement>('select[name="destination"]', form);
     const handoffField = form.querySelector<HTMLElement>("[data-handoff]");
     const submit = $<HTMLButtonElement>('button[type="submit"]', form);
@@ -343,9 +349,6 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     };
   }
   const scheduleForm = dialog.querySelector<HTMLFormElement>("#new-schedule");
-  if (scheduleForm && defaultBotId) {
-    $<HTMLSelectElement>('select[name="botId"]', scheduleForm).value = defaultBotId;
-  }
   bindDestinations(scheduleForm);
   if (scheduleForm) scheduleForm.onsubmit = (event) => {
     event.preventDefault();
