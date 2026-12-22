@@ -654,7 +654,7 @@ test("the chat preview updates in place and catches up while PersistentAgent is 
       }
       await page.getByRole("button", { name: "Model usage", exact: true }).click();
       const usage = page.getByRole("dialog", { name: "Model usage" });
-      await usage.getByText("This month (UTC)", { exact: true }).waitFor();
+      assert.equal(await usage.getByRole("combobox", { name: "Period" }).inputValue(), "month");
       const row = usage.getByRole("row", { name: "Atlas 1 10 0" });
       await row.waitFor();
     } finally {
