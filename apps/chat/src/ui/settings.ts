@@ -604,13 +604,18 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
       const description = typeof item.description === "string" ? item.description.trim() : "";
       const categories = appCategories(item);
       const connected = connectedToolkits.has(item.slug);
+      const key = item.authMode === "key" && item.keyUrl ? URL.parse(item.keyUrl) : null;
+      const needsClient = !connected && item.authStatus === "needs-client";
       return '<li class="app-row" data-app="' + h(item.slug) + '" data-app-categories="' + h(categories.join("\n")) + '"'
         + ' data-app-search="' + h(normalizeAppText([name, item.slug, description].join(" "))) + '">'
         + avatar(name) + '<span class="app-copy"><strong class="app-name">' + h(name) + "</strong>"
         + (description ? '<small class="app-description" title="' + h(description) + '">' + h(description) + "</small>" : "")
+        + (key?.protocol === "https:" && !key.username && !key.password
+          ? `<a href="${h(key.href)}" target="_blank" rel="noopener noreferrer">Get ${h(name)} API key</a>` : "")
+        + (needsClient ? '<small>Ask the operator to configure an OAuth client ID.</small>' : "")
         + '</span><button type="button" class="app-connect' + (connected ? " is-connected" : "") + '" data-connect-app="' + h(item.slug) + '"'
         + ' aria-label="' + (connected ? "Manage " : "Connect ") + h(name) + '"'
-        + (connecting !== undefined ? " disabled" : "") + ">" + (connected ? "✓ Manage" : "Connect") + "</button></li>";
+        + (connecting !== undefined || needsClient ? " disabled" : "") + ">" + (connected ? "✓ Manage" : "Connect") + "</button></li>";
     }).join("");
     for (const button of grid.querySelectorAll<HTMLButtonElement>("[data-connect-app]")) button.onclick = () => void connectApp(button);
     if (catalogStatus.dataset.state !== "empty") { catalogStatus.textContent = ""; catalogStatus.hidden = true; }

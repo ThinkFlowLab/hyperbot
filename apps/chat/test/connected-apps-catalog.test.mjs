@@ -290,7 +290,12 @@ test("Connected apps catalog: progressive loading, retry, fresh refresh keeps se
   let failCatalog = true;
   await page.route(/\/api\/connectors(\?.*)?$/, async (route) => {
     if (failCatalog) return route.fulfill({ status: 502, json: { error: "connector_catalog_unavailable" } });
-    return route.continue();
+    return route.fulfill({ json: [
+      { slug: "keys", name: "Example", authMode: "key", keyUrl: "https://example.test/keys" },
+      { slug: "legacy", name: "Legacy", authMode: "key" },
+      { slug: "unsafe", name: "Unsafe", authMode: "key", keyUrl: "javascript:alert(1)" },
+      { slug: "mail", name: "Mail", authMode: "oauth", authStatus: "needs-client" },
+    ] });
   });
   await page.getByLabel("Access key").fill(accessKey);
   await page.getByRole("button", { name: "Continue" }).click();
@@ -306,6 +311,13 @@ test("Connected apps catalog: progressive loading, retry, fresh refresh keeps se
   await catalogReady(panel);
   assert.equal(await panel.getByRole("button", { name: "Retry loading apps" }).isVisible(), false);
 
+  const keyLink = panel.getByRole("link", { name: "Get Example API key" });
+  assert.equal(await keyLink.getAttribute("href"), "https://example.test/keys");
+  assert.equal(await keyLink.getAttribute("target"), "_blank");
+  assert.equal(await keyLink.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(await panel.locator("[data-app] a").count(), 1);
+  assert(await panel.getByRole("button", { name: "Connect Mail" }).isDisabled());
+  await panel.getByText(/configure an OAuth client ID/).waitFor();
   // Narrow viewport: single column and no horizontal overflow in browse or accounts.
   assert.equal(await columns(panel), 1);
   await noOverflow(panel);

@@ -65,6 +65,8 @@ when identifiable. Other failures keep the existing operation-specific code.
 
 `GET /v1/connectors` and `client.connectorToolkits()` return the apps that can be connected, as `ConnectorToolkit` entries: `slug`, optional `name`, and the `tools` and `triggers` allowed by a static toolkit policy (`HYPERBOT_COMPOSIO_TOOLKITS`). When the Composio project catalog is discovered instead, entries can also carry optional display metadata: `description` (a short summary) and `categories` (display labels). Providers, older catalog caches and static policy mode may omit either field, so clients should treat both as optional. Pass `?fresh=1` or `{ fresh: true }` to refresh a cached catalog.
 
+Providers can also declare `authMode` as `none`, `oauth`, `key` or `custom`. Key entries may include a public HTTPS `keyUrl` for obtaining a key. Never put credentials in this URL. A static OAuth policy without an `authConfigId` reports `authStatus: "needs-client"` and linking returns 409 until an operator configures the client. A static `none` entry uses the public account flow. Existing entries without these fields retain their original behavior.
+
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 
 ### Bot models

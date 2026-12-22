@@ -103,6 +103,9 @@ export function parseApplicationOrigin(value: unknown): string | undefined {
 
 /** Optional catalog metadata. Categories holds display labels; providers may omit either field. */
 export interface ConnectorToolkit {
+  authMode?: "none" | "oauth" | "key" | "custom";
+  keyUrl?: string;
+  authStatus?: "needs-client";
   slug: string; name?: string; tools: string[]; triggers: string[];
   description?: string; categories?: string[];
 }
