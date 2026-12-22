@@ -354,6 +354,22 @@ export default {
 };
 ```
 
+### Reloading MCP servers
+
+An embedded host can require the `mcpLifecycle` service from `@hyperbot/mcp`.
+Its `status(name)` returns only `off`, `connecting`, `ready`, `needs-approval`
+or `error`. Call `reconcile(nextProfiles)` with a complete trusted snapshot.
+Use `{ refresh: ["bulletin"] }` to retry a failed catalog or refresh a changed
+revision. Removing a server drops its tools immediately. An empty update
+disconnects all servers. New or modified local processes stay disabled until
+the host reviews their command, arguments, working directory and environment
+and submits that same snapshot with `{ approveStdio: ["local"] }`.
+
+The optional second argument of `mcpPlugin` limits the initial wait and each
+reload to 0–15000 ms (default 1500). Slower catalogs can finish in the
+background under the 14-second discovery timeout. Turns use ready tools only.
+Malformed local profiles still fail validation before changing any mounts.
+
 Tools appear as `mcp_bulletin_read` and `mcp_bulletin_append`. Set an explicit `exposedName` beginning with `mcp_` if generated names collide. Omitted `applicationId`, `groupId`, and `automationSource` match direct, operator-initiated runs. Assign `effect: "read"` only for tools the operator has verified as read-only. Write approval is the default, independent of MCP server annotations. [MCP tool annotations](https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/)
 
 Streamable HTTP is the default transport. For a legacy SSE server set `transport: "sse"` and supply its SSE URL. Use HTTPS or literal loopback HTTP. `authorization` supplies the fixed credential for the remote server. The Worker uses a direct connection and restricts SSE message delivery to the configured origin. [MCP transport reference](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
