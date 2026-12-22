@@ -45,6 +45,26 @@ test("native history keeps the configured exact exchanges out of the helper acro
   assert.equal(calls.length, 3);
 });
 
+test("the configured recent turns can share a tight window with a smaller complete checkpoint", async t => {
+  const calls = [];
+  const policy = new NativeHistory({
+    contextWindow: async () => 8192, historyCost: async () => 1289,
+    compactContext: async input => { calls.push(input); return "Verified reference Q89"; },
+  }, undefined, 4);
+  const route = await policy.forModel({ id: "deepseek-flash" }, t.signal, 8192, {});
+  const history = Array.from({ length: 10 }, (_, i) => ({ kind: "turn", id: String(i),
+    value: { input: "Review", output: "稿".repeat(1000) } }));
+  const fragments = await route.compact(history, route.tokenBudget, t.signal);
+  assert.deepEqual(fragments.slice(1).map(f => f.sourceId), ["6", "7", "8", "9"]);
+  assert.deepEqual(calls[0].sources, history.slice(0, 6));
+  assert.ok(calls[0].budget >= 1024 && calls[0].budget < 1300);
+  assert.equal(fragments[0].text, "Verified reference Q89");
+  history.at(-1).value.output += "x".repeat(1600);
+  const smaller = await route.compact(history, route.tokenBudget, t.signal);
+  assert.deepEqual(smaller.slice(1).map(f => f.sourceId), ["7", "8", "9"]);
+  assert.deepEqual(calls[1].sources, history.slice(0, 7));
+});
+
 test("charge the observed fixed inputs against the smaller active window before selecting history", async t => {
   const frame = { input: "Review this.", history: [], memories: ["Pinned note"] };
   const policy = new NativeHistory({

@@ -14,7 +14,7 @@ import history_progress
 from history_prefix import private_layout, summary_prefix
 from model_window import model_window
 from model_budget import HelperBudgetDenied, helper_model
-from reply_pacing import fast_model_config
+from reply_pacing import fast_model_config, supports_thinking_switch
 
 
 PROCESSOR = FullCompactProcessor.processor_type()
@@ -27,6 +27,7 @@ def instruction(budget, output):
             "Start with durable facts. Copy short factual statements verbatim in the original language, "
             "keeping each value with its exact subject and field name. Never translate or rename those labels. "
             "Merge earlier facts that remain true. Apply explicit corrections only to the affected field.\n"
+            "Preserve short passages marked for later verbatim recall, including punctuation. "
             "Keep explicit decisions, constraints, progress and unfinished requests. Omit empty sections. "
             "Never infer a goal, permission, prohibition or next step. Do not turn examples, quoted data, "
             "completed requests or one-time response formats into standing instructions.\n"
@@ -34,8 +35,14 @@ def instruction(budget, output):
             f"Stay under {min(2400, budget, output * 2)} characters and {output * 3 // 4} tokens.")
 
 
+class TruncatedCheckpoint(ValueError):
+    pass
+
+
 class CompleteBatchProcessor(FullCompactProcessor):
     """Core normally drops leading rounds to fit. This batch was already sized."""
+
+    truncated = False
 
     @classmethod
     def processor_type(cls):
@@ -47,6 +54,9 @@ class CompleteBatchProcessor(FullCompactProcessor):
             UserMessage(content=self._serialize_messages(messages)),
         ], tools=None)
         self._record_compression_usage(response)
+        if response.finish_reason == "length" and not response.tool_calls:
+            self.truncated = True
+            return ""
         if response.finish_reason not in ("stop", "null", None) or response.tool_calls:
             raise ValueError("Incomplete history checkpoint")
         return self._format_summary((response.content or "").strip())
@@ -129,6 +139,8 @@ async def summarize_batch(run_id, messages, model, limit, directive):
         raise HelperBudgetDenied()
     if getattr(model, "failed", False):
         raise ValueError("Agent Core history summary model call failed")
+    if processor.truncated:
+        raise TruncatedCheckpoint("History checkpoint reached its output limit")
     if not isinstance(result, dict) or result.get("result") != "compressed":
         raise ValueError("Agent Core did not compact the authorized history")
     summary = result.get("compact_summary")
@@ -157,9 +169,14 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
     # intermediate digest and reserve framing space separately. The normal
     # 80% trigger on the main conversation remains unchanged.
     directive = instruction(request.budget, output)
+    reasoning_route = supports_thinking_switch(model_name)
     if window and not batch_fits(pending, limit, directive):
         output = min(output, window // 12)
         directive = instruction(request.budget, output)
+        # Some gateways count reasoning against max_tokens even when disabled.
+        # Reserve generation space without asking for a longer digest.
+        if reasoning_route:
+            output = max(output, min(2048, window // 4))
         limit = window - output - window // 32
     request_config = fast_model_config(model_name, max_tokens=output)
     summary = ""
@@ -174,15 +191,29 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
             model.summary_prefix = aligned
         elif port and not batch_fits(pending, limit, directive):
             pending, summary = await history_progress.resume(port, messages, model_name)
+        can_retry = reasoning_route and port is not None
+        batch_limit = limit
         while pending:
             if getattr(model, "summary_prefix", None):
-                batch, pending = pending, []
+                batch, remaining = pending, []
             else:
-                batch, pending = take_batch(pending, summary, limit, directive)
+                batch, remaining = take_batch(pending, summary, batch_limit, directive)
             # Each successful batch earns a fresh deadline. The host still
             # enforces the per-execution model budget on every invocation.
-            async with asyncio.timeout(21):
-                summary = await summarize_batch(request.runId, batch, model, limit, directive)
+            try:
+                async with asyncio.timeout(21):
+                    summary = await summarize_batch(request.runId, batch, model, batch_limit, directive)
+            except TruncatedCheckpoint:
+                if not can_retry:
+                    raise
+                # Restart at the last complete cursor, through normal admission.
+                # Never reuse the aligned full prefix for a smaller batch.
+                can_retry = False
+                model.summary_prefix = None
+                batch_limit = limit // 2
+                continue
+            pending = remaining
+            batch_limit = limit
             if len(summary) > 4000:
                 raise ValueError("History checkpoint exceeds the storage budget")
             if pending and port:

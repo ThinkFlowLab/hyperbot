@@ -391,3 +391,13 @@ compare the actual helper inputs with the saved sources and reject an
 unexpected fallback. Run `node --test tests/model-history-window.test.mjs`
 after building. The [pressure test](../../tests/live/prefix-pressure.test.mjs)
 also checks that the first reference survives multiple summary calls.
+
+## Exercise reasoning overhead during history compaction
+
+Both mixed-language and Chinese 8K histories lost early facts when a
+rolling checkpoint failed. One gateway receipt showed all 682 completion
+tokens spent on reasoning. A larger allowance alone still allowed a
+truncated checkpoint after restart. Run the [checkpoint regressions](../../tests/history-checkpoint.test.mjs)
+with `node --test tests/history-checkpoint.test.mjs` to verify a metered
+retry, complete source coverage and bounded fallback after repeated
+truncation. A successful main reply alone cannot establish recall.

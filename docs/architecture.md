@@ -162,6 +162,15 @@ messages at the processor boundary before allowing inference. Every helper
 call uses the same scoped budget and produces its own usage receipt.
 Only the final digest can be saved against the full source list.
 
+On DeepSeek routes with a thinking switch, a gateway may count reasoning
+against the completion limit even when thinking is disabled. Rolling
+batches reserve at least 2,048 output tokens or a quarter of the window,
+whichever is smaller. The requested digest length stays the same. A
+metered private pass can retry a length-truncated response once per Worker
+request with half the input allowance. It resumes at the last complete
+cursor, discards the partial response and charges both calls against the
+same budget. A second truncation falls back to recent turns.
+
 Native strategy version 3 asks for a short handoff with decisions, corrections,
 next actions and the meaning of identifiers. It rejects truncated responses,
 tool calls and digests that would need slicing. Earlier snapshots remain
