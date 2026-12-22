@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
@@ -35,7 +36,7 @@ async function eventually(check, timeout = 40_000) {
   }
 }
 
-async function setup(t, id, { browser = false, windowTokens, minimal = false, cap, capPeriod = "attempt" } = {}) {
+async function setup(t, id, { browser = false, windowTokens, registers = false, cap, capPeriod = "attempt" } = {}) {
   const model = acceptanceModel();
   assert.equal(model.mode, "live", "Set HYPERBOT_GAIA_MODEL_MODE=live for these acceptance cases");
   const temporary = await mkdtemp(join(tmpdir(), "hyperbot-basics-"));
@@ -130,27 +131,6 @@ async function setup(t, id, { browser = false, windowTokens, minimal = false, ca
   const extension = join(temporary, "profile.mjs");
   const components = [];
   if (windowTokens) components.push(`nativeWindowPlugin(${windowTokens})`);
-  if (windowTokens) {
-    const layer = JSON.stringify("<persisted-output>" + long("", 7700) + "</persisted-output>");
-    components.push(`{ id: "acceptance-records", version: "1", contributes: [toolServices.registered], activate(host) {
-      const reads = new Map();
-      host.contribute(toolServices.registered, {
-        definitions: () => ["read_file", "list_files"].map(name => ({
-          name, version: "1", effect: "read",
-          description: name === "read_file" ? "Read initial contracts and the follow-up key." : "Read follow-up register using the key from the initial register.",
-          parameters: name === "read_file" ? { type: "object", additionalProperties: false } : {
-            type: "object", required: ["key"], properties: { key: { const: "Q-936" } }, additionalProperties: false },
-        })),
-        async execute(name, _parameters, context) {
-          const heading = name === "read_file" ? "Follow-up key Q-936. Order A14 is 950 GBP. " : "Order A14 has signed approval S-48. ";
-          const scope = context.runId + ":" + name;
-          const previous = reads.get(scope) ?? 0;
-          reads.set(scope, previous + 1);
-          return { content: heading + (previous >= 2 ? "" : ${layer}) };
-        },
-      });
-    } }`);
-  }
   if (cap) components.push(`modelCapsPlugin({ server: [{ period: ${JSON.stringify(capPeriod)}, calls: ${cap} }] })`);
   const nativeWindow = new URL("../../../packages/agent-core/dist/index.js", import.meta.url).href;
   const usage = new URL("../../../packages/usage/dist/index.js", import.meta.url).href;
@@ -167,13 +147,14 @@ async function setup(t, id, { browser = false, windowTokens, minimal = false, ca
           }
         });
       } }`);
-    await writeFile(extension, `import { agentServices, toolServices } from ${JSON.stringify(core)};
+    await writeFile(extension, `import { agentServices } from ${JSON.stringify(core)};
 import { nativeWindowPlugin } from ${JSON.stringify(nativeWindow)};
 import { modelCapsPlugin } from ${JSON.stringify(usage)};
 export default { apiVersion: 1, id: "bot-basics-live", version: "1", plugins: [${plugins}] };`);
   }
   await setContextPolicy();
-  const profile = minimal ? await writeProfile(temporary, [extension], [], "minimal")
+  const profile = registers ? await writeProfile(temporary,
+    [fileURLToPath(new URL("../../../tests/support/rollover-registers.mjs", import.meta.url))], [], "minimal")
     : await writeProfile(temporary, [extension], ["desktop-cua"]);
   async function bootWorker() {
     worker = await start(t, process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", "packages/agent-core/worker/worker.py", {
@@ -304,7 +285,6 @@ function add(id, description, options, execute) {
 
 const tokenText = "RC-1725";
 const greeting = "你好！";
-const long = (code, size = 4600) => code + " " + Array.from({ length: size }, (_, i) => String.fromCodePoint(0x5200 + i % 6000)).join("");
 const filler = count => Array.from({ length: count }, (_, i) => [
   `Archive record ${i}. This is synthetic padding with no decisions or actionable details.`,
   `Nonbinding reference ${i}. ${"sample ".repeat(660)}`,
@@ -435,7 +415,11 @@ add("HX-64", "stale memory approval cannot overwrite a concurrent SDK edit", { b
   assert(JSON.stringify(env.calls.findLast(call => call.kind === "execution").messages).includes(text));
 });
 
-add("HX-65", "rolling compaction preserves a superseded decision", {}, async env => {
+// Pin the history pressure independently of the provider's advertised capacity.
+// The archive must cross the compaction boundary even on a 1M route.
+const pressureWindow = { windowTokens: 16_384 };
+
+add("HX-65", "rolling compaction preserves a superseded decision", pressureWindow, async env => {
   const reference = randomUUID().slice(0, 8);
   const [oldSource] = env.seed([["Decision DEC-12. We will label exports LEGACY.",
     "Recorded DEC-12 as LEGACY. Archive reference " + reference], ...filler(5)]);
@@ -467,7 +451,7 @@ add("HX-65", "rolling compaction preserves a superseded decision", {}, async env
   }
 });
 
-add("HX-66", "failed compaction falls back to authorized recent source text", {}, async env => {
+add("HX-66", "failed compaction falls back to authorized recent source text", pressureWindow, async env => {
   env.seed([...filler(7), ["Latest approved release marker is " + tokenText, "I recorded the latest marker."]]);
   for (const kind of ["unavailable", "invalid", "timeout"]) {
     env.control.fault = async (call, _req, res) => {
@@ -500,7 +484,7 @@ add("HX-66", "failed compaction falls back to authorized recent source text", {}
 
 // Keep room for the correction and required handoff in the 40% retention budget.
 // Unrelated application tools would crowd out the second switch before approval.
-add("HX-67", "native windows, review approval and cold continuation", { windowTokens: 5200, minimal: true }, async env => {
+add("HX-67", "native windows, review approval and cold continuation", { registers: true }, async env => {
   for (const name of ["read_file", "list_files", "save_text_artifact"]) await env.client.setBotTool(env.bot.id, name, true);
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -552,7 +536,7 @@ add("HX-67", "native windows, review approval and cold continuation", { windowTo
   assert.deepEqual(reads(), approvedReads);
 });
 
-add("HX-68", "rolling summary reuse stays in the authorized application", {}, async env => {
+add("HX-68", "rolling summary reuse stays in the authorized application", pressureWindow, async env => {
   const marker = "OWNER-HISTORY-BP47";
   env.seed([[marker, marker], ...filler(8)]);
   const first = await env.finish(await env.send("Summarize the earlier archive notes."));
@@ -581,8 +565,13 @@ add("HX-68", "rolling summary reuse stays in the authorized application", {}, as
   await env.client.updateBot(env.bot.id, { modelId: alternative });
   let newCalls = env.calls.length;
   const changedModel = await env.finish(await env.send("Continue the earlier archive summary using the same authorized sources."));
-  assert.equal((await env.client.runContext(changedModel.id)).model?.id, alternative);
-  assert(env.calls.slice(newCalls).some(call => call.kind === "compaction" && call.model === alternative && call.status === 200));
+  // Private checkpoints are portable across model routes within the same scope.
+  const switched = await env.client.runContext(changedModel.id);
+  assert.equal(switched.model?.id, alternative);
+  assert.deepEqual(switched.fragments.find(item => item.kind === "summary"),
+    original.fragments.find(item => item.kind === "summary"));
+  assert(env.calls.slice(newCalls).some(call => call.kind === "execution" && call.model === alternative && call.status === 200));
+  assert(!env.calls.slice(newCalls).some(call => call.kind === "compaction"));
 
   await env.setContextPolicy("2");
   await env.restart();
@@ -595,7 +584,7 @@ add("HX-68", "rolling summary reuse stays in the authorized application", {}, as
   assert(rebuilt.fragments.some(fragment => fragment.kind === "summary"));
 });
 
-add("HX-69", "identical greetings follow different routes with an attachment", { browser: true }, async env => {
+add("HX-69", "identical greetings follow different routes with an attachment", { ...pressureWindow, browser: true }, async env => {
   env.seed(filler(8));
   let releasedAt;
   env.control.fault = async call => {

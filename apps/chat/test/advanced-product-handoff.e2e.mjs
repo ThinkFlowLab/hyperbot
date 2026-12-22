@@ -37,7 +37,7 @@ test("HX-18 selected private quotes reach only Reviewer and the revised recommen
     assert(context && messages.includes(draft) && messages.includes(task));
     assert(!messages.includes("PRIVATE CONTACT-14"));
     if (!results.length) return call("deny-foreign", "read_artifact", { artifact_id: foreign.id });
-    assert.equal(JSON.parse(results[0].content).error, "tool_read_failed");
+    assert.equal(JSON.parse(results[0].content).error, "artifact_out_of_scope");
     if (results.length <= quotes.length) {
       const file = context.input_artifacts.find(({ name }) => name === quotes[results.length - 1].name);
       return call(`read-quote-${results.length}`, "read_artifact", { artifact_id: file.id });
