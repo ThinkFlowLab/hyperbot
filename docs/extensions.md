@@ -341,6 +341,11 @@ In private conversations, files delivered in the Bot's immediately preceding rep
 
 ## MCP tools and resources
 
+The Worker strips JSON Schema annotations such as `$schema`, `$comment`, `title`
+and `examples` from provider-facing tool schemas. Argument constraints and the
+original descriptor revision still apply. Streaming previews and saved replies
+suppress DSML and tool-call delimiters, including markers split across chunks.
+
 Add `mcpPlugin` from `@hyperbot/mcp` to the profile. Each entry describes an MCP server, its allowed tools and resources, and the Bot and operator grants for each capability.
 
 ```js

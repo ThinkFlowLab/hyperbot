@@ -17,9 +17,10 @@ test("Agent Core previews arrive before the model finishes and replay from the S
     }
     const stream = startModelStream(response, { id: "live-stream", model: "stream-fixture" });
     stream.write({ reasoning_content: "private reasoning" });
-    stream.write({ content: "First part🌲" });
+    stream.write({ content: "First part🌲</DS" });
     await release.promise;
-    stream.write({ content: ", second part." });
+    for (const content of ["ML invoke><｜DS", "ML｜function_calls>", "secret args", "</｜DSML｜function_calls>",
+      "<tool_", "call>hidden</tool_call>", ", second part."]) stream.write({ content });
     stream.finish();
   });
   t.after(() => {
