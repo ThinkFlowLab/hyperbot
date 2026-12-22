@@ -2,11 +2,15 @@ import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
 import { gmailSearchTool, requestConnectorTool, type ConnectorToolkit, type ToolDefinition } from "@hyperbot/contracts";
-import { platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
+import { ConnectorFailure, platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
+
+// Exact operations only. GET_OR_CREATE and other unknown slugs still require approval.
+const githubReads = new Set(["GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE", "GITHUB_LIST_REPOSITORY_ISSUES",
+  "GITHUB_GET_A_PULL_REQUEST", "GITHUB_LIST_PULL_REQUESTS", "GITHUB_LIST_PULL_REQUESTS_FILES"]);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -186,7 +190,8 @@ export class ComposioProvider implements ConnectorGateway {
   private effect(toolkit: string, tool: string): "read" | "write" | undefined {
     const explicit = this.policy.get(toolkit);
     if (explicit) return Object.hasOwn(explicit.tools, tool) ? explicit.tools[tool] : undefined;
-    return this.discovery ? "write" : undefined;
+    if (!this.discovery) return undefined;
+    return toolkit === "github" && githubReads.has(tool) ? "read" : "write";
   }
 
   definitions(scope: ToolScope): BoundTool[] {
@@ -286,9 +291,12 @@ export class ComposioProvider implements ConnectorGateway {
         () => this.configured && this.transport === transport && args[4]());
       const text = typeof data === "string" ? data : JSON.stringify(data);
       return text && transport.redact ? transport.redact(text) : text;
-    } catch {
+    } catch (error) {
       args[3].throwIfAborted();
-      throw new Error("Connector tool failed");
+      const info = isObject(error) ? error : {};
+      const response = isObject(info.response) ? info.response : {};
+      throw new ConnectorFailure(info.status ?? info.statusCode ?? response.status,
+        info.name === "TimeoutError" || info.name === "APIConnectionTimeoutError" || info.code === "ETIMEDOUT");
     }
   }
 
@@ -302,7 +310,10 @@ export class ComposioProvider implements ConnectorGateway {
     if (!this.store.access.canUse(scope, "connections")) return [];
     return this.store.connections.scopedGrants(scope).filter((grant) => {
       const account = this.store.connections.account(grant.connectionId)!;
-      return this.acceptsToolkitAuth(account.toolkit, account.authConfigId) && this.effect(account.toolkit, grant.tool) === grant.effect
+      const current = this.effect(account.toolkit, grant.tool);
+      // A pre-upgrade discovery grant keeps its original write and owner restrictions.
+      const legacy = current === "read" && grant.effect === "write" && !this.policy.has(account.toolkit);
+      return this.acceptsToolkitAuth(account.toolkit, account.authConfigId) && (current === grant.effect || legacy)
         && (grant.effect === "read" || account.userId === scope.userId);
     });
   }
