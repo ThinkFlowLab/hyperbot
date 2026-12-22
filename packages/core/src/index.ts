@@ -97,6 +97,7 @@ export interface McpCallReply {
 export type SkillResource = { path: string; content: string };
 
 export interface AgentCoreRuntime extends AgentRuntime {
+  contextLimits?(model: BotModel, signal: AbortSignal, resolveCatalog?: boolean): Promise<{ capacity: number; output?: number } | undefined>;
   contextWindow?(model: BotModel, signal: AbortSignal, resolveCatalog?: boolean): Promise<number | undefined>;
   historyCost?(frame: ExecutionRequest, signal: AbortSignal): Promise<number>;
   compactContext: SummarizeContext;
