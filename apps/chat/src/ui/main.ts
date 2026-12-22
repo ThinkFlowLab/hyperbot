@@ -78,6 +78,11 @@ function profileChanged(bot: Bot) {
   drawLog(thread);
 }
 
+function navIcon(path: string) {
+  return `<span aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span>`;
+}
+
 function signIn() {
   resetConnectorCatalog();
   root.innerHTML = `<main class="sign-in"><section>${brand}
@@ -113,7 +118,7 @@ async function start() {
       <div class="nav-body" id="nav-items"></div>
       <div class="nav-utilities" id="nav-utilities"></div>
       <div class="profile"><div>${avatar(overview.user.name, "user")}<span>${h(overview.user.name)}</span></div>
-        <button class="icon-button" type="button" aria-label="Sign out" data-cmd="sign-out">↪</button></div>
+        <button class="icon-button" type="button" aria-label="Sign out" data-cmd="sign-out">${navIcon('M10 4H4v16h6 M9 12h12m-5-5 5 5-5 5')}</button></div>
     </aside>
     <button type="button" class="nav-backdrop" data-cmd="navigation" aria-label="Close navigation" tabindex="-1"></button>
     <main id="workspace" aria-label="Chat"></main>
@@ -188,12 +193,12 @@ function drawNav() {
       <button class="icon-button" type="button" data-cmd="new-group" aria-label="New group">+</button></div>${collection(overview.groups, "group")}</section>` : ""}
     <p class="nav-no-match" id="navigation-no-match" role="status" hidden>No matching Bots or groups.</p>`;
   $("#nav-utilities").innerHTML = `
-    <button class="nav-item utility" type="button" data-cmd="inbox"><span aria-hidden="true">◉</span><span>Needs attention</span>
+    <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
-      ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button"><span aria-hidden="true">◷</span>Automations</button>` : ""}
+      ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
       ${has("model-usage") ? '<button class="nav-item utility" data-cmd="usage" type="button"><span aria-hidden="true">∑</span>Model usage</button>' : ""}
   ${has("run-trajectory") ? '<button class="nav-item utility" data-cmd="trajectory" type="button"><span aria-hidden="true">▤</span>Trajectory</button>' : ""}
-      ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button"><span aria-hidden="true">⎋</span>Connected apps</button>` : ""}
+      ${has("connection-settings") || has("app-connections") ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
     `;
   filterNavigation();
   if (focused?.cmd) {
@@ -318,11 +323,11 @@ function drawWorkspace(current: Thread) {
     <div id="chat-log" class="chat-log" aria-label="Chat history"></div>
     <footer class="composer-wrap"><form id="composer" class="composer">
       <div id="composer-quote" class="composer-quote" hidden></div>
-      <textarea name="input" id="message-text" rows="2" disabled maxlength="${hostExecutionInputLimit}" aria-label="Message" placeholder="${current.kind === "bot" ? "Message " + h(current.name) : "Message the group"}"></textarea>
+      <textarea name="input" id="message-text" rows="1" disabled maxlength="${hostExecutionInputLimit}" aria-label="Message" placeholder="${current.kind === "bot" ? "Message " + h(current.name) : "Message the group"}"></textarea>
       <div id="composer-files" class="actions" hidden></div>
       <div class="composer-actions"><div class="actions"><div id="mention-controls"></div>
         ${has("artifact-uploads") ? `<input id="attachment-picker" type="file" multiple hidden>
-          <button id="attach-files" type="button" disabled>Attach files</button>` : ""}</div>
+          <button id="attach-files" type="button" aria-label="Attach files" title="Attach files" disabled><span aria-hidden="true">+</span></button>` : ""}</div>
         <div class="actions">
           <button type="submit" id="steer-message" hidden title="Adjust the current task at its next step">Steer</button>
           <button class="primary" id="send-message" type="submit" disabled><span>Send</span> <span aria-hidden="true">↑</span></button>
@@ -467,6 +472,9 @@ function updateSendButton(current: Thread) {
   const active = [...current.runs.values()].some(run => !isDone(run.state) && !run.triggerSource
     && (!current.mentions.size || current.mentions.has(run.botId)));
   const label = $("span", send);
+  composer.classList.toggle("compact", current.kind === "bot" && !active);
+  label.classList.toggle("sr-only", !active);
+  send.title = active ? "Send follow-up" : "Send";
   const action = active ? "Send follow-up" : "Send";
   if (label.textContent !== action) label.textContent = action;
   steer.hidden = !active || !has("run-steering") || !has("message-quotes") || !!current.quote
@@ -1147,7 +1155,8 @@ function renderPrivate(current: Thread) {
         <div class="byline">Task instruction</div><div class="message-text">${h(shownText(update, update.text))}</div>${quoteAction(update, true, copyAction(`message:${update.id}`, shownText(update, update.text)))}</div></div>`).join("")}
       <div class="line answer">${threadAvatar(current)}<div ${messageAnchor(reply)}>
         ${isHidden(reply) ? '<div class="message-text muted" data-deleted-reply>Message deleted</div>'
-          : run.output ? `<div class="byline">${h(current.name)}</div>${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
+          : run.output ? `<div class="byline"><strong>${h(current.name)}</strong>
+            ${reply ? `<time datetime="${h(reply.at)}">${time(reply.at)}</time>` : ""}</div>${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
           outputPreview(run, current.name)}
         ${files.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
         ${sources.length ? `<details data-sources="${h(run.id)}"><summary>Sources (${sources.length})</summary>

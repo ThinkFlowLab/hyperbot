@@ -727,8 +727,13 @@ scenario("74-mobile-long-title", "Long titles and history controls fit a 320px c
   const newChatBox = await button(page, "New conversation").boundingBox();
   assert(newChatBox.y >= pickerBox.y + pickerBox.height);
   assert.equal(await page.locator(".workspace-heading").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+  await page.locator("#message-text:enabled").waitFor();
   const composer = await page.locator("#composer").boundingBox();
   assert(composer.x >= 0 && composer.x + composer.width <= 320);
+  assert(composer.height < 70);
+  await message(page).fill("First line\nSecond line\n第三行");
+  assert((await page.locator("#composer").boundingBox()).height > composer.height);
+  assert(await page.locator("#composer").evaluate(node => node.scrollWidth <= node.clientWidth));
 }, { viewport: { width: 320, height: 780 }, screenshot: true });
 scenario("75-visual-desktop", "Desktop conversation keeps message and composer columns aligned", async (page) => {
   await send(page, "Review the editorial plan and list the decisions for the next meeting.");
