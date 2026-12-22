@@ -266,6 +266,9 @@ Use `replyToMessageId` to quote a message in the same conversation. Use `artifac
 
 The run owner can read execution metadata using `client.executionEvents(runId, cursor, signal)` or
 `GET /v1/runs/:id/execution-events`. Use the last event ID from this stream as its next cursor.
+A `tool.state_changed` event with status `skipped` means the call was ready
+but the run ended before dispatch. An approved action keeps its approval.
+An in-flight write without a receipt still has status `unknown`.
 It records state transitions, model admission and reported usage, and tool status under stable call IDs.
 These events omit model inputs, tool arguments, tool results, and credentials. Existing runs retain
 their state history after upgrading. Model and tool metadata is recorded for operations committed after the upgrade.

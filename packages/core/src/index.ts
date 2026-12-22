@@ -275,6 +275,18 @@ export class ToolReadFailed extends Error {
   }
 }
 
+/** Only fixed categories and numeric HTTP statuses may reach run diagnostics. */
+export class ConnectorFailure extends ToolReadFailed {
+  readonly diagnostic: string;
+  constructor(status: unknown, timeout: boolean) {
+    const http = typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599;
+    const code = http ? String(status) : timeout ? "timeout" : "upstream_failure";
+    super(http ? `Connector returned HTTP ${code}.` : timeout ? "Connector timed out." : "Connector failed.", code);
+    this.message = "Connector tool failed";
+    this.diagnostic = http ? `connector_http_${code}` : `connector_${code}`;
+  }
+}
+
 export type DeferredHostTool =
   | { kind: "job" | "invocation"; reference: string; timeoutMs?: number }
   | { kind: "child"; request: HostExecutionRequest; timeoutMs?: number };

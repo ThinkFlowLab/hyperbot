@@ -81,6 +81,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
+| Connector discovery failures | `node --test tests/{composio,credential-results,run-diagnostics,tools,sqlite-baseline}.test.mjs` | Check audited GitHub reads, explicit restrictions, safe HTTP and timeout diagnostics, and uncertain writes. |
 | Connector redaction | `node --test tests/credential-results.test.mjs` | Check escaped values, short words and transport failures. |
 | Text artifact pagination | `node --test tests/{host-attachment-tools,handoff,tool-results}.test.mjs` | Read 20 KiB in four pages, fit escaped JSON to host limits and find literal text with Unicode offsets. |
 | Tool result pagination | `node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs tests/tool-discovery.test.mjs` | Follow the original result ID to the end of a large response. Bound escaped JSON and preserve Unicode across pages. |
