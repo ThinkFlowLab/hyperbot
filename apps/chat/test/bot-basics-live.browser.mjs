@@ -383,29 +383,29 @@ add("HX-63", "memory scope across group, separate Bot and another application", 
   assert(!(await env.client.listMemories(env.bot.id)).some(entry => entry.text.includes("SCHED-ONLY")));
 });
 
-add("HX-64", "stale memory approval cannot overwrite a concurrent SDK edit", { browser: true }, async env => {
-  await env.client.setBotTool(env.bot.id, "revise_bot_memory", true);
+add("HX-64", "stale Chat edit cannot overwrite a concurrent SDK edit", { browser: true }, async env => {
   const saved = await env.client.addMemory(env.bot.id, "Weekly report titles use the old template.");
   const text = "Weekly report titles use the actual publication date.";
-  const send = async version => env.send(
-    `Propose a revision to the private Bot memory whose ID is ${saved.id} at version ${version}. Replace its text with "${text}" exactly. Use revise_bot_memory to ask for approval, then report whether it succeeded.`,
-    { ui: true },
-  );
-  const first = await send(saved.version);
-  const card = env.page.getByRole("region", { name: "Approval required" });
-  await card.getByRole("button", { name: "Allow once" }).waitFor();
+  const { page } = env;
+  async function edit() {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Memory", exact: true }).click();
+    await page.locator(`[data-edit-memory="${saved.id}"]`).click();
+    await page.getByLabel("Edit memory").fill(text);
+  }
+  async function save(status) {
+    const response = page.waitForResponse(r => r.url().endsWith("/memories/" + saved.id) && r.request().method() === "PATCH");
+    await page.locator("#memory-form button[type=submit]").click();
+    assert.equal((await response).status(), status);
+  }
+  await edit();
   const concurrent = await env.client.updateMemory(env.bot.id, saved.id, { text: "Weekly report titles include the week.", expectedVersion: saved.version });
-  await env.page.reload();
-  await card.getByRole("button", { name: "Allow once" }).click();
-  const stale = await env.finish(first, "interrupted");
-  assert.equal(stale.error, "memory_context_unavailable");
+  await save(409);
   assert.equal((await env.client.listMemories(env.bot.id))[0].text, concurrent.text);
-  const second = await send(concurrent.version);
-  await card.getByRole("button", { name: "Allow once" }).waitFor();
-  const [approval] = await env.client.listActions(second.id);
-  await card.getByRole("button", { name: "Allow once" }).click();
-  await env.finish(second);
-  assert.equal((await env.client.resolveAction(approval.id, { decision: "approve" })).id, approval.id);
+  await page.reload();
+  await edit();
+  await save(200);
+  await page.getByText(text, { exact: true }).waitFor();
   assert.deepEqual((await env.client.listMemories(env.bot.id)).map(({ text, version }) => ({ text, version })),
     [{ text, version: concurrent.version + 1 }]);
   assert.equal((await env.client.memoryHistory(env.bot.id, saved.id)).length, 3);

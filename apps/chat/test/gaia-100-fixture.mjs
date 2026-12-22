@@ -171,9 +171,8 @@ function replyToModel(body, reviewerId) {
       return answer(`Selected: ${option}${update ? " | " + entry.steer : ""}`);
     }
     case "memory":
-      if (!calls.length) return call("propose_bot_memory", { text: entry.memory });
-      assert.match(last, /approved private Bot memory was saved/);
-      return answer("Preference saved.");
+      assert(JSON.stringify(messages).includes(entry.memory), "Missing note in the model request");
+      return answer(entry.memory);
     case "handoff":
       if (prompt.includes("Review only the posted draft") || system.includes("Reviewer bot")) {
         assert(context.handoff?.output?.includes(entry.draft), "Reviewer did not receive the original work");
@@ -295,7 +294,7 @@ export default { apiVersion: 1, id: "gaia100", version: "1", plugins: [
     HYPERBOT_PROFILE: profile, HYPERBOT_MAX_ACTIVE_RUNS: "4", HYPERBOT_DESKTOP_IMAGE: realDesktop ? (process.env.HYPERBOT_DESKTOP_IMAGE || "hyperbot-desktop:test") : "", HYPERBOT_COMPOSIO_API_KEY: "", HYPERBOT_COMPOSIO_TOOLKITS: JSON.stringify({ gmail: { authConfigId: "fixture", tools: { [mailTool]: "read" } } }),
   });
   const client = new HyperbotClient(api.address, apiToken);
-  for (const tool of ["ask_user", "web_search", "save_text_artifact", "propose_bot_memory", ...(realDesktop ? ["computer_request_takeover"] : [])]) {
+  for (const tool of ["ask_user", "web_search", "save_text_artifact", ...(realDesktop ? ["computer_request_takeover"] : [])]) {
     await client.setBotTool(operator.id, tool, true);
   }
   if (realDesktop) await client.wakeComputer(operator.id);

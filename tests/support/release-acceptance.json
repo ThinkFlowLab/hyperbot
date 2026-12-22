@@ -122,9 +122,9 @@
       {
         "id": "RA-17",
         "report": "base-results.xml",
-        "test": "Bot memory preserves provenance, scopes recall, and gates Agent Core proposals by owner approval",
-        "setup": "Two Bots, an owner approval and private preference memory",
-        "expected": "The originating Bot recalls the approved preference with provenance, and the other Bot cannot recall it."
+        "test": "Bot memory preserves provenance, scopes recall and preserves manual controls",
+        "setup": "Two Bots, an owner saving a private preference, and a shared group preference",
+        "expected": "The originating Bot records the owner and source run. Group recall excludes private notes and neither retired write tool is grantable."
       },
       {
         "id": "RA-18",

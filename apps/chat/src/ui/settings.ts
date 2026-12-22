@@ -43,7 +43,12 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, memoryId, view.dataset.activePanel, previous);
   const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
-  const visibility = (item: Memory) => item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
+  const factOf = (item: Memory) => item.updatedFrom?.fact ?? item.createdFrom?.fact;
+  function describe(item: Memory) {
+    const fact = factOf(item);
+    return fact ? [fact.key, fact.state, fact.effectiveAt].filter(Boolean).join(" · ") : "";
+  }
+  const visibility = (item: Memory) => item.createdFrom?.groupId ? `Only group ${item.createdFrom.groupId}` : item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
   const dialog = controls(`${bot.name} settings`, `<div class="sheet-body" data-bot-settings>
     ${panelTabBar("Bot settings", [
       { id: "bot-profile-panel", label: "Profile" }, { id: "bot-tools-panel", label: "Tools" },
@@ -62,6 +67,9 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
     </form></div>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden><h3>Tools</h3>
+    ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
+    ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
+      ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
     <label>Find a tool<input type="search" data-settings-tool-search placeholder="Search tools…" autocomplete="off"></label>
     <div class="panel-heading">
       <div class="tool-filter" role="group" aria-label="Filter by tool status">
@@ -87,7 +95,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <option value="pinned">Pinned preferences (${memories.filter(m => m.pinned).length})</option>
         ${topics.map((term, i) => `<option value="t${i}">${h(term)}</option>`).join("")}</select></label>` : ""}
       ${memories.length ? `<ul class="settings-list panel-list">${memories.map((item) =>
-      `<li class="stacked"><span>${h(item.text)}</span><small>${h([visibility(item), ...(item.pinned ? ["Pinned preference"] : []), ...item.tags].join(" · "))}</small>
+      `<li class="stacked"><span>${h(item.text)}</span><small>${h([visibility(item), ...(describe(item) ? [describe(item)] : []), ...(item.pinned ? ["Pinned preference"] : []), ...item.tags].join(" · "))}</small>
         <div class="actions"><button type="button" data-edit-memory="${h(item.id)}">Edit</button>
         <button type="button" data-delete-memory="${h(item.id)}">Delete</button>
         <button type="button" data-memory-history="${h(item.id)}" aria-expanded="false"
@@ -95,10 +103,10 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : `<p class="panel-empty">No saved memories yet.${capture ? `<span id="capture-hint" ${capture.enabled ? "hidden" : ""}> Automatic capture is off.</span>` : ""}</p>`}
     <details id="memory-editor" ${editing ? "open" : ""}><summary>${editing ? "Edit note" : "+ Add memory"}</summary>
     <form id="memory-form">
-      ${editing ? `<p class="muted">Current note · v${editing.version}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
+      ${editing ? `<p class="muted">Current note · v${editing.version} ${h(describe(editing))}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
       <label>${editing ? "Edit memory" : "New memory"}<textarea name="text" rows="2" required maxlength="1000">${h(editing?.text)}</textarea></label>
-      <div class="form-row"><label>Visibility<select name="visibility"><option value="private">Private to me</option>
-        <option value="shared" ${editing?.visibility === "shared" ? "selected" : ""}>Bot groups</option></select></label>
+      <div class="form-row"><label>Visibility<select name="visibility">${editing?.createdFrom?.groupId ? "" : '<option value="private">Private to me</option>'}
+        <option value="shared" ${editing?.visibility === "shared" ? "selected" : ""}>${editing?.createdFrom?.groupId ? h(visibility(editing)) : "Bot groups"}</option></select></label>
       <label>Tags (comma-separated)<input name="tags" value="${h(editing?.tags.join(", "))}" maxlength="334"></label></div>
       <label class="inline-form"><input name="pinned" type="checkbox" ${editing?.pinned ? "checked" : ""}>Pin as a preference</label>
       <div class="panel-actions"><button class="primary" type="submit">${editing ? "Save changes" : "Save memory"}</button>
@@ -277,7 +285,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     undoButton.disabled = true;
     const { id, text, pinned, tags, visibility } = undo.before;
     try {
-      await api(path + "/memories/" + segment(id), { text, pinned, tags, visibility, expectedVersion: undo.version }, "PATCH");
+      await api(path + "/memories/" + segment(id), { text, pinned, tags, visibility, fact: factOf(undo.before), expectedVersion: undo.version }, "PATCH");
       await reopen();
     } catch (error) { noticeError(error); undoButton.disabled = false; }
   };
@@ -292,7 +300,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         tags: field("tags").split(/[,\uff0c]/).map((tag) => tag.trim()).filter(Boolean),
       };
       if (editing) {
-        const saved = await api<Memory>(path + "/memories/" + segment(editing.id), { ...data, expectedVersion: editing.version }, "PATCH");
+        const saved = await api<Memory>(path + "/memories/" + segment(editing.id), { ...data, fact: factOf(editing), expectedVersion: editing.version }, "PATCH");
         await reopen(undefined, { before: editing, version: saved.version });
       } else {
         await api(path + "/memories", data);
@@ -345,13 +353,15 @@ function memoryHistory(revisions: MemoryRevision[], user: LocalUser) {
   }).join("")}</ul>`;
 }
 
-function toolTitle(tool: string) {
+export function toolTitle(tool: string) {
   const names: Record<string, string> = {
     computer_view: "View computer screen", computer_input: "Control the computer", computer_request_takeover: "Request human takeover",
     computer_read_window: "Read the active window", computer_browser_read: "List browser tabs", computer_browser_input: "Control the browser",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
-    ask_user: "Ask the user", save_text_artifact: "Deliver a text file", get_utc_time: "Get UTC time",
-    propose_bot_memory: "Request to save memory",
+    ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
+    web_search: "Search the web", fetch_webpage: "Read public webpages", schedule_follow_up: "Schedule a follow-up",
+    generate_pptx: "Create a PowerPoint file", sandbox_python_file: "Generate files with Python",
+    sandbox_python: "Run sandboxed Python", sandbox_bash: "Run sandboxed Bash", computer_shell: "Run commands on the Bot computer",
   };
   return Object.hasOwn(names, tool) ? names[tool]! : tool.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
 }
@@ -457,6 +467,11 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
   const offered = new Set(slugs);
   const result = document.createElement("p");
   result.setAttribute("role", "status");
+  if (toolkit === "gmail" && offered.has("GMAIL_FETCH_EMAILS")) {
+    const hint = document.createElement("small");
+    hint.textContent = "This grants ongoing access. For a one-time Gmail search, review the exact query in your Bot’s private chat instead.";
+    panel.append(hint);
+  }
   const presets = toolkit === "github" ? githubPresets : suggestedTools(toolkit, slugs);
   for (const { title, tools } of presets) {
     const available = tools.filter(tool => offered.has(tool));

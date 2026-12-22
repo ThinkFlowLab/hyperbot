@@ -28,9 +28,24 @@ export class BotMemorySearch implements ScopedToolProvider {
   constructor(private store: RuntimeStore, private memories: MemoryStore, private retriever: MemoryRetriever) {}
 
   definitions(scope: ToolScope) {
-    // Dedicated host executions have no Hyperbot conversation; still mount search when owned.
-    if (!this.store.memoryEnabled(scope.botId)) return [];
-    if (!(scope.conversationId || scope.groupId || scope.hostExecution) || scope.triggerSource) return [];
+    if (!this.eligible(scope)) return [];
+    const visibility = memoryVisibility(this.store, scope);
+    const notes = this.memories.iterateMemories?.(scope.botId, visibility)
+      ?? this.memories.listMemories(scope.botId, Number.MAX_SAFE_INTEGER, visibility);
+    for (const note of notes) {
+      if (note.botId === scope.botId && (!visibility || note.visibility === visibility) && inAudience(note, scope.groupId)) {
+        return this.offers(scope);
+      }
+    }
+    return [];
+  }
+
+  private eligible(scope: ToolScope) {
+    return this.store.memoryEnabled(scope.botId) && !!(scope.conversationId || scope.groupId || scope.hostExecution)
+      && !scope.triggerSource;
+  }
+
+  private offers(scope: ToolScope) {
     const detailAllowed = !!(scope.conversationId || scope.hostExecution) && !scope.groupId
       && !this.store.isTeamDraft(scope.runId) && this.store.ownsBot(scope.botId, scope.userId);
     return (detailAllowed ? [search, detail] : [search]).map(definition => ({ definition, binding: definition.name }));
@@ -40,9 +55,9 @@ export class BotMemorySearch implements ScopedToolProvider {
     const { botId, signal } = context;
     signal.throwIfAborted();
     const scope = this.store.toolScope(context.runId);
-    if (!scope || scope.botId !== botId || !this.definitions(scope).length) throw new Error("Bot memory search unavailable");
+    if (!scope || scope.botId !== botId || !this.eligible(scope)) throw new Error("Bot memory search unavailable");
     if (tool?.definition?.name === detail.name) {
-      if (!this.definitions(scope).some(t => t.binding === detail.name)) throw new Error("Owner access required");
+      if (!this.offers(scope).some(t => t.binding === detail.name)) throw new Error("Owner access required");
       const note = this.memories.findMemories(botId, String(parameters.id)).find(m => m.id === parameters.id && m.botId === botId);
       if (!note || !inAudience(note, scope.groupId)) return { content: "Memory unavailable" };
       const ref = { id: note.id, version: note.version, text: memoryText(note.text) };
@@ -70,7 +85,7 @@ export class BotMemorySearch implements ScopedToolProvider {
       if (matches.length === limit) break;
     }
     if (!matches.length && !currentVisibility && currentScope.conversationId && !currentScope.hostExecution
-      && this.definitions(currentScope).some(t => t.binding === detail.name)) {
+      && this.offers(currentScope).some(t => t.binding === detail.name)) {
       // Project a small index on demand. Reuse the normal version and revocation checks.
       const topics = [];
       const references = [];

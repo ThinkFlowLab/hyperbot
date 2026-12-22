@@ -98,8 +98,8 @@ for (const [file, text] of [["restricted.txt", "Draft only"], ["preview.md", "# 
   add("Interactive approvals", 2, `Offer to save ${file} with this content: ${text}. Wait for my decision.`, "File was declined.",
     { kind: "decline", outputFile: file, content: text });
 }
-for (const memory of ["Use CEST for meeting times.", "Use kilograms in reports.", "Prefer one-line summaries."]) {
-  add("Bot memory", 2, `Propose this durable preference for me to approve: ${memory}`, "Preference saved.", { kind: "memory", memory });
+for (const [topic, memory] of [["meeting times", "Use CEST for meeting times."], ["units in reports", "Use kilograms in reports."], ["summary length", "Prefer one-line summaries."]]) {
+  add("Bot memory", 2, `Copy the entire saved sentence about ${topic} verbatim, including its first word and final punctuation. Output only that full sentence without quotes. A single value is incomplete.`, memory, { kind: "memory", memory });
 }
 for (const [topic, draft, review] of [
   ["a two-line poem", "Moonlight on the river. Footsteps on the bridge.", "The images work well together."],
@@ -135,7 +135,6 @@ export function casePrompt(entry, live) {
     code: "Use save_text_artifact with format text, a standalone function declaration named solve, and no example calls. Only after approval and a successful save_text_artifact result, copy the next line verbatim as your entire final reply, including the ASCII period (U+002E). Do not paraphrase it or describe the approval.\nSaved solution.js.",
     ask: `Use ask_user with question “${entry.question}” and choices ${entry.options?.join(" and ")}. Check for a follow-up instruction sent while the question was open. If present, copy the entire instruction verbatim in your reply using this format.\nSelected: <choice> | <follow-up instruction>\nOtherwise reply only with this format.\nSelected: <choice>`,
     decline: "Use save_text_artifact. If I decline, reply only “File was declined.”",
-    memory: "Use propose_bot_memory with the exact preference above. After approval reply only “Preference saved.”",
     handoff: "Use the delegate tool to hand off to Reviewer. Begin the public draft with “Draft:”. In your instruction, ask Reviewer to start their public reply with “Review:” and give one specific suggestion tied to the draft.",
     schedule: "Use schedule_follow_up, with the exact name and instruction above. Once I approve it, reply only “Follow-up scheduled.”",
     desktop: "Use computer_request_takeover immediately. After I return control reply only “Computer returned to the Bot.”",

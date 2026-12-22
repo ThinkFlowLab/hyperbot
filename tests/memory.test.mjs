@@ -106,7 +106,7 @@ test("opt-in memory capture survives restart and only saves grounded private Bot
   assert.deepEqual((await client.listMemories(bot.id)).map(({ text }) => text), [nextTopic]);
 });
 
-test("Bot memory preserves provenance, scopes recall, and gates Agent Core proposals by owner approval", { timeout: 45_000 }, async (t) => {
+test("Bot memory preserves provenance, scopes recall and preserves manual controls", { timeout: 45_000 }, async (t) => {
   const folder = await testDirectory(t, "hyperbot-memory-");
   const requests = [];
   const model = await startFakeModel(t, (body, response) => {
@@ -121,10 +121,7 @@ test("Bot memory preserves provenance, scopes recall, and gates Agent Core propo
     const tools = (body.tools ?? []).map(({ function: fn }) => fn.name);
     const hasResult = body.messages.some(({ role }) => role === "tool");
     requests.push({ ...context, tools, hasResult });
-    const message = context.current_request.startsWith("Propose saving") && !hasResult ? {
-      role: "assistant", content: null, tool_calls: [{ id: "memory-proposal", type: "function",
-        function: { name: "propose_bot_memory", arguments: JSON.stringify({ text: "Use short sentences in the body" }) } }],
-    } : { role: "assistant", content: "End of this turn." };
+    const message = { role: "assistant", content: "End of this turn." };
     modelReply(response, body, message, { id: `memory-${requests.length}`, model: "memory-fixture" });
   });
   const key = "memory-test-owner-token-local";
@@ -141,6 +138,11 @@ test("Bot memory preserves provenance, scopes recall, and gates Agent Core propo
   }
   let { base, admin, store } = await open(new KeywordMemories());
   const bot = await admin.createBot("Writer", "Write requested text.");
+  const tools = await admin.listBotTools(bot.id);
+  for (const name of ["propose_bot_memory", "revise_bot_memory"]) {
+    assert(!tools.some(tool => tool.name === name));
+    await assert.rejects(admin.setBotTool(bot.id, name, true), { status: 404, code: "tool_not_found" });
+  }
   const otherBot = await admin.createBot("Analyst", "Analyze numbers.");
   const user = await admin.currentUser();
   const otherUser = await admin.createUser("Reader");
@@ -150,13 +152,14 @@ test("Bot memory preserves provenance, scopes recall, and gates Agent Core propo
   const group = await admin.createGroup("Report group");
   await admin.addGroupMember(group.id, "bot", bot.id);
   await admin.addGroupMember(group.id, "user", otherUser.id);
-  await admin.setBotTool(bot.id, "propose_bot_memory", true);
   const finish = (run) => admin.waitForRun(run.id, undefined, AbortSignal.timeout(9_000));
   const send = (conversation, text) => admin.sendMessage(conversation.id, text, randomUUID());
 
   const command = await send(chat, "\u8bb0\u4f4f\u6211 like the briefing signature");
   assert.equal((await finish(command)).output, "Saved to private memory.");
   assert.equal(requests.length, 0);
+  await finish(await send(chat, "remember: 我 like the briefing signature"));
+  assert.equal((await admin.listMemories(bot.id)).length, 1);
   const [fromChat] = await admin.listMemories(bot.id);
   assert.equal(fromChat.text, "\u6211 like the briefing signature");
   assert.deepEqual(fromChat.createdFrom, { kind: "conversation", userId: user.id, runId: command.id, actionId: null });
@@ -203,29 +206,6 @@ test("Bot memory preserves provenance, scopes recall, and gates Agent Core propo
   assert.equal((await admin.listMemories(bot.id)).length, 3);
   await assert.rejects(peer.listMemories(bot.id), { status: 404 });
   await assert.rejects(peer.updateMemory(bot.id, shared.id, { text: "unauthorized" }), { status: 404 });
-
-  async function proposal(text, decision) {
-    const run = await send(newChat, text);
-    const signal = AbortSignal.timeout(8_000);
-    let action;
-    while (!action) {
-      [action] = await admin.listActions(run.id);
-      if (!action) await sleep(30, undefined, { signal });
-    }
-    assert.equal(action.toolName, "propose_bot_memory");
-    assert.deepEqual(action.parameters, { text: "Use short sentences in the body" });
-    assert(!(await admin.listMemories(bot.id)).some(({ text }) => text === action.parameters.text));
-    const resolved = await admin.resolveAction(action.id, { decision });
-    assert.deepEqual(await admin.resolveAction(action.id, { decision }), resolved);
-    assert.equal((await finish(run)).state, "succeeded");
-    return { run, action };
-  }
-  await proposal("Propose saving a preference, deny case", "deny");
-  const accepted = await proposal("Propose saving a preference, approve case", "approve");
-  const saved = (await admin.listMemories(bot.id)).filter(({ text }) => text === "Use short sentences in the body");
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0].visibility, "private");
-  assert.deepEqual(saved[0].createdFrom, { kind: "agent", userId: user.id, runId: accepted.run.id, actionId: accepted.action.id });
 
   const forgotten = await send(chat, `Forget:${fromChat.text}`);
   assert.equal((await finish(forgotten)).output, "Memory deleted.");
@@ -742,15 +722,12 @@ test("active Bot memory search ranks old notes, scopes candidates before ranking
   assert.deepEqual(search.definitions(scope), []);
 });
 
-test("host executions without conversationId still mount Bot memory tools for the owner", async () => {
-  const { MemoryTools } = await import("../packages/execution/dist/memory-tools.js");
+test("host executions without conversationId mount read-only Bot memory tools for the owner", async () => {
   const { BotMemorySearch } = await import("../packages/execution/dist/memory-search.js");
   const db = new Store(":memory:");
   const bot = db.createBot("Host Memory Bot", "Remember host preferences.");
   const peer = db.createBot("Other Bot", "Separate notes.");
   db.addMemory(bot.id, "Prefer short SD answers", { tags: ["host"] });
-  const ownsBot = (scope) => scope.userId === "owner";
-  const tools = new MemoryTools(db, ownsBot);
   const base = {
     botId: bot.id, runId: "host-run", userId: "owner", appId: "sd-app", groupId: null,
     conversationId: null, triggerSource: null,
@@ -759,12 +736,6 @@ test("host executions without conversationId still mount Bot memory tools for th
     ...base,
     hostExecution: { externalId: "sd-session-1", contextRevision: "rev-1" },
   };
-  assert.equal(tools.available("propose_bot_memory", hosted), true);
-  assert.equal(tools.available("revise_bot_memory", hosted), true);
-  assert.equal(tools.available("propose_bot_memory", { ...hosted, userId: "reader" }), false);
-  assert.equal(tools.available("propose_bot_memory", { ...hosted, groupId: "g1" }), false);
-  assert.equal(tools.available("propose_bot_memory", { ...hosted, triggerSource: "schedule" }), false);
-  assert.equal(tools.available("propose_bot_memory", base), false);
 
   const store = {
     memoryEnabled: () => true,
@@ -775,8 +746,8 @@ test("host executions without conversationId still mount Bot memory tools for th
   const search = new BotMemorySearch(store, db, new KeywordMemories());
   const names = (scope) => search.definitions(scope).map(({ definition }) => definition.name);
   assert.deepEqual(names(hosted), ["search_bot_memory", "read_bot_memory"]);
-  assert.deepEqual(names({ ...hosted, userId: "reader" }), ["search_bot_memory"]);
-  assert.deepEqual(names({ ...hosted, groupId: "g1" }), ["search_bot_memory"]);
+  assert.deepEqual(names({ ...hosted, userId: "reader" }), []);
+  assert.deepEqual(names({ ...hosted, groupId: "g1" }), []);
   assert.deepEqual(names({ ...hosted, triggerSource: "schedule" }), []);
   assert.deepEqual(names(base), []);
 
@@ -792,8 +763,8 @@ test("host executions without conversationId still mount Bot memory tools for th
   // Memories remain Bot-scoped; a peer Bot does not see them through the host path.
   const peerScope = { ...hosted, botId: peer.id, runId: "peer-host-run" };
   store.toolScope = (runId) => runId === "peer-host-run" ? peerScope : hosted;
-  const peerOffer = search.definitions(peerScope)[0];
-  const peerResult = await search.execute(peerOffer, { query: "short SD", limit: 2 }, {
+  assert.deepEqual(names(peerScope), []);
+  const peerResult = await search.execute(offer, { query: "short SD", limit: 2 }, {
     ...peerScope, signal: new AbortController().signal, callId: "call-2",
   });
   assert.deepEqual(JSON.parse(peerResult.content).matches, []);

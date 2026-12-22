@@ -4,7 +4,6 @@ import { personalBotInstructions } from "./personal-profile.mjs";
 export const fullLocalTools = [
   "ask_user",
   "save_text_artifact",
-  "propose_bot_memory",
   "web_search",
   "fetch_webpage",
   "generate_pptx",

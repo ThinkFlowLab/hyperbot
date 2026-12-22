@@ -206,7 +206,6 @@ export type ScheduleRunner = (options: {
 
 export const toolServices = Object.freeze({
   local: pluginService<ToolProvider>("local-tools"),
-  memory: pluginService<ToolProvider>("bot-memory-tools"),
   memorySearch: pluginService<ScopedToolProvider>("bot-memory-search"),
   handoff: pluginService<ScopedToolProvider>("handoff-tools"),
   attachments: pluginService<ScopedToolProvider>("attachment-tools"),
