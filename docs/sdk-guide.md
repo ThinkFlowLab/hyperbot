@@ -282,8 +282,6 @@ In an owner’s private conversation `read_bot_memory` returns the current note 
 
 These tools require conversation history and local tools.
 
-With [cross-session consolidation](extensions.md#cross-session-consolidation) installed, a private Bot can call `consolidate_sessions` with a `topic` and one to four literal `terms`. Each observation references zero-based entries in `sources`. Check the quoted text and use `read_session_turn` for clipped sources. The `mentionedAt` field dates the message. An event described in that message may have happened earlier. An empty observation list can indicate insufficient evidence or an unavailable model helper. The tool does not update the owner profile.
-
 Use a stable fact key and an ISO UTC timestamp when a fact has a lifecycle.
 Include the current version on every update. The original audience stays fixed.
 

@@ -18,7 +18,7 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     def test_static_prompt_and_gated_turn_context(self):
         names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
-                 "sandbox_bash", "spawn_agent", "read_artifact", "consolidate_sessions"]
+                 "sandbox_bash", "spawn_agent", "read_artifact"]
         def prompt(group=False, extra=(), enabled=names, **options):
             request = worker.ExecutionRequest(protocol=1, runId="fixture", input="hello", memories=[], history=[],
                 bot=dict(id="id", name="Bot", instructions="Help."),
@@ -37,6 +37,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("## Tool Policy", bare)
         static, _ = prompt()
         self.assertIn("Verify uncertain writes", static)
+        self.assertIn("Check original evidence across sessions", static)
+        self.assertNotIn("consolidate_sessions", static)
         self.assertNotIn("private team drafts", static)
         self.assertNotIn("computer_shell", static)
         self.assertNotIn("download_public_file", static)

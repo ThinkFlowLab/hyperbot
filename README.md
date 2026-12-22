@@ -89,7 +89,7 @@ Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The
 | `@hyperbot/pptx` | `pptxPlugin` | Agent Core presentation Skill, editable PowerPoint generation, optional render validation, and Chat downloads. [Setup](docs/extensions.md#powerpoint-file-generation) |
 | `@hyperbot/mcp` | `mcpPlugin` | Tools and resources from configured MCP servers |
 | `@hyperbot/subagents` | `subagentsPlugin` | Private research and review tasks with resumable waits. [SDK](docs/sdk-guide.md#private-specialists) |
-| `@hyperbot/session-search` | `sessionSearchPlugin`, optional `sessionConsolidationPlugin` | Search earlier private chats, read originals and [compare user statements](docs/extensions.md#cross-session-consolidation) |
+| `@hyperbot/session-search` | `sessionSearchPlugin` | Search earlier private conversations and read a matching turn |
 | `@hyperbot/memory-semantic` | `semanticMemoryPlugin` | Optional vector recall alongside Agent Core BM25 |
 | `@hyperbot/skills` | `nativeSkillsPlugin` | Grant-scoped Skill metadata, native discovery and on-demand reads |
 | `@hyperbot/skills-filesystem` | `filesystemSkillsPlugin` | Refresh approved Skill directories without restarting |

@@ -350,14 +350,6 @@ class JiuwenRuntime:
                 " If results are unrelated, retry with the most distinctive name or term."
                 " A past reply may be outdated. Prefer the current saved note and respect user corrections."
             )
-        if "consolidate_sessions" in offered:
-            system += (
-                " When answering requires combining user statements across conversations, start with"
-                " consolidate_sessions. Use distinct search terms for the same topic. Check the original"
-                " evidence behind observations, resolve changes by event time, and flag unresolved conflicts."
-                " Do not count repeat mentions as separate events. If coverage is incomplete, report what"
-                " is supported and distinguish any unknowns."
-            )
         if "search_sessions" in offered:
             system += (
                 " For prior conversations use search_sessions without scope. Try one distinctive term per query,"
@@ -479,9 +471,7 @@ class JiuwenRuntime:
             policy.append("Respect tool refusals. Verify uncertain writes before repeating them.")
         if "search_bot_memory" in offered:
             policy.append("Prefer user corrections and current saved notes over a past reply.")
-        if "consolidate_sessions" in offered:
-            policy.append("Start with consolidate_sessions when combining statements across conversations.")
-        if offered & {"search_sessions", "consolidate_sessions"}:
+        if "search_sessions" in offered:
             policy.append("Check original evidence across sessions. Anchor relative dates to the turn timestamp."
                           " Order by event time, separate plans from completed events, merge only retellings,"
                           " verify totals and flag conflicts or incomplete evidence.")
