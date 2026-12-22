@@ -352,6 +352,19 @@ Keep explicit deny rules in the host policy independently of pack membership.
 
 ## MCP tools and resources
 
+To import Claude Desktop or Cursor `mcpServers` or VS Code `servers`, pass the file contents to `importMcpJson` from `@hyperbot/mcp`. The returned `servers` list starts empty. Show only `entries` metadata in previews. No files are modified, no commands run, and source environment and Authorization values are discarded. Review the original command, arguments, working directory and endpoint before enabling an entry. Use only a dedicated secret map for that server.
+
+```ts
+const config = importMcpJson(sourceText);
+const local = config.entries.find(entry => entry.name === "bulletin");
+if (local && operatorApproved) config.servers.push(local.enable({
+  approved: true, command: "/opt/tools/bulletin", env: { API_KEY: secret },
+  tools: [{ name: "append", grants: [{ botId, userId }] }],
+}));
+```
+
+Local commands require an absolute executable and explicit approval. For HTTP or SSE pass a new `authorization` when required. Other headers and URL credentials or query strings are unsupported. Each selected tool starts with write approval. Leave the list empty to keep all servers disabled.
+
 The Worker strips JSON Schema annotations such as `$schema`, `$comment`, `title`
 and `examples` from provider-facing tool schemas. Argument constraints and the
 original descriptor revision still apply. Streaming previews and saved replies
