@@ -10,7 +10,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, reload after restart and no key in responses. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check presets and selected counts, offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |
-| Private shell | `node --test tests/local-bash.test.mjs` | Check sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
+| Private shell | `node --test tests/local-bash.test.mjs` | Check the advertised PATH, HOME and TMPDIR, credential guidance, sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Exclude the whole steered run, stale retries and quote replies. Capture the next eligible private owner request. |
 | Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
 | Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, status filters, failed saves, counts and memory editor visibility. |
