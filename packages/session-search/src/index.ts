@@ -42,4 +42,3 @@ export const sessionSearchPlugin: HyperbotPlugin = {
     host.contribute(toolServices.scoped, provider);
   },
 };
-export { sessionConsolidationPlugin } from "./consolidation.js";
