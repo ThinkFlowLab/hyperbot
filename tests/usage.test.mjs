@@ -342,3 +342,69 @@ test("context overflow is distinct from throttling and later turns recover", { t
   }
   assert.ok(!JSON.stringify(upstream.requests).includes("private diagnostic"));
 });
+
+test("owner usage attributes child calls to their source and returns daily routine totals", { timeout: 45_000 }, async t => {
+  const database = join(await testDirectory(t, "usage-sources-"), "usage.sqlite");
+  const upstream = await startFakeModel(t, () => assert.fail("reporting must not invoke a model"));
+  const { client } = await launchStack(t, { model: { name: "fixture", url: upstream.url }, database, profile: "application" });
+  const bot = await client.createBot("Analyst", "Read.");
+  const chat = await client.createConversation(bot.id);
+  const group = await client.createGroup("Operations");
+  const db = new DatabaseSync(database);
+  t.after(() => db.close());
+  const owner = db.prepare("SELECT owner_id FROM bots WHERE id=?").get(bot.id).owner_id;
+  db.prepare(`INSERT INTO messages(id, conversation_id, author_kind, author_id, author_name, text, mentions, at)
+    VALUES ('question', ?, 'user', ?, 'Owner', 'Test', '[]', '2026-03-01')`).run(chat.id, owner);
+  const add = (id, { parent = null, room = null, message = null, trigger = null, day = 1, user = owner } = {}) => {
+    db.prepare(`INSERT INTO runs(id,bot_id,input,state,request_key,owner_id,conversation_id,origin_message_id,
+      parent_run_id,group_id,trigger_source,trigger_name) VALUES(?,?,'test','succeeded',?,?,?,?,?,?,?,'Morning')`)
+      .run(id, bot.id, id, user, message ? chat.id : null, message, parent, room, trigger);
+    db.prepare(`INSERT INTO agent_model_calls(run_id,execution_id,call_id,attempt,started_at,usage)
+      VALUES(?,'e','c',0,?,?)`).run(id, Date.UTC(2026, 2, day), JSON.stringify({ status: "known", input_tokens: 7, output_tokens: 2 }));
+  };
+  add("private", { message: "question" });
+  add("specialist", { day: 2 });
+  db.exec("INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role) VALUES('specialist','private',0,'r','spawn','review')");
+  add("shared", { room: group.id });
+  add("handoff", { parent: "shared" });
+  add("scheduled", { trigger: "schedule", room: group.id });
+  add("delivery", { parent: "scheduled", room: group.id, day: 2 });
+  add("hook", { trigger: "webhook" });
+  add("connector", { trigger: "composio" });
+  add("task");
+  add("outside", { day: 3 });
+  add("hidden", { user: "other" });
+  db.prepare(`INSERT INTO schedules(id,owner_id,name,bot_id,instruction,start_at_local,time_zone,cadence)
+    VALUES('s',?,'Morning',?,'read','2026-03-01T00:00','UTC','daily')`).run(owner, bot.id);
+  db.exec("INSERT INTO schedule_occurrences VALUES('o','s','once','2026-03-01','automatic','enqueued','scheduled')");
+  db.prepare(`INSERT INTO webhooks(id,owner_id,name,bot_id,instruction,payload_fields,secret)
+    VALUES('w',?,'Morning',?,'read','[]','fixture')`).run(owner, bot.id);
+  db.exec("INSERT INTO webhook_deliveries VALUES('w','e','h','hook','2026-03-01')");
+  db.prepare(`INSERT INTO connector_accounts(id,owner_id,toolkit,auth_config_id,remote_account_id,status,connected_at)
+    VALUES('a',?,'test','auth','remote','active','2026-03-01')`).run(owner);
+  db.prepare(`INSERT INTO connector_triggers(id,remote_id,connection_id,owner_id,trigger_slug,name,bot_id,instruction,payload_fields)
+    VALUES('t','remote','a',?,'trigger','Morning',?,'read','[]')`).run(owner, bot.id);
+  db.exec("INSERT INTO connector_trigger_deliveries VALUES('t','e','h','connector','2026-03-01')");
+  const range = { from: "2026-03-01", to: "2026-03-02" };
+  const counts = report => Object.fromEntries(report.buckets.map(b => [b.key, b.calls]));
+  const source = await client.usage({ ...range, groupBy: "source", series: "day" });
+  assert.deepEqual(counts(source), { user: 2, group: 2, routine: 4, task: 1 });
+  assert.equal(source.totals.calls, 9);
+  assert.equal(source.series.reduce((sum, b) => sum + b.inputTokens, 0), source.totals.inputTokens);
+  assert.deepEqual(source.series.filter(b => b.day === range.to).map(b => b.key), ["routine", "user"]);
+  assert.deepEqual(counts(await client.usage({ ...range, conversationId: chat.id, groupBy: "source" })), { user: 2 });
+  for (const groupBy of ["bot", "model", "day", "purpose"]) {
+    const daily = await client.usage({ ...range, groupBy, series: "day" });
+    assert.equal(daily.series.reduce((sum, row) => sum + row.calls, 0), source.totals.calls);
+    assert.deepEqual(daily.buckets, (await client.usage({ ...range, groupBy })).buckets);
+  }
+  const routine = () => client.usage({ ...range, groupBy: "routine", series: "day" });
+  assert.deepEqual(counts(await routine()), { "schedule:s": 2, "composio:t": 1, "webhook:w": 1 });
+  db.exec("DELETE FROM schedule_occurrences; DELETE FROM schedules");
+  const after = await routine();
+  assert.equal(after.totals.calls, 4);
+  assert.equal(counts(after)["schedule:deleted:Morning"], 2);
+  assert.equal((await client.usage(range)).series, undefined);
+  assert.deepEqual((await client.usage({ ...range, series: "day" })).series.map(b => [b.key, b.calls]), [[null, 7], [null, 2]]);
+  await assert.rejects(client.usage({ series: "week" }), { status: 400, code: "invalid_usage_query" });
+});

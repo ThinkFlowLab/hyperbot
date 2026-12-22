@@ -609,13 +609,14 @@ export class HyperbotClient {
     return this.request(`/v1/runs/${encodeURIComponent(id)}/context${suffix}`);
   }
 
-  usage({ from, to, botId, groupBy, conversationId }: UsageQuery = {}): Promise<UsageReport> {
+  usage({ from, to, botId, groupBy, conversationId, series }: UsageQuery = {}): Promise<UsageReport> {
     const query = new URLSearchParams();
     if (from !== undefined) query.set("from", from);
     if (to !== undefined) query.set("to", to);
     if (botId !== undefined) query.set("botId", botId);
     if (conversationId !== undefined) query.set("conversationId", conversationId);
     if (groupBy !== undefined) query.set("groupBy", groupBy);
+    if (series !== undefined) query.set("series", series);
     return this.request(`/v1/usage${query.size ? `?${query}` : ""}`);
   }
 

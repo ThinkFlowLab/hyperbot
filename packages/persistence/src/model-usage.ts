@@ -21,6 +21,13 @@ const participants = `JOIN (SELECT ? AS id, NULL AS attempt UNION ALL
   SELECT child_id, attempt FROM subagent_tasks WHERE root_id = ?) s ON s.id = c.run_id
   WHERE (? IS NULL OR COALESCE(s.attempt, c.attempt) = ?)`;
 const dimensions = {
+  source: `CASE WHEN root.trigger_source IS NOT NULL THEN 'routine'
+    WHEN root.chat_group IS NOT NULL THEN 'group' WHEN root.origin_message_id IS NOT NULL THEN 'user' ELSE 'task' END`,
+  routine: `root.trigger_source || ':' || COALESCE(
+    (SELECT schedule_id FROM schedule_occurrences WHERE run_id = root.id),
+    (SELECT webhook_id FROM webhook_deliveries WHERE run_id = root.id),
+    (SELECT trigger_id FROM connector_trigger_deliveries WHERE run_id = root.id),
+    'deleted:' || COALESCE(root.trigger_name, root.id))`,
   bot: "runs.bot_id",
   model: "c.model_id",
   purpose: "c.purpose",
@@ -152,26 +159,36 @@ export class ModelUsageStore {
   }
 
   forOwner(userId: string, appId: string | null, from: number, to: number, botId: string | undefined,
-           groupBy: UsageDimension | undefined, visibility: { where: string; bindings: (string | number | null)[] }, conversationId?: string): UsageReport {
+           groupBy: UsageDimension | undefined, visibility: { where: string; bindings: (string | number | null)[] }, conversationId?: string, series?: "day"): UsageReport {
     const visible = `runs.owner_id = ? AND runs.application_id IS ? AND (? IS NULL OR runs.bot_id = ?)
       AND ${visibility.where}`;
     const bindings = [userId, appId, botId ?? null, botId ?? null, ...visibility.bindings];
+    const attribute = groupBy === "source" || groupBy === "routine";
     const sql = `FROM agent_model_calls c JOIN runs ON runs.id = c.run_id
-      ${conversationId ? "LEFT JOIN subagent_tasks st ON st.child_id = runs.id" : ""}
+      ${conversationId || attribute ? "LEFT JOIN subagent_tasks st ON st.child_id = runs.id" : ""}
+      ${attribute ? `LEFT JOIN (SELECT id, owner_id, application_id, group_id AS chat_group, origin_message_id,
+          trigger_source, trigger_name FROM runs) root
+        ON root.id = COALESCE(st.root_id, runs.parent_run_id, runs.id)
+        AND root.owner_id = runs.owner_id AND root.application_id IS runs.application_id` : ""}
       WHERE c.started_at >= ? AND c.started_at < ? AND ${visible}`;
     const params = [from, to, ...bindings];
-    if (!conversationId) return this.summarize(sql, params, groupBy);
+    const filtered = groupBy === "routine" ? sql + " AND root.trigger_source IS NOT NULL" : sql;
+    if (!conversationId) return this.summarize(filtered, params, groupBy, series);
     // Verify both the billed run and its coordinator. Apply the date range to calls only.
-    const scoped = sql + ` AND COALESCE(st.root_id, runs.id) IN (
+    const scoped = filtered + ` AND COALESCE(st.root_id, runs.id) IN (
       SELECT runs.id FROM runs WHERE runs.conversation_id = ? AND ${visible})`;
     params.push(conversationId, ...bindings);
-    return { ...this.summarize(scoped, params, groupBy), cache: conversationCache(this.db, scoped, params) };
+    return { ...this.summarize(scoped, params, groupBy, series), cache: conversationCache(this.db, scoped, params) };
   }
 
-  private summarize(sql: string, params: (string | number | null)[], groupBy?: UsageDimension): UsageReport {
+  private summarize(sql: string, params: (string | number | null)[], groupBy?: UsageDimension, series?: "day"): UsageReport {
     const totals = this.db.get<UsageCounts>(`SELECT ${counters} ${sql}`, ...params)!;
     const buckets = groupBy ? this.db.all<UsageReport["buckets"][number]>(`SELECT ${dimensions[groupBy]} AS key, ${counters}
       ${sql} GROUP BY key ORDER BY key`, ...params) : [];
-    return { totals, buckets };
+    if (!series) return { totals, buckets };
+    const daily = this.db.all<NonNullable<UsageReport["series"]>[number]>(
+      `SELECT ${dimensions.day} AS day, ${groupBy ? dimensions[groupBy] : "NULL"} AS key, ${counters}
+       ${sql} GROUP BY day, key ORDER BY day, key`, ...params);
+    return { totals, buckets, series: daily };
   }
 }
