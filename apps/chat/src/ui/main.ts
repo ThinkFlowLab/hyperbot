@@ -360,8 +360,10 @@ function drawWorkspace(current: Thread) {
       if (!files.length || button.disabled) return;
       void runComposerOperation(async () => {
         const upload = current.upload = new AbortController();
+        button.style.width = button.getBoundingClientRect().width + "px";
         button.disabled = true;
-        button.textContent = "Uploading…";
+        button.setAttribute("aria-label", "Uploading…");
+        $("span", button).textContent = "…";
         try {
           await uploadAttachments(files, current.references.size, (file) => {
             current.references.set(file.id, file);
@@ -373,7 +375,9 @@ function drawWorkspace(current: Thread) {
         } finally {
           current.upload = undefined;
           button.disabled = false;
-          button.textContent = "Attach files";
+          button.setAttribute("aria-label", "Attach files");
+          $("span", button).textContent = "+";
+          button.style.removeProperty("width");
         }
       });
     };
@@ -1021,7 +1025,23 @@ function drawLog(current: Thread, forceScroll = false) {
   const oldHeight = log.scrollHeight;
   const oldTop = log.scrollTop;
   const focused = log.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
-  if (focused?.matches("input")) return;
+  if (focused instanceof HTMLInputElement) {
+    // Defer through focus transfer so the submit button can receive its click.
+    focused.onblur = event => {
+      const next = event.relatedTarget;
+      const flush = () => { if (log.isConnected) drawLog(current); };
+      if (next instanceof HTMLButtonElement && next.form === focused.form) {
+        next.addEventListener("blur", flush, { once: true });
+      } else setTimeout(flush, 0);
+    };
+    return;
+  }
+  const answers = () => [...log.querySelectorAll<HTMLInputElement>(".answer-form input")];
+  const drafts = new Map(answers().map(input => [input.form?.dataset.id, input.value]));
+  const top = log.getBoundingClientRect().top;
+  const anchor = !nearBottom && !forceScroll && [...log.querySelectorAll<HTMLElement>("[data-message-id]")]
+    .find(node => node.getBoundingClientRect().bottom > top);
+  const offset = anchor ? anchor.getBoundingClientRect().top : 0;
   const focusKey = focused instanceof HTMLButtonElement ? { ...focused.dataset } : undefined;
   const openMenuState = captureOpenMessageMenu(log, focused);
   const expandedSources = new Set([...log.querySelectorAll<HTMLDetailsElement>("details[data-sources][open]")]
@@ -1040,7 +1060,12 @@ function drawLog(current: Thread, forceScroll = false) {
     if (expandedSources.has(node.dataset.sources)) node.open = true;
   }
   if (forceScroll || nearBottom || oldHeight === 0) log.scrollTop = log.scrollHeight;
-  else log.scrollTop = oldTop;
+  else {
+    log.scrollTop = oldTop;
+    const restored = anchor && messageElement(anchor.dataset.messageId!);
+    if (restored) log.scrollTop += restored.getBoundingClientRect().top - offset;
+  }
+  for (const input of answers()) input.value = drafts.get(input.form?.dataset.id) ?? "";
   if (openMenuState) restoreOpenMessageMenu(openMenuState);
   else if (focusKey?.cmd) [...log.querySelectorAll<HTMLButtonElement>("button[data-cmd]")]
     .find((button) => Object.entries(focusKey).every(([key, value]) => button.dataset[key] === value))?.focus({ preventScroll: true });
@@ -1195,8 +1220,14 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
   }).join("");
 }
 
+function fileLabel(name: string) {
+  const chars = Array.from(name);
+  if (chars.length <= 42) return h(name);
+  return `<span>${h(chars.slice(0, -14).join(""))}</span>${h(chars.slice(-14).join(""))}`;
+}
+
 function fileLink(file: ArtifactReference, reference = false) {
-  return `<div class="artifact">${artifactThumbnail(file)}<a href="/api/artifacts/${segment(file.id)}/download" download>${h(file.name)}</a>
+  return `<div class="artifact">${artifactThumbnail(file)}<a href="/api/artifacts/${segment(file.id)}/download" download title="${h(file.name)}" aria-label="${h(file.name)}">${fileLabel(file.name)}</a>
     ${artifactPreviewButton(file, has("artifact-preview"))}
     ${reference ? `<button type="button" data-cmd="reference-artifact" data-id="${h(file.id)}"
       aria-label="${h(`Reference ${file.name}`)}">Reference</button>` : ""}</div>`;
@@ -1742,12 +1773,8 @@ async function perform(button: HTMLButtonElement) {
           : `conversations/${segment(current.conversationId!)}`;
         const page = await api<GroupChatPage | ConversationPage>(`/api/${conversation}/chat?before=${segment(current.before)}`);
         if (thread !== current) return;
-        const log = $("#chat-log");
-        const oldHeight = log.scrollHeight;
-        const oldTop = log.scrollTop;
         loadPage(current, page, true);
         drawLog(current);
-        log.scrollTop = oldTop + log.scrollHeight - oldHeight;
         const legacyRuns = page.runs.filter(({ run }) => !current.artifacts.has(run.id));
         if (legacyRuns.length) void refreshArtifacts(current, legacyRuns.map(({ run }) => run.id));
       }
