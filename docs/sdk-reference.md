@@ -43,6 +43,7 @@ disableApplication(appId: string): Promise<void>;
 connectorToolkits({ fresh }?: { fresh?: boolean; }): Promise<ConnectorToolkit[]>;
 listConnections(): Promise<AppConnection[]>;
 connectionLinkStatus(id: string): Promise<ConnectionLinkStatus>;
+cancelConnectionLink(id: string): Promise<void>;
 connectToolkit(toolkit: string): Promise<ConnectionLink>;
 revokeConnection(id: string): Promise<void>;
 listConnectionGrants(id: string): Promise<ConnectionGrant[]>;

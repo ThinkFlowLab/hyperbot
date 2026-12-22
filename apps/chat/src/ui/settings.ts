@@ -3,6 +3,7 @@ import type { SavedLocation, OwnerMemory, AppConnection, Bot, BotModelCatalog, B
   MemoryRevision } from "@hyperbot/contracts";
 import { $, ChatError, api, avatar, choiceOptions, controls, errorMessage, formValues, h, notice, noticeError, segment, submitted } from "@hyperbot/local-app/view";
 
+import { copyText, showCopyFeedback } from "./copy.js";
 import { bindPanelTabs, panelTabBar } from "./panel-tabs.js";
 
 export function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersion">) {
@@ -309,6 +310,10 @@ function authorizationPanel(link: ConnectionLink, status: ConnectionLinkStatus["
   const url = status === "pending" ? new URL(link.url) : undefined;
   return `<section class="action-card"><h3>App authorization</h3><p role="status">${labels[status]}</p>
     ${url?.protocol === "https:" ? `<a class="button primary" href="${h(url.href)}" target="_blank" rel="noopener noreferrer">Open authorization page</a>
+      <button type="button" data-copy-auth="url">Copy link</button>
+      ${link.deviceCode ? `<p>Device code <code>${h(link.deviceCode)}</code>
+        <button type="button" data-copy-auth="deviceCode">Copy code</button></p>` : ""}
+      <button type="button" data-cancel-auth>Cancel</button>
       <button id="refresh-connections" type="button">Refresh after authorizing</button>` : ""}</section>`;
 }
 
@@ -615,6 +620,11 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
   async function connectApp(button: HTMLButtonElement) {
     const slug = button.dataset.connectApp!;
     if (connecting !== undefined) return;
+    if (pending && !connectedToolkits.has(slug)) {
+      notice("Finish or cancel the pending authorization first.");
+      authorization.querySelector<HTMLElement>("a")?.focus();
+      return;
+    }
     if (connectedToolkits.has(slug)) {
       showView("accounts");
       const matches = accounts.querySelectorAll<HTMLElement>('[data-toolkit="' + CSS.escape(slug) + '"]');
@@ -643,8 +653,12 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
       }
       showAuthorization(link, "pending");
       authorization.querySelector<HTMLElement>("a")?.focus();
-    } catch (error) { if (isOpen()) noticeError(error); }
-    finally {
+    } catch (error) {
+      if (isOpen()) {
+        authorization.hidden = false;
+        authorization.innerHTML = `<p role="alert">${h(errorMessage(error))}</p>`;
+      }
+    } finally {
       connecting = undefined;
       if (isOpen() && catalog) renderCatalog(catalog);
     }
@@ -662,9 +676,10 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
       void updatedConnectorCatalog()?.then((latest) => {
         if (isOpen() && JSON.stringify(latest) !== JSON.stringify(toolkits)) renderCatalog(latest);
       }).catch(() => {});
-    } catch {
+    } catch (error) {
       if (!isOpen()) return;
-      catalogStatus.textContent = "Could not load the Composio app catalog.";
+      catalogStatus.textContent = error instanceof ChatError && error.code !== "connector_catalog_unavailable"
+        ? errorMessage(error) : "Could not load the Composio app catalog.";
       retryCatalog.hidden = false;
     }
   }
@@ -680,6 +695,30 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string) 
     pending = status === "pending" ? link : undefined;
     authorization.innerHTML = authorizationPanel(link, status);
     authorization.hidden = false;
+    if (!pending) return;
+    const open = $<HTMLAnchorElement>("a", authorization);
+    open.onclick = () => { open.textContent = "Open again"; };
+    for (const button of authorization.querySelectorAll<HTMLButtonElement>("[data-copy-auth]")) {
+      const label = button.textContent!;
+      button.onclick = async () => {
+        const result = await copyText(button.dataset.copyAuth === "url" ? link.url : link.deviceCode!);
+        showCopyFeedback(button, result, label);
+        if (result === "failed") notice("Copy failed. Select the code or use Copy link address on the authorization link.");
+      };
+    }
+    const cancel = $<HTMLButtonElement>("[data-cancel-auth]", authorization);
+    cancel.onclick = async () => {
+      cancel.disabled = true;
+      try {
+        await api("/api/connections/link/" + segment(link.id), undefined, "DELETE");
+        if (!isOpen() || pending !== link) return;
+        pending = undefined;
+        authorization.replaceChildren();
+        authorization.hidden = true;
+        filter.focus();
+      } catch (error) { if (isOpen() && pending === link) noticeError(error); }
+      finally { cancel.disabled = false; }
+    };
     const refresh = authorization.querySelector<HTMLButtonElement>("#refresh-connections");
     if (refresh) refresh.onclick = async () => {
       refresh.disabled = true;

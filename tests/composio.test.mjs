@@ -553,7 +553,32 @@ test("Composio links, fixed-account tools, approval binding, signed triggers, an
     assert.equal((await expiredCallback).status, 409);
     assert.equal((await callback(3)).status, 400);
   } finally { mockedTime.mock.restore(); }
+
+  const cancel = await owner.connectToolkit("github");
+  await assert.rejects(observer.cancelConnectionLink(cancel.id), { status: 404 });
+  await assert.rejects(alternateOwner.cancelConnectionLink(cancel.id), { status: 404 });
+  await assert.rejects(owner.cancelConnectionLink(link.id), { status: 404 });
+  const held = holdConfirmation(4);
+  const late = callback(4);
+  await held.entered.promise;
+  try { await owner.cancelConnectionLink(cancel.id); } finally { held.release.resolve(); }
+  assert.equal((await late).status, 409);
+  assert.equal((await callback(4)).status, 400);
+  assert.deepEqual(await owner.connectionLinkStatus(cancel.id), { status: "expired" });
   assert.equal((await owner.listConnections()).length, 2);
+
+  for (const [failure, code] of [[{ cause: { code: "EAI_AGAIN" } }, "dns_failed"],
+    [{ status: 401 }, "auth_rejected"], [{ statusCode: 429 }, "rate_limited"], [{ name: "TimeoutError" }, "timeout"]]) {
+    const mock = t.mock.method(transport, "link", async () => {
+      throw Object.assign(new Error("https://example.test/?token=private&client_secret=private"), failure);
+    });
+    try {
+      const result = await fetch(base + "/v1/connections/link", { method: "POST",
+        headers: { authorization: "Bearer " + ownerToken, "content-type": "application/json" }, body: '{"toolkit":"github"}' });
+      assert.equal(result.status, 502);
+      assert.deepEqual(await result.json(), { error: "connector_" + code });
+    } finally { mock.mock.restore(); }
+  }
 });
 
 test("Composio subscription creation receipts survive an uncertain response and a server restart", async (t) => {

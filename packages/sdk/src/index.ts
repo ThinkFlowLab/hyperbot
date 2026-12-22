@@ -174,6 +174,10 @@ export class HyperbotClient {
     return this.request(`/v1/connections/link/${encodeURIComponent(id)}`);
   }
 
+  async cancelConnectionLink(id: string): Promise<void> {
+    await this.fetch(`/v1/connections/link/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
   connectToolkit(toolkit: string): Promise<ConnectionLink> {
     return this.request("/v1/connections/link", { toolkit });
   }

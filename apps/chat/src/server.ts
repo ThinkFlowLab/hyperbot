@@ -222,6 +222,10 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   });
   app.get("/api/connections", ({ localClient: client }) => client.listConnections());
   app.post<{ Body: { toolkit: string } }>("/api/connections", ({ body, localClient: client }) => client.connectToolkit(body.toolkit));
+  app.delete<Id>("/api/connections/link/:id", async ({ params, localClient: client }, reply) => {
+    await client.cancelConnectionLink(params.id);
+    return reply.code(204).send();
+  });
   app.get<Id>("/api/connections/link/:id", ({ params, localClient: client }) => client.connectionLinkStatus(params.id));
   app.get<Id>("/api/connections/:id/grants", ({ params, localClient: client }) => client.listConnectionGrants(params.id));
   app.get<Id>("/api/connections/:id/tools", ({ params, localClient: client }) => client.listConnectionTools(params.id));
