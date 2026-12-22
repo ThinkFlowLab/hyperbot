@@ -7,3 +7,4 @@ intact. A replacement links to the record it supersedes.
 - [D-001 • Verify permissions at execution](D-001-execution-grants.md)
 - [D-002 • Reuse the Agent Core goal lifecycle](D-002-native-goal-lifecycle.md) (proposed)
 - [D-003 • Attach named capability references in the platform](D-003-capability-packs.md)
+- [D-004 • Keep connector credentials on the host](D-004-connector-credentials.md)

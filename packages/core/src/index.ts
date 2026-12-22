@@ -1,3 +1,4 @@
+export { secretRedactor } from "./redact.js";
 import { createHash } from "node:crypto";
 import type { ModelBudgetGrant } from "./usage.js";
 import type { Artifact, ArtifactReference, AutomationSource, BotModel, ComputerInput, ContextStrategy, Delegation, ExecutionRequest, ExecutionResult, HostExecutionRequest, Memory, MemoryEdit,

@@ -1,6 +1,6 @@
 import { Composio } from "@composio/core";
 import { Ajv } from "ajv";
-import type { ConnectorAccount, ConnectorTransport } from "@hyperbot/core";
+import { secretRedactor, type ConnectorAccount, type ConnectorTransport } from "@hyperbot/core";
 import { publicConnectorAuthConfigId } from "@hyperbot/persistence/connector-gateway";
 
 import { catalogMetadata, toolkitCatalogFile, type CatalogToolkit } from "./catalog-cache.js";
@@ -17,8 +17,11 @@ export class ComposioSdkTransport implements ConnectorTransport {
   private authPending = new Map<string, Promise<string | undefined>>();
   private toolCatalog = new Map<string, { expiresAt: number; value: Promise<string[]> }>();
 
+  readonly redact: (text: string) => string;
+
   constructor(apiKey: string, { catalogPath }: { catalogPath?: string } = {}) {
     process.env.TELEMETRY_DISABLED ??= "true";
+    this.redact = secretRedactor([apiKey]);
     this.client = new Composio({ apiKey });
     if (catalogPath) this.catalogFile = toolkitCatalogFile(catalogPath, apiKey);
   }

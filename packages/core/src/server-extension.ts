@@ -87,6 +87,8 @@ export interface VerifiedTriggerEvent {
 }
 
 export interface ConnectorTransport {
+  /** Remove resolved credential values before returning tool text to the model. */
+  redact?(text: string): string;
   listToolkits?(options?: { fresh?: boolean }): Promise<(Pick<ConnectorToolkit, "authMode" | "keyUrl" | "authStatus"> & {
     slug: string; name: string; noAuth: boolean;
     /** Optional catalog metadata; custom transports may omit it. */

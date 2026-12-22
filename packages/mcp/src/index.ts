@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { AutomationSource } from "@hyperbot/contracts";
 import { McpLog } from "./log.js";
-import { mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
+import { secretRedactor, mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
   type ScopedToolProvider, type ToolScope } from "@hyperbot/core";
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 
@@ -156,6 +156,17 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
           entries.length ? discover!(server, entries.map(({ remote }) => remote), signal) : [],
           resourceEntries.length ? discoverResources!(server, resourceEntries.map(({ uri }) => uri), signal) : [],
         ]).catch((cause: unknown) => { throw new Error(`Could not load MCP catalog for ${server.name}`, { cause }); });
+        const auth = server.transport === "stdio" ? "" : server.authorization ?? "";
+        const redact = secretRedactor(server.transport === "stdio" ? Object.values(server.env ?? {}) :
+          [auth, auth.replace(/^\S+\s+/, ""), ...new URL(server.url).searchParams.values()]);
+        async function protect(call: () => Promise<McpCallReply>): Promise<McpCallReply> {
+          try {
+            const result = await call();
+            return { ...result, content: redact(result.content), errorCode: result.errorCode && redact(result.errorCode) };
+          } catch {
+            throw new Error("MCP request failed");
+          }
+        }
         const toolCatalog = new Map(tools.map((tool) => [tool.name, tool]));
         const resourceCatalog = new Map(resources.map((resource) => [resource.uri, resource]));
         return [
@@ -165,17 +176,17 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
             const tool = toolCatalog.get(remote);
             if (!tool || tool.parameters.type !== "object") throw new Error(`MCP catalog is missing a valid tool named ${remote}`);
             const binding = createHash("sha256").update(JSON.stringify([server, exposed, remote, effect, tool.revision])).digest("hex");
-            return { server: server.name, grants, invoke: (parameters, signal) => invoke!(server, tool, parameters, signal), offer: {
+            return { server: server.name, grants, invoke: (parameters, signal) => protect(() => invoke!(server, tool, parameters, signal)), offer: {
               binding,
-              definition: { name: exposed, version: binding.slice(0, 40), description: tool.description, parameters: tool.parameters, effect },
+              definition: { name: exposed, version: binding.slice(0, 40), description: redact(tool.description), parameters: tool.parameters, effect },
             } };
           }),
           ...resourceEntries.map(({ uri, exposed, grants }): ActiveTool => {
             const resource = resourceCatalog.get(uri);
             if (!resource) throw new Error(`MCP catalog is missing the configured resource for ${exposed}`);
             const binding = createHash("sha256").update(JSON.stringify([server, exposed, "resource", uri, resource.revision])).digest("hex");
-            return { server: server.name, grants, invoke: (_parameters, signal) => readResource!(server, resource, signal), offer: {
-              binding, definition: { name: exposed, version: binding.slice(0, 40), description: resource.description, effect: "read",
+            return { server: server.name, grants, invoke: (_parameters, signal) => protect(() => readResource!(server, resource, signal)), offer: {
+              binding, definition: { name: exposed, version: binding.slice(0, 40), description: redact(resource.description), effect: "read",
                 parameters: { type: "object", properties: {}, additionalProperties: false } },
             } };
           }),
