@@ -37,6 +37,9 @@ test("native peer search scopes grants before ranking and rechecks revisions at 
   store.claim();
   const scope = store.toolScope(dispatch.runs[0].id);
   const lookup = (query, s = scope) => groupHits(store, store, retriever, s, query, t.signal);
+  const unavailable = { searchGroupMemories() { throw new Error("offline"); } };
+  assert.deepEqual(await groupHits(store, unavailable, retriever, scope, "Kestrel", t.signal), []);
+  await assert.rejects(groupHits(store, unavailable, retriever, scope, "Kestrel", AbortSignal.abort()), { name: "AbortError" });
   const tool = new BotMemorySearch(store, store, retriever);
   const offer = tool.definitions(scope).find(t => t.definition.name === "search_bot_memory");
   const result = await tool.execute(offer, { query: "Kestrel" }, { ...scope, signal: t.signal });
@@ -87,6 +90,9 @@ test("application uses only the native Worker for opt-in decisions and peer reca
     const classify = body.messages.some(m => m.role === "system" && m.content.includes("standing decisions"));
     if (classify) extracted.push(JSON.parse(input));
     else seen.push(input.startsWith("{") ? JSON.parse(input).bot_notes : []);
+    if (classify && extracted.length === 1) {
+      return modelReply(response, body, { role: "assistant", content: "invalid" }, { id: randomUUID(), model: "fixture" });
+    }
     modelReply(response, body, { role: "assistant", content: classify ? '{"indices":[0],"aliases":{"0":["总结会","密钥","bad!"]}}' : "OK" },
       { id: randomUUID(), model: "fixture" });
   });
@@ -112,7 +118,7 @@ test("application uses only the native Worker for opt-in decisions and peer reca
   assert.equal(saved[0].createdFrom.groupId, room);
   assert.equal(saved[0].visibility, "shared");
   assert.deepEqual(saved[0].tags, ["captured", "总结会"]);
-  assert.deepEqual(extracted, [[record]]);
+  assert.deepEqual(extracted, [[record], [record]]);
   await post("清水项目复盘", b);
   assert.deepEqual(seen.at(-1), [record]);
   await client.removeGroupMember(room, "bot", a);

@@ -39,6 +39,17 @@ export function resolveNote(store: RuntimeStore, memories: MemoryStore, retrieve
 
 export async function groupHits(store: RuntimeStore, memories: MemoryStore, retriever: MemoryRetriever,
                                 scope: ToolScope, query: string, signal: AbortSignal): Promise<Memory[]> {
+  signal.throwIfAborted();
+  try {
+    return await collectGroupHits(store, memories, retriever, scope, query, signal);
+  } catch {
+    signal.throwIfAborted();
+    return [];
+  }
+}
+
+async function collectGroupHits(store: RuntimeStore, memories: MemoryStore, retriever: MemoryRetriever,
+                                scope: ToolScope, query: string, signal: AbortSignal): Promise<Memory[]> {
   const { groupId, botId } = scope;
   if ((!retriever.rankGroup && !retriever.groupReferences) || !groupId || !canRead(store, scope)) return [];
   if (retriever.groupReferences) {
@@ -80,14 +91,14 @@ export async function groupHits(store: RuntimeStore, memories: MemoryStore, retr
       if (note.botId !== botId && sharedIn(note, note.botId, groupId)) candidates.push(note);
     }
     for (const author of publishers) {
+      if (candidates.length >= 32) break;
       signal.throwIfAborted();
       const notes = memories.recallCandidates?.(author, query, 100, "shared", groupId)
         ?? memories.listMemories(author, 100, "shared");
       for (const note of notes) {
         if (sharedIn(note, author, groupId) && !candidates.some(hit => hit.id === note.id)) candidates.push(note);
-        if (candidates.length === 32) break;
+        if (candidates.length >= 32) break;
       }
-      if (candidates.length === 32) break;
     }
   }
   if (!candidates.length) return [];
