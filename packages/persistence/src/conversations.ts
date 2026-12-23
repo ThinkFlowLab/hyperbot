@@ -32,7 +32,7 @@ function decode({ attachments, sourceIds, mentionedBotIds, authorIsService, quot
     ...(routeDecision ? { routing: JSON.parse(routeDecision) as GroupRouteDecision } : {}) };
 }
 
-const privateConversations = `SELECT id, bot_id AS botId FROM conversations WHERE kind = 'private' AND bot_id = ?
+const privateConversations = `SELECT id, bot_id AS botId FROM conversations WHERE archived_at IS NULL AND kind = 'private' AND bot_id = ?
   AND owner_id = ? AND (application_id IS NULL OR application_id = ?) ORDER BY rowid DESC`;
 
 export class ConversationStore {
@@ -79,14 +79,14 @@ export class ConversationStore {
   get(id: string): ConversationDetails | undefined {
     const record = this.db.get<{ id: string; kind: ConversationDetails["kind"]; ownerId: string; workspaceId: string;
       name: string | null; botId: string | null }>(`SELECT id, kind, owner_id AS ownerId, workspace_id AS workspaceId,
-      name, bot_id AS botId FROM conversations WHERE id = ?`, id);
+      name, bot_id AS botId FROM conversations WHERE id = ? AND archived_at IS NULL`, id);
     if (!record) return undefined;
     const { kind, name, botId, ...shared } = record;
     return kind === "group" ? { ...shared, kind, name: name! } : { ...shared, kind, botId: botId! };
   }
 
   getPrivate(id: string, userId: string, applicationId: string | null): Conversation | undefined {
-    return this.db.get(`SELECT id, bot_id AS botId FROM conversations WHERE id = ? AND kind = 'private'
+    return this.db.get(`SELECT id, bot_id AS botId FROM conversations WHERE id = ? AND archived_at IS NULL AND kind = 'private'
       AND owner_id = ? AND (application_id IS NULL OR application_id = ?)`, id, userId, applicationId);
   }
 
@@ -102,7 +102,7 @@ export class ConversationStore {
         WHERE m.conversation_id = c.id AND m.author_kind = 'user' AND m.source = 'chat' AND trim(m.text) <> ''
         ORDER BY m.sequence LIMIT 1
       ) AS preview FROM conversations c
-      WHERE c.id IN (SELECT value FROM json_each(?)) AND c.kind = 'private' AND c.owner_id = ?
+      WHERE c.id IN (SELECT value FROM json_each(?)) AND c.kind = 'private' AND c.archived_at IS NULL AND c.owner_id = ?
         AND (c.application_id IS NULL OR c.application_id = ?)
         AND (? = 0 OR EXISTS (SELECT 1 FROM bots b WHERE b.id = c.bot_id AND b.owner_id = c.owner_id))
     `, JSON.stringify(ids), userId, applicationId, Number(ownedBotsOnly));

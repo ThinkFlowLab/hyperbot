@@ -45,6 +45,7 @@ flowchart TB
 | [`@hyperbot/computer-protocol`](../packages/computer-protocol) | Shared desktop input, frame and wire validation |
 | [`@hyperbot/computer`](../packages/computer) | Optional desktop host and Docker and socket adapters |
 | [`@hyperbot/composio`](../packages/composio) | Composio account-bound transport and trigger adapter |
+| [`@hyperbot/channel-telegram`](../packages/channel-telegram) | Optional Telegram Bot API adapter for paired private conversations |
 | [`@hyperbot/persistence`](../packages/persistence) | Public runtime store contract and the bundled SQLite provider, migrations, and backups |
 | [`@hyperbot/events`](../packages/events) | Profile-selected event notifications and subscription deadlines |
 | [`@hyperbot/execution`](../packages/execution) | Queue, context preparation, tool registry, and the private Agent Core state channel |

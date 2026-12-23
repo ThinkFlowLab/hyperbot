@@ -246,6 +246,16 @@ test("Bot memory preserves provenance, scopes recall and preserves manual contro
   const runtime = native.require(agentServices.runtime);
   assert.deepEqual(await runtime.rankMemory("交付模板", ["选项甲", "使用交付模板", "模板"]), [1, 2]);
   assert.deepEqual(await runtime.rankMemory("delivery archive", ["delivery", "delivery archive", "another note"]), [1, 0]);
+  const ranker = native.require(agentServices.memoryRecall);
+  const options = Array.from({ length: 6 }, (_, index) => ({ id: String(index), text: "Travel preferences", tags: [] }));
+  options.push({ id: "food", text: "I am vegetarian", tags: ["diet", "nutrition"] });
+  const dietary = await ranker.retrieveIds("dietary preferences for dinner", options);
+  assert.equal(dietary[0], "food");
+  for (const question of ["What are my preferences?", "Tell me my preferences.", "Which preference do I have?",
+    "What preferences did I set?", "What did I say about preferences?", "general preferences", "my personal preferences?"]) {
+    assert((await ranker.retrieveIds(question, options)).includes("1"));
+  }
+  assert.deepEqual(await ranker.retrieveIds("secretary", [{ id: "note", text: "secret", tags: [] }]), []);
   assert.deepEqual(await runtime.extractMemory(["I prefer titles.", "I prefer red.", "I prefer short replies."]), [0]);
 });
 

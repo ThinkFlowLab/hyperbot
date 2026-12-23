@@ -99,6 +99,18 @@ importers:
         specifier: workspace:*
         version: link:../runtime
 
+  packages/channel-telegram:
+    dependencies:
+      '@hyperbot/core':
+        specifier: workspace:*
+        version: link:../core
+      '@hyperbot/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@hyperbot/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
   packages/composio:
     dependencies:
       '@composio/core':

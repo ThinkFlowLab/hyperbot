@@ -54,14 +54,14 @@ export function registerComputerApi(app: FastifyInstance, store: RuntimeStore, c
   app.get<BotRoute>("/v1/bots/:id/computer", async (request, reply) => {
     const target = viewTarget(request);
     if (!target) return issue(reply, 404, "computer_not_found");
-    const status = computers?.describe(target.id)
+    const status = await computers?.status?.(target.id) ?? computers?.describe(target.id)
       ?? { ...target.id, state: "disabled", width: 0, height: 0, leaseExpiresAt: null, runId: null };
     if (!target.runId) return status;
     return { ...status, requiresLeaseForFrame: true, runId: target.runId,
       leaseExpiresAt: status.runId === target.runId ? status.leaseExpiresAt : null };
   });
   if (!computers) {
-    app.route<BotRoute>({ method: ["GET", "POST", "DELETE"], url: "/v1/bots/:id/computer/:action",
+    app.route<BotRoute>({ method: ["GET", "POST", "PUT", "DELETE"], url: "/v1/bots/:id/computer/:action",
       handler: async (request, reply) => owned(request) ? featureUnavailable(reply, "desktop-cua") : issue(reply, 404, "computer_not_found") });
     return;
   }
@@ -73,7 +73,9 @@ export function registerComputerApi(app: FastifyInstance, store: RuntimeStore, c
     }
     const pem = value(request.body, "pem");
     if (pem !== null && typeof pem !== "string") return issue(reply, 400, "invalid_computer_ca");
-    return perform(reply, () => computers.trust(id, pem));
+    const trust = computers.trust?.bind(computers);
+    if (!trust) return issue(reply, 404, "computer_not_found");
+    return perform(reply, () => trust(id, pem));
   });
 
   for (const operation of ["update", "erase"] as const) {

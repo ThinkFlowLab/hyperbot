@@ -15,7 +15,9 @@ export function computerBackendPlugin(env: NodeJS.ProcessEnv, apiCredentials?: r
     } else if (env.HYPERBOT_DESKTOP_IMAGE) {
       const { DockerComputerBackend } = await import("@hyperbot/computer/docker");
       host.provide(service, { backend: new DockerComputerBackend(env.HYPERBOT_DESKTOP_IMAGE, env.HYPERBOT_DOCKER_COMMAND || "docker",
-        env.HYPERBOT_DESKTOP_TRUST_DIR) });
+        env.HYPERBOT_DESKTOP_TRUST_DIR, env.HYPERBOT_DESKTOP_PROXY ? {
+          endpoint: env.HYPERBOT_DESKTOP_PROXY, hosts: env.HYPERBOT_DESKTOP_PROXY_HOSTS ?? "",
+        } : undefined) });
     } else host.provide(service, null);
   } };
 }

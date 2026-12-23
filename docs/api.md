@@ -32,6 +32,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Use | Main endpoints | SDK |
 | --- | --- | --- |
 | Health and identity | `GET /v1/health`, `/v1/capabilities`, `/v1/me` | `health`, `capabilities`, `currentUser` |
+| Private archives | `DELETE /v1/bots/:id`, `DELETE /v1/conversations/:id` | `deleteBot`, `deleteConversation` |
 | Bot profiles | `GET/POST /v1/bots`, `GET/PATCH /v1/bots/:id` | `listBots`, `createBot`, `getBot`, `updateBot` |
 | Bot model choices | `GET /v1/models` | `listModels` |
 | Conversations | `POST /v1/conversations`, `GET /v1/conversations/:id`, `/members`, `/messages` | `createConversation`, `conversationChat`, `postMessage` |
@@ -144,6 +145,14 @@ The host counts it once for the run, execution and model call. This retry
 does not repeat inference or admission. HTTP errors, including an expired
 grant or a conflicting receipt, stop the retry. If neither request reaches
 the host, the call stays unreported even when the answer was delivered.
+
+## Private archives
+
+Check for `private-chat-archive` before offering deletion. A human owner using direct access with the Bots scope can archive a personal Bot or one of its private conversations. App credentials and service accounts receive 403. A group, another owner's resource or a repeated deletion returns 404. Older storage providers can omit this capability.
+
+Both DELETE routes return a JSON receipt with `id`, `kind` and `archivedAt`. An active run or enabled automation targeting the resource returns 409 `chat_in_use`. Before archiving a Bot, revoke active Bot shares and remove the Bot from groups. Resolve pending tasks or stop them first.
+
+Archiving a Bot also archives its private conversations. Archived items disappear from lists, private history search and normal chat access. A previous creation key cannot reopen them. A new conversation needs a new key. The server retains historical runs, existing memories, artifacts and artifact shares under their own retention and authorization rules. This operation does not erase stored data. There is no restore endpoint.
 
 ## Conditional webhooks
 
@@ -343,6 +352,8 @@ A direct human owner with Bot access can call `GET /v1/bots/:id/approval-rules` 
 Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `effect` of `ask_first` or `never_ask` (`saveApprovalRule`). The server recomputes the plan, rejects stale matches with `409 approval_plan_changed` and returns the existing rule on duplicate requests. A rule applies to future calls. Resolve the current action separately. Use `DELETE /v1/bots/:id/approval-rules/:rule` (`removeApprovalRule`) to revoke a rule. Removing a Never ask grant restores manual review for unmatched calls.
 
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
+
+Pass `expectedAttempt` on a channel callback. The host checks it against the current run attempt before applying the response. A stale response returns 409 and leaves the pending action unchanged. Identical approval and clarification responses for the same action and attempt are idempotent. Gmail searches require a pending action and cannot be replayed after resolution.
 
 Files remain private to eligible callers until published to a group or explicitly shared with a scoped application and user. Use `previewArtifact` for supported text, `downloadArtifact` for full bytes, and `listInputArtifacts` to enumerate available inputs.
 
