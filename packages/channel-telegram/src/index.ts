@@ -8,9 +8,25 @@ export async function verifyUpdate(request: Request, secret: string): Promise<Up
   const given = Buffer.from(request.headers.get("x-telegram-bot-api-secret-token") ?? "");
   if (request.method !== "POST" || !/^[a-zA-Z0-9_-]{24,256}$/.test(secret)
     || given.length !== secret.length || !timingSafeEqual(given, Buffer.from(secret))) return;
-  const raw = await request.text();
-  if (raw.length > 65536) return;
-  const update = JSON.parse(raw);
+  if (!request.body || request.body.locked) return;
+  const reader = request.body.getReader();
+  let update;
+  try {
+    const bytes = new Uint8Array(65536);
+    let used = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (used + value.length > bytes.length) {
+        await reader.cancel();
+        return;
+      }
+      bytes.set(value, used);
+      used += value.length;
+    }
+    update = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, used)));
+  } catch { return; }
+  finally { reader.releaseLock(); }
   const callback = update?.callback_query;
   const message = callback ? callback.message : update?.message;
   const sender = callback ? callback.from : message?.from;
@@ -48,7 +64,8 @@ export async function send(token: string, peer: string, delivery: Delivery, sign
     const response = await transport("https://api.telegram.org/bot" + token + "/" + method, {
       method: "POST", redirect: "error", body: form, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
     });
-    if (response.ok && (await response.json() as { ok?: boolean }).ok === true) return;
+    if (!response.ok) await response.body?.cancel();
+    else if ((await response.json() as { ok?: boolean }).ok === true) return;
   } catch { /* Transport errors may contain the Bot token. */ }
   throw new Error("Telegram delivery unavailable");
 }
