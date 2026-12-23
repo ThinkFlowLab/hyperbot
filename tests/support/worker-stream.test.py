@@ -247,6 +247,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(old.system_prompt, runtime.agent_inputs(request, prior_search=True)[0])
         self.assertNotIn("current Bot memory only", old.system_prompt)
         self.assertNotEqual(old.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())
+        grant.groupId = "room"
+        prompts = {spec.system_prompt for spec in runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))}
+        for flags in (dict(prior_search=True), dict(prior_coordination=True), dict(prior_search=True, prior_coordination=True)):
+            self.assertIn(runtime.agent_inputs(request, True, **flags)[0], prompts)
 
     def test_quote_guidance_moves_to_query_without_losing_checkpoint_compatibility(self):
         from types import SimpleNamespace
@@ -264,6 +268,37 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Cite research sources.", old.system_prompt)
         self.assertIn("Use the quoted message", old.system_prompt)
 
+    async def test_open_room_choice_limits_and_failure_fallback(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from persistent_group import collective_turn
+        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], text="New request"),
+                        source=dict(authorName="M", text="New request"),
+                        messages=[dict(authorName="One", text=str(i) * 700, hidden="private") for i in range(10)])
+        model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
+        host = object()
+        with patch("model_budget.MeteredModel") as factory:
+            def result(audience, confidence="high", tools=None):
+                return SimpleNamespace(content=json.dumps(dict(intent="test", audience=audience, confidence=confidence)),
+                                       tool_calls=tools)
+            invoke = factory.return_value.invoke = AsyncMock(side_effect=[
+                result("ALL"), result("ONE"), result("ALL", "low"), SimpleNamespace(content="ALL because"),
+                result("ALL", tools=[{}]), TimeoutError(), RuntimeError("unavailable")])
+            self.assertTrue(await collective_turn(snapshot, model, host))
+            self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "room_routing"})
+            self.assertIsNone(invoke.call_args.kwargs["tools"])
+            data = json.loads(invoke.call_args.args[0][1]["content"])
+            self.assertEqual(data["members"], ["One", "Two"])
+            self.assertEqual(data["new_message"], {"from": "M", "text": "New request"})
+            self.assertEqual(len(data["history"]), 8)
+            self.assertEqual(data["history"][0], {"from": "One", "text": "2" * 500})
+            for _ in range(6):
+                self.assertFalse(await collective_turn(snapshot, model, host))
+            snapshot["openFloor"]["text"] = "x" * 8001
+            self.assertFalse(await collective_turn(snapshot, model, host))
+            self.assertEqual(invoke.await_count, 7)
+
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
         from types import SimpleNamespace
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="who are you?", memories=[],
@@ -274,7 +309,11 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query, request.input)
         self.assertIn("I am bot-b", runtime.agent_inputs(request)[1])
         grant = SimpleNamespace(groupId="group", modelConnection=None)
-        room, previous, prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        previous_group, room, previous, prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        self.assertIn("Do not invite another speaker", previous_group.system_prompt)
+        self.assertNotIn("Do not invite another speaker", system)
+        self.assertIn("recent public exchange and eligible roster", system)
+        self.assertNotIn("eligible roster", runtime.agent_inputs(request)[0])
         self.assertIn("Omit participation decisions", room.system_prompt)
         self.assertNotIn("Omit participation decisions", system)
         self.assertEqual(room.system_prompt, runtime.agent_inputs(request, True, prior_room=True)[0])

@@ -352,6 +352,8 @@ test("an application group answers without a mention and hands off to a teammate
     [second.id, "The poem sets a quiet scene."],
   ]);
   assert(!finished.messages.some(({ text }) => text === "Internal handoff context."));
+  assert(model.requests.some(history => history.some(({ role, content }) => role === "user"
+    && typeof content === "string" && content.includes('"published_draft": "Moonlight crosses the quiet river."'))));
 
   await message(page, "＠Atlas invite a comment");
   await publishedText.filter({ hasText: "The autumn light works." }).waitFor();
