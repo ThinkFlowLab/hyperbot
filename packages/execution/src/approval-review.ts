@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { approvalPlans } from "@hyperbot/core";
 import { isDeepStrictEqual } from "node:util";
 import type { ActionRequest } from "@hyperbot/contracts";
+import { approvalPlans, permissionSources } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { reviewLocal, type LocalReview, type ReviewModel, type ReviewOutcome } from "./review-evidence.js";
@@ -18,7 +18,11 @@ type Options = {
 
 export function approvalReviewer(options: Options): HyperbotPlugin {
   const rules = structuredClone(options.rules);
-  return { id: "approval-review", version: "1", requires: [persistenceServices.store], provides: [approvalPlans], activate(host) {
+  return { id: "approval-review", version: "1", requires: [persistenceServices.store], provides: [approvalPlans], contributes: [permissionSources], activate(host) {
+    host.contribute(permissionSources, ({ botId, appId }) => rules
+      .filter(rule => !("botId" in rule) || (rule.botId === botId && appId === null))
+      .map(({ tool, risk }) => ({ provider: "review", tool, risk,
+        decision: risk === "critical" ? "deny" : risk === "high" ? "manual" : "review" })));
     const store = host.require(persistenceServices.store);
     const control = new AbortController();
     const tasks = new Set<Promise<void>>();

@@ -1,5 +1,5 @@
 import type { AutomationSource } from "@hyperbot/contracts";
-import { runHookServices, type RunHookProvider, type RunHookSelection } from "@hyperbot/core";
+import { permissionSources, matchesPermission, runHookServices, type RunHookProvider, type RunHookSelection } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 
 export interface RunHookRule {
@@ -18,7 +18,7 @@ export function nativeRunHooksPlugin(rules: readonly RunHookRule[]): HyperbotPlu
   return {
     id: "agent-native-run-hooks",
     version: "1",
-    contributes: [runHookServices.policies],
+    contributes: [runHookServices.policies, permissionSources],
     activate(host) {
       if (!rules.length || rules.length > 64) throw new Error("Configure between 1 and 64 run hook rules");
       const configured = rules.map(({ guidance = [], deniedTools = [], ...scope }) => {
@@ -42,6 +42,11 @@ export function nativeRunHooksPlugin(rules: readonly RunHookRule[]): HyperbotPlu
         return selected;
       };
       host.contribute(runHookServices.policies, resolve);
+      host.contribute(permissionSources, subject => configured.filter(rule => matchesPermission(subject, rule.scope))
+        .flatMap(({ scope, deniedTools }) => deniedTools.map(tool => ({
+          provider: "hook" as const, decision: "deny" as const, tool,
+          groupId: scope.groupId, automationSource: scope.automationSource,
+        }))));
     },
   };
 }

@@ -56,6 +56,11 @@ test("native run Hooks supply scoped guidance, deny tools and invalidate a pause
     await initialClient.setBotTool(bot.id, "save_text_artifact", true);
     await initialClient.setBotTool(bot.id, "ask_user", true);
   }
+  const permissions = await initialClient.permissions();
+  assert.deepEqual(permissions.find(row => row.botId === scoped.id).rules,
+    [{ provider: "hook", decision: "deny", tool: "save_text_artifact" }]);
+  assert.equal(permissions.find(row => row.botId === other.id).rules, undefined);
+  assert(!JSON.stringify(permissions).includes(marker));
   const before = seen.length;
   const matched = await wait(initialClient, (await initialClient.createRun(scoped.id, "Deployment label", randomUUID())).id);
   assert.equal(matched.output?.trim(), marker, matched.error ?? worker.diagnostics());

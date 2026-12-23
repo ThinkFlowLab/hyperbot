@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { activatePlugins } from "../packages/runtime/dist/index.js";
-import { agentServices, toolServices } from "../packages/core/dist/index.js";
+import { agentServices, toolServices, permissionSources } from "../packages/core/dist/index.js";
 import { mcpLifecycle, mcpPlugin } from "../packages/mcp/dist/index.js";
 
 test("MCP startup isolates errors and stalled servers, hot reload revokes old bindings", { timeout: 5000 }, async t => {
@@ -33,6 +33,10 @@ test("MCP startup isolates errors and stalled servers, hot reload revokes old bi
   const control = plugins.require(mcpLifecycle);
   const provider = plugins.collect(toolServices.scoped)[0].value;
   assert.deepEqual(["good", "broken", "slow", "other"].map(control.status), ["ready", "error", "connecting", "off"]);
+  const inspect = plugins.collect(permissionSources)[0].value;
+  assert.deepEqual(inspect(scope).map(rule => rule.server), ["good"]);
+  assert.deepEqual(inspect({ ...scope, appId: "other" }), []);
+  assert.deepEqual(inspect({ ...scope, userId: "other" }), []);
   const [original] = provider.definitions(scope);
   assert.deepEqual(provider.definitions({ ...scope, userId: "other" }), []);
   assert.equal((await provider.execute(original, {}, scope)).content, "good");
@@ -59,6 +63,7 @@ test("MCP startup isolates errors and stalled servers, hot reload revokes old bi
   await control.reconcile([{ ...local, args: ["changed"] }]);
   assert.equal(control.status("local"), "needs-approval");
   assert.deepEqual(provider.definitions(scope), []);
+  assert.deepEqual(inspect(scope), []);
   await plugins.close();
   await assert.rejects(control.reconcile([good]), /closed/);
 });

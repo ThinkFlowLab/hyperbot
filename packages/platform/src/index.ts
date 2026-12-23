@@ -1,6 +1,6 @@
 import { agentPlugins, nativeAttachmentReaderPlugin, nativeReplyPacingPlugin, replyPacing, nativeWindowPlugin, nativeWindowTokens, nativeFinalization, nativeToolIterations, WorkerRuntime } from "@hyperbot/agent-core";
 import { accessServices, agentServices, automationServices, groupServices, hostExecutionProfiles, platformServices,
-  steeringServices, storageServices, toolServices } from "@hyperbot/core";
+  permissionSources, steeringServices, storageServices, toolServices } from "@hyperbot/core";
 import { localEventTransportPlugin } from "@hyperbot/events";
 import { agentStateChannelPlugin, builtinToolPlugins, createExecutionSession, executionPlugin, executionServices,
   executionToolServices, memoryCaptureRunnerPlugin, runHooksFromPlugins, toolsFromPlugins,
@@ -190,6 +190,7 @@ export async function activateHyperbotProfile(options: HyperbotProfileOptions) {
       ...toolsFromPlugins(host, { profile: true }),
       connectorToolBinding: externalBinding(connectorGateway),
       desktopManagerBinding: externalBinding(computerServices.manager),
+      permissionSources: host.collect(permissionSources).map(({ value }) => value),
       resolveRunHooks: runHooksFromPlugins(host),
       steeringPolicy: host.get(steeringServices.policy),
       scheduleRunner: host.get(automationServices.scheduleRunner),
