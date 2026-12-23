@@ -130,6 +130,7 @@ test("the model receives a progress warning after unavailable or duplicate webpa
     inputs.length = 0;
     const submission = await client.submitHostExecution({ version: 1, externalId: randomUUID(), input: "Find the report.",
       modelRoute: "fixture", model: { id: "fixture", acceptsImages: false }, toolCatalog: catalog, tools: [],
+      toolResultLimits: { inlineLimit: 8192 },
       context: { revision: "fixture-v1", history: [] } });
     const final = await client.waitForRun(submission.run.id, undefined, AbortSignal.timeout(20_000));
     assert.equal(final.output, "Stop repeated lookups.", worker.diagnostics());
