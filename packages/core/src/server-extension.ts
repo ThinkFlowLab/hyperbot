@@ -15,6 +15,8 @@ export interface AuthorizationPolicy {
 }
 
 export interface MessageRouter {
+  /** Explicit room addresses only. The host checks membership and relay policy before dispatch. */
+  addresses?(text: string, members: readonly Readonly<{ id: string; name: string }>[], author: "user" | "bot"): readonly string[];
   route(message: Readonly<ApplicationSubject & {
     groupId: string; text: string; mentionedBotIds: readonly string[]; memberBotIds: readonly string[];
     memberBots: readonly Readonly<{ id: string; name: string }>[];

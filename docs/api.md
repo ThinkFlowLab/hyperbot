@@ -283,9 +283,15 @@ const dispatch = await client.postGroupMessage(group.id, {
 }, randomUUID());
 ```
 
-Use member kind `user` for human accounts and service principals. Mention multiple bots for independent runs. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
+Use member kind `user` for human accounts and service principals. Explicitly mentioned Bots receive independent runs that can execute concurrently. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
 
-In the standard application profile, a human message without mentions runs one Bot. The router prefers the Bot whose reply was quoted, then the most recent active Bot that replied in the group, then the first Bot still in the group. A profile extension can replace this policy through `groupServices.router`. Service principals use explicit mentions to request a Bot reply.
+#### Group turns
+
+In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Use `@everyone` to ask the room to take turns. The default router also recognizes direct requests such as `大家各自说一下` and `Reviewer，怎么看？`. A round includes up to eight distinct Bots. In larger rooms, use explicit IDs to choose the participants.
+
+For an unaddressed message, the router prefers the Bot whose reply was quoted, then the most recent active Bot that replied, then the first remaining Bot. Short replies such as "yes" continue the preceding offer.
+
+A profile extension can replace the policy through `groupServices.router`. Its optional `addresses(text, members, author)` hook returns member IDs for directed steering and public invitations. A router without the hook receives no automatic Bot invitations. Service principals use explicit IDs to request a reply.
 
 In a human-started group chat, asking one Bot to hand the conversation to a teammate by name can also create a handoff. The active Bot's `delegate` tool lists eligible teammates from the group. The selected Bot replies under its own identity.
 

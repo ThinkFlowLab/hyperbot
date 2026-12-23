@@ -99,6 +99,12 @@ export class GroupStore {
     return { ...page, messages: page.messages.map(groupMessage), eventCursor };
   }
 
+  turnHistory(groupId: string, messageId: string): GroupMessage[] {
+    const history = this.before(groupId, messageId).reverse();
+    if ((this.message(groupId, messageId)?.mentionedBotIds.length ?? 0) > 1) return history;
+    return [...history, ...this.conversations.roundReplies(groupId, messageId).map(groupMessage)];
+  }
+
   before(groupId: string, messageId: string): GroupMessage[] {
     return this.conversations.before(groupId, messageId).map(groupMessage);
   }
