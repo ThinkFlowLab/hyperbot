@@ -1165,13 +1165,36 @@ lookups. Cold indexes fill incrementally. The lexical path stays available
 during warmup, on provider failure and after the 1.5 second search deadline.
 Restarting discards vectors. Use the external index adapter for larger stores.
 
-### Room decision storage
+### Native peer recall
 
-An adapter implementing `groupDecisions` opts into room ownership. It must
-enforce versioned reconciliation across recorders of the same owner and room,
-protect manual and pinned notes and reject older source messages. A lexical
-adapter must include these records even when the recorder is absent from the
-publisher list. Adapters without this capability retain publisher-bound grants.
+The application profile uses scoped SQLite search for other members' group
+decisions. A replacement can request lexical candidates by setting
+`groupCandidateSource` to `lexical` and implementing `rankGroup`. Their
+order comes from `MemoryStore.searchGroupMemories`. Other adapters fall
+back to the bounded recent candidate window. Providers receive only
+authorized peer text, tags and author Bot IDs. They return positions for
+the host to resolve. Group extraction requires an explicit capture grant,
+a group-aware Worker and transactional reconciliation. The optional
+[team profile](../examples/jiuwen-memory/team.json) replaces just the
+group extractor and review logic while keeping native retrieval.
+
+### JiuwenMemory providers
+
+The [full profile](../examples/jiuwen-memory/README.md) independently selects
+native or Jiuwen capture, persistent indexing and retrieval for personal
+and group notes. Group capture is opt-in. A provider implements
+`MemoryCapture.extractGroup` and `reviewGroup` together. The host checks
+the author's grant and commits only host-supplied evidence to the scoped
+revision journal. A memory adapter implementing `groupDecisions` opts into
+room ownership. It must enforce versioned reconciliation across recorders
+of the same owner and room, protect manual and pinned notes and reject
+older source messages. A lexical adapter must include these records even
+when the recorder is absent from the publisher list. Adapters without this
+capability retain publisher-bound grants. A trusted local plugin can synchronize an SDK library using
+`Store.memoryProjection()` and `memoryRevision()`. Its
+`MemoryRetriever.groupReferences` returns Bot IDs, note IDs and versions.
+The host validates these references again at delivery. This profile requires
+the built-in journal. See the example for LLMBots usage and optional BGE-M3.
 
 ### Local JiuwenMemory recall
 

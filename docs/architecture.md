@@ -241,7 +241,8 @@ text and tags, prioritizes distinctive terms, and breaks equal scores using
 FTS rank and revision recency. When several notes only match the same
 partial set of query terms, the native ranker abstains. Up to three peer
 references join the normal five-note budget. Only current, unexpired
-versions with a matching group grant survive the final read.
+versions with a matching group grant survive the final read. See
+[provider choices and benchmarks](../examples/jiuwen-memory/README.md).
 
 Explicit search keeps the first result and normally returns the next two in rank order. If the requested results all closely resemble the first note and cover no additional query terms, the last slot can show another ranked note. It must match both a covered term and a missing term. For this check, each note must share at least 80% of the larger token set with the first note, including tags. A one-result search and automatic recall keep their original order. This step uses the existing ranking and makes no additional provider calls.
 

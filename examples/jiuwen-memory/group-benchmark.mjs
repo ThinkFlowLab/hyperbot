@@ -12,7 +12,7 @@ import { AgentCoreMemoryRecall } from "../../packages/agent-core/dist/index.js";
 const topics = ["蓝鲸", "星河", "云杉", "猎鹰", "雪豹", "木棉", "海豚", "红枫", "灯塔", "蜻蜓"];
 const negatives = ["量子纠缠", "月球引力", "二叉树", "柠檬蛋糕", "温度换算"];
 const nativeOnly = process.env.NATIVE_ONLY === "1";
-const profile = nativeOnly ? "application" : fileURLToPath(new URL("./group.json", import.meta.url));
+const profile = nativeOnly ? "application" : fileURLToPath(new URL(process.env.JIUWEN_DURABLE ? "./full.json" : "./group.json", import.meta.url));
 
 test("same Bot pair, different group decisions", async t => {
   const { host, execution } = await activateHyperbotProfile({ profile, database: ":memory:",
