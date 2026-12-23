@@ -9,7 +9,7 @@ import { persistenceServices } from "../../packages/persistence/dist/ports.js";
 const script = fileURLToPath(new URL("./index.py", import.meta.url));
 const python = fileURLToPath(new URL("../../.venv-jiuwen/bin/python", import.meta.url));
 
-export async function openIndex(host, entry = script, durable = false, observe) {
+export async function openIndex(host, entry = script, durable = false, observe, invalidate) {
   const bge = process.env.HYPERBOT_JIUWEN_BGE_PATH;
   const child = spawn(process.env.HYPERBOT_JIUWEN_PYTHON || python, ["-I", "-X", "utf8", entry], {
     stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT,
@@ -21,9 +21,10 @@ export async function openIndex(host, entry = script, durable = false, observe) 
   function stop() {
     if (failed) return;
     failed = true;
-    child.kill();
+    invalidate?.();
+    child.kill(invalidate ? "SIGKILL" : "SIGTERM");
   }
-  child.once("close", () => { failed = true; });
+  child.once("close", () => { if (!failed) invalidate?.(); failed = true; });
   child.on("error", stop);
   child.stdin.on("error", stop);
   host.onDispose(async () => {
@@ -50,7 +51,9 @@ export async function openIndex(host, entry = script, durable = false, observe) 
     const task = tail.then(async () => {
       signal.throwIfAborted();
       if (failed) throw new Error("JiuwenMemory stopped");
-      const timeout = setTimeout(stop, payload.notes ? (bge ? 900_000 : 120_000) : bge ? 60_000 : 5000);
+      // A disposable history snapshot can be killed. A durable writer must drain its own reply.
+      if (invalidate) signal.addEventListener("abort", stop, { once: true });
+      const timeout = setTimeout(stop, invalidate ? 20_000 : payload.notes ? (bge ? 900_000 : 120_000) : bge ? 60_000 : 5000);
       try {
         child.stdin.write(JSON.stringify(payload) + "\n");
         const { value } = await lines.next();
@@ -69,7 +72,10 @@ export async function openIndex(host, entry = script, durable = false, observe) 
           !Number.isInteger(i) || i < 0 || i >= payload.texts.length)) throw new Error("Invalid JiuwenMemory reply");
         signal.throwIfAborted();
         return hits;
-      } finally { clearTimeout(timeout); }
+      } finally {
+        clearTimeout(timeout);
+        if (invalidate) signal.removeEventListener("abort", stop);
+      }
     });
     tail = task.catch(() => {}).finally(() => { pending--; });
     return task;

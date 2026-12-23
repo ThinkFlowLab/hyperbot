@@ -418,6 +418,9 @@ in recency order and uses the native order on empty results. It also ranks
 partial-word matches on the fallback path. The host still controls filtering,
 page size, session diversity and direct reads. The plugin never indexes a
 whole user's archive. A one-candidate literal match needs no reranking.
+History ranking has a 20-second deadline. Cancelling a running lookup discards
+its temporary Python index. A subsequent lookup starts a fresh helper. Run
+`node --test examples/jiuwen-memory/history.test.mjs` to exercise recovery.
 The output includes counts of searches reaching the ranker and paired
 outcomes. The process completing does not imply either quality gate passed.
 Compare first-pass results separately from any infrastructure retries.
