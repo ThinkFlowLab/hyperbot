@@ -744,6 +744,7 @@ export interface ExecutionRequest extends ContextModelInput {
   memories: string[];
   handoff?: { fromBotId: string; output: string };
   inputArtifacts?: ArtifactReference[];
+  conversationArtifacts?: ArtifactReference[];
   quotedMessage?: MessageQuote;
   tools?: ToolDefinition[];
   toolCatalog?: HostToolCatalogReference & { entries: readonly ToolCatalogEntry[] };
