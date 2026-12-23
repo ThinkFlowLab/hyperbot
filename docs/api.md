@@ -40,6 +40,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Private specialists | `GET /v1/runs/:id/summary`, existing child run endpoints | `listSubagents`, `waitForRun`, `steerRun`, `cancelRun` |
 | Memory | `GET/POST /v1/bots/:id/memories`, `PATCH /v1/bots/:id/memories/:memoryId` | `addMemory`, `listMemories`, `updateMemory`, `memoryHistory`, `deleteMemory` |
 | Temporary private memory | `POST /v1/bots/:id/memories/expiring` | `addExpiringMemory` |
+| Owner memory import | `POST /v1/bots/:id/memories/import` | `importMemories` |
 | Owner memory export | `GET /v1/bots/:id/memories/export?cursor=...` | `exportMemories` |
 | Bot memory use | `GET/PUT /v1/bots/:id/memory-use` | `memoryUse`, `setMemoryUse` |
 | Automatic Bot memory | `GET/PUT /v1/bots/:id/memory-capture` | `memoryCapture`, `setMemoryCapture` |
@@ -586,3 +587,18 @@ DELETE or `client.setBotLocation(id, null)` removes the grant. Grants are
 isolated by owner, application and Bot. Only private chats and owner schedules
 can request the saved value via `get_user_location`. The client never refreshes
 it in the background. Deletion does not erase previously delivered tool results.
+
+## Import Bot notes
+
+The Bot owner can submit `{ "notes": [{ "text": "Prefer trains", "tags": ["travel"], "visibility": "private", "pinned": false }] }`
+to `POST /v1/bots/:id/memories/import`. Send 1–100 notes, each with 1–1,000 characters
+and optional tags, visibility and pinning. Invalid items reject the whole batch with
+`400 invalid_memory`. Other callers receive `404 bot_not_found`. A disabled memory
+feature returns `503 capability_unavailable`. Providers without batch import return `501 memory_import_unavailable`.
+
+The result contains `imported` notes and zero-based `duplicates` indices. The first
+matching note wins after NFKC normalization, lowercasing and whitespace folding.
+All active Bot notes count, including earlier entries in the same transaction.
+Each new note starts its own manual revision history. The SDK also accepts ordinary
+notes from `exportMemories` and transfers only their portable fields. Group-scoped,
+expiring and structured facts cannot be imported as permanent unscoped notes.
