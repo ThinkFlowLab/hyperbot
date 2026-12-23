@@ -62,7 +62,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Usage attribution | `node --test tests/{usage,schedules,webhooks,handoff,conversation-cache}.test.mjs` | Compare daily and aggregate calls across source, child runs, rule IDs and deleted schedules. |
 | Conversation usage | `node --test tests/{conversation-cache,usage,specialist-reassignment}.test.mjs` | Include private specialist calls and denials, isolate coordinator prefix changes. |
 | Pinned connector read | `node --test tests/composio-read-acceptance.test.mjs` and `python tests/support/ci-workloads.test.py` | Check secret forwarding to the read-only job, no discovery without a pin and no change to group writes. |
-| Approval rules | `node --test tests/{approval-rules,approval-review,sqlite-baseline}.test.mjs` | Check owner isolation, restart, exact fingerprints and revocation. |
+| Approval rules | `node --test tests/{approval-rules,approval-review,sqlite-baseline}.test.mjs apps/chat/test/{approval-rules,connector-review}.test.mjs` | Check owner isolation, restart, exact fingerprints and revocation. |
 | Weekly caps | `node --test tests/{task-budget,model-caps,usage,profiles}.test.mjs` | Check all four scopes after reopening the database, on Sunday and exactly at Monday UTC. |
 | Model usage receipts | `node --test tests/usage.test.mjs` and `python tests/support/worker-stream.test.py` | Interrupt before and after the write, verify single accounting and no new inference. Preserve gaps on persistent failure. |
 | Current quota | `node --test tests/{model-caps,usage,task-budget}.test.mjs` | Check application isolation, owned Bot limits, current windows and policies without introspection. |

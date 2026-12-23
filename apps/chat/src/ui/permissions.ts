@@ -50,6 +50,36 @@ export function permissions(bots: Bot[]) {
     const row = rows.find(item => item.botId === select.value);
     list.replaceChildren();
     if (!row) { list.textContent = "No owned Bot available."; return; }
+    const policy = row.approvalSettings;
+    if (policy) {
+      const path = "/api/bots/" + segment(row.botId) + "/approval-rules";
+      const section = document.createElement("section");
+      const manual = policy.mode === "manual";
+      section.innerHTML = `<h3>Approval rules</h3><div class="permission-item">
+        <strong>${manual ? "Manual" : "Auto-review"}</strong>
+        <button type="button">Use ${manual ? "auto-review" : "manual review"}</button></div>
+        <p class="muted">Ask first takes priority. Removing a Never ask rule switches unmatched calls to manual review.</p>`;
+      list.append(section);
+      const change = async (update: () => Promise<unknown>) => {
+        select.disabled = list.inert = true;
+        try { await update(); if (active()) await refresh(); }
+        catch (error) { if (active()) noticeError(error); }
+        finally { select.disabled = list.inert = false; }
+      };
+      $("button", section).onclick = () => {
+        if (manual && !window.confirm("Review eligible calls automatically for this Bot?")) return;
+        return change(() => api(path, { mode: manual ? "auto_review" : "manual" }, "PUT"));
+      };
+      for (const rule of policy.rules) {
+        const item = document.createElement("div");
+        item.className = "permission-item";
+        item.innerHTML = `<div><strong>${rule.effect === "ask_first" ? "Ask first" : "Never ask"} · ${h(rule.tool)}</strong>
+          <p class="muted">Private · exact plan ${h(rule.fingerprint.slice(0, 12))}</p></div>
+          <button type="button" aria-label="Remove rule for ${h(rule.tool)}">Remove</button>`;
+        $("button", item).onclick = () => change(() => api(path + "/" + segment(rule.id), undefined, "DELETE"));
+        section.append(item);
+      }
+    }
     for (const [heading, items] of Object.entries(grants(row))) {
       const title = document.createElement("h3");
       title.textContent = heading + " · " + items.length;
