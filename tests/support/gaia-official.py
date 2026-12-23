@@ -130,6 +130,40 @@ def latency(rows):
             "p95_ms": timed[(95 * len(timed) - 1) // 100] if complete else None}
 
 
+class StepDiagnostics:
+    """Aggregate observed operations without exporting IDs, timestamps or text."""
+
+    def __init__(self):
+        self.steps = {kind: [] for kind in ("model", "tool", "worker_reconnect")}
+        self.incomplete = Counter()
+        self.unverified = Counter()
+
+    def observe(self, result):
+        if result["state"] == "succeeded" and not result.get("browserVerified"):
+            reason = result.get("browserDelivery")
+            allowed = ("empty", "missing", "ambiguous", "mismatch", "unavailable")
+            self.unverified[reason if reason in allowed else "unknown"] += 1
+        timings = result.get("timings")
+        if not isinstance(timings, list):
+            return
+        elapsed = result.get("elapsedMs")
+        for step in timings:
+            kind = step.get("kind") if isinstance(step, dict) else None
+            if not isinstance(kind, str) or kind not in self.steps:
+                continue
+            start, end = step.get("started_ms"), step.get("finished_ms")
+            if (type(start) is int and type(end) is int and type(elapsed) is int
+                    and 0 <= start <= end and end - start <= elapsed):
+                self.steps[kind].append({"elapsed_ms": end - start})
+            else:
+                self.incomplete[kind] += 1
+
+    def summary(self):
+        return {"step_timing": {kind: {**latency(rows), "incomplete": self.incomplete[kind]}
+                                for kind, rows in self.steps.items()},
+                "unverified_replies": self.unverified}
+
+
 def performance(rows):
     cached = total = 0
     for row in rows:
@@ -287,6 +321,7 @@ def score(directory, partial=False, attempt=1):
     levels = {level: {"correct": 0, "total": total, "finished": 0} for level, total in LEVEL_COUNTS.items()}
     states, errors, tools = Counter(), Counter(), Counter()
     failed_calls, unknown_on_success = Counter(), Counter()
+    steps = StepDiagnostics()
     failed_at = []
     research, tool_failures, delivery = Counter(), Counter(), Counter()
     web_reads = {}
@@ -314,6 +349,7 @@ def score(directory, partial=False, attempt=1):
             levels[level]["correct"] += int(correct)
             levels[level]["finished"] += 1
             states[state] += 1
+            steps.observe(result)
             if state != "succeeded":
                 error = result.get("error")
                 errors[error if error in ERROR_CODES else state] += 1
@@ -373,7 +409,7 @@ def score(directory, partial=False, attempt=1):
     correct = sum(level["correct"] for level in levels.values())
     infrastructure = {"harness_error", "interrupted", "cancelled", "timed_out"}
     scored = [row for row in rows if row["state"] not in infrastructure]
-    summary = {"efficiency": efficiency(scored), "performance": performance(scored),
+    summary = {**steps.summary(), "efficiency": efficiency(scored), "performance": performance(scored),
                "infrastructure": efficiency([row for row in rows if row["state"] in infrastructure]),
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
                "usage_gaps": Counter(row["usage_gap"] for row in scored if row["usage_gap"]),

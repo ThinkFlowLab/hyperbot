@@ -261,6 +261,18 @@ cached input by total input tokens. A missing split or zero denominator
 leaves the share unknown. A shared prompt prefix alone cannot establish
 a cache hit.
 
+Use `step_timing` in `summary.json` to compare observed model calls, tool
+executions and Worker reconnects across all receipts. Each row gives the
+count and nearest-rank p50 and p95 in milliseconds. Incomplete or invalid
+intervals count separately. A missing row in the timing store contributes
+no sample. Operations can overlap. Their durations cannot be added to
+obtain wall time or used alone to infer provider latency.
+
+For a successful run without a verified final reply, `unverified_replies`
+counts empty output, missing or ambiguous visible replies, text mismatch
+and unavailable browser checks. Older receipts without a reason count as
+unknown. These diagnostics leave the delivery and scoring checks unchanged.
+
 For example, the [December 3 scores](2026-12-03-no-computer-scores.csv)
 contain 164 scored timings after excluding one interruption. Sorting
 `elapsed_ms` gives 60,427 ms at rank 82 and 534,658 ms at rank 156.
