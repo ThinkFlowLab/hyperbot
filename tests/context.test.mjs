@@ -433,3 +433,64 @@ test("a short private reply follows the preceding assistant turn across a native
   assert.equal(await send(isolated, "好"), "已收到。");
   assert(!calls[4].some(message => message.content === "要我查一下当前 UTC 时间吗？"));
 });
+
+test("private confirmations keep the interrupted request ahead of older offers across restart", { timeout: 40_000 }, async t => {
+  const path = join(await testDirectory(t, "private-interruption-"), "state.sqlite");
+  const seed = new Store(path);
+  const bot = seed.createBot("Guide", "Answer naturally.");
+  const chat = () => seed.createConversation(bot.id, localAdmin.userId);
+  const first = chat(), second = chat(), unrelated = chat();
+  function turn(room, input, error = null) {
+    const { run } = seed.enqueue(bot.id, room.id, input, randomUUID(), localAdmin);
+    const lease = seed.claim();
+    assert.equal(lease.id, run.id);
+    if (error) seed.finish(run.id, "interrupted", null, error);
+    else seed.finish(run.id, "succeeded", "Should I send the invitations?", null);
+    seed.releaseRunLease(lease);
+    return run.id;
+  }
+  turn(first, "Cancelled task", "cancelled");
+  turn(first, "Plan a party");
+  const stopped = turn(first, "Check the shipment", "tool_outcome_unknown");
+  turn(second, "Summarize the report", "host_restarted");
+  turn(unrelated, "Private elsewhere", "worker_disconnected");
+  seed.close();
+
+  const calls = [];
+  const model = await startFakeModel(t, (body, response) => {
+    calls.push(body.messages);
+    modelReply(response, body, { role: "assistant", content: "Noted." }, { id: randomUUID(), model: "fixture" });
+  });
+  const workerToken = "interruption-worker-token-local";
+  const worker = await spawnWorker(t, workerToken, { name: "fixture", url: model.url, key: "loopback-fixture" });
+  const token = "interruption-owner-token-local";
+  const store = new Store(path);
+  const api = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    runtime: new WorkerRuntime(new URL(worker.address), workerToken), logger: false });
+  t.after(() => api.close());
+  const client = new HyperbotClient(await api.listen({ port: 0, host: "127.0.0.1" }), token);
+  for (const [room, text, request] of [[first, "ok", "Check the shipment"], [second, "继续", "Summarize the report"]]) {
+    const run = await client.sendMessage(room.id, text, randomUUID());
+    const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(12_000));
+    assert.equal(result.state, "succeeded", worker.diagnostics());
+    const messages = calls.at(-1);
+    const [prior, status, reply] = messages.slice(-3);
+    assert.equal(prior.role, "user");
+    assert.ok(prior.content.endsWith(request));
+    assert.equal(status.role, "assistant");
+    assert.match(status.content, /interrupted/i);
+    assert.equal(reply.content, text);
+    assert.doesNotMatch(JSON.stringify(messages), /Private elsewhere|Cancelled task|Continue that offer|tool_outcome_unknown|host_restarted/);
+    const saved = await client.runContext(run.id);
+    const rolling = store.rollingHistoryBefore(run, { id: "rolling-summary", version: "1" });
+    assert.deepEqual(rolling.history.map(source => source.value), saved.modelHistory.history);
+    assert.deepEqual(saved.modelHistory.history.at(-1), { input: request, output: status.content });
+    assert.equal(saved.modelHistory.history.length, room === first ? 2 : 1);
+    if (room === first) {
+      assert.match(status.content, /verify/i);
+      assert.equal(saved.fragments.at(-1).sourceId, stopped);
+      assert.deepEqual(store.previousTurns(run.id, { current: true, query: "shipment" }), []);
+    }
+  }
+  assert.equal((await client.getRun(stopped)).state, "interrupted");
+});
