@@ -68,25 +68,26 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 factory.assert_not_called()
 
     def test_group_confirmation_requires_an_adjacent_exchange_with_the_same_human_and_bot(self):
-        from conversation_followup import accepted_group_question
+        from conversation_followup import confirms_offer, adjacent_group_exchange
         from types import SimpleNamespace
         request = SimpleNamespace(input="好，继续", bot=SimpleNamespace(id="b"), handoff=None,
                                   triggerSource=None, quotedMessage=None, inputArtifacts=[])
         previous = {"authorKind": "user", "authorId": "h", "text": "Draft the release post."}
         offer = {"authorKind": "bot", "authorId": "b", "text": "Shall I write it? **Ready when you are.**"}
         snapshot = {"source": {"authorId": "h"}, "messages": [previous, offer]}
+        exchange = adjacent_group_exchange(request, snapshot)
         for phrase in ("好，继续", "可以，请继续", "yes, go ahead", "好啊", "ok"):
-            request.input = phrase
-            self.assertEqual(accepted_group_question(request, snapshot)["human_request"], previous["text"])
+            self.assertTrue(confirms_offer(phrase, exchange))
         for phrase in ("好，先不要继续", "no", "ok, stop", "好，继续吗？"):
-            request.input = phrase
-            self.assertIsNone(accepted_group_question(request, snapshot))
+            self.assertFalse(confirms_offer(phrase, exchange))
+        self.assertEqual(adjacent_group_exchange(request, snapshot)["human_request"], previous["text"])
+        self.assertFalse(confirms_offer("yes", {"your_last_reply": "Thanks!"}))
         request.input = "好啊"
         for messages in ([previous], [dict(previous, authorId="other"), offer],
-                         [previous, dict(offer, authorId="other")], [previous, dict(offer, text="Thanks!")]):
-            self.assertIsNone(accepted_group_question(request, dict(snapshot, messages=messages)))
+                         [previous, dict(offer, authorId="other")]):
+            self.assertIsNone(adjacent_group_exchange(request, dict(snapshot, messages=messages)))
         request.quotedMessage = "different question"
-        self.assertIsNone(accepted_group_question(request, snapshot))
+        self.assertIsNone(adjacent_group_exchange(request, snapshot))
 
     async def test_group_steering_queues_one_revised_reply_without_changing_direct_updates(self):
         from run_steering import HostSteeringRail
@@ -334,7 +335,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         import json
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
-        from persistent_group import collective_turn
+        from persistent_group import room_choice
         snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], text="New request"),
                         source=dict(authorName="M", text="New request"),
                         messages=[dict(authorName="One", text=str(i) * 700, hidden="private") for i in range(10)])
@@ -342,12 +343,12 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         host = object()
         with patch("model_budget.MeteredModel") as factory:
             def result(audience, confidence="high", tools=None):
-                return SimpleNamespace(content=json.dumps(dict(intent="test", audience=audience, confidence=confidence)),
+                return SimpleNamespace(content=json.dumps(dict(intent="test", participation="collective", audience=audience, confidence=confidence)),
                                        tool_calls=tools)
             invoke = factory.return_value.invoke = AsyncMock(side_effect=[
                 result("ALL"), result("ONE"), result("ALL", "low"), SimpleNamespace(content="ALL because"),
                 result("ALL", tools=[{}]), TimeoutError(), RuntimeError("unavailable")])
-            self.assertTrue(await collective_turn(snapshot, model, host))
+            self.assertEqual(await room_choice(snapshot, model, host, "One"), "ALL")
             self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "room_routing"})
             self.assertIsNone(invoke.call_args.kwargs["tools"])
             data = json.loads(invoke.call_args.args[0][1]["content"])
@@ -356,9 +357,9 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(data["history"]), 8)
             self.assertEqual(data["history"][0], {"from": "One", "text": "2" * 500})
             for _ in range(6):
-                self.assertFalse(await collective_turn(snapshot, model, host))
+                self.assertFalse(await room_choice(snapshot, model, host, "One"))
             snapshot["openFloor"]["text"] = "x" * 8001
-            self.assertFalse(await collective_turn(snapshot, model, host))
+            self.assertFalse(await room_choice(snapshot, model, host, "One"))
             self.assertEqual(invoke.await_count, 7)
 
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):

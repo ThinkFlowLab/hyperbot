@@ -56,7 +56,7 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
       assert(!body.tools?.length);
       const scope = JSON.parse(messages[1].content);
       const audience = scope.new_message.text === "Cast your votes." ? "ALL" : "ONE";
-      const content = JSON.stringify({ intent: "fixture", audience, confidence: "high" });
+      const content = JSON.stringify({ intent: "fixture", audience, confidence: "high", participation: "collective" });
       modelReply(response, body, { role: "assistant", content }, { id: "room-routing", model: body.model });
       return;
     }

@@ -37,11 +37,11 @@ from openjiuwen.harness.rails.interrupt.confirm_rail import ConfirmPayload
 from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail, RejectResult
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
 from conversation_followup import (
-    FOLLOWUP_RAIL, ConversationFollowupRail, accepted_group_question, followup_text, is_conversation_followup,
+    FOLLOWUP_RAIL, ConversationFollowupRail, confirms_offer, followup_text, is_conversation_followup, adjacent_group_exchange,
 )
 from history_prefix import history_text, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
-from persistent_group import HostGroupChat, native_message, collective_turn, JOINT_TURN, OPEN_TURN
+from persistent_group import HostGroupChat, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
@@ -80,15 +80,19 @@ class PersistentControl:
 class HostToolGate(BaseInterruptRail):
     interrupt_kind = InterruptKind.CONFIRM
 
-    def __init__(self, names, results, window, accepts_images, read_names):
+    def __init__(self, names, results, window, accepts_images, read_names, public_round=False):
         super().__init__(tool_names=names)
         self.interrupt_owner = HOST_GATE
         self.results = results
         self.window = window
         self.accepts_images = accepts_images
         self.read_names = read_names
+        self.public_round = public_round
 
     async def before_model_call(self, ctx):
+        # A silent transfer would consume the first public turn and cancel the round.
+        if self.public_round and ctx.inputs.tools:
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
         if self.read_names and ctx.inputs.messages:
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
             if notice:
@@ -710,6 +714,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     RESUME_WINDOW: confirmation is not None,
                     HOST_HISTORY: (request, spec, query, grant, confirmation is not None)},
         )
+        room_key = f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room"
         if confirmation is None:
             if group is not None:
                 snapshot = await group.snapshot()
@@ -718,21 +723,34 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     # Keep published work separate from the sender's private summary.
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
-                    if (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
+                    exchange = adjacent_group_exchange(request, snapshot)
+                    accepted = confirms_offer(request.input, exchange)
+                    context.system_prompt_addendum = ROOM_VOICE
+                    if (not accepted and snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
                             and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
                                     for t in request.tools)):
-                        joint = await collective_turn(snapshot, spec.model, host)
+                        check_offer = bool(exchange and snapshot["openFloor"]["text"] == request.input.strip())
+                        choice = await room_choice(snapshot, spec.model, host, request.bot.name, check_offer=check_offer)
+                        accepted = choice == "ACCEPT"
+                        if isinstance(choice, list) and await host.call("selectSpeakers", names=choice):
+                            return {"routed": True}
+                        joint = choice == "ALL"
                         if joint:
-                            await window.set(f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room", "all")
-                        context.system_prompt_addendum = JOINT_TURN if joint else OPEN_TURN
-                    if exchange := accepted_group_question(request, snapshot):
+                            await window.set(room_key, "all")
+                            if not request.inputArtifacts:
+                                context.extras[HOST_GATE] += (True,)
+                        context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
+                    if exchange and accepted:
+                        context.system_prompt_addendum = ROOM_VOICE + (
+                            " The human just accepted the pending offer. A request to wait for their answer "
+                            "has been satisfied. Perform the offered action now, preserving all other constraints. "
+                            "If delegating, include the actual task and facts. Ask only for a missing required choice. "
+                            "This does not grant tool permissions."
+                        )
                         query = (
-                            "The same human accepted your preceding offer. Use the facts in this exchange. "
-                            "Preserve names, identifiers and required phrases verbatim. The wait is over. "
-                            "Carry out the offered task now, without repeating "
-                            "the question or earlier steps. Ask only if a required choice remains unresolved. "
-                            "This does not grant tool permissions.\n"
-                            + json.dumps(exchange, ensure_ascii=False) + "\nCurrent reply: " + query
+                            "Previous exchange for reference:\n" + json.dumps(exchange, ensure_ascii=False)
+                            + "\nCurrent reply: " + query
+                            + "\n[The human agrees to proceed now. Give the result of the offered action.]"
                         )
                     if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:
                         position = source.mention_ids.index(request.bot.id) + 1
@@ -768,6 +786,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                                 attachment_refs=tuple(item.id for item in request.inputArtifacts))
             events = execute_persistent_request(spec, context, task)
         else:
+            if group is not None and not request.inputArtifacts and await window.get(room_key) == "all":
+                context.extras[HOST_GATE] += (True,)
             events = resume_persistent_request(spec, context, confirmation)
         control.context = context
         candidates = {}
