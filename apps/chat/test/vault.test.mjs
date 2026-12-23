@@ -81,11 +81,13 @@ test("a human owner can save, reassign, rotate and remove a login without readin
   await button("Delete login").click();
   await entry.waitFor({ state: "detached" });
   assert.deepEqual(await client.listVaultEntries(), []);
+  await page.getByLabel("Username (optional)").fill("dismissed-username");
   await page.getByLabel("Password", { exact: true }).fill("dismissed-fixture");
   await page.locator("#sheet [data-close]").click();
-  await page.locator('#sheet input[type=password]').waitFor({ state: "detached" });
+  await page.waitForFunction(() => !document.querySelector('#sheet input[type=password]'));
   await button("Chat settings").click();
   await button("Website logins").click();
   assert.equal(await page.getByLabel("Password", { exact: true }).inputValue(), "");
+  assert.equal(await page.getByLabel("Username (optional)").inputValue(), "");
   assert.equal((await page.content()).includes(token), false);
 });
