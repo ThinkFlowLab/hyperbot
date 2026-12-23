@@ -73,6 +73,32 @@ test("ambiguous subsets abstain, shared subjects and exact broad queries remain 
   assert.deepEqual(await rank("lunch"), []);
 });
 
+test("adoption keeps ordered evidence and stops at another subject, unsafe content or a stale proposal", async () => {
+  const { confirmedProposal, eligibleStatements } = await import("../packages/persistence/dist/memory-eligibility.js");
+  const now = new Date();
+  const msg = (id, text, fields) => ({ id, text, authorId: "owner", authorKind: "user", groupId: "room",
+    at: now.toISOString(), ...fields });
+  const approve = msg("c", "大家一致同意，正式按刚才的方案执行。");
+  const propose = msg("a", "我提议，白鹭项目的审批人统一由宋工负责。", { authorId: "peer" });
+  const adopt = (...prev) => confirmedProposal(approve, () => prev, id => id !== "gone");
+  assert.deepEqual(eligibleStatements(propose.text, true), []);
+  assert.deepEqual(adopt(msg("b", "没问题。"), msg("reply", "无关内容", { authorKind: "bot" }), propose), {
+    text: "团队正式约定，白鹭项目的审批人统一由宋工负责。", evidenceIds: ["a", "b", "c"],
+  });
+  assert.equal(confirmedProposal(msg("c", "那就定在周二。"), () =>
+    [msg("a", "白鹭项目验收时间定在什么时候？")], () => true).text, "团队正式约定，白鹭项目验收时间 / 那就定在周二。");
+  for (const fields of [{ authorId: "gone" }, { groupId: "other" }, { authorSubjectKind: "service" },
+    { at: new Date(+now - 901000).toISOString() }, { artifacts: [{}] }, { replyTo: {} }, { source: "webhook" },
+    { text: "建议团队使用保密方案。" }, { text: "我提议，团队停止记录，不要保存。" },
+    { text: "建议团队改用密码。" }, { text: "建议团队周三或者周四。" }]) {
+    assert.equal(adopt({ ...propose, ...fields }), undefined);
+  }
+  for (const text of ["不同意。", "接下来讨论别的项目。", "建议改成另一个方案。"]) {
+    assert.equal(adopt(msg("b", text), propose), undefined);
+  }
+  assert.equal(confirmedProposal(msg("c", "暂时就这样"), () => [propose], () => true), undefined);
+});
+
 test("late or unauthorized replacements cannot supersede a newer decision", t => {
   const store = new Store(":memory:");
   t.after(() => store.close());

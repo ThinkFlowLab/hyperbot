@@ -217,6 +217,19 @@ receive this private index.
 
 A memory source can carry a fixed group audience and a versioned fact state. Only current facts enter automatic recall. Group-specific notes stay in the granted group, including pinned greetings, full-text matches, semantic caches and tool results. Shared notes without a group retain their existing visibility.
 
+With the application profile, the native Worker can classify explicit
+standing group decisions on successful owner turns. It uses the configured
+model and existing capture budget. The writer needs explicit capture consent
+and must be the first Bot mentioned. The host verifies evidence positions
+and records [room ownership](decisions/D-006-group-decisions.md) on new
+decisions adopted by the group owner. A different authorized recorder can
+correct these decisions. The journal checks room, owner, source order,
+version and manual changes in the write transaction. Confirmed proposals
+carry chronological source message IDs. The host can inspect up to eight
+preceding messages within fifteen minutes of confirmation. The extractor
+sees a bounded statement assembled from the proposal and approval or a
+question's subject and the owner's resolution.
+
 Peer reads require an active reader and receiving Bot. The host includes
 room-owned decisions even after the recording Bot leaves. Older grants and
 other members' notes still require an active publisher. Revocation cannot
