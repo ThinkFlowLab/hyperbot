@@ -64,7 +64,7 @@ export function createDesktopHost(backend: ComputerBackend, token: string, maxAc
     const running = await backend.running();
     const implementation = backend.checkpointRevision?.();
     if (backend.checkpointRevision && implementation === undefined) throw new Error("Desktop backend revision unavailable");
-    return { running, shell: !!backend.runShell && backend.shellAvailable !== false, browser: !!backend.browser && backend.browserAvailable !== false,
+    return { running, recreate: !!backend.recreate, erase: !!backend.erase, shell: !!backend.runShell && backend.shellAvailable !== false, browser: !!backend.browser && backend.browserAvailable !== false,
       revision: desktopRevision(providerRevision, implementation ?? "") };
   });
   app.post<DesktopRoute>(`${catalog}/:id/wake`, async ({ params: { id } }, reply) =>
@@ -82,6 +82,16 @@ export function createDesktopHost(backend: ComputerBackend, token: string, maxAc
     }));
   app.post<DesktopRoute>(`${catalog}/:id/sleep`, async ({ params: { id } }, reply) =>
     onDesktop(reply, id, async () => { await backend.stop(id); return reply.code(204).send(); }));
+  for (const operation of ["recreate", "erase"] as const) {
+    app.post<DesktopRoute>(`${catalog}/:id/${operation}`, async ({ params: { id } }, reply) =>
+      onDesktop(reply, id, async signal => {
+        signal.throwIfAborted();
+        const maintain = backend[operation];
+        if (!maintain) return reply.code(404).send({ error: "computer_not_found" });
+        await maintain.call(backend, id);
+        return reply.code(204).send();
+      }));
+  }
   app.get<DesktopRoute>(`${catalog}/:id/frame`, async ({ params: { id } }, reply) =>
     onDesktop(reply, id, async (signal) => {
       const bytes = await backend.snapshot(id, signal);

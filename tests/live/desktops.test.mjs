@@ -16,6 +16,7 @@ import { localAdmin } from "../../packages/persistence/dist/access.js";
 import { createBackup, restoreBackup } from "../../packages/persistence/dist/backup.js";
 import { ComputerManager } from "../../packages/execution/dist/computers.js";
 import { Sqlite } from "../../packages/persistence/dist/database.js";
+import { DockerComputerBackend, desktopContainerName } from "../../packages/computer/dist/docker-computer.js";
 import { DockerDesktopArchives } from "../../packages/computer/dist/desktop-archives.js";
 import { RemoteComputerBackend } from "../../packages/computer/dist/remote-computer.js";
 import { ComposioProvider, readConnectorPolicy } from "../../packages/composio/dist/gateway.js";
@@ -276,6 +277,30 @@ test("HX-55 SDK and Chromium share the real desktop lease lifecycle", { timeout:
   await card.waitFor({ state: "hidden" });
   await page.getByText("Desktop returned to the Bot.", { exact: true }).nth(1).waitFor();
   assert.equal(await page.getByText("Desktop returned to the Bot.", { exact: true }).count(), 2);
+});
+
+test("desktop recreation preserves the home volume and erase removes only the target", { timeout: 90_000 }, async t => {
+  const backend = new DockerComputerBackend(image, cli);
+  const id = randomUUID();
+  const name = desktopContainerName(id);
+  const home = name + "-home";
+  t.after(() => cleanDesktop(name));
+  await backend.start(id);
+  const original = await docker("inspect", "-f", "{{.Id}}", name);
+  await docker("exec", name, "touch", "/home/desktop/probe");
+  await backend.recreate(id);
+  await assert.rejects(docker("inspect", name));
+  await docker("volume", "inspect", home);
+  await backend.start(id);
+  assert.notEqual(await docker("inspect", "-f", "{{.Id}}", name), original);
+  await docker("exec", name, "test", "-f", "/home/desktop/probe");
+  await backend.stop(id);
+  await backend.erase(id);
+  await backend.erase(id);
+  await assert.rejects(docker("volume", "inspect", home));
+  await assert.rejects(docker("network", "inspect", name + "-network"));
+  await backend.start(id);
+  await docker("exec", name, "test", "!", "-e", "/home/desktop/probe");
 });
 
 test("a direct browser download returns a receipt and writes the file to the Bot desktop", { timeout: 45_000 }, async (t) => {
