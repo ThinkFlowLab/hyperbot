@@ -516,6 +516,13 @@ export interface ToolDefinition {
 export interface ToolCatalogEntry extends Omit<ToolDefinition, "parameters" | "discovery"> {
   schemaDigest: string;
 }
+export interface BotPermissions {
+  botId: string;
+  tools: Array<Pick<ToolDefinition, "name" | "effect"> & { approval: "write" | "question" | "provider" | "none" }>;
+  location?: boolean;
+  connections?: Array<Pick<ConnectionGrant, "id" | "connectionId" | "groupId" | "tool" | "effect">
+    & { toolkit: string; constrained: boolean }>;
+}
 export interface BotTool extends ToolDefinition { enabled: boolean }
 
 export interface ActionRequest {

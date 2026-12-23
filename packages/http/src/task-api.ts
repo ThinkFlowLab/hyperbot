@@ -1,3 +1,5 @@
+import type { BotPermissions } from "@hyperbot/contracts";
+import { canGrant } from "./connection-api.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { gmailSearchTool, requestConnectorTool, isArtifactImage, maxUploadBytes } from "@hyperbot/contracts";
 import type { ActionRequest, ActionResolution, Artifact, ArtifactPreview } from "@hyperbot/contracts";
@@ -78,6 +80,31 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
         if (!result) return issue(reply, 409, "idempotency_conflict");
         return reply.code(result.created ? 201 : 200).send(result.file);
       });
+  });
+
+  app.get("/v1/permissions", async (request, reply) => {
+    const { principal } = request;
+    if (!human(principal) || !principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");
+    reply.header("Cache-Control", "no-store");
+    const definitions = registry.definitions();
+    const grants = connector && principal.scopes.includes("connections")
+      ? store.connections.list(principal.userId).filter(account => account.status === "active").flatMap(account =>
+        store.connections.grants(account.id).filter(grant => canGrant(store, request, grant.botId, grant.groupId))
+          .map(({ id, connectionId, botId, tool, groupId, effect, fixedArguments }) =>
+            ({ botId, id, connectionId, tool, groupId, effect, toolkit: account.toolkit, constrained: !!Object.keys(fixedArguments).length })))
+      : undefined;
+    return store.listBots(principal.userId).map(({ id: botId }): BotPermissions => {
+      const enabled = tools.enabled(botId);
+      return {
+        botId,
+        tools: definitions.filter(tool => enabled.has(tool.name)).map(({ name, effect }) => ({
+          name, effect, approval: effect === "write" ? "write" : effect === "user_input" ? "question"
+            : effect === "desktop" ? "provider" : "none",
+        })),
+        ...(store.features.enabled("local-tools") && { location: !!store.location(principal.userId, principal.appId, botId) }),
+        ...(grants && { connections: grants.filter(grant => grant.botId === botId).map(({ botId: _, ...item }) => item) }),
+      };
+    });
   });
 
   app.get<{ Params: { id: string } }>("/v1/bots/:id/tools", async ({ params, principal }, reply) => {

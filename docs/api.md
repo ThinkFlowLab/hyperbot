@@ -588,6 +588,15 @@ to clear it. Non-owners receive `404 bot_not_found`. The read-only
 only in authorized private owner chats and schedules. UTC remains available
 through `get_utc_time` without a saved zone.
 
+### Standing permissions
+
+`GET /v1/permissions` or `client.permissions()` lists a human caller’s owned Bots with the `bots` scope.
+The `permissions` feature advertises this read-only snapshot. Tool approval describes the default
+interaction. Providers still enforce current authorizations and review policy at dispatch.
+Location is a Boolean for the calling application. Connected accounts are user-owned and
+require the `connections` scope. Only active explicit grants visible to this principal appear.
+The response excludes coordinates, account credentials, tool schemas and fixed argument values.
+
 ### Saved location
 
 Location is off by default. A human Bot owner with the Bots scope can use

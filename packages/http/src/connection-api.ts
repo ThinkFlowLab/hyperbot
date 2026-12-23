@@ -22,6 +22,13 @@ function connectorFailure(error: unknown, fallback: string) {
   return fallback;
 }
 
+export function canGrant(store: RuntimeStore, request: FastifyRequest, botId: string, groupId: string | null) {
+  const { principal } = request;
+  return principal.scopes.includes("bots") && store.ownsBot(botId, principal.userId)
+    && (!groupId || (principal.scopes.includes("groups") && store.groups.get(groupId)?.ownerId === principal.userId
+      && store.groups.hasMember(groupId, "bot", botId)));
+}
+
 export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore, connector: ConnectorGateway,
                                       stop: (runId: string, pause?: ToolPause) => void) {
   const { connections } = store;
@@ -31,13 +38,6 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     const account = canAccess(request) && connections.account(id);
     return account && account.userId === request.principal.userId ? account : undefined;
   }
-  function canGrant(request: FastifyRequest, botId: string, groupId: string | null) {
-    const { principal } = request;
-    return principal.scopes.includes("bots") && store.ownsBot(botId, principal.userId)
-      && (!groupId || (principal.scopes.includes("groups") && store.groups.get(groupId)?.ownerId === principal.userId
-        && store.groups.hasMember(groupId, "bot", botId)));
-  }
-
   app.get<{ Querystring: { fresh?: string } }>("/v1/connectors", async (request, reply) => {
     if (!canAccess(request)) return issue(reply, 403, "scope_required");
     try { return await connector.toolkits({ fresh: request.query.fresh === "1" }); }
@@ -164,7 +164,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
 
   app.get<{ Params: { id: string } }>("/v1/connections/:id/grants", async (request, reply) => {
     if (!owned(request, request.params.id)) return issue(reply, 404, "connection_not_found");
-    return connections.grants(request.params.id).filter((grant) => canGrant(request, grant.botId, grant.groupId));
+    return connections.grants(request.params.id).filter((grant) => canGrant(store, request, grant.botId, grant.groupId));
   });
 
   app.post<{ Params: { id: string } }>("/v1/connections/:id/grants", async (request, reply) => {
@@ -178,7 +178,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
       return issue(reply, 400, "invalid_connection_grant");
     }
     if (groupId && !store.features.enabled("group-chat")) return featureUnavailable(reply, "group-chat");
-    if (!canGrant(request, botId, groupId)) return issue(reply, 404, "automation_destination_unavailable");
+    if (!canGrant(store, request, botId, groupId)) return issue(reply, 404, "automation_destination_unavailable");
     let definition;
     try {
       definition = await connector.toolDefinition(account, tool, fixed);
@@ -187,7 +187,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     }
     if (!definition) return issue(reply, 400, "connector_tool_or_arguments_not_allowed");
     if (!store.access.canUsePrincipal(request.principal, "connections") || owned(request, account.id)?.status !== "active"
-      || !canGrant(request, botId, groupId)) return issue(reply, 409, "connection_grant_unavailable");
+      || !canGrant(store, request, botId, groupId)) return issue(reply, 409, "connection_grant_unavailable");
     const grant = connections.registerGrant(account.id, botId, groupId, definition, fixed, tool);
     return grant ? reply.code(201).send(grant) : issue(reply, 409, "connection_grant_conflict");
   });
@@ -195,7 +195,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
   app.delete<{ Params: { id: string; grantId: string } }>("/v1/connections/:id/grants/:grantId", async (request, reply) => {
     const { id, grantId } = request.params;
     const grant = owned(request, id) && connections.grants(id).find((item) => item.id === grantId);
-    if (!grant || !canGrant(request, grant.botId, grant.groupId)) return issue(reply, 404, "connection_grant_not_found");
+    if (!grant || !canGrant(store, request, grant.botId, grant.groupId)) return issue(reply, 404, "connection_grant_not_found");
     const runs = store.removeConnectionGrant(id, grantId);
     if (!runs) return issue(reply, 404, "connection_grant_not_found");
     for (const { runId, pause } of runs) stop(runId, pause);
