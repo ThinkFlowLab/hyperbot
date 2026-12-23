@@ -109,7 +109,10 @@ export async function uploadAttachments(files: File[], count: number, add: (file
 export function artifactLink(artifact: Artifact, { canPublish = false, canStartTask = false, canPreview = false } = {}) {
   return `<div class="artifact">${artifactThumbnail(artifact)}<a href="/api/artifacts/${segment(artifact.id)}/download" download><span aria-hidden="true">↓</span> ${h(artifact.name)}</a>
     ${artifactPreviewButton(artifact, canPreview)}
-    ${artifact.published ? '<span class="muted">Shared</span>' : canPublish ? `<button type="button" data-cmd="publish" data-id="${h(artifact.id)}" data-run="${h(artifact.runId)}">Share with the group</button>` : ""}
+    ${artifact.published ? '<span class="muted">Shared</span>' : canPublish ? `<details class="file-actions" data-sources="share-${h(artifact.id)}">
+      <summary aria-label="File actions for ${h(artifact.name)}" title="File actions">•••</summary>
+      <button type="button" data-cmd="publish" data-id="${h(artifact.id)}" data-run="${h(artifact.runId)}">Share with the group</button>
+    </details>` : ""}
     ${canStartTask ? `<button type="button" data-cmd="task-from-artifact" data-id="${h(artifact.id)}"
       aria-label="${h(`Create task with ${artifact.name}`)}">Create task with this file</button>` : ""}</div>`;
 }

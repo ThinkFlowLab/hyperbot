@@ -217,6 +217,7 @@ test("HX-44 Chat retries only failed group publication and delivers one reply an
     await approvalCard(card(pages[0])).getByRole("button", { name: "Allow once" }).click();
     assert.equal((await finish(member, run.id)).output, conclusion(variant));
     const [artifact] = await member.listArtifacts(run.id);
+    await card(pages[0]).getByLabel(/^File actions for /).click();
     await card(pages[0]).getByRole("button", { name: "Share with the group" }).click();
     const [reply, attachment] = await eventually(async () => {
       const records = await member.listResultDeliveries(run.id);
@@ -353,6 +354,7 @@ test("HX-43 Chat and a workbench share a Bot while keeping users, groups and sam
   const task = page.locator(`[data-run-id="${chatRun.id}"]`);
   await approvalCard(task).getByRole("button", { name: "Allow once" }).click();
   assert.equal((await finish(chat, chatRun.id)).state, "succeeded");
+  await task.getByLabel(/^File actions for /).click();
   await task.getByRole("button", { name: "Share with the group" }).click();
   const publicFile = page.getByRole("button", { name: "Preview Project digest.md" }).last();
   await publicFile.click();

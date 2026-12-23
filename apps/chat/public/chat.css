@@ -300,7 +300,24 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0;
 }
 .run-header button, .artifact button { min-height: 28px; padding: 4px 7px; font-size: .76rem; }
-.run-stage { font-size: .81rem; font-weight: 700; }
+.run-card { border: 0; padding: 4px 0; }
+.run-header { justify-content: flex-start; position: relative; min-height: 32px; }
+.run-stage { font-size: .81rem; font-weight: 600; overflow-wrap: anywhere; }
+.run-stage:empty, .run-header > .actions:not(:has(button)) { display: none; }
+.run-header .status[data-state="running"] { color: var(--muted); font-weight: 400; background: none; padding: 0; }
+.run-details { margin-left: auto; }
+.run-details[open] { flex-basis: 100%; padding-bottom: 6px; }
+.run-details[open] > summary { position: absolute; top: 0; right: 0; }
+.run-header:has(.run-details[open]) { padding-right: 36px; }
+.run-details > summary, .file-actions > summary {
+  display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; cursor: pointer;
+  list-style: none; border-radius: 50%; color: var(--muted); font-size: .7rem; letter-spacing: 1px;
+}
+:is(.run-details, .file-actions) > summary::-webkit-details-marker { display: none; }
+:is(.run-details, .file-actions) > summary:is(:hover, :focus-visible), :is(.run-details, .file-actions)[open] > summary {
+  color: var(--ink); background: var(--soft);
+}
+
 .status { display: inline-flex; width: fit-content; padding: 3px 8px; border-radius: 20px; background: var(--soft); color: var(--nav-text); font-size: .76rem; font-weight: 650; }
 .status[data-state="waiting_user"], .status[data-state="waiting_computer"] { background: var(--status-pending); color: var(--pending-ink); }
 .status[data-state="succeeded"] { background: var(--status-ok); color: var(--ok-ink); }
@@ -314,6 +331,7 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .action-card .tool-name { margin-top: 5px; color: var(--muted); overflow-wrap: anywhere; font-size: .82rem; }
 .action-card pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
 details[data-sources] { margin-top: 6px; font-size: .83rem; }
+details[data-sources]:is(.run-details, .file-actions) { margin-top: 0; }
 details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .artifact { display: flex; padding: 7px 2px 0; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .83rem; overflow-wrap: anywhere; }
 .artifact a[download]:has(span) { display: inline-flex; min-width: 0; max-width: 100%; }
@@ -350,7 +368,13 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .compact #attach-files { grid-area: 4 / 1; }
 .compact #mentions { grid-area: 4 / 2; }
 .compact textarea { grid-area: 4 / -3; }
-.compact #send-message { grid-area: 4 / -2; padding: 0; }
+.compact :is(#send-message, #stop-message) { grid-area: 4 / -2; padding: 0; }
+#stop-message {
+  display: grid; place-items: center; width: 37px; height: 37px; border-radius: 50%;
+  border: none; background: var(--accent); color: var(--canvas);
+}
+#stop-message:hover { background: var(--accent-hover); }
+#stop-message::before { content: ""; width: 12px; height: 12px; border-radius: 2px; background: currentColor; }
 .composer:not(.compact) .composer-actions { padding-top: 4px; }
 #composer-files:not([hidden]) { margin: 4px 0; }
 #composer-files button { border-radius: 20px; min-height: 30px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; background: var(--soft); }
@@ -1006,6 +1030,10 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .room-turn .line.own .message-content {
   display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
 }
+.room-turn .line.own .message-content:has(> .run-card) {
+  width: 100%; max-width: 100%; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;
+}
+.room-turn .line.own .run-card .message-text { background: transparent; padding: 0; color: var(--ink); margin: 0; }
 .room-turn .own .message-content > * { grid-column: 1 / -1; min-width: 0; }
 .room-turn .own .message-content > .message-actions { grid-column: 1; }
 .room-turn .own .message-actions + :is(time, .room-activity:not([open])) { grid-column: 2; }

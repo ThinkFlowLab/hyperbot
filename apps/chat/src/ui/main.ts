@@ -645,6 +645,7 @@ function drawWorkspace(current: Thread) {
         <div id="mention-controls"></div></div>
         <div class="actions">
           <button type="submit" id="steer-message" hidden title="Adjust the current task at its next step">Steer</button>
+          <button type="button" id="stop-message" data-cmd="cancel" aria-label="Stop task" title="Stop task" hidden></button>
           <button class="primary" id="send-message" type="submit" disabled><span>Send</span> <span aria-hidden="true">↑</span></button>
         </div>
       </div></form></footer>`;
@@ -892,6 +893,20 @@ function singleGroupSpeaker(current: Thread) {
     && !run.triggerSource && (!current.mentions.size || current.mentions.has(run.botId))).length === 1;
 }
 
+function canStop(run: Run) {
+  return !isDone(run.state) && (run.state !== "queued" || !!run.triggerSource);
+}
+
+function composerStopTarget(current: Thread) {
+  const targets = [...current.runs.values()].filter(run => {
+    if (!canStop(run) || (current.mentions.size && !current.mentions.has(run.botId))) return false;
+    if (current.kind === "bot") return true;
+    const source = threadMessage(current, current.source.get(run.id) ?? "");
+    return source?.authorKind === "user" && source.authorId === overview.user.id;
+  });
+  return targets.length === 1 ? targets[0] : undefined;
+}
+
 function updateSendButton(current: Thread) {
   if (thread !== current) return;
   const composer = $<HTMLFormElement>("#composer");
@@ -901,7 +916,16 @@ function updateSendButton(current: Thread) {
   const active = [...current.runs.values()].some(run => !isDone(run.state) && !run.triggerSource
     && (!current.mentions.size || current.mentions.has(run.botId)));
   const label = $("span", send);
-  composer.classList.toggle("compact", !active);
+  const stop = $<HTMLButtonElement>("#stop-message", composer);
+  const empty = !field.value.trim() && !current.references.size && !current.quote && !current.handoff;
+  const target = empty && !field.disabled ? composerStopTarget(current) : undefined;
+  stop.hidden = !target;
+  if (target) {
+    stop.dataset.id = target.id;
+    stop.dataset.attempt = String(runAttempt(target));
+  }
+  send.hidden = !!target;
+  composer.classList.toggle("compact", !active || !!target);
   label.classList.toggle("sr-only", !active);
   send.title = active ? "Send follow-up" : "Send";
   const action = active ? "Send follow-up" : "Send";
@@ -913,6 +937,7 @@ function updateSendButton(current: Thread) {
   if (field.placeholder !== placeholder) field.placeholder = placeholder;
   send.disabled = field.disabled
     || composer.getAttribute("aria-busy") === "true" || (!field.value.trim() && !current.references.size);
+  if (target) steer.hidden = true;
   steer.disabled = steer.hidden || send.disabled || field.value.trim().length > 2000;
 }
 
@@ -1340,7 +1365,7 @@ function updateLiveStepDOM(current: Thread, runId: string) {
   const step = current.activeSteps.get(runId);
   const badge = document.querySelector<HTMLElement>(`[data-live-status="${CSS.escape(runId)}"]`);
   if (badge) {
-    badge.textContent = step ? formatActiveStepBadge(step) : labels.running;
+    badge.textContent = formatActiveStepBadge(step);
     if (step) badge.dataset.activeStep = step.category;
     else delete badge.dataset.activeStep;
   }
@@ -1399,24 +1424,31 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
   if (current.kind === "bot" && run.state === "succeeded" && !artifacts.length) return "";
   const liveStep = run.state === "running" ? current.activeSteps.get(run.id) : undefined;
   const liveMeta = liveStep ? formatActiveStepMeta(liveStep) : "";
-  return `<section class="run-card" data-run-id="${h(run.id)}"><div class="run-header">
-    <span class="run-stage">${h(current.kind === "group" ? nameOf(run.botId) : progress ?? "")}${stage ? ` <span class="muted">· ${stage}</span>` : ""}</span>
-    <span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(transferred ? "Handed off" : waiting ? "Waiting for specialist" : liveStep ? formatActiveStepBadge(liveStep) : labels[run.state])}</span>
-    <div class="actions">
+  const status = transferred ? "Handed off" : waiting ? "Waiting for specialist"
+    : run.state === "running" ? formatActiveStepBadge(liveStep) : labels[run.state];
+  const more = `
       ${has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
-      ${current.kind === "group" && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
-        ? desktopButton(run.botId, nameOf(run.botId), run.id, undefined, runAttempt(run)) : ""}
       ${owned && has("run-steering") && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
         ? `<button type="button" data-cmd="steer" data-id="${h(run.id)}">Add instruction</button>` : ""}
+      ${owned && canStop(run) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop this task</button>` : ""}
+      ${current.kind === "group" ? `<button type="button" data-cmd="artifacts" data-id="${h(run.id)}">Files</button>` : ""}`;
+  return `<section class="run-card" data-run-id="${h(run.id)}"><div class="run-header">
+    <span class="run-stage">${h(current.kind === "group" ? nameOf(run.botId) : progress ?? "")}${stage ? ` <span class="muted">· ${stage}</span>` : ""}</span>
+    <span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(status)}</span>
+    <div class="actions">
       ${owned && run.state === "queued" && !run.triggerSource ? `
         <button type="button" data-cmd="edit-queued" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Edit queued message</button>
         <button type="button" data-cmd="remove-queued" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Remove from queue</button>`
-        : owned && !isDone(run.state) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop task</button>` : ""}
+        : ""}
       ${owned && handoffEndedEarly(run) && current.retryableHandoffs.has(run.id)
         ? `<button type="button" data-cmd="retry-handoff" data-id="${h(run.id)}" data-attempt="${h(run.attempt ?? 0)}">Retry handoff</button>` : ""}
-      ${current.kind === "group" ? `<button type="button" data-cmd="artifacts" data-id="${h(run.id)}">Files</button>` : ""}
-    </div></div>
-    ${run.state === "running" ? `<p class="muted run-live-meta" data-live-meta="${h(run.id)}"${liveMeta ? "" : " hidden"}>${h(liveMeta)}</p>` : ""}
+    </div>
+    ${more.trim() ? `<details class="run-details" data-sources="task-${h(run.id)}">
+      <summary aria-label="Task details" title="Task details">•••</summary>
+      <div class="actions">${more}</div>
+      ${run.state === "running" && has("run-trajectory") ? `<p class="muted run-live-meta" data-live-meta="${h(run.id)}"${liveMeta ? "" : " hidden"}>${h(liveMeta)}</p>` : ""}
+    </details>` : ""}
+    </div>
     ${run.teamProgress ? `<p class="muted" data-team-progress>${run.teamProgress.completed} of ${run.teamProgress.total} drafts ready${run.teamProgress.unavailable ? ` · ${run.teamProgress.unavailable} unavailable` : ""}</p>` : ""}
     ${current.kind === "group" ? outputPreview(run) : ""}
     ${run.output && pending.some(({ artifactId }) => artifactId === null)

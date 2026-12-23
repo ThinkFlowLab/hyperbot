@@ -487,7 +487,11 @@ test("Chat separates steering and queued follow-ups in private and group convers
     const sent = page.waitForResponse((response) => response.url() === website + suffix && response.request().method() === "POST");
     const field = page.getByRole("textbox", { name: "Message" });
     assert.match(await field.getAttribute("placeholder"), /Steer this task/);
+    const stop = page.locator("#composer").getByRole("button", { name: "Stop task" });
+    await stop.waitFor();
+    assert.equal(await page.locator("#send-message").isVisible(), false);
     await field.fill(instruction);
+    assert.equal(await stop.isVisible(), false);
     await page.getByRole("button", { name: "Steer", exact: true }).click();
     const response = await sent;
     assert(response.ok());
@@ -1279,6 +1283,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   assert(Number.isFinite(questionPersistedAt) && questionVisibleAt >= questionPersistedAt);
   await page.reload();
   await page.getByText("What file format should I use?", { exact: true }).waitFor();
+  await page.getByLabel("Task details").click();
   await page.getByRole("button", { name: "Add instruction" }).click();
   const steering = page.getByRole("dialog", { name: "Add instruction" });
   const instruction = "Please include the verified figures.";
@@ -1632,6 +1637,9 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await message(page, "Generate a briefing");
   await page.getByRole("button", { name: "Markdown", exact: true }).click();
   await page.getByRole("region", { name: "Approval required" }).getByRole("button", { name: "Allow once" }).click();
+  await page.getByLabel("File actions for Team briefing.md").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Share with the group" }).isVisible(), false);
+  await page.getByLabel("File actions for Team briefing.md").click();
   await page.getByRole("button", { name: "Share with the group" }).waitFor();
   const group = (await peerClient.listGroups())[0];
   const { runs } = await peerClient.groupChat(group.id);
@@ -1907,6 +1915,8 @@ test("Chat shows private specialist progress across reload and one final answer"
     await page.getByText("Waiting for specialist").waitFor();
     await page.reload();
     await page.getByText(/atlas \(research\)/).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Add instruction" }).isVisible(), false);
+    await page.getByLabel("Task details").click();
     assert(await page.getByRole("button", { name: "Add instruction" }).isVisible());
   } finally { release.resolve(); }
   await page.getByText("The report is ready.", { exact: true }).waitFor();
