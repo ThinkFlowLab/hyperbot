@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
@@ -237,4 +238,16 @@ test("official GAIA pins inference credentials independently from the search key
   assert.throws(() => gaiaSettings({ ...env, DEEPSEEK_API_KEY: " " }), /search/);
   assert.throws(() => gaiaSettings({ ...env, HYPERBOT_GAIA_MODEL_URL: "https://other.example" }), /endpoint/);
   assert.throws(() => gaiaSettings({ ...env, LLMBOTS_API_KEY: "", HYPERBOT_GAIA_MODEL_URL: model.url.href }), /LLMBOTS/);
+});
+
+test("the trusted desktop job leaves time for recorded GAIA after desktop checks and Bot fundamentals", async () => {
+  const read = path => readFile(new URL(path, import.meta.url), "utf8");
+  const workflow = await read("../.github/workflows/desktops.yml");
+  const suite = await read("../apps/chat/test/gaia-100.browser.mjs");
+  const [, live, ordinary] = workflow.match(/timeout-minutes:\s*\${{\s*inputs\.run_gaia100\s*&&\s*(\d+)\s*\|\|\s*(\d+)\s*}}/);
+  const [, ms] = suite.match(/test\("GAIA-inspired Hyperbot browser workflows", \{ timeout: ([\d_]+)/);
+  // Run 51242629416 spent 19m22s before GAIA. Allow 20 minutes plus five for evidence.
+  const suiteMinutes = Math.ceil(Number(ms.replaceAll("_", "")) / 60000);
+  assert.equal(Number(ordinary), 17);
+  assert.ok(Number(live) >= 20 + suiteMinutes + 5, "job deadline can cut off GAIA or its uploads");
 });
