@@ -131,7 +131,7 @@ export function casePrompt(entry, live) {
     image: "Use the attachment reader to view the image. Respond in lowercase with the requested color or colors only.",
     web: `Use web_search and include ${entry.id} verbatim as the first word of its query. Copy the matching result's answer excerpt onto the first line and its URL onto the second. Use plain text without extra explanation. If there's no source, reply only “No verified source”.`,
     mail: "Use the already connected GMAIL_FETCH_EMAILS tool to search for the order.",
-    join: "Use the already connected GMAIL_FETCH_EMAILS tool and use the attachment reader for the catalog. Return only the requested line.",
+    join: "Use the already connected GMAIL_FETCH_EMAILS tool and use the attachment reader for the catalog. Reply with one line. Write GBP before the amount and end with two decimal digits. Replace both placeholders.\n<shipment reference> | GBP <total>",
     code: "Use save_text_artifact with format text, a standalone function declaration named solve, and no example calls. Only after approval and a successful save_text_artifact result, copy the next line verbatim as your entire final reply, including the ASCII period (U+002E). Do not paraphrase it or describe the approval.\nSaved solution.js.",
     ask: `Use ask_user with question “${entry.question}” and choices ${entry.options?.join(" and ")}. Check for a follow-up instruction sent while the question was open. If present, copy the entire instruction verbatim in your reply using this format.\nSelected: <choice> | <follow-up instruction>\nOtherwise reply only with this format.\nSelected: <choice>`,
     decline: "Use save_text_artifact. If I decline, reply only “File was declined.”",

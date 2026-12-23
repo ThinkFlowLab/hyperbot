@@ -1,5 +1,5 @@
 import { decisionArchive, filler } from "../../../tests/support/rolling-archive.mjs";
-import { inspect, submittedExecution, summaryRoute, releaseLabelRequest } from "../../../tests/support/bot-call.mjs";
+import { inspect, submittedExecution, summaryRoute, releaseLabelRequest, rebuildEvidence } from "../../../tests/support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -141,14 +141,10 @@ async function setup(t, id, { browser = false, windowTokens, registers = false, 
     if (version) plugins.push(`{ id: "agent-context", version: ${JSON.stringify(version)},
       requires: [agentServices.nativeContext], provides: [agentServices.context], activate(host) {
         const native = host.require(agentServices.nativeContext);
-        host.provide(agentServices.context, { id: native.id, version: ${JSON.stringify(version)}, reuseSummary: true,
-          async compact(...args) {
-            const result = await native.compact(...args);
-            return ${foreignSourceId ? `[...result, { kind: "source", sourceId: ${JSON.stringify(foreignSourceId)} }]` : "result"};
-          }
-        });
+        host.provide(agentServices.context, versionedContext(native, ${JSON.stringify(version)}, ${JSON.stringify(foreignSourceId)}));
       } }`);
     await writeFile(extension, `import { agentServices } from ${JSON.stringify(core)};
+import { versionedContext } from ${JSON.stringify(new URL("../../../tests/support/bot-call.mjs", import.meta.url).href)};
 import { nativeWindowPlugin } from ${JSON.stringify(nativeWindow)};
 import { modelCapsPlugin } from ${JSON.stringify(usage)};
 export default { apiVersion: 1, id: "bot-basics-live", version: "1", plugins: [${plugins}] };`);
@@ -539,7 +535,7 @@ add("HX-67", "native windows, review approval and cold continuation", { register
   assert.deepEqual(reads(), approvedReads);
 });
 
-add("HX-68", "rolling summary reuse stays in the authorized application", pressureWindow, async env => {
+add("HX-68", "rolling summary reuse stays in the authorized application", pressureWindow, async (env, t) => {
   const marker = "OWNER-HISTORY-BP47";
   env.seed([[marker, marker], ...filler(8)]);
   const first = await env.finish(await env.send("Summarize the earlier archive notes."));
@@ -579,6 +575,7 @@ add("HX-68", "rolling summary reuse stays in the authorized application", pressu
   newCalls = env.calls.length;
   const changedPolicy = await env.finish(await env.send("Summarize only the archive notes in this chat using the current strategy. Do not search other sessions."));
   const rebuilt = await env.client.runContext(changedPolicy.id);
+  if (rebuilt.fallbackFrom) t.diagnostic(JSON.stringify(rebuildEvidence(env.calls.slice(newCalls), alternative)));
   assert.deepEqual(rebuilt.strategy, { id: original.strategy.id, version: "2" });
   assert.equal(rebuilt.model?.id, alternative);
   assert(env.calls.slice(newCalls).some(call => call.kind === "compaction" && call.model === alternative && call.status === 200));

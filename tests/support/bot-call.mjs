@@ -59,3 +59,29 @@ export function summaryRoute({ defaultModelId, models }, configured) {
 export function releaseLabelRequest(stage, label) {
   return `Use only the release record in this message. Do not look up earlier releases. Return just the label, with no explanation or formatting.\n\n${stage} release record\nLabel: ${label}`;
 }
+
+export function versionedContext(native, version, foreignSourceId) {
+  // Change only the strategy identity. The route owns its budget, layout and checkpoint.
+  const policy = Object.create(native);
+  policy.version = version;
+  if (native.forModel) {
+    policy.forModel = async (...args) => versionedContext(await native.forModel(...args), version, foreignSourceId);
+  }
+  if (foreignSourceId) {
+    policy.compact = async (...args) => [
+      ...await native.compact(...args), { kind: "source", sourceId: foreignSourceId },
+    ];
+  }
+  return policy;
+}
+
+// Report the gap to the next model request, not the contents of either call.
+export function rebuildEvidence(calls, model) {
+  const count = calls.filter(call => call.kind === "compaction").length;
+  const index = calls.findLastIndex(call => call.kind === "compaction");
+  if (index < 0) return { count };
+  const last = calls[index];
+  const next = calls[index + 1];
+  return { count, expectedRoute: last.model === model, status: last.status ?? null,
+    nextCallMs: next ? next.at - last.at : null };
+}
