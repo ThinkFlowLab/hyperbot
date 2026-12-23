@@ -173,6 +173,67 @@ The Python checks cover SDK routing with a fixture and run an additional
 real encoder check when the ONNX path is set. The group benchmark
 uses the real local SDK, with synthetic records and no model calls.
 
+For the **paid** conversation-to-answer comparison, provide the real
+`LLMBOTS_API_KEY` in the environment and run
+
+```sh
+JIUWEN_E2E_REPORT=results.json node --test examples/jiuwen-memory/e2e-benchmark.mjs
+```
+
+Use `MEMORY_E2E_ARMS=native,team,jiuwen` to include the capture-only
+profile. The default compares native and persistent Jiuwen. This benchmark
+disables BGE and session search for all arms.
+
+Each strategy starts with a new database, API and Worker. Six turns test
+automatic writes and corrections. The runner waits for the capture queue,
+stops both processes, inserts 34 neutral messages per room through the
+offline store to move evidence beyond the 32-message group history, and
+restarts. Eight separate questions measure delivered answers, including
+cross-Bot access, private and group isolation and deletion. Session search
+is disabled. The report separates stored values, queue attempts, answer
+correctness and elapsed times. A successful test process means the evaluation
+finished. Inspect the individual scores in the report.
+
+Run the additional paid comparison with the same model settings:
+
+```sh
+GROUP_DECISION_PROBES=1 MEMORY_E2E_ARMS=native,team,jiuwen JIUWEN_E2E_REPORT=decisions.json node --test examples/jiuwen-memory/e2e-benchmark.mjs
+```
+
+This suite checks six delivered answers after restart, including recorder
+departure, a cross-recorder correction, confirmation of a proposal, wrong
+room, an unconfirmed proposal and a private read. A third Bot asks the
+questions. The same human owns the rooms and recording Bots. Write checks
+require the prior value to disappear from both recorders after a correction.
+
+## Offline group diagnostics
+
+Run from the repository root after building. Set `NATIVE_ONLY=1` for the
+built-in index alone. The following comparisons include the persistent SDK.
+The fixture key satisfies the full profile's activation check. No extraction
+occurs on manually inserted records.
+
+```sh
+LLMBOTS_API_KEY=fixture JIUWEN_DURABLE=1 GROUP_REPORT=rooms.json node examples/jiuwen-memory/group-benchmark.mjs
+GROUP_STRESS_REPORT=stress.json node examples/jiuwen-memory/group-stress.mjs
+GROUP_LANGUAGE_PROBES=1 GROUP_STRESS_REPORT=language.json node examples/jiuwen-memory/group-stress.mjs
+```
+
+The stress set has two rooms, two publishers, a reader, and 140 newer
+distractors per room. It checks direct and alias lookups, complete
+two-publisher coverage and empty results for negative probes. The separate
+language set checks natural questions, paraphrases and missing facts. Both
+measure retrieval only. Positive results count coverage even when extra
+notes appear. A negative probe passes only if the result is empty. The
+runner also records cross-room returns and exceptions.
+
+For a **paid** tag ablation, add `GROUP_GENERATE_TAGS=1` to the language
+command and supply a real `LLMBOTS_API_KEY`. It sends the 16 synthetic
+statements to the native classifier in four batches without questions or
+labels. Both indexes receive the same notes and any generated tags. Missing
+tags leave a note unchanged. Check `tagBatchErrors` and `taggedNotes`.
+This diagnostic bypasses automatic capture consent and conflict checks by
+seeding an isolated in-memory test store.
 
 ## Earlier retrieval-only experiments
 
@@ -292,3 +353,79 @@ and feature settings. Both extensions provide the same service.
   Python environment prevents profile activation. At runtime, the host skips
   the SDK results on errors or after 1.5 seconds. Hybrid retains BM25, while
   standalone retains pins. Restart the host after a child process failure.
+
+### Compare recall
+
+For a local comparison without generation, run the following command. This uses
+the real Agent Core ranking Worker with the repository's 50 synthetic facts
+stored verbatim without aliases.
+
+```sh
+JIUWEN_REPORT=untagged.json node examples/jiuwen-memory/benchmark.mjs
+```
+
+For the [200-case live suite](../../docs/memory-evaluation.md), configure the
+usual trusted provider credential. This command makes paid extraction and
+review requests. It reuses the same captured originals and tags for all three
+retrievers. The existing suite's gate continues to evaluate the native strategy.
+
+```sh
+MEMORY_REPORT=native.json JIUWEN_REPORT=compare.json node --test tests/live/memory-benchmark.mjs
+```
+
+The comparison measures the 30 paraphrases and 15 unrelated probes from the
+suite plus 20 direct Chinese lookups. A positive passes if the expected
+original appears in the first five notes. An unrelated probe passes on an
+empty result. Miss IDs start at one within each group. Latency includes
+candidate selection and retrieval, with a different run ID per probe.
+Startup and first index construction are measured separately. The comparison
+does not score generated answers or test a separate long-term storage engine.
+
+## LongMemEval_S
+
+Use the pinned corpus and judge files described in
+[Memory evaluation](../../docs/memory-evaluation.md#longmemeval_s).
+Both commands respect `HYPERBOT_JIUWEN_BGE_PATH`. Run with the variable
+unset for the hashing baseline and set it for BGE. Choose different report
+paths for each run. The native arm ignores this setting. For ONNX, the
+history report includes the number of texts encoded on cache misses
+and the number of query vectors requested by the SDK.
+
+**Private history question answering** uses the repository's 84-question
+stratified sample, including 12 abstentions. Supply the trusted model credential.
+This command makes paid calls for both generation and judgment. Append
+`full` for two 500-question runs.
+
+```sh
+LONG_HISTORY_REPORT=history.json node examples/jiuwen-memory/long-history.mjs /path/to/inputs
+```
+
+The two profiles start with the same timestamped transcripts, no saved notes
+and no evidence labels. The application profile uses the default search order.
+The history profile supplies `sessionRanker` from `@hyperbot/session-search`.
+The SDK ranks scoped previews returned by Hyperbot for earlier private chats.
+On literal searches it promotes up to five matches, retains remaining previews
+in recency order and uses the native order on empty results. It also ranks
+partial-word matches on the fallback path. The host still controls filtering,
+page size, session diversity and direct reads. The plugin never indexes a
+whole user's archive. A one-candidate literal match needs no reranking.
+The output includes counts of searches reaching the ranker and paired
+outcomes. The process completing does not imply either quality gate passed.
+Compare first-pass results separately from any infrastructure retries.
+
+**Private note retrieval** uses the persistent full profile and the ordinary
+Agent Core BM25 retriever on the same local notes. It needs no model account.
+
+```sh
+LONG_RECALL_REPORT=recall.json node examples/jiuwen-memory/long-recall.mjs /path/to/inputs
+```
+
+This diagnostic uses the 72 answerable cases from that sample. One turn
+pair becomes one note, with date, user text and assistant text together
+limited to 1,000 characters. There is no extraction, tagging or generated
+answer. A hit means that the retrieved turn belongs to a labeled evidence
+session. It need not contain the answer. Top 1 and any of the top 5 measure
+whether at least one evidence session is present. All 5 measures whether
+the first five notes cover every evidence session. The native candidate
+window and the SDK's persistent index retain their respective defaults.
+These are private-history tests. They do not measure group sharing.

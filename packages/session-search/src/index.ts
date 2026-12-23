@@ -1,14 +1,18 @@
 import { recoveryDrafts } from "./experience.js";
-import { search } from "./rank.js";
+import { search, type SessionRanker } from "./rank.js";
 import { agentServices, toolServices, type ScopedToolProvider } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
-import type { HyperbotPlugin } from "@hyperbot/runtime";
+import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
+
+export type { SessionRanker };
+export const sessionRanker = pluginService<SessionRanker>("session-history-ranker");
 
 export const sessionSearchPlugin: HyperbotPlugin = {
-  id: "session-search", version: "1", requires: [persistenceServices.store], optional: [agentServices.runtime], contributes: [toolServices.scoped],
+  id: "session-search", version: "1", requires: [persistenceServices.store], optional: [agentServices.runtime, sessionRanker], contributes: [toolServices.scoped],
   activate(host) {
     const store = host.require(persistenceServices.store);
     const runtime = host.get(agentServices.runtime);
+    const ranker = host.get(sessionRanker);
     const provider: ScopedToolProvider = {
       definitions(scope) {
         if (!store.memoryEnabled(scope.botId) || !scope.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution) return [];
@@ -34,7 +38,7 @@ export const sessionSearchPlugin: HyperbotPlugin = {
         const result = tool.definition.name === "search_sessions"
           ? await search(store.previousTurns.bind(store), runtime, context.runId,
             { current, query: String(args.query ?? ""), ...Object.fromEntries(["tool", "since", "until", "session"]
-              .filter(key => typeof args[key] === "string").map(key => [key, args[key]])) }, context.signal, Number(args.offset ?? 0), Number(args.limit ?? 12))
+              .filter(key => typeof args[key] === "string").map(key => [key, args[key]])) }, context.signal, Number(args.offset ?? 0), Number(args.limit ?? 12), ranker)
           : { turns: store.previousTurns(context.runId, { current, id: String(args.id), offset: Number(args.offset ?? 0) }) };
         return { content: JSON.stringify({ ...result, ...(!!args.tool && { recoveryDrafts: recoveryDrafts(result.turns) }) }) };
       },

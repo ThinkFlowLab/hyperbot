@@ -96,3 +96,59 @@ test("prior chat previews keep later sessions and matching evidence within the i
   const rest = historyPage(matches, "delivery", page.next_offset, false, 50);
   assert.deepEqual([...page.turns, ...rest.turns], matches);
 });
+
+test("optional history ranking preserves the authorized page and excludes stale turns", async t => {
+  const { sessionRanker } = await import("../packages/session-search/dist/index.js");
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  function add(botId, text) {
+    const chat = store.createConversation(botId, localAdmin.userId);
+    const { run } = store.enqueue(botId, chat.id, text, randomUUID(), localAdmin);
+    const lease = store.claim();
+    store.finish(run.id, "succeeded", "Noted.", null);
+    store.releaseRunLease(lease);
+    return run;
+  }
+  const bot = store.createBot("Guide", "Assist.").id;
+  const first = add(bot, "Bicycle trip one");
+  const second = add(bot, "Bicycle trip two");
+  add(store.createBot("Other", "Assist.").id, "Bicycle trip hidden");
+  const chat = store.createConversation(bot, localAdmin.userId);
+  const { run } = store.enqueue(bot, chat.id, "Recall trips", randomUUID(), localAdmin);
+  store.claim();
+  let provider, calls = 0, revoked = false;
+  const ranker = async (query, docs, signal, runId) => {
+    calls++;
+    assert.equal(query, "bicycle");
+    assert.equal(runId, run.id);
+    assert.deepEqual(docs, ["Bicycle trip two\nNoted.", "Bicycle trip one\nNoted."]);
+    if (revoked) store.setMemoryEnabled(bot, false);
+    return [1, 200, -1, 1, NaN];
+  };
+  sessionSearchPlugin.activate({ require: () => store, get: k => k === sessionRanker ? ranker : undefined,
+    contribute: (_, p) => { provider = p; } });
+  const tool = provider.definitions(store.toolScope(run.id)).find(x => x.binding === "search_sessions");
+  const ask = async args => JSON.parse((await provider.execute(tool, args, { runId: run.id, signal: t.signal })).content);
+  const page = await ask({ query: "bicycle", limit: 1 });
+  assert.equal(page.turns[0].id, first.id);
+  const next = await ask({ query: "bicycle", offset: page.next_offset });
+  assert.deepEqual(next.turns.map(x => x.id), [second.id]);
+  await ask({ session: page.turns[0].session });
+  await ask({ query: "bicycle", scope: "current" });
+  assert.equal(calls, 2);
+  revoked = true;
+  assert.deepEqual((await ask({ query: "bicycle" })).turns, []);
+  assert.equal(calls, 3);
+});
+
+test("failed ranker rechecks access before native fallback and respects cancellation", async () => {
+  const { search } = await import("../packages/session-search/dist/rank.js");
+  const matches = ["a","b"].map(id => ({ id, input: "blue", output: id, session: id }));
+  let authorized = matches;
+  const controller = new AbortController();
+  const ask = rank => search(() => authorized, undefined, "run", { query: "blue" }, controller.signal, 0, 12, rank);
+  assert.deepEqual((await ask(async () => [])).turns, matches);
+  assert.deepEqual((await ask(async () => { authorized = []; throw new Error("offline"); })).turns, []);
+  authorized = matches;
+  await assert.rejects(ask(async () => { controller.abort(); return [1]; }), { name: "AbortError" });
+});
