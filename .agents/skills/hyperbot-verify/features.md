@@ -19,6 +19,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
 | Chat memory import | `node --test apps/chat/test/private-settings.test.mjs` | Preview inert bullets and exports, edit long notes, and save selected notes only. |
 | Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, status filters, failed saves, counts and memory editor visibility. |
+| Private time zone | `node --test tests/{time-zone,location,sqlite-baseline}.test.mjs` | Check app and owner boundaries, DST changes, revocation and upgrades. |
 | Memory batch import | `node --test tests/memory-import.test.mjs` | Exercise owner checks, disabled storage, round trips, normalized duplicates and rollback. |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
 | Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |

@@ -108,6 +108,8 @@ listBotShares(id: string): Promise<BotShare[]>;
 revokeBotShare(id: string, shareId: string): Promise<void>;
 updateBot(botId: string, edit: BotEdit): Promise<Bot>;
 botAvatar(botId: string, groupId?: string): Promise<Response>;
+botTimeZone(botId: string): Promise<string | null>;
+setBotTimeZone(botId: string, timeZone: string | null): Promise<void>;
 botLocation(botId: string): Promise<SavedLocation | null>;
 setBotLocation(botId: string, location: LocationInput | null): Promise<void>;
 listBotTools(botId: string, signal?: AbortSignal): Promise<BotTool[]>;
