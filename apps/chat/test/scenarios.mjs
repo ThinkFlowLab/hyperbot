@@ -37,7 +37,10 @@ async function attach(page, files) {
 }
 async function sheet(page, entry, title = entry) {
   if (entry === "Connected apps") await button(page, "Chat settings").click();
-  await button(page, entry).click();
+  if (entry === "New Bot" || entry === "New group") {
+    await button(page, "Create").click();
+    await page.getByRole("menuitem", { name: entry }).click();
+  } else await button(page, entry).click();
   const opened = dialog(page, title);
   await opened.waitFor();
   return opened;
@@ -823,6 +826,7 @@ scenario("70-catalog-background-refresh", "Cached apps stay searchable until a f
   assert.deepEqual(await shown(), ["slack"]);
 }, { ...linked, ...signIn });
 scenario("71-navigation-search", "Navigation search filters Bots and groups and Enter opens one match", async (page) => {
+  await button(page, "Search conversations").click();
   const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
   await search.fill("editorial");
   await button(page, "Atlas").waitFor({ state: "hidden" });
@@ -832,6 +836,7 @@ scenario("71-navigation-search", "Navigation search filters Bots and groups and 
   await button(page, "Atlas").waitFor();
 }, group);
 scenario("72-navigation-empty", "Navigation search provides an empty state and can be cleared", async (page) => {
+  await button(page, "Search conversations").click();
   const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
   await search.fill("no match");
   await text(page, "No matching Bots or groups.").waitFor();
@@ -1278,6 +1283,7 @@ scenario("94-sidebar-organize", "Pin, section, hide and restore stay local and s
   assert(await button(page, "Atlas").isHidden());
   const section = page.locator("#nav-items section").filter({ hasText: "My team" });
   await button(section, "Editorial team").waitFor();
+  await button(page, "Search conversations").click();
   const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
   await search.fill("atlas");
   await act("Atlas", "Show in sidebar");
@@ -1291,3 +1297,23 @@ scenario("94-sidebar-organize", "Pin, section, hide and restore stay local and s
   assert.equal(await first.getAttribute("aria-label"), "Quill");
   await select(page, "Quill");
 }, group);
+
+scenario("95-compact-navigation", "Search restores focus and Create respects omitted groups", async page => {
+  const toggle = button(page, "Search conversations");
+  const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
+  assert(await search.isHidden());
+  await toggle.click();
+  assert(await search.evaluate(node => document.activeElement === node));
+  await search.fill("Quill");
+  await search.press("Escape");
+  assert(await search.isHidden());
+  assert(await toggle.evaluate(node => document.activeElement === node));
+  await button(page, "Atlas").waitFor();
+  await toggle.click();
+  await button(page, "Create").click();
+  assert(await search.isHidden());
+  await page.getByRole("menuitem", { name: "New Bot" }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "New group" }).count(), 0);
+  await page.keyboard.press("Escape");
+  assert(await button(page, "Create").evaluate(node => document.activeElement === node));
+}, { disable: "group-chat" });
