@@ -567,7 +567,7 @@ test("task workbench and chat continue the same authorized Agent Core run across
     await chatPage.reload();
     assert.equal((await staleSnapshot.promise).run.attempt, 0);
     await sdk.retryHandoff(childId, randomUUID(), 0);
-    await childCard.getByText("Running", { exact: true }).waitFor();
+    await childCard.locator('.status[data-state="running"]').waitFor();
     model.releaseHandoffFailure();
     await childCard.getByText("Execution failed", { exact: true }).waitFor();
   } finally {
