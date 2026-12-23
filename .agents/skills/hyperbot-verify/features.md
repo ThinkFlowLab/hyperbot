@@ -8,6 +8,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify filtered app search, matching-account confirmation, private approval, scope loss, automation and group rejection. |
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
+| Composer actions | `HYPERBOT_BROWSER_CASE=97- node --test apps/chat/test/scenarios.test.mjs` | Check upload, handoff eligibility, keyboard navigation, dismissal and focus at 320px. |
 | Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Check visible message position before and after paging, delayed images and streaming. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
 | Sidebar previews | `HYPERBOT_BROWSER_CASE='18-\|19-\|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |

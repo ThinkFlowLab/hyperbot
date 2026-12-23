@@ -576,6 +576,7 @@ function exampleCards() {
 }
 
 function emptyWorkspace() {
+  dismissNavigationMenu();
   $("#workspace").innerHTML = `<header class="workspace-heading"><button class="icon-button mobile-nav" data-cmd="navigation" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false">☰</button><h1>Chat</h1></header>
     <div class="empty welcome">${brand}<h2>Start a conversation</h2>
       <p>${has("direct-runs") ? "Create a Bot and tell it how you want it to help." : "Create a group to bring your team together."}</p>
@@ -692,6 +693,7 @@ function applyHistory(current: Thread, mode: "push" | "replace") {
 }
 
 function drawWorkspace(current: Thread) {
+  dismissNavigationMenu();
   $("#workspace").innerHTML = `<header class="workspace-heading"><div class="workspace-name">
     <button class="icon-button mobile-nav" type="button" data-cmd="navigation" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false">☰</button>
     ${threadAvatar(current)}<div class="workspace-title"><h1 title="${h(current.name)}">${h(current.name)}</h1><span id="connection-state" class="muted" data-status="reconnecting">Connecting</span></div></div>
@@ -702,8 +704,8 @@ function drawWorkspace(current: Thread) {
       <textarea name="input" id="message-text" rows="1" disabled maxlength="${hostExecutionInputLimit}" aria-label="Message" placeholder="${current.kind === "bot" ? "Message " + h(current.name) : "Message the group"}"></textarea>
       <div id="composer-files" class="actions" hidden></div>
       <div class="composer-actions"><div class="actions">
-        ${has("artifact-uploads") ? `<input id="attachment-picker" type="file" multiple hidden>
-          <button id="attach-files" type="button" aria-label="Attach files" title="Attach files" disabled><span aria-hidden="true">+</span></button>` : ""}
+        ${has("artifact-uploads") ? '<input id="attachment-picker" type="file" multiple hidden>' : ""}
+        <button id="attach-files" type="button" hidden disabled><span aria-hidden="true">+</span></button>
         <div id="mention-controls"></div></div>
         <div class="actions">
           <button type="submit" id="steer-message" hidden title="Adjust the current task at its next step">Steer</button>
@@ -738,8 +740,17 @@ function drawWorkspace(current: Thread) {
     }
   };
   const picker = composer.querySelector<HTMLInputElement>("#attachment-picker");
+  const button = $<HTMLButtonElement>("#attach-files", composer);
+  button.onclick = () => {
+    const handoff = composer.querySelector<HTMLSelectElement>("#handoff");
+    if (!handoff) return picker?.click();
+    showNavigationMenu(button, [
+      ...(picker ? [{ label: "Attach files", run: () => picker.click() }] : []),
+      { label: "Handoff Bot", run: () => handoff.focus() },
+    ]);
+  };
+  syncComposerActions();
   if (picker) {
-    const button = $<HTMLButtonElement>("#attach-files", composer);
     const addFiles = (files: File[]) => {
       if (!files.length || button.disabled) return;
       void runComposerOperation(async () => {
@@ -759,13 +770,12 @@ function drawWorkspace(current: Thread) {
         } finally {
           current.upload = undefined;
           button.disabled = false;
-          button.setAttribute("aria-label", "Attach files");
+          if (current === thread) syncComposerActions();
           $("span", button).textContent = "+";
           button.style.removeProperty("width");
         }
       });
     };
-    button.onclick = () => picker.click();
     picker.onchange = () => {
       const files = Array.from(picker.files ?? []);
       picker.value = "";
@@ -904,13 +914,24 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   };
 }
 
+function syncComposerActions() {
+  const button = $<HTMLButtonElement>("#attach-files");
+  const handoff = !!document.querySelector("#handoff");
+  if (button.hasAttribute("aria-expanded")) dismissNavigationMenu();
+  button.hidden = !handoff && !has("artifact-uploads");
+  if (handoff) button.setAttribute("aria-haspopup", "menu");
+  else button.removeAttribute("aria-haspopup");
+  button.title = handoff ? "Message actions" : "Attach files";
+  if (!thread?.upload) button.setAttribute("aria-label", button.title);
+}
+
 function drawMentions(current: Thread) {
   const node = $("#mention-controls");
   drawReferences(current);
   if (current.kind !== "group") return;
   const items = current.members.filter(({ kind }) => kind === "bot");
   node.toggleAttribute("data-bots", !!items.length);
-  if (!items.length) { node.innerHTML = ""; return; }
+  if (!items.length) { node.innerHTML = ""; syncComposerActions(); return; }
   const popup = node.querySelector<HTMLElement>("#mention-suggestions");
   const currentItems = items.filter(({ id }) => current.mentions.has(id));
   const canHandoff = has("bot-handoff") && currentItems.length === 1 && items.length > 1;
@@ -918,6 +939,7 @@ function drawMentions(current: Thread) {
     `<button type="button" data-unmention="${h(id)}" aria-label="Remove mention of ${h(name)}">@${h(name)} <span aria-hidden="true">×</span></button>`).join("")}
     ${canHandoff ? `<label class="handoff-select">Handoff Bot <select id="handoff"><option value="">None</option>${choiceOptions(items
       .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}</div>` : "";
+  syncComposerActions();
   if (popup) node.prepend(popup);
   for (const chip of node.querySelectorAll<HTMLButtonElement>("[data-unmention]")) {
     chip.onclick = () => {
@@ -1787,7 +1809,7 @@ async function showGroupFiles(current: Thread) {
   if (attach) attach.onclick = () => {
     if (thread !== current) return;
     dialog.close();
-    $("#attach-files").click();
+    if (!$<HTMLButtonElement>("#attach-files").disabled) $("#attachment-picker").click();
   };
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("button[data-reference]")) button.onclick = () => {
     const file = files.find(({ id }) => id === button.dataset.reference);
