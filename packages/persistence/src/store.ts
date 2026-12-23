@@ -3201,8 +3201,22 @@ export class Store implements MemoryStore {
     return this.memories.listMemories(botId, limit, visibility);
   }
 
+  /** Local projection for trusted persistent recall plugins. Revision and expiry govern refresh. */
+  memoryProjection() {
+    const bots = this.db.all<{ id: string }>("SELECT DISTINCT bot_id AS id FROM memories WHERE deleted_at IS NULL");
+    return { path: this.db.location(), notes: bots.flatMap(({ id }) => [...this.iterateMemories(id)]) };
+  }
+
   memoryRevision() {
     return this.memories.memoryRevision();
+  }
+
+  groupDecisions(groupId: string, query?: string) {
+    return this.memories.groupDecisions(groupId, query);
+  }
+
+  searchGroupMemories(groupId: string, publishers: readonly string[], query: string) {
+    return this.memories.searchGroupMemories(groupId, publishers, query);
   }
 
   searchMemories(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null) {

@@ -110,6 +110,7 @@ export interface AgentCoreRuntime extends AgentRuntime {
   compactContext: SummarizeContext;
   extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
     onTags?: (text: string, tags: string[]) => void): Promise<number[]>;
+  extractGroupMemory?: AgentCoreRuntime["extractMemory"];
   reviewMemory?(text: string, existing: string[], signal?: AbortSignal, model?: BotModel,
                 usageHost?: ModelBudgetGrant): Promise<MemoryReview>;
   rankMemory?(query: string, documents: string[], signal?: AbortSignal): Promise<number[]>;
@@ -446,6 +447,10 @@ export interface MemoryStore {
   listMemories(botId: string, limit?: number, visibility?: MemoryVisibility): Memory[];
   exportMemoryPage?(botId: string, cursor?: string): MemoryExportPage | "conflict" | "invalid";
   memoryRevision?(): number;
+  /** Opt in to room ownership, versioned cross-recorder reconciliation and owner management. */
+  groupDecisions?(groupId: string, query?: string): Memory[];
+  /** Room decisions plus active notes explicitly granted by the supplied publishers. */
+  searchGroupMemories?(groupId: string, publishers: readonly string[], query: string): Memory[];
   searchMemories?(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): Memory[];
   /** Stream the full visible corpus for an explicit Bot search. */
   iterateMemories?(botId: string, visibility?: MemoryVisibility): Iterable<Memory>;
@@ -460,7 +465,7 @@ export interface MemoryStore {
   memoryHistory(botId: string, memoryId: string): MemoryRevision[];
   /** Apply a background capture batch once, even if its caller loses the completion receipt. */
   captureMemories?(botId: string, texts: readonly string[], source: MemorySource & { runId: string }): void;
-  /** Commit suggestions against same-Bot versions and write the capture receipt atomically. */
+  /** Commit suggestions against scoped versions and write the capture receipt atomically. */
   reconcileCapturedMemories?(botId: string, changes: readonly CapturedMemoryChange[],
                              source: MemorySource & { runId: string }): void;
 }
@@ -469,17 +474,35 @@ export interface MemoryCapture extends ContextStrategy {
   /** Return verbatim statements from the owner's message. The host validates the evidence before saving it. */
   extract(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
     onTags?: (text: string, tags: string[]) => void): readonly string[] | Promise<readonly string[]>;
-  /** Review one grounded statement against a bounded list of eligible private preferences. */
+  /** Opt in to explicit group decisions. The host always supplies and commits scoped, verbatim evidence. */
+  extractGroup?: MemoryCapture["extract"];
+  reviewGroup?: MemoryCapture["review"];
+  /** Review one grounded statement against a bounded list of eligible notes in the same scope. */
   review?(text: string, existing: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant): Promise<MemoryReview>;
 }
 
 export interface MemoryRetriever {
+  /** A persistent collective provider returns references for host-side authorization. */
+  groupReferences?(input: { groupId: string; query: string; signal: AbortSignal }):
+    Promise<readonly Pick<Memory, "id" | "version" | "botId">[]>;
+  /** Use scoped full-text candidates instead of a snapshot of recent group notes. */
+  readonly groupCandidateSource?: "lexical";
+  /** Rank other member Bots' notes explicitly shared with this group. Return input positions. */
+  rankGroup?(input: { groupId: string; botId: string; query: string; signal: AbortSignal;
+    notes: readonly Pick<Memory, "botId" | "text" | "tags">[] }): Promise<readonly number[]>;
   semanticCandidates?(scope: { botId: string; groupId?: string | null; visibility?: MemoryVisibility; query: string; signal: AbortSignal }):
     Promise<readonly { id: string; version: number }[]>;
   readonly implementation?: Readonly<ContextStrategy>;
   retrieve(input: string, candidates: readonly Memory[], signal?: AbortSignal): readonly string[] | Promise<readonly string[]>;
   /** Select the original entries when several candidates have the same text. */
   retrieveIds?(input: string, candidates: readonly Memory[], signal?: AbortSignal): readonly string[] | Promise<readonly string[]>;
+}
+
+export function memoryIndexTerms(input: string): string[] {
+  const text = input.normalize("NFKC").toLowerCase();
+  const words = text.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const pairs = Array.from(text.matchAll(/(?=(\p{Script=Han}{2}))/gu), m => m[1]);
+  return [...new Set([...words, ...pairs])];
 }
 
 export function memoryKeywordMatcher(input: string): (entry: Pick<Memory, "text" | "tags">) => boolean {
