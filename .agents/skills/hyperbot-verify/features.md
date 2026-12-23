@@ -12,6 +12,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
 | Sidebar previews | `HYPERBOT_BROWSER_CASE='18-\|19-\|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |
 | Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check keyboard focus after pin and hide, pinned order, section persistence, restoring hidden items via search and unavailable storage. |
+| Compact header | `HYPERBOT_BROWSER_CASE="07-\|09-\|47-\|71-\|95-" node --test apps/chat/test/scenarios.test.mjs` | Check search focus, creation with omitted groups and mobile navigation. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Channel callbacks | `node --test tests/action-inbox.test.mjs` | Check stale attempts, invalid attempts and duplicate callbacks through the SDK. |

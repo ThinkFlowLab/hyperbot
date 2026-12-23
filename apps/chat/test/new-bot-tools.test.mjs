@@ -27,7 +27,8 @@ test("New Bot only grants selected tools and standalone Chat leaves them uncheck
     await page.getByRole("button", { name: "Hide", exact: true }).click();
     assert.equal(await key.getAttribute("type"), "password");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByRole("button", { name: "New Bot", exact: true }).first().click();
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New Bot" }).click();
     await page.setViewportSize({ width: 390, height: 720 });
     const form = page.getByRole("dialog", { name: "New Bot" });
     const name = preselectTools ? "Reader" : "Private";

@@ -1,4 +1,4 @@
-import { dismissNavigationMenu, navigationMenu } from "./navigation-menu.js";
+import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
@@ -132,9 +132,12 @@ async function start() {
   root.innerHTML = `<div class="layout">
     <aside class="navigation" id="navigation" aria-label="Workspace navigation">
       <div class="nav-brand">${brand}
-        <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
-      <label class="nav-search"><span class="sr-only">Find a Bot or group</span>
+        <label class="nav-search" hidden><span class="sr-only">Find a Bot or group</span>
         <input id="navigation-search" type="search" placeholder="Find a Bot or group" autocomplete="off"></label>
+        <button class="icon-button" id="toggle-search" type="button" aria-expanded="false" aria-controls="navigation-search"
+          aria-label="Search conversations">${navIcon("M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0")}</button>
+        ${has("direct-runs") || has("group-chat") ? '<button id="nav-create" class="icon-button" type="button" aria-label="Create" aria-haspopup="menu">+</button>' : ""}
+        <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
       <div class="nav-body" id="nav-items"></div>
       <div class="nav-utilities" id="nav-utilities"></div>
       <div class="profile"><button type="button" class="nav-item" data-cmd="preferences" aria-haspopup="dialog"
@@ -147,9 +150,34 @@ async function start() {
   </div>`;
   root.setAttribute("aria-busy", "false");
   const search = $<HTMLInputElement>("#navigation-search");
+  const toggle = $<HTMLButtonElement>("#toggle-search");
+  const create = document.querySelector<HTMLButtonElement>("#nav-create");
+  if (create) create.onclick = () => showNavigationMenu(create, [
+    ...(has("direct-runs") ? [{ label: "New Bot", run: () => newEntry("bot") }] : []),
+    ...(has("group-chat") ? [{ label: "New group", run: () => newEntry("group") }] : []),
+  ]);
+  const wrapper = $(".nav-search");
+  function expand(open: boolean) {
+    wrapper.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open) search.focus();
+    else {
+      search.value = "";
+      filterNavigation();
+    }
+  }
+  toggle.onclick = () => expand(wrapper.hidden);
+  search.onblur = e => { if (!search.value.trim() && e.relatedTarget !== toggle) expand(false); };
   search.oninput = filterNavigation;
   search.onkeydown = (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      expand(false);
+      toggle.focus();
+      return;
+    }
+    if (event.key !== "Enter") return;
     const matches = document.querySelectorAll<HTMLButtonElement>('#nav-items button[data-cmd="select"]:not([hidden])');
     if (matches.length === 1) matches[0].click();
   };
@@ -199,7 +227,7 @@ function updateRow(id: string, patch: RowPreference) {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('#nav-items .nav-row:not([hidden]) [data-cmd="select"]')];
   const row = buttons.find(button => button.dataset.id === id);
   const target = more ? row?.closest(".nav-row")?.querySelector<HTMLButtonElement>(".nav-more") : row;
-  (target ?? buttons[0] ?? $("#navigation-search")).focus();
+  (target ?? buttons[0] ?? $("#toggle-search")).focus();
 }
 
 function moveRow(id: string) {
@@ -250,7 +278,7 @@ function filterNavigation() {
       button.closest<HTMLElement>(".nav-row")!.hidden = button.hidden;
       if (!button.hidden) count++;
     }
-    section.hidden = (!!query || !!section.dataset.custom) && count === 0;
+    section.hidden = count === 0;
     matches += count;
   }
   $("#navigation-no-match").hidden = !query || matches > 0;
@@ -264,7 +292,7 @@ function setNavigationOpen(open: boolean, returnFocus = false) {
   toggle?.setAttribute("aria-expanded", String(open));
   if (open) {
     const target = document.querySelector<HTMLElement>('#nav-items [aria-current="page"]');
-    (target && !target.hidden ? target : $("#navigation-search")).focus({ preventScroll: true });
+    (target && !target.hidden ? target : $("#toggle-search")).focus({ preventScroll: true });
   } else if (returnFocus) toggle?.focus({ preventScroll: true });
 }
 
@@ -448,10 +476,8 @@ function drawNav() {
     <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
   $("#nav-items").innerHTML = `
-    ${has("direct-runs") ? `<section><div class="nav-title"><h2>Bot</h2>
-      <button class="icon-button" type="button" data-cmd="new-bot" aria-label="New Bot">+</button></div>${collection(overview.bots, "bot")}</section>` : ""}
-    ${has("group-chat") ? `<section><div class="nav-title"><h2>Group chat</h2>
-      <button class="icon-button" type="button" data-cmd="new-group" aria-label="New group">+</button></div>${collection(overview.groups, "group")}</section>` : ""}
+    ${has("direct-runs") ? `<section aria-label="Bot">${collection(overview.bots, "bot")}</section>` : ""}
+    ${has("group-chat") ? `<section aria-label="Group chat">${collection(overview.groups, "group")}</section>` : ""}
     <p class="nav-no-match" id="navigation-no-match" role="status" hidden>No matching Bots or groups.</p>`;
   $("#nav-utilities").innerHTML = `
     <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>

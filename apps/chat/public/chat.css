@@ -130,9 +130,16 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
   border-right: 1px solid var(--border); padding: 21px 14px 10px; gap: 14px;
 }
 .nav-brand { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 0 5px 5px; }
-.navigation .brand { color: var(--ink); }
+.navigation .brand { color: var(--ink); margin-right: auto; min-width: 0; }
+.nav-brand .icon-button { min-width: 30px; min-height: 30px; flex: none; }
+.nav-brand .brand strong { overflow: hidden; text-overflow: ellipsis; }
+.nav-brand svg { width: 18px; height: 18px; }
+#nav-create { font-size: 1.3rem; }
+.nav-brand { min-height: 38px; }
+.nav-brand:has(.nav-search:not([hidden])) .brand { display: none; }
+.nav-body { grid-row: 2 / 4; }
 .drawer-close { display: none; }
-.nav-search { display: block; position: relative; flex: none; }
+.nav-search { display: block; position: relative; flex: 1; min-width: 0; }
 .nav-search input {
   width: 100%; min-height: 37px; border: 1px solid var(--border); border-radius: 10px; color: var(--nav-text);
   background: var(--paper); padding: 7px 10px 7px 32px; font-size: .825rem;
