@@ -2708,7 +2708,7 @@ export class Store implements MemoryStore {
   private applyModelBudget(run: RunRecord, executionId: string, purpose: ModelCallPurpose,
                            body: Extract<AgentHostRequest, { operation: "admit" | "report" }>, summaryModelId?: string, privateCheckpoint = false): boolean | null {
     if (body.operation === "report") return this.modelUsage.report(run.id, executionId, body.modelCallId, body.usage);
-    const auxiliary = body.auxiliary === "reply_opening";
+    const auxiliary = body.auxiliary === "room_routing" ? "room_routing" : body.auxiliary === "reply_opening";
     if (auxiliary && purpose !== "agent") return false;
     const hosted = this.hostExecutionRequest(run.id);
     return this.modelUsage.admit({ runId: run.id, attempt: run.attempt ?? 0, botId: run.botId,
@@ -2786,7 +2786,14 @@ export class Store implements MemoryStore {
     const assigned = entry.routing?.kind === "multiple" ? entry.routing.botIds : [];
     const mentionedBotIds = [...new Set([...assigned, run.botId])];
     const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds } : { ...message, mentionedBotIds };
-    return { groupId: group.id, name: group.name, source, messages };
+    const members = assigned.length > 1 ? this.groups.members(group.id).filter(m => m.kind === "bot") : [];
+    const speakerNames = assigned.flatMap(id => members.filter(m => m.id === id).map(m => m.name));
+    // A delegate summary can omit the draft. Only attach text already published
+    // by this parent in this group, never its pending delivery or another turn.
+    const published = run.parentRunId && this.groups.replyForRun(group.id, run.parentRunId);
+    return { groupId: group.id, name: group.name, source, messages,
+      ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
+      ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };
   }
 
   completedAgentReply(claim: ClaimedRun): string | undefined {

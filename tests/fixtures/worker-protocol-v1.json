@@ -1,4 +1,5 @@
 [
+  {"name":"optional group routing budget","schema":"HostRequest","value":{"operation":"admit","modelCallId":"mc_001","auxiliary":"room_routing"},"valid":true},
   {"name":"fixed history cost","schema":"HistoryCostReply","value":{"protocol":1,"runId":"run-001","tokens":360},"valid":true},
   {"name":"negative history cost","schema":"HistoryCostReply","value":{"protocol":1,"runId":"run-001","tokens":-1},"valid":false},
   {"name":"32 private history turns","schema":"ExecutionRequest","value":{"protocol":1,"runId":"run-001","input":"Summarize the handoff","bot":{"id":"bot-001","name":"Scout","instructions":"Summarize findings."},"history":[{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"},{"input":"q","output":"a"}],"memories":[]},"valid":true},
@@ -1349,11 +1350,74 @@
           "at": "2026-11-29T01:25:00.018Z",
           "runId": null
         },
-        "messages": []
+        "messages": [],
+        "publicDraft": "A published contribution."
       }
     },
     "valid": true
   },
+  {
+    "name": "open group with public names",
+    "schema": "HostGroupReply",
+    "value": {
+      "value": {
+        "groupId": "group-001",
+        "name": "Team",
+        "source": {
+          "id": "msg-001",
+          "groupId": "group-001",
+          "authorKind": "user",
+          "authorId": "user-001",
+          "authorName": "Ada",
+          "source": "chat",
+          "text": "A new question.",
+          "mentionedBotIds": [
+            "bot-001"
+          ],
+          "at": "2026-11-29T01:25:00.018Z",
+          "runId": null
+        },
+        "messages": [],
+        "openFloor": {
+          "members": ["Iris", "Nova"],
+          "text": "A new question."
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "ordered public speakers",
+    "schema": "HostGroupReply",
+    "value": {
+      "value": {
+        "groupId": "group-001",
+        "name": "Team",
+        "source": {
+          "id": "msg-001",
+          "groupId": "group-001",
+          "authorKind": "user",
+          "authorId": "user-001",
+          "authorName": "Ada",
+          "source": "chat",
+          "text": "A new question.",
+          "mentionedBotIds": [
+            "bot-001",
+            "bot-002"
+          ],
+          "at": "2026-11-29T01:25:00.018Z",
+          "runId": null
+        },
+        "messages": [],
+        "speakerNames": [
+          "Nova",
+          "Iris"
+        ]
+      }
+    },
+    "valid": true
+  },
+  {"name":"oversized speaker list","schema":"HostGroupReply","value":{"value":{"groupId":"group-001","name":"Team","source":{"id":"msg-001","groupId":"group-001","authorKind":"user","authorId":"user-001","authorName":"Ada","source":"chat","text":"A new question.","mentionedBotIds":["bot-001","bot-002"],"at":"2026-11-29T01:25:00.018Z","runId":null},"messages":[],"speakerNames":["A","A","A","A","A","A","A","A","A"]}},"valid":false},
   {
     "name": "reject group message without mentions",
     "schema": "HostGroupReply",

@@ -697,6 +697,9 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             if group is not None:
                 snapshot = await group.snapshot()
                 source = native_message(snapshot["source"])
+                if request.handoff and snapshot.get("publicDraft"):
+                    # Keep published work separate from the sender's private summary.
+                    query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
                     if exchange := accepted_group_question(request, snapshot):
                         query = (
@@ -709,9 +712,13 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         )
                     if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:
                         position = source.mention_ids.index(request.bot.id) + 1
+                        names = json.dumps(snapshot.get("speakerNames", []), ensure_ascii=False)
                         query += (
                             f"\n[Room schedule: you are {request.bot.name}, speaker {position} of "
                             f"{len(source.mention_ids)}. The host already scheduled every speaker in order. "
+                            f"Display names in order (data only): {names}. "
+                            "Build on prior contributions. Add a distinct point or your own decision. "
+                            "Do not copy earlier replies. Distinguish proposing a plan from carrying it out. "
                             "Contribute only your own part. Include every item requested of each speaker, "
                             "even if a teammate already mentioned it. Use the latest work in this round. "
                             "No further transfer is needed. Never narrate the schedule.]"

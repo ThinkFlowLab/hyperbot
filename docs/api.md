@@ -304,7 +304,7 @@ A profile extension can replace the policy through `groupServices.router`. Its o
 
 In a human-started group chat, asking one Bot to hand the conversation to a teammate by name can also create a handoff. The active Bot's `delegate` tool lists eligible teammates from the group. The selected Bot replies under its own identity.
 
-The handing-off Bot can send a user-visible draft through `public_reply` before its teammate replies. The handoff summary stays internal. Bots already assigned to answer the same group message are excluded from automatic delegation.
+The handing-off Bot can send a user-visible draft through `public_reply` before its teammate replies. The receiving Bot can read that published draft separately from the internal handoff summary. Bots already assigned to answer the same group message are excluded from automatic delegation.
 
 Private Bot replies may include `sourceArtifactIds`, a subset of the message's attachment IDs produced by batch webpage reads. Chat groups these under **Sources**. Downloads, references and access checks are unchanged. Clients can display all attachments when this field is absent.
 
