@@ -3,11 +3,12 @@
 import asyncio
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 PROFILE = Path.home() / ".hyperbot" / "chromium"
@@ -57,6 +58,51 @@ class DesktopBrowser:
         self.playwright = None
         self.context = None
         self.tab_ids = {}
+        self.login_values = set()
+        self.masked_urls = {}
+        self.login_forms = set()
+
+    def track_login(self, value):
+        self.login_values.add(value)
+        # Accessible names and quoted YAML scalars escape quotes and backslashes.
+        for form in {value, value.replace("'", "''"), " ".join(value.split()), quote(value, safe="")}:
+            if form:
+                self.login_forms.add(form)
+                for ascii_only in (True, False):
+                    escaped = json.dumps(form, ensure_ascii=ascii_only)[1:-1]
+                    self.login_forms.add(escaped)
+                    self.login_forms.add(json.dumps(escaped, ensure_ascii=ascii_only)[1:-1])
+
+    def visible_url(self, page):
+        url = web_url(page.url)
+        if self.redact(url) == url:
+            self.masked_urls.pop(page, None)
+            return url
+        if self.masked_urls.get(page, (None,))[0] != url:
+            target = urlsplit(url)
+            origin = f"{target.scheme}://{target.netloc}"
+            if self.redact(origin) != origin:
+                origin = "https://redacted.invalid"
+            self.masked_urls[page] = (url, origin + "/#hyperbot-observed-" + uuid4().hex)
+        return self.masked_urls[page][1]
+
+    def redact(self, text):
+        # Merge overlapping matches in the original, never in the replacement.
+        if not self.login_values:
+            return text
+        spans = {}
+        for value in self.login_forms:
+            pattern = re.escape(value)
+            if len(value) < 5:
+                pattern = r"(?<!\w)" + pattern + r"(?!\w)"
+            for match in re.finditer("(?=(" + pattern + "))", text):
+                spans[match.start()] = max(spans.get(match.start(), 0), match.end(1))
+        result, end = [], 0
+        for start in sorted(spans):
+            if start >= end:
+                result.extend((text[end:start], "[redacted]"))
+            end = max(end, spans[start])
+        return "".join(result) + text[end:]
 
     async def start(self):
         if self.context:
@@ -96,11 +142,12 @@ class DesktopBrowser:
         if self.context is context:
             self.context = None
             self.tab_ids.clear()
+            self.masked_urls.clear()
 
     def tab_id(self, page):
         if page not in self.tab_ids:
             self.tab_ids[page] = uuid4().hex
-            page.once("close", lambda _: self.tab_ids.pop(page, None))
+            page.once("close", lambda _: (self.tab_ids.pop(page, None), self.masked_urls.pop(page, None)))
         return self.tab_ids[page]
 
     def tab(self, tab_id):
@@ -115,7 +162,7 @@ class DesktopBrowser:
         if self.context:
             for page in self.context.pages:
                 try:
-                    url = web_url(page.url)
+                    url = self.visible_url(page)
                 except BrowserRequestError:
                     continue
                 tabs.append({"tab_id": self.tab_id(page), "url": url})
@@ -123,6 +170,33 @@ class DesktopBrowser:
         while len(inventory := json.dumps(recent, ensure_ascii=False)) > 6000:
             recent.pop(0)
         return inventory
+
+    async def fill_secret(self, page, command):
+        url, origin, field = page.url, command["origin"], command["field"]
+        value, name = command["value"], command["name"]
+        target = urlsplit(url)
+        if (self.visible_url(page) != command["expected_url"] or target.scheme != "https" or f"https://{target.netloc}" != origin
+                or field not in ("password", "username") or not isinstance(value, str) or not value
+                or not isinstance(name, str) or not name.strip() or len(name) > 200 or len(self.login_values) >= 64):
+            raise BrowserRequestError("Login unavailable.")
+        selector = "input[type=password]" if field == "password" else "input[type=email], input[type=text], input:not([type])"
+        locator = page.get_by_label(name, exact=True).and_(page.locator(selector))
+        if not await locator.is_visible() or not await locator.is_editable():
+            raise BrowserRequestError("Login unavailable.")
+        self.track_login(value)
+        # Recheck the live document and input in the same JavaScript turn as the assignment.
+        filled = await locator.evaluate("""(node, [url, origin, field, value]) => {
+          if (location.href !== url || location.origin !== origin || !node.isConnected ||
+              node.tagName !== 'INPUT' || node.disabled || node.readOnly || !node.checkVisibility() ||
+              (field === 'password' ? node.type !== 'password' : !['text', 'email'].includes(node.type))) return false;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, value);
+          node.dispatchEvent(new Event('input', { bubbles: true }));
+          node.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        }""", [url, origin, field, value])
+        if not filled:
+            raise BrowserRequestError("Login unavailable.")
+        return "Login field filled."
 
     async def execute(self, command):
         operation = command["operation"]
@@ -144,6 +218,12 @@ class DesktopBrowser:
 
             url = web_url(command["url"])
             context = await self.start()
+            if re.search(r"/#hyperbot-observed-[0-9a-f]{32}$", url):
+                for tab, (_, alias) in list(self.masked_urls.items()):
+                    if alias == url and not tab.is_closed() and self.visible_url(tab) == url:
+                        await tab.bring_to_front()
+                        return json.dumps({"tab_id": self.tab_id(tab), "url": url})
+                raise BrowserRequestError("Observation expired. Inspect the tab again.")
             page = await context.new_page()
             download_started = asyncio.get_running_loop().create_future()
 
@@ -168,20 +248,22 @@ class DesktopBrowser:
                     raise error from None
                 return json.dumps({
                     "status": "download_started",
-                    "suggested_filename": filename,
+                    "suggested_filename": self.redact(filename),
                     "next": "Check Downloads for the completed file. If it exceeds the desktop export limit, share the source URL.",
                 }, ensure_ascii=False)
             finally:
                 page.remove_listener("download", on_download)
             await page.bring_to_front()
-            return json.dumps({"tab_id": self.tab_id(page), "url": web_url(page.url)}, ensure_ascii=False)
+            return json.dumps({"tab_id": self.tab_id(page), "url": self.visible_url(page)}, ensure_ascii=False)
 
         page = self.tab(command["tab_id"])
+        if operation == "fill_secret":
+            return await self.fill_secret(page, command)
         if operation == "inspect":
             snapshot = await page.locator("body").aria_snapshot()
-            text = f"{page.url}\n{snapshot}"
+            text = f"{self.visible_url(page)}\n{self.redact(snapshot)}"
             return text if len(text) <= 6000 else text[:6000] + "\n[Page snapshot truncated]"
-        if page.url != web_url(command["expected_url"]):
+        if self.visible_url(page) != web_url(command["expected_url"]):
             raise BrowserRequestError("The tab navigated. Inspect the current page before acting.")
         name = command["name"]
         if not isinstance(name, str) or not name.strip() or len(name) > 200:

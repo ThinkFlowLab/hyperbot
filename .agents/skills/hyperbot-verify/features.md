@@ -52,6 +52,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Desktop CA ownership | `node --test tests/computers.test.mjs` | Verify direct owner access, invalid requests and deferred replacement under a lease. |
 | Desktop proxy policy | `node --test tests/desktop-proxy.test.mjs` | Exercise loopback CONNECT fixtures, private and mixed DNS, header isolation and counters. |
 | Desktop proxy status | `node --test tests/computers.test.mjs` and Linux desktops | Check live counters, fixture TLS and disabling the route. |
+| Desktop login bridge | `node --test --test-name-pattern="host login" tests/live/desktops.test.mjs` | Verify HTTPS, live URL, password type, navigation and browser result scrubbing. |
 | Desktop recreation | `node --test tests/desktop-host.test.mjs` and Linux desktop system tests | Verify host capabilities, retained files and erased volume. |
 | CI latency and Docker | `python tests/support/ci-workloads.test.py` | Run latency once before the image build. Require its artifact. Collect both Docker reports even if the first test fails. |
 | CI job allocation | `python tests/support/ci-workloads.test.py` in the Worker environment | Confirm both jobs gate the same SHA, compare first-attempt timings and check JUnit and coverage uploads |
