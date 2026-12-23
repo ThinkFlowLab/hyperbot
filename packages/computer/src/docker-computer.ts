@@ -91,6 +91,30 @@ export class DockerComputerBackend implements ComputerBackend {
     await this.command(["stop", "--time", "8", name], { timeout: 14_000 });
   }
 
+  async recreate(id: string): Promise<void> {
+    const name = desktopContainerName(id);
+    const match = await this.command(["ps", "-a", "--no-trunc", "--filter", `name=^/${name}$`,
+      "--format", `{{.ID}} {{.State}} {{.Label "${label}"}}`], { timeout: 6_000 });
+    if (!match.toString().trim()) return;
+    const [container, state, owner] = match.toString().trim().split(" ");
+    if (!container || !/^[a-f0-9]{64}$/.test(container) || owner !== id) throw new Error("Unmanaged desktop container");
+    if (state === "running") await this.command(["stop", "--time", "8", container], { timeout: 14_000 });
+    await this.command(["rm", container], { timeout: 12_000 });
+  }
+
+  async erase(id: string): Promise<void> {
+    const network = desktopContainerName(id) + "-network";
+    const home = desktopHomeVolume(id);
+    await this.recreate(id);
+    const networks = await this.command(["network", "ls", "--filter", `label=${label}=${id}`,
+      "--filter", `name=^${network}$`, "--format", "{{.Name}}"], { timeout: 6_000 });
+    if (networks.toString().trim() === network) {
+      await this.command(["network", "rm", network], { timeout: 12_000 });
+    }
+    const volumes = await this.command(["volume", "ls", "--filter", `name=^${home}$`, "--format", "{{.Name}}"], { timeout: 6_000 });
+    if (volumes.toString().trim() === home) await this.command(["volume", "rm", home], { timeout: 12_000 });
+  }
+
   async snapshot(id: string, signal?: AbortSignal): Promise<Uint8Array> {
     signal?.throwIfAborted();
     const result = await this.command(["exec", desktopContainerName(id), "timeout", "--kill-after=1", "7",

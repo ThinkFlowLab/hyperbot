@@ -402,6 +402,15 @@ export class HyperbotClient {
     return this.fetch(path, { method: "GET" });
   }
 
+  async botTimeZone(botId: string): Promise<string | null> {
+    return (await this.request<{ timeZone: string | null }>(`/v1/bots/${encodeURIComponent(botId)}/time-zone`)).timeZone;
+  }
+
+  async setBotTimeZone(botId: string, timeZone: string | null): Promise<void> {
+    await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/time-zone`, timeZone === null ? { method: "DELETE" }
+      : { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ timeZone }) });
+  }
+
   async botLocation(botId: string): Promise<SavedLocation | null> {
     return (await this.request<{ location: SavedLocation | null }>(`/v1/bots/${encodeURIComponent(botId)}/location`)).location;
   }
@@ -433,6 +442,14 @@ export class HyperbotClient {
 
   wakeComputer(botId: string): Promise<BotComputer> {
     return this.request(`${this.computerPath(botId)}/wake`, {});
+  }
+
+  updateComputer(botId: string, options: { defer?: boolean } = {}): Promise<BotComputer> {
+    return this.request(`${this.computerPath(botId)}/update`, options);
+  }
+
+  eraseComputer(botId: string, computerId: string): Promise<BotComputer> {
+    return this.request(`${this.computerPath(botId)}/erase`, { confirm: computerId });
   }
 
   sleepComputer(botId: string): Promise<BotComputer> {

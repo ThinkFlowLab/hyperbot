@@ -108,6 +108,8 @@ listBotShares(id: string): Promise<BotShare[]>;
 revokeBotShare(id: string, shareId: string): Promise<void>;
 updateBot(botId: string, edit: BotEdit): Promise<Bot>;
 botAvatar(botId: string, groupId?: string): Promise<Response>;
+botTimeZone(botId: string): Promise<string | null>;
+setBotTimeZone(botId: string, timeZone: string | null): Promise<void>;
 botLocation(botId: string): Promise<SavedLocation | null>;
 setBotLocation(botId: string, location: LocationInput | null): Promise<void>;
 permissions(): Promise<BotPermissions[]>;
@@ -120,6 +122,8 @@ setBotTool(botId: string, name: string, enabled: boolean): Promise<void>;
 ```ts
 botComputer(botId: string, runId?: string): Promise<BotComputer>;
 wakeComputer(botId: string): Promise<BotComputer>;
+updateComputer(botId: string, options?: { defer?: boolean; }): Promise<BotComputer>;
+eraseComputer(botId: string, computerId: string): Promise<BotComputer>;
 sleepComputer(botId: string): Promise<BotComputer>;
 computerFrame(botId: string, signal?: AbortSignal, runId?: string, leaseToken?: string): Promise<Response>;
 takeOverComputer(botId: string, target?: ComputerTakeoverTarget): Promise<ComputerLease>;

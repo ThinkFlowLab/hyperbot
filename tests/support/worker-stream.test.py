@@ -232,6 +232,22 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prompt(inputArtifacts=[attachment], quotedMessage=quote), prompt())
         self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
 
+    def test_session_search_distinguishes_saved_memory_and_preserves_old_checkpoints(self):
+        from types import SimpleNamespace
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="What preference is saved?",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name="search_sessions", version="1", effect="read", description="search", parameters={})])
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        system, _ = runtime.agent_inputs(request)
+        self.assertIn("current Bot memory only", system)
+        self.assertIn("self-contained requests", system)
+        self.assertIn("Never reconstruct deleted notes", system)
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        old = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        self.assertEqual(old.system_prompt, runtime.agent_inputs(request, prior_search=True)[0])
+        self.assertNotIn("current Bot memory only", old.system_prompt)
+        self.assertNotEqual(old.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())
+
     def test_quote_guidance_moves_to_query_without_losing_checkpoint_compatibility(self):
         from types import SimpleNamespace
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="review", memories=[], history=[],

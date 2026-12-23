@@ -215,3 +215,33 @@ export function migrateSpecialistLinks(db: Sqlite): void {
     PRAGMA user_version = 81;
   `));
 }
+
+export function migrateTimeZones(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_time_zones (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      app TEXT NOT NULL, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      zone TEXT NOT NULL, PRIMARY KEY(user_id, app, bot_id)
+    ) STRICT;
+    PRAGMA user_version = 82;
+  `));
+}
+
+export function migrateApprovalRules(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS approval_modes (
+      bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      app TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('manual','auto_review')),
+      PRIMARY KEY(bot_id,user_id,app)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS approval_rules (
+      id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      app TEXT NOT NULL, tool TEXT NOT NULL, fingerprint TEXT NOT NULL,
+      effect TEXT NOT NULL CHECK(effect IN ('ask_first','never_ask')),
+      UNIQUE(bot_id,user_id,app,tool,fingerprint,effect)
+    ) STRICT;
+    PRAGMA user_version = 83;
+  `));
+}

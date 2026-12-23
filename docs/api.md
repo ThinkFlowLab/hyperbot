@@ -360,6 +360,16 @@ The API checks the submitted attachments before starting or resuming a run. If t
 
 See the [contracts source](../packages/contracts/src/index.ts) for payload types and the [SDK implementation](../packages/sdk/src/index.ts) for complete method signatures.
 
+## Desktop maintenance
+
+A human owner with the computers scope can use `POST /v1/bots/:id/computer/update` or
+`client.updateComputer(botId)` to recreate a desktop while keeping its home. Pass
+`{ defer: true }` to queue recreation for the next wake after sleep. The in-memory flag
+`updatePending` indicates support and pending work. Reapply deferred requests after a server restart.
+When `canErase` is true, `POST /v1/bots/:id/computer/erase` requires `{ confirm: computer.id }`.
+The SDK equivalent is `client.eraseComputer(botId, computer.id)`. This permanently deletes
+files and browser sessions. Immediate operations return 409 while the desktop is in use.
+
 ## Model failure diagnostics
 
 For a failed run with `error: "execution_failed"`, the owner using the original
@@ -575,6 +585,18 @@ owner to pause Bot access to saved notes and past sessions. GET returns the
 current switch. Direct owner management remains available. See the
 [SDK guide](sdk-guide.md#private-bot-preferences) and
 [memory evaluation](memory-evaluation.md).
+
+### Private time zone
+
+Use `client.botTimeZone(botId)` or `GET /v1/bots/:id/time-zone` to read the
+owner's setting in this application. The response is `{ "timeZone": null }`
+until set. Use `client.setBotTimeZone(botId, "Asia/Shanghai")` or PUT
+`{ "timeZone": "Asia/Shanghai" }` to save a named IANA zone. Numeric offsets
+are rejected with `400 invalid_time_zone`. Pass null to the SDK or use DELETE
+to clear it. Non-owners receive `404 bot_not_found`. The read-only
+`get_local_time` tool returns the current UTC instant and local wall clock
+only in authorized private owner chats and schedules. UTC remains available
+through `get_utc_time` without a saved zone.
 
 ### Standing permissions
 

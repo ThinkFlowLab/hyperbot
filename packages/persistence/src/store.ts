@@ -1,3 +1,4 @@
+import { ApprovalRules } from "./approval-rules.js";
 import type { SavedLocation } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
@@ -6,7 +7,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -189,6 +190,7 @@ export class Store implements MemoryStore {
   private readonly trajectory: TrajectoryStore;
   private readonly agentState: ReturnType<StateFactories["agentSession"]>;
   private readonly deliveries: ResultDeliveries;
+  readonly approvalRules: ApprovalRules;
   readonly access: AccessStore;
   readonly workspaces: WorkspaceStore;
   readonly conversations: ReturnType<StateFactories["conversation"]>;
@@ -209,7 +211,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -219,6 +221,7 @@ export class Store implements MemoryStore {
       }
       for (const upgrade of upgrades.slice(Math.max(0, version - baseline))) upgrade(this.db);
       this.db.prepare("DELETE FROM history_progress WHERE expires_at <= ?").run(Date.now());
+      this.approvalRules = new ApprovalRules(this.db, (bot, user) => this.ownsBot(bot, user) && this.access.isHuman(user));
       backfillMemories(this.db);
       this.memories = new SqliteMemories(this.db);
       this.agentState = factories.agentSession(this.db);
@@ -333,11 +336,16 @@ export class Store implements MemoryStore {
       AND attempt = (SELECT execution_attempt FROM runs WHERE id = tool_calls.run_id)`, id);
   }
 
-  interruptChangedDesktopRuns(revision: string): void {
+  invalidateDesktopRuns(botId: string): void {
+    this.db.prepare(`UPDATE runs SET desktop_revision = 'retired' WHERE bot_id = ? AND desktop_revision IS NOT NULL
+      AND state NOT IN ('succeeded','failed','cancelled','interrupted')`).run(botId);
+  }
+
+  interruptChangedDesktopRuns(revision: string, botId?: string): void {
     this.db.transaction(() => {
       const runs = this.db.all<RunRecord>(`SELECT ${runColumns}, ${executionColumns} FROM runs
-        WHERE state = 'running' AND desktop_revision <> ? AND NOT ${isLeased} AND NOT ${hasHandoffChild}
-          AND EXISTS (SELECT 1 FROM tool_pauses WHERE run_id = runs.id)`, revision);
+        WHERE state = 'running' AND desktop_revision <> ? AND (? IS NULL OR bot_id = ?) AND NOT ${isLeased} AND NOT ${hasHandoffChild}
+          AND EXISTS (SELECT 1 FROM tool_pauses WHERE run_id = runs.id)`, revision, botId ?? null, botId ?? null);
       for (const run of runs) {
         const code = this.tools.hasExecutingCalls(run.id) ? "tool_outcome_unknown" : "computer_backend_changed";
         this.settle(run, "interrupted", null, code, false, "tool");
@@ -2126,6 +2134,17 @@ export class Store implements MemoryStore {
         if (job.changes) this.db.eventChanged("memory-capture");
       }
     }
+  }
+
+  timeZone(userId: string, appId: string | null, botId: string): string | null {
+    return this.db.get<{ zone: string }>("SELECT zone FROM bot_time_zones WHERE user_id = ? AND app = ? AND bot_id = ?",
+      userId, appId ?? "", botId)?.zone ?? null;
+  }
+
+  setTimeZone(userId: string, appId: string | null, botId: string, zone: string | null) {
+    if (zone === null) this.db.prepare("DELETE FROM bot_time_zones WHERE user_id = ? AND app = ? AND bot_id = ?")
+      .run(userId, appId ?? "", botId);
+    else this.db.prepare("INSERT OR REPLACE INTO bot_time_zones VALUES (?, ?, ?, ?)").run(userId, appId ?? "", botId, zone);
   }
 
   location(userId: string, appId: string | null, botId: string): SavedLocation | null {

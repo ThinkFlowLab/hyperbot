@@ -4,7 +4,7 @@ import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrat
   type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
 import type { AgentRuntime, ArtifactStore, BoundToolCatalogEntry, ExecutionTarget, MemoryRetriever, MemoryStore, ResolveRunHooks,
   SteeringPolicy, ToolResult, ToolScope } from "@hyperbot/core";
-import { ConnectorFailure, ContinuationUnavailable, KeywordMemories, maxDownloadedArtifactBytes, ToolNotDispatched, ToolReadFailed,
+import { conversationScheduleTool, ConnectorFailure, ContinuationUnavailable, KeywordMemories, maxDownloadedArtifactBytes, ToolNotDispatched, ToolReadFailed,
   WorkerInterrupted, WorkerUnavailable } from "@hyperbot/core";
 import { withDeadline } from "@hyperbot/runtime";
 import { isContextStrategy, isStandaloneGreeting, type ContextBuilder } from "./context.js";
@@ -400,6 +400,15 @@ export class Queue {
       const offer = prepared?.hooks?.deniedTools.includes(call.name) ? undefined
         : eager ? (current.some((tool) => sameToolContract(eager.definition, tool.definition) && eager.binding === tool.binding) ? eager : undefined)
         : this.resolveCatalogTool(scope, prepared?.catalog, call.name);
+      // Bind the saved zone before validation and approval. A later settings
+      // change must not reinterpret a pending schedule's wall clock.
+      if (offer?.kind === "scoped" && (offer.originalBinding ?? offer.binding) === "conversation-schedule-v1"
+        && call.name === conversationScheduleTool && scope?.conversationId && !scope.groupId && !scope.hostExecution
+        && !scope.triggerSource && !this.store.isTeamDraft(scope.runId) && this.store.ownsBot(scope.botId, scope.userId)
+        && this.store.access.isHuman(scope.userId) && call.parameters.timeZone === undefined) {
+        const timeZone = this.store.timeZone(scope.userId, scope.appId, scope.botId) ?? "UTC";
+        call = { ...call, parameters: { ...call.parameters, timeZone } };
+      }
       const definition = offer && this.registry.valid(offer, call.parameters) ? invocationDefinition(offer, call.parameters, run.id) : undefined;
       if (definition && offer?.provider === this.desktopTools) this.desktopTools?.bindRun(run.id);
       const hostApproval = definition?.effect === "write" && offer?.kind === "scoped" && !!offer.provider.prepareHostApproval

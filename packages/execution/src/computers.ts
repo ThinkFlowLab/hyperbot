@@ -41,6 +41,7 @@ type HumanLease = HumanPrincipal & {
 type Desktop = Identity & {
   state: ViewState; touched: number; uses: number; gate: Mutex; human?: HumanLease; agentRunId?: string;
   humanClipboard?: boolean;
+  pendingRecreate?: boolean;
 };
 
 export class ComputerError extends Error {
@@ -153,6 +154,8 @@ export class ComputerManager {
     const state = desktop.state === "stopping" ? "sleeping" : desktop.state === "ready" && desktop.human ? "takeover"
       : desktop.state === "ready" && desktop.agentRunId ? "agent" : desktop.state;
     return { ...identity, state, width: this.width, height: this.height,
+      ...(this.backend.recreate && { updatePending: !!desktop.pendingRecreate }),
+      ...(this.backend.erase && { canErase: true as const }),
       leaseExpiresAt: desktop.human ? new Date(desktop.human.expiresAt).toISOString() : null,
       runId: desktop.human?.runId ?? desktop.agentRunId ?? null };
   }
@@ -171,6 +174,48 @@ export class ComputerManager {
       await this.activation.with(() => this.stop(desktop));
       return this.describe(identity);
     }, options);
+  }
+
+  async maintain(identity: Identity, operation: "recreate" | "erase", defer = false): Promise<BotComputer> {
+    return this.use(identity, async desktop => {
+      await this.ensureInitialized();
+      this.prune(desktop);
+      if (!this.backend[operation]) throw new ComputerError("computer_not_found", 404);
+      if (operation === "recreate" && defer) {
+        if (desktop.state === "sleeping" && !desktop.agentRunId && !desktop.human) this.retire(desktop);
+        desktop.pendingRecreate = true;
+        return this.describe(identity);
+      }
+      if (desktop.human || desktop.agentRunId) throw new ComputerError("computer_in_use");
+      const awake = desktop.state === "ready";
+      await this.activation.with(async () => {
+        this.retire(desktop);
+        await this.replace(desktop, operation);
+      });
+      if (awake && operation === "recreate") await this.ensureReady(desktop);
+      return this.describe(identity);
+    }, { refreshIdle: false });
+  }
+
+  private retire(desktop: Desktop) {
+    // Retire old bindings before maintenance, never the first new caller waking a sleeping desktop.
+    this.store.invalidateDesktopRuns(desktop.botId);
+    const revision = this.revision;
+    if (revision) this.store.interruptChangedDesktopRuns(revision, desktop.botId);
+  }
+
+  private async replace(desktop: Desktop, operation: "recreate" | "erase") {
+    const change = this.backend[operation];
+    if (!change) throw new ComputerError("computer_not_found", 404);
+    desktop.state = "stopping";
+    try {
+      await this.callBackend(() => change.call(this.backend, desktop.id));
+      desktop.state = "sleeping";
+      desktop.pendingRecreate = desktop.humanClipboard = false;
+    } catch (error) {
+      desktop.state = "fault";
+      throw new ComputerError("computer_backend_unavailable", 503, error);
+    }
   }
 
   async view(identity: Identity, principal: Principal, delegated?: { runId: string; token?: string }): Promise<Uint8Array> {
@@ -429,6 +474,7 @@ export class ComputerManager {
         if (!this.initialized) await this.initialize();
         if (desktop.state === "ready") return;
         if (desktop.state === "fault") await this.stop(desktop);
+        if (desktop.pendingRecreate) await this.replace(desktop, "recreate");
         const active = Array.from(this.desktops.values()).filter(({ state }) => state !== "sleeping");
         if (active.length >= this.maxActive) {
           const idle = active.sort((a, b) => a.touched - b.touched).find((other) => {
@@ -461,6 +507,7 @@ export class ComputerManager {
       await this.callBackend(() => this.backend.stop(desktop.id));
       desktop.state = "sleeping";
       desktop.humanClipboard = false;
+      if (desktop.pendingRecreate) this.retire(desktop);
     } catch (error) {
       desktop.state = "fault";
       throw new ComputerError("computer_backend_unavailable", 503, error);

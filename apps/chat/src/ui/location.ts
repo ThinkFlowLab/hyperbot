@@ -10,12 +10,45 @@ export function locationForm(saved: SavedLocation | null) {
       <div class="panel-actions"><button type="submit">Save place</button>
         <button type="button" data-locate>Use my current location</button>
         <button type="button" data-forget>Remove location</button></div>
+    </form></details>
+    <details class="panel-section"><summary>Time zone</summary><form id="zone-form">
+      <label>Default time zone<input required maxlength="64" list="zone-names"></label>
+      <datalist id="zone-names"><option value="UTC"></option>${Intl.supportedValuesOf("timeZone").map(name =>
+        `<option value="${h(name)}"></option>`).join("")}</datalist>
+      <p class="muted">Save a time zone for this Bot’s private chats and schedules.</p>
+      <div class="panel-actions"><button type="submit">Save time zone</button>
+        <button type="button" data-detect>Use browser time zone</button>
+        <button type="button" data-clear-zone>Clear time zone</button></div>
     </form></details>`;
 }
 
 export function bindLocation(dialog: HTMLDialogElement, path: string, saved: SavedLocation | null) {
   const form = dialog.querySelector<HTMLFormElement>("#location-form");
   if (!form) return;
+  const zoneForm = dialog.querySelector<HTMLFormElement>("#zone-form")!;
+  const zone = zoneForm.querySelector("input")!;
+  const detected = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const zoneStatus = zoneForm.parentElement!.querySelector("summary")!;
+  function renderZone(value: string | null) {
+    zone.value = value || detected;
+    zoneStatus.textContent = "Time zone · " + (value || "Not set");
+  }
+  async function saveZone(clear: boolean) {
+    zoneForm.inert = true;
+    try {
+      const result = await api<{ timeZone: string | null }>(path + "/time-zone",
+        clear ? undefined : { timeZone: zone.value.trim() }, clear ? "DELETE" : "PUT");
+      renderZone(result.timeZone);
+    } catch (error) { noticeError(error); }
+    finally { zoneForm.inert = false; }
+  }
+  zoneForm.onsubmit = event => { event.preventDefault(); void saveZone(false); };
+  zoneForm.querySelector<HTMLButtonElement>("[data-detect]")!.onclick = () => { zone.value = detected; };
+  zoneForm.querySelector<HTMLButtonElement>("[data-clear-zone]")!.onclick = () => void saveZone(true);
+  zoneForm.inert = true;
+  void api<{ timeZone: string | null }>(path + "/time-zone").then(result => renderZone(result.timeZone))
+    .catch(noticeError).finally(() => { zoneForm.inert = false; });
+
   const section = form.closest("details")!;
   section.ontoggle = () => {
     if (section.open) section.scrollIntoView({ block: "nearest" });

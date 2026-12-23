@@ -66,6 +66,20 @@ export function registerComputerApi(app: FastifyInstance, store: RuntimeStore, c
     return;
   }
 
+  for (const operation of ["update", "erase"] as const) {
+    app.post<BotRoute>(`/v1/bots/:id/computer/${operation}`, async (request, reply) => {
+      const id = owned(request);
+      if (!id || !store.access.isHuman(request.principal.userId)) return issue(reply, 404, "computer_not_found");
+      if (operation === "erase") {
+        if (value(request.body, "confirm") !== id.id) return issue(reply, 400, "computer_confirmation_required");
+        return perform(reply, () => computers.maintain(id, "erase"));
+      }
+      const defer = value(request.body, "defer");
+      if (defer !== undefined && typeof defer !== "boolean") return issue(reply, 400, "invalid_computer_update");
+      return perform(reply, () => computers.maintain(id, "recreate", defer === true));
+    });
+  }
+
   app.post<BotRoute>("/v1/bots/:id/computer/wake", async (request, reply) => {
     const id = owned(request);
     if (!id) return issue(reply, 404, "computer_not_found");

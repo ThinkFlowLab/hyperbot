@@ -73,6 +73,9 @@ test("the private desktop protocol authenticates and bounds transfers and serial
   const dir = await mkdtemp("/tmp/hb-desktop-wire-");
   const socket = join(dir, "host.sock");
   const backend = fixtureBackend();
+  const maintenance = [];
+  backend.recreate = async id => maintenance.push(["recreate", id]);
+  backend.erase = async id => maintenance.push(["erase", id]);
   const host = await listen(socket, backend);
   t.after(async () => {
     await host.close();
@@ -80,6 +83,15 @@ test("the private desktop protocol authenticates and bounds transfers and serial
   });
   const remote = new RemoteComputerBackend(socket, token);
   assert.equal(remote.browserAvailable, false);
+  assert.equal(remote.erase, undefined);
+  const target = randomUUID();
+  assert.equal(await post(socket, `/v1/desktops/${target}/erase`, { authorization: `Bearer ${apiToken}` }, "{}"), 401);
+  assert.deepEqual(maintenance, []);
+  const operator = new RemoteComputerBackend(socket, token);
+  await operator.running();
+  await operator.recreate(target);
+  await operator.erase(target);
+  assert.deepEqual(maintenance, [["recreate", target], ["erase", target]]);
   const id = randomUUID();
   const move = { type: "move", x: 10, y: 20 };
   const endpoint = `/v1/desktops/${id}/input`;

@@ -18,6 +18,8 @@ Complete the [quickstart](../README.md#quickstart) and keep `pnpm bot:serve` run
 
 The terminal displays clarification questions and write approvals. If you leave a task pending, run `pnpm bot --resume <run-id>` to return to it. When using an existing endpoint, set `HYPERBOT_API_URL` and `HYPERBOT_API_TOKEN`. Set `HYPERBOT_BOT_ID` when multiple bots are available.
 
+In Chat, open the Bot settings and save a **Time zone** for private chats and new schedules. Confirm the detected zone or choose an IANA name such as `Asia/Shanghai`. You can override it for each schedule. Changing or clearing the setting leaves existing schedules and pending proposals unchanged.
+
 ## Separate API and worker
 
 Install and build as in the quickstart. Set these values in your ignored `.env` file before starting the services.
@@ -91,6 +93,8 @@ In Chat, create a Bot or group. In **New Bot**, expand **Start from a template**
 Select your name at the bottom of the sidebar to open **Chat settings**. Choose **Light**, **Dark** or **System** and set the send shortcut to **Enter** or **Ctrl / ⌘ + Enter**. Shift + Enter always adds a line. These preferences stay in this browser.
 
 In a Bot’s **Settings**, select the avatar to preview the square crop. Choose **Undo** to discard a replacement or removal, or **Save profile** to apply it. Location has separate controls. **Tools** shows how many tools are enabled and saves each switch immediately. Under **Memory**, use **+ Add memory** for a note on this Bot or **My private Bots** for shared preferences.
+
+To copy notes, choose **Settings → Memory → Import memories**. Paste one note per line, a bulleted list or a JSON array from `exportMemories`. Choose **Preview notes**. Edit or deselect oversized entries, check visibility, tags and pinning, then choose **Import selected**. Previewing makes no changes. The owner can import up to 100 ordinary notes per batch. Duplicate text is skipped. Expiring, group-scoped and structured notes need separate handling.
 
 Open **Settings → Tools → Manage apps** to configure Composio and connect accounts without leaving the Bot’s settings. The current Bot is selected for grants. Close the app panel to return to your filters and drafts.
 

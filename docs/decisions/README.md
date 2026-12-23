@@ -8,3 +8,4 @@ intact. A replacement links to the record it supersedes.
 - [D-002 • Reuse the Agent Core goal lifecycle](D-002-native-goal-lifecycle.md) (proposed)
 - [D-003 • Attach named capability references in the platform](D-003-capability-packs.md)
 - [D-004 • Keep connector credentials on the host](D-004-connector-credentials.md)
+- [D-005 • Resolve scoped credential references on the host](D-005-credential-vault.md)
