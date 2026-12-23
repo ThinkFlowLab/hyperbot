@@ -27,6 +27,8 @@ Docker hosts support two private maintenance operations. Recreate removes the co
 
 Owners can call `updateComputer(botId, { defer: true })` during active work. The next wake after sleep recreates the container. Immediate updates and erasure require an idle desktop. Review the [maintenance API](api.md#desktop-maintenance) before erasing data.
 
+Open the Bot computer and expand **Manage desktop**. Choose **Update now** or **Update after sleep** to retain the home volume. When the Bot has shell access, **Ask Bot what could be removed** prepares an inspection message in a private Chat. Review it before sending. **Erase desktop** permanently removes the home volume after confirmation.
+
 ## Tools
 
 An owner enables desktop tools per bot with `setBotTool`. Use a model endpoint that supports tools. Set `HYPERBOT_MODEL_ACCEPTS_IMAGES=0` to use text-based observations on a text-only model.
