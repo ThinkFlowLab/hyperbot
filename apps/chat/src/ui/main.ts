@@ -7,6 +7,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, fai
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
 import { navIcon } from "./navigation.js";
 import { permissions } from "./permissions.js";
+import { vaultLogins } from "./vault.js";
 import { preferences, sendsMessage } from "./preferences.js";
 import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
@@ -1806,7 +1807,8 @@ async function perform(button: HTMLButtonElement) {
   if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
-    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"));
+    case "vault-logins": if (has("vault-logins")) return vaultLogins(ownedBots()); break;
+    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"), has("vault-logins"));
     case "permissions": return permissions(ownedBots());
     case "navigation": {
       const open = !$(".layout").classList.contains("nav-open");

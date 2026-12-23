@@ -255,6 +255,8 @@ export function createApi(options: Options) {
       ...(principal.scopes.includes("groups") && features.enabled("group-chat") ? ["group-run-context"] : []),
       ...(principal.scopes.includes("bots") || principal.scopes.includes("groups")
         ? ["run-list", "run-context", ...(canReadExecutionEvents && executionEventPage ? ["execution-events"] : [])] : []),
+      ...(options.vaultAdmin && principal.appId === null && principal.scopes.includes("bots") && store.access.isHuman(principal.userId)
+        ? ["vault-logins"] : []),
       ...(principal.scopes.includes("bots") ? ["direct-runs", "bot-creation-idempotency", "private-conversations", "conversation-run-snapshot", "bot-shares", "run-input-artifacts",
         ...(["bot-memory", "webhooks", "schedules", "local-tools"] as const).filter((feature) => features.enabled(feature))] : []),
       ...(principal.scopes.includes("bots") && webhookBearer ? ["webhook-bearer"] : []),

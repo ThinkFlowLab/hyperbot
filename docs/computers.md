@@ -83,3 +83,9 @@ For a trusted direct Docker desktop, install the optional `vaultPlugin`, configu
 The direct human owner must approve each field. Review the vault label, HTTPS origin and field kind. A denial, changed grant, navigation or unexpected field type prevents filling. Rotation requires a new approval. Group, application, specialist and automation runs cannot fill credentials. The bridge does not submit the form.
 
 Only use a trusted desktop image, trusted software and trusted sites. The browser and the approved website receive the field value. Scripts at that origin can read it. Usernames can be visible on screen. Browser receipts redact session values, but a malicious page or desktop program could reveal them visually or send them elsewhere. Keep a separate desktop for untrusted work. Use human takeover for other backends.
+
+### Manage website logins in Chat
+
+With the credential vault enabled, sign in directly as the owner. In **Chat settings**, open **Website logins**. Use an exact HTTPS origin such as `https://example.org`. Pick the Bot that may request this login and enter the value once. The list shows the label, website, reference ID and assigned Bot. Share only the reference ID with the Bot.
+
+Use **Replace password** to rotate a value, **Assign Bot** to transfer access or **Delete login** to revoke it. Review each fill request against the expected website and field before choosing **Allow once**. Choosing **Deny** leaves the field untouched.
