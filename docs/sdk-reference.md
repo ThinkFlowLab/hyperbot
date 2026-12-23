@@ -136,6 +136,7 @@ setComputerTrust(botId: string, pem: string | null): Promise<BotComputer>;
 eraseComputer(botId: string, computerId: string): Promise<BotComputer>;
 sleepComputer(botId: string): Promise<BotComputer>;
 computerFrame(botId: string, signal?: AbortSignal, runId?: string, leaseToken?: string): Promise<Response>;
+computerStream(botId: string, signal?: AbortSignal, runId?: string, leaseToken?: string): Promise<Response>;
 takeOverComputer(botId: string, target?: ComputerTakeoverTarget): Promise<ComputerLease>;
 sendComputerInput(botId: string, leaseToken: string, input: ComputerInput, signal?: AbortSignal): Promise<void>;
 returnComputer(botId: string, leaseToken: string): Promise<void>;

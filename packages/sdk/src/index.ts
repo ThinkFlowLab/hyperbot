@@ -511,6 +511,12 @@ export class HyperbotClient {
     });
   }
 
+  computerStream(botId: string, signal?: AbortSignal, runId?: string, leaseToken?: string): Promise<Response> {
+    return this.fetch(this.computerPath(botId) + "/stream" + (runId ? "?runId=" + encodeURIComponent(runId) : ""), {
+      signal, headers: leaseToken ? { "x-hyperbot-computer-lease": leaseToken } : undefined,
+    });
+  }
+
   takeOverComputer(botId: string, target: ComputerTakeoverTarget = {}): Promise<ComputerLease> {
     return this.request(`${this.computerPath(botId)}/lease`, target);
   }

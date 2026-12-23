@@ -113,6 +113,53 @@ export function registerComputerApi(app: FastifyInstance, store: RuntimeStore, c
       return reply.type("image/png").header("X-Content-Type-Options", "nosniff").send(Buffer.from(frame));
     });
   });
+  app.get<BotRoute>("/v1/bots/:id/computer/stream", async (request, reply) => {
+    const target = viewTarget(request);
+    if (!target) return issue(reply, 404, "computer_not_found");
+    if (!computers.hasStream) return issue(reply, 501, "computer_stream_unavailable");
+    const delegated = target.runId ? { runId: target.runId, token: token(request) } : undefined;
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    if (reply.raw.destroyed) disconnect();
+    else reply.raw.once("close", disconnect);
+    let started = false;
+    const boundary = "hyperbotframe";
+    try {
+      await computers.stream(target.id, request.principal, delegated, (jpeg) => {
+        if (controller.signal.aborted || reply.raw.destroyed || reply.raw.writableEnded) return;
+        if (!viewTarget(request) || !store.access.canUsePrincipal(request.principal, "computers")) {
+          controller.abort();
+          return;
+        }
+        if (!started) {
+          started = true;
+          reply.hijack();
+          reply.raw.writeHead(200, {
+            "Content-Type": "multipart/x-mixed-replace; boundary=" + boundary,
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "X-Content-Type-Options": "nosniff",
+            "X-Accel-Buffering": "no",
+          });
+        } else if (reply.raw.writableNeedDrain) {
+          return;
+        }
+        reply.raw.write("--" + boundary + "\r\nContent-Type: image/jpeg\r\nContent-Length: " + jpeg.byteLength + "\r\n\r\n");
+        reply.raw.write(jpeg);
+        reply.raw.write("\r\n");
+      }, controller.signal);
+      if (started && !reply.raw.writableEnded) reply.raw.end();
+      return reply;
+    } catch (error) {
+      if (started) {
+        if (!reply.raw.writableEnded) reply.raw.end();
+        return reply;
+      }
+      if (error instanceof ComputerError) return issue(reply, error.status, error.code);
+      return issue(reply, 503, "computer_backend_unavailable");
+    } finally {
+      reply.raw.off("close", disconnect);
+    }
+  });
   app.post<BotRoute>("/v1/bots/:id/computer/lease", async (request, reply) => {
     const id = humanComputer(request);
     if (!id) return issue(reply, 404, "computer_not_found");

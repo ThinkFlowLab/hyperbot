@@ -7,7 +7,9 @@ import os
 import re
 import secrets
 import signal
+import ctypes
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -216,6 +218,111 @@ def stop_browser():
         pass
 
 
+
+def _open_x11_capture():
+    libx11 = ctypes.CDLL("libX11.so.6")
+    libx11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    libx11.XOpenDisplay.restype = ctypes.c_void_p
+    libx11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    libx11.XCloseDisplay.restype = ctypes.c_int
+    libx11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    libx11.XDefaultRootWindow.restype = ctypes.c_ulong
+    libx11.XGetImage.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+        ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int,
+    ]
+    libx11.XGetImage.restype = ctypes.c_void_p
+    libx11.XDestroyImage.argtypes = [ctypes.c_void_p]
+    libx11.XDestroyImage.restype = ctypes.c_int
+
+    class XImage(ctypes.Structure):
+        _fields_ = [
+            ("width", ctypes.c_int), ("height", ctypes.c_int),
+            ("xoffset", ctypes.c_int), ("format", ctypes.c_int),
+            ("data", ctypes.c_void_p), ("byte_order", ctypes.c_int),
+            ("bitmap_unit", ctypes.c_int), ("bitmap_bit_order", ctypes.c_int),
+            ("bitmap_pad", ctypes.c_int), ("depth", ctypes.c_int),
+            ("bytes_per_line", ctypes.c_int), ("bits_per_pixel", ctypes.c_int),
+            ("red_mask", ctypes.c_ulong), ("green_mask", ctypes.c_ulong),
+            ("blue_mask", ctypes.c_ulong),
+        ]
+
+    display_name = os.environ.get("DISPLAY", ":99").encode("ascii")
+    dpy = libx11.XOpenDisplay(display_name)
+    if not dpy:
+        raise RuntimeError("cannot open X11 display")
+    root = libx11.XDefaultRootWindow(dpy)
+    return libx11, XImage, dpy, root
+
+
+def stream_frames():
+    from PIL import Image
+
+    libx11, XImage, dpy, root = _open_x11_capture()
+    interval = 1.0 / 15.0
+    keepalive = 2.0
+    prev_raw = None
+    last_sent = 0.0
+    out = sys.stdout.buffer
+    try:
+        while True:
+            started = time.monotonic()
+            ptr = libx11.XGetImage(dpy, root, 0, 0, 1024, 768, 0xFFFFFFFFFFFFFFFF, 2)
+            if not ptr:
+                time.sleep(interval)
+                continue
+            try:
+                ximg = XImage.from_address(ptr)
+                w, h, bpl = ximg.width, ximg.height, ximg.bytes_per_line
+                raw = ctypes.string_at(ximg.data, bpl * h)
+            finally:
+                libx11.XDestroyImage(ptr)
+            if raw != prev_raw or (started - last_sent) >= keepalive:
+                pil = Image.frombuffer("RGB", (w, h), raw, "raw", "BGRX", bpl, 1)
+                buf = BytesIO()
+                pil.save(buf, format="JPEG", quality=78)
+                payload = buf.getvalue()
+                out.write(struct.pack(">I", len(payload)))
+                out.write(payload)
+                out.flush()
+                prev_raw = raw
+                last_sent = started
+            elapsed = time.monotonic() - started
+            if elapsed < interval:
+                time.sleep(interval - elapsed)
+    except (BrokenPipeError, KeyboardInterrupt, OSError):
+        pass
+    finally:
+        libx11.XCloseDisplay(dpy)
+
+
+def input_stream():
+    lock_fd = os.open("/tmp/.hyperbot-control.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            req_id = None
+            try:
+                msg = json.loads(line)
+                req_id = msg.get("id")
+                action = msg["action"]
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                try:
+                    apply(action)
+                finally:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                sys.stdout.write(json.dumps({"id": req_id, "ok": True}) + "\n")
+                sys.stdout.flush()
+            except Exception as err:
+                sys.stdout.write(json.dumps({"id": req_id, "ok": False, "error": str(err)}) + "\n")
+                sys.stdout.flush()
+    except (BrokenPipeError, KeyboardInterrupt, OSError):
+        pass
+    finally:
+        os.close(lock_fd)
+
 def main():
     if sys.argv[1:] == ["ready"]:
         command("xdpyinfo")
@@ -223,6 +330,10 @@ def main():
             raise ValueError("browser socket unavailable")
     elif sys.argv[1:] == ["snapshot"]:
         snapshot()
+    elif sys.argv[1:] == ["stream"]:
+        stream_frames()
+    elif sys.argv[1:] == ["input-stream"]:
+        input_stream()
     elif sys.argv[1:] == ["browser"]:
         print(browser_request(json.loads(sys.stdin.buffer.read(24_000)))["content"])
     elif sys.argv[1:] == ["input"]:
@@ -250,7 +361,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] in (["ready"], ["shutdown"]):
+    if sys.argv[1:] in (["ready"], ["shutdown"], ["stream"], ["input-stream"]):
         main()
     else:
         fd = os.open("/tmp/.hyperbot-control.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)

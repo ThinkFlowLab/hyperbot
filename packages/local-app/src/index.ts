@@ -226,6 +226,35 @@ export function mountDesktop(app: FastifyInstance) {
       bytes(reply, await request.localClient.computerFrame(request.params.id, signal, request.query.runId,
         typeof lease === "string" ? lease : undefined)));
   });
+  app.get<DesktopQuery>("/api/bots/:id/computer/stream", (request, reply) => {
+    const lease = request.headers["x-hyperbot-computer-lease"];
+    return withDesktopRequest(request.localSessionSignal, reply, async (signal) => {
+      const upstream = await request.localClient.computerStream(request.params.id, signal, request.query.runId,
+        typeof lease === "string" ? lease : undefined);
+      if (!upstream.body) return bytes(reply, upstream);
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        "Content-Type": upstream.headers.get("content-type") ?? "multipart/x-mixed-replace; boundary=hyperbotframe",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Content-Type-Options": "nosniff",
+        "X-Accel-Buffering": "no",
+      });
+      const reader = upstream.body.getReader();
+      try {
+        while (!signal.aborted && !reply.raw.destroyed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) reply.raw.write(value);
+        }
+      } catch {
+        // Stream aborted by client disconnect or upstream close.
+      } finally {
+        reader.cancel().catch(() => {});
+        if (!reply.raw.writableEnded) reply.raw.end();
+      }
+      return reply;
+    });
+  });
   app.post<Id>("/api/bots/:id/computer/wake", ({ params, localClient }) => localClient.wakeComputer(params.id));
   app.post<WithBody<{ defer?: boolean }>>("/api/bots/:id/computer/update", ({ params, localClient, body }) =>
     localClient.updateComputer(params.id, { defer: body?.defer }));

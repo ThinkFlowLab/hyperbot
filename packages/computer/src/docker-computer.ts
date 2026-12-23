@@ -1,7 +1,7 @@
 import { DesktopTrust } from "./desktop-trust.js";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Artifact, ComputerInput } from "@hyperbot/contracts";
 import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopMcpRequest, type ComputerShellRequest } from "@hyperbot/core";
@@ -25,10 +25,59 @@ export function validateDesktopImage(image: string): void {
   if (!imageReference.test(image)) throw new Error("Invalid desktop image reference");
 }
 
+const memoryPattern = /^[1-9][0-9]{0,5}[kmg]?$/i;
+const cpusPattern = /^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$/;
+const pidsPattern = /^[1-9][0-9]{1,5}$/;
+
+function desktopResourceLimits() {
+  const memory = (process.env.HYPERBOT_DESKTOP_MEMORY?.trim() || "3072m");
+  const shmSize = (process.env.HYPERBOT_DESKTOP_SHM_SIZE?.trim() || "512m");
+  const cpus = (process.env.HYPERBOT_DESKTOP_CPUS?.trim() || "3");
+  const pidsLimit = (process.env.HYPERBOT_DESKTOP_PIDS_LIMIT?.trim() || "512");
+  if (!memoryPattern.test(memory)) throw new Error("Invalid HYPERBOT_DESKTOP_MEMORY");
+  if (!memoryPattern.test(shmSize)) throw new Error("Invalid HYPERBOT_DESKTOP_SHM_SIZE");
+  if (!cpusPattern.test(cpus)) throw new Error("Invalid HYPERBOT_DESKTOP_CPUS");
+  if (!pidsPattern.test(pidsLimit)) throw new Error("Invalid HYPERBOT_DESKTOP_PIDS_LIMIT");
+  return { memory, shmSize, cpus, pidsLimit };
+}
+
+type FrameSubscriber = {
+  onFrame: (jpeg: Uint8Array) => void;
+  fail: (error: Error) => void;
+};
+
+type StreamHub = {
+  child: ChildProcess;
+  subscribers: Set<FrameSubscriber>;
+  latest?: Uint8Array;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  close: (error?: Error) => void;
+};
+
+type PendingInput = {
+  resolve: () => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  cleanupAbort?: () => void;
+};
+
+type InputSession = {
+  child: ChildProcess;
+  pending: Map<number, PendingInput>;
+  nextId: number;
+  everSucceeded: boolean;
+  closed: boolean;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  close: (error?: Error) => void;
+};
+
 export class DockerComputerBackend implements ComputerBackend {
   readonly width = desktopWidth;
   readonly height = desktopHeight;
   private imageId?: string;
+  private readonly streams = new Map<string, StreamHub>();
+  private readonly inputSessions = new Map<string, InputSession>();
+  private readonly inputStreamUnsupported = new Set<string>();
 
   private readonly trust?: DesktopTrust;
   readonly setTrustedRoot?: (id: string, pem: string | null) => Promise<boolean>;
@@ -94,6 +143,7 @@ export class DockerComputerBackend implements ComputerBackend {
         await this.command(["network", "create", "--driver", "bridge", "--label", `${label}=${id}`, network],
           { timeout: 10_000 });
       }
+      const limits = desktopResourceLimits();
       await this.command(["run", "--detach", "--pull=never", "--name", name, "--label", `${label}=${id}`,
         ...(this.route ? ["--label", "org.hyperbot.proxy=" + this.route.revision,
           "--env", "HYPERBOT_DESKTOP_PROXY=" + this.route.endpoint, "--env", "HYPERBOT_DESKTOP_PROXY_HOSTS=" + this.route.hosts,
@@ -103,8 +153,9 @@ export class DockerComputerBackend implements ComputerBackend {
           "--mount", "type=bind,source=" + ca.path + ",target=/run/hyperbot-ca.crt,readonly",
           "--env", "CURL_CA_BUNDLE=/tmp/hyperbot-session/ca-bundle.crt"] : []),
         "--init", "--network", network, "--user", "10001:10001", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-        "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=128m", "--pids-limit", "256", "--cpus", "1.5",
-        "--memory", "1200m", "--shm-size", "256m",
+        "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=256m",
+        "--pids-limit", limits.pidsLimit, "--cpus", limits.cpus,
+        "--memory", limits.memory, "--shm-size", limits.shmSize,
         "--mount", `type=volume,source=${desktopHomeVolume(id)},target=/home/desktop`, image], { timeout: 30_000 });
     }
     const deadline = Date.now() + 12_000;
@@ -129,12 +180,15 @@ export class DockerComputerBackend implements ComputerBackend {
   }
 
   async stop(id: string): Promise<void> {
+    this.closeSessions(id);
     const name = desktopContainerName(id);
     if (!(await this.running()).includes(id)) return;
     await this.command(["stop", "--time", "8", name], { timeout: 14_000 });
   }
 
   async recreate(id: string): Promise<void> {
+    this.closeSessions(id);
+    this.inputStreamUnsupported.delete(id);
     const name = desktopContainerName(id);
     const match = await this.command(["ps", "-a", "--no-trunc", "--filter", `name=^/${name}$`,
       "--format", `{{.ID}} {{.State}} {{.Label "${label}"}}`], { timeout: 6_000 });
@@ -178,11 +232,228 @@ export class DockerComputerBackend implements ComputerBackend {
     return result.toString("utf8");
   }
 
+  private closeSessions(id: string): void {
+    this.streams.get(id)?.close(new Error("Desktop session closed"));
+    this.inputSessions.get(id)?.close(new Error("Desktop session closed"));
+  }
+
+  async streamFrames(id: string, onFrame: (jpeg: Uint8Array) => void, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const hub = this.getOrStartStream(id);
+    if (hub.idleTimer) {
+      clearTimeout(hub.idleTimer);
+      hub.idleTimer = undefined;
+    }
+    return new Promise<void>((resolve, reject) => {
+      let done = false;
+      const subscriber: FrameSubscriber = {
+        onFrame,
+        fail: (error) => {
+          if (done) return;
+          done = true;
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      };
+      const onAbort = () => {
+        if (done) return;
+        done = true;
+        hub.subscribers.delete(subscriber);
+        if (hub.subscribers.size === 0 && !hub.idleTimer) {
+          hub.idleTimer = setTimeout(() => {
+            if (hub.subscribers.size === 0) hub.close();
+          }, 3_000);
+          hub.idleTimer.unref();
+        }
+        resolve();
+      };
+      hub.subscribers.add(subscriber);
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (hub.latest) {
+        try { onFrame(hub.latest); } catch {}
+      }
+    });
+  }
+
+  private getOrStartStream(id: string): StreamHub {
+    const existing = this.streams.get(id);
+    if (existing) return existing;
+    const child = spawn(this.cli, ["exec", desktopContainerName(id), controller, "stream"],
+      { stdio: ["ignore", "pipe", "ignore"] });
+    const subscribers = new Set<FrameSubscriber>();
+    let closed = false;
+    let buffer: Buffer = Buffer.alloc(0);
+
+    const close = (error?: Error) => {
+      if (closed) return;
+      closed = true;
+      if (hub.idleTimer) {
+        clearTimeout(hub.idleTimer);
+        hub.idleTimer = undefined;
+      }
+      if (this.streams.get(id) === hub) this.streams.delete(id);
+      if (!child.killed && child.exitCode === null) child.kill("SIGKILL");
+      const err = error ?? new Error("Desktop stream closed");
+      for (const sub of subscribers) sub.fail(err);
+      subscribers.clear();
+    };
+
+    const hub: StreamHub = { child, subscribers, close };
+    this.streams.set(id, hub);
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (closed) return;
+      buffer = buffer.byteLength === 0 ? chunk : Buffer.concat([buffer, chunk]);
+      while (buffer.byteLength >= 4) {
+        const len = buffer.readUInt32BE(0);
+        if (len === 0 || len > maxComputerFrameBytes) {
+          close(new Error("Desktop stream returned an invalid frame size"));
+          return;
+        }
+        if (buffer.byteLength < 4 + len) break;
+        const frame = new Uint8Array(buffer.subarray(4, 4 + len));
+        buffer = buffer.subarray(4 + len);
+        hub.latest = frame;
+        for (const sub of subscribers) {
+          try { sub.onFrame(frame); } catch {}
+        }
+      }
+    });
+    child.once("error", (error) => close(error instanceof Error ? error : new Error(String(error))));
+    child.once("close", () => close(new Error("Desktop stream exited")));
+    return hub;
+  }
+
+  private getOrStartInputSession(id: string): InputSession {
+    const existing = this.inputSessions.get(id);
+    if (existing && !existing.closed) return existing;
+    const child = spawn(this.cli, ["exec", "-i", desktopContainerName(id), controller, "input-stream"],
+      { stdio: ["pipe", "pipe", "ignore"] });
+    const pending = new Map<number, PendingInput>();
+    let lineBuf = "";
+
+    const close = (error?: Error) => {
+      if (session.closed) return;
+      session.closed = true;
+      if (session.idleTimer) {
+        clearTimeout(session.idleTimer);
+        session.idleTimer = undefined;
+      }
+      if (this.inputSessions.get(id) === session) this.inputSessions.delete(id);
+      if (!child.killed && child.exitCode === null) child.kill("SIGKILL");
+      const err = error ?? new Error("Desktop input stream closed");
+      for (const entry of pending.values()) {
+        clearTimeout(entry.timer);
+        entry.cleanupAbort?.();
+        entry.reject(err);
+      }
+      pending.clear();
+    };
+
+    const session: InputSession = { child, pending, nextId: 1, everSucceeded: false, closed: false, close };
+    this.inputSessions.set(id, session);
+
+    child.stdin.on("error", () => close(new Error("Desktop input stream stdin error")));
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      lineBuf += chunk;
+      let nl: number;
+      while ((nl = lineBuf.indexOf("\n")) !== -1) {
+        const line = lineBuf.slice(0, nl).trim();
+        lineBuf = lineBuf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const reply = JSON.parse(line) as { id?: number; ok?: boolean; error?: string };
+          if (typeof reply.id !== "number") continue;
+          const entry = pending.get(reply.id);
+          if (!entry) continue;
+          pending.delete(reply.id);
+          clearTimeout(entry.timer);
+          entry.cleanupAbort?.();
+          if (reply.ok) {
+            session.everSucceeded = true;
+            entry.resolve();
+          } else {
+            entry.reject(new Error(reply.error || "Desktop input failed"));
+          }
+        } catch {
+          close(new Error("Invalid desktop input stream response"));
+          return;
+        }
+      }
+    });
+    child.once("error", (error) => close(error instanceof Error ? error : new Error(String(error))));
+    child.once("close", () => close(new Error("Desktop input stream exited")));
+    return session;
+  }
+
+  private async sendPersistentInput(id: string, action: ComputerInput, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    const session = this.getOrStartInputSession(id);
+    if (session.idleTimer) {
+      clearTimeout(session.idleTimer);
+      session.idleTimer = undefined;
+    }
+    const seq = session.nextId++;
+    return new Promise<void>((resolve, reject) => {
+      const resetIdle = () => {
+        if (session.pending.size === 0 && !session.closed) {
+          session.idleTimer = setTimeout(() => {
+            if (session.pending.size === 0) session.close();
+          }, 60_000);
+          session.idleTimer.unref();
+        }
+      };
+      const timer = setTimeout(() => {
+        session.pending.delete(seq);
+        cleanupAbort?.();
+        session.close(new Error("Desktop input timed out"));
+        reject(new Error("Desktop input timed out"));
+      }, 4_500);
+      timer.unref();
+      const onAbort = () => {
+        session.pending.delete(seq);
+        clearTimeout(timer);
+        reject(signal?.reason ?? new Error("Aborted"));
+      };
+      const cleanupAbort = signal ? () => signal.removeEventListener("abort", onAbort) : undefined;
+      signal?.addEventListener("abort", onAbort, { once: true });
+      session.pending.set(seq, {
+        resolve: () => { resetIdle(); resolve(); },
+        reject: (err) => { resetIdle(); reject(err); },
+        timer,
+        cleanupAbort,
+      });
+      try {
+        session.child.stdin?.write(JSON.stringify({ id: seq, action }) + "\n");
+      } catch (err) {
+        session.pending.delete(seq);
+        clearTimeout(timer);
+        cleanupAbort?.();
+        session.close(err instanceof Error ? err : new Error(String(err)));
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
   async input(id: string, action: ComputerInput, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     // Wait for the bounded in-container command before releasing the input gate.
     // Cancelling the CLI alone would leave its exec process running.
     const navigation = action.type === "open_url";
+    if (!navigation && !this.inputStreamUnsupported.has(id)) {
+      const prevSession = this.inputSessions.get(id);
+      try {
+        await this.sendPersistentInput(id, action, signal);
+        return;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        // If persistent input-stream never succeeded (e.g. older image), fall back to one-shot exec.
+        if (!prevSession?.everSucceeded) {
+          this.inputStreamUnsupported.add(id);
+        }
+      }
+    }
     await this.command(["exec", "-i", desktopContainerName(id), "timeout", "--kill-after=1", navigation ? "12" : "4",
       controller, "input"], { timeout: navigation ? 15_000 : 9_000, input: JSON.stringify(action) });
   }

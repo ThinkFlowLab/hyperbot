@@ -90,6 +90,7 @@ export class ComputerManager {
   get hasShell() { return typeof this.backend.runShell === "function"; }
   get canUseShell() { return this.hasShell && this.backend.shellAvailable !== false; }
   get hasLogin() { return !!this.backend.fillLogin && this.backend.browserAvailable !== false; }
+  get hasStream() { return typeof this.backend.streamFrames === "function"; }
 
   login(identity: Identity, scope: ToolContext, dispatch: (send: (request: import("@hyperbot/core").DesktopLogin,
     signal: AbortSignal) => Promise<boolean>) => Promise<boolean>) {
@@ -281,6 +282,36 @@ export class ComputerManager {
       assertAccess();
       return frame;
     }, { refreshIdle: false });
+  }
+
+  async stream(identity: Identity, principal: Principal, delegated: { runId: string; token?: string } | undefined,
+               onFrame: (jpeg: Uint8Array) => void, signal: AbortSignal): Promise<void> {
+    if (!this.backend.streamFrames) throw new ComputerError("computer_stream_unavailable", 501);
+    await this.ensureInitialized();
+    const desktop = this.desktop(identity);
+    const assertAccess = () => {
+      if (desktop.state !== "ready") throw new ComputerError("computer_asleep", 409);
+      if (delegated) {
+        if (!delegated.token) throw new ComputerError("computer_lease_required");
+        const held = this.requireLease(desktop, principal, delegated.token);
+        if (held.runId !== delegated.runId) throw new ComputerError("computer_lease_invalid");
+      } else {
+        this.prune(desktop);
+        if (desktop.human && !this.store.access.isHuman(principal.userId)) throw new ComputerError("computer_taken_over");
+      }
+    };
+    assertAccess();
+    const revoked = new AbortController();
+    const combined = AbortSignal.any([signal, revoked.signal, this.shutdown.signal]);
+    const monitor = setInterval(() => {
+      if (combined.aborted) return;
+      try { assertAccess(); } catch (error) { revoked.abort(error); }
+    }, 1000).unref();
+    try {
+      await this.backend.streamFrames(desktop.id, onFrame, combined);
+    } finally {
+      clearInterval(monitor);
+    }
   }
 
   async acquire(identity: Identity, principal: Principal, runId: string | null, actionId: string | null,

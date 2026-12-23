@@ -425,6 +425,7 @@ export interface ComputerBackend {
   /** Remove the isolated container, network and persistent home. */
   erase?(id: string): Promise<void>;
   snapshot(id: string, signal?: AbortSignal): Promise<Uint8Array>;
+  streamFrames?(id: string, onFrame: (jpeg: Uint8Array) => void, signal: AbortSignal): Promise<void>;
   input(id: string, action: ComputerInput, signal?: AbortSignal): Promise<void>;
   clearClipboard(id: string): Promise<void>;
   exportFile?(id: string, path: string, signal?: AbortSignal): Promise<Uint8Array>;
