@@ -4,10 +4,13 @@ import { KeywordMemories, memoryKeywordMatcher, type AgentCoreRuntime, type Memo
 // Keep original identifiers. Add conservative English variants for lexical BM25.
 function expand(text: string, limit: number) {
   const variants = new Set<string>();
-  for (const [word] of text.matchAll(/\b[a-z]{5,}\b/g)) {
+  for (const [raw] of text.matchAll(/\b[a-z]{5,}\b/gi)) {
+    const word = raw.toLowerCase();
     if (word.endsWith("ies") && word.length > 6) variants.add(word.slice(0, -3) + "y");
     else if (/[^siu]s$/.test(word)) variants.add(word.slice(0, -1));
     else if (word.endsWith("ation") && word.length >= 10) variants.add(word.slice(0, -5));
+    // Only transparent noun stems. Broad suffix stripping would also turn secretary into secret.
+    else if (/^(?:budget|diet|element|moment|planet|supplement|complement)ary$/.test(word)) variants.add(word.slice(0, -3));
   }
   return [text, ...variants].join(" ").slice(0, limit).toWellFormed();
 }
@@ -36,10 +39,12 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
       .trim();
     if (!query) return pinned.map(({ id }) => id);
     const documents = eligible.map(({ text, tags }) => expand([text, ...tags].join(" ").normalize("NFKC"), 1_536));
-    const ranked = await this.runtime.rankMemory(expand(query, 8192), documents, signal);
+    // Avoid scoring both "preferences" and "preference" above the actual topic.
+    const topic = query.replace(/\b(?:preferences?|preferred|prefer)\b/gi, " ").trim() || query;
+    const ranked = await this.runtime.rankMemory(expand(topic, 8192), documents, signal);
     // Preserve literal matching when the native tokenizer has no overlap, including other writing systems.
-    if (!ranked.length) return /^[\x00-\x7F]+$/.test(query) ? pinned.map(({ id }) => id)
-      : this.keywords.retrieveIds(query, [...pinned, ...eligible]);
+    if (!ranked.length) return /^[\x00-\x7F]+$/.test(topic) ? pinned.map(({ id }) => id)
+      : this.keywords.retrieveIds(topic, [...pinned, ...eligible]);
     return [...pinned.map(({ id }) => id), ...ranked.map((index) => eligible[index].id)];
   }
 

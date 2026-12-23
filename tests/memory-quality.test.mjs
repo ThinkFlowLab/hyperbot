@@ -33,3 +33,27 @@ test("the native index can match inflections without using English function word
   assert.deepEqual(await recall.retrieveIds("invoice", entries), ["1"]);
   assert.deepEqual(await recall.retrieveIds("for me", entries), []);
 });
+
+test("adjectival queries preserve identifiers and avoid unrelated noun endings", async () => {
+  const requests = [];
+  const recall = new AgentCoreMemoryRecall({ rankMemory: async (query, docs) => { requests.push([query, docs]); return []; } });
+  const entries = [{ id: "1", tags: ["planet"], text: "Budgetary matters" }];
+  await recall.retrieveIds("Dietary limits", entries);
+  await recall.retrieveIds("planetary orbits", entries);
+  await recall.retrieveIds("secretary", entries);
+  await recall.retrieveIds("budgetary_v2", entries);
+  assert.match(requests[0][0], /\bdiet\b/);
+  assert.match(requests[0][1][0], /\bbudget\b/);
+  assert.match(requests[1][0], /\bplanet\b/);
+  assert.equal(requests[2][0], "secretary");
+  assert.equal(requests[3][0], "budgetary_v2");
+});
+
+test("preference words alone cannot crowd out a more specific topic", async () => {
+  const calls = [];
+  const recall = new AgentCoreMemoryRecall({ rankMemory: async query => { calls.push(query); return []; } });
+  const entries = [{ id: "1", tags: [], text: "My travel preference" }];
+  await recall.retrieveIds("preferred audio format", entries);
+  await recall.retrieveIds("my preferences", entries);
+  assert.deepEqual(calls, ["audio format", "preferences preference"]);
+});

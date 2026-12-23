@@ -16,6 +16,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Private shell | `node --test tests/local-bash.test.mjs` | Check the advertised PATH, HOME and TMPDIR, credential guidance, sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Memory evidence | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/memory-cases.test.mjs` | Check invalid markers, no-retry selections, bounded judge output and aggregate capture versus recall misses. Reject incomplete runs without assigning a score. |
 | Memory batch recovery | `.venv/bin/python tests/support/worker-stream.test.py` | Recover missing search terms only for selected records. Retry empty or truncated extraction once with the same grant, respect a valid empty selection and stop on denial. |
+| Memory keyword variants | `node --test tests/memory-quality.test.mjs tests/memory.test.mjs` | Check adjective queries against native BM25, ambiguous nouns and identifiers. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Exclude the whole steered run, stale retries and quote replies. Capture the next eligible private owner request. |
 | Memory helper routing | `.venv/bin/python tests/support/worker-stream.test.py` | Check Flash thinking settings for both trusted endpoints, exact output and previous checkpoint formats. |
 | LongMemEval judge | `node --test tests/memory-cases.test.mjs` | Require a visible verdict, count only safe failure categories and reject truncated completions. |
