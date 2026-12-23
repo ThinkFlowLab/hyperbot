@@ -87,6 +87,20 @@ export class ComputerManager {
   get canReadWindow() { return typeof this.backend.readWindow === "function"; }
   get hasShell() { return typeof this.backend.runShell === "function"; }
   get canUseShell() { return this.hasShell && this.backend.shellAvailable !== false; }
+  get hasLogin() { return this.canUseBrowser && !!this.backend.fillLogin; }
+
+  login(identity: Identity, scope: ToolContext, dispatch: (send: (request: import("@hyperbot/core").DesktopLogin,
+    signal: AbortSignal) => Promise<boolean>) => Promise<boolean>) {
+    return this.withAgentDesktop(identity, scope, scope.signal, async desktop => {
+      if (!this.hasLogin) return false;
+      return dispatch((request, signal) => {
+        signal.throwIfAborted();
+        this.requireAgent(desktop, scope);
+        return this.backend.fillLogin!(desktop.id, request, signal);
+      });
+    });
+  }
+
   get hasBrowser() { return typeof this.backend.browser === "function"; }
   get canUseBrowser() { return this.hasBrowser && this.backend.browserAvailable !== false; }
   get available() { return this.initialized; }

@@ -75,3 +75,11 @@ A direct Docker backend can use an absolute, operator-private trust directory vi
 On direct Docker hosts set `HYPERBOT_DESKTOP_PROXY` to an operator-controlled HTTP proxy origin without credentials and `HYPERBOT_DESKTOP_PROXY_HOSTS` to comma-separated exact DNS names. Restart the host and sleep and wake existing desktops. Unset the endpoint and repeat to disable. The managed browser and curl route HTTPS through a loopback adapter. It refuses non-listed names, non-443 targets and any non-public DNS answers. It does not silently retry blocked HTTPS directly.
 
 `client.botComputer(botId)` reports `routedConnections` for a live session when telemetry is available. The count resets on sleep and counts accepted CONNECT tunnels, which can include several page requests. The upstream must restrict destinations and check its own DNS answers. Keep network egress controls in place. Software running inside the desktop can ignore client proxy settings or tamper with session telemetry. This feature does not provide a firewall or an audit log.
+
+## Approve a login
+
+For a trusted direct Docker desktop, install the optional `vaultPlugin`, configure its encryption key on the host and enable `computer_browser_fill_secret` on the private Bot. Save a login bound to that Bot, this capability and the exact HTTPS origin. Give the Bot the entry ID only. A username is optional. Ask the Bot to inspect the tab and request the field by its exact label. The normal browser input tool continues to reject password fields.
+
+The direct human owner must approve each field. Review the vault label, HTTPS origin and field kind. A denial, changed grant, navigation or unexpected field type prevents filling. Rotation requires a new approval. Group, application, specialist and automation runs cannot fill credentials. The bridge does not submit the form.
+
+Only use a trusted desktop image, trusted software and trusted sites. The browser and the approved website receive the field value. Scripts at that origin can read it. Usernames can be visible on screen. Browser receipts redact session values, but a malicious page or desktop program could reveal them visually or send them elsewhere. Keep a separate desktop for untrusted work. Use human takeover for other backends.
