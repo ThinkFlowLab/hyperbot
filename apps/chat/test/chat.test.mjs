@@ -686,6 +686,7 @@ test("the chat preview updates in place and catches up while PersistentAgent is 
         assert.equal(await reply.count(), 1);
         await tab.locator("[data-stream-output]").waitFor({ state: "hidden" });
       }
+      await page.getByRole("button", { name: "Chat settings" }).click();
       await page.getByRole("button", { name: "Model usage", exact: true }).click();
       const usage = page.getByRole("dialog", { name: "Model usage" });
       assert.equal(await usage.getByRole("combobox", { name: "Period" }).inputValue(), "month");
@@ -1051,6 +1052,7 @@ test("chat adapts when schedules and Bot memory are disabled separately from web
   assert.deepEqual(disabledTriggers, ["ti_browser_github", "ti_browser_github"]);
 
   await automations.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Chat settings" }).click();
   await page.getByRole("button", { name: "Connected apps" }).click();
   const connections = page.getByRole("dialog", { name: "Connected apps" });
   await connections.locator("[data-show-accounts]").click();
@@ -1059,6 +1061,7 @@ test("chat adapts when schedules and Bot memory are disabled separately from web
   await connections.getByText("Local access was revoked. Check Composio to confirm the remote account was disconnected.", { exact: true }).waitFor();
   assert.equal((await sdk.listConnections())[0].status, "revoked");
   await connections.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Chat settings" }).click();
   await page.getByRole("button", { name: "Connected apps" }).click();
   await connections.locator("[data-show-accounts]").click();
   const retryRevocation = connections.getByRole("button", { name: "Retry remote revocation", exact: true });
