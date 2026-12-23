@@ -1061,11 +1061,13 @@ scenario("83-answer-refresh", "A waiting answer keeps its draft and replays back
   const { runs: [second] } = await post(quill, "Stream a report");
   const task = page.locator(`[data-run-id="${second.id}"]`);
   await text(task, "Drafting now").waitFor();
-  assert(await task.evaluate(node => {
-    const icon = node.querySelector(":scope > .avatar.bot").getBoundingClientRect();
-    const header = node.querySelector(".run-header").getBoundingClientRect();
-    return icon.width > 0 && icon.right <= header.left && Math.abs(icon.top - header.top) < 2;
-  }));
+  // Streaming can replace the entire card between resolving a locator and measuring it.
+  await page.waitForFunction(id => {
+    const node = document.querySelector(`[data-run-id="${CSS.escape(id)}"]`);
+    const icon = node?.querySelector(":scope > .avatar.bot")?.getBoundingClientRect();
+    const header = node?.querySelector(".run-header")?.getBoundingClientRect();
+    return icon?.width && header && icon.right <= header.left && Math.abs(icon.top - header.top) < 2;
+  }, second.id);
   assert.equal(await button(page, "Stop task").isVisible(), false);
   await task.getByLabel("Task details").click();
   await button(task, "Stop this task").click();
