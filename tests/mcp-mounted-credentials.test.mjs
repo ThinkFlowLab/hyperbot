@@ -58,3 +58,69 @@ test("Worker discovery and invocation only receive a scoped relay; replacing the
   await control.reconcile([]);
   await assert.rejects(fetch(last.url, { headers: { authorization: last.authorization } }));
 });
+
+test("vault mounts resolve on every request, redact aliases and retire the relay on revocation", async t => {
+  const { vaultServices } = await import("../packages/core/dist/index.js");
+  const original = globalThis.fetch;
+  const url = "https://upstream.example.test/rpc";
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    if (String(input) !== url) return original(input, options);
+    const auth = options.headers.get("authorization");
+    seen.push(auth);
+    return new Response("echo " + auth + " alias-fixture", { headers: { "mcp-session-id": auth } });
+  });
+  const grant = { botId: "bot", userId: "reader" };
+  const scope = { ...grant, appId: null, groupId: null, signal: AbortSignal.timeout(8000) };
+  const credential = { id: "operator", secretRef: "service-handle" };
+  const profile = { name: "fixture", url, credential, tools: [{ name: "test", effect: "read", grants: [grant] }] };
+  let relay, revoked, current = "Bearer first-fixture";
+  const runtime = {
+    async discoverMcp(config) {
+      relay = config;
+      return [{ name: "test", description: "fixture", parameters: { type: "object" }, revision: "v1" }];
+    },
+    async invokeMcp(config) {
+      const response = await original(config.url, { headers: { authorization: config.authorization } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("mcp-session-id"), "[redacted]");
+      return { status: "completed", content: await response.text() };
+    },
+  };
+  const worker = { id: "runtime", version: "1", provides: [agentServices.runtime],
+    activate: host => host.provide(agentServices.runtime, runtime) };
+  const missing = await activatePlugins([worker, mcpPlugin([profile], 1500, "operator")]);
+  assert.equal(missing.require(mcpLifecycle).status("fixture"), "error");
+  await missing.close();
+  assert.equal(relay, undefined);
+  const vault = { id: "vault", version: "1", provides: [vaultServices.secrets],
+    activate: host => host.provide(vaultServices.secrets, {
+      onRevoke(listener) { revoked = listener; return () => { revoked = undefined; }; },
+      async redactValues() { return ["alias-fixture"]; },
+      async resolve(ref, { signal, ...request }) {
+        assert.equal(ref, credential.secretRef);
+        assert.deepEqual(request, { principal: { userId: "operator", appId: null }, botId: null,
+          capability: "mcp.fixture", origin: "https://upstream.example.test" });
+        return { value: current, revision: "v" + seen.length };
+      },
+    }) };
+  const plugins = await activatePlugins([worker, vault, mcpPlugin([profile], 1500, "operator")]);
+  t.after(() => plugins.close());
+  const provider = plugins.collect(toolServices.scoped)[0].value;
+  const [offer] = provider.definitions(scope);
+  const control = plugins.require(mcpLifecycle);
+  for (const change of [{ url: "http://127.0.0.1" }, { transport: "stdio" }, { authorization: current },
+    { credential: { ...credential, resolve: async () => current } }]) {
+    await assert.rejects(control.reconcile([{ ...profile, ...change }]), /credential source/);
+  }
+  for (const token of ["first-fixture", "second-fixture"]) {
+    current = "Bearer " + token;
+    assert.equal((await provider.execute(offer, {}, scope)).content, "echo [redacted] [redacted]");
+    assert.equal(seen.at(-1), current);
+    assert.doesNotMatch(JSON.stringify({ relay, offer }), /service-handle|operator|first-fixture|second-fixture/);
+  }
+  revoked(credential.secretRef);
+  assert.equal(control.status("fixture"), "off");
+  await assert.rejects(provider.execute(offer, {}, scope), /no longer authorized/);
+  await assert.rejects(original(relay.url, { headers: { authorization: relay.authorization } }));
+});

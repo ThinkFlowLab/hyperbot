@@ -27,6 +27,7 @@ export interface CredentialResolution {
 }
 
 export interface CredentialVault {
+  onRevoke?(listener: (ref: string) => void): () => void;
   listMetadata(principal: Readonly<ApplicationSubject>): Promise<readonly CredentialMetadata[]>;
   resolve(ref: string, scope: CredentialScope): Promise<CredentialResolution>;
   redactValues?(refs: readonly string[], scope: CredentialScope): Promise<readonly string[]>;
