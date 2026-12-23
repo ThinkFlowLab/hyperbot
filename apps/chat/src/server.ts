@@ -91,8 +91,11 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return { id: last?.id, conversationId: current?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
   });
   app.get<Id>("/api/sidebar/group/:id", async ({ params, localClient: client }) => {
-    const last = (await client.groupChat(params.id)).messages.at(-1);
-    return { id: last?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
+    const [page, members] = await Promise.all([
+      client.groupChat(params.id), client.listGroupMembers(params.id).catch(() => []),
+    ]);
+    const last = page.messages.at(-1);
+    return { id: last?.id, members: members.slice(0, 4), text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
   });
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);
@@ -115,6 +118,8 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       idempotencyKey: body.key, personalCapture: body.personalCapture, enabledTools,
     });
   });
+  app.delete<Id>("/api/bots/:id", ({ params, localClient }) => localClient.deleteBot(params.id));
+  app.delete<Id>("/api/conversations/:id", ({ params, localClient }) => localClient.deleteConversation(params.id));
   app.get("/api/logins", async ({ localClient }) => (await localClient.listVaultEntries()).filter(entry => entry.kind === "login"));
   app.post<WithBody<VaultInput>>("/api/logins", { bodyLimit: 16384 }, ({ body, localClient }) =>
     localClient.createVaultEntry({ kind: "login", capability: "computer_browser_fill_secret",
