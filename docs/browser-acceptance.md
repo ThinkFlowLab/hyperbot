@@ -16,11 +16,12 @@ Use independent scenarios with observable outcomes. CI runs the scripted Chromiu
 | Computer Use | Open a real Bot desktop from its action card, acquire control, navigate inside the desktop, type into the target page and return control to the Bot | Linux desktop Chromium |
 | Computer isolation and recovery | Keep two desktop files, browser cookies, and input leases isolated and verify persistence across sleep and desktop host restart | Linux desktop integration |
 | Computer browser recovery | Hide stale frames, regain a lease after disconnection and complete the same task | Reference Chat Chromium |
+| Chat settings | Switch themes and send shortcuts without losing a draft, reload preferences, and open apps on mobile (scenarios 90–91) | Reference Chat Chromium |
 | Attachments | Render an uploaded image and serve authorized files. Use native Agent Core readers for PDF, DOCX and XLSX | Reference Chat Chromium and attachment integration |
 | Conversation and Bot memory | Replay the same conversation across restart and verify that private memory stays with the owning Bot | Reference Chat Chromium and memory tests |
 | Agent context | Preserve sourced summaries beyond the raw turn window and across restart | Context tests |
 | Scheduler and webhooks | Approve a follow-up in Chat, run it in the selected conversation, and verify that replaying a signed webhook creates one task | Reference Chat Chromium and automation integration |
-| Groups and handoff | Add members, hand a task to another Bot, retry interrupted delivery, and keep private files scoped | Reference Chat Chromium and native handoff tests |
+| Groups and handoff | Add members, hand a task to another Bot, retry interrupted delivery, keep private files scoped, and show a receiver failure only once (scenario 89) | Reference Chat Chromium and native handoff tests |
 
 Build and run the browser checks with `pnpm build`, `pnpm build:chat`, and `pnpm test:chat`. Run the real desktop coverage with `pnpm test:desktops` after installing Playwright Chromium and building the Linux desktop image `hyperbot-desktop:test`.
 

@@ -5,7 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
-| Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify private approval, filtered status, scope loss, automation and group rejection. |
+| Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify filtered app search, matching-account confirmation, private approval, scope loss, automation and group rejection. |
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
@@ -56,6 +56,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Model usage receipts | `node --test tests/usage.test.mjs` and `python tests/support/worker-stream.test.py` | Interrupt before and after the write, verify single accounting and no new inference. Preserve gaps on persistent failure. |
 | Current quota | `node --test tests/{model-caps,usage,task-budget}.test.mjs` | Check application isolation, owned Bot limits, current windows and policies without introspection. |
 | Binary image files | `node --test tests/uploads.test.mjs` | Check the original binary receipt, explicit vision read, custom reader priority, mismatched signatures, size limits, permission checks and restart. |
+| Group handoff and deck delivery | Run Chat scenario 89 and `node --test tests/pptx.test.mjs tests/handoff.test.mjs` | Check a single receiver failure with both file panels, decimal chart scales, render failure before publication and group delivery. |
 | Group image fallback | `node --test tests/uploads.test.mjs` | Abort a vision response after pixels arrive and verify the terminal group state. Confirm a text-only route receives the explicit notice without pixels. |
 | Spreadsheet data | `node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs` | Check cells under blank headers, column-only sheets and later sheets after the fill limit. Compare direct and archived reads. |
 | Docker failure receipts | `node --test tests/sandbox.test.mjs` and GC-48 in the Linux Docker job | Distinguish inspect, create, start and receipt errors. Check redaction, caller abort, cleanup and absence of duplicate starts. |
@@ -117,7 +118,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |
 | GAIA webpage extracts | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Match clipped inline reads to the first successful batch reread in the same run. Preserve counts only and reject impossible totals. |
 | GAIA read diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Split cache reuse, source failures and explicit rereads. Omit private data and leave inconsistent counts blank. |
-| Chat preferences | Run browser scenarios 89–90 and `apps/chat/test/style-guards.test.mjs` | Check system theme changes, contrast, keyboard shortcuts, reload and mobile navigation. |
+| Chat preferences | Run browser scenarios 90–91 and `apps/chat/test/style-guards.test.mjs` | Check system theme changes, contrast, keyboard shortcuts, reload and mobile navigation. |
 | Chat navigation | Run browser scenarios 85–87 and `apps/chat/test/sse-multiplexing.test.mjs` | Check background results, failures, focused tab and private versus group action indicators. |
 | GAIA search diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Reconcile DSH and JSON outcomes with completed calls. Separate partial evidence from repeats and keep private sources out of exports. |
 | GAIA | `node --test tests/live-dependencies.test.mjs` for separate inference and search credentials, then `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |

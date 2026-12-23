@@ -1109,7 +1109,26 @@ scenario("88-project-key", "Local setup verifies the project key and opens apps 
   await button(page, "Connected apps").click();
   await appRow(panel, "github").waitFor();
 }, { ...narrow, saveProjectKey: async key => key === "synthetic-invalid" ? "rejected" : assert.equal(key, "synthetic-key-for-this-test") });
-scenario("89-chat-settings", "Appearance and the send shortcut persist without disturbing a draft", async page => {
+
+scenario("89-handoff-error", "A receiver failure is reported once and both file panels stay accessible", async (page, { sdk, group, atlas, quill }) => {
+  const { runs: [parent] } = await sdk.postGroupMessage(group.id, {
+    input: "Review this and hand it off", mentionedBotIds: [atlas.id], handoffBotId: quill.id,
+  }, randomUUID());
+  const done = await sdk.waitForRun(parent.id, undefined, AbortSignal.timeout(6000));
+  assert.equal(done.state, "failed");
+  assert.ok(done.childRunId);
+  await select(page, "Editorial team");
+  const source = page.locator(`[data-run-id="${parent.id}"]`);
+  const target = page.locator(`[data-run-id="${done.childRunId}"]`);
+  await text(source, "Handed off").waitFor();
+  await text(source, /To Quill/).waitFor();
+  await target.locator('[data-state="failed"]').waitFor();
+  assert.equal(await source.locator('[data-state="failed"]').count(), 0);
+  assert.equal(await source.locator("p.muted").count(), 0);
+  assert.equal(await target.locator("p.muted").count(), 1);
+  for (const card of [source, target]) await button(card, "Files").waitFor();
+}, { group: true, members: true, failReceiver: true, screenshot: true });
+scenario("90-chat-settings", "Appearance and the send shortcut persist without disturbing a draft", async page => {
   await page.emulateMedia({ colorScheme: "light" });
   await message(page).fill("Keep this draft");
   const panel = await sheet(page, "Chat preferences", "Chat settings");
@@ -1133,7 +1152,7 @@ scenario("89-chat-settings", "Appearance and the send shortcut persist without d
   await message(page).press("Control+Enter");
   await text(page, "Completed: First Second").waitFor();
 });
-scenario("90-mobile-settings", "Mobile preferences fit the drawer and open app settings", async page => {
+scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app settings", async page => {
   await button(page, "Open navigation").click();
   const panel = await sheet(page, "Chat preferences", "Chat settings");
   assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));

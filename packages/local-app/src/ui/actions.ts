@@ -29,8 +29,9 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
   if (action.toolName === requestConnectorTool) return `<section class="action-card" data-action-id="${h(action.id)}"
     aria-label="Connect an app" tabindex="-1"><h3>Connect an app</h3>
     <p>${h(botName)} requests a connection to <strong>${h(action.parameters.toolkit)}</strong>.
-      Authorize in Connected apps, then choose Connected here. Never paste keys into chat.</p>
-    <div class="actions">${reviewConnectors ? '<button type="button" data-cmd="connections">Open Connected apps</button>' : ""}
+      Authorize in Connected apps, then choose Continue chat. Already connected? Choose Connected here. Never paste keys into chat.</p>
+    <div class="actions">${reviewConnectors ? `<button type="button" class="primary" data-cmd="connections"
+      data-id="${h(action.id)}" data-request-app="${h(action.parameters.toolkit)}">Open Connected apps</button>` : ""}
     ${["Connected", "Decline"].map(answer => `<button type="button" data-cmd="resolve" data-id="${h(action.id)}"
       data-decision="answer" data-answer="${answer}">${answer}</button>`).join("")}</div></section>`;
   if (action.toolName === gmailSearchTool) return `<section class="action-card" data-action-id="${h(action.id)}"

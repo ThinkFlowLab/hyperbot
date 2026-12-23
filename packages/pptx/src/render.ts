@@ -20,10 +20,10 @@ export function libreOfficePptxRenderer({ soffice, pdfinfo }: { soffice: string;
         const pptx = join(dir, "check.pptx");
         const profile = pathToFileURL(join(dir, "office")).href;
         await writeFile(pptx, presentation, { signal });
-        const options = { signal, timeout: 15_000, maxBuffer: 64 * 1024 };
+        const options = { signal, timeout: 30_000, killSignal: "SIGKILL" as const, maxBuffer: 64 * 1024 };
         await exec(soffice, [`-env:UserInstallation=${profile}`, "--headless", "--convert-to", "pdf", "--outdir", dir, pptx], options);
         const { stdout } = await exec(pdfinfo, [join(dir, "check.pdf")], {
-          ...options, env: { ...process.env, LC_ALL: "C" },
+          ...options, timeout: 8_000, env: { ...process.env, LC_ALL: "C" },
         });
         if (Number(/^Pages:\s+(\d+)$/m.exec(stdout)?.[1]) !== pages) {
           throw new Error("Rendered page count differs from slide count");

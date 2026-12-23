@@ -1154,7 +1154,12 @@ function syncLiveSteps(current: Thread) {
 function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly ArtifactReference[] = []) {
   const waiting = current.kind === "bot" && run.state === "waiting_child";
   const progress = waiting ? current.specialists?.get(run.id)?.map(s => `${s.name} (${s.role}) · ${labels[s.state]}`).join(" · ") : "";
-  const stage = run.teamProgress ? "Team" : run.parentRunId ? "Handoff" : run.childRunId ? "Started handoff" : "";
+  // A handoff mirrors the receiver's terminal state onto its parent. Show the failure once,
+  // but keep the parent's own trajectory and files accessible.
+  const child = current.kind === "group" && run.childRunId ? current.runs.get(run.childRunId) : undefined;
+  const transferred = child?.parentRunId === run.id && handoffEndedEarly(child)
+    && run.state === child.state && run.error === child.error ? child : undefined;
+  const stage = transferred ? `To ${nameOf(transferred.botId)}` : run.teamProgress ? "Team" : run.parentRunId ? "Handoff" : run.childRunId ? "Started handoff" : "";
   const action = inbox.filter(({ runId }) => runId === run.id);
   const artifacts = (current.artifacts.get(run.id) ?? []).filter((file) => !replyFiles.some(({ id }) => id === file.id));
   const pending = owned ? current.pendingDeliveries.get(run.id) ?? [] : [];
@@ -1163,7 +1168,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
   const liveMeta = liveStep ? formatActiveStepMeta(liveStep) : "";
   return `<section class="run-card" data-run-id="${h(run.id)}"><div class="run-header">
     <span class="run-stage">${h(current.kind === "group" ? nameOf(run.botId) : progress ?? "")}${stage ? ` <span class="muted">· ${stage}</span>` : ""}</span>
-    <span class="status" data-state="${h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(waiting ? "Waiting for specialist" : liveStep ? formatActiveStepBadge(liveStep) : labels[run.state])}</span>
+    <span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(transferred ? "Handed off" : waiting ? "Waiting for specialist" : liveStep ? formatActiveStepBadge(liveStep) : labels[run.state])}</span>
     <div class="actions">
       ${has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
       ${current.kind === "group" && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
@@ -1190,7 +1195,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
         <button type="button" data-cmd="retry-delivery" data-id="${h(id)}" data-run="${h(run.id)}"
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
-    ${run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
+    ${!transferred && run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewConnectors: canOpenApps() })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
@@ -1925,7 +1930,9 @@ async function perform(button: HTMLButtonElement) {
       const header = settings && $(".sheet-heading", dialog);
       const scroll = settings?.scrollTop ?? 0;
       connections(ownedBots(), overview.groups, current?.kind === "bot" ? current.id : undefined,
-        has("app-connections"), overview.projectKeySetup);
+        has("app-connections"), overview.projectKeySetup, button.dataset.requestApp && id ? {
+          toolkit: button.dataset.requestApp, resume: () => resolveAction(id, "answer", "Connected"),
+        } : undefined);
       if (!settings || !header) return;
       // Preserve the actual form controls, including pending edits and uploaded avatar.
       const saved = document.createElement("div");

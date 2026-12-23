@@ -2,7 +2,7 @@ import { skillSources } from "@hyperbot/skills";
 import { createRequire } from "node:module";
 import { runHookServices, ToolNotDispatched, toolServices, type ToolProvider } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
-import type { HyperbotPlugin } from "@hyperbot/runtime";
+import { withDeadline, type HyperbotPlugin } from "@hyperbot/runtime";
 import type { PptxRenderer } from "./render.js";
 
 export { libreOfficePptxRenderer, type PptxRenderer } from "./render.js";
@@ -82,7 +82,7 @@ const teal = "006C69";
 const white = "FFFFFF";
 const font = "Noto Sans CJK SC";
 
-type LayoutReview = { slide: number; cramped: Set<number> };
+type LayoutReview = { slide: number; cramped: Map<number, string[]> };
 
 function reviewText(value: string, w: number, h: number, fontSize: number) {
   // CJK and other full-width characters take approximately one em.
@@ -96,12 +96,15 @@ function reviewText(value: string, w: number, h: number, fontSize: number) {
 const layoutReviews = new WeakMap<Slide, LayoutReview>();
 
 function text(slide: Slide, value: string, x: number, y: number, w: number, h: number,
-              fontSize: number, color: string, bold = false) {
+              fontSize: number, color: string, bold = false, field = "title") {
   if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > 13.334 || y + h > 7.501) {
     throw new ToolNotDispatched("A slide element is outside the page. Use fewer points in that layout.");
   }
   const review = layoutReviews.get(slide);
-  if (review && reviewText(value, w, h, fontSize)) review.cramped.add(review.slide);
+  if (review && reviewText(value, w, h, fontSize)) {
+    const path = review.slide === 1 ? field : `slides[${review.slide - 2}].${field}`;
+    review.cramped.set(review.slide, [...(review.cramped.get(review.slide) ?? []), path]);
+  }
   slide.addText(value, { x, y, w, h, fontFace: font, fontSize, color, bold,
     margin: 0, fit: "shrink", valign: "top" });
 }
@@ -115,14 +118,14 @@ function rule(pptx: Presentation, slide: Slide, x: number, y: number, w: number,
     ...(arrow && { endArrowType: "triangle" }) } });
 }
 
-function drawCover(pptx: Presentation, deck: Deck, cramped: Set<number>) {
+function drawCover(pptx: Presentation, deck: Deck, cramped: Map<number, string[]>) {
   const slide = pptx.addSlide();
   layoutReviews.set(slide, { slide: 1, cramped });
   slide.background = { color: ink };
   rect(pptx, slide, 0, 0, 0.19, 7.5, "8D7DEC");
   rule(pptx, slide, 0.92, 1.4, 1.4, "AFA3FF");
   text(slide, deck.title, 0.88, 1.83, 11.5, 2.48, deck.title.length > 34 ? 49 : 72, white, true);
-  if (deck.subtitle) text(slide, deck.subtitle, 0.95, 4.75, 10.4, 1.44, 29, "D0D7F4");
+  if (deck.subtitle) text(slide, deck.subtitle, 0.95, 4.75, 10.4, 1.44, 29, "D0D7F4", false, "subtitle");
 }
 
 function drawPoints(pptx: Presentation, slide: Slide, page: ContentSlide, top: number) {
@@ -142,48 +145,57 @@ function drawPoints(pptx: Presentation, slide: Slide, page: ContentSlide, top: n
     rect(pptx, slide, x, y, width, 0.07, emphasis);
     if (isFlow) {
       text(slide, String(index + 1).padStart(2, "0"), x + 0.21, y + 0.33, width - 0.42, 0.56, 26, emphasis, true);
-      text(slide, point.heading, x + 0.21, y + 1.02, width - 0.42, 0.84, 23, ink, true);
-      text(slide, point.text, x + 0.21, y + 1.99, width - 0.42, height - 2.09, 19, muted);
+      text(slide, point.heading, x + 0.21, y + 1.02, width - 0.42, 0.84, 23, ink, true, `points[${index}].heading`);
+      text(slide, point.text, x + 0.21, y + 1.99, width - 0.42, height - 2.09, 19, muted, false, `points[${index}].text`);
       if (index < columns - 1) rule(pptx, slide, x + width + 0.07, y + 1.6, gap - 0.14, accent, true);
     } else {
       const headingY = isComparison ? 0.46 : 0.23;
       const headingH = isComparison ? 0.9 : 0.48;
       const bodyY = headingY + headingH + 0.1;
-      text(slide, point.heading, x + 0.26, y + headingY, width - 0.52, headingH, isComparison ? 30 : 24, ink, true);
-      text(slide, point.text, x + 0.26, y + bodyY, width - 0.52, height - bodyY - 0.13, 21, muted);
+      text(slide, point.heading, x + 0.26, y + headingY, width - 0.52, headingH, isComparison ? 30 : 24, ink, true, `points[${index}].heading`);
+      text(slide, point.text, x + 0.26, y + bodyY, width - 0.52, height - bodyY - 0.13, 21, muted, false, `points[${index}].text`);
     }
   }
 }
 
 function drawMetrics(pptx: Presentation, slide: Slide, page: ContentSlide, scale: Metrics, top: number) {
-  const width = 7.55;
-  const side = 8.7;
+  const dense = page.points.length > 2;
+  const side = dense ? 7.1 : 8.7;
+  const width = side - 1.15;
+  const panel = 12.52 - side;
   rect(pptx, slide, 0.82, top, width, 6.72 - top, white);
-  rect(pptx, slide, side, top, 3.82, 6.72 - top, ink);
+  rect(pptx, slide, side, top, panel, 6.72 - top, ink);
   const row = Math.min(1.51, (6.27 - top) / scale.items.length);
   for (const [index, metric] of scale.items.entries()) {
     const y = top + 0.34 + index * row;
     const color = index === 0 ? teal : accent;
-    text(slide, metric.label, 1.11, y, 5.1, 0.45, 21, ink, true);
-    text(slide, `${metric.value} / ${scale.max}`, 6.18, y, 1.82, 0.49, 23, color, true);
-    rect(pptx, slide, 1.12, y + 0.59, 6.88, 0.27, "E4E7F6");
-    if (metric.value > 0) rect(pptx, slide, 1.12, y + 0.59, 6.88 * metric.value / scale.max, 0.27, color);
+    const bar = width - 0.67;
+    const ratio = `${metric.value} / ${scale.max}`;
+    // The scale is shared. Reserve room for the generated label before laying out prose.
+    const numberWidth = Math.min(bar * 0.54, Math.max(1.82, ratio.length * 0.19));
+    const size = Math.min(22, Math.floor(numberWidth * 72 / (0.62 * ratio.length)));
+    const labelWidth = bar - numberWidth - 0.12;
+    text(slide, metric.label, 1.12, y, labelWidth, 0.49, dense ? 17 : 20, ink, true, `metrics.items[${index}].label`);
+    text(slide, ratio, 1.12 + bar - numberWidth, y, numberWidth, 0.49, Math.max(14, size), color, true, `metrics.items[${index}].value / metrics.max`);
+    rect(pptx, slide, 1.12, y + 0.59, bar, 0.27, "E4E7F6");
+    if (metric.value > 0) rect(pptx, slide, 1.12, y + 0.59, bar * metric.value / scale.max, 0.27, color);
   }
   const block = (6.4 - top) / page.points.length;
   for (const [index, point] of page.points.entries()) {
-    const y = top + 0.33 + index * block;
-    text(slide, point.heading, side + 0.27, y, 3.28, 0.45, 22, "C7BFFF", true);
-    text(slide, point.text, side + 0.27, y + 0.5, 3.28, block - 0.58, 17, white);
+    const y = top + (dense ? 0.16 : 0.33) + index * block;
+    const offset = dense ? 0.34 : 0.5;
+    text(slide, point.heading, side + 0.27, y, panel - 0.54, offset - 0.05, dense ? 17 : 22, "C7BFFF", true, `points[${index}].heading`);
+    text(slide, point.text, side + 0.27, y + offset, panel - 0.54, block - offset - 0.08, dense ? 15 : 17, white, false, `points[${index}].text`);
   }
 }
 
-function drawContent(pptx: Presentation, page: ContentSlide, number: number, cramped: Set<number>) {
+function drawContent(pptx: Presentation, page: ContentSlide, number: number, cramped: Map<number, string[]>) {
   const slide = pptx.addSlide();
   layoutReviews.set(slide, { slide: number, cramped });
   slide.background = { color: paper };
   rect(pptx, slide, 0.82, 0.41, 0.75, 0.06, accent);
   text(slide, page.title, 0.82, 0.58, 11.7, 0.92, page.title.length > 30 ? 34 : 40, ink, true);
-  if (page.lead) text(slide, page.lead, 0.83, 1.63, 11.68, 0.62, 21, muted);
+  if (page.lead) text(slide, page.lead, 0.83, 1.63, 11.68, 0.62, 21, muted, false, "lead");
   const top = page.lead ? 2.44 : 1.84;
   if (page.layout === "metrics" && page.metrics) drawMetrics(pptx, slide, page, page.metrics, top);
   else drawPoints(pptx, slide, page, top);
@@ -210,6 +222,8 @@ export function pptxPlugin({ renderer }: { renderer?: PptxRenderer } = {}): Hype
       const provider: ToolProvider = {
         implementation: { id: "pptx-pptxgenjs", version: "2" },
         definitions: () => [definition],
+        // Finish the local render check before the host's write deadline.
+        timeoutMs: () => renderer ? 60_000 : undefined,
         available: (_name, scope) => !!(scope.conversationId || scope.groupId),
         async execute(_name, input, { signal }) {
           signal.throwIfAborted();
@@ -223,19 +237,19 @@ export function pptxPlugin({ renderer }: { renderer?: PptxRenderer } = {}): Hype
             || (page.layout === "comparison" && page.points.length !== 2))) {
             throw new ToolNotDispatched("Use 2–4 points for a sequence and exactly two for a comparison.");
           }
-          if (deck.slides.some(page => page.layout === "metrics" && (!page.metrics || page.points.length > 2
+          if (deck.slides.some(page => page.layout === "metrics" && (!page.metrics
             || page.metrics.items.some(item => item.value > page.metrics!.max)))) {
-            throw new ToolNotDispatched("A metrics slide needs a shared maximum at least as large as its values and at most two takeaway points.");
+            throw new ToolNotDispatched("A metrics slide needs a shared maximum at least as large as its values.");
           }
           const pptx = new PptxGenJS();
           pptx.layout = "LAYOUT_WIDE";
           pptx.title = deck.title;
           pptx.subject = deck.subtitle ?? deck.title;
-          const cramped = new Set<number>();
+          const cramped = new Map<number, string[]>();
           drawCover(pptx, deck, cramped);
           for (const [i, page] of deck.slides.entries()) drawContent(pptx, page, i + 2, cramped);
           if (cramped.size) {
-            throw new ToolNotDispatched(`Estimated text overflow on slide(s) ${[...cramped].join(", ")}. Shorten their text, use fewer points, or move supporting detail into notes. Ask for a new approval with the corrected deck.`);
+            throw new ToolNotDispatched(`Estimated text overflow on slide(s) ${[...cramped.keys()].join(", ")}. Check ${[...cramped.values()].flat().join(", ")}. The cover is slide 1. Shorten only the affected fields or move supporting detail into notes. Do not send a test deck.`);
           }
           const bytes = await pptx.write({ outputType: "nodebuffer", compression: true });
           signal.throwIfAborted();
@@ -245,10 +259,11 @@ export function pptxPlugin({ renderer }: { renderer?: PptxRenderer } = {}): Hype
           const slideCount = deck.slides.length + 1;
           if (renderer) {
             try {
-              await renderer.check(bytes, slideCount, signal);
+              const check = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
+              await withDeadline(renderer.check(bytes, slideCount, check), check);
             } catch {
               signal.throwIfAborted();
-              throw new ToolNotDispatched("The deck was generated but the configured render check failed. No file was attached. Check renderer availability or simplify the deck.");
+              throw new ToolNotDispatched("The deck was generated but the configured render check failed. No file was attached. Report the render failure. Do not retry with a test deck.");
             }
           }
           return { content: `Created ${name} with ${slideCount} editable slides. Layout bounds and estimated text fit passed.`
