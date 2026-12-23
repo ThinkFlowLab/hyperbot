@@ -95,3 +95,32 @@ test("the launcher does not inherit the vault key into a Worker or reference app
     else process.env.HYPERBOT_VAULT_KEY = original;
   }
 });
+
+test("login previews reveal only approval metadata and fail closed across revisions and field kinds", async t => {
+  const file = (await testDirectory(t, "hb-login-")) + "/vault.sqlite";
+  const vault = new LocalVault(file, randomBytes(32).toString("base64"));
+  t.after(() => vault.close());
+  const principal = { userId: "owner", appId: null };
+  const entry = { label: "Example", value: "private-fixture", botId: "bot", origin: "https://example.test",
+    kind: "login", username: "test-user", capability: "computer_browser_fill_secret" };
+  const request = { principal, botId: entry.botId, origin: entry.origin, capability: entry.capability, signal: new AbortController().signal };
+  const ref = vault.create(principal, entry);
+  const preview = (changes = {}, field = "password") => vault.previewLogin(ref.id, { ...request, ...changes }, field);
+  assert.deepEqual(preview(), { label: entry.label, revision: ref.revision });
+  assert.equal((await vault.listMetadata(principal))[0].lastUsedAt, null);
+  for (const change of [{ principal: { ...principal, appId: "app" } }, { botId: "other" },
+    { origin: entry.origin + ".other" }, { signal: AbortSignal.abort() }]) assert.throws(() => preview(change));
+  const resolve = field => vault.resolve(ref.id, { ...request, login: { field, revision: ref.revision } });
+  assert.equal((await resolve("username")).value, entry.username);
+  assert.equal((await resolve("password")).value, entry.value);
+  await assert.rejects(resolve("text"));
+  const next = vault.rotate(principal, ref, "new-fixture");
+  await assert.rejects(resolve("password"));
+  assert.equal(preview().revision, next.revision);
+  vault.bind(principal, next, "other");
+  assert.throws(() => preview());
+  for (const username of [undefined, entry.value]) {
+    const { id } = vault.create(principal, { ...entry, username });
+    assert.throws(() => vault.previewLogin(id, request, "username"));
+  }
+});
