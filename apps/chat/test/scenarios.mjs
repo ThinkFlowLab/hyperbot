@@ -1060,7 +1060,11 @@ scenario("83-answer-refresh", "A waiting answer keeps its draft and replays back
   assert.equal(await answer.inputValue(), "Still editing");
   const { runs: [second] } = await post(quill, "Stream a report");
   const task = page.locator(`[data-run-id="${second.id}"]`);
-  await task.waitFor();
+  const face = task.locator(":scope > .avatar.bot");
+  await face.waitFor();
+  const icon = await face.boundingBox();
+  const header = await task.locator(".run-header").boundingBox();
+  assert(icon.x + icon.width <= header.x && Math.abs(icon.y - header.y) < 2);
   assert.equal(await button(page, "Stop task").isVisible(), false);
   await task.getByLabel("Task details").click();
   await button(task, "Stop this task").click();

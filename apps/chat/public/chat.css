@@ -301,6 +301,8 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 }
 .run-header button, .artifact button { min-height: 28px; padding: 4px 7px; font-size: .76rem; }
 .run-card { border: 0; padding: 4px 0; }
+.room-turn .run-card { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; }
+.room-turn .run-card > :not(.avatar) { grid-column: 2; min-width: 0; }
 .run-header { justify-content: flex-start; position: relative; min-height: 32px; }
 .run-stage { font-size: .81rem; font-weight: 600; overflow-wrap: anywhere; }
 .run-stage:empty, .run-header > .actions:not(:has(button)) { display: none; }

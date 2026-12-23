@@ -395,8 +395,9 @@ test("an application group answers without a mention and hands off to a teammate
     });
     assert(row.gap >= 0 && row.gap <= 8 && Math.abs(row.edge) <= 1 && row.fits, JSON.stringify(row));
   }
-  await activity.locator("summary").click();
+  await activity.locator(":scope > summary").click();
   assert.equal(await activity.locator(".run-card:visible").count(), 2);
+  assert.equal(await activity.locator(".run-card > .avatar.bot:visible").count(), 2);
 
   // Neither the human nor the first public response names a teammate.
   await message(page, "Cast your votes.");

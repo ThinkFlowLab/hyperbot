@@ -1432,7 +1432,9 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
         ? `<button type="button" data-cmd="steer" data-id="${h(run.id)}">Add instruction</button>` : ""}
       ${owned && canStop(run) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop this task</button>` : ""}
       ${current.kind === "group" ? `<button type="button" data-cmd="artifacts" data-id="${h(run.id)}">Files</button>` : ""}`;
-  return `<section class="run-card" data-run-id="${h(run.id)}"><div class="run-header">
+  return `<section class="run-card" data-run-id="${h(run.id)}">
+    ${current.kind === "group" ? avatar(nameOf(run.botId), "bot", memberAvatarUrl(current, run.botId)) : ""}
+    <div class="run-header">
     <span class="run-stage">${h(current.kind === "group" ? nameOf(run.botId) : progress ?? "")}${stage ? ` <span class="muted">· ${stage}</span>` : ""}</span>
     <span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(status)}</span>
     <div class="actions">
