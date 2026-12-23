@@ -1,7 +1,7 @@
 export { secretRedactor } from "./redact.js";
 import { createHash } from "node:crypto";
 import type { ModelBudgetGrant } from "./usage.js";
-import type { Artifact, ArtifactReference, AutomationSource, BotModel, ComputerInput, ContextStrategy, Delegation, ExecutionRequest, ExecutionResult, HostExecutionRequest, Memory, MemoryEdit,
+import type { PermissionRule, Artifact, ArtifactReference, AutomationSource, BotModel, ComputerInput, ContextStrategy, Delegation, ExecutionRequest, ExecutionResult, HostExecutionRequest, Memory, MemoryEdit,
   MemoryExportPage, MemoryRevision, MemoryImportItem, MemoryImportResult, MemorySettings, MemorySource, MemoryVisibility, NativeToolResume, ResultDelivery, RunHooks, ToolDefinition,
   HostToolCatalogReference, ToolCatalogEntry, WorkerToolReply } from "@hyperbot/contracts";
 import type { ContextCompressor, SummarizeContext } from "./context.js";
@@ -227,6 +227,16 @@ export interface ToolScope {
   conversationId?: string | null;
   triggerSource?: AutomationSource | null;
   hostExecution?: { externalId: string; contextRevision: string; toolCatalog?: HostToolCatalogReference };
+}
+
+export type PermissionSubject = Pick<ToolScope, "botId" | "userId" | "appId">;
+export type PermissionSource = (subject: Readonly<PermissionSubject>) => PermissionRule[];
+export const permissionSources = pluginCollection<PermissionSource>("permission-sources");
+
+export function matchesPermission(subject: PermissionSubject, grant: {
+  userId: string; botId: string; applicationId?: string;
+}) {
+  return grant.userId === subject.userId && grant.botId === subject.botId && (grant.applicationId ?? null) === subject.appId;
 }
 
 export type RunHookSelection = Pick<RunHooks, "guidance" | "deniedTools">;

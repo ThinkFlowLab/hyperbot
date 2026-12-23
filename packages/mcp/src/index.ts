@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type { AutomationSource } from "@hyperbot/contracts";
 import { loopback, type AuthorizationSource } from "./proxy.js";
 import { McpLog } from "./log.js";
-import { secretRedactor, mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
+import { permissionSources, matchesPermission, secretRedactor, mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
   type ScopedToolProvider, type ToolScope } from "@hyperbot/core";
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 
@@ -117,6 +117,8 @@ function configuredServers(servers: readonly McpServerProfile[]) {
 }
 
 type ActiveTool = {
+  resource?: boolean;
+  readOnlyHint?: boolean;
   server: string;
   grants: readonly McpToolGrant[];
   offer: BoundTool;
@@ -145,7 +147,7 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
     id: "agent-core-mcp",
     version: "1",
     requires: [agentServices.runtime],
-    contributes: [toolServices.scoped],
+    contributes: [toolServices.scoped, permissionSources],
     provides: [mcpDiagnostics, mcpLifecycle],
     async activate(host) {
       const log = new McpLog();
@@ -185,7 +187,7 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
             const tool = toolCatalog.get(remote);
             if (!tool || tool.parameters.type !== "object") throw new Error(`MCP catalog is missing a valid tool named ${remote}`);
             const binding = createHash("sha256").update(JSON.stringify([identity, exposed, remote, effect, tool.revision])).digest("hex");
-            return { server: server.name, grants, invoke: (parameters, signal) => protect(() => invoke!(client, tool, parameters, signal)), offer: {
+            return { server: server.name, readOnlyHint: tool.readOnlyHint, grants, invoke: (parameters, signal) => protect(() => invoke!(client, tool, parameters, signal)), offer: {
               binding,
               definition: { name: exposed, version: binding.slice(0, 40), description: redact(tool.description), parameters: tool.parameters, effect },
             } };
@@ -194,7 +196,7 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
             const resource = resourceCatalog.get(uri);
             if (!resource) throw new Error(`MCP catalog is missing the configured resource for ${exposed}`);
             const binding = createHash("sha256").update(JSON.stringify([identity, exposed, "resource", uri, resource.revision])).digest("hex");
-            return { server: server.name, grants, invoke: (_parameters, signal) => protect(() => readResource!(client, resource, signal)), offer: {
+            return { server: server.name, resource: true, grants, invoke: (_parameters, signal) => protect(() => readResource!(client, resource, signal)), offer: {
               binding, definition: { name: exposed, version: binding.slice(0, 40), description: redact(resource.description), effect: "read",
                 parameters: { type: "object", properties: {}, additionalProperties: false } },
             } };
@@ -274,6 +276,12 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
         },
       };
       host.contribute(toolServices.scoped, provider);
+      host.contribute(permissionSources, subject => active().flatMap(({ server, grants, offer, resource, readOnlyHint }) =>
+        grants.filter(grant => matchesPermission(subject, grant)).map(({ groupId, automationSource }) => ({
+          provider: "mcp" as const, server, tool: offer.definition.name, groupId, automationSource,
+          effect: offer.definition.effect === "read" ? "read" as const : "write" as const,
+          resource: !!resource, readOnlyHint: !!readOnlyHint,
+        }))));
     },
   };
 }

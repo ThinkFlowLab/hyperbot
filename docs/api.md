@@ -584,6 +584,9 @@ interaction. Providers still enforce current authorizations and review policy at
 Location is a Boolean for the calling application. Connected accounts are user-owned and
 require the `connections` scope. Only active explicit grants visible to this principal appear.
 The response excludes coordinates, account credentials, tool schemas and fixed argument values.
+Optional `rules` list mounted MCP capabilities, hook restrictions and approval review policies for
+the application and Bot. Group rules require current membership. A review rule can apply only
+to matching arguments in an eligible run. A read-only hint alone never authorizes a call.
 
 ### Saved location
 
