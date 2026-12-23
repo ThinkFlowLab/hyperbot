@@ -1422,9 +1422,15 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
     await userClient.removeGroupMember(serviceGroup.id, "bot", quill.id);
     await quillMention.waitFor({ state: "detached" });
     assert.equal(await peerPage.locator("#composer").getByText("@Quill", { exact: true }).count(), 0);
-    await userClient.addGroupMember(serviceGroup.id, "bot", quill.id);
     await peerPage.locator("#message-text").fill("@Quill");
-    await peerPage.getByRole("option", { name: "Quill", exact: true }).waitFor();
+    const option = peerPage.getByRole("option", { name: "Quill", exact: true });
+    assert.equal(await option.count(), 0);
+    await userClient.addGroupMember(serviceGroup.id, "bot", quill.id);
+    await option.waitFor();
+    await userClient.removeGroupMember(serviceGroup.id, "bot", quill.id);
+    await option.waitFor({ state: "detached" });
+    await userClient.addGroupMember(serviceGroup.id, "bot", quill.id);
+    await option.waitFor();
     assert.equal(await quillMention.count(), 0);
     await peerPage.locator("#message-text").press("Escape");
     await peerPage.locator("#message-text").fill("");

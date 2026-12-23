@@ -27,6 +27,7 @@ type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; m
 type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
+  refreshMentionChoices?: () => void;
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
   messages: Map<string, Message | GroupMessage>; runs: Map<string, Run>; specialists?: Map<string, RunSummary["subagents"]>; source: Map<string, string>;
   artifacts: Map<string, Artifact[]>; pendingDeliveries: Map<string, PendingDelivery[]>; refreshingRuns: Set<string>; before: string | null;
@@ -799,6 +800,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   let active = 0;
   let start = 0;
   function close() {
+    delete current.refreshMentionChoices;
     list.remove();
     field.removeAttribute("aria-controls");
     field.removeAttribute("aria-activedescendant");
@@ -823,19 +825,21 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     field.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
   }
-  field.addEventListener("input", event => {
+  function refresh(event?: Event) {
     close();
     const prefix = field.value.slice(0, field.selectionStart);
     const token = /(?:^|[\s，、,：:。！？])[@＠]([^\s@＠]*)$/u.exec(prefix);
     if (!token || (event instanceof InputEvent && event.isComposing)) return;
     start = Math.max(prefix.lastIndexOf("@"), prefix.lastIndexOf("＠"));
+    current.refreshMentionChoices = refresh;
     choices = current.members.filter(m => m.kind === "bot" && m.name.toLowerCase().includes(token[1]!.toLowerCase()));
     if (!choices.length) return;
     list.innerHTML = choices.map((bot, i) => `<div role="option" id="mention-${i}">${mentionBot(current, bot)}</div>`).join("");
     $("#mention-controls").prepend(list);
     field.setAttribute("aria-controls", list.id);
     highlight(0);
-  });
+  }
+  field.addEventListener("input", refresh);
   field.addEventListener("blur", close);
   field.addEventListener("click", close);
   field.addEventListener("compositionstart", close);
@@ -845,7 +849,10 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     if (option && option.parentNode === list) select([...list.children].indexOf(option));
   };
   return (key: string) => {
-    if (!list.isConnected) return false;
+    if (!list.isConnected) {
+      if (["Escape", "Home", "End", "ArrowLeft", "ArrowRight"].includes(key)) close();
+      return false;
+    }
     if (key === "ArrowDown" || key === "ArrowUp") highlight(active + (key === "ArrowDown" ? 1 : -1));
     else if (key === "Enter" || key === "Tab") select(active);
     else if (key === "Escape") close();
@@ -1082,6 +1089,7 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
 }
 
 function pruneMentions(current: Thread) {
+  if (thread === current) current.refreshMentionChoices?.();
   if (current.kind === "group" && thread === current) updateFaces(current.id, current.members);
   const bots = new Set(current.members.filter(({ kind }) => kind === "bot").map(({ id }) => id));
   for (const id of current.mentions) if (!bots.has(id)) current.mentions.delete(id);
