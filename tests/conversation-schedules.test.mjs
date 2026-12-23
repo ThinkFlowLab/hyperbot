@@ -41,7 +41,8 @@ test("approved private and recurring group follow-ups deliver in the originating
       return modelReply(res, body, { role: "assistant", content: JSON.stringify({ decision: "respond", effort: "quick", reason: "fixture" }) }, options);
     }
     if (!tool && hasSchedule && input.includes("Propose a follow-up")) {
-      const proposal = input.includes("for this group") ? weekly : spec;
+      const proposal = input.includes("for this group") ? weekly
+        : input.includes("use my zone") ? { ...spec, timeZone: undefined } : spec;
       return modelReply(res, body, { role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function",
         function: { name: "schedule_follow_up", arguments: JSON.stringify(proposal) } }] }, options);
     }
@@ -64,17 +65,20 @@ test("approved private and recurring group follow-ups deliver in the originating
   assert.equal((await done(excluded.id)).state, "succeeded");
   assert(!requests.at(-1).hasSchedule);
 
-  const refused = await client.sendMessage(deniedChat.id, "Propose a follow-up to decline", randomUUID());
+  const refused = await client.sendMessage(deniedChat.id, "Propose a follow-up to decline, use my zone", randomUUID());
   const refusal = await waitForScheduleApproval(client, refused.id);
+  assert.equal(refusal.parameters.timeZone, "UTC");
   await client.resolveAction(refusal.id, { decision: "deny" });
   assert.equal((await done(refused.id)).state, "succeeded");
   assert.deepEqual(await client.listSchedules(), []);
 
-  const accepted = await client.sendMessage(chat.id, "Propose a follow-up to approve", randomUUID());
+  await client.setBotTimeZone(bot.id, "Etc/UTC");
+  const accepted = await client.sendMessage(chat.id, "Propose a follow-up to approve, use my zone", randomUUID());
   const approval = await waitForScheduleApproval(client, accepted.id);
   assert.equal(approval.kind, "approval");
   assert.equal(approval.toolName, "schedule_follow_up");
-  assert.deepEqual(approval.parameters, spec);
+  assert.deepEqual(approval.parameters, { ...spec, timeZone: "Etc/UTC" });
+  await client.setBotTimeZone(bot.id, "America/New_York");
   assert.deepEqual(await client.listSchedules(), []);
   await stop(server.child);
   await stop(worker.child);
@@ -83,6 +87,7 @@ test("approved private and recurring group follow-ups deliver in the originating
   const completed = await done(accepted.id);
   assert.equal(completed.state, "succeeded", `${server.diagnostics()}\n${worker.diagnostics()}`);
   const [schedule] = await client.listSchedules();
+  assert.equal(schedule.timeZone, "Etc/UTC");
   assert.deepEqual([schedule.botId, schedule.conversationId, schedule.groupId, schedule.cadence], [bot.id, chat.id, null, "once"]);
   assert.match(completed.output, new RegExp(schedule.id));
   await client.resolveAction(approval.id, { decision: "approve" });

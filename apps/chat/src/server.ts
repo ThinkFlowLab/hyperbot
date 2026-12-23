@@ -110,6 +110,18 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     await client.setBotTool(params.id, body.name, body.enabled);
     return reply.code(204).send();
   });
+  app.get<Id>("/api/bots/:id/time-zone", async ({ params, localClient }, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return { timeZone: await localClient.botTimeZone(params.id) };
+  });
+  app.put<WithBody<{ timeZone: string }>>("/api/bots/:id/time-zone", async ({ params, localClient, body }) => {
+    await localClient.setBotTimeZone(params.id, body.timeZone);
+    return { timeZone: await localClient.botTimeZone(params.id) };
+  });
+  app.delete<Id>("/api/bots/:id/time-zone", async ({ params, localClient }) => {
+    await localClient.setBotTimeZone(params.id, null);
+    return { timeZone: null };
+  });
   app.get<Id>("/api/bots/:id/location", async ({ params, localClient }, reply) => {
     reply.header("Cache-Control", "no-store");
     return { location: await localClient.botLocation(params.id) };

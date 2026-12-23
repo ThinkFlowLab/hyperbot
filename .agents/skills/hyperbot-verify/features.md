@@ -31,6 +31,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Recovery fault matrix | `python tests/support/recovery-matrix.test.py` and `python tests/support/recovery-matrix.py` with the Worker dependencies | All four categories pass independently three times. Missing or skipped checks, failed rounds and runner errors must fail the gate. |
 | Agent Core upgrades | In L3, set `HYPERBOT_PREVIOUS_PYTHON` to the base interpreter and `HYPERBOT_TEST_PYTHON` to the candidate for the handoff, approval and goal restart tests. | Resume previous checkpoints with current grants and reject changed publications. |
 | Check controls | `node --test apps/chat/test/schedule-checks.test.mjs` | On mobile, preview, confirm, save and remove a check without running the Bot. |
+| Schedule time zones | `node --test tests/conversation-schedules.test.mjs apps/chat/test/{private-settings,schedule-management}.test.mjs` | Owner default, explicit override and stable approved time across restart. |
 | Schedule check API | `node --test tests/schedule-check-api.test.mjs` | Measure model calls and conversation history before and after a wake. |
 | Silent schedules | `node --test tests/{schedule-monitor,schedules,sqlite-baseline}.test.mjs` | Check atomic advancement, restart deduplication, failure pause and a single alert. |
 | Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |

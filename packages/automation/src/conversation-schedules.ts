@@ -61,7 +61,14 @@ export function conversationSchedulesPlugin({ botIds }: { botIds?: readonly stri
         host.contribute(toolServices.registered, catalog);
       }
       host.contribute(toolServices.scoped, {
-        definitions: (scope) => permits(scope) ? [offer] : [],
+        definitions: (scope) => {
+          if (!permits(scope)) return [];
+          if (!scope.conversationId || scope.groupId || scope.hostExecution) return [offer];
+          return [{ ...offer, definition: { ...offer.definition,
+            description: offer.definition.description + " Omit timeZone only to use a saved private time zone.",
+            parameters: { ...offer.definition.parameters, required: ["name", "instruction", "startAtLocal", "cadence"] },
+          } }];
+        },
         async execute(tool, _parameters, context) {
           if (tool.binding !== offer.binding || !permits(context)) throw new ToolNotDispatched("The schedule is no longer authorized.");
           return { content: schedules.register(context) };

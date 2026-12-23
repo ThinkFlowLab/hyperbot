@@ -41,6 +41,7 @@ test("Automations panel supports Set up in chat, automatic destination discovery
   const client = new HyperbotClient(baseUrl, credential);
 
   const bot = await client.createBot("Atlas", "Manage scheduled tasks.");
+  await client.setBotTimeZone(bot.id, "Asia/Tokyo");
   const privateConv = await client.createConversation(bot.id);
   const group = await client.createGroup("Briefing Room");
   await client.addGroupMember(group.id, "bot", bot.id);
@@ -111,6 +112,8 @@ test("Automations panel supports Set up in chat, automatic destination discovery
   // Create a schedule targeting the private conversation
   await newForm.getByLabel("Name", { exact: true }).fill("Daily standup");
   await destSelect.selectOption(`private:${privateConv.id}`);
+  await page.waitForFunction(() => document.querySelector('#new-schedule input[name="timeZone"]').value === "Asia/Tokyo");
+  await newForm.getByLabel("Time zone").fill("Europe/Paris");
   await newForm.getByLabel("Task instructions").fill("Summarize standup notes");
   await newForm.getByLabel("Start time").fill("2099-05-10T09:00");
   await newForm.getByLabel("Repeat").selectOption("daily");
@@ -119,6 +122,7 @@ test("Automations panel supports Set up in chat, automatic destination discovery
   // 3. Verify schedule row displays Next run, latest result, Pause, Run now, Edit, Delete, Run history, Open destination chat
   const row = panel.locator("li[data-schedule-row]").filter({ hasText: "Daily standup" });
   await row.waitFor();
+  assert.equal((await client.listSchedules())[0].timeZone, "Europe/Paris");
   await row.locator("[data-next-run]").getByText(/Next run ·/).waitFor();
   await row.locator("[data-latest-result]").getByText("No runs yet", { exact: true }).waitFor();
   await row.getByRole("button", { name: "Pause", exact: true }).waitFor();
