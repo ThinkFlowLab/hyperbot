@@ -169,6 +169,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             ([reply('{"user_profile":["[HX-2] | travel | rail", "no marker"]}')], [1]),
             ([reply('{"user_profile":[],"instruct_memories":[{"mem_instruct":"DELETE"}]}')], []),
             ([reply('{"user_profile":["not evidence"]}'), capture.HelperBudgetDenied()], []),
+            ([reply('{"user_profile":["[HX-1]"]}')], [0]),
+            ([reply('{"user_profile":["User prefers tea. [HX-1]"]}')], [0]),
             ([truncated, ok], [0, 1, 2]), ([reply(""), ok], [0, 1, 2]),
             ([truncated, truncated], []), ([reply('{"user_profile":[]}')], []),
             ([reply(""), capture.HelperBudgetDenied()], []),
@@ -179,6 +181,27 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 indices, _ = await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
             self.assertEqual(indices, expected)
             self.assertEqual(model.invoke.await_count, len(responses))
+
+        for second, expected_tags in [
+            (reply('{"user_profile":["[HX-2] ｜ language ｜ reading", "[HX-1] | drinks"]}'), ["language", "reading"]),
+            (reply('{"user_profile":["[HX-1] | other"]}'), []),
+            (reply('{"user_profile":["[HX-2] | reading"],"instruct_memories":[{"mem_instruct":"DELETE"}]}'), []),
+            (capture.HelperBudgetDenied(), []), (TimeoutError(), []), (reply(""), []),
+        ]:
+            model.invoke.reset_mock()
+            model.invoke.side_effect = [reply('{"user_profile":["[HX-2]", "[HX-3]"]}'), second]
+            with patch.object(capture, "helper_model", helper):
+                result = await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
+            self.assertEqual(result, ([1, 2], [[], expected_tags, []]))
+            self.assertEqual(model.invoke.await_count, 2)
+            self.assertIn("bare marker", model.invoke.call_args.kwargs["messages"][0]["content"])
+
+    def test_profile_terms_accept_wide_pipes_without_weakening_marker_and_term_limits(self):
+        from memory_extraction import profile_indices
+        rows = ["[HX-1] ｜ 运动 ｜ 休闲 ｜ 运动", "[HX-1] | health | hobby | extra", "[HX-1] | !",
+                "[HX-2] ｜ ! ｜ x ｜ <tag>", "[HX-2] | [HX-1] | other", "[HX-9] | other"]
+        self.assertEqual(profile_indices({"user_profile": rows}, ["one", "two"]),
+                         ([0, 1], [["运动", "休闲", "health", "hobby"], []]))
 
     def test_static_prompt_and_gated_turn_context(self):
         names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
