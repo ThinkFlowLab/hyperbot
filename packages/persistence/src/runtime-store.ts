@@ -7,13 +7,14 @@ import type { Store } from "./store.js";
 
 type StorePorts = Pick<Store, "access" | "workspaces" | "conversations" | "groups" | "webhooks" | "schedules" |
   "tools" | "actions" | "approvalRules" | "connections" | "connectorTriggers" | "features" | "eventUpdates">;
+type ArchiveStorage = Pick<Store, "canArchiveChat" | "archiveChat">;
 type ExecutionEventStorage = Pick<Store, "canReadExecutionEvents" | "executionEventPage">;
 type HostExecutionStorage = Pick<Store, "canSubmitHostExecution" | "enqueueHostExecution" | "getHostExecution" | "retryHostExecution"
   | "hostExecutionRequest" | "hostModelConnection" | "hostSubmittedTools" | "parkHostTool" | "claimHostTool" | "resolveHostTool">;
 
 /** Public state operations and transaction semantics shared by runtime storage providers. */
-export type RuntimeStore = Omit<Store, keyof StorePorts | keyof ExecutionEventStorage | keyof HostExecutionStorage>
-  & Partial<ExecutionEventStorage & HostExecutionStorage> & {
+export type RuntimeStore = Omit<Store, keyof StorePorts | keyof ArchiveStorage | keyof ExecutionEventStorage | keyof HostExecutionStorage>
+  & Partial<ArchiveStorage & ExecutionEventStorage & HostExecutionStorage> & {
   readonly [Port in keyof StorePorts]: Pick<StorePorts[Port], keyof StorePorts[Port]>;
 };
 

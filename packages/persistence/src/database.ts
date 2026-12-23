@@ -245,3 +245,14 @@ export function migrateApprovalRules(db: Sqlite): void {
     PRAGMA user_version = 83;
   `));
 }
+
+export function migrateChatArchives(db: Sqlite): void {
+  db.transaction(() => {
+    for (const table of ["bots", "conversations"]) {
+      if (!db.get("SELECT 1 FROM pragma_table_info(?) WHERE name = 'archived_at'", table)) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN archived_at TEXT`);
+      }
+    }
+    db.exec("PRAGMA user_version = 84");
+  });
+}
