@@ -30,6 +30,7 @@ const runtime = {
   async execute({ runId, input }) {
     if (input === "Ask a choice") return pending(runId, "ask_user", { question: "Choose an output format", options: ["Text", "Markdown"] });
     if (input === "Ask a question") return pending(runId, "ask_user", { question: "What should I name the report?" });
+    if (input === "Ask a closed choice") return pending(runId, "ask_user", { question: "Choose an output format", options: ["Text", "Markdown"], allowOther: false });
     if (input === "Deliver a report") return pending(runId, "save_text_artifact", { name: "report.md", format: "markdown", text: "# Report\nVerified." });
     return finish(runId, `Completed: ${input}`);
   },

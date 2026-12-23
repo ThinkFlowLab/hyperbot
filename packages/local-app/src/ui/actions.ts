@@ -25,6 +25,17 @@ function connectorReview(action: ActionRequest) {
     ${target}<small>${h(slug)}</small><pre>${h(JSON.stringify(args, null, 2))}</pre>`;
 }
 
+const choiceLetter = (index: number) => String.fromCharCode(65 + index);
+
+function answerChoices(action: ActionRequest, options: string[]) {
+  const allowOther = action.toolName === "ask_user" && action.parameters.allowOther !== false;
+  if (!allowOther) return `<div class="actions">${options.map((text) =>
+    `<button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="answer" data-answer="${h(text)}">${h(text)}</button>`).join("")}</div>`;
+  return `<div class="choices" role="group" aria-label="Answer choices">${options.map((text, index) =>
+    `<button type="button" class="choice" data-cmd="resolve" data-id="${h(action.id)}" data-decision="answer" data-answer="${h(text)}"><span class="choice-letter" aria-hidden="true">${choiceLetter(index)}</span><span>${h(text)}</span></button>`).join("")}
+    <form class="inline-form answer-form choice choice-other" data-id="${h(action.id)}"><span class="choice-letter" aria-hidden="true">${choiceLetter(options.length)}</span><input name="answer" maxlength="2000" required aria-label="Something else" placeholder="Something else"><button type="submit">Submit answer</button></form></div>`;
+}
+
 export function actionCard(action: ActionRequest, botName: string, { reviewGmail = false, reviewConnectors = false, reviewRules = false } = {}) {
   if (action.toolName === requestConnectorTool) return `<section class="action-card" data-action-id="${h(action.id)}"
     aria-label="Connect an app" tabindex="-1"><h3>Connect an app</h3>
@@ -71,8 +82,7 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
     <div class="actions"><button class="primary" type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="approve">${schedule ? "Create schedule" : "Allow once"}</button>
     <button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="deny">Deny</button></div>${save}`
     : action.kind === "takeover" ? `<p>${h(action.parameters.reason)}</p>${desktopButton(action.botId, botName, action.runId, action.id)}`
-      : `<p>${h(action.parameters.question)}</p>${options.length ? `<div class="actions">${options.map((text) =>
-        `<button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="answer" data-answer="${h(text)}">${h(text)}</button>`).join("")}</div>`
+      : `<p>${h(action.parameters.question)}</p>${options.length ? answerChoices(action, options)
         : `<form class="inline-form answer-form" data-id="${h(action.id)}"><input name="answer" maxlength="2000" required aria-label="Answer"><button type="submit">Submit answer</button></form>`}`;
   return `<section class="action-card" data-action-id="${h(action.id)}" aria-label="${title}" tabindex="-1"><h3>${title}</h3>${body}</section>`;
 }

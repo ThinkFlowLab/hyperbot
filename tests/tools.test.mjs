@@ -102,7 +102,8 @@ test("PersistentAgent pauses, resumes addressed tools, and delivers an approved 
   assert.equal((await observer.getRun(runId)).state, "waiting_user");
   assert.deepEqual(await observer.listActions(runId), []);
   await assert.rejects(observer.resolveAction(question.id, { decision: "answer", text: "Markdown" }), { status: 404 });
-  await assert.rejects(client.resolveAction(question.id, { decision: "answer", text: "Invalid" }), { status: 400 });
+  // ask_user accepts a custom answer by default (#743); a blank answer is still rejected.
+  await assert.rejects(client.resolveAction(question.id, { decision: "answer", text: "   " }), { status: 400 });
 
   const other = await client.createBot("Independent", "Independent task");
   const separate = await client.createRun(other.id, "Run while the other task is parked.", randomUUID());

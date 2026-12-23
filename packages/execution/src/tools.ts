@@ -136,12 +136,14 @@ const textTools = [
     parameters: { type: "object", properties: {}, additionalProperties: false },
   },
   {
-    name: "ask_user", version: "1", description: "Ask one specific question when a task needs a decision or information from the user. Suspend this run until the user submits an answer. The result is that user's answer to the question.", effect: "user_input",
+    name: "ask_user", version: "1", description: "Ask one specific question when a task needs a decision or information from the user. Suspend this run until the user submits an answer. The result is that user's answer to the question. When you offer options, the user can pick one or type a custom answer, unless allowOther is false.", effect: "user_input",
     parameters: {
       type: "object", properties: {
         question: { type: "string", minLength: 1, maxLength: 1000, description: "A single question in the user's language." },
         options: { type: "array", items: { type: "string", minLength: 1, maxLength: 160 }, uniqueItems: true, minItems: 2, maxItems: 5,
           description: "Give 2–5 choices only for a real selection. Omit this field for a free-text answer." },
+        allowOther: { type: "boolean",
+          description: "Whether the user may type a custom answer instead of picking an option. Defaults to true. Set false only when the answer must be exactly one of the options." },
       }, required: ["question"], additionalProperties: false,
     },
   },

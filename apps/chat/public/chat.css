@@ -330,6 +330,10 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .action-card p, .run-card p { margin: 7px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .action-card .tool-name { margin-top: 5px; color: var(--muted); overflow-wrap: anywhere; font-size: .82rem; }
 .action-card pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.choices { display: grid; gap: 6px; margin-top: 8px; }
+.action-card .choices .choice { display: flex; align-items: center; gap: 9px; justify-content: flex-start; text-align: left; width: 100%; margin: 0; }
+.choice-letter { display: inline-grid; place-items: center; flex: none; width: 1.5em; height: 1.5em; border-radius: 5px; font-size: .78rem; font-weight: 600; opacity: .8; background: rgb(127 127 127 / .14); }
+.choices .choice-other input { flex: 1; min-width: 0; }
 details[data-sources] { margin-top: 6px; font-size: .83rem; }
 details[data-sources]:is(.run-details, .file-actions) { margin-top: 0; }
 details[data-sources] summary { cursor: pointer; color: var(--muted); }

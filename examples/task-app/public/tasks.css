@@ -102,6 +102,10 @@ button:disabled { cursor: default; opacity: .55; }
 .status[data-state="succeeded"] { background: #dceedf; color: #275e43; }
 .status[data-state="failed"], .status[data-state="interrupted"] { background: #f7e6e1; color: #8b3d34; }
 .action-card { background: #fffbeb; border-color: #eee0b9; }
+.choices { display: grid; gap: 6px; margin-top: 8px; }
+.action-card .choices .choice { display: flex; align-items: center; gap: 9px; justify-content: flex-start; text-align: left; width: 100%; margin: 0; }
+.choice-letter { display: inline-grid; place-items: center; flex: none; width: 1.5em; height: 1.5em; border-radius: 5px; font-size: .78rem; font-weight: 600; opacity: .8; background: rgb(127 127 127 / .14); }
+.choices .choice-other input { flex: 1; min-width: 0; }
 .action-card p { margin: 6px 0; line-height: 1.5; overflow-wrap: anywhere; }
 .action-card pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 230px; overflow: auto; }
 .tool-name { color: var(--muted); font-size: .84rem; }
