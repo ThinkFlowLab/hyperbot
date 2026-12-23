@@ -11,6 +11,8 @@ from the [quickstart](../../../docs/quickstart.md).
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Channel callbacks | `node --test tests/action-inbox.test.mjs` | Check stale attempts, invalid attempts and duplicate callbacks through the SDK. |
+| Telegram transport | `node --test tests/channel-telegram.test.mjs` | Verify private sender binding, webhook authentication, replay window and response redaction. |
+| Channel delivery receipts | `node --test tests/channel-receipts.test.mjs` | Check private scope, independent file retries, restart and permanent revocation. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check presets and selected counts, offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |
@@ -41,7 +43,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Check controls | `node --test apps/chat/test/schedule-checks.test.mjs` | On mobile, preview, confirm, save and remove a check without running the Bot. |
 | Schedule time zones | `node --test tests/conversation-schedules.test.mjs apps/chat/test/{private-settings,schedule-management}.test.mjs` | Owner default, explicit override and stable approved time across restart. |
 | Schedule check API | `node --test tests/schedule-check-api.test.mjs` | Measure model calls and conversation history before and after a wake. |
-| Opening delivery | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | Check bounded reasoning, a complete single-line preview and no duplicate call. |
+| Opening delivery | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | Check bounded reasoning, a complete single-line preview, no duplicate call and no opening request for strict output (HX-72). |
 | Silent schedules | `node --test tests/{schedule-monitor,schedules,sqlite-baseline}.test.mjs` | Check atomic advancement, restart deduplication, failure pause and a single alert. |
 | Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |
 | CI levels | `python tests/support/redlines.py` and `python tests/support/ci-workloads.test.py` | L1 → L2 → L3 dependencies, no skipped red lines and an independent L4 schedule |
@@ -158,6 +160,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GAIA failure timing | `python3 tests/support/gaia-official.test.py` and `python3 tests/support/check-gaia-gate.test.py` | Concurrent completions, rolling windows, unknown legacy timing, private observations and separate admission and cost counts |
 | History comparison delivery | `node --test tests/prefix-stability.test.mjs tests/live/history-prefix.test.mjs` | Require one direct answer per turn, equal budgets and safe relay diagnostics for both orders. |
 | Session lookup policy | `python tests/support/worker-stream.test.py` and `node --test tests/read-evidence.test.mjs`, HX-62, HX-68, HX-71, HX-72 | Separate saved notes and self-contained tasks from prior session searches. |
+| Summary evidence | `.venv/bin/python tests/support/worker-stream.test.py` and live rolling context | Preserve facts after empty lookup, permission boundaries and checkpoint compatibility. |
 | Rolling decision archive | `node --test tests/decision-archive.test.mjs tests/rolling-compaction.test.mjs` | Require two separate compaction phases and both source IDs at 16K before live HX-65. |
 | Agent Core windows | `.venv/bin/python tests/support/tool-effect-policy.test.py` and `node --test tests/persistent-agent.test.mjs` | Check automatic and explicit window sizing, stale reads, receipts, rollover and cold resume. Run `node --test tests/prefix-stability.test.mjs tests/model-history-window.test.mjs tests/conversation-cache.test.mjs tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs` offline to check cold route sizing, multi-batch source coverage, short confirmations, fragment pressure, permissions, summary reuse and cache receipts (both orders, warmed hit rate at least 95% of inline baseline). |
 | Fresh local install | `node --test tests/headless.test.mjs` and `pnpm try:minimal` | Standard and fresh readiness deadlines, setup duration, Worker startup and verified fixture reply |
