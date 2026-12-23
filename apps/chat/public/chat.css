@@ -966,9 +966,56 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .nav-item[data-activity="failed"]::after { background: var(--bot-rose); }
 .nav-item[data-activity="working"]::after { background: var(--bot-mint); }
 
-.room-activity { color: var(--muted); font-size: .76rem; margin-top: 2px; }
-.room-activity > summary { cursor: pointer; overflow-wrap: anywhere; padding: 3px 4px; }
-.room-activity > summary:hover, .room-activity > summary:focus-visible { color: var(--accent); }
+/* Keep the room timeline and its controls close to the originating message. */
+#workspace-controls:has([data-cmd="group-files"]) button {
+  display: inline-flex; align-items: center; gap: 7px; background: transparent; padding-inline: 9px;
+}
+#workspace-controls button > span[aria-hidden] { display: flex; }
+.room-turn .byline strong { font-size: .88rem; }
+.room-turn .byline > span { font-size: .68rem; padding: 1px 5px; background: var(--soft); border-radius: 5px; }
+.room-turn .line.answer .message-text.markdown {
+  background: transparent; padding: 1px 0; border-radius: 0; line-height: 1.6;
+}
+.room-turn .line.own .message-text { background: var(--bubble); color: var(--ink); border-radius: 20px; }
+.room-turn .line.own .mentioned { color: var(--mention); font-weight: 600; }
+.room-turn .line.own .message-content {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
+}
+.room-turn .own .message-content > * { grid-column: 1 / -1; min-width: 0; }
+.room-turn .own .message-content > .message-actions { grid-column: 1; }
+.room-turn .own .message-actions + :is(time, .room-activity:not([open])) { grid-column: 2; }
+.room-turn .message-actions > .message-action { justify-content: center; min-width: 30px; font-size: .9rem; }
+.room-turn .message-action-label { display: none; }
+.room-turn .message-action > span { line-height: 0; }
+.room-turn .message-content.pinned > .message-text.markdown { padding-left: 10px; }
+.room-turn .line.own .message-flag { justify-self: end; }
+.room-turn .line.answer .message-actions { margin-left: -6px; }
+.room-turn time { font-size: .72rem; white-space: nowrap; color: var(--muted); }
+.room-turn .message-content > time { margin-top: 3px; line-height: 28px; text-align: right; }
+.room-activity { color: var(--muted); font-size: .76rem; margin-top: 3px; }
+.room-activity > summary {
+  display: flex; align-items: center; width: fit-content; max-width: 100%; gap: 5px; min-height: 28px;
+  padding: 3px 5px; cursor: pointer; list-style: none; border-radius: 8px;
+}
+.room-activity > summary::-webkit-details-marker { display: none; }
+.own .room-activity > summary { margin-left: auto; }
+.room-activity > summary > span[aria-hidden] { display: flex; }
+.room-activity > summary > span:nth-child(2) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.room-activity > summary svg { width: 15px; height: 15px; }
+.room-activity[open] > summary > span:nth-child(3) { transform: rotate(180deg); }
+.room-activity summary time { margin-left: 4px; }
+.room-activity[open] > summary > span:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+.room-activity > summary:hover, .room-activity > summary:focus-visible { color: var(--ink); background: var(--soft); }
+@media (max-width: 730px) {
+  .workspace-heading:has(#workspace-controls [data-cmd="group-files"]) { display: flex; }
+  #workspace-controls:has([data-cmd="group-files"]) { flex: none; }
+  #workspace-controls:has([data-cmd="group-files"]) button > span:last-child { display: none; }
+  .room-turn .line.own .message-content { max-width: 100%; }
+  .room-turn .message-actions > .message-action { min-width: 36px; }
+  .room-turn .line.answer .message-actions { margin-left: -8px; }
+  .room-activity > summary { min-height: 36px; }
+  .room-turn .message-content > time { line-height: 36px; }
+}
 .room-activity .run-card { color: var(--ink); }
 .mention-list .handoff-select { flex-wrap: wrap; }
 .mention-list .handoff-select select { max-width: 100%; }

@@ -367,6 +367,19 @@ test("an application group answers without a mention and hands off to a teammate
   const activity = page.locator(`[data-message-id="${source.id}"] .room-activity`);
   await activity.waitFor();
   assert.equal(await activity.locator(".run-card:visible").count(), 0);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    const header = await page.locator(".workspace-heading").boundingBox();
+    assert(header.height < 80);
+    const row = await activity.evaluate(details => {
+      const content = details.closest(".message-content");
+      const summary = details.querySelector("summary").getBoundingClientRect();
+      const bubble = content.querySelector(".message-text").getBoundingClientRect();
+      return { gap: summary.top - bubble.bottom, edge: summary.right - bubble.right,
+        fits: content.scrollWidth <= content.clientWidth + 1 };
+    });
+    assert(row.gap >= 0 && row.gap <= 8 && Math.abs(row.edge) <= 1 && row.fits, JSON.stringify(row));
+  }
   await activity.locator("summary").click();
   assert.equal(await activity.locator(".run-card:visible").count(), 2);
 });
