@@ -265,6 +265,13 @@ export class ToolStore {
       .map((item) => ({ ...item, published: true }));
   }
 
+  botArtifacts(botId: string): Artifact[] {
+    return this.db.all<Artifact>(`${artifactSelect} WHERE a.intermediate = 0 AND (
+      (r.bot_id = ? AND r.group_id IS NULL) OR EXISTS (SELECT 1 FROM run_artifact_inputs i JOIN runs ir ON ir.id = i.run_id
+        WHERE i.artifact_id = a.id AND ir.bot_id = ? AND ir.group_id IS NULL))
+      ORDER BY a.rowid DESC LIMIT 100`, botId, botId).map((item) => ({ ...item, published: !!item.published }));
+  }
+
   inputArtifacts(runId: string): Artifact[] {
     return this.db.all<Artifact>(`${artifactSelect} JOIN run_artifact_inputs input ON input.artifact_id = a.id
       WHERE input.run_id = ? ORDER BY input.rowid`, runId).map((item) => ({ ...item, published: !!item.published }));

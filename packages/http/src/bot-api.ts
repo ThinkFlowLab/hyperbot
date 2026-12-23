@@ -135,6 +135,10 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     if (!bot) return issue(reply, 404, "bot_not_found");
     return bot === "conflict" ? issue(reply, 409, "bot_version_conflict") : bot;
   });
+  app.get<BotParams>("/v1/bots/:id/artifacts", async ({ principal, params }, reply) => {
+    if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
+    return store.tools.botArtifacts(params.id);
+  });
   app.get<BotParams>("/v1/bots/:id/shares", async ({ params, principal }, reply) => {
     if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
     return store.workspaces.botShares(params.id);
