@@ -14,6 +14,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/workspace.js": [new URL("./ui/workspace.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/navigation.js": [new URL("./ui/navigation.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/preferences.js": [new URL("./ui/preferences.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/permissions.js": [new URL("./ui/permissions.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/panel-tabs.js": [new URL("./ui/panel-tabs.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/markdown.js": [new URL("./ui/markdown.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/copy.js": [new URL("./ui/copy.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -105,6 +106,10 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   app.patch<WithBody<BotEdit>>("/api/bots/:id", { bodyLimit: 90_000 }, ({ params, body, localClient: client }) => client.updateBot(params.id, body));
   app.get<Id>("/api/bots/:id/avatar", async ({ params, localClient: client }, reply) => bytes(reply, await client.botAvatar(params.id)));
   mountPrivateConversations(app);
+  app.get("/api/permissions", async ({ localClient }, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return localClient.permissions();
+  });
   app.get<Id>("/api/bots/:id/tools", ({ params, localClient: client }) => client.listBotTools(params.id));
   app.put<WithBody<{ name: string; enabled: boolean }>>("/api/bots/:id/tools", async ({ params, body, localClient: client }, reply) => {
     await client.setBotTool(params.id, body.name, body.enabled);
