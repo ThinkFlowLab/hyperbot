@@ -231,6 +231,7 @@ export function createApi(options: Options) {
   app.get("/v1/capabilities", async ({ principal }) => ({
     ...(principal.scopes.includes("bots") ? { botTools: tools.definitions().map(({ name }) => name) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
+      ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
       ...(hostExecutions?.canSubmit(principal) ? ["host-executions"] : []),

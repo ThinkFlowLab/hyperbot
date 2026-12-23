@@ -110,6 +110,7 @@ updateBot(botId: string, edit: BotEdit): Promise<Bot>;
 botAvatar(botId: string, groupId?: string): Promise<Response>;
 botLocation(botId: string): Promise<SavedLocation | null>;
 setBotLocation(botId: string, location: LocationInput | null): Promise<void>;
+permissions(): Promise<BotPermissions[]>;
 listBotTools(botId: string, signal?: AbortSignal): Promise<BotTool[]>;
 setBotTool(botId: string, name: string, enabled: boolean): Promise<void>;
 ```
