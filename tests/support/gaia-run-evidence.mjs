@@ -111,6 +111,18 @@ export function lastAgentCall(db, runId) {
     SELECT denied, json_extract(usage, '$.status') AS status, json_extract(usage, '$.reason') AS reason
     FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent' ORDER BY rowid DESC LIMIT 1
   `).get(runId);
+  return agentCallReason(call);
+}
+
+export function unknownAgentReasons(db, runId) {
+  return db.prepare(`
+    SELECT json_extract(usage, '$.status') AS status, json_extract(usage, '$.reason') AS reason
+    FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent' AND denied = 0
+      AND json_extract(usage, '$.status') = 'unknown' ORDER BY rowid
+  `).all(runId).map(agentCallReason);
+}
+
+function agentCallReason(call) {
   if (!call) return "no_call";
   if (call.denied) return "denied";
   if (!call.status) return "unreported";
