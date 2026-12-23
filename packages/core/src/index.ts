@@ -1,3 +1,4 @@
+export { vaultServices, resolveCredential, type CredentialVault, type CredentialScope, type CredentialResolution, type CredentialMetadata } from "./credential-vault.js";
 export { secretRedactor } from "./redact.js";
 import { createHash } from "node:crypto";
 import type { ModelBudgetGrant } from "./usage.js";
