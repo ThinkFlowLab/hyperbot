@@ -103,7 +103,11 @@ export interface ConnectorTransport {
   link(userId: string, authConfigId: string, callbackUrl: string): Promise<{ remoteId: string; url: string; deviceCode?: string }>;
   isActive(account: Pick<ConnectorAccount, "userId" | "toolkit" | "authConfigId" | "remoteId">): Promise<boolean>;
   disableAccount(remoteId: string): Promise<void>;
-  loadTool(slug: string): Promise<{ toolkit: string; description: string; parameters: Record<string, unknown> }>;
+  loadTool(slug: string): Promise<{
+    toolkit: string; description: string; parameters: Record<string, unknown>;
+    /** A trusted transport may identify an unambiguous read for automatic private access. */
+    readOnlyHint?: boolean;
+  }>;
   /** Bind the operation to this account and check authorization immediately before invoking the provider. */
   execute(account: Readonly<ConnectorAccount>, tool: string, input: Record<string, unknown>, signal: AbortSignal,
           stillAuthorized: () => boolean): Promise<unknown>;

@@ -37,6 +37,13 @@ async function fixture(t, { discovery = true, agent = runtime } = {}) {
     async isActive({ remoteId }) { return remoteId === callback?.remoteId; },
     async loadTool(slug) { return { toolkit: slug.split("_")[0].toLowerCase(), description: slug,
       parameters: { type: "object", properties: { repo: { type: "string" } } } }; },
+    async execute(account, slug, input, signal, allowed) {
+      assert.equal(account.toolkit, "github");
+      assert.equal(slug, "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER");
+      assert.deepEqual(input, {});
+      assert(allowed());
+      return [{ full_name: "example/atlas", private: true }];
+    },
     async disableAccount() { if (remote.failDisable) throw new Error("remote unavailable"); },
     failDisable: false,
   };
@@ -49,7 +56,7 @@ async function fixture(t, { discovery = true, agent = runtime } = {}) {
         return discovered.some((item) => item.slug === toolkit) ? "ac_" + toolkit : undefined;
       },
       async listToolkitTools(toolkit) {
-        return toolkit === "github" ? ["GITHUB_LOOKUP", "GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
+        return toolkit === "github" ? ["GITHUB_LOOKUP", "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER", "GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
           "GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_DELETE_A_REPOSITORY", "GITHUB_LIST_PULL_REQUESTS_FILES",
           "GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST", "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST"] : [toolkit.toUpperCase() + "_LOOKUP"];
       },
@@ -188,7 +195,7 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await state.applyLink();
   await panel.getByRole("button", { name: "Refresh after authorizing" }).click();
   await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
-  await panel.getByText(/Ask your Bot about repositories, issues or pull requests/).waitFor();
+  await panel.getByText(/Ask your Bot to list your repositories/).waitFor();
   assert.equal(await panel.locator("[data-account] details[open]").count(), 0);
   assert.equal(toolRequests, 0);
   assert.equal((await state.sdk.listConnections())[0].automaticTools, true);
@@ -297,7 +304,7 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   assert.equal(toolRequests, 1);
   const toolSearch = githubAccount.getByLabel("Find a tool");
   await toolSearch.fill("comment review GITHUB");
-  await githubAccount.getByText("1 of 8 tools").waitFor();
+  await githubAccount.getByText("1 of 9 tools").waitFor();
   assert.equal(await githubAccount.locator("option:checked", { hasText: "Create a review comment" }).count(), 1);
   await toolSearch.press("Enter");
   assert(await githubAccount.locator('select[name="tool"]').evaluate(el => el === document.activeElement));
@@ -344,11 +351,15 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await catalogReady(again);
   await again.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
   await row(again, "hackernews").getByRole("button", { name: "Manage Hacker News" }).click();
+  await again.getByText("Manage group access and restrictions").click();
   await again.getByText(/No verified read-only actions/).waitFor();
   assert.equal(await again.getByLabel("Scope").inputValue(), group.id);
   assert.equal(await again.getByRole("combobox", { name: "Bot", exact: true }).inputValue(), bot.id);
   assert.equal(await again.getByRole("button", { name: "Allow group reads" }).count(), 0);
   await again.getByLabel("Scope").selectOption("");
+  await again.getByText(/All tools are available in your own Bots/).waitFor();
+  assert.equal(await again.getByRole("button", { name: "Grant suggested tools" }).count(), 0);
+  await again.getByText("Advanced", { exact: true }).click();
   await again.getByRole("button", { name: "Grant suggested tools" }).waitFor();
   assert.equal(posted.length, 2, "Manage never requests a new account");
   assert.deepEqual(errors, []);
@@ -543,6 +554,12 @@ test("private connector requests need a human and an active connection before re
     async execute({ runId, tools, input }) {
       assert(tools.some(t => t.name === "request_connector" && t.effect === "user_input"));
       assert(tools.some(t => t.name === "list_connectors" && t.effect === "read"));
+      if (input === "你看看我有哪些仓库") {
+        const name = "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER";
+        assert(tools.some(t => t.name === name && t.effect === "read"));
+        return { protocol: 1, runId, continuation: "repos", tools: [
+          { callId: "repos", interruptId: "repos", name, parameters: {} }] };
+      }
       if (input === "List connected apps") return { protocol: 1, runId, continuation: "list", tools: [
         { callId: "list", interruptId: "list", name: "list_connectors", parameters: { query: "github" } }] };
       return { protocol: 1, runId, continuation: "fixture", tools: [
@@ -584,8 +601,12 @@ test("private connector requests need a human and an active connection before re
   await resume.click();
   await panel.waitFor({ state: "hidden" });
   await page.getByText("Connection result Connected", { exact: true }).waitFor();
+  await page.getByRole("textbox", { name: "Message" }).fill("你看看我有哪些仓库");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByText(/Connection result .*example\/atlas/).waitFor();
+  assert.deepEqual(await state.sdk.listActions(), []);
   await page.getByRole("textbox", { name: "Message" }).fill("List connected apps");
   await page.getByRole("button", { name: "Send" }).click();
-  await page.getByText('Connection result {"items":[{"slug":"github","status":"connected"}],"total":1}', { exact: true }).waitFor();
+  await page.getByText('Connection result {"items":[{"slug":"github","status":"connected","findTools":"find_github_tools"}],"total":1}', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });

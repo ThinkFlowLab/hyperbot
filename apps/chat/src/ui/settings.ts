@@ -523,7 +523,9 @@ function offerGrants(form: HTMLFormElement, path: string, account: AppConnection
     hint.textContent = "This grants ongoing access. For a one-time Gmail search, review the exact query in your Bot’s private chat instead.";
     panel.append(hint);
   }
-  const presets = group ? [{ title: "group reads", tools: readTools ?? [] }]
+  // Account-wide inventory requires an individual grant under Advanced.
+  const groupReads = readTools?.filter(name => name !== "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER");
+  const presets = group ? [{ title: "group reads", tools: groupReads ?? [] }]
     : toolkit === "github" ? githubPresets : suggestedTools(toolkit, slugs);
   for (const { title, tools } of presets) {
     const available = tools.filter(tool => offered.has(tool));
@@ -1034,9 +1036,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       + '<div class="desktop-bar"><h3>' + h(account.toolkit) + '</h3>'
       + '<button type="button" data-disconnect="' + h(account.id) + '">Disconnect account</button></div>'
       + (account.automaticTools ? '<p class="muted" data-automatic-tools>'
-        + (account.toolkit === "github" ? 'Ask your Bot about repositories, issues or pull requests in private chat. Other actions need your approval.'
-          : 'Ask your Bot in private chat. Review each action before it runs.')
-        + ' Group chats need separate access.</p>' : "")
+        + "All tools are available in your own Bots’ private chats, subject to your restrictions. Verified reads run directly. Writes, deletions and unclassified actions need approval."
+        + (account.toolkit === "github" ? " Ask your Bot to list your repositories." : "")
+        + " Group chats and automations need separate access.</p>" : "")
       + (bots.length ? '<details><summary>' + (account.automaticTools ? "Manage group access and restrictions" : "Grant Bot tool access")
         + '</summary><form data-grant="' + h(account.id) + '">'
         + '<div class="form-row"><label>Bot<select name="botId" required>' + choiceOptions(bots) + '</select></label>'

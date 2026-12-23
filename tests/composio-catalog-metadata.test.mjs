@@ -110,6 +110,20 @@ test("custom transports without metadata and static toolkit policy stay backward
   assert.deepEqual(await fixed.connectorToolkits(), [{ slug: "github", tools: ["GITHUB_GET_A_REPOSITORY"], triggers: [] }]);
 });
 
+test("the Composio transport trusts only unambiguous read metadata", async t => {
+  const transport = new ComposioSdkTransport("fixture-catalog");
+  let tags;
+  t.mock.method(transport.client.tools, "getRawComposioToolBySlug", async slug => ({
+    slug, toolkit: { slug: "example" }, name: "Example", tags, inputParameters: { type: "object" },
+  }));
+  for (tags of [undefined, [], ["idempotentHint"], ["readOnlyHint", "createHint"],
+    ["readOnlyHint", "updateHint"], ["readOnlyHint", "destructiveHint"]]) {
+    assert.equal((await transport.loadTool("EXAMPLE_GET_OR_CREATE")).readOnlyHint, false);
+  }
+  tags = ["readOnlyHint", "openWorldHint"];
+  assert.equal((await transport.loadTool("EXAMPLE_LIST")).readOnlyHint, true);
+});
+
 test("large tool catalogs use two pages, share requests and expire per configuration", async (t) => {
   const transport = new ComposioSdkTransport("fixture-catalog");
   const calls = [];
