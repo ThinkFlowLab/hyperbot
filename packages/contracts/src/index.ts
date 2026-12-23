@@ -7,6 +7,8 @@ export interface Bot {
   shared?: true;
   modelId?: string;
 }
+/** Stored for a Bot created without instructions, so it can be shaped later in conversation or settings. */
+export const defaultBotInstructions = "Help the user with their requests. Ask a short question when an important detail is missing.";
 export interface BotModel { id: string; acceptsImages: boolean }
 export interface BotModelCatalog { defaultModelId: string; models: BotModel[] }
 export interface BotShare {
@@ -119,6 +121,8 @@ export interface ConnectorToolkit {
 export interface AppConnection {
   id: string; toolkit: string; status: "active" | "revoked"; connectedAt: string;
   automaticTools?: boolean;
+  /** Policy reads. Intersect with listConnectionTools for this account. */
+  readTools?: string[];
   remoteRevocation?: "pending" | "confirmed";
 }
 export interface ConnectionLink { id: string; url: string; expiresAt: string; deviceCode?: string }
@@ -140,6 +144,8 @@ export interface McpCallEntry {
 export interface McpCalls { entries: McpCallEntry[]; oldestAt: number | null; newestAt: number | null }
 
 export interface ConnectionGrantSpec {
+  /** Reject this grant if the current tool definition is not read-only. */
+  readOnly?: boolean;
   botId: string;
   groupId?: string;
   tool: string;
@@ -354,7 +360,7 @@ export interface GroupMessageInput {
 }
 export interface GroupChatPage {
   messages: GroupMessage[];
-  runs: { sourceMessageId: string; run: Run }[];
+  runs: { sourceMessageId: string; invitationMessageId?: string; run: Run }[];
   pendingDeliveries?: ResultDelivery[];
   eventCursor: number;
   before: string | null;
@@ -366,7 +372,7 @@ export interface GroupRunContext {
 }
 export type GroupEvent = { id: number; groupId: string; at: string } & (
   | { type: "group.message.created"; message: GroupMessage }
-  | { type: "group.run.state_changed"; run: Pick<Run, "id" | "botId" | "parentRunId" | "childRunId" | "state" | "attempt" | "teamProgress">; sourceMessageId: string }
+  | { type: "group.run.state_changed"; run: Pick<Run, "id" | "botId" | "parentRunId" | "childRunId" | "state" | "attempt" | "teamProgress">; sourceMessageId: string; invitationMessageId?: string }
   | { type: "group.run.output_changed"; runId: string; attempt?: number; change: RunOutputChange }
   | { type: "group.artifact.published"; artifact: Artifact }
 );

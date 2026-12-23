@@ -465,7 +465,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         sections = [request.bot.instructions, (
@@ -477,7 +477,13 @@ class JiuwenRuntime:
         if offered:
             policy.append("Respect tool refusals. Verify uncertain writes before repeating them.")
         if "search_bot_memory" in offered:
-            policy.append("Prefer user corrections and current saved notes over a past reply.")
+            if prior_memory:
+                policy.append("Prefer user corrections and current saved notes over a past reply.")
+            else:
+                policy.append(
+                    "Prefer user corrections and current saved notes over a past reply."
+                    " Pass concise alternates (synonyms, colloquial variants, or EN/ZH translations) to search_bot_memory when one wording may miss."
+                )
         if "search_sessions" in offered:
             if not (prior_search or prior_room or prior_format):
                 if not prior_dialogue:
@@ -671,7 +677,10 @@ class JiuwenRuntime:
 
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
-        prior_inputs = partial(self.agent_inputs, native.request, prior_dialogue=True)
+        prior_inputs = partial(self.agent_inputs, native.request, prior_dialogue=True, prior_memory=True)
+        if any(tool.name == "search_bot_memory" for tool in native.request.tools or []):
+            system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_memory=True)
+            yield self.native_spec(native.request, system, native.agentHost)
         system, _ = prior_inputs(bool(native.agentHost.groupId))
         yield self.native_spec(native.request, system, native.agentHost)
         if any(tool.name == "search_sessions" for tool in native.request.tools or []):

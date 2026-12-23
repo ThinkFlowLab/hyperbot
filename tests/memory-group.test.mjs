@@ -7,6 +7,7 @@ import { createApi } from "../packages/http/dist/api.js";
 import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/index.js";
 import { groupHits, resolveNote } from "../packages/execution/dist/group-memory.js";
 import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
+import { searchCandidates } from "../packages/memory/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
 import { modelReply, startFakeModel } from "./support/openai.mjs";
@@ -283,4 +284,80 @@ test("embedded hosts without a memory adapter omit room decision routes", async 
   await app.ready();
   assert.equal(app.hasRoute({ method: "GET", url: "/v1/groups/:id/decisions" }), false);
   assert.equal(app.hasRoute({ method: "DELETE", url: "/v1/groups/:id/decisions/:decisionId" }), false);
+});
+
+test("distinct-term coverage bucketing prevents a long CJK compound from outranking multi-entity matches", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const botId = store.createBot("Indexer", "Assist").id;
+  const singleLong = store.addMemory(botId, "数据库备份恢复策略文档已归档在共享目录");
+  const multiEntity = store.addMemory(botId, "数据库备份由王工负责巡检");
+  const entries = store.listMemories(botId, 20);
+  const candidates = searchCandidates("数据库备份恢复策略 王工", entries, botId, false);
+  assert.equal(candidates[0].id, multiEntity.id);
+  assert.equal(candidates[1].id, singleLong.id);
+
+  const retriever = new AgentCoreMemoryRecall({});
+  const notes = [
+    { botId: "a", text: "数据库备份恢复策略文档已归档在共享目录", tags: [] },
+    { botId: "b", text: "数据库备份由王工负责巡检", tags: [] },
+  ];
+  const ranked = await retriever.rankGroup({ query: "数据库备份恢复策略 王工", notes, signal: t.signal });
+  assert.equal(ranked[0], 1);
+});
+
+test("search_bot_memory alternates RRF fuses bilingual paraphrases and enforces audience and version checks", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const [writer, reader] = ["Writer", "Reader"].map(name => store.createBot(name, "Assist").id);
+  const [room, other] = ["North", "South"].map(name => store.groups.create(name, userId).id);
+  for (const id of [room, other]) for (const b of [writer, reader]) store.groups.addMember(id, "bot", b);
+  const source = { kind: "manual", groupId: room, userId, runId: null, actionId: null };
+  const freeze = store.addMemory(writer, "远航移动端的版本冻结时间为每周五下午四点。", { visibility: "shared" }, source);
+  const backup = store.addMemory(writer, "Database backups are kept for 30 days.", { visibility: "shared" }, source);
+  store.addMemory(writer, "远航移动端的版本冻结时间为每周三下午四点。", { visibility: "shared" }, { ...source, groupId: other });
+  store.addMemory(writer, "Private code freeze note", { visibility: "private" });
+
+  const retriever = new AgentCoreMemoryRecall({});
+  const { dispatch } = store.postGroup(room, "check", [reader], null, randomUUID(), localAdmin);
+  store.claim();
+  const scope = store.toolScope(dispatch.runs[0].id);
+  const tool = new BotMemorySearch(store, store, retriever);
+  const offer = tool.definitions(scope).find(d => d.definition.name === "search_bot_memory");
+
+  // Single-wording paraphrase misses without alternates; RRF with alternates recovers it with zero cross-room leaks.
+  const miss = await tool.execute(offer, { query: "哪天开始不让再合并新功能？" }, { ...scope, signal: t.signal });
+  assert.deepEqual(JSON.parse(miss.content).matches, []);
+  const hitZh = await tool.execute(offer, {
+    query: "哪天开始不让再合并新功能？",
+    alternates: ["版本冻结", "code freeze"],
+  }, { ...scope, signal: t.signal });
+  assert.deepEqual(JSON.parse(hitZh.content).matches.map(m => m.text), [freeze.text]);
+
+  // EN <-> ZH cross-language alternate recalls English note.
+  const hitEn = await tool.execute(offer, {
+    query: "数据最多能恢复到几天前？",
+    alternates: ["database backups kept", "backup retention"],
+  }, { ...scope, signal: t.signal });
+  assert.deepEqual(JSON.parse(hitEn.content).matches.map(m => m.text), [backup.text]);
+
+  // Input validation rejects >6 alternates, empty items, or overlong items.
+  await assert.rejects(tool.execute(offer, { query: "freeze", alternates: ["a", "b", "c", "d", "e", "f", "g"] }, { ...scope, signal: t.signal }));
+  await assert.rejects(tool.execute(offer, { query: "freeze", alternates: ["   "] }, { ...scope, signal: t.signal }));
+  await assert.rejects(tool.execute(offer, { query: "freeze", alternates: ["x".repeat(129)] }, { ...scope, signal: t.signal }));
+
+  // Mid-search version update invalidates stale ranking before delivery.
+  const mutating = {
+    ...retriever,
+    async rankGroup(input) {
+      const idx = await retriever.rankGroup(input);
+      if (store.findMemories(writer, freeze.id)[0]?.version === 1) {
+        store.updateMemory(writer, freeze.id, { expectedVersion: 1, text: "远航移动端的版本冻结时间为每周四下午两点。" }, source);
+      }
+      return idx;
+    },
+  };
+  const staleTool = new BotMemorySearch(store, store, mutating);
+  const stale = await staleTool.execute(offer, { query: "封版", alternates: ["版本冻结"] }, { ...scope, signal: t.signal });
+  assert.deepEqual(JSON.parse(stale.content).matches, []);
 });

@@ -498,7 +498,7 @@ function suggestedTools(toolkit: string, slugs: string[]) {
   return [{ title: "suggested tools", tools: ranked.slice(0, 6) }];
 }
 
-function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs: string[], refresh: () => Promise<void>,
+function offerGrants(form: HTMLFormElement, path: string, account: AppConnection, slugs: string[], refresh: () => Promise<void>,
                      grants: () => ConnectionGrant[] | undefined) {
   const updateCards: Array<(active: Map<string, ConnectionGrant> | undefined) => void> = [];
   const bot = $<HTMLSelectElement>('[name="botId"]', form);
@@ -508,20 +508,29 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
     const active = current && new Map(current.map(g => [g.tool, g]));
     for (const render of updateCards) render(active);
   }
+  const { toolkit, automaticTools, readTools } = account;
+  const group = !!scope.value;
   const panel = $("[data-presets]", form);
+  const advanced = $<HTMLDetailsElement>("details", form);
+  panel.replaceChildren();
+  if (automaticTools && !group) advanced.querySelector("summary")!.after(panel);
+  else advanced.before(panel);
   const offered = new Set(slugs);
   const result = document.createElement("p");
   result.setAttribute("role", "status");
-  if (toolkit === "gmail" && offered.has("GMAIL_FETCH_EMAILS")) {
+  if (!group && toolkit === "gmail" && offered.has("GMAIL_FETCH_EMAILS")) {
     const hint = document.createElement("small");
     hint.textContent = "This grants ongoing access. For a one-time Gmail search, review the exact query in your Bot’s private chat instead.";
     panel.append(hint);
   }
-  const presets = toolkit === "github" ? githubPresets : suggestedTools(toolkit, slugs);
+  // Account-wide inventory requires an individual grant under Advanced.
+  const groupReads = readTools?.filter(name => name !== "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER");
+  const presets = group ? [{ title: "group reads", tools: groupReads ?? [] }]
+    : toolkit === "github" ? githubPresets : suggestedTools(toolkit, slugs);
   for (const { title, tools } of presets) {
     const available = tools.filter(tool => offered.has(tool));
     if (!available.length) continue;
-    if (tools.includes("GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST") &&
+    if (!group && tools.includes("GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST") &&
       !available.some(tool => tool.startsWith("GITHUB_CREATE_"))) continue;
     const button = document.createElement("button");
     button.type = "button";
@@ -531,9 +540,11 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
       const remaining = available.filter(tool => !active?.has(tool));
       const complete = remaining.length === 0;
       button.disabled = bot.disabled || complete;
-      button.textContent = (complete ? "Granted · " : "Grant ") + title;
+      button.textContent = group ? (complete ? "Group reads enabled" : "Allow group reads")
+        : (complete ? "Granted · " : "Grant ") + title;
       const lines = [];
-      if (remaining.length) lines.push((active ? "To grant · " : "") + remaining.map(describe).join(", "));
+      const label = automaticTools && !group ? "Optional · " : "To grant · ";
+      if (remaining.length) lines.push((active ? label : "") + remaining.map(describe).join(", "));
       const enabled = available.flatMap(tool => {
         const grant = active?.get(tool);
         if (!grant) return [];
@@ -550,6 +561,7 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
       const value = formValues(form);
       const botId = value("botId");
       const groupId = value("groupId") || null;
+      if (!!groupId !== group) return;
       if (value("args")) {
         result.textContent = "Use Advanced to authorize a tool with fixed arguments.";
         return;
@@ -565,7 +577,7 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
           if (!form.isConnected || !form.closest("dialog[open]")) return;
           if (existing.some(g => g.botId === botId && (g.groupId ?? null) === groupId && g.tool === tool)) continue;
           result.textContent = "Enabling " + describe(tool) + "…";
-          await api(path + "/grants", { botId, groupId: groupId ?? undefined, tool });
+          await api(path + "/grants", { botId, groupId: groupId ?? undefined, tool, readOnly: group || undefined });
           granted++;
         }
         result.textContent = granted + " granted, " + (available.length - granted) + " unchanged.";
@@ -578,9 +590,21 @@ function offerGrants(form: HTMLFormElement, path: string, toolkit: string, slugs
       }
     };
   }
-  if (!panel.childElementCount) return;
-  panel.prepend(toolkit === "github" ? "Applies across repositories accessible to this account."
-    : "Review these actions before granting access to this account.");
+  if (group && !panel.childElementCount) {
+    panel.textContent = "No verified read-only actions are available. Review individual tools in Advanced.";
+  } else if (group) {
+    panel.prepend(toolkit === "github"
+      ? "Group members can ask this Bot about all repositories accessible to this account. Existing restrictions still apply."
+      : "Group members can ask this Bot to read data from this account. Existing restrictions still apply.");
+  } else if (automaticTools) {
+    panel.prepend("Private chat works without manual grants. Manual permissions and revocations override automatic access.");
+  } else if (panel.childElementCount) {
+    panel.prepend(toolkit === "github" ? "Applies across repositories accessible to this account."
+      : "Review these actions before granting access to this account.");
+  } else {
+    panel.hidden = true;
+    return;
+  }
   form.onchange = () => { result.textContent = ""; update(); };
   panel.append(result);
   panel.hidden = false;
@@ -694,8 +718,9 @@ function bindProjectSetup(dialog: HTMLDialogElement, refresh: () => void, setup?
 }
 
 export function connections(bots: Bot[], groups: Group[], activeBotId?: string, configured = true,
-                            setup?: { configured: boolean }, request?: { toolkit: string; resume(): Promise<void> }) {
-  const refresh = () => connections(bots, groups, activeBotId, true, setup, request);
+                            setup?: { configured: boolean }, request?: { toolkit: string; resume(): Promise<void> },
+                            activeGroupId?: string) {
+  const refresh = () => connections(bots, groups, activeBotId, true, setup, request, activeGroupId);
   if (!configured && !setup?.configured) {
     const dialog = controls("Connected apps", `<div class="sheet-body">${projectSetup(!!setup, false)}</div>`);
     bindProjectSetup(dialog, refresh, setup);
@@ -811,7 +836,15 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       catalogStatus.dataset.state = empty ? "empty" : "";
     }
   }
-  filter.oninput = applyCatalogFilter;
+  filter.oninput = () => {
+    if (catalog && category && filter.value.trim()) {
+      category = "";
+      renderCategories(catalog);
+      categoryBar.scrollLeft = 0;
+    }
+    clearTransientFeedback();
+    applyCatalogFilter();
+  };
 
   function renderCatalog(toolkits: ConnectorToolkit[]) {
     catalog = Array.isArray(toolkits) ? toolkits.filter((item) => item && typeof item.slug === "string") : [];
@@ -825,7 +858,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       const needsClient = !connected && item.authStatus === "needs-client";
       return '<li class="app-row" data-app="' + h(item.slug) + '" data-app-categories="' + h(categories.join("\n")) + '"'
         + ' data-app-search="' + h(normalizeAppText([name, item.slug, description].join(" "))) + '">'
-        + avatar(name) + '<span class="app-copy"><strong class="app-name">' + h(name) + "</strong>"
+        + avatar(name, "app") + '<span class="app-copy"><strong class="app-name">' + h(name) + "</strong>"
         + (description ? '<small class="app-description" title="' + h(description) + '">' + h(description) + "</small>" : "")
         + (key?.protocol === "https:" && !key.username && !key.password
           ? `<a href="${h(key.href)}" target="_blank" rel="noopener noreferrer">Get ${h(name)} API key</a>` : "")
@@ -878,7 +911,8 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     } catch (error) {
       if (isOpen()) {
         authorization.hidden = false;
-        authorization.innerHTML = `<p role="alert">${h(errorMessage(error))}</p>`;
+        const app = catalog?.find(item => item.slug === slug);
+        authorization.innerHTML = `<p role="alert"><strong>${h(app ? appName(app) : slug)}</strong> · ${h(errorMessage(error))}</p>`;
       }
     } finally {
       connecting = undefined;
@@ -1002,9 +1036,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       + '<div class="desktop-bar"><h3>' + h(account.toolkit) + '</h3>'
       + '<button type="button" data-disconnect="' + h(account.id) + '">Disconnect account</button></div>'
       + (account.automaticTools ? '<p class="muted" data-automatic-tools>'
-        + (account.toolkit === "github" ? 'Ask your Bot about repositories, issues or pull requests in private chat. Other actions need your approval.'
-          : 'Ask your Bot in private chat. Review each action before it runs.')
-        + ' Group chats need separate access.</p>' : "")
+        + "All tools are available in your own Bots’ private chats, subject to your restrictions. Verified reads run directly. Writes, deletions and unclassified actions need approval."
+        + (account.toolkit === "github" ? " Ask your Bot to list your repositories." : "")
+        + " Group chats and automations need separate access.</p>" : "")
       + (bots.length ? '<details><summary>' + (account.automaticTools ? "Manage group access and restrictions" : "Grant Bot tool access")
         + '</summary><form data-grant="' + h(account.id) + '">'
         + '<div class="form-row"><label>Bot<select name="botId" required>' + choiceOptions(bots) + '</select></label>'
@@ -1017,7 +1051,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         + '<label>Tools<select name="tool" required disabled></select></label><small data-tool-id></small>'
         + '<label>Fixed arguments (JSON, optional)<input name="args" placeholder=\'{"owner":"team","repo":"example"}\'></label>'
         + '<button type="submit" disabled>Authorize</button></details></form></details>' : "")
-      + '<ul class="settings-list" data-grants></ul></section>').join("")
+      + '<details data-manual hidden><summary>Manual permissions</summary>'
+      + (account.automaticTools ? '<small>Revoking a private permission also turns off automatic access to that action for this Bot.</small>' : "")
+      + '<ul class="settings-list" data-grants></ul></details></section>').join("")
       : '<p class="panel-empty">No connected accounts yet.</p>')
       + (unconfirmed.length ? '<section class="settings-section"><h3>Pending remote revocations</h3>'
         + '<ul class="settings-list">' + unconfirmed.map((account) => '<li><strong>' + h(account.toolkit) + '</strong>'
@@ -1025,7 +1061,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     for (const section of accounts.querySelectorAll<HTMLElement>("[data-account]")) {
       const id = section.dataset.account!;
       const path = "/api/connections/" + segment(id);
-      const toolkit = section.dataset.toolkit!;
+      const account = active.find(item => item.id === id)!;
+      const toolkit = account.toolkit;
+      const manual = $<HTMLDetailsElement>("[data-manual]", section);
       const grants = $("[data-grants]", section);
       let latest: ConnectionGrant[] | undefined;
       let updateCards: (() => void) | undefined;
@@ -1035,6 +1073,8 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         try {
           const items = await api<ConnectionGrant[]>(path + "/grants");
           if (request !== revision || !isOpen() || !section.isConnected) return;
+          manual.hidden = items.length === 0;
+          $("summary", manual).textContent = "Manual permissions (" + items.length + ")";
           latest = items;
           updateCards?.();
           grants.innerHTML = items.map((grant) => '<li><span><strong>' + h(connectorActionName(toolkit, grant.tool)) + '</strong>'
@@ -1051,6 +1091,8 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
           };
         } catch {
           if (request !== revision || !isOpen() || !section.isConnected) return;
+          manual.hidden = false;
+          manual.open = true;
           latest = undefined;
           updateCards?.();
           grants.innerHTML = '<li><span>Could not load tool grants.</span><button type="button">Retry</button></li>';
@@ -1061,6 +1103,8 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       const grant = section.querySelector<HTMLFormElement>("form[data-grant]");
       if (!grant) continue;
       if (activeBotId && bots.some(bot => bot.id === activeBotId)) $<HTMLSelectElement>('[name="botId"]', grant).value = activeBotId;
+      const scope = $<HTMLSelectElement>('[name="groupId"]', grant);
+      if (activeGroupId && groups.some(group => group.id === activeGroupId)) scope.value = activeGroupId;
       const details = $<HTMLDetailsElement>("details", section);
       const tools = $<HTMLSelectElement>('select[name="tool"]', grant);
       const toolStatus = $("[data-tool-status]", grant);
@@ -1076,9 +1120,13 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
           tools.innerHTML = slugs.map((slug) => '<option value="' + h(slug) + '">' + h(connectorActionName(toolkit, slug)) + "</option>").join("");
           toolStatus.hidden = true;
           filterConnectorOptions(grant!, tools);
-          updateCards = offerGrants(grant!, path, toolkit, slugs, showGrants, () => latest);
           const advanced = $<HTMLDetailsElement>("details", grant!);
-          advanced.open = $("[data-presets]", grant!).hidden;
+          const renderAccess = () => {
+            updateCards = offerGrants(grant!, path, account, slugs, showGrants, () => latest);
+            advanced.open = $("[data-presets]", grant!).hidden;
+          };
+          scope.onchange = renderAccess;
+          renderAccess();
           advanced.hidden = false;
           advanced.ontoggle = () => {
             if (advanced.open && isOpen() && details.open) advanced.scrollIntoView({ block: "nearest" });

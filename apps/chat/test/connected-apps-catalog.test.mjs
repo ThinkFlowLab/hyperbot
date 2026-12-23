@@ -37,6 +37,13 @@ async function fixture(t, { discovery = true, agent = runtime } = {}) {
     async isActive({ remoteId }) { return remoteId === callback?.remoteId; },
     async loadTool(slug) { return { toolkit: slug.split("_")[0].toLowerCase(), description: slug,
       parameters: { type: "object", properties: { repo: { type: "string" } } } }; },
+    async execute(account, slug, input, signal, allowed) {
+      assert.equal(account.toolkit, "github");
+      assert.equal(slug, "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER");
+      assert.deepEqual(input, {});
+      assert(allowed());
+      return [{ full_name: "example/atlas", private: true }];
+    },
     async disableAccount() { if (remote.failDisable) throw new Error("remote unavailable"); },
     failDisable: false,
   };
@@ -49,7 +56,7 @@ async function fixture(t, { discovery = true, agent = runtime } = {}) {
         return discovered.some((item) => item.slug === toolkit) ? "ac_" + toolkit : undefined;
       },
       async listToolkitTools(toolkit) {
-        return toolkit === "github" ? ["GITHUB_LOOKUP", "GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
+        return toolkit === "github" ? ["GITHUB_LOOKUP", "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER", "GITHUB_GET_A_REPOSITORY", "GITHUB_GET_AN_ISSUE",
           "GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_DELETE_A_REPOSITORY", "GITHUB_LIST_PULL_REQUESTS_FILES",
           "GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST", "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST"] : [toolkit.toUpperCase() + "_LOOKUP"];
       },
@@ -114,6 +121,9 @@ const toggleText = (panel) => panel.locator("[data-show-accounts]").textContent(
 
 test("Connected apps catalog: two-column browse, search, categories, direct OAuth and no-auth Connect, accounts controls", { timeout: 90_000 }, async (t) => {
   const state = await fixture(t);
+  const group = await state.sdk.createGroup("Develop");
+  const [bot] = await state.sdk.listBots();
+  await state.sdk.addGroupMember(group.id, "bot", bot.id);
   const { page, errors } = await openBrowser(t);
   const response = await page.goto(state.address);
   assert.match(response.headers()["content-security-policy"] ?? "", /img-src 'self' blob:/);
@@ -147,7 +157,7 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await search.fill("");
   assert.equal((await shown(panel)).length, 4);
 
-  // Category pills filter the grid and combine with search.
+  // A new query searches all apps, even when the selected category is off screen.
   const pills = panel.locator("[data-app-category]");
   assert.deepEqual(await pills.allTextContents(), ["All", "Developer Tools", "Email", "News", "Productivity"]);
   await panel.locator('[data-app-category="Productivity"]').click();
@@ -155,7 +165,16 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   assert.deepEqual((await shown(panel)).sort(), ["gmail", "slack"]);
   await search.fill("email");
   assert.deepEqual(await shown(panel), ["gmail"]);
-  await search.fill("stories");
+  await panel.locator('[data-app-category="Email"]').click();
+  await search.fill("Slack");
+  assert.deepEqual(await shown(panel), ["slack"]);
+  assert.equal(await panel.locator('[data-app-category=""]').getAttribute("aria-pressed"), "true");
+  await page.route("**/api/connections", route => route.fulfill({ status: 409, json: { error: "connector_auth_config_required" } }));
+  await row(panel, "slack").getByRole("button", { name: "Connect Slack" }).click();
+  await panel.getByRole("alert").filter({ hasText: /Slack.*no enabled authorization/ }).waitFor();
+  await page.unroute("**/api/connections");
+  await search.fill("unknown-app");
+  assert.equal(await panel.getByRole("alert").count(), 0);
   assert.deepEqual(await shown(panel), []);
   await panel.getByText("No matching apps.", { exact: true }).waitFor();
   await search.fill("");
@@ -176,7 +195,7 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await state.applyLink();
   await panel.getByRole("button", { name: "Refresh after authorizing" }).click();
   await panel.getByText("Authorization complete. Account connected.", { exact: true }).waitFor();
-  await panel.getByText(/Ask your Bot about repositories, issues or pull requests/).waitFor();
+  await panel.getByText(/Ask your Bot to list your repositories/).waitFor();
   assert.equal(await panel.locator("[data-account] details[open]").count(), 0);
   assert.equal(toolRequests, 0);
   assert.equal((await state.sdk.listConnections())[0].automaticTools, true);
@@ -223,6 +242,26 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   // Grant Bot tool access fetches /tools only after expanding, then Revoke tool.
   assert.equal(toolRequests, 0);
   await githubAccount.getByText("Manage group access and restrictions").click();
+  await githubAccount.getByText("Advanced", { exact: true }).waitFor();
+  assert.equal(await githubAccount.getByRole("button", { name: /^Grant / }).count(), 0);
+  const scope = githubAccount.getByLabel("Scope");
+  await scope.selectOption(group.id);
+  const groupRead = githubAccount.getByRole("button", { name: "Allow group reads" });
+  await groupRead.click();
+  await githubAccount.getByText("3 granted, 0 unchanged.").waitFor();
+  const shared = await state.sdk.listConnectionGrants(await githubAccount.getAttribute("data-account"));
+  assert.deepEqual(shared.map(g => g.tool).sort(), ["GITHUB_GET_AN_ISSUE", "GITHUB_GET_A_REPOSITORY", "GITHUB_LIST_PULL_REQUESTS_FILES"]);
+  assert(shared.every(g => g.effect === "read" && g.groupId === group.id && g.botId === bot.id));
+  assert.equal(await githubAccount.getByRole("button", { name: "Revoke tool" }).count(), 0);
+  await githubAccount.getByText("Manual permissions (3)").click();
+  for (let count = 3; count; count--) {
+    const buttons = githubAccount.getByRole("button", { name: "Revoke tool" });
+    await buttons.first().click();
+    await buttons.nth(count - 1).waitFor({ state: "hidden" });
+  }
+  await scope.selectOption("");
+  assert.equal(await groupRead.count(), 0);
+  await githubAccount.getByText("Advanced", { exact: true }).click();
   const read = githubAccount.getByRole("button", { name: /Grant repository and issue reads/ });
   await read.waitFor();
   const accountId = await githubAccount.getAttribute("data-account");
@@ -239,7 +278,7 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await read.click();
   await githubAccount.getByText(/Could not finish.*1 granted/).waitFor();
   assert.deepEqual(await actual(), ["GITHUB_GET_A_REPOSITORY"]);
-  await githubAccount.getByText(/To grant · get an issue.*Granted · get a repository/s).waitFor();
+  await githubAccount.getByText(/Optional · get an issue.*Granted · get a repository/s).waitFor();
   await page.unroute(endpoint);
   await read.click();
   await githubAccount.getByText("1 granted, 1 unchanged.", { exact: true }).waitFor();
@@ -261,12 +300,11 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
     await buttons.nth(count - 1).waitFor({ state: "hidden" });
   }
   assert(await read.isEnabled());
-  await githubAccount.getByText("Advanced", { exact: true }).click();
   await githubAccount.locator('select[name="tool"]:enabled').waitFor();
   assert.equal(toolRequests, 1);
   const toolSearch = githubAccount.getByLabel("Find a tool");
   await toolSearch.fill("comment review GITHUB");
-  await githubAccount.getByText("1 of 8 tools").waitFor();
+  await githubAccount.getByText("1 of 9 tools").waitFor();
   assert.equal(await githubAccount.locator("option:checked", { hasText: "Create a review comment" }).count(), 1);
   await toolSearch.press("Enter");
   assert(await githubAccount.locator('select[name="tool"]').evaluate(el => el === document.activeElement));
@@ -307,10 +345,21 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   await panel.getByRole("button", { name: "Close" }).click();
 
   // Reopening reflects the persisted accounts and Connected state.
+  await page.getByRole("button", { name: "Develop", exact: true }).click();
+  await page.getByRole("heading", { name: "Develop", level: 1 }).waitFor();
   const again = await openDialog(page);
   await catalogReady(again);
   await again.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
   await row(again, "hackernews").getByRole("button", { name: "Manage Hacker News" }).click();
+  await again.getByText("Manage group access and restrictions").click();
+  await again.getByText(/No verified read-only actions/).waitFor();
+  assert.equal(await again.getByLabel("Scope").inputValue(), group.id);
+  assert.equal(await again.getByRole("combobox", { name: "Bot", exact: true }).inputValue(), bot.id);
+  assert.equal(await again.getByRole("button", { name: "Allow group reads" }).count(), 0);
+  await again.getByLabel("Scope").selectOption("");
+  await again.getByText(/All tools are available in your own Bots/).waitFor();
+  assert.equal(await again.getByRole("button", { name: "Grant suggested tools" }).count(), 0);
+  await again.getByText("Advanced", { exact: true }).click();
   await again.getByRole("button", { name: "Grant suggested tools" }).waitFor();
   assert.equal(posted.length, 2, "Manage never requests a new account");
   assert.deepEqual(errors, []);
@@ -453,7 +502,9 @@ test("Connected apps catalog: static policy mode renders slug-only apps without 
   assert(await granted.isDisabled());
   const scope = panel.getByRole("combobox", { name: "Scope", exact: true });
   await scope.selectOption(group.id);
-  assert(await enable.isEnabled());
+  assert.equal(await enable.count(), 0);
+  await panel.getByRole("button", { name: "Allow group reads" }).waitFor();
+  assert.doesNotMatch(await panel.locator("[data-presets]").innerText(), /send email/);
   await scope.selectOption("");
   assert(await granted.isDisabled());
   const bot = panel.getByRole("combobox", { name: "Bot", exact: true });
@@ -503,6 +554,12 @@ test("private connector requests need a human and an active connection before re
     async execute({ runId, tools, input }) {
       assert(tools.some(t => t.name === "request_connector" && t.effect === "user_input"));
       assert(tools.some(t => t.name === "list_connectors" && t.effect === "read"));
+      if (input === "你看看我有哪些仓库") {
+        const name = "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER";
+        assert(tools.some(t => t.name === name && t.effect === "read"));
+        return { protocol: 1, runId, continuation: "repos", tools: [
+          { callId: "repos", interruptId: "repos", name, parameters: {} }] };
+      }
       if (input === "List connected apps") return { protocol: 1, runId, continuation: "list", tools: [
         { callId: "list", interruptId: "list", name: "list_connectors", parameters: { query: "github" } }] };
       return { protocol: 1, runId, continuation: "fixture", tools: [
@@ -544,8 +601,12 @@ test("private connector requests need a human and an active connection before re
   await resume.click();
   await panel.waitFor({ state: "hidden" });
   await page.getByText("Connection result Connected", { exact: true }).waitFor();
+  await page.getByRole("textbox", { name: "Message" }).fill("你看看我有哪些仓库");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByText(/Connection result .*example\/atlas/).waitFor();
+  assert.deepEqual(await state.sdk.listActions(), []);
   await page.getByRole("textbox", { name: "Message" }).fill("List connected apps");
   await page.getByRole("button", { name: "Send" }).click();
-  await page.getByText('Connection result {"items":[{"slug":"github","status":"connected"}],"total":1}', { exact: true }).waitFor();
+  await page.getByText('Connection result {"items":[{"slug":"github","status":"connected","findTools":"find_github_tools"}],"total":1}', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });

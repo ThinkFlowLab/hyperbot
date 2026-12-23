@@ -166,6 +166,7 @@ export class HyperbotClient {
     return this.request(fresh ? "/v1/connectors?fresh=1" : "/v1/connectors");
   }
 
+  /** Active accounts can advertise readTools for use with readOnly grants. */
   listConnections(): Promise<AppConnection[]> {
     return this.request("/v1/connections");
   }
@@ -356,6 +357,7 @@ export class HyperbotClient {
     return this.request(`/v1/groups/${encodeURIComponent(groupId)}/runs/${encodeURIComponent(runId)}/context`);
   }
 
+  /** Invited runs may include an invitationMessageId alongside the original sourceMessageId. */
   groupChat(groupId: string, before?: string, options?: { includePendingDeliveries?: boolean }): Promise<GroupChatPage> {
     const query = new URLSearchParams();
     if (before) query.set("before", before);
@@ -380,8 +382,9 @@ export class HyperbotClient {
     return this.readJson(await this.fetch(`/v1/bots/${encodeURIComponent(id)}`, { method: "DELETE" }));
   }
 
-  createBot(name: string, instructions: string, { idempotencyKey, ...options }: BotCreateOptions = {}): Promise<Bot> {
-    return this.request("/v1/bots", { name, instructions, ...options }, idempotencyKey);
+  /** Omit `instructions` (or pass an empty string) to start the Bot with the server's default instructions. */
+  createBot(name: string, instructions?: string, { idempotencyKey, ...options }: BotCreateOptions = {}): Promise<Bot> {
+    return this.request("/v1/bots", { name, ...(instructions === undefined ? {} : { instructions }), ...options }, idempotencyKey);
   }
 
   getBot(botId: string): Promise<Bot> {

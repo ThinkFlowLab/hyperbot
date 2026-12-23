@@ -151,3 +151,112 @@ test("failed ranker rechecks access before native fallback and respects cancella
   authorized = matches;
   await assert.rejects(ask(async () => { controller.abort(); return [1]; }), { name: "AbortError" });
 });
+
+test("same-room group history search reaches beyond 32 messages with speaker attribution, alternates RRF, as_of recency and strict isolation", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const { userId } = localAdmin;
+  const bot = store.createBot("Analyst", "Assist.");
+  const peer = store.createBot("OpsBot", "Assist.");
+  const otherUser = store.access.createUser("OtherMember");
+  const room = store.groups.create("LaunchRoom", userId);
+  const otherRoom = store.groups.create("SecretRoom", userId);
+  store.groups.addMember(room.id, "bot", bot.id);
+  store.groups.addMember(room.id, "bot", peer.id);
+  store.groups.addMember(otherRoom.id, "bot", bot.id);
+  store.groups.addMember(otherRoom.id, "user", otherUser.id);
+
+  // Seed private conversation + other room messages that must NEVER leak into LaunchRoom.
+  const priv = store.createConversation(bot.id, userId);
+  const privRun = store.enqueue(bot.id, priv.id, "Private secret zebra token", randomUUID(), localAdmin).run;
+  const privLease = store.claim();
+  store.finish(privRun.id, "succeeded", "Private zebra noted.", null);
+  store.releaseRunLease(privLease);
+  store.groups.insert(otherRoom.id, "user", userId, "Owner", "Other room zebra launch checklist", [], null, null);
+
+  // Seed 42 messages in LaunchRoom (> 32-message context cliff) with distinct speakers, reply link, and long clipped message.
+  const longDetail = "部署回滚手册核心步骤: " + "第一步检查数据库连接池状态。".repeat(25) + " TAIL_MARKER_99";
+  const earlyHuman = store.groups.insert(room.id, "user", userId, "Alice", "Early status update: zebra launch checklist signed off by finance.", [], null, null);
+  const earlyBot = store.groups.insert(room.id, "bot", peer.id, "OpsBot", longDetail, [], null, null, "chat", [], earlyHuman.id);
+  const earlyMay = store.groups.insert(room.id, "user", userId, "Alice", "Staging quota is 500 req/s for Project Mercury.", [], null, null);
+  const midJune = store.groups.insert(room.id, "bot", peer.id, "OpsBot", "Staging quota is 800 req/s for Project Mercury.", [], null, null);
+  // Set deterministic timestamps to test soft as_of recency without hard-dropping older turns.
+  store.db.prepare("UPDATE messages SET at = ? WHERE id = ?").run("2026-05-01T10:00:00.000Z", earlyMay.id);
+  store.db.prepare("UPDATE messages SET at = ? WHERE id = ?").run("2026-06-15T10:00:00.000Z", midJune.id);
+  for (let i = 0; i < 40; i++) {
+    store.groups.insert(room.id, "user", userId, "Alice", "Routine standup filler message #" + i, [], null, null);
+  }
+
+  // Triggering message at sequence > 44, plus a message posted AFTER the trigger.
+  const { dispatch } = store.postGroup(room.id, "What was our earlier zebra checklist and rollback guide?", [bot.id], null, randomUUID(), localAdmin);
+  const runId = dispatch.runs[0].id;
+  store.claim();
+  const afterTrigger = store.groups.insert(room.id, "user", userId, "Alice", "Post-trigger zebra note that must stay hidden", [], null, null);
+
+  let provider;
+  sessionSearchPlugin.activate({
+    require: () => store,
+    get: () => undefined,
+    contribute: (_s, p) => { provider = p; },
+  });
+
+  const scope = store.toolScope(runId);
+  const defs = provider.definitions(scope);
+  const searchTool = defs.find(d => d.definition.name === "search_sessions");
+  const readTool = defs.find(d => d.definition.name === "read_session_turn");
+  assert.ok(searchTool && readTool);
+
+  const callSearch = async args => JSON.parse((await provider.execute(searchTool, args, { runId, signal: t.signal })).content);
+  const callRead = async args => JSON.parse((await provider.execute(readTool, args, { runId, signal: t.signal })).content);
+
+  // 1. Recall message beyond the 32-message cliff with accurate speaker attribution and zero leaks.
+  const zebra = await callSearch({ query: "zebra" });
+  assert.equal(zebra.turns.length, 1);
+  assert.equal(zebra.turns[0].id, earlyHuman.id);
+  assert.equal(zebra.turns[0].authorKind, "user");
+  assert.equal(zebra.turns[0].authorName, "Alice");
+  assert.ok(!zebra.turns.some(m => m.id === afterTrigger.id));
+
+  // 2. Bilingual / synonym alternates RRF finds Chinese rollback guide & preserves replyToMessageId + clipping + pagination.
+  const rollback = await callSearch({
+    query: "how to revert deployment",
+    alternates: ["部署回滚", "rollback manual"],
+  });
+  assert.equal(rollback.turns[0].id, earlyBot.id);
+  assert.equal(rollback.turns[0].authorKind, "bot");
+  assert.equal(rollback.turns[0].authorName, "OpsBot");
+  assert.equal(rollback.turns[0].replyToMessageId, earlyHuman.id);
+  assert.equal(rollback.turns[0].clipped, true);
+
+  const fullRead = await callRead({ id: earlyBot.id, offset: 0 });
+  assert.equal(fullRead.turns.length, 1);
+  assert.match(fullRead.turns[0].text, /TAIL_MARKER_99/);
+  assert.equal(fullRead.turns[0].authorKind, "bot");
+  assert.equal(fullRead.turns[0].authorName, "OpsBot");
+
+  // 3. Soft as_of recency prefers on-or-before as_of without hard-dropping older relevant messages.
+  const asOfMay = await callSearch({ query: "Project Mercury", as_of: "2026-05-10" });
+  assert.equal(asOfMay.turns.length, 2);
+  assert.equal(asOfMay.turns[0].id, earlyMay.id);
+  const asOfJune = await callSearch({ query: "Project Mercury", as_of: "2026-06-20" });
+  assert.equal(asOfJune.turns.length, 2);
+  assert.equal(asOfJune.turns[0].id, midJune.id);
+
+  // 4. scope: "other" is denied in group mode; searching never auto-captures memories.
+  assert.deepEqual((await callSearch({ query: "zebra", scope: "other" })).turns, []);
+  assert.deepEqual(store.listMemories(bot.id), []);
+
+  // 5. Isolation: non-member user, triggerSource, hostExecution, disabled memory cannot see tools.
+  assert.deepEqual(provider.definitions({ ...scope, userId: otherUser.id }), []);
+  assert.deepEqual(provider.definitions({ ...scope, triggerSource: "schedule" }), []);
+  assert.deepEqual(provider.definitions({ ...scope, hostExecution: {} }), []);
+  store.setMemoryEnabled(bot.id, false);
+  assert.deepEqual(provider.definitions(scope), []);
+  assert.deepEqual((await callSearch({ query: "zebra" })).turns, []);
+  store.setMemoryEnabled(bot.id, true);
+
+  // 6. Membership revocation before a follow-up read denies access immediately.
+  store.groups.removeMember(room.id, "bot", bot.id);
+  assert.deepEqual((await callRead({ id: earlyBot.id })).turns, []);
+  assert.deepEqual((await callSearch({ query: "zebra" })).turns, []);
+});

@@ -1,5 +1,5 @@
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
-import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
+import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
@@ -13,6 +13,7 @@ import { preferences, sendsMessage } from "./preferences.js";
 import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
 import { renderMarkdown } from "./markdown.js";
+import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, toolTitle, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
@@ -32,6 +33,7 @@ type Thread = Selection & {
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
   messages: Map<string, Message | GroupMessage>; runs: Map<string, Run>; specialists?: Map<string, RunSummary["subagents"]>; source: Map<string, string>;
   artifacts: Map<string, Artifact[]>; pendingDeliveries: Map<string, PendingDelivery[]>; refreshingRuns: Set<string>; before: string | null;
+  invitations: Map<string, string>;
   retryableHandoffs: Set<string>;
   located?: GroupRunContext;
   references: Map<string, ArtifactReference>;
@@ -59,8 +61,8 @@ const pendingBotCreations = new PendingSubmissions("hyperbot.pending-bot-creatio
 const has = (feature: string) => overview.features.includes(feature);
 const canOpenApps = () => has("connection-settings") || has("app-connections");
 const ownedBots = () => overview.bots.filter(({ shared }) => !shared);
-const nameOf = (id: string) => thread?.members.find((member) => member.id === id)?.name
-  ?? overview.bots.find((bot) => bot.id === id)?.name ?? "Bot";
+const nameOf = (id: string, fallback = "Bot") => thread?.members.find((member) => member.id === id)?.name
+  ?? overview.bots.find((bot) => bot.id === id)?.name ?? fallback;
 const draftId = (current: Thread) => current.conversationId ?? current.id;
 const handoffEndedEarly = (run?: Run) => !!run?.parentRunId && (run.state === "failed" || run.state === "interrupted");
 const runAttempt = (run?: Pick<Run, "attempt">) => run?.attempt ?? 0;
@@ -77,6 +79,10 @@ function memberAvatarUrl(current: Thread, id: string) {
 
 function profileChanged(bot: Bot) {
   overview.bots = overview.bots.map((entry) => entry.id === bot.id ? bot : entry);
+  for (const members of groupFaces.values()) {
+    const member = members.find(entry => entry.kind === "bot" && entry.id === bot.id);
+    if (member) Object.assign(member, { name: bot.name, hasAvatar: bot.hasAvatar });
+  }
   drawNav();
   if (thread?.kind !== "bot" || thread.id !== bot.id) return;
   thread.name = bot.name;
@@ -613,7 +619,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
   if (!target) return emptyWorkspace();
   const current: Thread = {
     ...selection, name: target.name, conversations: [], members: [], mentions: new Set(), handoff: "", before: null,
-    messages: new Map(), runs: new Map(), source: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
+    messages: new Map(), runs: new Map(), source: new Map(), invitations: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
     refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     activeSteps: new Map(), liveStepFetching: new Set(),
@@ -1129,7 +1135,9 @@ function loadPage(current: Thread, page: GroupChatPage | ConversationPage, prepe
   const first = current.messages.keys().next().value;
   if (prepend) current.messages = new Map([...page.messages.map((message) => [message.id, message] as const), ...current.messages]);
   else for (const message of page.messages) current.messages.set(message.id, message);
-  for (const { sourceMessageId, run } of page.runs) {
+  for (const entry of page.runs) {
+    const { sourceMessageId, run } = entry;
+    if ("invitationMessageId" in entry && entry.invitationMessageId) current.invitations.set(run.id, entry.invitationMessageId);
     if (!current.runs.has(run.id)) current.runs.set(run.id, run);
     current.source.set(run.id, sourceMessageId);
   }
@@ -1194,6 +1202,7 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       pruneMentions(current);
       drawHeader(current);
       drawMentions(current);
+      drawLog(current);
     } catch { /* Reconnection or reopening the group can refresh the roster. */ }
   }
   function reload() {
@@ -1326,6 +1335,7 @@ function applyGroupEvent(current: Thread, event: Exclude<GroupEvent, { type: "gr
       ...(isDone(run.state) ? {} : { error: null }),
     });
     current.source.set(run.id, event.sourceMessageId);
+    if (event.invitationMessageId) current.invitations.set(run.id, event.invitationMessageId);
     if (isDone(run.state) || run.state === "waiting_user" || run.state === "waiting_child") {
       void refreshArtifacts(current, [run.id]);
       if (isDone(run.state) && run.state !== "succeeded") void refreshGroupRun(current, run.id);
@@ -1560,7 +1570,10 @@ function updateOutputPreview(current: Thread, run: Run) {
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   for (const preview of previews) {
     const text = preview.querySelector<HTMLElement>("[data-stream-output]");
-    if (text) text.innerHTML = renderMarkdown(run.outputPreview ?? "");
+    if (text) {
+      text.innerHTML = renderMarkdown(run.outputPreview ?? "");
+      if (current.kind === "group") highlightMentions(text, current.members);
+    }
     preview.hidden = !run.outputPreview;
   }
   if (nearBottom) log.scrollTop = log.scrollHeight;
@@ -1579,7 +1592,59 @@ const draftStarters = [
   ["Compare options", "Compare the trade-offs and recommend an option. I'm choosing between "],
 ] as const;
 
+const onboardingDrafts = new Map<string, string>();
+let connectedApps: string[] = [];
+let connectedAppsRequested = false;
+
+function refreshConnectedApps() {
+  if (connectedAppsRequested || !has("app-connections")) return;
+  connectedAppsRequested = true;
+  api<AppConnection[]>("/api/connections").then((list) => {
+    const next = list.filter(({ status }) => status === "active").map(({ toolkit }) => toolkit);
+    if (next.join("\n") === connectedApps.join("\n")) return;
+    connectedApps = next;
+    if (thread?.kind === "bot" && document.querySelector("[data-onboarding]")) drawLog(thread);
+  }).catch(() => { connectedAppsRequested = false; });
+}
+
+function botOnboarding(current: Thread) {
+  const bot = overview.bots.find(({ id }) => id === current.id);
+  if (current.kind !== "bot" || !needsOnboarding(bot, !current.messages.size && !current.runs.size && !current.before)) return "";
+  refreshConnectedApps();
+  const locale = navigator.languages?.[0] ?? navigator.language;
+  const copy = onboardingCopy(locale);
+  const owner = overview.user.kind === "service" ? "" : overview.user.name;
+  const letters = ["A", "B", "C", "D"];
+  const options = onboardingOptions(current.name, connectedApps, locale).map(({ label }, index) =>
+    '<button type="button" class="onboarding-option" data-cmd="onboarding-choice" data-id="' + index + '">'
+    + '<span class="onboarding-letter" aria-hidden="true">' + letters[index] + '</span><span>' + h(label) + '</span></button>').join("");
+  return '<div class="onboarding" data-onboarding="' + h(current.id) + '">'
+    + '<div class="line answer">' + threadAvatar(current) + '<div>'
+    + '<div class="byline"><strong>' + h(current.name) + '</strong></div>'
+    + '<div class="message-text" data-onboarding-greeting>' + h(copy.greeting(owner, current.name)) + '</div></div></div>'
+    + '<section class="onboarding-card draft-starters" aria-label="' + h(copy.prompt) + '">'
+    + '<p class="onboarding-prompt">' + h(copy.prompt) + '</p>'
+    + options
+    + '<form class="onboarding-other" data-onboarding-other>'
+    + '<span class="onboarding-letter" aria-hidden="true">E</span>'
+    + '<input name="other" maxlength="' + hostExecutionInputLimit + '" autocomplete="off" aria-label="' + h(copy.somethingElse) + '"'
+    + ' placeholder="' + h(copy.somethingElse + " · " + copy.placeholder) + '" value="' + h(onboardingDrafts.get(current.id) ?? "") + '">'
+    + '<button type="submit">' + h(copy.send) + '</button>'
+    + '</form></section></div>';
+}
+
+async function startOnboarding(current: Thread, text: string) {
+  const field = $<HTMLTextAreaElement>("#message-text");
+  if (current.kind !== "bot" || !text.trim() || field.disabled || field.value.trim()) return;
+  field.value = text.trim();
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  await $<HTMLFormElement>("#composer").requestSubmit();
+  if (!field.value.trim()) onboardingDrafts.delete(current.id);
+}
+
 function conversationStarters(current: Thread) {
+  const onboarding = botOnboarding(current);
+  if (onboarding) return onboarding;
   const group = current.kind === "group";
   const actions = group
     ? `<button type="button" data-cmd="pick-mentions">Mention a Bot</button>
@@ -1632,6 +1697,10 @@ function drawLog(current: Thread, forceScroll = false) {
     ${renderGroup(current, located)}</section>` : "";
   log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
     ${recent || conversationStarters(current)}</div>`;
+  if (current.kind === "group") {
+    placeGroupProgress(log, current);
+    highlightMentions(log, current.members);
+  }
   for (const node of log.querySelectorAll<HTMLDetailsElement>("details[data-sources]")) {
     if (expandedSources.has(node.dataset.sources)) node.open = true;
     if (focusedDetails && node.dataset.sources === focusedDetails) {
@@ -1770,6 +1839,49 @@ function renderPrivate(current: Thread) {
   }).join("");
 }
 
+// Move live cards only after rendering them with the original requester's controls.
+// Completed rounds keep their single, expandable Activity summary.
+function placeGroupProgress(log: HTMLElement, current: Thread) {
+  const replies = new Map<string, string>();
+  for (const message of current.messages.values()) {
+    if (message.authorKind === "bot" && message.runId) replies.set(message.runId, message.id);
+  }
+  for (const card of log.querySelectorAll<HTMLElement>(".message-content > .run-card[data-run-id]")) {
+    const id = card.dataset.runId!;
+    const parent = current.runs.get(id)?.parentRunId;
+    const invitation = current.invitations.get(id) ?? (parent && replies.get(parent));
+    const turn = invitation && messageElement(invitation)?.closest(".room-turn");
+    if (turn) turn.append(card);
+  }
+}
+
+function highlightMentions(root: HTMLElement, members: GroupMember[]) {
+  const names = members.filter(m => m.kind === "bot").map(m => m.name.trim()).filter(Boolean)
+    .sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!names.length) return;
+  const pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${names.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
+  const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");
+  for (const block of blocks) {
+    if (!/[@＠]/.test(block.textContent ?? "")) continue;
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) {
+      if (node.parentElement?.closest("a, code, pre, blockquote, .mentioned")) continue;
+      const parts: (string | HTMLElement)[] = [];
+      let start = 0;
+      for (const match of node.data.matchAll(pattern)) {
+        const tag = document.createElement("span");
+        tag.className = "mentioned";
+        tag.textContent = match[0];
+        parts.push(node.data.slice(start, match.index), tag);
+        start = match.index + match[0].length;
+      }
+      if (parts.length) node.replaceWith(...parts, node.data.slice(start));
+    }
+  }
+}
+
 function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage> = current.messages.values()) {
   const byMessage = new Map<string, Run[]>();
   for (const run of current.runs.values()) {
@@ -1792,9 +1904,10 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
       && !current.artifacts.get(run.id)?.length && !current.pendingDeliveries.get(run.id)?.length
       && !run.teamProgress && !inbox.some(item => item.runId === run.id));
     const timestamp = `<time datetime="${h(message.at)}">${time(message.at)}</time>`;
+    const avatarName = message.authorKind === "bot" ? nameOf(message.authorId, message.authorName) : message.authorName;
     const route = runs.length > 1 ? runs.map(run => nameOf(run.botId)).join(" → ") : "";
     return `<article class="turn room-turn"><div class="line ${mine ? "own" : "answer"}">
-      ${mine ? "" : avatar(message.authorName, message.authorKind, memberAvatarUrl(current, message.authorId))}
+      ${mine ? "" : avatar(avatarName, message.authorKind, memberAvatarUrl(current, message.authorId))}
       <div ${messageAnchor(message)}>
         ${mine ? `<span class="sr-only">${h(message.authorName)}</span>` : `<div class="byline"><strong>${h(message.authorName)}</strong>
           ${message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
@@ -1862,10 +1975,11 @@ async function showGroupFiles(current: Thread) {
 function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
   const bot = kind === "bot";
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
-    ${bot ? `<details class="bot-templates"><summary>Start from a template</summary>
-      ${exampleCards()}<small role="status" hidden>Clear your instructions to use a template.</small></details>` : ""}
     <label>Name<input name="name" required maxlength="100" autocomplete="off" placeholder="${bot ? "Research assistant" : "Project team"}"></label>
-    ${bot ? '<label>Bot instructions<textarea name="instructions" rows="4" required maxlength="4000" placeholder="What should this bot do?"></textarea></label>' : ""}
+    ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>
+    <details class="bot-templates"><summary>Start from a template</summary>
+      ${exampleCards()}<small role="status" hidden>Clear your instructions to use a template.</small></details>
+    <label>Bot instructions <span class="muted">(optional)</span><textarea name="instructions" rows="4" maxlength="4000" placeholder="Leave blank and shape this Bot in chat"></textarea></label>` : ""}
     ${bot && overview.starterTools?.length ? `<fieldset class="starter-tools">
       <legend>Tools for this Bot</legend>
       <div class="panel-heading">
@@ -1882,7 +1996,7 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
         ${h(toolTitle(name))}</label>`).join("")}</div>
       <small>Adjust anytime in Settings → Tools.</small></fieldset>` : ""}
     ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
-    ${bot ? "" : '<p class="muted">Add people and Bots after creating the group.</p>'}
+    ${bot ? "</details>" : '<p class="muted">Add people and Bots after creating the group.</p>'}
     <div class="panel-actions"><button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></div></form>`);
   const form = $<HTMLFormElement>("#new-entry");
   if (bot) {
@@ -1933,11 +2047,11 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
       const get = formValues(form);
       if (bot) {
         const name = get("name");
-        const instructions = get("instructions");
+        const instructions = get("instructions") || undefined;
         const personalCapture = form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
         const enabledTools = [...form.querySelectorAll<HTMLInputElement>("[name=tool]:checked")].map(input => input.value);
         const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare(
-          [overview.user.id, name, instructions, String(personalCapture), ...enabledTools]) : undefined;
+          [overview.user.id, name, instructions ?? "", String(personalCapture), ...enabledTools]) : undefined;
         const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, personalCapture, enabledTools });
         if (pending) pendingBotCreations.complete(pending);
         const index = overview.bots.findIndex(({ id }) => id === entry.id);
@@ -2159,6 +2273,13 @@ async function perform(button: HTMLButtonElement) {
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");
+    case "onboarding-choice": {
+      if (current?.kind !== "bot") return;
+      const locale = navigator.languages?.[0] ?? navigator.language;
+      const option = onboardingOptions(current.name, connectedApps, locale)[Number(id)];
+      if (option) await startOnboarding(current, option.message);
+      return;
+    }
     case "start-draft": {
       const field = $<HTMLTextAreaElement>("#message-text");
       const draft = draftStarters[Number(id)];
@@ -2300,10 +2421,14 @@ async function perform(button: HTMLButtonElement) {
       const settings = button.closest<HTMLElement>("[data-bot-settings]");
       const header = settings && $(".sheet-heading", dialog);
       const scroll = settings?.scrollTop ?? 0;
-      connections(ownedBots(), overview.groups, current?.kind === "bot" ? current.id : undefined,
+      const groups = overview.groups.filter(group => group.ownerId === overview.user.id);
+      const bots = ownedBots();
+      const group = current?.kind === "group" ? groups.find(group => group.id === current.id) : undefined;
+      const member = group && bots.find(bot => current?.members.some(m => m.kind === "bot" && m.id === bot.id));
+      connections(bots, groups, current?.kind === "bot" ? current.id : member?.id,
         has("app-connections"), overview.projectKeySetup, button.dataset.requestApp && id ? {
           toolkit: button.dataset.requestApp, resume: () => resolveAction(id, "answer", "Connected"),
-        } : undefined);
+        } : undefined, group?.id);
       if (!settings || !header) return;
       // Preserve the actual form controls, including pending edits and uploaded avatar.
       const saved = document.createElement("div");
@@ -2895,7 +3020,20 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   setNavigationOpen(false, true);
 });
+document.addEventListener("input", (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.name === "other" && event.target.form?.matches("[data-onboarding-other]") && thread) {
+    onboardingDrafts.set(thread.id, event.target.value);
+  }
+});
 document.addEventListener("submit", (event) => {
+  if (event.target instanceof HTMLFormElement && event.target.matches("[data-onboarding-other]")) {
+    event.preventDefault();
+    const form = event.target;
+    const current = thread;
+    const text = formValues(form)("other");
+    if (current && text) void submitted(form, () => startOnboarding(current, text));
+    return;
+  }
   if (!(event.target instanceof HTMLFormElement) || !event.target.matches(".answer-form")) return;
   event.preventDefault();
   const form = event.target;
