@@ -80,12 +80,28 @@ def compare(baseline, candidate):
             "accuracy_target_met": candidate[0]["correct"] >= 149}
 
 
-def pin(summary, provenance):
-    rate = measurement(summary, provenance)
+def settings_digest(provenance):
     settings = {key: provenance[key] for key in SETTINGS}
     encoded = json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()
-    return {"commit": provenance["commit"], "settings_sha256": sha256(encoded).hexdigest(),
+    return sha256(encoded).hexdigest()
+
+
+def pin(summary, provenance):
+    rate = measurement(summary, provenance)
+    return {"commit": provenance["commit"], "settings_sha256": settings_digest(provenance),
             "correct": summary["correct"], "weighted_tenths": int(rate * 10 * summary["correct"])}
+
+
+def settings_match(baseline, provenance):
+    if baseline["settings_sha256"] != settings_digest(provenance):
+        # Nightly only. b6dac42 made the existing unlimited tool budget explicit.
+        reference = dict(provenance, agent_core_version="0.1.21")
+        if reference["profile_sha256"] == "90dfcdadc3dc461c5b09e1f17c5099c027c2b41194e833984d6aafc3c2c2b31b":
+            reference["profile_sha256"] = "1249bead038f309add945061a5c9fc1b57f8bb9b1cac8a35ad62154385a91360"
+        if (provenance["agent_core_version"] != "0.1.23"
+                or settings_digest(reference) != baseline["settings_sha256"]):
+            return False
+    return True
 
 
 def regression_check(baseline, summary, provenance):
@@ -94,14 +110,8 @@ def regression_check(baseline, summary, provenance):
     if (baseline.keys() != current.keys() or not re.fullmatch("[0-9a-f]{40}", baseline["commit"])
             or type(correct) is not int or not 1 <= correct <= 165 or type(units) is not int or units <= 0):
         raise ValueError("Invalid baseline")
-    if baseline["settings_sha256"] != current["settings_sha256"]:
-        # Nightly only. b6dac42 made the existing unlimited tool budget explicit.
-        reference = dict(provenance, agent_core_version="0.1.21")
-        if reference["profile_sha256"] == "90dfcdadc3dc461c5b09e1f17c5099c027c2b41194e833984d6aafc3c2c2b31b":
-            reference["profile_sha256"] = "1249bead038f309add945061a5c9fc1b57f8bb9b1cac8a35ad62154385a91360"
-        if (provenance["agent_core_version"] != "0.1.23"
-                or pin(summary, reference)["settings_sha256"] != baseline["settings_sha256"]):
-            raise ValueError("Unmatched settings")
+    if not settings_match(baseline, provenance):
+        raise ValueError("Unmatched settings")
     # Compare exact ratios, including ties with different acceptance counts.
     return (current["correct"] < correct,
             current["weighted_tenths"] * correct > units * current["correct"])
