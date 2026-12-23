@@ -12,6 +12,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/hyperbot-icon.png": [new URL("../public/hyperbot-icon.png", import.meta.url), "image/png"],
     "/main.js": [new URL("./ui/main.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/workspace.js": [new URL("./ui/workspace.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/navigation.js": [new URL("./ui/navigation.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/preferences.js": [new URL("./ui/preferences.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/panel-tabs.js": [new URL("./ui/panel-tabs.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/markdown.js": [new URL("./ui/markdown.js", import.meta.url), "text/javascript; charset=utf-8"],

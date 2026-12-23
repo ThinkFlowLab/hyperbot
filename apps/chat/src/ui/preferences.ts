@@ -1,3 +1,4 @@
+import { navIcon, navigationLinks, type EnabledLinks } from "./navigation.js";
 import { workspacePanel } from "./workspace.js";
 import { $, avatar, controls, h } from "@hyperbot/local-app/view";
 import type { LocalUser } from "@hyperbot/contracts";
@@ -23,9 +24,16 @@ export function sendsMessage(event: KeyboardEvent) {
   return event.key === "Enter" && !event.shiftKey && (shortcut === "enter" || event.ctrlKey || event.metaKey);
 }
 
-export function preferences(user: LocalUser, admin: boolean) {
+export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLinks) {
+  const general = navIcon("M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0") + "<span>General</span>";
+  const team = navIcon("M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1 M16 4.5a3.7 3.7 0 0 1 0 7 M18 14.5a5 5 0 0 1 4 5V20");
   const dialog = controls("Chat settings", `<div class="preferences">
-    <nav aria-label="Settings sections"><strong aria-current="page">General</strong></nav>
+    <nav aria-label="Settings sections">
+      ${admin ? `<button type="button" data-general>${general}</button>
+        <button type="button" data-team>${team}<span>Workspace</span></button>`
+        : `<span aria-current="page">${general}</span>`}
+      ${navigationLinks(enabled, "settings")}
+    </nav>
     <div class="sheet-body">
       <div class="preference-user">${avatar(user.name, "user")}<strong>${h(user.name)}</strong></div>
       <fieldset class="theme-options"><legend>Appearance</legend>
@@ -39,12 +47,7 @@ export function preferences(user: LocalUser, admin: boolean) {
       <p class="muted" role="status">Saved on this browser. Shift + Enter always adds a line.</p>
     </div></div>`);
   const view = $(".preferences", dialog);
-  const links = $("nav", view);
-  for (const command of ["connections", "usage", "trajectory"]) {
-    const button = document.querySelector(`#nav-utilities [data-cmd="${command}"]`);
-    if (button) links.append(button.cloneNode(true));
-  }
-  if (admin) workspacePanel(dialog, links, user.id);
+  if (admin) workspacePanel(dialog, $("nav", view), user.id);
   const selected = () => $<HTMLInputElement>('[name="theme"]:checked', view);
   const send = $<HTMLSelectElement>('[name="shortcut"]', view);
   send.value = shortcut;

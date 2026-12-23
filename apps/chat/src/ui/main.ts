@@ -5,6 +5,7 @@ import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
+import { navIcon, navigationLinks } from "./navigation.js";
 import { preferences, sendsMessage } from "./preferences.js";
 import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
@@ -79,11 +80,6 @@ function profileChanged(bot: Bot) {
   $(".workspace-name .avatar").outerHTML = threadAvatar(thread);
   $<HTMLTextAreaElement>("#message-text").placeholder = `Message ${bot.name}`;
   drawLog(thread);
-}
-
-function navIcon(path: string) {
-  return `<span aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span>`;
 }
 
 function signIn() {
@@ -282,6 +278,8 @@ window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
 window.addEventListener("blur", () => { focusedTab = false; paintActivity(); });
 document.addEventListener("visibilitychange", paintActivity);
 
+const enabledLinks = () => ({ connections: canOpenApps(), usage: has("model-usage"), trajectory: has("run-trajectory") });
+
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
     ? { ...document.activeElement.dataset } : undefined;
@@ -299,11 +297,7 @@ function drawNav() {
     <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
-      ${canOpenApps() ? `<button class="nav-item utility" data-cmd="connections" type="button">${navIcon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17h7m-3.5-3.5v7')}Connected apps</button>` : ""}
-      <div class="nav-diagnostics">
-      ${has("model-usage") ? `<button class="nav-item utility" data-cmd="usage" type="button">${navIcon('M4 20V4m0 16h16 M9 16v-4m5 4V6m5 10V9')}Model usage</button>` : ""}
-      ${has("run-trajectory") ? `<button class="nav-item utility" data-cmd="trajectory" type="button">${navIcon('M3 5h8v3H3z M9 11h9v3H9z M15 17h6v3h-6z')}Trajectory</button>` : ""}
-      </div>
+      ${navigationLinks(enabledLinks(), "sidebar")}
     `;
   paintActivity();
   filterNavigation();
@@ -1762,7 +1756,7 @@ async function perform(button: HTMLButtonElement) {
   if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
-    case "preferences": return preferences(overview.user, has("workspace-admin"));
+    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks());
     case "navigation": {
       const open = !$(".layout").classList.contains("nav-open");
       setNavigationOpen(open, !open);
