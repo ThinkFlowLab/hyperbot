@@ -41,9 +41,9 @@ test("same Bot pair, different group decisions", async t => {
     const row = { top1: 0, top5: 0, unrelatedWithHits: 0, wrongRoom: 0, returned: 0, errors: 0 };
     const method = provider.groupReferences ? "groupReferences" : "rankGroup";
     const ranker = provider[method]?.bind(provider);
-    const checked = ranker ? { ...provider, async [method](args) {
+    const checked = ranker ? Object.assign(Object.create(provider), { async [method](args) {
       try { return await ranker(args); } catch (error) { row.errors++; throw error; }
-    } } : provider;
+    } }) : provider;
     const times = [];
     for (const { scope, query, expected, team } of probes) {
       const start = performance.now();
@@ -66,7 +66,7 @@ test("same Bot pair, different group decisions", async t => {
   for (const row of Object.values(report)) {
     assert.equal(row.errors, 0);
     assert.equal(row.wrongRoom, 0);
+    assert.equal(row.top1, output.positives);
+    assert.equal(row.unrelatedWithHits, 0);
   }
-  assert.equal(report.native.top1, output.positives);
-  assert.equal(report.native.unrelatedWithHits, 0);
 });
