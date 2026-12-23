@@ -20,6 +20,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/steering.js": [new URL("./ui/steering.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/gmail.js": [new URL("./ui/gmail.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/location.js": [new URL("./ui/location.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/memory-import.js": [new URL("./ui/memory-import.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -138,6 +139,10 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
         open: run.state.startsWith("waiting_") || run.state === "running" || run.state === "queued" }))
       .sort((a, b) => Number(b.open) - Number(a.open)).slice(0, 5);
   });
+  app.get<Id>("/api/bots/:id/memories/export", async ({ params, localClient: client }, reply) =>
+    reply.header("Cache-Control", "no-store").send(await client.exportMemories(params.id)));
+  app.post<WithBody<{ notes: (MemorySettings & { text: string })[] }>>("/api/bots/:id/memories/import",
+    ({ params, body, localClient: client }) => client.importMemories(params.id, body?.notes));
   app.get<Id>("/api/bots/:id/memories", ({ params, localClient: client }) => client.listMemories(params.id));
   app.get<{ Params: { id: string; memoryId: string } }>("/api/bots/:id/memories/:memoryId/history",
     ({ params, localClient: client }) => client.memoryHistory(params.id, params.memoryId));
