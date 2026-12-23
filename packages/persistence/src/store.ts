@@ -1251,8 +1251,13 @@ export class Store implements MemoryStore {
       if (command.action === "start") {
         if (task) return finish({ error: "Name already in use", id: task.id, state: task.state });
         if (tasks.filter(item => !isTerminal(item.state)).length >= 2) return finish({ error: "Wait for an active specialist first." });
-        if (!command.task.trim() || !this.inputArtifactContextAvailable(root.id, command.artifactIds)) {
-          return finish({ error: "Provide an assignment and only authorized input files." });
+        if (!command.task.trim()) return finish({ error: "Provide a specialist assignment." });
+        if (command.artifactIds.length) {
+          const available = new Set([...this.tools.artifacts(root.id, true), ...this.authorizedInputArtifacts(root.id)]
+            .map(({ id }) => id));
+          if (new Set(command.artifactIds).size !== command.artifactIds.length || command.artifactIds.some(id => !available.has(id))) {
+            return finish({ error: "Use distinct authorized inputs or files produced by this task." });
+          }
         }
         const child = this.insertRun({ botId: root.botId, input: command.task, parentRunId: root.id, key: `subagent:${callId}`,
           principal: { userId: parent.ownerId, appId: parent.appId }, artifactIds: command.artifactIds });
