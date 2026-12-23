@@ -69,3 +69,9 @@ After a long absence, call `wakeComputer` and request a fresh takeover before se
 ## Additional desktop CA
 
 A direct Docker backend can use an absolute, operator-private trust directory visible to the same Docker daemon. Each desktop accepts one current, self-signed PEM CA. Keep its private key outside Hyperbot. The backend mounts only the public certificate read-only. The managed browser uses a session NSS store and curl uses a temporary combined bundle. Removing the root replaces the container at the next start and preserves the home volume. Erasing a desktop also removes its stored root.
+
+## Optional desktop HTTPS proxy
+
+On direct Docker hosts set `HYPERBOT_DESKTOP_PROXY` to an operator-controlled HTTP proxy origin without credentials and `HYPERBOT_DESKTOP_PROXY_HOSTS` to comma-separated exact DNS names. Restart the host and sleep and wake existing desktops. Unset the endpoint and repeat to disable. The managed browser and curl route HTTPS through a loopback adapter. It refuses non-listed names, non-443 targets and any non-public DNS answers. It does not silently retry blocked HTTPS directly.
+
+`client.botComputer(botId)` reports `routedConnections` for a live session when telemetry is available. The count resets on sleep and counts accepted CONNECT tunnels, which can include several page requests. The upstream must restrict destinations and check its own DNS answers. Keep network egress controls in place. Software running inside the desktop can ignore client proxy settings or tamper with session telemetry. This feature does not provide a firewall or an audit log.

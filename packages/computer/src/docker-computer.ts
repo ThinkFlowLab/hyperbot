@@ -33,7 +33,29 @@ export class DockerComputerBackend implements ComputerBackend {
   private readonly trust?: DesktopTrust;
   readonly setTrustedRoot?: (id: string, pem: string | null) => Promise<boolean>;
 
-  constructor(private readonly image: string, private readonly cli = "docker", trustDirectory?: string) {
+  private readonly route?: { endpoint: string; hosts: string; revision: string };
+  readonly routedConnections?: (id: string) => Promise<number>;
+
+  constructor(private readonly image: string, private readonly cli = "docker", trustDirectory?: string,
+              proxy?: { endpoint: string; hosts: string }) {
+    if (proxy) {
+      const url = URL.parse(proxy.endpoint);
+      const hosts = proxy.hosts.toLowerCase().split(",").map(host => host.trim()).sort().join(",");
+      if (url?.protocol !== "http:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash
+        || !url.hostname || url.port === "0" || hosts.length > 4096 || hosts.split(",").some(host =>
+          !/^[a-z0-9.-]+$/.test(host) || !host.includes(".") || !/[a-z]$/.test(host) || host.length > 253
+          || host.split(".").some(part => !part || part.length > 63 || part.startsWith("-") || part.endsWith("-")))) {
+        throw new Error("Invalid desktop proxy configuration");
+      }
+      this.route = { endpoint: url.origin, hosts, revision: desktopRevision(url.origin, hosts) };
+      this.routedConnections = async id => {
+        const result = await this.command(["exec", desktopContainerName(id), "python3", "-I", "-c",
+          "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect('/tmp/hyperbot-session/routed.sock'); print(s.recv(32).decode('ascii'))"],
+          { timeout: 2400, maxOutput: 32 });
+        if (!/^\d{1,15}$/.test(result.toString().trim())) throw new Error("Desktop proxy unavailable");
+        return Number(result);
+      };
+    }
     if (trustDirectory) {
       const trust = this.trust = new DesktopTrust(trustDirectory);
       this.setTrustedRoot = (id, pem) => trust.set(id, pem);
@@ -57,9 +79,9 @@ export class DockerComputerBackend implements ComputerBackend {
     const image = await this.resolveImage();
     const ca = await this.trust?.read(id);
     const existing = await this.command(["ps", "-a", "--filter", `label=${label}=${id}`, "--filter", `name=^/${name}$`,
-      "--format", '{{.State}} {{.Label "org.hyperbot.ca"}}'], { timeout: 6_000 });
-    let [state, installed] = existing.toString().trim().split(" ");
-    if (state && installed !== ca?.fingerprint) {
+      "--format", '{{.State}}|{{.Label "org.hyperbot.ca"}}|{{.Label "org.hyperbot.proxy"}}'], { timeout: 6_000 });
+    let [state, installed, route] = existing.toString().trim().split("|");
+    if (state && ((installed || undefined) !== ca?.fingerprint || (route || undefined) !== this.route?.revision)) {
       await this.recreate(id);
       state = "";
     }
@@ -73,6 +95,10 @@ export class DockerComputerBackend implements ComputerBackend {
           { timeout: 10_000 });
       }
       await this.command(["run", "--detach", "--pull=never", "--name", name, "--label", `${label}=${id}`,
+        ...(this.route ? ["--label", "org.hyperbot.proxy=" + this.route.revision,
+          "--env", "HYPERBOT_DESKTOP_PROXY=" + this.route.endpoint, "--env", "HYPERBOT_DESKTOP_PROXY_HOSTS=" + this.route.hosts,
+          "--env", "HTTPS_PROXY=http://127.0.0.1:18773", "--env", "https_proxy=http://127.0.0.1:18773",
+          "--env", "NO_PROXY=", "--env", "no_proxy="] : []),
         ...(ca ? ["--label", "org.hyperbot.ca=" + ca.fingerprint,
           "--mount", "type=bind,source=" + ca.path + ",target=/run/hyperbot-ca.crt,readonly",
           "--env", "CURL_CA_BUNDLE=/tmp/hyperbot-session/ca-bundle.crt"] : []),
@@ -85,6 +111,7 @@ export class DockerComputerBackend implements ComputerBackend {
     while (true) {
       try {
         await this.command(["exec", name, controller, "ready"], { timeout: 2400 });
+        await this.routedConnections?.(id);
         return;
       } catch {
         if (Date.now() >= deadline) throw new Error("Desktop did not become ready");

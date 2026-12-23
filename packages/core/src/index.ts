@@ -409,6 +409,7 @@ export interface ComputerBackend {
   stop(id: string): Promise<void>;
   /** Remove the container, retaining home for the next start. */
   recreate?(id: string): Promise<void>;
+  routedConnections?(id: string): Promise<number>;
   setTrustedRoot?(id: string, pem: string | null): Promise<boolean>;
   /** Remove the isolated container, network and persistent home. */
   erase?(id: string): Promise<void>;
