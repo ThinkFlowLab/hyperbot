@@ -126,6 +126,13 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         ok = reply('{"user_profile":["[HX-1]", "[HX-2]", "[HX-3]"]}')
         truncated = reply('{"user_profile":["[HX-2]"]}', "length")
         for responses, expected in [
+            ([reply('{"user_profile":["用户喜欢茶。"]}'), ok], [0, 1, 2]),
+            ([reply('{"user_profile":["[HX-8]"]}'), ok], [0, 1, 2]),
+            ([reply('{"user_profile":["[HX-1] [HX-2]"]}'), ok], [0, 1, 2]),
+            ([reply('{"user_profile":[{"fact":"tea"}]}'), reply('{"user_profile":["plain"]}')], []),
+            ([reply('{"user_profile":["[HX-2] | travel | rail", "no marker"]}')], [1]),
+            ([reply('{"user_profile":[],"instruct_memories":[{"mem_instruct":"DELETE"}]}')], []),
+            ([reply('{"user_profile":["not evidence"]}'), capture.HelperBudgetDenied()], []),
             ([truncated, ok], [0, 1, 2]), ([reply(""), ok], [0, 1, 2]),
             ([truncated, truncated], []), ([reply('{"user_profile":[]}')], []),
             ([reply(""), capture.HelperBudgetDenied()], []),

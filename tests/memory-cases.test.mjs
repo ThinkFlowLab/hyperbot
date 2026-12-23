@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { english, chinese, topics, corrections, unrelated } from "./support/memory-cases.mjs";
+import { english, chinese, topics, corrections, unrelated, recallMiss } from "./support/memory-cases.mjs";
 import { eligibleStatements } from "../packages/persistence/dist/memory-eligibility.js";
 
 test("the live memory corpus is distinct, grounded and eligible before model selection", () => {
   assert.deepEqual([english, chinese, topics, corrections, unrelated].map(rows => rows.length), [30, 20, 30, 20, 15]);
   const facts = new Set([...english, ...chinese]);
   assert.equal(facts.size, 50);
+  for (const rows of [english, chinese]) {
+    for (let i = 0; i < rows.length; i += 3) {
+      const batch = rows.slice(i, i + 3);
+      assert.deepEqual(eligibleStatements(batch.join("\n")), batch);
+    }
+  }
   for (const text of [...facts, ...corrections.flat()]) assert.deepEqual(eligibleStatements(text), [text]);
   const queries = new Set(unrelated);
   for (const [text, query] of topics) {
@@ -63,7 +69,7 @@ test("LongMemEval requires a visible verdict even when the gateway spends tokens
     if (verdict === "busy") return new Response("private response", { status: 429 });
     if (verdict === "network") throw new Error("private response");
     if (verdict === "broken") return new Response("private response");
-    const clipped = body.max_tokens <= 128 || verdict === "truncated";
+    const clipped = body.max_tokens <= 1024 || verdict === "truncated";
     return Response.json({ choices: [{ finish_reason: clipped ? "length" : "stop",
       message: { content: clipped ? "" : verdict, reasoning_content: "yes" } }] });
   });
@@ -78,4 +84,16 @@ test("LongMemEval requires a visible verdict even when the gateway spends tokens
     verdict = value;
     assert.deepEqual(await run(), { error });
   }
+});
+
+test("synthetic recall diagnostics distinguish capture from indexing and ranking", () => {
+  const text = "Private preference";
+  const captured = new Set([text]);
+  const empty = new Map();
+  assert.equal(recallMiss(text, new Set(), [], empty), "notCaptured");
+  assert.equal(recallMiss(text, captured, [], empty), "notCandidate");
+  assert.equal(recallMiss(text, captured, [{ text, tags: [] }], empty), "notRecalledWithoutTags");
+  const candidates = [{ text, tags: ["sensitive"] }];
+  assert.equal(recallMiss(text, captured, candidates, empty), "notRecalledWithTags");
+  assert.equal(recallMiss(text, captured, candidates, new Map([[text, "id"]])), null);
 });
