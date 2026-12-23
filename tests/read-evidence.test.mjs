@@ -115,3 +115,51 @@ test("strict cancellation probes use distinct records without leaking earlier la
     assert(prompt.endsWith(stage + " release record\nLabel: " + label));
   }
 });
+
+test("the HX-68 policy switch preserves native model selection and HX-66 rejects foreign sources", async t => {
+  const { versionedContext } = await import("./support/bot-call.mjs");
+  const { NativeHistory } = await import("../packages/agent-core/dist/history-window.js");
+  const { ContextBuilder } = await import("../packages/execution/dist/context.js");
+  const { filler } = await import("./support/rolling-archive.mjs");
+  const model = { id: "deepseek-pro" };
+  const frame = { input: "Summarize", memories: [] };
+  const calls = [];
+  const native = new NativeHistory({
+    contextWindow: async () => 128000, historyCost: async () => 4900,
+    compactContext: async request => { calls.push(request); return "Earlier records."; },
+  });
+  const route = policy => new ContextBuilder(policy).forModel(model, t.signal, 16384, frame);
+  const expected = await route(native);
+  const changed = await route(versionedContext(native, "2"));
+  assert.deepEqual(changed.checkpoint, expected.checkpoint);
+  assert.equal(changed.historyLimit, expected.historyLimit);
+  const history = filler(8).map(([input, output], i) => ({ kind: "turn", id: String(i), value: { input, output } }));
+  const built = await changed.build(history, t.signal, assert.fail, undefined, model);
+  assert.deepEqual(built.snapshot.strategy, { id: native.id, version: "2" });
+  assert.equal(built.snapshot.tokenBudget, (Math.floor(16384 * 0.8) - 4900 - 1638) * 3);
+  assert.equal(built.snapshot.fragments[0].kind, "summary");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model.id, model.id);
+  assert.equal(calls[0].layout.input, ".");
+  assert.notEqual(native.version, "2");
+  const invalid = await route(versionedContext(native, "foreign-source-fixture", "foreign"));
+  let fallback;
+  const recovered = await invalid.build(history, t.signal, cause => { fallback = cause; }, undefined, model);
+  assert(fallback);
+  assert.equal(recovered.snapshot.fallbackFrom.version, "foreign-source-fixture");
+  assert(!recovered.snapshot.fragments.some(fragment => fragment.sourceId === "foreign"));
+});
+
+test("rebuild evidence distinguishes absent calls and absent headers without exposing model payloads", async () => {
+  const { rebuildEvidence } = await import("./support/bot-call.mjs");
+  const calls = [
+    { kind: "compaction", model: "alternate", at: 100, status: 200 },
+    { kind: "compaction", model: "alternate", at: 200, messages: ["private source"] },
+    { kind: "execution", at: 21270, status: 200, input: "private question" },
+  ];
+  assert.deepEqual(rebuildEvidence(calls.slice(2), "alternate"), { count: 0 });
+  assert.deepEqual(rebuildEvidence(calls.slice(0, 1), "other"),
+    { count: 1, expectedRoute: false, status: 200, nextCallMs: null });
+  assert.deepEqual(rebuildEvidence(calls, "alternate"),
+    { count: 2, expectedRoute: true, status: null, nextCallMs: 21070 });
+});

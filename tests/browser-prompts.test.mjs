@@ -45,3 +45,17 @@ test("live document prompts request only the field value without supplying it", 
     assert.equal(casePrompt(entry, false), `[${entry.id}] ${entry.prompt}`);
   }
 });
+
+test("live reconciliation requires the currency before the computed total without leaking either answer", () => {
+  const orders = gaiaCases.filter(entry => entry.kind === "join");
+  assert.equal(orders.length, 10);
+  assert(orders.some(entry => entry.id === "HB-062"));
+  for (const entry of orders) {
+    const prompt = casePrompt(entry, true);
+    assert.match(prompt, /GBP before the amount/);
+    assert(prompt.endsWith("<shipment reference> | GBP <total>"));
+    assert.equal(prompt, casePrompt({ ...entry, reference: "hidden", expected: "hidden", quantity: 0 }, true));
+    assert(!prompt.includes(entry.reference));
+    assert(!prompt.includes(entry.expected.split("GBP ")[1]));
+  }
+});
