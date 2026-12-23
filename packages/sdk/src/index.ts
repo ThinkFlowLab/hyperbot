@@ -448,6 +448,13 @@ export class HyperbotClient {
     return this.request(`${this.computerPath(botId)}/update`, options);
   }
 
+  /** Replace the desktop's additional root CA on next wake. Pass null to remove it. */
+  async setComputerTrust(botId: string, pem: string | null): Promise<BotComputer> {
+    return this.readJson<BotComputer>(await this.fetch(`${this.computerPath(botId)}/trust`, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pem }),
+    }));
+  }
+
   eraseComputer(botId: string, computerId: string): Promise<BotComputer> {
     return this.request(`${this.computerPath(botId)}/erase`, { confirm: computerId });
   }

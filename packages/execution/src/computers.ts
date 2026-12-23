@@ -182,8 +182,7 @@ export class ComputerManager {
       this.prune(desktop);
       if (!this.backend[operation]) throw new ComputerError("computer_not_found", 404);
       if (operation === "recreate" && defer) {
-        if (desktop.state === "sleeping" && !desktop.agentRunId && !desktop.human) this.retire(desktop);
-        desktop.pendingRecreate = true;
+        this.deferUpdate(desktop);
         return this.describe(identity);
       }
       if (desktop.human || desktop.agentRunId) throw new ComputerError("computer_in_use");
@@ -193,6 +192,22 @@ export class ComputerManager {
         await this.replace(desktop, operation);
       });
       if (awake && operation === "recreate") await this.ensureReady(desktop);
+      return this.describe(identity);
+    }, { refreshIdle: false });
+  }
+
+  private deferUpdate(desktop: Desktop) {
+    if (desktop.state === "sleeping" && !desktop.agentRunId && !desktop.human) this.retire(desktop);
+    desktop.pendingRecreate = true;
+  }
+
+  async trust(identity: Identity, pem: string | null): Promise<BotComputer> {
+    return this.use(identity, async desktop => {
+      await this.ensureInitialized();
+      this.prune(desktop);
+      if (!this.backend.setTrustedRoot || !this.backend.recreate) throw new ComputerError("computer_not_found", 404);
+      if (!await this.backend.setTrustedRoot(desktop.id, pem)) throw new ComputerError("invalid_computer_ca", 400);
+      this.deferUpdate(desktop);
       return this.describe(identity);
     }, { refreshIdle: false });
   }

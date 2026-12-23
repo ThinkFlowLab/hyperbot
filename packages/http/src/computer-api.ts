@@ -66,6 +66,16 @@ export function registerComputerApi(app: FastifyInstance, store: RuntimeStore, c
     return;
   }
 
+  app.put<BotRoute>("/v1/bots/:id/computer/trust", async (request, reply) => {
+    const id = owned(request);
+    if (!id || request.principal.appId !== null || !store.access.isHuman(request.principal.userId)) {
+      return issue(reply, 404, "computer_not_found");
+    }
+    const pem = value(request.body, "pem");
+    if (pem !== null && typeof pem !== "string") return issue(reply, 400, "invalid_computer_ca");
+    return perform(reply, () => computers.trust(id, pem));
+  });
+
   for (const operation of ["update", "erase"] as const) {
     app.post<BotRoute>(`/v1/bots/:id/computer/${operation}`, async (request, reply) => {
       const id = owned(request);

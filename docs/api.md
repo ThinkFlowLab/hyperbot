@@ -646,3 +646,11 @@ All active Bot notes count, including earlier entries in the same transaction.
 Each new note starts its own manual revision history. The SDK also accepts ordinary
 notes from `exportMemories` and transfers only their portable fields. Group-scoped,
 expiring and structured facts cannot be imported as permanent unscoped notes.
+
+For direct Docker deployments, set `HYPERBOT_DESKTOP_TRUST_DIR` to an absolute, private
+directory shared with the daemon. A direct human owner can then use
+`PUT /v1/bots/:id/computer/trust` with `{ "pem": "..." }` or `client.setComputerTrust(botId, pem)`.
+Supply a single current self-signed CA certificate or explicit `null` to remove it.
+Invalid certificates return 400 and leave the prior CA intact. Application credentials
+and backends without this capability cannot change trust. Updates take effect on the
+next wake after sleep. The CA file persists across API restarts.
