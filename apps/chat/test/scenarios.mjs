@@ -1361,7 +1361,11 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
     document.querySelectorAll('#nav-items [data-kind="bot"] > .avatar'), node => getComputedStyle(node).borderRadius));
   const light = await shapes();
   assert.equal(new Set(light).size, 2);
-  await page.emulateMedia({ colorScheme: "dark" });
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "light");
+  const settings = await sheet(page, "Chat settings", "Chat settings");
+  await settings.getByText("Dark", { exact: true }).click();
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "dark");
+  await page.keyboard.press("Escape");
   assert.deepEqual(await shapes(), light);
   await select(page, "Editorial team");
   const panel = await sheet(page, /^Members/, "Group members");
