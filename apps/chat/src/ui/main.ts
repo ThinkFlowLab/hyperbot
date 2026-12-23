@@ -314,6 +314,43 @@ navigationMenu(row => {
     if (!target) return notice("This Bot has no conversation yet.");
     notice(await copyText(target) === "copied" ? "Conversation ID copied." : "Clipboard access denied.");
   }
+  const owner = kind === "bot" && has("private-chat-archive") && ownedBots().find(bot => bot.id === id);
+  async function archive(chat?: string) {
+    if (!owner || !window.confirm(`Delete ${chat ? "the open conversation with " : "the Bot and all private conversations for "}${owner.name}? This archives the chat and discards its drafts. Stored runs, files and saved memories remain. There is no restore button.`)) return;
+    const user = overview.user.id;
+    try {
+      await api(chat ? "/api/conversations/" + segment(chat) : "/api/bots/" + segment(id), undefined, "DELETE");
+    } catch (error) {
+      if (error instanceof ChatError && error.code === "chat_in_use") return notice("Finish active tasks and disable automations first. To delete a Bot, also remove group memberships and shares.");
+      return noticeError(error);
+    }
+    if (overview.user.id !== user) return;
+    for (const [key, draft] of drafts) if (chat ? key === chat : draft.row === id) drafts.delete(key);
+    snippets.delete(id);
+    if (!chat) {
+      overview.bots = overview.bots.filter(bot => bot.id !== id);
+      unread.delete(id);
+      marked.delete(id);
+      paintActivity();
+    }
+    if (thread?.id !== id || (chat && thread.conversationId !== chat)) {
+      if (thread?.id === id && chat) {
+        thread.conversations = thread.conversations.filter(c => c.id !== chat);
+        drawHeader(thread);
+      }
+      return drawNav();
+    }
+    thread.events?.close();
+    thread.upload?.abort();
+    clearTimeout(thread.reload);
+    thread = undefined;
+    generation++;
+    const next = chat ? { kind: "bot" as const, id } : defaultSelection();
+    if (next) return select(next);
+    history.replaceState(null, "", location.pathname + location.search);
+    drawNav();
+    emptyWorkspace();
+  }
   const pref = rowPreferences.get(id);
   const read = unread.has(id);
   return [
@@ -327,6 +364,8 @@ navigationMenu(row => {
     { label: "Move to new section", run: () => moveRow(id) },
     ...(pref?.section ? [{ label: "Remove from section", run: () => updateRow(id, { section: "" }) }] : []),
     { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
+    ...(owner && conversationId ? [{ label: "Delete conversation", run: () => void archive(conversationId) }] : []),
+    ...(owner ? [{ label: "Delete Bot", run: () => void archive() }] : []),
     { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
   ];
 });
