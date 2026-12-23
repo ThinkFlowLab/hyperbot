@@ -72,6 +72,7 @@ const recall = {
     }
     host.provide(agentServices.memoryRecall, {
       implementation: { id: "jiuwen-persistent", version },
+      preserveSearchPins: true,
       retrieveIds,
       async retrieve(query, notes, signal) {
         const ids = await retrieveIds(query, notes, signal);

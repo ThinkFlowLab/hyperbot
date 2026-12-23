@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { activateHyperbotProfile } from "../../packages/platform/dist/index.js";
+import { BotMemorySearch } from "../../packages/execution/dist/memory-search.js";
 import { groupHits, resolveNote } from "../../packages/execution/dist/group-memory.js";
 import { createMemoryCaptureRunner } from "../../packages/execution/dist/index.js";
 import { Store } from "../../packages/persistence/dist/index.js";
@@ -24,10 +25,10 @@ test("persistent SDK, native round trip, edit, membership, expiry and deletion",
   process.env.LLMBOTS_API_KEY = "fixture";
   process.env.HYPERBOT_PERSONAL_MEMORY = process.env.HYPERBOT_GROUP_MEMORY = "jiuwen";
   delete process.env.HYPERBOT_JIUWEN_BGE_PATH;
-  const database = join(await testDirectory(t, "jiuwen-reopen-"), "test.sqlite");
-  const worker = { url: "http://127.0.0.1:1", token: randomUUID() };
   let active;
   t.after(() => active?.host.close());
+  const database = join(await testDirectory(t, "jiuwen-reopen-"), "test.sqlite");
+  const worker = { url: "http://127.0.0.1:1", token: randomUUID() };
   async function open(mode = profile) {
     await active?.host.close();
     active = await activateHyperbotProfile({ profile: mode, database, worker });
@@ -76,6 +77,16 @@ test("persistent SDK, native round trip, edit, membership, expiry and deletion",
   store.deleteMemory(a, shared.id);
   assert.deepEqual(await lookup(), []);
   assert.deepEqual((await manifest()).notes, {});
+
+  const pin = store.addMemory(a, "Kestrel policy", { pinned: true });
+  const conversation = store.createConversation(a, userId);
+  const { run } = store.enqueue(a, conversation.id, "Find the policy", randomUUID(), localAdmin);
+  store.claim();
+  const context = store.toolScope(run.id);
+  const tool = new BotMemorySearch(store, store, { ...active.execution.retriever, semanticCandidates: async () => [] });
+  const offer = tool.definitions(context).find(t => t.definition.name === "search_bot_memory");
+  const result = await tool.execute(offer, { query: "Kestrel" }, { ...context, signal: t.signal });
+  assert.deepEqual(JSON.parse(result.content).matches.map(hit => hit.id), [pin.id]);
 });
 
 test("collective capture grounds statements, scopes corrections and rechecks access after extraction", async t => {
