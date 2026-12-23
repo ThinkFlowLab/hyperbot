@@ -90,6 +90,8 @@ Select your name at the bottom of the sidebar to open **Chat settings**. Choose 
 
 In a Bot’s **Settings**, select the avatar to preview the square crop. Choose **Undo** to discard a replacement or removal, or **Save profile** to apply it. Location has separate controls. **Tools** shows how many tools are enabled and saves each switch immediately. Under **Memory**, use **+ Add memory** for a note on this Bot or **My private Bots** for shared preferences.
 
+To copy notes, choose **Settings → Memory → Import memories**. Paste one note per line, a bulleted list or a JSON array from `exportMemories`. Choose **Preview notes**. Edit or deselect oversized entries, check visibility, tags and pinning, then choose **Import selected**. Previewing makes no changes. The owner can import up to 100 ordinary notes per batch. Duplicate text is skipped. Expiring, group-scoped and structured notes need separate handling.
+
 Open **Settings → Tools → Manage apps** to configure Composio and connect accounts without leaving the Bot’s settings. The current Bot is selected for grants. Close the app panel to return to your filters and drafts.
 
 In **Connected apps**, select **Connect** and authorize your account. Return to Chat. If the account is still pending, choose **Refresh after authorizing**.

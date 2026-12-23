@@ -18,7 +18,9 @@ from the [quickstart](../../../docs/quickstart.md).
 | Memory helper routing | `.venv/bin/python tests/support/worker-stream.test.py` | Check Flash thinking settings for both trusted endpoints, exact output and previous checkpoint formats. |
 | LongMemEval judge | `node --test tests/memory-cases.test.mjs` | Require a visible verdict, count only safe failure categories and reject truncated completions. |
 | Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
+| Chat memory import | `node --test apps/chat/test/private-settings.test.mjs` | Preview inert bullets and exports, edit long notes, and save selected notes only. |
 | Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, status filters, failed saves, counts and memory editor visibility. |
+| Private time zone | `node --test tests/{time-zone,location,sqlite-baseline}.test.mjs` | Check app and owner boundaries, DST changes, revocation and upgrades. |
 | Memory batch import | `node --test tests/memory-import.test.mjs` | Exercise owner checks, disabled storage, round trips, normalized duplicates and rollback. |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
 | Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
@@ -93,6 +95,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | MCP import | `node --test tests/mcp-import.test.mjs` | Confirm a clean preview, empty startup and explicit per-tool grants. |
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
+| Optional credential vault | `node --test tests/{credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, expiry and safe output across rotation. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
 | Connector discovery failures | `node --test tests/{composio,credential-results,run-diagnostics,tools,sqlite-baseline}.test.mjs` | Check audited GitHub reads, explicit restrictions, safe HTTP and timeout diagnostics, and uncertain writes. |

@@ -576,6 +576,18 @@ current switch. Direct owner management remains available. See the
 [SDK guide](sdk-guide.md#private-bot-preferences) and
 [memory evaluation](memory-evaluation.md).
 
+### Private time zone
+
+Use `client.botTimeZone(botId)` or `GET /v1/bots/:id/time-zone` to read the
+owner's setting in this application. The response is `{ "timeZone": null }`
+until set. Use `client.setBotTimeZone(botId, "Asia/Shanghai")` or PUT
+`{ "timeZone": "Asia/Shanghai" }` to save a named IANA zone. Numeric offsets
+are rejected with `400 invalid_time_zone`. Pass null to the SDK or use DELETE
+to clear it. Non-owners receive `404 bot_not_found`. The read-only
+`get_local_time` tool returns the current UTC instant and local wall clock
+only in authorized private owner chats and schedules. UTC remains available
+through `get_utc_time` without a saved zone.
+
 ### Standing permissions
 
 `GET /v1/permissions` or `client.permissions()` lists a human caller’s owned Bots with the `bots` scope.
