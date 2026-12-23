@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/index.js";
 import { groupHits, resolveNote } from "../packages/execution/dist/group-memory.js";
 import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
+import { modelReply, startFakeModel } from "./support/openai.mjs";
+import { HyperbotClient } from "../packages/sdk/dist/index.js";
+import { launchStack } from "./support/process.mjs";
 
 const { userId } = localAdmin;
 
@@ -73,6 +77,75 @@ test("ambiguous subsets abstain, shared subjects and exact broad queries remain 
   assert.deepEqual(await rank("lunch"), []);
 });
 
+test("application uses only the native Worker for opt-in decisions and peer recall", { timeout: 60000 }, async t => {
+  const record = "团队正式约定每周三进行清水项目复盘。";
+  const seen = [], extracted = [];
+  const model = await startFakeModel(t, (body, response) => {
+    const input = body.messages.findLast(m => m.role === "user").content;
+    const classify = body.messages.some(m => m.role === "system" && m.content.includes("standing decisions"));
+    if (classify) extracted.push(JSON.parse(input));
+    else seen.push(input.startsWith("{") ? JSON.parse(input).bot_notes : []);
+    modelReply(response, body, { role: "assistant", content: classify ? '{"indices":[0],"aliases":{"0":["总结会","密钥","bad!"]}}' : "OK" },
+      { id: randomUUID(), model: "fixture" });
+  });
+  const { client, server } = await launchStack(t, { profile: "application", database: ":memory:", model: { ...model, name: "fixture" },
+    env: { server: { LLMBOTS_API_KEY: "", HYPERBOT_JIUWEN_PYTHON: "/absent", HYPERBOT_JIUWEN_BGE_PATH: "/absent" } } });
+  const a = (await client.createBot("Planner", "Assist")).id;
+  const b = (await client.createBot("Reviewer", "Assist")).id;
+  const room = (await client.createGroup("Planning")).id;
+  for (const id of [a, b]) await client.addGroupMember(room, "bot", id);
+  const post = async (input, bot, key = randomUUID()) => {
+    const { runs } = await client.postGroupMessage(room, { input, mentionedBotIds: [bot] }, key);
+    assert.equal((await client.waitForRun(runs[0].id, undefined, t.signal)).state, "succeeded");
+  };
+  await post("团队正式约定每月核算。", a);
+  await client.setMemoryCapture(a, true);
+  await post("本群正式约定保密，不要保存。", a);
+  const key = randomUUID();
+  await post(record, a, key);
+  await post(record, a, key);
+  for (let i = 0; i < 200 && !(await client.listMemories(a)).length; i++) await sleep(30);
+  const saved = await client.listMemories(a);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].createdFrom.groupId, room);
+  assert.equal(saved[0].visibility, "shared");
+  assert.deepEqual(saved[0].tags, ["captured", "总结会"]);
+  assert.deepEqual(extracted, [[record]]);
+  await post("清水项目复盘", b);
+  assert.deepEqual(seen.at(-1), [record]);
+  await client.removeGroupMember(room, "bot", a);
+  const [decision] = await client.listGroupDecisions(room);
+  const user = await client.createUser("Peer");
+  const app = await client.createApplication("Group reader", ["groups"]);
+  const peer = new HyperbotClient(server.address, await client.issueAppCredential(app.id, user.id));
+  await client.addGroupMember(room, "user", user.id);
+  await assert.rejects(peer.listGroupDecisions(room), { status: 404 });
+  await assert.rejects(peer.deleteGroupDecision(room, decision.id, 1), { status: 404 });
+  assert.equal(decision.id, saved[0].id);
+  const other = (await client.createGroup("Other")).id;
+  await assert.rejects(client.deleteGroupDecision(other, decision.id, 1), { status: 404 });
+  await assert.rejects(client.deleteGroupDecision(room, decision.id, 2), { status: 409 });
+  await post("清水项目复盘", b);
+  assert.deepEqual(seen.at(-1), [record]);
+  await client.deleteGroupDecision(room, decision.id, 1);
+  assert.deepEqual(await client.listGroupDecisions(room), []);
+  assert.deepEqual(await client.listMemories(b), []);
+
+  // Two distinct humans. The proposing member can neither adopt nor revoke.
+  await client.setMemoryCapture(b, true);
+  const proposal = await peer.postGroupMessage(room, {
+    input: "我提议，白鹭项目的审批人统一由宋工负责。", mentionedBotIds: [b],
+  }, randomUUID());
+  await peer.waitForRun(proposal.runs[0].id, undefined, t.signal);
+  assert.deepEqual(await client.listGroupDecisions(room), []);
+  await post("大家一致同意，正式按刚才的方案执行。", b);
+  for (let i = 0; i < 200 && !(await client.listGroupDecisions(room)).length; i++) await sleep(30);
+  const [adopted] = await client.listGroupDecisions(room);
+  assert.equal(adopted.text, "团队正式约定，白鹭项目的审批人统一由宋工负责。");
+  assert.equal(adopted.createdFrom.evidenceIds.length, 2);
+  assert.equal(adopted.createdFrom.evidenceIds[0], proposal.message.id);
+});
+
 test("adoption keeps ordered evidence and stops at another subject, unsafe content or a stale proposal", async () => {
   const { confirmedProposal, eligibleStatements } = await import("../packages/persistence/dist/memory-eligibility.js");
   const now = new Date();
@@ -97,6 +170,68 @@ test("adoption keeps ordered evidence and stops at another subject, unsafe conte
     assert.equal(adopt(msg("b", text), propose), undefined);
   }
   assert.equal(confirmedProposal(msg("c", "暂时就这样"), () => [propose], () => true), undefined);
+});
+
+test("only owner decisions survive recorder exit and cross-Bot corrections preserve the journal", async t => {
+  const { createMemoryCaptureRunner } = await import("../packages/execution/dist/index.js");
+  const store = new Store(":memory:");
+  const [a, b, reader] = ["A", "B", "Reader"].map(name => store.createBot(name, "Assist").id);
+  const groupId = store.groups.create("Team", userId).id;
+  for (const bot of [a, b, reader]) store.groups.addMember(groupId, "bot", bot);
+  store.setMemoryCapture(a, true);
+  store.setMemoryCapture(b, true);
+  const retriever = new AgentCoreMemoryRecall({});
+  const scope = { userId, groupId, botId: reader };
+  const lookup = () => groupHits(store, store, retriever, scope, "Falcon", t.signal);
+  const initial = "Our team agreed to hold Falcon reviews on Monday.";
+  const change = "Our team agreed to change Falcon reviews to Friday.";
+  const failures = [];
+  const runner = createMemoryCaptureRunner(store, store, {
+    id: "proposal", version: "1", extract: () => [], extractGroup: text => [text],
+    reviewGroup: async (text, prior) => {
+      assert.equal(prior.length, 1);
+      return { kind: "replace", index: 0 };
+    },
+  })({ report(run) { failures.push(run); } });
+  t.after(async () => { await runner.stop(); store.close(); });
+  runner.start();
+  async function post(bot, input) {
+    const { dispatch } = store.postGroup(groupId, input, [bot], null, randomUUID(), localAdmin);
+    const claim = store.claim();
+    const id = dispatch.runs[0].id;
+    store.finish(id, "succeeded", "OK", null);
+    store.releaseRunLease(claim);
+    for (let i = 0; i < 100 && store.db.get("SELECT 1 FROM memory_capture_jobs"); i++) await sleep(15);
+    assert.deepEqual(failures, []);
+    return id;
+  }
+  const created = await post(a, initial);
+  const [original] = store.groupDecisions(groupId);
+  assert.equal(original.createdFrom.runId, created);
+  assert.equal(original.createdFrom.ownership, "group");
+  const ref = (await lookup())[0].id;
+  store.groups.removeMember(groupId, "bot", a);
+  store.setMemoryEnabled(a, false);
+  assert.equal((await lookup())[0].text, initial);
+  const updated = await post(b, change);
+  assert.deepEqual(resolveNote(store, store, retriever, scope, ref), []);
+  assert.equal(store.groupDecisions(groupId).length, 1);
+  const [current] = store.groupDecisions(groupId);
+  assert.equal(current.id, original.id);
+  assert.equal(current.version, 2);
+  assert.equal(current.updatedFrom.runId, updated);
+  assert.equal((await lookup())[0].text, change);
+  store.groups.removeMember(groupId, "bot", reader);
+  assert.deepEqual(await lookup(), []);
+  store.groups.addMember(groupId, "bot", reader);
+  assert.equal(store.listMemories(b).length, 0);
+  assert.equal(store.listMemories(reader).length, 0);
+  assert.equal(store.deleteMemoryIfVersion(a, original.id, 1), "conflict");
+  assert.equal(store.deleteMemoryIfVersion(a, original.id, 2), true);
+  await post(b, initial);
+  await post(b, change);
+  assert.deepEqual(await lookup(), []);
+  assert.deepEqual(store.groupDecisions(groupId), []);
 });
 
 test("late or unauthorized replacements cannot supersede a newer decision", t => {

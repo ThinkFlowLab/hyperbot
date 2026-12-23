@@ -132,10 +132,13 @@ export class WorkerRuntime implements AgentCoreRuntime {
     return this.step("execute", request, target);
   }
 
+  readonly extractGroupMemory: AgentCoreRuntime["extractMemory"] = (statements, signal, model, grant, onTags) =>
+    this.extractMemory(statements, signal, model, grant, onTags, true);
+
   async extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
-    onTags?: (text: string, tags: string[]) => void): Promise<number[]> {
+    onTags?: (text: string, tags: string[]) => void, group = false): Promise<number[]> {
     const runId = randomUUID();
-    const response = await this.send("extract-memory", { protocol: 1, runId, statements, ...(model && { model }), ...(usageHost && { usageHost }) }, undefined, undefined, false, signal);
+    const response = await this.send("extract-memory", { protocol: 1, runId, statements, ...(group && { group }), ...(model && { model }), ...(usageHost && { usageHost }) }, undefined, undefined, false, signal);
     await this.check(response);
     const result: unknown = await response.json();
     if (!isWorkerMessage("MemoryExtractionReply", result) || result.runId !== runId

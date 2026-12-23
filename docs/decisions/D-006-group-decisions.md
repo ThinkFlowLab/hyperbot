@@ -1,6 +1,6 @@
 # D-006 • Keep adopted decisions with their group
 
-Date 2026-12-23 · Status proposed
+Date 2026-12-23 · Status implemented
 
 ## Context
 
