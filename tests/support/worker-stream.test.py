@@ -16,6 +16,70 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    def test_group_confirmation_requires_an_adjacent_exchange_with_the_same_human_and_bot(self):
+        from conversation_followup import accepted_group_question
+        from types import SimpleNamespace
+        request = SimpleNamespace(input="好，继续", bot=SimpleNamespace(id="b"), handoff=None,
+                                  triggerSource=None, quotedMessage=None, inputArtifacts=[])
+        previous = {"authorKind": "user", "authorId": "h", "text": "Draft the release post."}
+        offer = {"authorKind": "bot", "authorId": "b", "text": "Shall I write it? **Ready when you are.**"}
+        snapshot = {"source": {"authorId": "h"}, "messages": [previous, offer]}
+        for phrase in ("好，继续", "可以，请继续", "yes, go ahead", "好啊", "ok"):
+            request.input = phrase
+            self.assertEqual(accepted_group_question(request, snapshot)["human_request"], previous["text"])
+        for phrase in ("好，先不要继续", "no", "ok, stop", "好，继续吗？"):
+            request.input = phrase
+            self.assertIsNone(accepted_group_question(request, snapshot))
+        request.input = "好啊"
+        for messages in ([previous], [dict(previous, authorId="other"), offer],
+                         [previous, dict(offer, authorId="other")], [previous, dict(offer, text="Thanks!")]):
+            self.assertIsNone(accepted_group_question(request, dict(snapshot, messages=messages)))
+        request.quotedMessage = "different question"
+        self.assertIsNone(accepted_group_question(request, snapshot))
+
+    async def test_group_steering_queues_one_revised_reply_without_changing_direct_updates(self):
+        from run_steering import HostSteeringRail
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        for group in (True, False):
+            with self.subTest(group=group):
+                host = SimpleNamespace(call=AsyncMock(return_value=[{"id": "change", "text": "Replace the topic."}]))
+                rail = HostSteeringRail(host, group=group)
+                updates = []
+                ctx = SimpleNamespace(push_steering=updates.append)
+                await rail.pull(ctx)
+                await rail.pull(ctx)
+                self.assertEqual(len(updates), 1)
+                self.assertIn(rail.marker("change"), updates[0])
+                self.assertEqual("only the revised result" in updates[0], group)
+                self.assertTrue(updates[0].endswith("Replace the topic."))
+
+    def test_only_authenticated_whole_task_replacement_drops_current_group_draft(self):
+        from run_steering import HostSteeringRail, OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA
+        from openjiuwen.core.foundation.llm import UserMessage, AssistantMessage, ToolMessage
+        from unittest.mock import Mock
+        original = "A long overview"
+        correction = "更正，之前的内容都不要了。改为写一个全新的故事。"
+        rail = HostSteeringRail(None, group=True, original=original)
+        before = UserMessage(content="Earlier task")
+        updated = UserMessage(content=rail.marker("a") + correction,
+                              metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "steering"})
+        for text, last, draft in (
+            ("Change the tone", updated, AssistantMessage(content="draft")),
+            (correction, UserMessage(content=updated.content), AssistantMessage(content="draft")),
+            (correction, updated, ToolMessage(content="result", tool_call_id="t")),
+            (correction, updated, AssistantMessage(content="draft")),
+        ):
+            rail.instructions = {"a": {"received": False, "text": text}}
+            context = Mock()
+            context.get_messages.return_value = [before, UserMessage(content=original), draft, last]
+            rail.drop_replaced_draft(context)
+            if rail.original is not None:
+                context.set_messages.assert_not_called()
+            else:
+                context.set_messages.assert_called_once_with([before, updated], with_history=False)
+        self.assertIsNone(rail.original)
+
     def test_split_markers_keep_visible_text(self):
         self.assertEqual(worker.visible_text("ok</DS"), "ok")
         for hidden in ("</DSML invoke>", "<｜DSML｜function_calls><｜DSML｜invoke name='x'>secret"
