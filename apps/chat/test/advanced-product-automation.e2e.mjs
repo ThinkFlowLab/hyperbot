@@ -302,7 +302,9 @@ test("HX-32 revoking the local GitHub grant blocks an old issue approval despite
     },
     async resume(runId, _continuation, [receipt]) {
       if (!receipt.ok) {
-        assert.match(receipt.content, /invalid|not available/i);
+        const rejection = JSON.parse(receipt.content);
+        assert.equal(rejection.error, "tool_not_dispatched");
+        assert.match(rejection.next, /arguments/i);
         return completed(runId, "Wrong target rejected.");
       }
       assert.match(receipt.content, /Lab\/alpha\/issues\/1/);

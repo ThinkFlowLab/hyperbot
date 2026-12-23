@@ -1,0 +1,14 @@
+{
+  "name": "@hyperbot/channel-telegram",
+  "version": "0.0.3",
+  "private": true,
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": "./dist/index.js",
+  "files": ["dist"],
+  "dependencies": {
+    "@hyperbot/core": "workspace:*",
+    "@hyperbot/runtime": "workspace:*",
+    "@hyperbot/sdk": "workspace:*"
+  }
+}

@@ -7,7 +7,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -211,7 +211,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -262,7 +262,7 @@ export class Store implements MemoryStore {
         SELECT bot_id AS botId, request_hash AS requestHash FROM bot_creation_requests
         WHERE owner_id = ? AND application_scope = ? AND request_key = ?
       `, principal.userId, scope, key);
-      if (receipt) return receipt.requestHash === requestHash ? { bot: this.getBot(receipt.botId)!, created: false } : "conflict";
+      if (receipt) return receipt.requestHash === requestHash && this.ownsBot(receipt.botId, principal.userId) ? { bot: this.getBot(receipt.botId)!, created: false } : "conflict";
       if (!toolsAvailable) return "invalid_bot_tools";
       const bot = this.insertBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture);
       this.db.prepare(`INSERT INTO bot_creation_requests (owner_id, application_scope, request_key, request_hash, bot_id)
@@ -285,7 +285,7 @@ export class Store implements MemoryStore {
 
   updateBot(id: string, ownerId: string, edit: StoredBotEdit): Bot | "conflict" | undefined {
     return this.db.transaction(() => {
-      const current = this.db.get<BotRow>(`SELECT ${botColumns} FROM bots WHERE id = ? AND owner_id = ?`, id, ownerId);
+      const current = this.db.get<BotRow>(`SELECT ${botColumns} FROM bots WHERE id = ? AND archived_at IS NULL AND owner_id = ?`, id, ownerId);
       if (!current) return undefined;
       if (edit.expectedVersion !== undefined && edit.expectedVersion !== current.profileVersion) return "conflict";
       this.db.prepare(`UPDATE bots SET name = ?, instructions = ?, avatar = CASE WHEN ? THEN ? ELSE avatar END,
@@ -353,13 +353,39 @@ export class Store implements MemoryStore {
     });
   }
 
+  canArchiveChat(principal: Principal): boolean {
+    return principal.appId === null && principal.scopes.includes("bots") && this.access.isHuman(principal.userId)
+      && this.access.canUsePrincipal(principal, "bots");
+  }
+
+  archiveChat(kind: "bot" | "conversation", id: string, principal: Principal) {
+    return this.db.transaction(() => {
+      if (!this.canArchiveChat(principal)) return "forbidden" as const;
+      const bot = kind === "bot";
+      const botId = bot ? id : this.getConversation(id, principal.userId)?.botId;
+      if (!botId || !this.ownsBot(botId, principal.userId)) return "not_found" as const;
+      const target = bot ? "(bot_id = ? OR handoff_bot_id = ?)" : "conversation_id = ?";
+      const bound = (table: string, condition: string) => this.db.get(
+        `SELECT 1 FROM ${table} WHERE ${target} AND ${condition} LIMIT 1`, ...(bot ? [id, id] : [id]));
+      if (bound("runs", "state IN ('queued','running')")
+        || ["webhooks", "schedules", "connector_triggers"].some(table => bound(table, "enabled = 1"))
+        || (bot && !this.personalBot(id, principal.userId))) return "in_use" as const;
+      this.db.prepare(`DELETE FROM memory_capture_jobs WHERE run_id IN
+        (SELECT id FROM runs WHERE ${bot ? "bot_id" : "conversation_id"} = ?)`).run(id);
+      const at = new Date().toISOString();
+      if (bot) this.db.prepare("UPDATE bots SET archived_at = ? WHERE id = ?").run(at, id);
+      this.db.prepare(`UPDATE conversations SET archived_at = ? WHERE ${bot ? "bot_id" : "id"} = ? AND archived_at IS NULL`).run(at, id);
+      return { id, kind, archivedAt: at };
+    });
+  }
+
   getBot(id: string): Bot | undefined {
-    const row = this.db.get<BotRow>(`SELECT ${botColumns} FROM bots WHERE id = ?`, id);
+    const row = this.db.get<BotRow>(`SELECT ${botColumns} FROM bots WHERE id = ? AND archived_at IS NULL`, id);
     return row && botView(row);
   }
 
   ownsBot(id: string, ownerId: string): boolean {
-    return !!this.db.get("SELECT 1 FROM bots WHERE id = ? AND owner_id = ?", id, ownerId);
+    return !!this.db.get("SELECT 1 FROM bots WHERE id = ? AND archived_at IS NULL AND owner_id = ?", id, ownerId);
   }
 
   canUseBot(id: string, subject: ApplicationSubject): boolean {
@@ -377,7 +403,7 @@ export class Store implements MemoryStore {
   }
 
   canOperateBot(id: string, subjectId: string): boolean {
-    return !!this.db.get(`SELECT 1 FROM bots WHERE id = ? AND ${subjectManages("bots.owner_id")}`, id, subjectId, subjectId);
+    return !!this.db.get(`SELECT 1 FROM bots WHERE id = ? AND archived_at IS NULL AND ${subjectManages("bots.owner_id")}`, id, subjectId, subjectId);
   }
 
   operatorRevision(resource: "bots" | "runs", id: string, userId: string): number | undefined {
@@ -387,13 +413,13 @@ export class Store implements MemoryStore {
   }
 
   listBots(ownerId: string): Bot[] {
-    return this.db.all<BotRow>(`SELECT ${botColumns} FROM bots WHERE owner_id = ? ORDER BY rowid`, ownerId).map(botView);
+    return this.db.all<BotRow>(`SELECT ${botColumns} FROM bots WHERE archived_at IS NULL AND owner_id = ? ORDER BY rowid`, ownerId).map(botView);
   }
 
   visibleBots({ userId, appId }: Principal): Bot[] {
     const owned = this.listBots(userId);
     if (!appId) return owned;
-    const shared = this.db.all<BotRow>(`SELECT ${botColumns} FROM bots WHERE owner_id <> ? AND EXISTS (
+    const shared = this.db.all<BotRow>(`SELECT ${botColumns} FROM bots WHERE archived_at IS NULL AND owner_id <> ? AND EXISTS (
       SELECT 1 FROM bot_shares WHERE bot_id = bots.id AND application_id = ? AND user_id = ? AND revoked_at IS NULL
     ) ORDER BY rowid`, userId, appId, userId);
     return [...owned, ...shared.map((row): Bot => ({ ...botView(row), instructions: "", shared: true }))];
@@ -560,6 +586,8 @@ export class Store implements MemoryStore {
           { messageScoped = false, artifactIds = [], replyToMessageId }:
           { messageScoped?: boolean; artifactIds?: string[]; replyToMessageId?: string } = {}) {
     return this.db.transaction(() => {
+      if (this.db.get("SELECT 1 FROM bots WHERE id = ? AND archived_at IS NOT NULL", botId)
+        || (conversationId && this.db.get("SELECT 1 FROM conversations WHERE id = ? AND archived_at IS NOT NULL", conversationId))) return undefined;
       const namespace = this.ownsBot(botId, principal.userId) ? [principal.userId] : [principal.userId, principal.appId];
       const legacyKey = String.fromCharCode(1) + JSON.stringify([...namespace, key]);
       const messageKey = conversationId ? String.fromCharCode(2) + JSON.stringify([...namespace, conversationId, key]) : legacyKey;
@@ -2538,6 +2566,7 @@ export class Store implements MemoryStore {
     const rows = this.db.all<Turn & { session: string; id: string; at: string; attempt: number }>(`
       SELECT r.id, r.conversation_id AS session, request.at, r.execution_attempt AS attempt, request.text AS input, COALESCE(reply.text, r.output) AS output
       FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
+      JOIN conversations chat ON chat.id = r.conversation_id AND chat.archived_at IS NULL
       WHERE r.owner_id = ? AND r.application_id IS ? AND r.bot_id = ? AND r.conversation_id ${filter.current ? "=" : "<>"} ?
         AND r.group_id IS NULL AND r.trigger_source IS NULL AND r.state = 'succeeded' AND r.output IS NOT NULL
         AND r.memory_command = 0 AND r.rowid < (SELECT rowid FROM runs WHERE id = ?)

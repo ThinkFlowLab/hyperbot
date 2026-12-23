@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { gmailSearchTool, requestConnectorTool, isArtifactImage, maxUploadBytes } from "@hyperbot/contracts";
 import type { ActionRequest, ActionResolution, Artifact, ArtifactPreview } from "@hyperbot/contracts";
 import type { ArtifactStore } from "@hyperbot/core";
-import { field, issue, requestKey, value } from "./http.js";
+import { field, issue, requestKey, validExpectedAttempt, value } from "./http.js";
 import type { ConnectorGateway, RuntimeStore } from "@hyperbot/persistence";
 import type { ToolPause } from "@hyperbot/persistence/tool-store";
 import type { ToolRegistry } from "@hyperbot/execution/tools";
@@ -168,6 +168,10 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
     const action = actions.get(request.params.id);
     if (!action || !usable(request.principal, action.runId)) return issue(reply, 404, "action_not_found");
     if (!store.access.isHuman(request.principal.userId)) return issue(reply, 403, "human_action_required");
+    const attempt = value(request.body, "expectedAttempt");
+    if (!validExpectedAttempt(attempt)) return issue(reply, 400, "invalid_run_attempt");
+    const currentAttempt = () => attempt === undefined || (store.getRun(action.runId)?.attempt ?? 0) === attempt;
+    if (!currentAttempt()) return issue(reply, 409, "run_attempt_changed");
     if (action.kind === "takeover") return issue(reply, 409, "computer_handback_required");
     if (action.toolName === gmailSearchTool) {
       const { principal } = request;
@@ -192,13 +196,15 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
       const account = store.connections.account(connectionId);
       if (account?.userId !== principal.userId || account.toolkit !== "gmail" || account.status !== "active"
         || !connector?.searchGmail) return issue(reply, 404, "connection_not_found");
-      const stillAuthorized = () => authorized() && store.connections.account(account.id)?.status === "active";
+      const stillAuthorized = () => currentAttempt() && authorized() && store.connections.account(account.id)?.status === "active";
       gmailInFlight.add(action.id);
       try {
         const text = await connector.searchGmail(account, query, AbortSignal.timeout(30_000), stillAuthorized);
+        if (!currentAttempt()) return issue(reply, 409, "run_attempt_changed");
         if (!stillAuthorized()) return issue(reply, 409, "action_unavailable");
         return finish(text);
       } catch {
+        if (!currentAttempt()) return issue(reply, 409, "run_attempt_changed");
         return issue(reply, 502, "gmail_search_unavailable");
       } finally {
         gmailInFlight.delete(action.id);

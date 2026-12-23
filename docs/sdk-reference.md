@@ -100,6 +100,7 @@ postGroupMessage(groupId: string, message: GroupMessageInput, key: string): Prom
 
 ```ts
 listBots(): Promise<Bot[]>;
+deleteBot(id: string): Promise<ChatArchive>;
 createBot(name: string, instructions: string, { idempotencyKey, ...options }?: BotCreateOptions): Promise<Bot>;
 getBot(botId: string): Promise<Bot>;
 listVaultEntries(): Promise<VaultMetadata[]>;
@@ -166,6 +167,7 @@ listSharedArtifacts(): Promise<Artifact[]>;
 shareArtifact(id: string, applicationId: string, userId: string): Promise<ArtifactShare>;
 listArtifactShares(id: string): Promise<ArtifactShare[]>;
 revokeArtifactShare(id: string, shareId: string): Promise<void>;
+deleteConversation(id: string): Promise<ChatArchive>;
 ```
 
 ## Conversations and messages
