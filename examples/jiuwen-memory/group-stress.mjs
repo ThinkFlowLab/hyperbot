@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { activateHyperbotProfile } from "../../packages/platform/dist/index.js";
 import { localAdmin } from "../../packages/persistence/dist/access.js";
 import { groupHits } from "../../packages/execution/dist/group-memory.js";
+import { BotMemorySearch } from "../../packages/execution/dist/memory-search.js";
 import { recallMemories } from "../../packages/memory/dist/index.js";
 
 const projects = ["Atlas", "Quartz", "Falcon", "Comet", "Orchid", "Nimbus", "鲸鱼", "红杉", "雨燕", "山茶", "青松", "白鹭"];
@@ -58,7 +59,7 @@ async function replay(t, profile, hints) {
         audience.set(text, groupId);
         return text;
       };
-      const ask = (category, query, expected) => probes.push({ groupId, query, expected, category });
+      const ask = (category, query, expected, alternates) => probes.push({ groupId, query, expected, category, alternates });
       if (process.env.GROUP_LANGUAGE_PROBES) {
         languageProbes(add, ask, writer, second, j);
         continue;
@@ -87,9 +88,27 @@ async function replay(t, profile, hints) {
     } } : retriever;
     // Finish cold sync outside the 3s peer search budget.
     if (retriever.groupReferences) await retriever.groupReferences({ groupId: rooms[0], query: "warmup", signal: t.signal });
-    for (const { groupId, query, expected, category } of probes) {
-      const group = await groupHits(store, memories, checked, { userId, botId, groupId, runId: randomUUID() }, query, t.signal);
-      const hits = [...(await recallMemories(checked, query, [], t.signal, group)).keys()];
+    const useAlternates = process.env.GROUP_ALTERNATES === "1";
+    const tool = new BotMemorySearch(store, memories, checked);
+    const roomScopes = new Map();
+    if (useAlternates) {
+      for (const groupId of rooms) {
+        const { dispatch } = store.postGroup(groupId, "probe", [botId], null, randomUUID(), localAdmin);
+        store.claim();
+        roomScopes.set(groupId, store.toolScope(dispatch.runs[0].id));
+      }
+    }
+    for (const { groupId, query, expected, category, alternates } of probes) {
+      let hits;
+      if (useAlternates && alternates?.length) {
+        const scope = roomScopes.get(groupId);
+        const offer = tool.definitions(scope).find(d => d.definition.name === "search_bot_memory");
+        const res = await tool.execute(offer, { query, alternates, limit: 5 }, { ...scope, signal: t.signal });
+        hits = (res.memoryReferences ?? []).map(ref => ref.text);
+      } else {
+        const group = await groupHits(store, memories, checked, { userId, botId, groupId, runId: randomUUID() }, query, t.signal);
+        hits = [...(await recallMemories(checked, query, [], t.signal, group)).keys()];
+      }
       if (hits.some(text => audience.get(text) !== groupId)) leaks++;
       const bucket = stats[category] ??= { total: 0, passed: 0, top1: 0, returned: 0 };
       bucket.total++;

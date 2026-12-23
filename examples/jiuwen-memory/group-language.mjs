@@ -8,24 +8,28 @@ export function languageProbes(add, ask, writer, second, j) {
   const access = add(second, "Access to the staging cluster requires approval from " + (j ? "Jules" : "Rita") + ".");
   const design = add(writer, "Design reviews take place on " + (j ? "Monday" : "Wednesday") + " mornings.");
   const support = add(second, "Refund escalations should go to " + (j ? "Sam" : "Max") + " in billing.");
-  for (const [q, target] of [
-    ["远航移动端什么时候冻结版本？", freeze],
-    ["出了生产事故第一时间找谁？", incident],
-    ["报销交通费要交什么材料？", receipts],
-    ["移动端上线前几个人要看过代码？", deploy],
-    ["How long do we keep database backups?", backup],
-    ["Who approves staging access?", access],
-    ["When are design reviews held?", design],
-    ["Who handles refund escalations?", support],
-  ]) ask("natural", q, [target]);
-  for (const [q, target] of [
-    ["哪天开始不让再合并新功能？", freeze],
-    ["线上出故障应该先联系哪位同事？", incident],
-    ["打车回来要留什么凭证？", receipts],
-    ["How far back can we restore the data?", backup],
-    ["Whose permission do I need to use the test environment?", access],
-    ["Where do we send a customer asking for their money back?", support],
-  ]) ask("paraphrase", q, [target]);
-  for (const q of ["移动端安装包大小限制是多少？", "生产环境的日志存在哪里？",
-    "Who pays for the staging cluster?", "How long do we keep customer receipts?"]) ask("missingFact", q, []);
+  for (const [q, target, alternates] of [
+    ["远航移动端什么时候冻结版本？", freeze, ["版本冻结时间", "release freeze"]],
+    ["出了生产事故第一时间找谁？", incident, ["生产环境事故", "第一响应人"]],
+    ["报销交通费要交什么材料？", receipts, ["交通费报销", "电子发票"]],
+    ["移动端上线前几个人要看过代码？", deploy, ["移动端上线", "代码审查"]],
+    ["How long do we keep database backups?", backup, ["database backup retention", "数据库备份"]],
+    ["Who approves staging access?", access, ["staging cluster approval", "测试环境审批"]],
+    ["When are design reviews held?", design, ["design review schedule", "设计评审"]],
+    ["Who handles refund escalations?", support, ["refund escalation billing", "退款升级"]],
+  ]) ask("natural", q, [target], alternates);
+  for (const [q, target, alternates] of [
+    ["哪天开始不让再合并新功能？", freeze, ["版本冻结", "封版时间", "code freeze"]],
+    ["线上出故障应该先联系哪位同事？", incident, ["生产环境事故", "第一响应人", "production incident"]],
+    ["打车回来要留什么凭证？", receipts, ["交通费报销", "电子发票", "expense receipt"]],
+    ["How far back can we restore the data?", backup, ["database backups kept", "backup retention", "数据库备份"]],
+    ["Whose permission do I need to use the test environment?", access, ["staging cluster approval", "staging access", "测试环境审批"]],
+    ["Where do we send a customer asking for their money back?", support, ["refund escalations", "billing refund", "退款升级"]],
+  ]) ask("paraphrase", q, [target], alternates);
+  for (const [q, alternates] of [
+    ["移动端安装包大小限制是多少？", ["APK size limit", "安装包体积"]],
+    ["生产环境的日志存在哪里？", ["production log storage", "日志位置"]],
+    ["Who pays for the staging cluster?", ["staging cluster budget", "测试集群费用"]],
+    ["How long do we keep customer receipts?", ["customer receipt retention", "客户收据保存"]],
+  ]) ask("missingFact", q, [], alternates);
 }
