@@ -75,7 +75,7 @@ async def extract_preferences(request, model_name: str, api_base: str, api_key: 
     connection = request.usageHost.modelConnection if request.usageHost else None
     # The Worker deadline is 25s. Bound transport waits inside the metered
     # invocation so a stalled first request can report usage and release the connection.
-    client_config = ModelClientConfig(client_id="hyperbot-bot-memory", client_provider="OpenAI", timeout=12,
+    client_config = ModelClientConfig(client_id="hyperbot-bot-memory", client_provider="OpenAI", timeout=11,
                                       stream_first_chunk_timeout=None, stream_idle_timeout=None,
                                       api_key=connection.apiKey if connection else api_key,
                                       api_base=connection.baseUrl if connection else api_base, verify_ssl=True)

@@ -25,7 +25,7 @@ the accuracy of complete assistant conversations.
 The [corpus](../tests/support/memory-cases.mjs) contains no expected model
 output or tags. The [live runner](../tests/live/memory-benchmark.mjs) submits
 the 50 statements in batches of up to three to the installed extractor.
-The extractor uses a 12-second transport timeout within the 25-second
+The extractor uses an 11-second transport timeout within the 25-second
 Worker deadline. A timeout uses the same two-call limit as a malformed
 reply or missing tags. A second timeout interrupts the benchmark without
 a partial score. The host still admits and meters each call when configured.

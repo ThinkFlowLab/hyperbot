@@ -211,3 +211,31 @@ test("a stalled memory provider can recover within one Worker extraction deadlin
   await closed.promise;
   assert.equal(calls, 2);
 });
+
+test("two stalled extractions report both unknown attempts before the Worker deadline", { timeout: 60000 }, async t => {
+  const { spawnWorker } = await import("./support/process.mjs");
+  const { startFakeModel, serveFixture } = await import("./support/openai.mjs");
+  const { WorkerRuntime } = await import("../packages/agent-core/dist/worker-runtime.js");
+  const receipts = [];
+  const host = await serveFixture(t, async (request, response) => {
+    const { operation, modelCallId, usage } = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+    receipts.push({ operation, modelCallId, status: usage?.status });
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      value: operation === "admit" ? true : null,
+    }));
+  });
+  const model = await startFakeModel(t, () => {});
+  const token = crypto.randomUUID();
+  const worker = await spawnWorker(t, token, { name: "fixture", url: model.url, key: "fixture" });
+  const runtime = new WorkerRuntime(new URL(worker.address), token);
+  const grant = { url: host + "/internal/v1/agent-state", token: "a".repeat(64) };
+  await assert.rejects(runtime.extractMemory(["I prefer tea."], AbortSignal.timeout(39000), undefined, grant),
+    { code: "worker_timeout" });
+  assert.equal(model.requests.length, 2);
+  assert.deepEqual(receipts.map(r => [r.operation, r.status]), [
+    ["admit", undefined], ["report", "unknown"], ["admit", undefined], ["report", "unknown"],
+  ]);
+  assert.equal(receipts[0].modelCallId, receipts[1].modelCallId);
+  assert.equal(receipts[2].modelCallId, receipts[3].modelCallId);
+  assert.notEqual(receipts[0].modelCallId, receipts[2].modelCallId);
+});

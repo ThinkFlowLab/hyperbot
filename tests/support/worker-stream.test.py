@@ -171,7 +171,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         async def helper(config, options, grant):
             self.assertIs(grant, request.usageHost)
             self.assertEqual(options.model_dump()["thinking"], {"type": "disabled"})
-            self.assertEqual(config.timeout, 12)
+            self.assertEqual(config.timeout, 11)
             yield model
 
         def reply(content, reason="stop"):
