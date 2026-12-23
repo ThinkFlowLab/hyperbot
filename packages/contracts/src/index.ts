@@ -516,7 +516,17 @@ export interface ToolDefinition {
 export interface ToolCatalogEntry extends Omit<ToolDefinition, "parameters" | "discovery"> {
   schemaDigest: string;
 }
+export type PermissionRule = {
+  tool: string;
+  groupId?: string;
+  automationSource?: AutomationSource;
+} & (
+  | { provider: "mcp"; server: string; resource: boolean; readOnlyHint: boolean; effect: "read" | "write" }
+  | { provider: "hook"; decision: "deny" }
+  | { provider: "review"; decision: "deny" | "manual" | "review"; risk: "low" | "medium" | "high" | "critical" }
+);
 export interface BotPermissions {
+  rules?: PermissionRule[];
   botId: string;
   tools: Array<Pick<ToolDefinition, "name" | "effect"> & { approval: "write" | "question" | "provider" | "none" }>;
   location?: boolean;

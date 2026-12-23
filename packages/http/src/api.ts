@@ -148,7 +148,7 @@ export function createApi(options: Options) {
   const canSteerConversation = steeringPolicy && resumable ? queue.canSteerConversation.bind(queue) : undefined;
   if (features.enabled("group-chat")) registerGroupApi(app, store, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), canSteerConversation);
   else registerUnavailable(app, "group-chat", "/v1/groups");
-  registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector);
+  registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector, options.permissionSources);
   if (hostExecutions) registerHostExecutionApi(app, hostExecutions, store, authorize);
   if (resumable) {
     registerUsageApi(app, store);

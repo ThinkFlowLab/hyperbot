@@ -57,6 +57,12 @@ test("native MCP tools enforce grants, approvals, server schema and single write
   const launch = () => spawnApi(t, worker, { api: token, worker: workerToken }, fixture.database, { HYPERBOT_PROFILE: fixture.profile });
   server = await launch();
   let client = new HyperbotClient(server.address, token);
+  const permissions = await client.permissions();
+  const rules = permissions.find(row => row.botId === fixture.allowed.id).rules;
+  assert.equal(permissions.find(row => row.botId === fixture.other.id).rules, undefined);
+  assert(rules.some(r => r.provider === "mcp" && r.resource && r.tool === resourceToolName && r.effect === "read"));
+  assert(rules.some(r => r.server === "bulletin" && !r.resource && r.effect === "write"));
+  assert(!JSON.stringify(rules).includes("://"));
   const create = (input, bot = fixture.allowed) => client.createRun(bot.id, input, randomUUID());
   const wait = (id) => client.waitForRun(id, undefined, AbortSignal.timeout(25_000));
   async function pendingWrite() {

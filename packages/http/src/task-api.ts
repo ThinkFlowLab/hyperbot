@@ -28,7 +28,8 @@ function getResolution(action: ActionRequest, body: unknown): ActionResolution |
 export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, registry: ToolRegistry,
                                 artifacts: ArtifactStore, wake: () => void,
                                 authorize: (request: FastifyRequest) => Principal | undefined,
-                                stop: (id: string, pause?: ToolPause) => void, connector?: ConnectorGateway) {
+                                stop: (id: string, pause?: ToolPause) => void, connector?: ConnectorGateway,
+                                sources: readonly import("@hyperbot/core").PermissionSource[] = []) {
   const { actions, tools } = store;
   const gmailInFlight = new Set<string>();
   const usable = (principal: Principal, runId: string) =>
@@ -95,8 +96,13 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
       : undefined;
     return store.listBots(principal.userId).map(({ id: botId }): BotPermissions => {
       const enabled = tools.enabled(botId);
+      const subject = Object.freeze({ botId, userId: principal.userId, appId: principal.appId });
+      const rules = sources.flatMap(source => source(subject)).filter(rule => !rule.groupId ||
+        (principal.scopes.includes("groups") && store.groups.hasMember(rule.groupId, "user", principal.userId)
+          && store.groups.hasMember(rule.groupId, "bot", botId)));
       return {
         botId,
+        ...(rules.length && { rules }),
         tools: definitions.filter(tool => enabled.has(tool.name)).map(({ name, effect }) => ({
           name, effect, approval: effect === "write" ? "write" : effect === "user_input" ? "question"
             : effect === "desktop" ? "provider" : "none",

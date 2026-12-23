@@ -1,3 +1,4 @@
+import { permissionSources } from "../packages/core/dist/index.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -49,6 +50,19 @@ for (const [name, params, enabled, expected] of [["unit", {}, false, "pending"],
     assert.doesNotMatch(JSON.stringify({ entries, inputs }), /private|TOKEN|authorize|command/);
   });
 }
+
+test("approval summaries disclose only decisions and risk in the applicable Bot scope", async t => {
+  const { store, host } = await setup(t);
+  const scope = { userId: localAdmin.userId, appId: null, botId: store.listBots(localAdmin.userId)[0].id };
+  const inspect = host.collect(permissionSources)[0].value;
+  const global = [
+    { provider: "review", tool: "danger", risk: "critical", decision: "deny" },
+    { provider: "review", tool: "publish", risk: "high", decision: "manual" },
+  ];
+  assert.deepEqual(inspect(scope), [...global, { provider: "review", tool: "unit", risk: "low", decision: "review" }]);
+  assert.deepEqual(inspect({ ...scope, appId: "other" }), global);
+  assert.deepEqual(inspect({ ...scope, botId: "other" }), global);
+});
 
 test("a late allow loses to the human denial exactly once", async t => {
   const { park, entries, model, store } = await setup(t);
