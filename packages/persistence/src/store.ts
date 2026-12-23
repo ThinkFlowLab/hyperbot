@@ -1443,6 +1443,16 @@ export class Store implements MemoryStore {
         ...(hosted.toolCatalog && { toolCatalog: hosted.toolCatalog }) } }) };
   }
 
+  settleReview(action: ActionRequest, decision: "approve" | "deny", valid: () => boolean) {
+    return this.db.transaction(() => {
+      const current = this.actions.get(action.id);
+      if (!current || current.status !== "pending") return "superseded";
+      if (Date.parse(current.expiresAt) <= Date.now() || !this.canExecute(action.runId)) return "cancelled";
+      if (!valid()) return "stale-context";
+      return this.writeActionResolution(current, { decision }) ? decision : "superseded";
+    });
+  }
+
   resolveAction(action: ActionRequest, resolution: ActionResolution, actor?: { id: string; image?: string }): ActionRequest {
     return this.db.transaction(() => {
       const changed = this.writeActionResolution(action, resolution, actor?.id);
