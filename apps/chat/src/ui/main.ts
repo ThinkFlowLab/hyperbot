@@ -2027,6 +2027,17 @@ async function perform(button: HTMLButtonElement) {
       break;
     }
     case "desktop": return openDesktop({
+      inspect: current?.kind === "bot" && current.id === id ? () => {
+        if (thread !== current) return;
+        const field = $<HTMLTextAreaElement>("#message-text");
+        if (field.value || current.references.size || current.quote) {
+          notice("Clear your draft before requesting a desktop review.");
+          return;
+        }
+        field.value = "Inspect my desktop in read-only mode. List user-installed packages and binaries that might be lost during an update, and files I should back up. Do not modify or remove anything.";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.focus();
+      } : undefined,
       botId: id, name: button.dataset.name ?? nameOf(id), runId: button.dataset.run || undefined, actionId: button.dataset.action || undefined,
       expectedAttempt: button.dataset.attempt ? Number(button.dataset.attempt) : undefined,
     }, () => void refreshInbox());

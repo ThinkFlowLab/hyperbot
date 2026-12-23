@@ -120,6 +120,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |
+| Desktop controls | `node --test apps/chat/test/desktop-keys.test.mjs` | Confirm maintenance actions and block erasure under a lease. |
 | Desktop maintenance | `node --test tests/computers.test.mjs` | Owner, busy, pending recreation and erase confirmation. |
 | Desktop keyboard | `node --test apps/chat/test/desktop-keys.test.mjs` after building Chat | Check watch mode, focused takeover, Alt exit, and form dialogs. |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
