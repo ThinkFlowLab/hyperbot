@@ -57,8 +57,12 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     if (!canAccess(request)) return issue(reply, 403, "scope_required");
     const accounts = connections.list(request.principal.userId);
     const active = accounts.filter(account => account.status === "active");
-    return accounts.map(account => account.status === "active" && connector.automaticAccount?.(account.toolkit, active) === account.id
-      ? { ...account, automaticTools: true } : account);
+    return accounts.map(account => {
+      if (account.status !== "active") return account;
+      const readTools = connector.readTools?.(account.toolkit);
+      return { ...account, ...(readTools?.length ? { readTools } : {}),
+        ...(connector.automaticAccount?.(account.toolkit, active) === account.id ? { automaticTools: true } : {}) };
+    });
   });
 
   app.get<{ Params: { id: string } }>("/v1/connections/link/:id", async (request, reply) => {
@@ -174,7 +178,9 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     const groupId = field(request.body, "groupId", 64) ?? null;
     const tool = field(request.body, "tool", 256);
     const fixed = value(request.body, "fixedArguments") ?? {};
-    if (!botId || !tool || (value(request.body, "groupId") !== undefined && !groupId) || !fixedArguments(fixed)) {
+    const readOnly = value(request.body, "readOnly");
+    if ((readOnly !== undefined && typeof readOnly !== "boolean") || !botId || !tool
+      || (value(request.body, "groupId") !== undefined && !groupId) || !fixedArguments(fixed)) {
       return issue(reply, 400, "invalid_connection_grant");
     }
     if (groupId && !store.features.enabled("group-chat")) return featureUnavailable(reply, "group-chat");
@@ -185,7 +191,9 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     } catch {
       return issue(reply, 502, "connector_schema_unavailable");
     }
-    if (!definition) return issue(reply, 400, "connector_tool_or_arguments_not_allowed");
+    if (!definition || (readOnly && definition.effect !== "read")) {
+      return issue(reply, 400, "connector_tool_or_arguments_not_allowed");
+    }
     if (!store.access.canUsePrincipal(request.principal, "connections") || owned(request, account.id)?.status !== "active"
       || !canGrant(store, request, botId, groupId)) return issue(reply, 409, "connection_grant_unavailable");
     const grant = connections.registerGrant(account.id, botId, groupId, definition, fixed, tool);

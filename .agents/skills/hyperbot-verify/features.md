@@ -37,7 +37,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Private time zone | `node --test tests/{time-zone,location,sqlite-baseline}.test.mjs` | Check app and owner boundaries, DST changes, revocation and upgrades. |
 | Memory batch import | `node --test tests/memory-import.test.mjs` | Exercise owner checks, disabled storage, round trips, normalized duplicates and rollback. |
 | Owner settings | `node --test tests/owner-memory.test.mjs tests/location.test.mjs apps/chat/test/private-settings.test.mjs` | Check manual entry, browser denial, scoped grants, opt-out and revocation. |
-| Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
+| Connected app suggestions | `node --test apps/chat/test/connected-apps-catalog.test.mjs` | Verify private defaults, group reads without writes, partial grants, retry, revocation, scope changes and fixed arguments in Chromium. |
 | Exact follow-up copies | `node --test tests/compacted-history.test.mjs` | Recover the original three comments from this chat after compaction and verify the full output. |
 | Private compaction recovery | `.venv/bin/python tests/support/history-progress.test.py` and `node --test tests/history-checkpoint.test.mjs` | Check multibyte splits, cursor invalidation, grant isolation, metered 8K truncation retry and exhaustion, rolling retries, model changes and complete digests. |
 | Approval reviewer | `node --test tests/{approval-review,action-inbox,profiles}.test.mjs` | Check SDK owner CRUD, missing reviewer, rule precedence, revocation during review, one settlement, denial, manual fallback, cancellation and profile omission. |

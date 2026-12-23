@@ -119,6 +119,8 @@ export interface ConnectorToolkit {
 export interface AppConnection {
   id: string; toolkit: string; status: "active" | "revoked"; connectedAt: string;
   automaticTools?: boolean;
+  /** Policy reads. Intersect with listConnectionTools for this account. */
+  readTools?: string[];
   remoteRevocation?: "pending" | "confirmed";
 }
 export interface ConnectionLink { id: string; url: string; expiresAt: string; deviceCode?: string }
@@ -140,6 +142,8 @@ export interface McpCallEntry {
 export interface McpCalls { entries: McpCallEntry[]; oldestAt: number | null; newestAt: number | null }
 
 export interface ConnectionGrantSpec {
+  /** Reject this grant if the current tool definition is not read-only. */
+  readOnly?: boolean;
   botId: string;
   groupId?: string;
   tool: string;

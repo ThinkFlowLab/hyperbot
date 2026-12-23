@@ -2300,10 +2300,14 @@ async function perform(button: HTMLButtonElement) {
       const settings = button.closest<HTMLElement>("[data-bot-settings]");
       const header = settings && $(".sheet-heading", dialog);
       const scroll = settings?.scrollTop ?? 0;
-      connections(ownedBots(), overview.groups, current?.kind === "bot" ? current.id : undefined,
+      const groups = overview.groups.filter(group => group.ownerId === overview.user.id);
+      const bots = ownedBots();
+      const group = current?.kind === "group" ? groups.find(group => group.id === current.id) : undefined;
+      const member = group && bots.find(bot => current?.members.some(m => m.kind === "bot" && m.id === bot.id));
+      connections(bots, groups, current?.kind === "bot" ? current.id : member?.id,
         has("app-connections"), overview.projectKeySetup, button.dataset.requestApp && id ? {
           toolkit: button.dataset.requestApp, resume: () => resolveAction(id, "answer", "Connected"),
-        } : undefined);
+        } : undefined, group?.id);
       if (!settings || !header) return;
       // Preserve the actual form controls, including pending edits and uploaded avatar.
       const saved = document.createElement("div");
