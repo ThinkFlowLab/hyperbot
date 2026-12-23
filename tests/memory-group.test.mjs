@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/index.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
 
 const { userId } = localAdmin;
+
+test("ambiguous subsets abstain, shared subjects and exact broad queries remain searchable", async t => {
+  const retriever = new AgentCoreMemoryRecall({});
+  const notes = ["Vega rotation Monday", "Deneb rotation Friday"].map(text => ({ text, tags: [], botId: "a" }));
+  const rank = query => retriever.rankGroup({ query, notes, signal: t.signal });
+  assert.deepEqual(await rank("Sirius rotation"), []);
+  assert.deepEqual(await rank("which rotation"), [0, 1]);
+  assert.equal((await rank("When is the Deneb rotation?"))[0], 1);
+  assert.deepEqual(await rank("lunch"), []);
+});
 
 test("late or unauthorized replacements cannot supersede a newer decision", t => {
   const store = new Store(":memory:");

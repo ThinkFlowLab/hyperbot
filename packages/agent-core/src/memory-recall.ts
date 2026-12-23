@@ -1,5 +1,5 @@
 import type { Memory } from "@hyperbot/contracts";
-import { KeywordMemories, memoryKeywordMatcher, type AgentCoreRuntime, type MemoryRetriever } from "@hyperbot/core";
+import { KeywordMemories, memoryIndexTerms, memoryKeywordMatcher, type AgentCoreRuntime, type MemoryRetriever } from "@hyperbot/core";
 
 // Keep original identifiers. Add conservative English variants for lexical BM25.
 function expand(text: string, limit: number) {
@@ -18,11 +18,42 @@ function expand(text: string, limit: number) {
   return [text, ...variants].join(" ").slice(0, limit).toWellFormed();
 }
 
+const filler = new Set("our group team agreed what which who when is are the a do we how for in on of to and this 群内 本群 团队 小组 约定 什么 哪个 如何 怎么 是否".split(" "));
+
+function groupTerms(input: string) {
+  return new Set(memoryIndexTerms(input).filter(term => !filler.has(term)));
+}
+
 export class AgentCoreMemoryRecall implements MemoryRetriever {
   readonly implementation = { id: "agent-core-bm25", version: "1" };
   private readonly keywords = new KeywordMemories();
 
   constructor(private readonly runtime: Pick<AgentCoreRuntime, "rankMemory">) {}
+
+  readonly groupCandidateSource = "lexical";
+
+  // FTS5 already orders room hits by BM25 and then revision time. Prefer
+  // distinctive terms over boilerplate shared by many team decisions.
+  async rankGroup({ query, notes, signal }: Parameters<NonNullable<MemoryRetriever["rankGroup"]>>[0]) {
+    signal.throwIfAborted();
+    const terms = groupTerms(query);
+    const matches = notes.map(note => {
+      const words = groupTerms([note.text, ...note.tags.filter(tag => tag !== "captured")].join(" "));
+      return [...terms].filter(term => words.has(term));
+    });
+    const frequency = new Map<string, number>();
+    for (const row of matches) for (const term of row) frequency.set(term, (frequency.get(term) ?? 0) + 1);
+    // When multiple records only match the same generic subset, no evidence
+    // distinguishes the subject of the question. Exact broad searches still work.
+    const rows = matches.filter(row => row.length);
+    if (!rows.length || (rows.length > 1 && frequency.size < terms.size &&
+      rows.every(row => row.length === frequency.size))) return [];
+    const hits = matches.map((row, index) => ({ index, score: row.reduce((sum, term) =>
+      sum + Math.log(1 + (notes.length - frequency.get(term)! + 0.5) / (frequency.get(term)! + 0.5)), 0) }))
+      .filter(hit => hit.score > 0).sort((a, b) => b.score - a.score);
+    // Leave room for the receiving Bot's own notes. Drop weak partial matches.
+    return hits.filter(hit => hit.score >= hits[0].score * 0.55).slice(0, 3).map(hit => hit.index);
+  }
 
   async retrieveIds(input: string, candidates: readonly Memory[], signal?: AbortSignal): Promise<string[]> {
     const pinned = candidates.filter(({ pinned }) => pinned).slice(0, 2);
