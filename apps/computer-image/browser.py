@@ -73,7 +73,8 @@ class DesktopBrowser:
             no_viewport=True,
             timeout=6000,
             ignore_default_args=["--enable-automation", "--disable-popup-blocking"],
-            args=["--force-renderer-accessibility=complete"],
+            args=["--force-renderer-accessibility=complete"] + (["--proxy-server=https=127.0.0.1:18773",
+                  "--proxy-bypass-list=<-loopback>"] if os.environ.get("HYPERBOT_DESKTOP_PROXY") else []),
         )
         self.context = context
         context.set_default_timeout(3200)

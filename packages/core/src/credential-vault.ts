@@ -18,6 +18,7 @@ export type CredentialScope = Readonly<{
   capability: string;
   origin: string;
   signal: AbortSignal;
+  login?: { field: "username" | "password"; revision: string };
 }>;
 
 /** Host memory only. Never serialize a resolution or send it to an agent. */
@@ -28,6 +29,8 @@ export interface CredentialResolution {
 }
 
 export interface CredentialVault {
+  /** Verify an exact grant synchronously when preparing an approval. Never marks a credential used. */
+  previewLogin?(ref: string, scope: CredentialScope, field: "username" | "password"): { label: string; revision: string };
   onRevoke?(listener: (ref: string) => void): () => void;
   listMetadata(principal: Readonly<ApplicationSubject>): Promise<readonly CredentialMetadata[]>;
   resolve(ref: string, scope: CredentialScope): Promise<CredentialResolution>;

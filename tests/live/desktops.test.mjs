@@ -1256,3 +1256,56 @@ test("desktop trusts the mounted root in curl and Chromium and drops it on recre
   await assert.rejects(docker("exec", name, "curl", "-fsS", "-o", "/dev/null", url));
   assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).status, "navigation_unavailable");
 });
+
+test("desktop proxy routes only approved HTTPS traffic, reports counts and can be disabled", { timeout: 125000 }, async t => {
+  const { desktopAuthority } = await import("../support/desktop-ca.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "hb-desktop-proxy-"));
+  const id = randomUUID(), name = desktopContainerName(id);
+  t.after(async () => { await cleanDesktop(name); await rm(dir, { recursive: true, force: true }); });
+  const wrapper = join(dir, "docker-fixture");
+  // Only the DNS check sees the synthetic public answer. The fixture never contacts the target.
+  await writeFile(wrapper, `#!/bin/sh
+if [ "$1" = run ]; then
+  shift
+  set -- run --add-host=allowed.test:1.1.1.1 "$@"
+fi
+exec "\${HYPERBOT_DOCKER_COMMAND:-docker}" "$@"
+`, { mode: 0o700 });
+  const backend = new DockerComputerBackend(image, wrapper, dir,
+    { endpoint: "http://127.0.0.1:9444", hosts: "allowed.test" });
+  assert(await backend.setTrustedRoot(id, desktopAuthority(dir)));
+  await backend.start(id);
+  for (const file of ["server.key", "server.pem"]) {
+    execFileSync(cli, ["exec", "-i", name, "sh", "-c", "umask 077; cat >/tmp/" + file],
+      { input: await readFile(join(dir, file)), timeout: 5000 });
+  }
+  await docker("exec", "-d", name, "python3", "-c", `
+import socketserver, ssl
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain('/tmp/server.pem', '/tmp/server.key')
+class Fixture(socketserver.StreamRequestHandler):
+    def handle(self):
+        if self.rfile.readline() != b'CONNECT allowed.test:443 HTTP/1.1\\r\\n':
+            return
+        while self.rfile.readline().strip():
+            pass
+        self.wfile.write(b'HTTP/1.1 200 OK\\r\\n\\r\\n')
+        with ctx.wrap_socket(self.request, server_side=True) as tls:
+            tls.recv(16384)
+            tls.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\nConnection: close\\r\\n\\r\\nfixture')
+socketserver.ThreadingTCPServer(('127.0.0.1',9444),Fixture).serve_forever()`);
+  await eventually("test proxy unavailable", () => docker("exec", name, "python3", "-c",
+    "import socket; socket.create_connection(('127.0.0.1',9444)).close()").then(() => true, () => false));
+  assert.equal(await backend.routedConnections(id), 0);
+  await assert.rejects(docker("exec", name, "curl", "-fsS", "--max-time", "3", "https://127.0.0.1/"));
+  assert.equal(await backend.routedConnections(id), 0);
+  const url = "https://allowed.test/";
+  assert.equal(await docker("exec", name, "curl", "-fsS", "--max-time", "5", url), "fixture");
+  assert.equal(await backend.routedConnections(id), 1);
+  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).url, url);
+  assert(await backend.routedConnections(id) >= 2);
+  await backend.stop(id);
+  const direct = new DockerComputerBackend(image, cli, dir);
+  await direct.start(id);
+  await docker("exec", name, "sh", "-c", "test -z \"$HYPERBOT_DESKTOP_PROXY\" && test ! -S \"$XDG_RUNTIME_DIR/routed.sock\"");
+});
