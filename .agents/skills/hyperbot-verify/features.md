@@ -102,6 +102,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | MCP import | `node --test tests/mcp-import.test.mjs` | Confirm a clean preview, empty startup and explicit per-tool grants. |
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
+| Login grant preview | `node --test tests/local-vault.test.mjs` | Check exact field, principal, grant and revision without updating usage during approval. |
 | Optional credential vault | `node --test tests/{vault-api,local-vault,credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, stale writes, rebinding, expiry and safe output across rotation. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
