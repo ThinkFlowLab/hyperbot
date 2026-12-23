@@ -52,6 +52,21 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             else:
                 progress.opening.assert_not_called()
 
+    async def test_exact_replies_suppress_opening_calls_even_for_action_requests(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from reply_pacing import REPLY_PACING, ReplyPacingRail, needs_deep_reply
+        for text in ("Do not look up earlier releases. Return just the label, with no explanation or formatting.",
+                     "Review the record. Just reply with its name.", "Compare both. Output just one number.",
+                     "Review this. Reply with exactly the release number.", "分析这段话，只回复一个数字"):
+            request = SimpleNamespace(input=text, inputArtifacts=[], quotedMessage=None,
+                                      bot=SimpleNamespace(instructions="Help."), triggerSource=None)
+            self.assertTrue(needs_deep_reply(request))
+            context = SimpleNamespace(binding=None, extras={REPLY_PACING: (request, Mock(), Mock(), Mock(), False)})
+            with patch("model_budget.MeteredModel") as factory:
+                await ReplyPacingRail(context, {"deep": True}).before_invoke(None)
+                factory.assert_not_called()
+
     def test_group_confirmation_requires_an_adjacent_exchange_with_the_same_human_and_bot(self):
         from conversation_followup import accepted_group_question
         from types import SimpleNamespace
