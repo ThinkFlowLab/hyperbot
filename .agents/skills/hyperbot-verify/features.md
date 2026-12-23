@@ -9,7 +9,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
 | Composer actions | `HYPERBOT_BROWSER_CASE=97- node --test apps/chat/test/scenarios.test.mjs` | Check upload, handoff eligibility, keyboard navigation, dismissal and focus at 320px. |
-| Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Check visible message position before and after paging, delayed images and streaming. |
+| Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Force a late initial scroll, verify a stable visible anchor before paging and check 4px drift across delayed images and streaming. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
 | Sidebar previews | `HYPERBOT_BROWSER_CASE='18-\|19-\|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |
 | Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check keyboard focus after pin and hide, pinned order, section persistence, restoring hidden items via search and unavailable storage. |
