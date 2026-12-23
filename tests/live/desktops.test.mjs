@@ -1331,8 +1331,11 @@ class Login(BaseHTTPRequestHandler):
         <textarea aria-label="Notes"></textarea><div aria-label="Body" contenteditable="true"></div>
         <button onclick="history.pushState(null, '', '/user/url')">Profile</button>
         <button onclick="location.href='/other'">Leave</button><p id="receipt"></p>
-        <script>document.oninput = e => document.getElementById('receipt').textContent =
-          'changed ' + e.target.type + ' ' + e.target.value</script>"""
+        <button id="echo">Echo</button>
+        <script>document.oninput = e => {
+          document.getElementById('echo').setAttribute('aria-label', e.target.value)
+          document.getElementById('receipt').textContent = 'changed ' + e.target.type + ' ' + e.target.value
+        }</script>"""
         self.send_response(200)
         self.send_header("Content-Type","text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -1363,6 +1366,12 @@ server.serve_forever()`);
   assert.match(snapshot, /changed password \[redacted\]/);
   assert(!snapshot.includes(value) && !snapshot.includes(user));
   assert(!snapshot.includes(value.slice(user.length)));
+  const marker = randomUUID();
+  const escaped = String.raw`"x\y'${marker}`;
+  assert(await fill({ value: escaped }));
+  const second = await inspect();
+  assert(!second.includes(marker));
+  assert.match(second, /changed password \[redacted\]/);
   const click = (name, expected_url) => backend.browser(id, { operation: "click", tab_id, expected_url, role: "button", name });
   await click("Profile", url);
   const masked = (await inspect()).split("\n")[0];

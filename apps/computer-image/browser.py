@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 PROFILE = Path.home() / ".hyperbot" / "chromium"
@@ -59,10 +59,22 @@ class DesktopBrowser:
         self.tab_ids = {}
         self.login_values = set()
         self.masked_urls = {}
+        self.login_forms = set()
+
+    def track_login(self, value):
+        self.login_values.add(value)
+        # Accessible names and quoted YAML scalars escape quotes and backslashes.
+        for form in {value, value.replace("'", "''"), " ".join(value.split()), quote(value, safe="")}:
+            if form:
+                self.login_forms.add(form)
+                for ascii_only in (True, False):
+                    escaped = json.dumps(form, ensure_ascii=ascii_only)[1:-1]
+                    self.login_forms.add(escaped)
+                    self.login_forms.add(json.dumps(escaped, ensure_ascii=ascii_only)[1:-1])
 
     def visible_url(self, page):
         url = web_url(page.url)
-        if not any(value in url for value in self.login_values):
+        if not any(value in url for value in self.login_forms):
             self.masked_urls.pop(page, None)
             return url
         if self.masked_urls.get(page, (None,))[0] != url:
@@ -74,7 +86,7 @@ class DesktopBrowser:
         if not self.login_values:
             return text
         spans = {}
-        for value in self.login_values:
+        for value in self.login_forms:
             start = text.find(value)
             while start >= 0:
                 spans[start] = max(spans.get(start, 0), start + len(value))
@@ -165,7 +177,7 @@ class DesktopBrowser:
         locator = page.get_by_label(name, exact=True).and_(page.locator(selector))
         if not await locator.is_visible() or not await locator.is_editable():
             raise BrowserRequestError("Login unavailable.")
-        self.login_values.add(value)
+        self.track_login(value)
         # Recheck the live document and input in the same JavaScript turn as the assignment.
         filled = await locator.evaluate("""(node, [url, origin, field, value]) => {
           if (location.href !== url || location.origin !== origin || !node.isConnected ||
