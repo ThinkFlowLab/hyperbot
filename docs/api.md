@@ -21,6 +21,8 @@ const final = await client.waitForRun(run.id, (event) => console.log(event.type)
 console.log(final.output);
 ```
 
+Pass an optional final `AbortSignal` to `currentUser`, `createRun` (after the destination), `listArtifacts` and `downloadArtifact` to stop waiting for the request. Aborting a request cannot undo a run the host already accepted. Reuse its idempotency key on retry.
+
 For a standalone task, use `createRun(botId, input, key)`. Add `{ conversationId, artifactIds }` to link a conversation or files. Use `runs({ state, before, limit })` to page through runs, `runSummary` to inspect the current attempt, and `runContext` to inspect context for a specific attempt.
 
 From a checkout, import from `./packages/sdk/dist/index.js` after building. In a downstream application, install the SDK and contracts archives from the [versioned distribution](releases/v0.0.3.md). The SDK imports `@hyperbot/contracts` from its own package dependency. The client preserves a reverse proxy path on its base URL. Its optional `requestTimeoutMs` bounds regular requests and SSE connection setup. Pass an `AbortSignal` to stop an open stream or cancel an in-flight SDK call. The optional `fetch` uses the caller's Fetch implementation.

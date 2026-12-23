@@ -8,7 +8,7 @@ These public signatures are generated from the built SDK declarations and preser
 constructor(baseUrl: string, token: string, options?: { origin?: string; fetch?: typeof fetch; requestTimeoutMs?: number; });
 capabilities(): Promise<{ apiVersion: number; execution: string; features: string[]; botTools?: string[]; }>;
 health(): Promise<HyperbotHealth>;
-currentUser(): Promise<LocalUser>;
+currentUser(signal?: AbortSignal): Promise<LocalUser>;
 ```
 
 ## Workspace, members and application credentials
@@ -156,12 +156,12 @@ resolveAction(id: string, resolution: ActionSubmission, signal?: AbortSignal): P
 ## Attachments, artifacts and delivery
 
 ```ts
-listArtifacts(runId: string): Promise<Artifact[]>;
+listArtifacts(runId: string, signal?: AbortSignal): Promise<Artifact[]>;
 listInputArtifacts(runId: string): Promise<Artifact[]>;
 listResultDeliveries(runId: string): Promise<ResultDelivery[]>;
 retryResultDelivery(runId: string, deliveryId: string): Promise<ResultDelivery>;
 publishArtifact(id: string): Promise<Artifact>;
-downloadArtifact(id: string): Promise<Response>;
+downloadArtifact(id: string, signal?: AbortSignal): Promise<Response>;
 uploadArtifact(name: string, body: Blob | ArrayBuffer, key: string, groupId?: string): Promise<Artifact>;
 artifactImage(id: string): Promise<Response>;
 previewArtifact(id: string): Promise<ArtifactPreview>;
@@ -177,7 +177,7 @@ deleteConversation(id: string): Promise<ChatArchive>;
 ```ts
 createConversation(botId: string, key?: string, options?: { reuseExisting?: boolean; }): Promise<Conversation>;
 listConversations(botId: string, options?: { includePreview?: boolean; }): Promise<Conversation[]>;
-createRun(botId: string, input: string, key: string, destination?: string | RunOptions): Promise<Run>;
+createRun(botId: string, input: string, key: string, destination?: string | RunOptions, signal?: AbortSignal): Promise<Run>;
 sendMessage(conversationId: string, input: string, key: string): Promise<Run>;
 conversation(conversationId: string): Promise<ConversationDetails>;
 conversationMembers(conversationId: string): Promise<ConversationMember[]>;

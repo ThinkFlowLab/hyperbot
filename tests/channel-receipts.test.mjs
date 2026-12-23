@@ -71,3 +71,36 @@ test("an inaccessible run does not block prompts or offer incomplete approvals",
   assert(sent.every(part => !part.approve && part.text.includes("Hyperbot")));
   link.close();
 });
+
+test("revoking a pairing aborts SDK requests without launching queued work", async () => {
+  const { HyperbotClient } = await import("../packages/sdk/dist/index.js");
+  for (const stage of ["me", "runs", "run", "actions", "artifacts", "download"]) {
+    const entered = Promise.withResolvers();
+    let requests = 0;
+    const client = new HyperbotClient("https://fixture.invalid", "token", { fetch: async (url, { signal }) => {
+      requests++;
+      const op = url.pathname.split("/").at(-1);
+      if (op === stage) {
+        entered.resolve(signal);
+        if (!signal) throw Error("missing signal");
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      }
+      if (op === "me") return Response.json({ id: "owner" });
+      if (op === "run" && stage === "actions") return Response.json({ id: "run", botId: "bot", conversationId: "chat", state: "waiting_user" });
+      if (op === "artifacts") return Response.json([{ runId: "run", id: "file", name: "test.txt" }]);
+      return Response.json({ id: "run", botId: "bot", conversationId: "chat", state: "succeeded", output: "ok" });
+    } });
+    const link = new Link(":memory:", { id: "id", botId: "bot", userId: "owner", conversationId: "chat",
+      peer: "42", receive: true, client }, async delivery => assert(!delivery.file));
+    const update = { id: "id", peer: "42", text: "task" };
+    const pending = link.accept(update).then(() => link.accept({ ...update, id: "queued" })).then(() => link.flush());
+    const signal = await Promise.race([entered.promise, pending]);
+    const before = requests;
+    link.revoke("id");
+    assert(signal?.aborted);
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.equal(await link.accept(update), "rejected");
+    assert.equal(requests, before, stage);
+    link.close();
+  }
+});
