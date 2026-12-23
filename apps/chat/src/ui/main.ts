@@ -1,3 +1,4 @@
+import { dismissNavigationMenu, navigationMenu } from "./navigation-menu.js";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
@@ -180,6 +181,7 @@ function filterNavigation() {
     for (const button of section.querySelectorAll<HTMLButtonElement>('button[data-cmd="select"]')) {
       const name = button.querySelector("[title]")?.getAttribute("title") ?? "";
       button.hidden = !!query && !name.toLocaleLowerCase().includes(query);
+      button.closest<HTMLElement>(".nav-row")!.hidden = button.hidden;
       if (!button.hidden) count++;
     }
     section.hidden = !!query && count === 0;
@@ -206,11 +208,33 @@ const settled = new Map<string, number>();
 const pendingRows = new Map<string, string>();
 const unread = new Map<string, "failed" | "unread">();
 let focusedTab = document.hasFocus();
+const marked = new Set<string>();
+navigationMenu(row => {
+  const id = row.dataset.id!;
+  const kind = row.dataset.kind === "bot" ? "bot" : "group";
+  const conversationId = kind === "bot" && thread?.id === id ? thread.conversationId : undefined;
+  async function copy() {
+    const target = kind === "group" ? id : conversationId ?? (await api<Conversation[]>(`/api/bots/${segment(id)}/conversations`))[0]?.id;
+    if (!target) return notice("This Bot has no conversation yet.");
+    notice(await copyText(target) === "copied" ? "Conversation ID copied." : "Clipboard access denied.");
+  }
+  const read = unread.has(id);
+  return [
+    { label: read ? "Mark as read" : "Mark as unread", run() {
+      if (read) { marked.delete(id); unread.delete(id); }
+      else { marked.add(id); unread.set(id, "unread"); }
+      paintActivity();
+    } },
+    { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
+    { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
+  ];
+});
+
 function paintActivity() {
   const visible = focusedTab && !document.hidden;
-  if (visible && thread && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
+  if (visible && thread && !marked.has(thread.id) && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
   const total = inbox.length + unread.size;
-  document.title = !visible && total ? `(${total}) ${appTitle}` : appTitle;
+  document.title = (!visible || marked.size) && total ? `(${total}) ${appTitle}` : appTitle;
   const active = new Set([...working.values()].map(item => item.row));
   const pending = new Set(pendingRows.values());
   const descriptions = { pending: "Needs attention", failed: "Failed or interrupted", working: "Working", unread: "Unread reply" };
@@ -273,6 +297,8 @@ function clearActivity() {
   settled.clear();
   pendingRows.clear();
   unread.clear();
+  marked.clear();
+  dismissNavigationMenu();
   document.title = appTitle;
 }
 window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
@@ -285,8 +311,9 @@ function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
     ? { ...document.activeElement.dataset } : undefined;
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
-    <button class="nav-item" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
+    <div class="nav-row"><button class="nav-item" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
         aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span title="${h(item.name)}">${h(item.name)}</span></button>
+    <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
   $("#nav-items").innerHTML = `
     ${has("direct-runs") ? `<section><div class="nav-title"><h2>Bot</h2>
@@ -366,6 +393,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     activeSteps: new Map(), liveStepFetching: new Set(),
   };
+  marked.delete(current.id);
   thread = current;
   const mobileSelection = $(".layout").classList.contains("nav-open");
   setNavigationOpen(false);

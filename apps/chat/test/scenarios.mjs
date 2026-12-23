@@ -999,14 +999,21 @@ scenario("82-history-anchor", "Paging and streaming preserve the visible message
   const log = page.locator("#chat-log");
   const y = locator => locator.evaluate(node => node.getBoundingClientRect().y);
   for (let i = 0; i < 5; i++) {
-    await log.evaluate(node => { node.scrollTop = 0; });
+    // Finish the initial bottom scroll and font layout before measuring the top.
+    await log.evaluate(async node => {
+      await document.fonts.ready;
+      node.scrollTop = 0;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     const anchor = log.locator('[data-message-id="history-' + (300 - 60 * i) + '"]');
     const before = await y(anchor);
+    assert(before >= await y(log) && before < bottom, "expected the first message in view before prepend " + i);
     await button(page, "Load earlier messages").click();
     await log.locator('[data-message-id="history-' + (240 - 60 * i) + '"]').waitFor();
     if (i < 2) await log.locator(".artifact-image img").evaluateAll(nodes =>
       Promise.all(nodes.map(img => { img.loading = "eager"; return img.decode(); })));
-    assert(Math.abs(await y(anchor) - before) <= 4, "anchor drift after prepend " + i);
+    const after = await y(anchor);
+    assert(Math.abs(after - before) <= 4, `anchor drift after prepend ${i} from ${before} to ${after}`);
     assert.equal(await y(footer), bottom);
   }
   assert(images >= 12);
@@ -1195,3 +1202,42 @@ scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app s
   await button(panel, "Connected apps").click();
   await catalogReady(dialog(page, "Connected apps"));
 }, { ...narrow, ...linked });
+
+scenario("92-conversation-menu", "Sidebar actions preserve selection and support keyboard, copy and window routes", async page => {
+  const atlas = button(page, "Atlas");
+  await heading(page, "Atlas").waitFor();
+  await page.waitForURL(/#bot\/[^/]+\/[^/]+$/);
+  const route = new URL(page.url()).hash;
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async value => { window.copiedId = value; } } });
+    window.open = (...args) => { window.openedArgs = args; };
+  });
+  const action = name => page.getByRole("menuitem", { name, exact: true });
+  await atlas.click({ button: "right" });
+  await action("Mark as unread").click();
+  assert.equal(await atlas.getAttribute("data-activity"), "unread");
+  assert.equal(await page.title(), "(1) Hyperbot");
+  await atlas.press("Shift+F10");
+  await page.keyboard.press("ArrowUp");
+  assert(await action("New window").evaluate(node => document.activeElement === node));
+  await page.keyboard.press("Escape");
+  assert(await atlas.evaluate(node => document.activeElement === node));
+  await button(page, "Actions for Atlas").click();
+  await action("Mark as read").click();
+  assert.equal(await page.title(), "Hyperbot");
+  const room = button(page, "Editorial team");
+  for (const [row, hash] of [[atlas, route], [room, "#group/" + await room.getAttribute("data-id")]]) {
+    await row.click({ button: "right" });
+    await action("Copy conversation ID").click();
+    assert.equal(await page.evaluate(() => window.copiedId), hash.split("/").at(-1));
+    await row.press("Shift+F10");
+    await action("New window").click();
+    assert.deepEqual(await page.evaluate(() => window.openedArgs), [hash, "_blank", "noopener"]);
+    assert.equal(new URL(page.url()).hash, route);
+  }
+  await room.click({ button: "right" });
+  await action("Mark as unread").click();
+  await room.click();
+  await heading(page, "Editorial team").waitFor();
+  assert.equal(await room.getAttribute("data-activity"), null);
+}, group);
