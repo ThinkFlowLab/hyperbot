@@ -285,24 +285,16 @@ test("an application group answers without a mention and hands off to a teammate
   await page.getByLabel("Access key").fill(accessKey);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Routing room", exact: true }).click();
-  const trigger = page.locator("#mentions > summary");
+  const composer = page.locator("#message-text");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 780 });
-    await trigger.click();
-    const card = page.getByRole("group", { name: "Choose bots to respond" });
-    await card.waitFor();
-    const panel = await card.boundingBox();
-    const button = await trigger.boundingBox();
-    const legend = await card.locator("legend").boundingBox();
-    assert.ok(legend.y >= panel.y + 6 && Math.abs(panel.x - button.x) < 1);
-    assert.ok(panel.x + panel.width <= width);
-    assert.equal(button.height, (await page.locator("#attach-files").boundingBox()).height);
-    const last = await card.locator("label").last().boundingBox();
-    assert.ok((await card.getByText("Done").boundingBox()).y >= last.y + 6);
-    await card.getByText("Done").focus();
-    await page.keyboard.press("Escape");
-    await card.waitFor({ state: "hidden" });
-    assert.ok(await trigger.evaluate(el => document.activeElement === el));
+    await composer.fill("@");
+    const list = page.getByRole("listbox", { name: "Mention a Bot" });
+    const panel = await list.boundingBox();
+    assert.ok(panel.x >= 0 && panel.x + panel.width <= width);
+    await composer.press("Escape");
+    assert.ok(await composer.evaluate(node => document.activeElement === node));
+    await composer.fill("");
   }
   await page.setViewportSize({ width: 1280, height: 780 });
   await message(page, "Who can help?");
@@ -332,9 +324,8 @@ test("an application group answers without a mention and hands off to a teammate
 
   await client.createBot("Outside", "I am not a member of this group.");
   await client.addGroupMember(groupId, "bot", second.id);
-  await page.locator("#mentions > summary").click();
-  await page.getByRole("checkbox", { name: "Atlas", exact: true }).check();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.locator("#message-text").fill("@Atlas");
+  await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await message(page, "请让 Quill 说句话");
   await publishedText.filter({ hasText: /^Hi, this is Quill\.$/ }).waitFor();
   const handedOff = await client.groupChat(groupId);
@@ -1424,16 +1415,19 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
     assert(!String(await peerPage.content()).includes(peerCredential));
 
     const quill = (await userClient.listBots()).find(({ name }) => name === "Quill");
-    await peerPage.locator("#mentions > summary").click();
-    const quillMention = peerPage.getByRole("checkbox", { name: "Quill", exact: true });
-    await quillMention.check();
+    await peerPage.locator("#message-text").fill("@Quill");
+    await peerPage.getByRole("option", { name: "Quill", exact: true }).click();
+    const quillMention = peerPage.getByRole("button", { name: "Remove mention of Quill" });
+    await quillMention.waitFor();
     await userClient.removeGroupMember(serviceGroup.id, "bot", quill.id);
     await quillMention.waitFor({ state: "detached" });
     assert.equal(await peerPage.locator("#composer").getByText("@Quill", { exact: true }).count(), 0);
     await userClient.addGroupMember(serviceGroup.id, "bot", quill.id);
-    await quillMention.waitFor();
-    assert.equal(await quillMention.isChecked(), false);
-    await peerPage.getByRole("button", { name: "Done", exact: true }).click();
+    await peerPage.locator("#message-text").fill("@Quill");
+    await peerPage.getByRole("option", { name: "Quill", exact: true }).waitFor();
+    assert.equal(await quillMention.count(), 0);
+    await peerPage.locator("#message-text").press("Escape");
+    await peerPage.locator("#message-text").fill("");
 
     const [cookie] = (await peerBrowser.cookies(website)).filter(({ name }) => name === "hyperbot_chat_session");
     assert(cookie.httpOnly);
@@ -1494,9 +1488,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await field.focus();
   await field.pressSequentially("@atl");
   await field.press("Tab");
-  await page.locator("#mentions > summary").click();
   await page.locator("#composer").getByLabel("Handoff Bot").selectOption({ label: "Quill" });
-  await page.getByRole("button", { name: "Done", exact: true }).click();
   await message(page, "Start a group handoff");
   const pendingReply = page.locator("[data-pending-reply]").getByText("Quill I took over and finished publishing.", { exact: true });
   await pendingReply.waitFor();
@@ -1527,9 +1519,8 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await page.getByText("Quill I took over and finished publishing.", { exact: true }).waitFor();
   assert.equal(await page.getByText("Quill I took over and finished publishing.", { exact: true }).count(), 1);
 
-  await page.locator("#mentions > summary").click();
-  await page.getByRole("checkbox", { name: "Atlas", exact: true }).check();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.locator("#message-text").fill("@Atlas");
+  await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await message(page, "Open the computer");
   const takeover = page.getByRole("region", { name: "Computer takeover needed" });
   await takeover.getByRole("button", { name: "Open computer and take over" }).click();
@@ -1626,9 +1617,8 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   assert.equal(inputs.length, 1);
   assert(model.requests.some((history) => JSON.stringify(history).includes("data:image/png;base64,")));
 
-  await page.locator("#mentions > summary").click();
-  await page.getByRole("checkbox", { name: "Atlas", exact: true }).check();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.locator("#message-text").fill("@Atlas");
+  await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await message(page, "Generate a briefing");
   await page.getByRole("button", { name: "Markdown", exact: true }).click();
   await page.getByRole("region", { name: "Approval required" }).getByRole("button", { name: "Allow once" }).click();
