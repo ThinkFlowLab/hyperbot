@@ -78,7 +78,7 @@ async function load() {
       <button type="button" class="icon-button" data-cmd="bot-settings" aria-label="Bot settings" title="Bot settings">⚙</button>
       <button type="button" class="icon-button" data-inspector-close aria-label="Close Bot details">×</button></header>
     <section class="inspector-section"><h3>About</h3><p class="inspector-about" data-about>${h(bot.instructions) || '<span class="muted">No description yet.</span>'}</p>
-      <button type="button" data-about-edit>Edit</button></section>
+      <button type="button" data-about-edit aria-label="Edit about">Edit</button></section>
     <section class="inspector-section" data-suggested></section>
     ${host.features.includes("bot-computer") ? '<section class="inspector-section" data-computer><h3>Computer</h3><p class="muted">Checking status…</p></section>' : ""}
     <div class="inspector-tabs" role="tablist"><button type="button" role="tab" data-tab="activity">Activity</button>
