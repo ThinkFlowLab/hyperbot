@@ -4,7 +4,7 @@ import type { MessageRouter } from "@hyperbot/core";
 const separator = /^(?:$|[\s,，、:：!?！？。.;；])/u;
 const inviteAll = /^(?:请)?(?:大家|你们|各位|所有人)[，,\s]*(?:都来|各自|分别|轮流|每人|依次)/u;
 const inviteAllEnglish = /^(?:can |could )?(?:each of you|everyone)[,\s]+(?:please |take turns |share |respond |say |give )/iu;
-const invitationStart = /(?:^|[。！？!?])\s*(?:(?:有请|请|麻烦|please)\s*)?$/iu;
+const invitationStart = /(?:^|[。！？!?；;])\s*(?:(?:有请|请|麻烦|please)\s*)?$/iu;
 const broadcast = /^(?:everyone|all|所有人|全体成员)(?=$|[\s,，、:：!?！？。.;；])/iu;
 
 // Parse addresses only in ordinary prose. A teammate can invite someone with
@@ -27,7 +27,7 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
           suffix.startsWith(token) && separator.test(suffix.slice(token.length)))) ids.add(id);
       }
     }
-    for (const match of input.matchAll(/(?:^|[\s，、,：:。！？])([@＠])/gu)) {
+    for (const match of input.matchAll(/(?:^|[\s，、,：:。！？；;!?])([@＠])/gu)) {
       const prefix = input.slice(Math.max(0, match.index - 16), match.index).trim();
       if (author === "bot" && !invitationStart.test(input.slice(0, match.index + match[0].length - 1))) continue;
       if (author === "user" && /(?:用|提及|输入|写出|示例|type|write|example)$/iu.test(prefix)) continue;
@@ -69,4 +69,14 @@ function roomProse(text: string) {
 
 export function routingText(text: string): string {
   return roomProse(text).addressedText.split("\n").filter(line => !/^\s*>|^ {4}/.test(line)).join("\n").trim();
+}
+
+// Repeating a quoted address verbatim must not turn it into an invitation.
+// Match the actual address token, not a bare name used elsewhere in the prose.
+export function quotedAddress(input: string, name: string): boolean {
+  const mentioned = (text: string) => text.toLowerCase().split(/[@＠]/u).slice(1).some(tail => {
+    const key = name.trim().toLowerCase();
+    return tail.startsWith(key) && /^(?:$|[\s,，、:：!?！？。.;；”」』"`])/u.test(tail.slice(key.length));
+  });
+  return mentioned(input) && !mentioned(routingText(input));
 }

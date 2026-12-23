@@ -216,10 +216,11 @@ test("reordered natural assignments use exact members, never examples or duplica
   assert.deepEqual(addresses("引用原话「开始。@Reviewer 回复。」", bots, "bot"), []);
 });
 
-function chooseRoom(store, run, eligible) {
+function chooseRoom(store, run, eligible, collective = true) {
   assert(store.saveRunContext(run, { fragments: [] }));
   const delegate = { name: "delegate", effect: "handoff", parameters: { properties: { bot_id: { enum: eligible } } } };
   store.rememberNativeRequest(run, { request: { input: run.input, tools: [delegate] }, toolBindings: { delegate: "handoff:group" } });
+  if (!collective) return store.agentStateOperation(run, { operation: "group" });
   const key = `pa:${run.botId}:${store.nativeAgentSessionId(run)}:hyperbot_room`;
   store.agentStateOperation(run, { operation: "put", key, data: { encoding: "text", data: "all" } });
   return store.agentStateOperation(run, { operation: "group" });
@@ -272,4 +273,59 @@ test("collective advice cannot override a directed turn, a quote or revoked hand
   allow = false;
   finish(lead, "My part.");
   assert.equal(store.claim(), undefined);
+});
+
+test("a provisional speaker can yield an open turn to an ordered subset without publishing", async t => {
+  const { post, store, id, bots: [a, b, c], finish } = await room(t);
+  const original = post("Hear from the other two");
+  const lead = store.claim();
+  chooseRoom(store, lead, [b.id, c.id], false);
+  const select = names => store.agentStateOperation(lead, { operation: "selectSpeakers", names });
+  assert.equal(select([c.name, "Unknown"]), false);
+  assert.equal(select([b.name, b.name]), false);
+  assert.equal(select([a.name]), false);
+  assert.equal(select([c.name, b.name]), true);
+  assert.equal(select([c.name, b.name]), undefined);
+  store.releaseRunLease(lead);
+  assert.equal(store.getRun(lead.id).state, "succeeded");
+  assert.equal(store.groups.replyForRun(id, lead.id), undefined);
+  for (const bot of [c, b]) {
+    const next = store.claim();
+    assert.equal(next.botId, bot.id);
+    assert.equal(store.claim(), undefined);
+    const context = chooseRoom(store, next, [], false);
+    assert.deepEqual(context.speakerNames, [c.name, b.name]);
+    assert.equal(context.source.text, "Hear from the other two");
+    assert.equal(context.openFloor, undefined);
+    assert.equal(store.handoffTargets(next.id), undefined);
+    finish(next, "@Atlas join in");
+  }
+  assert.equal(store.claim(), undefined);
+  assert.deepEqual(post("Hear from the other two").runs.map(r => r.id), original.runs.map(r => r.id));
+});
+
+test("speaker selection checks the lease, frozen roster, explicit addressee and current policy", async t => {
+  let allow = true;
+  const { post, store, bots: [a, b, c], finish } = await room(t, { allows: () => allow });
+  const op = { operation: "selectSpeakers", names: [b.name] };
+  post("@Atlas one voice");
+  const directed = store.claim();
+  chooseRoom(store, directed, [b.id], false);
+  assert.equal(store.agentStateOperation(directed, op), false);
+  finish(directed, "Here.");
+  post("Change the speaker");
+  const lead = store.claim();
+  assert.equal(lead.botId, a.id);
+  chooseRoom(store, lead, [b.id], false);
+  assert.equal(store.agentStateOperation({ ...lead, leaseId: "stale" }, op), undefined);
+  assert.equal(store.agentStateOperation(lead, { ...op, names: [c.name] }), false);
+  allow = false;
+  assert.equal(store.agentStateOperation(lead, op), false);
+  allow = true;
+  assert.equal(store.agentStateOperation(lead, op), true);
+  store.releaseRunLease(lead);
+  const chosen = store.claim();
+  assert.equal(chosen.botId, b.id);
+  allow = false;
+  assert.equal(store.canExecute(chosen.id), false);
 });
