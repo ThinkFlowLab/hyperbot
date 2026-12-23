@@ -14,6 +14,7 @@ test("desktop forwards Escape and Tab only during focused takeover and Alt twice
   const events = [];
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
   let held = false;
+  const actions = [];
   await page.route("**/api/bots/b/computer**", route => {
     const req = route.request();
     if (req.url().endsWith("/frame")) return route.fulfill({ contentType: "image/svg+xml",
@@ -26,7 +27,8 @@ test("desktop forwards Escape and Tab only during focused takeover and Alt twice
       events.push(req.postDataJSON().input);
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({ json: { state: held ? "takeover" : "ready", id: "c", width: 200, height: 100, leaseExpiresAt: expiresAt } });
+    if (/\/(update|erase)$/.test(req.url())) actions.push([req.url().split("/").at(-1), req.postDataJSON()]);
+    return route.fulfill({ json: { canErase: true, updatePending: false, state: held ? "takeover" : "ready", id: "c", width: 200, height: 100, leaseExpiresAt: expiresAt } });
   });
   await page.goto(origin);
   const open = () => page.evaluate(async () => {
@@ -41,7 +43,28 @@ test("desktop forwards Escape and Tab only during focused takeover and Alt twice
     await press("Escape");
     await dialog.waitFor({ state: "hidden" });
   };
+  await page.route("**/api/bots/b/tools", route => route.fulfill({ json: [{ name: "computer_shell", enabled: true }] }));
+  await page.evaluate(async () => {
+    const { openDesktop } = await import("/shared/desktop.js");
+    openDesktop({ botId: "b", name: "Reader", inspect: () => { document.body.dataset.inspect = "yes"; } }, () => {});
+  });
+  await page.getByText("Manage desktop").click();
+  await page.getByText("Ask Bot what could be removed").click();
+  assert.equal(await page.locator("body").getAttribute("data-inspect"), "yes");
+  assert.deepEqual(actions, []);
   await open();
+  await page.getByText("Manage desktop").click();
+  assert(await page.getByText("Ask Bot what could be removed").isHidden());
+  const erase = page.getByRole("button", { name: "Erase desktop" });
+  await erase.click();
+  assert.deepEqual(actions, []);
+  for (const name of ["Update after sleep", "Update now", "Erase desktop"]) {
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name }).click();
+    await page.waitForFunction(() => !document.querySelector("[data-erase]").disabled);
+  }
+  assert.deepEqual(actions, [["update", { defer: true }], ["update", { defer: false }], ["erase", { confirm: "c" }]]);
+  await page.getByText("Manage desktop").click();
   await screen.focus();
   await press("Tab");
   assert(!await focused(screen));
@@ -50,6 +73,7 @@ test("desktop forwards Escape and Tab only during focused takeover and Alt twice
   await open();
   await page.locator("#take-desktop").click();
   await page.locator("#desktop-paste").waitFor();
+  assert(await page.locator("[data-erase]").isDisabled());
   const input = () => page.waitForResponse(r => r.url().endsWith("/input"));
   await Promise.all([input(), screen.click()]);
   assert(await focused(screen));

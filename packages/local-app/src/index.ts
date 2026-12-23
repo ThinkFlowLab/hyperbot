@@ -227,6 +227,10 @@ export function mountDesktop(app: FastifyInstance) {
         typeof lease === "string" ? lease : undefined)));
   });
   app.post<Id>("/api/bots/:id/computer/wake", ({ params, localClient }) => localClient.wakeComputer(params.id));
+  app.post<WithBody<{ defer?: boolean }>>("/api/bots/:id/computer/update", ({ params, localClient, body }) =>
+    localClient.updateComputer(params.id, { defer: body?.defer }));
+  app.post<WithBody<{ confirm: string }>>("/api/bots/:id/computer/erase", ({ params, localClient, body }) =>
+    localClient.eraseComputer(params.id, body?.confirm));
   app.post<Id>("/api/bots/:id/computer/sleep", ({ params, localClient }) => localClient.sleepComputer(params.id));
   app.post<WithBody<ComputerTakeoverTarget>>("/api/bots/:id/computer/lease", ({ params, body, localClient }) =>
     localClient.takeOverComputer(params.id, body));
