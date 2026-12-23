@@ -5,7 +5,7 @@ import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conver
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
   type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type TrajectoryQuery, type TrajectoryReport, type TrajectoryRun, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
-  Artifact, ArtifactPreview, ArtifactShare, BotComputer, BotCreateOptions, BotModelCatalog, BotShare, BotTool,
+  Artifact, ArtifactPreview, ArtifactShare, BotComputer, BotCreateOptions, BotModelCatalog, BotShare, BotPermissions, BotTool,
   ComputerInput, ComputerLease, ComputerTakeoverTarget, ConnectionGrant, ConnectionGrantSpec, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec,
   ConversationDetails, ConversationMember, ConversationPage, ConversationRunSnapshot, Group,
   GroupChatPage, GroupDeliveryEvent, GroupDispatch, GroupEvent, GroupMember, GroupRunContext, GroupMembershipEvent, GroupMessage, GroupMessageInput, IssuedApplicationCredential, LocalUser,
@@ -419,6 +419,11 @@ export class HyperbotClient {
     await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/location`, location
       ? { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(location) }
       : { method: "DELETE" });
+  }
+
+  /** Inspect standing grants for owned Bots. Dispatch checks still apply to every call. */
+  permissions(): Promise<BotPermissions[]> {
+    return this.request("/v1/permissions");
   }
 
   listBotTools(botId: string, signal?: AbortSignal): Promise<BotTool[]> {

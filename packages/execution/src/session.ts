@@ -20,6 +20,7 @@ export const createQueue: QueueFactory = (...args) => new Queue(...args);
 export interface ExecutionSessionOptions extends RunToolOptions {
   queueFactory?: QueueFactory;
   agentStateChannel?: AgentStateChannelFactory;
+  permissionSources?: readonly import("@hyperbot/core").PermissionSource[];
   resolveRunHooks?: ResolveRunHooks;
   steeringPolicy?: SteeringPolicy;
   replyPacing?: "adaptive-v1" | "off";
