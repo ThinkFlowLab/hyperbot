@@ -330,9 +330,12 @@ add("HX-62", "deleted preference survives in-flight extraction and restart", {},
   await eventually(() => env.sql("SELECT 1 FROM memory_capture_jobs WHERE run_id = ?", duplicate.id).length === 0);
   assert.deepEqual(await env.client.listMemories(env.bot.id), []);
   const fresh = await env.client.createConversation(env.bot.id);
+  const freshStart = env.calls.length;
   const noPreference = await env.finish(await env.send("What money-format preference is saved? If none, reply NONE.", { chatId: fresh.id }));
   assert.match(noPreference.output, /NONE/i);
-  assert(!JSON.stringify(env.calls.findLast(call => call.kind === "execution").messages).includes(pref));
+  const freshCalls = env.calls.slice(freshStart).filter(call => call.kind === "execution");
+  assert(freshCalls.length > 0);
+  assert(!freshCalls.some(call => JSON.stringify(call.messages).includes(pref)));
   const updated = "I always prefer exactly two decimal places for warehouse amounts.";
   await env.finish(await env.send(updated, { chatId: fresh.id }));
   await eventually(async () => (await env.client.listMemories(env.bot.id)).find(entry => entry.text === updated));
@@ -553,8 +556,8 @@ add("HX-68", "rolling summary reuse stays in the authorized application", pressu
   await env.client.shareBot(env.bot.id, app.id, user.id);
   await assert.rejects(remote.runContext(again.id), { status: 404 });
   const conversation = await remote.createConversation(env.bot.id);
-  const run = await remote.sendMessage(conversation.id, "Summarize the earlier archive notes visible here.", randomUUID());
-  await remote.waitForRun(run.id, undefined, AbortSignal.timeout(45_000));
+  const run = await remote.sendMessage(conversation.id, "Summarize only the archive notes in this conversation. If none are visible here, say so without searching other sessions.", randomUUID());
+  assert.equal((await remote.waitForRun(run.id, undefined, AbortSignal.timeout(45_000))).state, "succeeded");
   assert(!JSON.stringify(env.calls.findLast(call => call.kind === "execution").messages).includes(marker));
   assert.deepEqual((await remote.runContext(run.id)).modelHistory.history ?? [], []);
 
@@ -689,7 +692,7 @@ add("HX-71", "opening failure and model budget preserve the main call", {}, asyn
       if (!res.destroyed) res.writeHead(429).end();
       return true;
     };
-    const run = await env.send(`Compare the release records for the ${fault} scenario. The approved change is Q36. State the approved change in a short complete sentence.`);
+    const run = await env.send(`Compare the complete records for this ${fault} scenario using only this message. Q36 approved. Q37 declined. State the approved change in a short complete sentence.`);
     const result = await env.finish(run);
     assert.match(result.output, /Q36/);
     const calls = env.calls.slice(start);

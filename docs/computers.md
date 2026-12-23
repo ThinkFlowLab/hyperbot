@@ -25,6 +25,8 @@ Start the API in another terminal with the shared socket settings. If the host r
 
 Docker hosts support two private maintenance operations. Recreate removes the container and preserves the home volume. The next wake starts the image resolved by the running desktop service. Erase removes the container, network and home volume, including files and browser sessions. Back up files first. Older hosts advertise neither operation.
 
+Owners can call `updateComputer(botId, { defer: true })` during active work. The next wake after sleep recreates the container. Immediate updates and erasure require an idle desktop. Review the [maintenance API](api.md#desktop-maintenance) before erasing data.
+
 ## Tools
 
 An owner enables desktop tools per bot with `setBotTool`. Use a model endpoint that supports tools. Set `HYPERBOT_MODEL_ACCEPTS_IMAGES=0` to use text-based observations on a text-only model.
