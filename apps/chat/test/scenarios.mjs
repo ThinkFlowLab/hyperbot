@@ -1003,14 +1003,21 @@ scenario("82-history-anchor", "Paging and streaming preserve the visible message
   const log = page.locator("#chat-log");
   const y = locator => locator.evaluate(node => node.getBoundingClientRect().y);
   for (let i = 0; i < 5; i++) {
-    await log.evaluate(node => { node.scrollTop = 0; });
+    // Finish the initial bottom scroll and font layout before measuring the top.
+    await log.evaluate(async node => {
+      await document.fonts.ready;
+      node.scrollTop = 0;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     const anchor = log.locator('[data-message-id="history-' + (300 - 60 * i) + '"]');
     const before = await y(anchor);
+    assert(before >= await y(log) && before < bottom, "expected the first message in view before prepend " + i);
     await button(page, "Load earlier messages").click();
     await log.locator('[data-message-id="history-' + (240 - 60 * i) + '"]').waitFor();
     if (i < 2) await log.locator(".artifact-image img").evaluateAll(nodes =>
       Promise.all(nodes.map(img => { img.loading = "eager"; return img.decode(); })));
-    assert(Math.abs(await y(anchor) - before) <= 4, "anchor drift after prepend " + i);
+    const after = await y(anchor);
+    assert(Math.abs(after - before) <= 4, `anchor drift after prepend ${i} from ${before} to ${after}`);
     assert.equal(await y(footer), bottom);
   }
   assert(images >= 12);
