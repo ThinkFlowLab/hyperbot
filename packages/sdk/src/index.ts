@@ -336,6 +336,17 @@ export class HyperbotClient {
     await this.fetch(`/v1/groups/${encodeURIComponent(groupId)}/members/${kind}/${encodeURIComponent(memberId)}`, { method: "DELETE" });
   }
 
+  /** List adopted decisions as the group owner, including after a recorder leaves. */
+  listGroupDecisions(groupId: string): Promise<Memory[]> {
+    return this.request(`/v1/groups/${encodeURIComponent(groupId)}/decisions`);
+  }
+
+  /** Revoke a group decision only if it still has the reviewed version. */
+  async deleteGroupDecision(groupId: string, decisionId: string, expectedVersion: number): Promise<void> {
+    await this.fetch(`/v1/groups/${encodeURIComponent(groupId)}/decisions/${encodeURIComponent(decisionId)}`
+      + `?expectedVersion=${encodeURIComponent(expectedVersion)}`, { method: "DELETE" });
+  }
+
   listGroupMessages(groupId: string, after?: string): Promise<GroupMessage[]> {
     const cursor = after ? `?after=${encodeURIComponent(after)}` : "";
     return this.request(`/v1/groups/${encodeURIComponent(groupId)}/messages${cursor}`);

@@ -81,6 +81,39 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
   const member = ({ principal }: FastifyRequest, id: string, group: unknown): group is string =>
     typeof group === "string" && !!group.trim() && group.length <= 128 && principal.scopes.includes("groups")
       && store.groups.hasMember(group, "user", principal.userId) && store.groups.hasMember(group, "bot", id);
+  const roomOwner = ({ principal }: FastifyRequest, id: string) => store.features.enabled("group-chat")
+    && principal.scopes.includes("groups") && store.access.isHuman(principal.userId)
+    && store.groups.get(id)?.ownerId === principal.userId && store.groups.hasMember(id, "user", principal.userId);
+  const mayManage = (request: FastifyRequest, source: MemorySource) =>
+    source.ownership !== "group" || (!!source.groupId && roomOwner(request, source.groupId));
+
+  if (store.features.enabled("group-chat") && memories.groupDecisions && memories.deleteMemoryIfVersion) {
+    const list = memories.groupDecisions.bind(memories);
+    const remove = memories.deleteMemoryIfVersion.bind(memories);
+    app.get<{ Params: { id: string } }>("/v1/groups/:id/decisions", async (request, reply) => {
+      const { id } = request.params;
+      if (!roomOwner(request, id)) return issue(reply, 404, "group_not_found");
+      return reply.header("Cache-Control", "no-store").send(list(id)
+        .filter(n => n.createdFrom.groupId === id && n.createdFrom.ownership === "group" && n.visibility === "shared"));
+    });
+    app.delete<{ Params: { id: string; decisionId: string }; Querystring: { expectedVersion?: string } }>(
+      "/v1/groups/:id/decisions/:decisionId", async (request, reply) => {
+        const { id, decisionId } = request.params;
+        if (!roomOwner(request, id)) return issue(reply, 404, "group_not_found");
+        const expected = request.query.expectedVersion;
+        if (typeof expected !== "string" || !/^[1-9]\d*$/.test(expected) || !Number.isSafeInteger(Number(expected))) {
+          return issue(reply, 400, "invalid_memory");
+        }
+        const note = list(id).find(n => n.id === decisionId && n.createdFrom.groupId === id
+          && n.createdFrom.ownership === "group" && n.visibility === "shared");
+        if (!note) return issue(reply, 404, "memory_not_found");
+        const removed = remove(note.botId, note.id, Number(expected), {
+          kind: "manual", groupId: id, userId: request.principal.userId, runId: null, actionId: null,
+        });
+        if (removed === "conflict") return issue(reply, 409, "memory_version_conflict");
+        return removed ? reply.code(204).send() : issue(reply, 404, "memory_not_found");
+      });
+  }
   const live = (id: string) => memories.iterateMemories?.(id) ?? memories.listMemories(id, Number.MAX_SAFE_INTEGER);
 
   function provenance(request: FastifyRequest, botId: string): MemorySource | undefined {
@@ -94,7 +127,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
   }
 
   app.get<{ Params: BotParams }>("/v1/bots/:id/memories", async (request, reply) =>
-    owner(request, request.params.id) ? memories.listMemories(request.params.id) : issue(reply, 404, "bot_not_found"));
+    owner(request, request.params.id) ? memories.listMemories(request.params.id).filter(n => mayManage(request, n.createdFrom)) : issue(reply, 404, "bot_not_found"));
 
   app.get<{ Params: BotParams }>("/v1/bots/:id/memories/export", async (request, reply) => {
     const { id } = request.params;
@@ -105,7 +138,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const page = memories.exportMemoryPage(id, cursor);
     if (page === "invalid") return issue(reply, 400, "invalid_memory_cursor");
     if (page === "conflict") return issue(reply, 409, "memory_export_changed");
-    return reply.header("Cache-Control", "no-store").send(page);
+    return reply.header("Cache-Control", "no-store").send({ ...page, notes: page.notes.filter(n => mayManage(request, n.createdFrom)) });
   });
 
   app.post<{ Params: BotParams }>("/v1/bots/:id/memories/import", async (request, reply) => {
@@ -181,6 +214,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
       || (!text && Object.keys(options).length === 0 && value(body, "fact") === undefined)) return issue(reply, 400, "invalid_memory");
     const note = memories.findMemories(id, memoryId).find(m => m.id === memoryId);
     if (!note) return issue(reply, 404, "memory_not_found");
+    if (!mayManage(request, note.createdFrom)) return issue(reply, 404, "memory_not_found");
     const group = note.createdFrom.groupId;
     if (group && (!member(request, id, group) || options.visibility === "private" || source.runId)) return issue(reply, 400, "invalid_memory");
     const previous = note.updatedFrom.fact ?? note.createdFrom.fact;
@@ -200,6 +234,8 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const { params: { id, memoryId }, principal, query } = request;
     if (!owner(request, id)) return issue(reply, 404, "bot_not_found");
     const source: MemorySource = { kind: "manual", userId: principal.userId, runId: null, actionId: null };
+    const original = memories.findMemories(id, memoryId).find(n => n.id === memoryId);
+    if (original && !mayManage(request, original.createdFrom)) return issue(reply, 404, "memory_not_found");
     const expected = query.expectedVersion;
     if (expected === undefined) {
       return memories.deleteMemory(id, memoryId, source) ? reply.code(204).send() : issue(reply, 404, "memory_not_found");
@@ -223,6 +259,6 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const { params: { id, memoryId } } = request;
     if (!owner(request, id)) return issue(reply, 404, "bot_not_found");
     const history = memories.memoryHistory(id, memoryId);
-    return history.length ? history : issue(reply, 404, "memory_not_found");
+    return history.length && mayManage(request, history[0].source) ? history : issue(reply, 404, "memory_not_found");
   });
 }

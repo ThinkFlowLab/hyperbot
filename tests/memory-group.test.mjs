@@ -2,10 +2,66 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/index.js";
+import { groupHits, resolveNote } from "../packages/execution/dist/group-memory.js";
+import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
 
 const { userId } = localAdmin;
+
+test("native peer search scopes grants before ranking and rechecks revisions at delivery", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const [a, b, botId] = ["A", "B", "Reader"].map(name => store.createBot(name, "Assist").id);
+  const [room, other] = ["one", "two"].map(name => store.groups.create(name, userId).id);
+  for (const id of [room, other]) for (const bot of [a, b, botId]) store.groups.addMember(id, "bot", bot);
+  const source = { kind: "manual", groupId: room, userId, runId: null, actionId: null };
+  const shared = { visibility: "shared" };
+  const target = store.addMemory(a, "Kestrel incident owner Dana", { ...shared, tags: ["helpdesk"] }, source);
+  const extra = store.addMemory(b, "Kestrel runbook in binder seven", shared, source);
+  store.addMemory(a, "Kestrel private");
+  store.addMemory(b, "Kestrel unscoped", shared);
+  store.addMemory(b, "Kestrel closed", shared, { ...source, fact: { key: "owner", state: "ended" } });
+  for (let i = 0; i < 145; i++) {
+    store.addMemory(a, "Kestrel incident owner other room " + i, shared, { ...source, groupId: other });
+    store.addMemory(b, "Filing request " + i, shared, source);
+  }
+  const retriever = new AgentCoreMemoryRecall({});
+  const { dispatch } = store.postGroup(room, "Kestrel", [botId], null, randomUUID(), localAdmin);
+  store.claim();
+  const scope = store.toolScope(dispatch.runs[0].id);
+  const lookup = (query, s = scope) => groupHits(store, store, retriever, s, query, t.signal);
+  const tool = new BotMemorySearch(store, store, retriever);
+  const offer = tool.definitions(scope).find(t => t.definition.name === "search_bot_memory");
+  const result = await tool.execute(offer, { query: "Kestrel" }, { ...scope, signal: t.signal });
+  assert.deepEqual(new Set(result.memoryReferences.map(r => r.text)), new Set([target.text, extra.text]));
+  assert.equal((await lookup("helpdesk"))[0].text, target.text);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, groupId: null }), []);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, userId: "unknown" }), []);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, triggerSource: "hook" }), []);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, hostExecution: {} }), []);
+  assert.deepEqual(store.listMemories(botId), []);
+  const ref = result.memoryReferences.find(r => r.text === target.text);
+  const validate = () => resolveNote(store, store, retriever, scope, ref.id);
+  assert.equal(validate().length, 1);
+  const pending = lookup("helpdesk");
+  store.groups.removeMember(room, "bot", a);
+  assert.deepEqual(await pending, []);
+  assert.deepEqual(validate(), []);
+  store.groups.addMember(room, "bot", a);
+  store.setMemoryEnabled(botId, false);
+  assert.deepEqual(validate(), []);
+  store.setMemoryEnabled(botId, true);
+  store.setMemoryEnabled(a, false);
+  assert.deepEqual(await lookup("helpdesk"), []);
+  store.setMemoryEnabled(a, true);
+  assert.equal(validate().length, 1);
+  store.updateMemory(a, target.id, { expectedVersion: 1, text: "Kestrel contact Morgan" }, source);
+  assert.deepEqual(validate(), []);
+  assert.equal((await lookup("Morgan"))[0].version, 2);
+  store.deleteMemory(a, target.id);
+  assert.deepEqual(await lookup("Morgan"), []);
+});
 
 test("ambiguous subsets abstain, shared subjects and exact broad queries remain searchable", async t => {
   const retriever = new AgentCoreMemoryRecall({});
