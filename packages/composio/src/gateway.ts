@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
 import { gmailSearchTool, requestConnectorTool, type ConnectorToolkit, type ToolDefinition } from "@hyperbot/contracts";
-import { ConnectorFailure, platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
+import { ToolNotDispatched, ConnectorFailure, platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
@@ -313,7 +313,32 @@ export class ComposioProvider implements ConnectorGateway {
     return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
   }
 
+  private readonly discovered = new Map<string, { expires: number; transport: ConnectorTransport; schema: object }>();
+
+  validateWrite(tool: BoundTool, input: Readonly<Record<string, unknown>>, scope: ToolScope) {
+    if (!tool.binding.startsWith("connected:")) return true;
+    const toolkit = this.store.connections.account(tool.binding.slice("connected:".length))?.toolkit;
+    const slug = input.slug;
+    if (!toolkit || typeof slug !== "string" || !slug.startsWith(toolkit.toUpperCase() + "_")
+      || tool.definition.name !== "use_" + toolkit + "_tool" || !isObject(input.arguments)) return false;
+    const link = this.connected(scope, toolkit);
+    const found = this.discovered.get(JSON.stringify([tool.binding, scope.botId, scope.appId, slug]));
+    return link?.binding === tool.binding && !link.manual.has(slug) && !!found && found.expires > Date.now()
+      && found.transport === this.transport && new Ajv({ strict: false }).validate(found.schema, input.arguments) === true;
+  }
+
   private async executeConnected(tool: BoundTool, input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    let dispatch;
+    try { dispatch = await this.prepareConnected(tool, input, context); }
+    catch (error) {
+      if (tool.definition.effect !== "write") throw error;
+      throw new ToolNotDispatched(JSON.stringify({ error: "tool_not_dispatched", next: "Refresh the action catalog and verify arguments." }));
+    }
+    // Preserve uncertain outcomes once execution has started.
+    return dispatch();
+  }
+
+  private async prepareConnected(tool: BoundTool, input: Record<string, unknown>, context: ToolContext): Promise<() => Promise<ToolResult>> {
     const toolkit = this.store.connections.account(tool.binding.slice("connected:".length))?.toolkit;
     if (!toolkit) throw new Error("Connected account unavailable");
     const [find, use] = actionTools(toolkit);
@@ -336,25 +361,35 @@ export class ComposioProvider implements ConnectorGateway {
     const allowed = () => !!load() && this.transport === transport;
     if (!direct) {
       const tools = (await this.toolkitTools(account)).filter(name => /^[A-Z][A-Z0-9_]{0,255}$/.test(name)
-        && !manual.has(name) && this.effect(toolkit, name) === "write");
+        && name.startsWith(toolkit.toUpperCase() + "_") && !manual.has(name) && this.effect(toolkit, name) === "write");
       if (!allowed()) throw new Error("Connected tool unavailable");
       if (definition === find) {
         const matches = matchTools(tools, String(input.query));
-        if (matches.length !== 1) return { content: JSON.stringify({ matches }) };
+        if (matches.length !== 1) return async () => ({ content: JSON.stringify({ matches }) });
         const schema = await transport.loadTool(matches[0]).catch(() => undefined);
         if (schema?.toolkit !== toolkit || !allowed()) throw new Error("Connected tool unavailable");
+        if (schema.parameters.type !== "object") throw new Error("Connected schema unavailable");
+        const key = JSON.stringify([tool.binding, context.botId, context.appId, matches[0]]);
+        this.discovered.set(key, { schema: structuredClone(schema.parameters), transport, expires: Date.now() + 300000 });
+        if (this.discovered.size > 128) this.discovered.delete(this.discovered.keys().next().value!);
         const content = JSON.stringify({ slug: matches[0], parameters: schema.parameters });
-        return { content: (transport.redact?.(content) ?? content).slice(0, 16000).toWellFormed() };
+        return async () => ({ content: (transport.redact?.(content) ?? content).slice(0, 16000).toWellFormed() });
       }
-      if (!tools.includes(slug) || !isObject(input.arguments)) throw new Error("Connected tool unavailable");
+      if (!tools.includes(slug) || !isObject(input.arguments)) {
+        this.discovered.delete(JSON.stringify([tool.binding, context.botId, context.appId, slug]));
+        throw new Error("Connected tool unavailable");
+      }
       input = input.arguments;
     }
     const schema = await transport.loadTool(slug).catch(() => undefined);
     if (schema?.toolkit !== account.toolkit || schema.parameters.type !== "object"
       || !new Ajv({ strict: false }).validate(schema.parameters, input) || !allowed()) throw new Error("Connected tool unavailable");
-    const text = await this.resultText(account, slug, input, context.signal, allowed);
-    if (!allowed()) throw new Error("Connection permission was removed");
-    return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
+    return async () => {
+      if (!allowed()) throw new ToolNotDispatched("Connected account unavailable.");
+      const text = await this.resultText(account, slug, input, context.signal, allowed);
+      if (!allowed()) throw new Error("Connection permission was removed");
+      return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
+    };
   }
 
   private async resultText(...args: Parameters<ConnectorTransport["execute"]>) {

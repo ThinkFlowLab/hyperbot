@@ -15,7 +15,7 @@ test("linking GitHub makes private reads available without catalog downloads or 
   const parameters = { owner: "org", repo: "example", pull_number: 14 };
   let toolkit = "github", callback, lists = 0, loads = 0, scope, remote;
   const write = "GITHUB_CREATE_AN_ISSUE";
-  let request = { name, parameters };
+  let request = { name, parameters }, removed = false, failAfterDispatch = false;
   const calls = [];
   const transport = {
     async resolveToolkitAuth() { return "ac_github"; },
@@ -28,7 +28,7 @@ test("linking GitHub makes private reads available without catalog downloads or 
     async disableAccount() {},
     async listToolkitTools(app) {
       lists++;
-      return app === "slack" ? ["SLACK_SEND_MESSAGE"] : [name, write, "GITHUB_CREATE_AN_ISSUE_COMMENT"];
+      return app === "slack" ? ["SLACK_SEND_MESSAGE"] : removed ? [] : [name, write, "GITHUB_CREATE_AN_ISSUE_COMMENT", "SLACK_SEND_MESSAGE"];
     },
     async loadTool() {
       loads++;
@@ -37,6 +37,7 @@ test("linking GitHub makes private reads available without catalog downloads or 
     async execute(account, slug, input, signal, allowed) {
       assert(allowed());
       calls.push([account.remoteId, slug, input]);
+      if (failAfterDispatch) throw Error("offline");
       return "Fixture PR";
     },
   };
@@ -125,13 +126,33 @@ test("linking GitHub makes private reads available without catalog downloads or 
     await client.resolveAction(action.id, { decision: "approve" });
     await client.waitForRun(action.runId, undefined, AbortSignal.timeout(5000));
   }
-  await approve(await propose(name)); // Removed private grant cannot be bypassed.
-  await approve(await propose("SLACK_SEND_MESSAGE"));
+  for (const [slug, input] of [[name, args], ["SLACK_SEND_MESSAGE", args], ["GET_REPOSITORY_CONTENT", args],
+    ["GITHUB_UNKNOWN_ACTION", args], ["GITHUB_CREATE_AN_ISSUE_COMMENT", args], [write, { ...args, repo: 42 }]]) {
+    request = { name: "use_github_tool", parameters: { slug, arguments: input } };
+    assert.equal(JSON.parse(await ask()).error, "tool_not_dispatched");
+    assert.deepEqual(await client.listActions(), []);
+  }
+  const stale = await propose(write);
+  removed = true;
+  await approve(stale);
+  assert.equal(JSON.parse((await client.getRun(stale.runId)).output).error, "tool_not_dispatched");
+  removed = false;
+  assert.equal(JSON.parse(await ask()).error, "tool_not_dispatched");
+  request = { name: "find_github_tools", parameters: { query: write } };
+  assert.equal(JSON.parse(await ask()).slug, write);
   const valid = await propose(write);
   assert.equal(calls.length, 1);
   await approve(valid);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], [calls[0][0], write, args]);
+  failAfterDispatch = true;
+  const unknown = await propose(write);
+  await client.resolveAction(unknown.id, { decision: "approve" });
+  const result = await client.waitForRun(unknown.runId, undefined, AbortSignal.timeout(5000));
+  assert.equal(result.state, "interrupted");
+  assert.equal(result.error, "tool_outcome_unknown");
+  assert.equal(calls.length, 3);
+  failAfterDispatch = false;
   const pending = await propose(write);
   await client.revokeConnection(id);
   await assert.rejects(approve(pending));
@@ -140,5 +161,5 @@ test("linking GitHub makes private reads available without catalog downloads or 
   request = { name: "find_slack_tools", parameters: { query: "send message" } };
   assert.equal(JSON.parse(await ask()).slug, "SLACK_SEND_MESSAGE");
   assert.deepEqual(reads({}), []);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
