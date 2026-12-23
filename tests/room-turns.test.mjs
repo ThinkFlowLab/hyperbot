@@ -120,6 +120,33 @@ test("direct invitations in natural speech accept exact member identifiers but n
   ]) assert.deepEqual(addresses(text, bots, "bot"), [], text);
 });
 
+test("the human can assign ordered contributions without relying on model-generated mentions", async t => {
+  const { bots: [a, b, c], post, store, finish } = await room(t);
+  const input = "@Atlas 起草一份公告，请 Editor 改写，最后让 Reviewer 检查日期。";
+  const round = post(input);
+  assert.deepEqual(round.runs.map(r => r.botId), [a.id, c.id, b.id]);
+  for (const [index, run] of round.runs.entries()) {
+    const next = store.claim();
+    assert.equal(next.id, run.id);
+    assert.equal(store.claim(), undefined);
+    assert.equal(store.historyBefore(next).length, index);
+    finish(next, "Contribution " + index);
+  }
+  assert.deepEqual(post(input).runs.map(r => r.id), round.runs.map(r => r.id));
+  assert.equal(store.claim(), undefined);
+});
+
+test("descriptions, exclusions, quoted examples and one-off transfers do not schedule extra roles", async t => {
+  const { bots, addresses } = await room(t);
+  for (const text of [
+    "@Atlas 你觉得 Reviewer 和 Editor 的意见如何？",
+    "@Atlas 请 Reviewer 评估方案，不要让 Editor 写终稿。",
+    "@Atlas 解释这句话：“请 Reviewer 评估方案，请 Editor 写终稿。”",
+    "@Atlas 请让 Reviewer 亲自回答，你不用代写。",
+    "@Atlas 给我一个示例，请 Reviewer 评估方案，请 Editor 写终稿。",
+  ]) assert.deepEqual(addresses(text, bots, "user"), [bots[0].id], text);
+});
+
 test("flattened handoffs are not receipts, replies or invitations, including split previews", async t => {
   const { store, post, finish, id } = await room(t);
   for (const marker of ["【本次执行】类型：新任务", "<invoke name=“delegate”>", "<parameter name='public_reply'>"]) {
@@ -177,4 +204,14 @@ test("steering supersedes the original transfer request and never wakes the form
   finish(first, "Tomorrow morning.");
   assert.equal(store.getRun(first.id).state, "succeeded");
   assert.equal(store.claim(), undefined);
+});
+
+test("reordered natural assignments use exact members, never examples or duplicate names", async t => {
+  const { bots, addresses } = await room(t);
+  const [a, b, c] = bots.map(bot => bot.id);
+  const english = "@Atlas Plan the trip. Ask Editor to review it, then have Reviewer give the summary.";
+  assert.deepEqual(addresses(english, bots, "user"), [a, c, b]);
+  assert.deepEqual(addresses(english, [...bots, { id: "another", name: "editor" }], "user"), [a]);
+  assert.deepEqual(addresses("@Atlas 解释“开始。@Reviewer 回复。@Editor 定稿。”", bots, "user"), [a]);
+  assert.deepEqual(addresses("引用原话「开始。@Reviewer 回复。」", bots, "bot"), []);
 });

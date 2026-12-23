@@ -938,3 +938,10 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 }
 .nav-item[data-activity="failed"]::after { background: var(--bot-rose); }
 .nav-item[data-activity="working"]::after { background: var(--bot-mint); }
+
+.room-activity { color: var(--muted); font-size: .76rem; margin-top: 2px; }
+.room-activity > summary { cursor: pointer; overflow-wrap: anywhere; padding: 3px 4px; }
+.room-activity > summary:hover, .room-activity > summary:focus-visible { color: var(--accent); }
+.room-activity .run-card { color: var(--ink); }
+.mention-list .handoff-select { flex-wrap: wrap; }
+.mention-list .handoff-select select { max-width: 100%; }

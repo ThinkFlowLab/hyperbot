@@ -1,3 +1,4 @@
+import { orderedSpeakers } from "./room-turn.js";
 import type { MessageRouter } from "@hyperbot/core";
 
 const separator = /^(?:$|[\s,，、:：!?！？。.;；])/u;
@@ -48,6 +49,13 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
     const input = text.trim().toLowerCase();
     const found = names.filter(({ name }) => input.startsWith(name) && /^[,，:：]/u.test(input.slice(name.length)));
     if (found.length === 1) ids.add(found[0]!.id);
+  }
+  if (author === "user" && ids.size === 1) {
+    const [first] = ids;
+    const leader = names.find(member => member.id === first);
+    if (leader && prose.trimStart().toLowerCase().replace(/^[@＠]/u, "").startsWith(leader.name)) {
+      return orderedSpeakers(addressedText, names, first);
+    }
   }
   return [...ids].slice(0, 8);
 };

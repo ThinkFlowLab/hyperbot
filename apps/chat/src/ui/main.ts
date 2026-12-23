@@ -538,7 +538,9 @@ function drawWorkspace(current: Thread) {
     }
     if (sendsMessage(event) && !$<HTMLButtonElement>("#send-message").disabled) {
       event.preventDefault();
-      composer.requestSubmit();
+      const steer = $<HTMLButtonElement>("#steer-message", composer);
+      const adjust = !steer.disabled && singleGroupSpeaker(current);
+      composer.requestSubmit(adjust ? steer : undefined);
     }
   };
 }
@@ -602,9 +604,9 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   field.addEventListener("input", event => {
     close();
     const prefix = field.value.slice(0, field.selectionStart);
-    const token = /(?:^|\s)@([^\s@]*)$/u.exec(prefix);
+    const token = /(?:^|[\s，、,：:。！？])[@＠]([^\s@＠]*)$/u.exec(prefix);
     if (!token || (event instanceof InputEvent && event.isComposing)) return;
-    start = prefix.lastIndexOf("@");
+    start = Math.max(prefix.lastIndexOf("@"), prefix.lastIndexOf("＠"));
     choices = current.members.filter(m => m.kind === "bot" && m.name.toLowerCase().includes(token[1]!.toLowerCase()));
     if (!choices.length) return;
     const manual = document.querySelector<HTMLDetailsElement>("#mentions");
@@ -647,10 +649,10 @@ function drawMentions(current: Thread) {
   node.innerHTML = `<details id="mentions" ${wasOpen ? "open" : ""}><summary>@ Mentions${currentItems.length ? ` · ${currentItems.length}` : ""}</summary>
     <fieldset class="mention-list"><legend>Choose bots to respond</legend>${items.map((item) =>
       `<label><input type="checkbox" value="${h(item.id)}" ${current.mentions.has(item.id) ? "checked" : ""}> ${h(item.name)}</label>`).join("")}
-    <button type="button" data-cmd="done-mentions">Done</button></fieldset></details>
     ${canHandoff ? `<label class="handoff-select">Handoff Bot <select id="handoff"><option value="">None</option>${choiceOptions(items
       .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}
-    ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name }) => `@${h(name)}`).join(" ")}</span>` : ""}`;
+    <button type="button" data-cmd="done-mentions">Done</button></fieldset></details>
+    ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name }) => `@${h(name)}`).join(" ")}${current.handoff ? ` → ${h(nameOf(current.handoff))}` : ""}</span>` : ""}`;
   if (popup) node.prepend(popup);
   for (const box of node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
     box.onchange = () => {
@@ -664,8 +666,18 @@ function drawMentions(current: Thread) {
   const handoff = node.querySelector<HTMLSelectElement>("#handoff");
   if (handoff) {
     handoff.value = current.handoff;
-    handoff.onchange = () => { current.handoff = handoff.value; updateSendButton(current); };
+    handoff.onchange = () => {
+      current.handoff = handoff.value;
+      drawMentions(current);
+      updateSendButton(current);
+      node.querySelector<HTMLSelectElement>("#handoff")?.focus();
+    };
   }
+}
+
+function singleGroupSpeaker(current: Thread) {
+  return current.kind === "group" && [...current.runs.values()].filter(run => run.state === "running"
+    && !run.triggerSource && (!current.mentions.size || current.mentions.has(run.botId))).length === 1;
 }
 
 function updateSendButton(current: Thread) {
@@ -684,7 +696,8 @@ function updateSendButton(current: Thread) {
   if (label.textContent !== action) label.textContent = action;
   steer.hidden = !active || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
-  const placeholder = !steer.hidden ? "Steer this task or send a follow-up" : current.kind === "bot" ? "Message " + current.name : "Message the group";
+  const placeholder = steer.hidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
+    : singleGroupSpeaker(current) ? "Enter to steer · @ another Bot to switch" : "Steer this task or send a follow-up";
   if (field.placeholder !== placeholder) field.placeholder = placeholder;
   send.disabled = field.disabled
     || composer.getAttribute("aria-busy") === "true" || (!field.value.trim() && !current.references.size);
@@ -727,14 +740,14 @@ async function send(current: Thread, steerIfActive: boolean) {
   const replyToMessageId = current.quote?.messageId;
   const artifactIds = [...current.references.keys()];
   const mentionedBotIds = [...current.mentions];
-  if (!steerIfActive && current.kind === "group" && !mentionedBotIds.length && !replyToMessageId) {
+  if (!steerIfActive && current.kind === "group" && !mentionedBotIds.length && !replyToMessageId && !/[@＠]|^[^,，:：\s]+[,，:：]/u.test(input)) {
     const active = new Set([...current.runs.values()].filter(run => !isDone(run.state) && !run.triggerSource)
       .map(run => run.botId));
     if (active.size === 1) mentionedBotIds.push(...active);
   }
   const handoffBotId = current.handoff || undefined;
   const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input,
-    [...mentionedBotIds].sort(), handoffBotId, replyToMessageId, [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : [])]);
+    mentionedBotIds, handoffBotId, replyToMessageId, [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : [])]);
   if (current !== thread) return;
   const { key } = pending;
   if (current.kind === "bot" && current.conversationId) {
@@ -1426,6 +1439,7 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
     const source = current.source.get(run.id);
     if (source) byMessage.set(source, [...(byMessage.get(source) ?? []), run]);
   }
+  let latestUser: string | undefined;
   return [...messages].sort((a, b) => a.at.localeCompare(b.at)).map((message) => {
     const mine = message.authorKind === "user" && message.authorId === overview.user.id;
     const mentions = message.mentionedBotIds.map((id) => `@${h(nameOf(id))}`).join(" ");
@@ -1433,7 +1447,13 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
     const origin = message.authorKind === "bot" && message.runId
       ? threadMessage(current, current.source.get(message.runId) ?? "") : undefined;
     if (isHidden(message)) return "";
-    const quote = message.replyTo ?? (origin && { messageId: origin.id, authorName: origin.authorName, text: origin.text });
+    if (message.authorKind === "user") latestUser = message.id;
+    const reference = message.replyTo ?? (origin && { messageId: origin.id, authorName: origin.authorName, text: origin.text });
+    const quote = message.authorKind === "bot" && reference?.messageId === latestUser ? undefined : reference;
+    const cards = runs.map(run => runCard(current, run, mine)).join("");
+    const compact = runs.length && runs.every(run => run.state === "succeeded"
+      && !current.artifacts.get(run.id)?.length && !current.pendingDeliveries.get(run.id)?.length
+      && !run.teamProgress && !inbox.some(item => item.runId === run.id));
     return `<article class="turn"><div class="line ${mine ? "own" : "answer"}">
       ${mine ? "" : avatar(message.authorName, message.authorKind, memberAvatarUrl(current, message.authorId))}
       <div ${messageAnchor(message)}><div class="byline"><strong>${h(message.authorName)}</strong>
@@ -1445,7 +1465,9 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
         ${quoteAction(message, mine, copyAction(`message:${message.id}`, shownText(message, message.text)))}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
-        ${runs.map((run) => runCard(current, run, mine)).join("")}</div></div></article>`;
+        ${compact ? `<details class="room-activity" data-sources="activity-${h(message.id)}">
+          <summary>Activity${runs.length > 1 ? ` · ${runs.map(run => h(nameOf(run.botId))).join(" → ")}` : ""}</summary>
+          ${cards}</details>` : cards}</div></div></article>`;
   }).join("");
 }
 
