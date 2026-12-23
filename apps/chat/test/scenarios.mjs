@@ -1185,7 +1185,7 @@ scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app s
   const panel = await sheet(page, "Chat settings", "Chat settings");
   assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
   const icons = panel.locator("nav svg");
-  assert.equal(await icons.count(), 3);
+  assert.equal(await icons.count(), 4);
   const centers = () => icons.evaluateAll(list => list.map(icon => icon.getBoundingClientRect().left));
   const initial = await centers();
   await button(panel, "Workspace").click();

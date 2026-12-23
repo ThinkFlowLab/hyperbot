@@ -135,6 +135,10 @@ returnComputer(botId: string, leaseToken: string): Promise<void>;
 
 ```ts
 listActions(runId?: string, signal?: AbortSignal): Promise<ActionRequest[]>;
+approvalSettings(botId: string, actionId?: string): Promise<ApprovalSettings>;
+setApprovalMode(botId: string, mode: ApprovalSettings["mode"]): Promise<void>;
+saveApprovalRule(botId: string, actionId: string, fingerprint: string, effect: ApprovalRule["effect"]): Promise<ApprovalRule>;
+removeApprovalRule(botId: string, id: string): Promise<void>;
 actionInbox(): Promise<ActionInboxSnapshot>;
 actionEvents(cursor?: number, signal?: AbortSignal): AsyncGenerator<ActionInboxEvent>;
 resolveAction(id: string, resolution: ActionSubmission, signal?: AbortSignal): Promise<ActionRequest>;

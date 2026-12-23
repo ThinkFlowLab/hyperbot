@@ -296,6 +296,10 @@ For a sequence of three or more named speakers, start with a direct address and 
 
 For an unaddressed message, the router prefers the Bot whose reply was quoted, then the most recent active Bot that replied, then the first remaining Bot. Short replies such as "yes" continue the preceding offer. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
 
+In the default application profile, a human can request contributions from the room without naming anyone. For an unaddressed, unquoted message in a group with two to eight Bots, the first speaker can make one additional, metered model call to decide whether the whole room should participate. This requires an eligible handoff roster. The decision uses the room name, public Bot names, up to eight recent public messages and the current request with quoted text and code removed. It does not use private Bot instructions or notes. Requests over 8,000 characters after filtering skip the decision.
+
+Only a high-confidence whole-room choice schedules additional public turns automatically. A four-second timeout, an invalid response or an insufficient model budget leaves the initial speaker in place. The host waits for a published reply, checks the original roster against current permissions and suppresses automatic expansion after steering or a delegation attempt. Each participant responds to the human request with preceding contributions in context. A Bot can still invite a specific teammate or transfer a task. The initial dispatch does not include subsequent turns.
+
 A Bot can ask a teammate to join by starting a new line in its public reply with `@Name` and a question. The default router also accepts direct invitations such as `请 @Name 回复` or an invitation following Chinese sentence punctuation. The host checks group membership and handoff policy. Each Bot takes at most one turn per human message. Bot broadcasts, code blocks and quoted lines do not start a relay. Speakers see public replies to that same message, without importing unrelated later turns. An invitation conveys no private notes, file grants or approvals. Use `groupChat` or the group event stream to observe these later turns. Replaying a submission returns only the initial runs.
 
 Short confirmations can refer to an adjacent question from the same Bot to the same person. They never approve tools. When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
@@ -304,7 +308,7 @@ A profile extension can replace the policy through `groupServices.router`. Its o
 
 In a human-started group chat, asking one Bot to hand the conversation to a teammate by name can also create a handoff. The active Bot's `delegate` tool lists eligible teammates from the group. The selected Bot replies under its own identity.
 
-The handing-off Bot can send a user-visible draft through `public_reply` before its teammate replies. The handoff summary stays internal. Bots already assigned to answer the same group message are excluded from automatic delegation.
+The handing-off Bot can send a user-visible draft through `public_reply` before its teammate replies. The receiving Bot can read that published draft separately from the internal handoff summary. Bots already assigned to answer the same group message are excluded from automatic delegation.
 
 Private Bot replies may include `sourceArtifactIds`, a subset of the message's attachment IDs produced by batch webpage reads. Chat groups these under **Sources**. Downloads, references and access checks are unchanged. Clients can display all attachments when this field is absent.
 
@@ -331,6 +335,12 @@ for await (const event of client.actionEvents(inbox.eventCursor, signal)) {
   console.log(event.type);
 }
 ```
+
+### Private approval rules
+
+A direct human owner with Bot access can call `GET /v1/bots/:id/approval-rules` (`approvalSettings`). Add `?actionId=...` to inspect a pending plan. Only an installed reviewer can return a candidate. A registered application needs an explicitly bound host plan and can only manage its own settings. The permissions snapshot includes `approvalSettings` for configured Bots. Pending actions include `approvalPlan` only for eligible calls in the same scope. Use `PUT` with `mode` set to `manual` or `auto_review` (`setApprovalMode`). An unavailable reviewer rejects auto-review with `409 review_unavailable`.
+
+Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `effect` of `ask_first` or `never_ask` (`saveApprovalRule`). The server recomputes the plan, rejects stale matches with `409 approval_plan_changed` and returns the existing rule on duplicate requests. A rule applies to future calls. Resolve the current action separately. Use `DELETE /v1/bots/:id/approval-rules/:rule` (`removeApprovalRule`) to revoke a rule. Removing a Never ask grant restores manual review for unmatched calls.
 
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
 

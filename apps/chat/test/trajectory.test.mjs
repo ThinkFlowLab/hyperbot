@@ -216,6 +216,7 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
 
   // 2. Open opt-in Trajectory dialog from settings
   await settings.click();
+  const response = page.waitForResponse(r => r.url().includes("/api/trajectory?"));
   await trajectory.click();
   const dialog = page.getByRole("dialog", { name: "Trajectory" });
   await dialog.waitFor();
@@ -231,11 +232,15 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
     await chip.waitFor();
   }
 
-  // Toggle "Slow (>10s)" filter -> narrows down to slowRun
+  // The live run can cross 10s while navigating. Compare the exact IDs against this report.
+  const snapshot = await (await response).json();
+  const expected = snapshot.runs.filter(run => run.durationMs > 10_000).map(run => run.runId).sort();
+  assert(expected.includes(slowRun.id));
+  assert(!expected.includes(fastRun.id));
   const slowChip = dialog.locator('[data-traj-filter="slow"]');
   await slowChip.click();
   assert.equal(await slowChip.getAttribute("aria-pressed"), "true");
-  assert.equal(await dialog.locator(".trajectory-run").count(), 1);
+  assert.deepEqual(await dialog.locator(".trajectory-run").evaluateAll(rows => rows.map(row => row.dataset.trajRun).sort()), expected);
   assert.equal(await dialog.locator(`.trajectory-run[data-traj-run="${slowRun.id}"]`).count(), 1);
 
   // Combine with "Loops (>6 tools)" and "Compaction" -> still matches slowRun

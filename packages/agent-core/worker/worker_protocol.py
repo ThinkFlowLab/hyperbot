@@ -531,7 +531,7 @@ class HostRead(ProtocolModel):
 class HostAdmit(ProtocolModel):
     operation: Literal["admit"]
     modelCallId: HostIdentifier
-    auxiliary: Literal["reply_opening"] | None = None
+    auxiliary: Literal["reply_opening", "room_routing"] | None = None
 
 
 class PrefixShape(ProtocolModel):
@@ -670,7 +670,15 @@ class HostGroupMessage(ProtocolModel):
     runId: HostIdentifier | None
 
 
+class HostOpenFloor(ProtocolModel):
+    members: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=2, max_length=8)
+    text: str = Field(min_length=1, max_length=8000)
+
+
 class HostGroupContext(ProtocolModel):
+    openFloor: HostOpenFloor | None = None
+    speakerNames: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=8)
+    publicDraft: str | None = Field(default=None, max_length=12_000)
     groupId: HostIdentifier
     name: str = Field(min_length=1, max_length=100)
     source: HostGroupMessage

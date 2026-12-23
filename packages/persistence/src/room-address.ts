@@ -13,8 +13,7 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
   const ids = new Set<string>();
   const names = members.map(({ id, name }) => ({ id, name: name.trim().toLowerCase() }))
     .filter(({ name }) => name).sort((a, b) => b.name.length - a.name.length);
-  const prose = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, " ");
-  const addressedText = prose.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, " ");
+  const { prose, addressedText } = roomProse(text);
   for (const line of addressedText.split("\n")) {
     if (/^\s*>|^ {4}/.test(line)) continue;
     const input = line.trim().toLowerCase();
@@ -59,3 +58,15 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
   }
   return [...ids].slice(0, 8);
 };
+
+// Keep quoted speech and code out of the audience decision. The speaker
+// still receives the original message, including any material to discuss.
+function roomProse(text: string) {
+  const prose = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, " ");
+  const addressedText = prose.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, " ");
+  return { prose, addressedText };
+}
+
+export function routingText(text: string): string {
+  return roomProse(text).addressedText.split("\n").filter(line => !/^\s*>|^ {4}/.test(line)).join("\n").trim();
+}

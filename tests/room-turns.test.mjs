@@ -215,3 +215,61 @@ test("reordered natural assignments use exact members, never examples or duplica
   assert.deepEqual(addresses("@Atlas 解释“开始。@Reviewer 回复。@Editor 定稿。”", bots, "user"), [a]);
   assert.deepEqual(addresses("引用原话「开始。@Reviewer 回复。」", bots, "bot"), []);
 });
+
+function chooseRoom(store, run, eligible) {
+  assert(store.saveRunContext(run, { fragments: [] }));
+  const delegate = { name: "delegate", effect: "handoff", parameters: { properties: { bot_id: { enum: eligible } } } };
+  store.rememberNativeRequest(run, { request: { input: run.input, tools: [delegate] }, toolBindings: { delegate: "handoff:group" } });
+  const key = `pa:${run.botId}:${store.nativeAgentSessionId(run)}:hyperbot_room`;
+  store.agentStateOperation(run, { operation: "put", key, data: { encoding: "text", data: "all" } });
+  return store.agentStateOperation(run, { operation: "group" });
+}
+
+test("an open turn keeps the first speaker, uses the frozen roster and waits for publication", async t => {
+  const { post, store, id, bots: [a, b, c], finish } = await room(t);
+  post("@Reviewer introduce the topic");
+  finish(store.claim(), "The topic is the new site.");
+  const text = 'Compare "quoted" options.\n> quoted line\n`example`';
+  const turn = post(text);
+  const first = store.claim();
+  assert.equal(first.botId, b.id);
+  const context = chooseRoom(store, first, [a.id, c.id]);
+  assert.equal(context.source.text, text);
+  assert.deepEqual(context.openFloor.members, [a.name, b.name, c.name]);
+  assert.equal(context.openFloor.text.trim(), "Compare   options.");
+  const late = store.createBot("Late", "Join later.");
+  store.groups.addMember(id, "bot", late.id);
+  assert.equal(store.claim(), undefined);
+  finish(first, "My contribution.\n@Atlas What do you think?");
+  for (const bot of [a, c]) {
+    const next = store.claim();
+    assert.equal(next.botId, bot.id);
+    assert.equal(store.claim(), undefined);
+    finish(next, "My view as " + bot.name);
+  }
+  assert.deepEqual(post(text).runs.map(r => r.id), turn.runs.map(r => r.id));
+  assert.equal(store.claim(), undefined);
+});
+
+test("collective advice cannot override a directed turn, a quote or revoked handoff access", async t => {
+  let allow = true;
+  const { post, store, id, bots: [a, b], finish } = await room(t, { allows: () => allow });
+  post("@Atlas initial");
+  const directed = store.claim();
+  assert.equal(chooseRoom(store, directed, [b.id]).openFloor, undefined);
+  finish(directed, "One response.");
+  assert.equal(store.claim(), undefined);
+  const reply = store.groupChatPage(id).messages.at(-1);
+  post("Expand on that.", "quote", reply.id);
+  const quoted = store.claim();
+  assert.equal(quoted.botId, a.id);
+  assert.equal(chooseRoom(store, quoted, [b.id]).openFloor, undefined);
+  finish(quoted, "Second response.");
+  assert.equal(store.claim(), undefined);
+  post("Open the floor");
+  const lead = store.claim();
+  chooseRoom(store, lead, [b.id]);
+  allow = false;
+  finish(lead, "My part.");
+  assert.equal(store.claim(), undefined);
+});
