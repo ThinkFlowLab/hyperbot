@@ -218,7 +218,8 @@ export class ComposioProvider implements ConnectorGateway {
       const link = this.connected(scope, toolkit, active);
       if (!link) continue;
       const offers = actionTools(toolkit);
-      if (toolkit === "github") offers.push(...githubLookups.filter(tool => !link.manual.has(tool.name)));
+      if (toolkit === "github") offers.push(...githubLookups.filter(tool => !link.manual.has(tool.name)
+        || link.superseded.has(tool.name)));
       for (const definition of offers) tools.push({ binding: link.binding,
         definition: { ...definition, version: this.executionVersion(definition.version) } });
     }
@@ -239,7 +240,8 @@ export class ComposioProvider implements ConnectorGateway {
     const account = id && this.store.connections.account(id);
     if (!account || account.userId !== scope.userId || account.status !== "active") return;
     return { account, binding: "connected:" + account.id,
-      manual: this.store.connections.privateToolHistory(account.id, scope.botId) };
+      manual: this.store.connections.privateToolHistory(account.id, scope.botId),
+      superseded: toolkit === "github" ? this.supersededLegacyReads(account, scope.botId) : new Set<string>() };
   }
 
   canSearchGmail(scope: ToolScope): boolean {
@@ -358,7 +360,8 @@ export class ComposioProvider implements ConnectorGateway {
       if (!scope || scope.userId !== context.userId || scope.appId !== context.appId || scope.botId !== context.botId
         || scope.conversationId !== context.conversationId || !this.canRequestConnector(context)) return;
       const link = this.connected(scope, toolkit);
-      return link && link.binding === tool.binding && !link.manual.has(slug) ? link : undefined;
+      return link && link.binding === tool.binding && (!link.manual.has(slug)
+        || (!!direct && link.superseded.has(slug))) ? link : undefined;
     };
     const link = load();
     if (!link || !definition || definition.effect !== tool.definition.effect
@@ -369,7 +372,7 @@ export class ComposioProvider implements ConnectorGateway {
     const allowed = () => !!load() && this.transport === transport;
     if (!direct) {
       const tools = (await this.toolkitTools(account)).filter(name => /^[A-Z][A-Z0-9_]{0,255}$/.test(name)
-        && name.startsWith(toolkit.toUpperCase() + "_") && !manual.has(name));
+        && name.startsWith(toolkit.toUpperCase() + "_") && (!manual.has(name) || link.superseded.has(name)));
       if (!allowed()) throw new Error("Connected tool unavailable");
       if (definition === find) {
         const query = String(input.query).trim();
@@ -440,10 +443,31 @@ export class ComposioProvider implements ConnectorGateway {
       : schemaVersion;
   }
 
+  // Earlier discovery mode saved GitHub lookups as writes. Such an enabled, unrestricted private grant
+  // would shadow the built-in read shortcut, so the shortcut replaces it. Fixed arguments and revocation
+  // keep their manual precedence. Outside automatic private access the grant stays a write.
+  private supersededLegacyReads(account: AccountRecord, botId: string): Set<string> {
+    const superseded = new Set<string>();
+    if (account.toolkit !== "github" || this.policy.has("github")) return superseded;
+    for (const grant of this.store.connections.privateToolGrants(account.id, botId)) {
+      if (grant.enabled && grant.effect === "write" && githubReads.has(grant.tool)
+        && !Object.keys(grant.fixedArguments).length) superseded.add(grant.tool);
+    }
+    return superseded;
+  }
+
   private visibleGrants(scope: ToolScope): GrantRecord[] {
     if (!this.store.access.canUse(scope, "connections")) return [];
+    const automatic = new Map<string, Set<string>>();
     return this.store.connections.scopedGrants(scope).filter((grant) => {
       const account = this.store.connections.account(grant.connectionId)!;
+      if (grant.groupId === null && grant.effect === "write") {
+        const link = this.connected(scope, account.toolkit);
+        if (link?.account.id === account.id) {
+          if (!automatic.has(account.id)) automatic.set(account.id, link.superseded);
+          if (automatic.get(account.id)!.has(grant.tool)) return false;
+        }
+      }
       const current = this.effect(account.toolkit, grant.tool);
       // A pre-upgrade discovery grant keeps its original write and owner restrictions.
       const legacy = current === "read" && grant.effect === "write" && !this.policy.has(account.toolkit);
