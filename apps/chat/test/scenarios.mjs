@@ -1109,3 +1109,22 @@ scenario("88-project-key", "Local setup verifies the project key and opens apps 
   await button(page, "Connected apps").click();
   await appRow(panel, "github").waitFor();
 }, { ...narrow, saveProjectKey: async key => key === "synthetic-invalid" ? "rejected" : assert.equal(key, "synthetic-key-for-this-test") });
+
+scenario("89-handoff-error", "A receiver failure is reported once and both file panels stay accessible", async (page, { sdk, group, atlas, quill }) => {
+  const { runs: [parent] } = await sdk.postGroupMessage(group.id, {
+    input: "Review this and hand it off", mentionedBotIds: [atlas.id], handoffBotId: quill.id,
+  }, randomUUID());
+  const done = await sdk.waitForRun(parent.id, undefined, AbortSignal.timeout(6000));
+  assert.equal(done.state, "failed");
+  assert.ok(done.childRunId);
+  await select(page, "Editorial team");
+  const source = page.locator(`[data-run-id="${parent.id}"]`);
+  const target = page.locator(`[data-run-id="${done.childRunId}"]`);
+  await text(source, "Handed off").waitFor();
+  await text(source, /To Quill/).waitFor();
+  await target.locator('[data-state="failed"]').waitFor();
+  assert.equal(await source.locator('[data-state="failed"]').count(), 0);
+  assert.equal(await source.locator("p.muted").count(), 0);
+  assert.equal(await target.locator("p.muted").count(), 1);
+  for (const card of [source, target]) await button(card, "Files").waitFor();
+}, { group: true, members: true, failReceiver: true, screenshot: true });
