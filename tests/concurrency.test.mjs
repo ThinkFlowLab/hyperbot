@@ -167,7 +167,8 @@ test("Agent Core models overlap across Bots at the configured limit and preserve
   assert.equal(seenA.completed, false);
   assert.equal((await client.getRun(third.id)).state, "running");
   const followCall = await waitFor(() => requests.get("follow Alpha:Alpha")?.[0], "Alpha's next group message to acquire its lane");
-  assert(followCall.messages.some(({ role, content }) => role === "user" && content.includes("Public context") && content.includes("：parallel")));
+  const history = followCall.messages.filter(m => m.role === "user").map(m => m.content).join("\n");
+  assert.match(history, /Public context[\s\S]*：parallel/);
   gates.get("third:Gamma").resolve();
   const done = (id) => client.waitForRun(id, undefined, AbortSignal.timeout(8_000));
   assert.equal((await done(follower.id)).state, "succeeded");

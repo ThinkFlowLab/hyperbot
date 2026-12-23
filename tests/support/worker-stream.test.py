@@ -85,27 +85,23 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 await ReplyPacingRail(context, {"deep": True}).before_invoke(None)
                 factory.assert_not_called()
 
-    def test_group_confirmation_requires_an_adjacent_exchange_with_the_same_human_and_bot(self):
-        from conversation_followup import confirms_offer, adjacent_group_exchange
+    def test_private_context_preserves_roles_and_does_not_decide_the_reply(self):
+        import json
+        from history_prefix import history_messages
         from types import SimpleNamespace
-        request = SimpleNamespace(input="好，继续", bot=SimpleNamespace(id="b"), handoff=None,
-                                  triggerSource=None, quotedMessage=None, inputArtifacts=[])
-        previous = {"authorKind": "user", "authorId": "h", "text": "Draft the release post."}
-        offer = {"authorKind": "bot", "authorId": "b", "text": "Shall I write it? **Ready when you are.**"}
-        snapshot = {"source": {"authorId": "h"}, "messages": [previous, offer]}
-        exchange = adjacent_group_exchange(request, snapshot)
-        for phrase in ("好，继续", "可以，请继续", "yes, go ahead", "好啊", "ok"):
-            self.assertTrue(confirms_offer(phrase, exchange))
-        for phrase in ("好，先不要继续", "no", "ok, stop", "好，继续吗？"):
-            self.assertFalse(confirms_offer(phrase, exchange))
-        self.assertEqual(adjacent_group_exchange(request, snapshot)["human_request"], previous["text"])
-        self.assertFalse(confirms_offer("yes", {"your_last_reply": "Thanks!"}))
-        request.input = "好啊"
-        for messages in ([previous], [dict(previous, authorId="other"), offer],
-                         [previous, dict(offer, authorId="other")]):
-            self.assertIsNone(adjacent_group_exchange(request, dict(snapshot, messages=messages)))
-        request.quotedMessage = "different question"
-        self.assertIsNone(adjacent_group_exchange(request, snapshot))
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        turns = [dict(input="Start a plan", output="Would you like me to submit it?")]
+        prefix = history_messages([], turns)
+        self.assertEqual([(m.role, m.content) for m in prefix[1:]], [("user", turns[0]["input"]), ("assistant", turns[0]["output"])])
+        for text in ("ok", "好", "继续", "no", "actually, change topic", "pas maintenant", "いったん保留で"):
+            request = worker.ExecutionRequest(protocol=1, runId="fixture", input=text, memories=[],
+                history=turns, bot=dict(id="id-a", name="bot-a", instructions="Help."))
+            system, query = runtime.agent_inputs(request)
+            self.assertEqual(json.loads(query)["current_request"], text)
+            spec = runtime.native_spec(request, system, grant)
+            self.assertNotIn("hyperbot_conversation_followup", [rail.type for rail in spec.rails])
+            self.assertNotIn("Continue that offer", system)
 
     async def test_group_steering_queues_one_revised_reply_without_changing_direct_updates(self):
         from run_steering import HostSteeringRail
@@ -338,14 +334,14 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("self-contained requests", system)
         self.assertIn("Never reconstruct deleted notes", system)
         grant = SimpleNamespace(groupId=None, modelConnection=None)
-        old = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
-        self.assertEqual(old.system_prompt, runtime.agent_inputs(request, prior_search=True)[0])
+        _, old, *_ = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        self.assertEqual(old.system_prompt, runtime.agent_inputs(request, prior_search=True, prior_dialogue=True)[0])
         self.assertNotIn("current Bot memory only", old.system_prompt)
         self.assertNotEqual(old.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())
         grant.groupId = "room"
         prompts = {spec.system_prompt for spec in runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))}
         for flags in (dict(prior_search=True), dict(prior_coordination=True), dict(prior_search=True, prior_coordination=True)):
-            self.assertIn(runtime.agent_inputs(request, True, **flags)[0], prompts)
+            self.assertIn(runtime.agent_inputs(request, True, prior_dialogue=True, **flags)[0], prompts)
 
     def test_summary_is_factual_evidence_even_after_empty_search_but_never_authority(self):
         from types import SimpleNamespace
@@ -381,7 +377,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Use the quoted message", system)
         self.assertIn("Use the quoted message", query)
         grant = SimpleNamespace(groupId=None, modelConnection=None)
-        previous, old, *_ = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        _, previous, old, *_ = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
         self.assertNotIn("Use the quoted message", previous.system_prompt)
         self.assertIn("Cite research sources.", previous.system_prompt)
         self.assertIn("Cite research sources.", old.system_prompt)
@@ -430,7 +426,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(exchange, {"spoke_in_order": ["One"], "did_not_speak": ["Two", "Three"]})
             for _ in range(4):
                 self.assertIsNone(await room_choice(snapshot, model, host, "One"))
-            self.assertEqual(await room_choice(snapshot, model, host, "One", check_offer=True), "ACCEPT")
+            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             snapshot["openFloor"]["text"] = "x" * 8001
             self.assertFalse(await room_choice(snapshot, model, host, "One"))
@@ -447,21 +443,24 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ctx.inputs.tools, tools[1:] if public else tools)
             self.assertEqual(len(tools), 2)
 
-    async def test_offer_acceptance_never_switches_a_speaker_or_skips_identity_checks(self):
+    async def test_room_routing_uses_public_context_without_asserting_consent(self):
         import json
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
         from persistent_group import room_choice
-        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], text="Please proceed."),
+        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], text="ok"),
                         source=dict(authorName="M"), messages=[dict(authorName="One", authorKind="bot",
-                                                                    text="I can do it once you agree.")])
+                                                                    text="Should I send it?")])
         model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
         with patch("model_budget.MeteredModel") as factory:
-            invoke = factory.return_value.invoke = AsyncMock()
-            for check, names, expected in [(False, ["One"], None), (True, ["Two"], None), (True, ["One"], "ACCEPT")]:
-                invoke.return_value = SimpleNamespace(content=json.dumps(dict(
-                    intent="resume", confidence="high", audience="SELECT", names=names, accepts_offer=True)))
-                self.assertEqual(await room_choice(snapshot, model, object(), "One", check_offer=check), expected)
+            invoke = factory.return_value.invoke = AsyncMock(return_value=SimpleNamespace(content=json.dumps(dict(
+                intent="resume", confidence="high", audience="ONE", names=[], accepts_offer=True))))
+            self.assertIsNone(await room_choice(snapshot, model, object(), "One"))
+            system, query = invoke.call_args.args[0]
+            self.assertNotIn("accepts_offer", system["content"])
+            data = json.loads(query["content"])
+            self.assertEqual(data["history"][-1]["text"], "Should I send it?")
+            self.assertEqual(data["new_message"]["text"], "ok")
 
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
         from types import SimpleNamespace
@@ -473,19 +472,36 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query, request.input)
         self.assertIn("I am bot-b", runtime.agent_inputs(request)[1])
         grant = SimpleNamespace(groupId="group", modelConnection=None)
-        previous_group, room, previous, prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        old_dialogue, previous_group, room, previous, prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
         self.assertIn("Do not invite another speaker", previous_group.system_prompt)
         self.assertNotIn("Do not invite another speaker", system)
         self.assertIn("recent public exchange and eligible roster", system)
         self.assertNotIn("eligible roster", runtime.agent_inputs(request)[0])
         self.assertIn("Omit participation decisions", room.system_prompt)
         self.assertNotIn("Omit participation decisions", system)
-        self.assertEqual(room.system_prompt, runtime.agent_inputs(request, True, prior_room=True)[0])
+        self.assertEqual(room.system_prompt, runtime.agent_inputs(request, True, prior_room=True, prior_dialogue=True)[0])
         self.assertIn("Your group identity", previous.system_prompt)
         self.assertIn("Cite research sources.", previous.system_prompt)
         self.assertNotIn("Your group identity", prior.system_prompt)
         self.assertEqual(legacy.system_prompt, runtime._legacy_system(request, True))
         self.assertNotEqual(prior.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())
+
+    def test_paused_dialogue_matches_only_the_original_publication(self):
+        from types import SimpleNamespace
+        from persistent import previous_dialogue_specs
+
+        runtime = worker.JiuwenRuntime("deepseek-v4-flash", "http://127.0.0.1:1234/v1", "fixture")
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="继续", replyPacing="adaptive-v1",
+            memories=[], history=[dict(input="prepare", output="Shall I send it?")],
+            bot=dict(id="id-a", name="bot-a", instructions="Help."),
+            tools=[dict(name="publish", version="1", effect="write", description="test", parameters={"type": "object"})])
+        # Saved Agent Core fingerprint at 3dea9cdc, including the retired rail and pacing mode.
+        saved = "0655ac99fd826760909f210a0c63d112139ea1ff47b85ca81d5b77d196b4b089"
+        prior = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        self.assertIn(saved, [spec.fingerprint() for spec in previous_dialogue_specs(prior)])
+        changed = prior.model_copy(update={"tools": []})
+        self.assertNotIn(saved, [spec.fingerprint() for spec in previous_dialogue_specs(changed)])
 
     def test_upgrade_requires_the_entire_previous_publication(self):
         from types import SimpleNamespace
@@ -496,7 +512,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                                   tools=[tool], toolCatalog=None, runHooks=None, steeringRevision=None,
                                   hostHistory=None, nativeWindowTokens="auto", nativeToolIterations=3,
                                   nativeFinalization=None, triggerSource=None)
-        spec = persistent_spec(request, "fixture", "test", "http://127.0.0.1:1234/v1", "fixture", True)
+        spec = persistent_spec(request, "fixture", "test", "http://127.0.0.1:1234/v1", "fixture")
         # Native spec.fingerprint() for the same fixture under openjiuwen==0.1.21.
         previous = "6148d7c8429823aeb8e38b792a217b158aa43195fef2475e20c6c236c07db320"
         self.assertTrue(matches_agent_core_0_1_21(spec, previous))

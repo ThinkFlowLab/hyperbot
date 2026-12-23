@@ -9,13 +9,13 @@ from openjiuwen.harness.rails.base import DeepAgentRail
 
 
 REPLY_PACING = "hyperbot_reply_pacing"
+ASSIGNED_ROOM_TURN = "hyperbot_assigned_room_turn"
 _ACTION = re.compile(
     r"\b(build|fix|debug|implement|refactor|deploy|install|research|search|look up|browse|edit|review|compare|"
     r"analy[sz]e|verify|design|audit|investigate|schedule|send|email|book|download|upload|migrate|summari[sz]e)\b"
     r"|查一下|查找|查阅|搜索|调研|排查|修复|重构|实现|部署|整理|分析|对比|比较|评审|点评|审核|"
     r"验证|定时|接力|查邮件|读附件|写.{0,10}(诗|代码|方案|报告)|撰写|制作|复盘|先.{1,50}再.{1,50}", re.I,
 )
-_CONTINUE = re.compile(r"^(?:please\s+)?(continue|proceed|go ahead|do it|try again)\b|^(继续|接着|再试一次)", re.I)
 _CODE = re.compile(r"```|https?://|[\w-]+\.(?:py|tsx?|jsx?|sql|pdf|docx|xlsx)\b", re.I)
 _NO_OPENING = re.compile(
     r"\b(?:(?:only|exactly|just)\s+(?:return|output|reply)|(?:return|output|reply)\s+(?:with\s+)?(?:only|exactly|just)|"
@@ -38,7 +38,7 @@ def fast_model_config(model_name: str, **params) -> ModelRequestConfig:
 def needs_deep_reply(request) -> bool:
     text = request.input.strip()
     return bool(request.inputArtifacts or request.quotedMessage or len(text) > 280 or text.count("\n") > 3
-                or _ACTION.search(text) or _CONTINUE.search(text) or _CODE.search(text)
+                or _ACTION.search(text) or _CODE.search(text)
                 or sum(text.count(mark) for mark in "?？") > 2)
 
 
@@ -57,6 +57,7 @@ class ReplyPacingRail(DeepAgentRail):
         self.binding = context.binding
         self.request, self.model, self.host, self.progress, self.resumed = context.extras[REPLY_PACING]
         self.deep = params["deep"]
+        self.assigned = context.extras.get(ASSIGNED_ROOM_TURN, False)
         self.switched = False
         self.opened = False
 
@@ -85,8 +86,12 @@ class ReplyPacingRail(DeepAgentRail):
         if text and len(text) <= 220 and "\n" not in text:
             self.progress.opening(text)
 
-    async def before_model_call(self, _ctx):
-        if self.switched or not self.deep:
+    async def before_model_call(self, ctx):
+        # A previous answer can make even a short message a multi-step task.
+        # Use the actual Core window without launching a separate opening call.
+        if self.switched or not (self.deep or self.assigned or any(
+                m.role == "assistant" and m.content and not getattr(m, "tool_calls", None)
+                for m in ctx.inputs.messages)):
             return
         model_name = self.model.model_request_config.model_name
         request = ModelRequestConfig(model_name=model_name, thinking={"type": "enabled"})

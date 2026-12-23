@@ -1,3 +1,4 @@
+import { historyPrefix } from "../support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -50,7 +51,8 @@ test("private prefix survives a real tool round, compaction and a short follow-u
     const raw = Buffer.concat(await Array.fromAsync(request));
     const body = JSON.parse(raw);
     const messages = body.messages;
-    const history = messages.find(m => m.content?.startsWith?.("Historical background only:"))?.content;
+    const prefix = historyPrefix(messages);
+    const history = prefix.length ? JSON.stringify(prefix) : undefined;
     const summary = messages.at(-1).content?.includes("Respond with TEXT ONLY");
     const returned = messages.some(m => m.role === "tool" && m.content?.includes(resultCode));
     const layout = JSON.stringify([messages[0], body.tools]);
@@ -62,7 +64,7 @@ test("private prefix survives a real tool round, compaction and a short follow-u
       const common = Math.min(history.length, priorHistory.length) - 2;
       summaryAligned = common > 65536 && history.slice(0, common) === priorHistory.slice(0, common);
     }
-    if (phase === 3 && !summary && history?.includes('"history_summaries"') && history.includes(marker)) digestVisible = true;
+    if (phase === 3 && !summary && history?.includes('history_summaries') && history.includes(marker)) digestVisible = true;
     if (phase === 4 && messages.some(m => m.role === "assistant" && m.content === offer)) replySawPin = true;
     if (!summary) {
       previous = layout;

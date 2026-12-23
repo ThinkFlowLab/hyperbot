@@ -8,7 +8,7 @@ import type { AgentRuntime, ArtifactStore, BoundToolCatalogEntry, ExecutionTarge
 import { conversationScheduleTool, ConnectorFailure, ContinuationUnavailable, KeywordMemories, maxDownloadedArtifactBytes, ToolNotDispatched, ToolReadFailed,
   WorkerInterrupted, WorkerUnavailable } from "@hyperbot/core";
 import { withDeadline } from "@hyperbot/runtime";
-import { isContextStrategy, isStandaloneGreeting, type ContextBuilder } from "./context.js";
+import { isContextStrategy, type ContextBuilder } from "./context.js";
 import { steeringRevision, type AgentStatePort } from "./agent-state.js";
 import type { ClaimedRun, NativeAgentSnapshot, RuntimeStore } from "@hyperbot/persistence";
 import type { SavedArtifact, ToolCallRecord, ToolPause } from "@hyperbot/persistence/tool-store";
@@ -457,8 +457,6 @@ export class Queue {
         : "Gather evidence, cite the source of each finding and flag uncertainty."} Return findings to the parent Bot.`
         + ` Preserve exact identifiers and follow the assignment's requested output format.\n${run.input}`
       : delegatedInput ?? run.input;
-    const greeting = !hosted && this.replyPacing === "adaptive-v1" && !run.groupId && !run.triggerSource
-      && !context.quotedMessage && !context.inputArtifacts?.length && isStandaloneGreeting(input);
     const hostWindow = hosted?.context.windowTokens;
     // A hosted caller owns the choice to import history into a native window.
     const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
@@ -466,22 +464,13 @@ export class Queue {
     const teamDraft = this.store.isTeamDraft(run.id);
     const visibility = memoryVisibility(this.store, scope);
     const memoryOn = this.store.memoryEnabled(bot.id);
-    const candidates = !memoryOn || greeting || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility, scope.groupId)
+    const candidates = !memoryOn || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility, scope.groupId)
       ?? this.memories?.listMemories(bot.id, 100, visibility) ?? [])
       .filter((memory) => inAudience(memory, scope?.groupId) && memory.botId === bot.id && (!visibility || memory.visibility === visibility));
     let notes = new Map<string, string>();
-    if (memoryOn && greeting && this.memories) {
-      // Read only the pinned prefix for greetings; never send a greeting through the retrieval worker.
-      for (const note of this.memories.iterateMemories?.(bot.id, visibility) ?? this.memories.listMemories(bot.id, 2, visibility)) {
-        if (notes.size >= 2 || !note.pinned) break;
-        if (inAudience(note, scope?.groupId) && note.pinned && note.botId === bot.id && (!visibility || note.visibility === visibility)) {
-          notes.set(memoryText(note.text), note.id);
-        }
-      }
-    }
-    const semantic = memoryOn && !greeting && !specialist && this.memories && scope
+    const semantic = memoryOn && !specialist && this.memories && scope
       ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
-    if (memoryOn && !greeting && !specialist && this.memories && scope?.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
+    if (memoryOn && !specialist && this.memories && scope?.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
       semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, input, signal));
     }
     if (candidates.length || semantic.length) {
@@ -549,18 +538,15 @@ export class Queue {
     };
     // HostGroupChat reads the attributed group snapshot under the active Bot's grant.
     const nativeGroup = !!run.groupId && this.runtime.usesPersistentAgent === true && this.contexts.nativeGroupHistory;
-    const contexts = model && !nativeGroup && !greeting && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
+    const contexts = model && !nativeGroup && !hosted?.context.windowTokens && this.store.features.enabled("context-history")
       ? await this.contexts.forModel(model, signal, typeof this.nativeWindowTokens === "number" ? this.nativeWindowTokens : undefined,
         !hosted && run.conversationId && !run.groupId && !run.triggerSource ? request : undefined)
       : this.contexts;
-    const rolling = greeting || nativeGroup ? undefined : contexts.rollingStrategy;
+    const rolling = nativeGroup ? undefined : contexts.rollingStrategy;
     const { history, previous } = hosted ? { history: this.store.historyBefore(run) } : this.store.features.enabled("context-history")
       ? rolling ? this.store.rollingHistoryBefore(run, rolling, contexts.historyLimit, contexts.checkpoint?.portable) : { history: this.store.historyBefore(run) }
       : { history: [] };
-    const draft = rolling && !hosted && run.conversationId && !run.groupId && !run.triggerSource
-      && !context.quotedMessage && !context.inputArtifacts?.length && !run.parentRunId
-      ? contexts.draftFollowup(input, history) : undefined;
-    const usesContextCompressor = !nativeGroup && !draft && !hostWindow && !greeting && (!hosted || this.store.features.enabled("context-history"));
+    const usesContextCompressor = !nativeGroup && !hostWindow && (!hosted || this.store.features.enabled("context-history"));
     const budget = usesContextCompressor ? this.agentState?.openBudget({
       claim: run, summaryModelId: contexts.checkpoint?.summaryModelId,
       privateCheckpoint: !!contexts.checkpoint,
@@ -576,10 +562,9 @@ export class Queue {
       : hosted ? contexts.supplied(history, hosted.context.revision) : undefined;
     const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
       : nativeGroup ? contexts.recentGroup(history)
-      : draft ?? (greeting ? contexts.recentForGreeting(history)
       : await contexts.build(history, signal,
         (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
-        .finally(() => budget?.close()));
+        .finally(() => budget?.close());
     const { modelHistory, snapshot } = builtContext;
     if (model) snapshot.model = model;
     signal.throwIfAborted();

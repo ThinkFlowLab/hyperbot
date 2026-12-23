@@ -135,7 +135,7 @@ test("cold private routes size history before catalog UI access and preserve a s
     assert.ok(calls.at(-1).tools.some(tool => tool.function.name === "tool_search"));
     if (phase !== "cold") {
       assert(calls.at(-1).messages.some(m => m.role === "assistant" && m.content === offer));
-      assert.match(JSON.stringify(calls.at(-1).messages), /Continue that offer/);
+      assert.equal(JSON.parse(calls.at(-1).messages.at(-1).content).current_request, "好");
     }
   }
   const lookup = await client.createConversation(bot.id);

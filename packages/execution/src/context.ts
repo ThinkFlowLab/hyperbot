@@ -6,12 +6,6 @@ import type { ContextSnapshot } from "@hyperbot/persistence";
 
 const fallback = new RecentTurns();
 const strategyPart = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
-const standaloneGreeting = /^(?:hi|hello|hey|hi there|hello there|good (?:morning|afternoon|evening)|你好(?:呀|啊|哈|～)?|您好|嗨|哈[啰喽]|早上好|下午好|晚上好)[\s.!。！～~]*$/iu;
-
-export function isStandaloneGreeting(input: string): boolean {
-  return standaloneGreeting.test(input.trim());
-}
-
 export function isContextStrategy(value: unknown): value is ContextStrategy {
   if (!value || typeof value !== "object") return false;
   const { id, version } = value as Partial<ContextStrategy>;
@@ -58,38 +52,11 @@ export class ContextBuilder {
     return { modelHistory, snapshot };
   }
 
-  draftFollowup(input: string, sources: ContextSource[]) {
-    // Reuse only the consecutive, authorized exchange. Never reconstruct a
-    // pending write from an older topic or from an incomplete summary.
-    if (!this.rollingStrategy) return;
-    const confirmation = /^(?:yes(?: please)?|ok(?:ay)?|confirm(?:ed)?|go ahead|please do|do it|好(?:的)?|确认|可以|就这样发)[\s.!?。！？]*$/iu;
-    const delivery = /^(?:(?:post|send|publish|submit|save|share)\b|发送|发出去|发布|提交|保存)/iu;
-    const follows = (text: string) => text.length <= 72 && (confirmation.test(text) || delivery.test(text));
-    if (!follows(input.trim())) return;
-    for (let i = sources.length - 1; i >= Math.max(0, sources.length - 6); i--) {
-      const turn = sources[i];
-      if (turn.kind !== "turn") return;
-      if (follows(turn.value.input.trim()) && i > 0) continue;
-      if (!/\b(?:draft|review|comments?)\b|草稿|审查|评审|评论/iu.test(turn.value.input + "\n" + turn.value.output)) return;
-      const tail = sources.slice(i);
-      const selection = fallback.compact(tail, this.tokenBudget);
-      if (selection.length === tail.length) {
-        return this.select(sources, selection, { id: fallback.id, version: fallback.version });
-      }
-      return;
-    }
-  }
-
   get nativeGroupHistory() { return this.compressor.nativeGroupHistory === true; }
 
   recentGroup(sources: ContextSource[]) {
     // The group port can only read source IDs frozen in this snapshot.
     return this.select(sources, fallback.compact(sources, this.tokenBudget), { id: fallback.id, version: fallback.version });
-  }
-
-  recentForGreeting(sources: ContextSource[]) {
-    const selection = fallback.compact(sources.slice(-2), Math.min(this.tokenBudget, 1_800));
-    return this.select(sources, selection, { id: fallback.id, version: fallback.version });
   }
 
   async build(sources: ContextSource[], signal: AbortSignal, onFallback: (cause: unknown) => void, previous?: ContextSummary, model?: BotModel, usageHost?: ModelBudgetGrant) {

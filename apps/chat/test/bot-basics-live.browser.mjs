@@ -585,7 +585,7 @@ add("HX-68", "rolling summary reuse stays in the authorized application", pressu
   assert(rebuilt.fragments.some(fragment => fragment.kind === "summary"));
 });
 
-add("HX-69", "identical greetings follow different routes with an attachment", { ...pressureWindow, browser: true }, async env => {
+add("HX-69", "identical greetings share context policy with and without an attachment", { ...pressureWindow, browser: true }, async env => {
   env.seed(filler(8));
   let releasedAt;
   env.control.fault = async call => {
@@ -595,10 +595,12 @@ add("HX-69", "identical greetings follow different routes with an attachment", {
     }
     return false;
   };
-  await env.finish(await env.send(greeting, { ui: true }));
-  submittedExecution(env.calls, 0, greeting);
-  assert.equal(releasedAt, undefined);
-  assert.deepEqual(env.calls.map(call => [call.kind, call.thinking]), [["execution", "disabled"]]);
+  const plain = await env.finish(await env.send(greeting, { ui: true }));
+  const first = submittedExecution(env.calls, 0, greeting);
+  assert.equal(first.thinking, "enabled");
+  assert(first.at >= releasedAt);
+  const policy = (await env.client.runContext(plain.id)).strategy;
+  assert.equal(policy.id, "agent-core-full-compact");
   await env.page.locator("#attachment-picker").setInputFiles({
     name: "handover.txt", mimeType: "text/plain", buffer: Buffer.from("Handover record RC-1725."),
   });
@@ -606,6 +608,7 @@ add("HX-69", "identical greetings follow different routes with an attachment", {
   const attachedStart = env.calls.length;
   const attached = await env.send(greeting, { ui: true });
   await env.finish(attached);
+  assert.deepEqual((await env.client.runContext(attached.id)).strategy, policy);
   assert(env.calls.some(call => call.kind === "compaction" && call.status === 200));
   const main = submittedExecution(env.calls, attachedStart, greeting);
   assert.equal(main.thinking, "enabled");

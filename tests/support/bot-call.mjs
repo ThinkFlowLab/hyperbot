@@ -21,9 +21,21 @@ export function inspect(body) {
   return { kind, input: context?.current_request ?? context?.request ?? user, messages, context, thinking: body.thinking?.type };
 }
 
+export function historyPrefix(messages) {
+  const start = messages.findIndex(m => m.role === "user" && m.content?.startsWith?.("Historical background only:\n"));
+  if (start < 0) return [];
+  let end = start + 1;
+  while (messages[end]?.role === "user" && messages[end + 1]?.role === "assistant") end += 2;
+  return messages.slice(start, end);
+}
+
 export function historyOf(messages) {
-  const block = messages.find(m => m.role === "user" && m.content?.startsWith?.("Historical background only:\n"));
-  return block ? JSON.parse(block.content.split("\n")[1]) : {};
+  const [header, ...pairs] = historyPrefix(messages);
+  if (!header) return {};
+  const data = header.content.split("\n")[1];
+  const prior_turns = [];
+  for (let i = 0; i < pairs.length; i += 2) prior_turns.push({ input: pairs[i].content, output: pairs[i + 1].content });
+  return { ...(data.startsWith("{") && JSON.parse(data)), prior_turns };
 }
 
 // Prefer the other advertised route from the same provider over arbitrary catalog order.

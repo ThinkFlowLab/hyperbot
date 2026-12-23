@@ -1,3 +1,4 @@
+import { historyOf, historyPrefix } from "../support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -51,10 +52,12 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
       assert.equal(split, turn.followup, "Production must send the default history prefix");
       if (split && !turn.split) {
         // Only the test relay reconstructs the historical control layout.
-        const [history] = body.messages.splice(-3, 1);
+        const history = historyOf(body.messages);
+        const prefix = historyPrefix(body.messages);
+        body.messages.splice(body.messages.indexOf(prefix[0]), prefix.length);
         const current = body.messages.at(-1);
         const { current_request, bot_notes } = JSON.parse(current.content);
-        current.content = JSON.stringify({ current_request, ...JSON.parse(history.content.split("\n")[1]), bot_notes });
+        current.content = JSON.stringify({ current_request, ...history, bot_notes });
       }
       const messages = JSON.stringify(body.messages);
       assert(messages.includes(turn.marker) && messages.includes(turn.expected));

@@ -37,14 +37,11 @@ from openjiuwen.harness.rails.base import DeepAgentRail
 from openjiuwen.harness.rails.interrupt.confirm_rail import ConfirmPayload
 from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail, RejectResult
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
-from conversation_followup import (
-    FOLLOWUP_RAIL, ConversationFollowupRail, confirms_offer, followup_text, is_conversation_followup, adjacent_group_exchange,
-)
-from history_prefix import history_text, observe_layout, prefix_shape, private_layout
+from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import HostGroupChat, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
-from reply_pacing import REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
+from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
 from run_steering import RUN_STEERING, build_host_steering
 from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params, pressure_deferred
@@ -283,11 +280,15 @@ class CacheUsageRail(DeepAgentRail):
         self.session = context.session
         self.prefix = context.extras.get(CACHE_USAGE)
         self.request, self.spec, _, grant, resumed = context.extras[HOST_HISTORY]
-        self.observe = not (resumed or grant.modelConnection or grant.groupId or is_conversation_followup(self.request, False))
+        self.group = context.ports.group_chat if grant.groupId and not resumed else None
+        self.observe = not (resumed or grant.modelConnection or grant.groupId)
 
     async def before_invoke(self, _ctx):
+        if self.group:
+            self.group.attribute_dialogue(self.session, self.request.bot.id)
+            self.group = None
         if self.prefix:
-            prepend_history(self.session, [UserMessage(content=self.prefix)])
+            prepend_history(self.session, self.prefix)
             self.prefix = None
 
     async def before_model_call(self, ctx):
@@ -339,7 +340,6 @@ def build_host_gate(params, context):
 
 
 register_rail_provider(HOST_GATE, build_host_gate)
-register_rail_provider(FOLLOWUP_RAIL, lambda _params, context: ConversationFollowupRail(*context.extras[FOLLOWUP_RAIL]))
 register_rail_provider(EVIDENCE_FINALIZATION, lambda _params, _context: EvidenceFinalizationRail())
 register_rail_provider(TURN_BUDGET, lambda params, _context: TurnBudgetRail(params["max_iterations"]))
 register_rail_provider(DISCOVERY_RAIL, lambda params, context: HostToolDiscoveryRail(
@@ -521,7 +521,7 @@ class HostWindowStore(BaseKVStore):
         return BasedKVStorePipeline(execute)
 
 
-def persistent_spec(request, system, model_name, api_base, api_key, native_group, capacity=None, route_output=None):
+def persistent_spec(request, system, model_name, api_base, api_key, capacity=None, route_output=None):
     paced = request.replyPacing == "adaptive-v1" and supports_thinking_switch(model_name) and not request.triggerSource
     card = AgentCard(id=request.bot.id, name=request.bot.name, description="Hyperbot task")
     model = TeamModelConfig(
@@ -551,8 +551,6 @@ def persistent_spec(request, system, model_name, api_base, api_key, native_group
         rails.append(RailSpec(type=RUN_STEERING, params={"revision": request.steeringRevision}))
     if request.runHooks:
         rails.append(RailSpec(type=RUN_HOOK, params=request.runHooks.model_dump()))
-    if is_conversation_followup(request, native_group):
-        rails.append(RailSpec(type=FOLLOWUP_RAIL, params={}))
     if discovery:
         rails.append(RailSpec(type=DISCOVERY_RAIL, params=discovery))
     window = {}
@@ -604,6 +602,24 @@ def matches_agent_core_0_1_21(spec, fingerprint):
     return sha256(encoded.encode()).hexdigest() == fingerprint
 
 
+def previous_dialogue_specs(spec):
+    """Fingerprint-only variants for approvals paused before role-based history."""
+    rails = list(spec.rails or ())
+    variants = [rails]
+    for index, rail in enumerate(rails):
+        if rail.type == REPLY_PACING and not rail.params["deep"]:
+            deep = rail.model_copy(update={"params": {"deep": True}})
+            variants.append([*rails[:index], deep, *rails[index+1:]])
+    for variant in variants:
+        if variant is not rails:
+            yield spec.model_copy(update={"rails": variant})
+        index = 0
+        while index < len(variant) and variant[index].type in (HOST_GATE, CACHE_USAGE, REPLY_PACING, RUN_STEERING, RUN_HOOK):
+            index += 1
+        old = RailSpec(type="hyperbot_conversation_followup", params={})
+        yield spec.model_copy(update={"rails": [*variant[:index], old, *variant[index:]]})
+
+
 async def paused_tools(window, session_id, run_id, spec, previous_execution_id, legacy_spec=None):
     key = f"pa:{spec.card.id}:{session_id}:state"
     raw = await window.get(key, restore_images=False)
@@ -627,7 +643,10 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id, 
             if ending.spec_fingerprint == candidate.fingerprint():
                 spec = candidate
                 break
-            if matches_agent_core_0_1_21(candidate, ending.spec_fingerprint):
+            # Restore the saved Agent Core window, never rerun the retired input rewriter.
+            if (matches_agent_core_0_1_21(candidate, ending.spec_fingerprint)
+                    or any(old.fingerprint() == ending.spec_fingerprint or matches_agent_core_0_1_21(old, ending.spec_fingerprint)
+                           for old in previous_dialogue_specs(candidate))):
                 # Translate only this exact read. Native execution owns the next durable commit.
                 state = json.loads(raw)
                 state["ending"]["spec_fingerprint"] = candidate.fingerprint()
@@ -708,14 +727,13 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 PermissionResponse(tool_call_id=call_id, choice="approve" if result.ok else "reject")
                 for call_id, result in results.items()))
         prefix = None
-        split = private_layout(request) and not grant.modelConnection
         if (confirmation is None and group is None and request.hostHistory is None
-                and (split or len(query) > TEXT_MAX_CHARS)
-                and (request.history or request.historySummaries) and not is_conversation_followup(request, False)):
+                and (private_layout(request) or len(query) > TEXT_MAX_CHARS)
+                and (request.history or request.historySummaries)):
             # Keep volatile execution metadata intact, after the authorized history.
             data = json.loads(query)
             history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}
-            prefix = history_text(history.get("history_summaries"), history.get("prior_turns", []))
+            prefix = history_messages(history.get("history_summaries"), history.get("prior_turns", []))
             query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         context = PersistentBuildContext(
             execution=execution,
@@ -730,7 +748,6 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         "compact": bool(pressure_deferred(request, (spec.context_engine_config or {}).get("context_window_tokens"))),
                     },
                     REPLY_PACING: (request, spec.model, host, progress, confirmation is not None),
-                    FOLLOWUP_RAIL: (request, query),
                     RESUME_WINDOW: confirmation is not None,
                     HOST_HISTORY: (request, spec, query, grant, confirmation is not None)},
         )
@@ -739,19 +756,16 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             if group is not None:
                 snapshot = await group.snapshot()
                 source = native_message(snapshot["source"])
+                context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor")
                 if request.handoff and snapshot.get("publicDraft"):
                     # Keep published work separate from the sender's private summary.
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
-                    exchange = adjacent_group_exchange(request, snapshot)
-                    accepted = confirms_offer(request.input, exchange)
                     context.system_prompt_addendum = ROOM_VOICE
-                    if (not accepted and snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
+                    if (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
                             and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
                                     for t in request.tools)):
-                        check_offer = bool(exchange and snapshot["openFloor"]["text"] == request.input.strip())
-                        choice = await room_choice(snapshot, spec.model, host, request.bot.name, check_offer=check_offer)
-                        accepted = choice == "ACCEPT"
+                        choice = await room_choice(snapshot, spec.model, host, request.bot.name)
                         if isinstance(choice, list) and await host.call("selectSpeakers", names=choice):
                             return {"routed": True}
                         joint = choice == "ALL"
@@ -760,18 +774,6 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             if not request.inputArtifacts:
                                 context.extras[HOST_GATE] += (True,)
                         context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
-                    if exchange and accepted:
-                        context.system_prompt_addendum = ROOM_VOICE + (
-                            " The human just accepted the pending offer. A request to wait for their answer "
-                            "has been satisfied. Perform the offered action now, preserving all other constraints. "
-                            "If delegating, include the actual task and facts. Ask only for a missing required choice. "
-                            "This does not grant tool permissions."
-                        )
-                        query = (
-                            "Previous exchange for reference:\n" + json.dumps(exchange, ensure_ascii=False)
-                            + "\nCurrent reply: " + query
-                            + "\n[The human agrees to proceed now. Give the result of the offered action.]"
-                        )
                     if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:
                         position = source.mention_ids.index(request.bot.id) + 1
                         names = json.dumps(snapshot.get("speakerNames", []), ensure_ascii=False)
@@ -801,7 +803,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 source = DirectMessageSource(message_id=request.runId, sender_id=grant.principalId, sender_name=grant.principalName,
                                              received_at=datetime.fromisoformat(grant.receivedAt))
                 kind = "direct_message"
-            task = RequestInput(kind=kind, text=followup_text(request) if is_conversation_followup(request, group is not None) else query,
+            task = RequestInput(kind=kind, text=query,
                                 source=source, reply_target=grant.groupId or request.runId,
                                 attachment_refs=tuple(item.id for item in request.inputArtifacts))
             events = execute_persistent_request(spec, context, task)

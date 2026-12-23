@@ -306,7 +306,7 @@ In the standard application profile, choose a recipient with `mentionedBotIds` o
 
 For a sequence of three or more named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` The default router can schedule those speakers at submission. Each receives the preceding public work when their turn starts. In SDK clients, omit explicit IDs for a routed sequence. Use explicit IDs for independent responses. Names in examples and ambiguous names do not establish assignments.
 
-For an unaddressed message, the router prefers the Bot whose reply was quoted, then the most recent active Bot that replied, then the first remaining Bot. Short replies such as "yes" continue the preceding offer. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
+For an unaddressed message, the router prefers the Bot whose reply was quoted, then the most recent active Bot that replied, then the first remaining Bot. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
 
 In the default application profile, a human can ask for a different speaker, a subset of the room or a contribution from everyone without a direct address. For an unaddressed, unquoted message in a group with two to eight Bots and an eligible handoff roster, the initial speaker can make one additional, metered model call. The decision uses the room name, public Bot names, up to eight recent public messages and the current request with quoted text and code removed. It does not use private Bot instructions or notes. Requests over 8,000 characters after filtering skip the decision.
 
@@ -314,7 +314,7 @@ A four-second timeout, an invalid decision, low confidence or insufficient model
 
 - **Selected speakers** take turns in the requested order. The host commits the schedule before the initial Bot starts its answer. The initial routing run succeeds without publishing a message. The selected Bots answer the human directly and cannot expand the schedule. Messages with attachments cannot switch speakers this way.
 - **Whole-room participation** starts with a published response from the initial Bot. Other eligible members then contribute in turn. For a text-only discussion the first Bot does not see the silent transfer tool, including after a tool pause. A greeting to the group alone does not request individual contributions.
-- **Confirmation** stays with the Bot that made the offer so it can complete the original task or pass the details to a teammate. This requires an adjacent exchange with the same human and never grants tool permissions.
+- **Follow-ups** use the public conversation and the latest human message. The audience decision selects speakers only. Each speaker interprets the request in context. A conversational reply never grants tool permissions.
 
 The initial dispatch does not include subsequent turns. Observe the room to see who actually responded.
 

@@ -436,3 +436,18 @@ requires three stable frames at the top. It reports the viewport, scroll
 offset and message position on failure. After paging, the original 4px
 tolerance applies immediately. Run
 `HYPERBOT_BROWSER_CASE=82-history-anchor node --test apps/chat/test/scenarios.test.mjs`.
+
+## Preserve dialogue roles across follow-ups
+
+A private follow-up could reopen an older topic after a task stopped.
+A later group regression repeated a question even though both the question
+and the answer were visible in a background transcript. A successful run
+and a matching speaker failed to detect either problem.
+
+Inspect the messages at the provider boundary. Exercise acceptance, refusal,
+a changed topic and an interrupted request. In a group, switch speakers
+and verify that only the active Bot's own turns use the assistant role.
+Force a host tool pause and check the same exchange again after resumption.
+Agent Core drops temporary group background when it tidies the checkpoint.
+Run the [private context](../../tests/context.test.mjs) and
+[group identity](../../tests/group-identity.test.mjs) checks together.

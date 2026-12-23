@@ -7,14 +7,21 @@ import json
 from threading import Lock
 from time import monotonic
 
-from openjiuwen.core.foundation.llm import SystemMessage, UserMessage
+from openjiuwen.core.foundation.llm import AssistantMessage, SystemMessage, UserMessage
 from openjiuwen.harness.persistent_agent.execution.capacity import count_request
 
 
-def history_text(summaries, turns):
-    history = {"history_summaries": summaries} if summaries else {}
-    history["prior_turns"] = turns
-    return "Historical background only:\n" + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
+def history_messages(summaries, turns):
+    """Use the same chronological role prefix for private turns and compaction."""
+    header = "Historical background only:\n"
+    if summaries:
+        header += json.dumps({"history_summaries": summaries}, ensure_ascii=False, separators=(",", ":"))
+    else:
+        header += "Prior exchanges follow in chronological order."
+    messages = [UserMessage(content=header)]
+    for turn in turns:
+        messages.extend((UserMessage(content=turn["input"]), AssistantMessage(content=turn["output"])))
+    return messages
 
 
 def fixed_cost(request, system, query, *, capacity=None):
@@ -105,7 +112,7 @@ def summary_prefix(request, window, instruction):
             return None
         turns.append({"input": first.text, "output": reply.text})
         first = next(entries, None)
-    messages = [SystemMessage(content=system), UserMessage(content=history_text(summaries, turns)),
+    messages = [SystemMessage(content=system), *history_messages(summaries, turns),
                 UserMessage(content=instruction)]
     if count_request(None, messages, tools) + max(2048, request.budget) > window:
         return None
