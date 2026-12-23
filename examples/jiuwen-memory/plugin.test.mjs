@@ -94,6 +94,9 @@ test("standalone selects archived tags, respects pins and survives an aborted lo
   const offer = tool.definitions(scope).find(t => t.definition.name === "search_bot_memory");
   const result = await tool.execute(offer, { query }, { ...scope, signal: t.signal });
   assert.deepEqual(JSON.parse(result.content).matches.map(hit => hit.id), [old.id]);
+  const offline = new BotMemorySearch(store, memories, { ...retriever, semanticCandidates: async () => [] });
+  const pinned = await offline.execute(offer, { query: "policy" }, { ...scope, signal: t.signal });
+  assert.deepEqual(JSON.parse(pinned.content).matches.map(hit => hit.id), [pin.id]);
   store.setMemoryEnabled(botId, false);
   assert.deepEqual(tool.definitions(scope), []);
 });

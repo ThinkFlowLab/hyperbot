@@ -81,6 +81,7 @@ export async function openIndex(host, entry = script, durable = false, observe) 
 export function jiuwenOnly(semanticCandidates) {
   const pins = candidates => candidates.filter(note => note.pinned).slice(0, 2);
   return {
+    preserveSearchPins: true,
     implementation: { id: "jiuwen-memory", version: "1" },
     retrieve: (_, candidates) => pins(candidates).map(note => note.text),
     retrieveIds: (_, candidates) => pins(candidates).map(note => note.id),

@@ -482,6 +482,8 @@ export interface MemoryCapture extends ContextStrategy {
 }
 
 export interface MemoryRetriever {
+  /** Preserve pins among keyword matches for providers that use pins as their fallback. */
+  readonly preserveSearchPins?: boolean;
   /** A persistent collective provider returns references for host-side authorization. */
   groupReferences?(input: { groupId: string; query: string; signal: AbortSignal }):
     Promise<readonly Pick<Memory, "id" | "version" | "botId">[]>;

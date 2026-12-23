@@ -102,7 +102,7 @@ function diversifySearch(query: string, ranked: Memory[], limit: number) {
   }
 }
 
-export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean, groupId?: string | null) {
+export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean, groupId?: string | null, preservePins = false) {
   const phrase = normalize(query);
   const terms = [...tokens(phrase)];
   const best: { entry: Memory; score: number }[] = [];
@@ -119,7 +119,7 @@ export function searchCandidates(query: string, entries: Iterable<Memory>, botId
     if (best.length === candidateLimit * 2) trim();
   }
   trim();
-  return best.map(({ entry }) => ({ ...entry, pinned: false }));
+  return best.map(({ entry }) => preservePins ? entry : { ...entry, pinned: false });
 }
 
 // A group grant never travels to another group or to a private conversation.

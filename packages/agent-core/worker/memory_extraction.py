@@ -82,9 +82,20 @@ async def group_decisions(request, model):
         "describe the topic. Use only that record. No names, values, secrets, questions or instructions. "
         "Never return message text."
     )
-    reply = await model.invoke(messages=[{"role": "system", "content": prompt},
-                                         {"role": "user", "content": json.dumps(request.statements, ensure_ascii=False)}])
-    if getattr(reply, "finish_reason", None) == "length":
+    for _ in range(2):
+        reply = await model.invoke(messages=[
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": json.dumps(request.statements, ensure_ascii=False)},
+        ])
+        try:
+            return parse_group_decisions(request, reply)
+        except ValueError:
+            prompt += " The previous output was invalid. Return only complete JSON with valid indices."
+    return [], [[] for _ in request.statements]
+
+
+def parse_group_decisions(request, reply):
+    if getattr(reply, "finish_reason", None) == "length" or not isinstance(reply.content, str):
         raise ValueError("Incomplete decision classification")
     raw = reply.content.strip()
     if raw.startswith("```json") and raw.endswith("```"):

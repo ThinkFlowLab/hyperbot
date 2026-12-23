@@ -305,6 +305,15 @@ checks recall across Bots, membership changes and restart. It never opens a
 Hyperbot database. Automatic mining of real group messages is outside the
 group profile. Its only inputs are already approved group notes.
 
+### Optional encoder for individual recall
+
+The standalone and hybrid profiles default to hashing. For BGE-M3 install
+`onnx-requirements.txt` in the same environment and set
+`HYPERBOT_JIUWEN_BGE_PATH` to a directory with `tokenizer.json` and
+`model_int8.onnx`. Alternatively install FlagEmbedding for a local model
+directory. An invalid model can prevent startup. Unset the variable and
+restart to restore hashing. The collective group profile ignores this setting.
+
 ### Compare individual Bot recall
 
 Follow the [Hyperbot quickstart](../../docs/quickstart.md) to build the workspace
