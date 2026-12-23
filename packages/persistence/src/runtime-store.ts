@@ -6,7 +6,7 @@ import type { FeatureSwitches } from "./features.js";
 import type { Store } from "./store.js";
 
 type StorePorts = Pick<Store, "access" | "workspaces" | "conversations" | "groups" | "webhooks" | "schedules" |
-  "tools" | "actions" | "connections" | "connectorTriggers" | "features" | "eventUpdates">;
+  "tools" | "actions" | "approvalRules" | "connections" | "connectorTriggers" | "features" | "eventUpdates">;
 type ExecutionEventStorage = Pick<Store, "canReadExecutionEvents" | "executionEventPage">;
 type HostExecutionStorage = Pick<Store, "canSubmitHostExecution" | "enqueueHostExecution" | "getHostExecution" | "retryHostExecution"
   | "hostExecutionRequest" | "hostModelConnection" | "hostSubmittedTools" | "parkHostTool" | "claimHostTool" | "resolveHostTool">;
