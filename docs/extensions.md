@@ -1201,3 +1201,9 @@ outcomes and non-read fallbacks without delivery evidence do not qualify.
 A delivered file confirms publication only. Review the source turns and
 inspect the output before using any draft. The search provider cannot install
 or run a draft.
+
+### Optional encrypted vault
+
+Install `@hyperbot/vault` separately. In a trusted host extension, pass a dedicated SQLite path and the operator's `HYPERBOT_VAULT_KEY` to `vaultPlugin(file, key)`. Use a random 32-byte key encoded as canonical base64. Keep it outside child environments, configuration files and backups. Never use an example key. Neither default nor minimal profiles load the provider.
+
+The host can provision entries with `LocalVault.create(owner, entry)` and revoke a specific revision with `delete(owner, id, revision)`. Only metadata is suitable for display. See [D-005](decisions/D-005-credential-vault.md) for the credential boundary.

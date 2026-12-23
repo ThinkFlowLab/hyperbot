@@ -47,6 +47,9 @@
       "path": "./packages/hooks"
     },
     {
+      "path": "./packages/vault"
+    },
+    {
       "path": "./packages/mcp"
     },
     {
