@@ -184,6 +184,11 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   assert.equal(await row(panel, "github").locator("[data-connect-app]").isEnabled(), true);
   await panel.locator("[data-show-accounts]").filter({ hasText: "1 connected" }).waitFor();
 
+  await row(panel, "github").getByRole("button", { name: "Manage GitHub" }).click();
+  await panel.getByText("Manage group access and restrictions").waitFor();
+  assert.equal(await panel.locator("[data-account] details[open]").count(), 0);
+  await panel.getByRole("button", { name: "Back to apps" }).click();
+
   // Direct Connect on a no-auth app activates immediately.
   await row(panel, "hackernews").getByRole("button", { name: "Connect Hacker News" }).click();
   await row(panel, "hackernews").getByRole("button", { name: "Manage Hacker News" }).waitFor();
@@ -517,11 +522,26 @@ test("private connector requests need a human and an active connection before re
   await assert.rejects(state.sdk.resolveAction(action.id, { decision: "answer", text: "private token" }), { status: 400 });
   await card.getByRole("button", { name: "Open Connected apps" }).click();
   const panel = dialog(page);
+  await catalogReady(panel);
+  const search = panel.getByLabel("Find an app");
+  assert.equal(await search.inputValue(), "github");
+  assert.deepEqual(await shown(panel), ["github"]);
+  const resume = panel.getByRole("button", { name: "Continue chat" });
+  assert.equal(await resume.count(), 0);
+  await search.fill("");
+  await row(panel, "hackernews").getByRole("button", { name: /Connect Hacker News/ }).click();
+  await panel.getByRole("button", { name: "Manage Hacker News" }).waitFor();
+  assert.equal(await resume.count(), 0);
   await row(panel, "github").getByRole("button", { name: "Connect GitHub" }).click();
   await panel.getByRole("link", { name: "Open authorization page" }).waitFor();
+  assert.equal(await resume.count(), 0);
   await state.applyLink();
-  await panel.getByRole("button", { name: "Close", exact: true }).click();
-  await card.getByRole("button", { name: "Connected", exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await resume.waitFor();
+  await noOverflow(panel);
+  assert.equal((await state.sdk.listActions())[0].id, action.id);
+  await resume.click();
+  await panel.waitFor({ state: "hidden" });
   await page.getByText("Connection result Connected", { exact: true }).waitFor();
   await page.getByRole("textbox", { name: "Message" }).fill("List connected apps");
   await page.getByRole("button", { name: "Send" }).click();

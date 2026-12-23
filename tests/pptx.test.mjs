@@ -65,7 +65,7 @@ test("the optional PPTX plugin emits an approval-gated, editable presentation ar
       title: "Too much text", layout: "steps", lead: "Keep the process readable.",
       points: Array.from({ length: 4 }, () => ({ heading: "连续流程", text: "内".repeat(95) })),
     }],
-  }, context), /Estimated text overflow on slide\(s\) 2/);
+  }, context), /Estimated text overflow on slide\(s\) 2.*slides\[0\]\.points\[0\]\.text/);
   assert.equal(rendered.length, 0);
   const { artifact, content } = await provider.execute(tool.name, input, context);
   assert.match(content, /All slides rendered successfully/);
@@ -93,4 +93,44 @@ with ZipFile(BytesIO(sys.stdin.buffer.read())) as pptx:
 `], { input: artifact.bytes, encoding: "utf8" });
   assert.ifError(check.error);
   assert.equal(check.status, 0, check.stderr);
+});
+
+test("decimal chart scales fit without rewriting the approved points and render failure precedes publication", async t => {
+  const input = {
+    filename: "example.pptx", title: "Illustrative output",
+    slides: [{
+      layout: "metrics", title: "Production", lead: "Three samples on a shared scale",
+      metrics: { max: 521.7, items: [
+        { label: "Sample A", value: 521.7 }, { label: "Sample B", value: 300 }, { label: "Sample C", value: 7.3 },
+      ] },
+      points: ["甲", "乙", "丙"].map(heading => ({ heading, text: "不同组别在同一刻度进行比较，保留原始数值。" })),
+    }],
+  };
+  const make = async renderer => {
+    const contributions = new Map();
+    await pptxPlugin({ renderer }).activate({
+      require: () => ({}), contribute(service, value) { contributions.set(service, value); },
+    });
+    return contributions.get(toolServices.registered);
+  };
+  const context = { signal: new AbortController().signal };
+  const normal = await make();
+  const { artifact } = await normal.execute("generate_pptx", input, context);
+  const check = spawnSync("python3", ["-c", `
+import io, sys, zipfile
+from xml.etree import ElementTree as ET
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
+    slide = ET.fromstring(z.read("ppt/slides/slide2.xml"))
+    texts = {node.text for node in slide.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}t")}
+    assert {"521.7 / 521.7", "300 / 521.7", "7.3 / 521.7", "甲", "乙", "丙"} <= texts
+`], { input: artifact.bytes, encoding: "utf8" });
+  assert.equal(check.status, 0, check.stderr);
+
+  let deadline;
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, "timeout", ms => { deadline = ms; return controller.signal; });
+  const slow = await make({ check() { controller.abort(); return new Promise(() => {}); } });
+  await assert.rejects(slow.execute("generate_pptx", input, context),
+    err => err instanceof ToolNotDispatched && /No file was attached/.test(err.message));
+  assert(deadline > 0 && deadline < slow.timeoutMs("generate_pptx", input, "run"));
 });
