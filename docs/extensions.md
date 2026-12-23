@@ -1173,6 +1173,16 @@ protect manual and pinned notes and reject older source messages. A lexical
 adapter must include these records even when the recorder is absent from the
 publisher list. Adapters without this capability retain publisher-bound grants.
 
+### Local JiuwenMemory recall
+
+The [JiuwenMemory example](../examples/jiuwen-memory/README.md) provides
+standalone, hybrid and group recall profiles. All build an ephemeral index over
+authorized Bot notes with the Python SDK and Jieba. They require no embedding
+model or network service. The hybrid profile retains Agent Core BM25.
+The group profile uses the optional `MemoryRetriever.rankGroup` port to share
+only notes explicitly scoped to the current group across its member Bots.
+Storage, capture controls and revision checks remain with Hyperbot.
+
 ### Incremental idle memory capture
 
 A host can replace the default memory capture runner with
