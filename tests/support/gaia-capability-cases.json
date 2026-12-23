@@ -410,7 +410,7 @@
       ],
       "source": "tests/computers.test.mjs",
       "report": "base-results.xml",
-      "test": "lost browser navigation receipts reconcile by observation without replaying input"
+      "test": "Jiuwen MCP is built-in and resets the Python session before takeover"
     },
     {
       "id": "GC-35",

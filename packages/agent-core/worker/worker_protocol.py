@@ -56,7 +56,7 @@ class ToolDefinition(ProtocolModel):
     discovery: Literal["auto", "eager", "deferred"] = "auto"
     name: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
     version: str = Field(min_length=1, max_length=40)
-    description: str = Field(min_length=1, max_length=5000)
+    description: str = Field(min_length=1, max_length=32_768)
     parameters: dict
     effect: Literal["read", "write", "user_input", "desktop", "handoff"]
 
@@ -68,7 +68,7 @@ CatalogIdentifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0
 class ToolCatalogEntry(ProtocolModel):
     name: ToolName
     version: str = Field(min_length=1, max_length=40)
-    description: str = Field(min_length=1, max_length=5000)
+    description: str = Field(min_length=1, max_length=32_768)
     effect: Literal["read", "write", "user_input", "desktop", "handoff"]
     schemaDigest: str = Field(pattern=r"^[0-9a-f]{64}$")
 

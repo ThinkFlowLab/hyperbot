@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { memoryIndexTerms } from "@hyperbot/core";
+import { defaultToolInlineLimit, memoryIndexTerms } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence/ports";
 
 type PrivateTurn = ReturnType<RuntimeStore["previousTurns"]>[number];
@@ -151,10 +151,10 @@ export function historyPage<T extends HistoryTurn>(matches: T[], query: string |
     (scoped || !seen.has(id) ? first : rest).push(turn);
     seen.add(id);
   }
-  // Leave room for the envelope under the default 8192-character tool budget.
+  // Leave room for the envelope under the default inline tool budget.
   // Never page the JSON object itself when the caller can page by turn.
   const turns: T[] = [];
-  let budget = 7900;
+  let budget = defaultToolInlineLimit - 300;
   for (const turn of [...first, ...rest].slice(offset, offset + limit)) {
     budget -= JSON.stringify(turn).length + 1;
     if (budget < 0 && turns.length) break;

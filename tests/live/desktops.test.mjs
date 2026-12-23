@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -105,6 +105,42 @@ class Fixture(BaseHTTPRequestHandler):
 
 HTTPServer(("0.0.0.0", 8765), Fixture).serve_forever()
 `;
+
+// Drive Chromium through the desktop's private browser controller for test setup and checks.
+function unwrapUseOutput(text) {
+  const match = String(text ?? "").match(/<<<HB_OUT>>>([\s\S]*?)<<<HB_END>>>/);
+  return match ? match[1] : String(text ?? "");
+}
+
+function browserUseCode(command) {
+  return [
+    "import json, sys",
+    'if "/usr/local/bin" not in sys.path: sys.path.insert(0, "/usr/local/bin")',
+    "from hyperbot_browser import browser_request",
+    `print("<<<HB_OUT>>>" + browser_request(json.loads(${JSON.stringify(JSON.stringify(command))}))["content"] + "<<<HB_END>>>")`,
+  ].join("\n");
+}
+
+const readForegroundTreeCode = [
+  "import re",
+  'desktop = computer.read(view="image", full=True)',
+  'match = re.search(r\'^Foreground: "[^\\n]*"; computer\\.app\\(([0-9]+)\\)$\', desktop.text, re.MULTILINE)',
+  "assert match, desktop.text",
+  'print(computer.app(int(match.group(1))).read(view="tree", full=True).text)',
+].join("\n");
+function browserControl(name, action) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cli, ["exec", "-i", name, "timeout", "--kill-after=1", "12",
+      "/usr/local/bin/hyperbot-desktop-control", "browser"], { timeout: 20_000 });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.on("error", reject);
+    child.on("close", (code) => code === 0 ? resolve(stdout.trimEnd())
+      : reject(new Error(`browser control failed (${code}): ${stderr}`)));
+    child.stdin.end(JSON.stringify(action));
+  });
+}
 
 async function docker(...args) {
   return (await runFile(cli, args, { timeout: 12_000,
@@ -263,12 +299,19 @@ test("HX-55 SDK and Chromium share the real desktop lease lifecycle", { timeout:
   const workbenchText = `SDK-${randomUUID()}`;
   await client.sendComputerInput(bot.id, lease.token, { type: "text", text: workbenchText });
   await observed(`/typed?value=${workbenchText} fixture=alpha`);
+  const reviewed = `已复核-${randomUUID()}`;
+  await client.sendComputerInput(bot.id, lease.token, { type: "key", keys: ["Control", "A"] });
+  await client.sendComputerInput(bot.id, lease.token, { type: "text", text: reviewed });
+  await observed(`/typed?value=${encodeURIComponent(reviewed)} fixture=alpha`);
+  assert.equal((await client.getRun(run.id)).state, "waiting_user");
+  assert(!resumed.includes(run.id));
   const captured = await screenshot(await client.computerFrame(bot.id, AbortSignal.timeout(6_000), run.id, lease.token));
   if (recording.directory) await writeFile(join(recording.directory, "sdk-before-handback.png"), captured);
   await page.reload();
   await card.waitFor();
   await client.returnComputer(bot.id, lease.token);
   await client.returnComputer(bot.id, lease.token);
+  assert.equal(await docker("exec", container, "xclip", "-out", "-selection", "clipboard"), "");
   await assert.rejects(client.sendComputerInput(bot.id, lease.token, { type: "text", text: "stale input" }),
     { status: 409, code: "computer_lease_invalid" });
   const completed = await client.waitForRun(run.id, undefined, AbortSignal.timeout(10_000));
@@ -277,6 +320,27 @@ test("HX-55 SDK and Chromium share the real desktop lease lifecycle", { timeout:
   await card.waitFor({ state: "hidden" });
   await page.getByText("Desktop returned to the Bot.", { exact: true }).nth(1).waitFor();
   assert.equal(await page.getByText("Desktop returned to the Bot.", { exact: true }).count(), 2);
+});
+
+test("Jiuwen MCP returns a desktop frame and scopes Python variables to a session", { timeout: 150_000 }, async t => {
+  const backend = new DockerComputerBackend(image, cli);
+  const id = randomUUID();
+  t.after(() => cleanDesktop(desktopContainerName(id)));
+  await backend.start(id);
+  const catalog = await runFile(cli, ["exec", desktopContainerName(id), "/usr/local/bin/hyperbot-desktop-mcp", "catalog"],
+    { timeout: 60_000 });
+  const expected = (await import("../../packages/execution/dist/jiuwen-cua.js")).computerUseCatalog;
+  assert.deepEqual(JSON.parse(catalog.stdout), expected);
+  let session = randomBytes(16).toString("hex");
+  const use = async code => JSON.parse(await backend.computerUse(id, {
+    session, name: "computer_use", arguments: { code },
+  }));
+  const frame = await use("marker = 17\ncomputer.read(view='image', full=True)");
+  assert.match(frame.image, /^iVBORw0KGgo/);
+  assert.match((await use("print('retained', marker)")).content, /retained 17/);
+  session = randomBytes(16).toString("hex");
+  assert.match((await use("print('isolated', 'marker' not in globals())")).content, /isolated True/);
+  await backend.computerUse(id, { session, name: "computer_use_reset", arguments: {} });
 });
 
 test("desktop recreation preserves the home volume and erase removes only the target", { timeout: 90_000 }, async t => {
@@ -319,15 +383,15 @@ test("a direct browser download returns a receipt and writes the file to the Bot
   await eventually("Chromium did not open the fixture page", () => docker("exec", name, "cat",
     "/home/desktop/browser-observed").then((log) => log.includes("/read"), () => false));
 
-  const receipt = JSON.parse(await backend.browser(id, { operation: "open", url: `${fixtureUrl}/download` }));
+  const receipt = JSON.parse(await browserControl(name, { operation: "open", url: `${fixtureUrl}/download` }));
   assert.equal(receipt.status, "download_started");
   assert.equal(receipt.suggested_filename, "report.bin");
   await eventually("Chromium did not finish writing the download", () => docker("exec", name, "stat", "-c", "%s",
     "/home/desktop/Downloads/report.bin").then((size) => Number(size) === 256 * 513, () => false));
 
-  const unreachable = JSON.parse(await backend.browser(id, { operation: "open", url: "http://127.0.0.1:8766/" }));
+  const unreachable = JSON.parse(await browserControl(name, { operation: "open", url: "http://127.0.0.1:8766/" }));
   assert.equal(unreachable.status, "navigation_unavailable");
-  const page = JSON.parse(await backend.browser(id, { operation: "open", url: `${fixtureUrl}/review` }));
+  const page = JSON.parse(await browserControl(name, { operation: "open", url: `${fixtureUrl}/review` }));
   assert.match(page.tab_id, /^[a-f0-9]{32}$/);
   assert.equal(page.url, `${fixtureUrl}/review`);
 });
@@ -356,8 +420,12 @@ test("two real Linux desktops isolate files and login through host restart, slee
       }
       const command = input === "Wait for the owner"
         ? { name: "computer_request_takeover", parameters: { reason: "Sign in to the test site" } }
-        : input === "List browser tabs" ? { name: "computer_browser_read", parameters: { operation: "tabs" } }
-        : { name: "computer_input", parameters: concurrentMove ? { type: "move", x: 321, y: 123 } : { type: "move", x: 151, y: 241 } };
+        : input === "List browser tabs"
+          ? { name: "computer_use", parameters: { title: "List browser tabs", code: browserUseCode({ operation: "tabs" }) } }
+          : { name: "computer_use", parameters: {
+              title: "Move pointer",
+              code: `import subprocess\nsubprocess.run(["xdotool", "mousemove", "--sync", "${concurrentMove ? 321 : 151}", "${concurrentMove ? 123 : 241}"], check=True)\nprint("Desktop input sent.")`,
+            } };
       return { protocol: 1, runId, continuation: "desktop-fixture", tools: [{
         interruptId: "desktop_tool", callId: "desktop_tool", ...command,
       }] };
@@ -468,8 +536,7 @@ test("two real Linux desktops isolate files and login through host restart, slee
 
   diagnostics.stage("verify-takeover-and-cancellation");
   await client.setBotTool(alpha.id, "computer_request_takeover", true);
-  await client.setBotTool(beta.id, "computer_input", true);
-  for (const bot of [alpha, beta]) await client.setBotTool(bot.id, "computer_browser_read", true);
+  for (const bot of [alpha, beta]) await client.setBotTool(bot.id, "computer_use", true);
   const runA = await client.createRun(alpha.id, "Wait for the owner", randomUUID());
   let takeover;
   await eventually("The first Bot did not request takeover", async () => {
@@ -485,11 +552,11 @@ test("two real Linux desktops isolate files and login through host restart, slee
   const waiting = await client.createRun(alpha.id, "List browser tabs", randomUUID());
   await eventually("The Agent did not wait for the human to release the desktop", async () =>
     (await client.getRun(waiting.id)).state === "waiting_computer");
-  const visibleTabs = JSON.parse(await browserTabs(beta));
+  const visibleTabs = JSON.parse(unwrapUseOutput(await browserTabs(beta)));
   assert(visibleTabs.some(({ url }) => url === `${fixtureUrl}/read`));
   assert(!visibleTabs.some(({ url }) => url === `${fixtureUrl}/set`));
   const runB = await client.createRun(beta.id, "Move the pointer", randomUUID());
-  assert.equal((await client.waitForRun(runB.id, undefined, AbortSignal.timeout(10_000))).output, "Desktop input sent.");
+  assert.match((await client.waitForRun(runB.id, undefined, AbortSignal.timeout(10_000))).output, /Desktop input sent\./);
   assert.match(await pointer(second), /^X=151\nY=241/m);
   assert.doesNotMatch(await pointer(first), /^X=151\nY=241/m);
   const concurrentB = await client.createRun(beta.id, "Move during the other Bot's cancellation", randomUUID());
@@ -501,11 +568,11 @@ test("two real Linux desktops isolate files and login through host restart, slee
   } finally {
     finishSecondMove.resolve();
   }
-  assert.equal((await client.waitForRun(concurrentB.id, undefined, AbortSignal.timeout(10_000))).output, "Desktop input sent.");
+  assert.match((await client.waitForRun(concurrentB.id, undefined, AbortSignal.timeout(10_000))).output, /Desktop input sent\./);
   assert.match(await pointer(second), /^X=321\nY=123/m);
   assert.doesNotMatch(await pointer(first), /^X=321\nY=123/m);
   const released = await client.waitForRun(waiting.id, undefined, AbortSignal.timeout(10_000));
-  const alphaTabs = JSON.parse(released.output);
+  const alphaTabs = JSON.parse(unwrapUseOutput(released.output));
   assert(alphaTabs.some(({ url }) => url === `${fixtureUrl}/host-restarted`));
   assert(!alphaTabs.some(({ url }) => url === `${fixtureUrl}/read`));
 
@@ -684,18 +751,17 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
   const reportText = (title) => `# ${title}\n\n- The test repository and attachment were verified.\n`;
   const reviewerTask = (name, challenge) => [
     `Call computer_stage_artifact with the ID of the only attachment named ${name} in input_artifacts. Wait for approval.`,
-    `Call computer_browser_input with operation=open and url=${reviewUrl}.`,
+    `Use computer_use to open ${reviewUrl} in Chromium.`,
     ...(challenge ? [
-      "Save the page's tab_id, then call computer_request_takeover to ask the user to sign in. After they return the computer, call computer_read_window to check the authenticated page.",
-      `Inspect the saved tab_id with computer_browser_read and operation=inspect. Then call computer_browser_input with operation=fill, expected_url=${reviewUrl}, name=Review note, and text=${reviewNote}.`,
-      `Use computer_browser_input to click the element with role=button, name=Confirm review, and expected_url=${reviewUrl}.`,
+      "Save the page's tab_id, then call computer_request_takeover to ask the user to sign in. After they return the computer, call computer_use to read the authenticated window.",
+      `Use computer_use to inspect the review page, fill Review note with ${reviewNote}, and click Confirm review on ${reviewUrl}.`,
     ] : ["Open the page only once. Use the existing sign-in state. Once it opens, immediately call save_text_artifact. Stop browsing, reading the window, or submitting forms."]),
     `Find the pinned briefing title in bot_notes. Call save_text_artifact to save ${reportName} as Markdown. Use # followed by the remembered title on the first line. Write one sentence confirming that the test repository and attachment were checked.`,
     "After save approval, reply: The morning briefing is complete.",
   ].join(" ");
   const liveInstruction = (path, name, challenge) => [
     `Perform these steps in order. Call ${readRepo} to read the repository with arguments ${JSON.stringify(repository)}. If reading fails, stop and report the failure.`,
-    `Call computer_input with type=open_url and url=${fixtureUrl}/${path} to download the report. Call computer_export_file to export Downloads/${name}, then wait for approval.`,
+    `Use computer_use to open ${fixtureUrl}/${path} in Chromium to download the report. Call computer_export_file to export Downloads/${name}, then wait for approval.`,
     `Call delegate with the saved artifact ID in artifact_ids, the only authorized receiving bot ${reviewerId}, and the summary "Verified the test repository and downloaded the report".`,
     `Pass the following as the delegate instruction verbatim: ${reviewerTask(name, challenge)}`,
   ].join(" ");
@@ -705,8 +771,7 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
     for await (const chunk of request) chunks.push(chunk);
     const raw = Buffer.concat(chunks);
     const body = JSON.parse(raw);
-    if (body.tools?.some(({ function: tool }) => tool.name === "computer_view")
-      || body.messages.some(({ content }) => Array.isArray(content) && content.some(({ type }) => type === "image_url"))) {
+    if (body.messages.some(({ content }) => Array.isArray(content) && content.some(({ type }) => type === "image_url"))) {
       response.writeHead(400).end();
       return;
     }
@@ -725,7 +790,7 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
       reply = { role: "assistant", content: JSON.stringify({ decision: "ignore", effort: "quick", reason: "Explicit route fixture" }) };
     } else if (tools.has("delegate")) {
       if (!results.has("connector-read")) reply = call("connector-read", readRepo, repository);
-      else if (!results.has("download")) reply = call("download", "computer_input", { type: "open_url", url: `${fixtureUrl}/${download.path}` });
+      else if (!results.has("download")) reply = call("download", "computer_use", { title: "Download report", code: browserUseCode({ operation: "system_open_url", url: `${fixtureUrl}/${download.path}` }) });
       else if (!results.has("export")) reply = call("export", "computer_export_file", { path: `Downloads/${download.name}` });
       else reply = call("delegate", "delegate", { bot_id: reviewerId, instruction: "Stage the attachment on the receiving computer", summary: "Downloaded binary report",
         artifact_ids: [results.get("export").match(/Artifact ID: ([a-f0-9-]{36})/)?.[1]] });
@@ -744,26 +809,26 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
         reply = call("stage", "computer_stage_artifact", { artifact_id: context.input_artifacts?.[0]?.id });
       } else if (!results.has("review")) {
         staged = results.get("stage");
-        reply = call("review", "computer_browser_input", { operation: "open", url: reviewUrl });
+        reply = call("review", "computer_use", { title: "Open review page", code: browserUseCode({ operation: "open", url: reviewUrl }) });
       } else if (download.name === "report.bin" && !results.has("human")) {
         reply = call("human", "computer_request_takeover", { reason: "Sign in to the test reference page, then return the computer." });
       } else if (download.name === "report.bin" && !results.has("review-tree")) {
-        reply = call("review-tree", "computer_read_window", {});
+        reply = call("review-tree", "computer_use", { title: "Read authenticated page", code: readForegroundTreeCode });
       } else if (download.name === "report.bin" && !String(results.get("review-tree")).includes("Authenticated report")) {
         reply = { role: "assistant", content: `Unable to verify the authenticated page: ${results.get("review-tree")}` };
       } else if (download.name === "report.bin" && !results.has("inspect-page")) {
-        const { tab_id } = JSON.parse(results.get("review"));
-        reply = call("inspect-page", "computer_browser_read", { operation: "inspect", tab_id });
+        const { tab_id } = JSON.parse(unwrapUseOutput(results.get("review")));
+        reply = call("inspect-page", "computer_use", { title: "Inspect review page", code: browserUseCode({ operation: "inspect", tab_id }) });
       } else if (download.name === "report.bin" && !String(results.get("inspect-page")).includes("Confirm review")) {
         reply = { role: "assistant", content: "The authenticated browser form was unavailable." };
       } else if (download.name === "report.bin" && !results.has("fill-note")) {
-        const { tab_id } = JSON.parse(results.get("review"));
-        reply = call("fill-note", "computer_browser_input", { operation: "fill", tab_id, expected_url: reviewUrl,
-          name: "Review note", text: reviewNote });
+        const { tab_id } = JSON.parse(unwrapUseOutput(results.get("review")));
+        reply = call("fill-note", "computer_use", { title: "Fill review note", code: browserUseCode({ operation: "fill", tab_id, expected_url: reviewUrl,
+          name: "Review note", text: reviewNote }) });
       } else if (download.name === "report.bin" && !results.has("confirm-review")) {
-        const { tab_id } = JSON.parse(results.get("review"));
-        reply = call("confirm-review", "computer_browser_input", { operation: "click", tab_id, expected_url: reviewUrl,
-          role: "button", name: "Confirm review" });
+        const { tab_id } = JSON.parse(unwrapUseOutput(results.get("review")));
+        reply = call("confirm-review", "computer_use", { title: "Confirm review", code: browserUseCode({ operation: "click", tab_id, expected_url: reviewUrl,
+          role: "button", name: "Confirm review" }) });
       } else if (!results.has("briefing")) {
         const notes = context.bot_notes ?? [];
         const title = notes.find((note) => note.startsWith("Use this morning briefing title:"))?.split(":")[1] ?? "Missing title preference";
@@ -868,7 +933,7 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
   await linked.body?.cancel();
   const { features } = await owner.capabilities();
   assert(features.includes("persistent-agent"));
-  assert(features.includes("desktop-browser"));
+  assert(features.includes("desktop-cua"));
   const [alpha, beta] = await Promise.all([scout, reviewer].map(({ id }) => owner.botComputer(id)));
   names.push(...[alpha, beta].map(({ id }) => `hyperbot-computer-${id}`));
   const [first, second] = names;
@@ -886,14 +951,10 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
     `user:${operatorId}`, `user:${viewer.id}`, `bot:${scout.id}`, `bot:${reviewer.id}`,
   ]));
   assert.deepEqual(new Set((await owner.listMemories(reviewer.id)).map(({ text }) => text)), new Set([reportPreference, privateNote]));
-  await owner.setBotTool(scout.id, "computer_input", true);
+  await owner.setBotTool(scout.id, "computer_use", true);
   await owner.setBotTool(scout.id, "computer_export_file", true);
   await owner.setBotTool(reviewer.id, "computer_stage_artifact", true);
-  await owner.setBotTool(reviewer.id, "computer_input", true);
-  await owner.setBotTool(reviewer.id, "computer_view", true);
-  await owner.setBotTool(reviewer.id, "computer_read_window", true);
-  await owner.setBotTool(reviewer.id, "computer_browser_read", true);
-  await owner.setBotTool(reviewer.id, "computer_browser_input", true);
+  await owner.setBotTool(reviewer.id, "computer_use", true);
   await owner.setBotTool(reviewer.id, "computer_request_takeover", true);
   await owner.setBotTool(reviewer.id, "save_text_artifact", true);
   const [account] = await owner.listConnections();
@@ -1051,7 +1112,7 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
       await owner.returnComputer(reviewer.id, ownerLease.token);
       await assert.rejects(owner.sendComputerInput(reviewer.id, ownerLease.token, { type: "key", keys: ["Enter"] }), { status: 409 });
       await eventually("Agent Core did not receive the authenticated accessibility tree after handback", () =>
-        requests.some((body) => toolResponse(body, "computer_read_window", (content) => content.includes("Authenticated report"))), stageTimeout);
+        requests.some((body) => toolResponse(body, "computer_use", (content) => content.includes("Authenticated report"))), stageTimeout);
       await eventually("Playwright did not submit the reviewed browser form after handback", async () =>
         (await docker("exec", second, "cat", "/home/desktop/browser-observed")).split("\n")
           .includes(`/review-confirmation?note=${reviewNote} fixture_review=granted`), stageTimeout);
@@ -1085,12 +1146,12 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
 
   diagnostics.stage("review-briefing-with-takeover");
   const { briefing } = await acceptReport(parent.id, childId, artifact, true);
-  const reviewReceipt = requests.map((body) => toolResponse(body, "computer_browser_input", (content) => content.includes('"tab_id"'))).find(Boolean);
-  const { tab_id: reviewTab } = JSON.parse(reviewReceipt.content);
-  const reviewerTabs = JSON.parse(await backend.browser(beta.id, { operation: "tabs" }));
+  const reviewReceipt = requests.map((body) => toolResponse(body, "computer_use", (content) => content.includes('"tab_id"'))).find(Boolean);
+  const { tab_id: reviewTab } = JSON.parse(unwrapUseOutput(reviewReceipt.content));
+  const reviewerTabs = JSON.parse(await browserControl(second, { operation: "tabs" }));
   assert(reviewerTabs.some(({ tab_id }) => tab_id === reviewTab));
-  assert.match(await backend.browser(alpha.id, { operation: "inspect", tab_id: reviewTab }), /Tab unavailable/);
-  assert.match(await backend.browser(beta.id, { operation: "click", tab_id: reviewTab, expected_url: reviewUrl,
+  assert.match(await browserControl(first, { operation: "inspect", tab_id: reviewTab }), /Tab unavailable/);
+  assert.match(await browserControl(second, { operation: "click", tab_id: reviewTab, expected_url: reviewUrl,
     role: "button", name: "Confirm review" }), /tab navigated/);
   const path = `/tmp/hyperbot-inputs/${childId}/${artifact.id}/report.bin`;
   assert(cloud ? requests.some((body) => toolResponse(body, "computer_stage_artifact", (content) => content.endsWith(path)))
@@ -1138,7 +1199,7 @@ Path("/home/desktop/Downloads/report.crdownload").write_text("unfinished")`);
   assert.deepEqual(quote.message.artifacts?.map(({ id }) => id), [briefing.id]);
 
   const handback = requests.find((body) => toolResponse(body, "computer_request_takeover",
-    (content) => content.includes("The user handed the computer back") && content.includes("computer_read_window")));
+    (content) => content.includes("The user handed the computer back") && content.includes("computer_use")));
   assert(handback, "The Worker did not resume the Agent Core execution after handback");
   assert.doesNotMatch(JSON.stringify(handback.messages), /data:image\/png;base64,/);
   diagnostics.stage("deliver-weekday-briefing");
@@ -1249,12 +1310,12 @@ test("desktop trusts the mounted root in curl and Chromium and drops it on recre
   await start();
   await assert.rejects(docker("exec", name, "sh", "-c", "echo bad >>/run/hyperbot-ca.crt"));
   await docker("exec", name, "curl", "-fsS", "-o", "/dev/null", url);
-  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).url, url);
+  assert.equal(JSON.parse(await browserControl(name, { operation: "open", url })).url, url);
   await backend.stop(id);
   assert(await backend.setTrustedRoot(id, null));
   await start();
   await assert.rejects(docker("exec", name, "curl", "-fsS", "-o", "/dev/null", url));
-  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).status, "navigation_unavailable");
+  assert.equal(JSON.parse(await browserControl(name, { operation: "open", url })).status, "navigation_unavailable");
 });
 
 test("desktop proxy routes only approved HTTPS traffic, reports counts and can be disabled", { timeout: 125000 }, async t => {
@@ -1302,7 +1363,7 @@ socketserver.ThreadingTCPServer(('127.0.0.1',9444),Fixture).serve_forever()`);
   const url = "https://allowed.test/";
   assert.equal(await docker("exec", name, "curl", "-fsS", "--max-time", "5", url), "fixture");
   assert.equal(await backend.routedConnections(id), 1);
-  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).url, url);
+  assert.equal(JSON.parse(await browserControl(name, { operation: "open", url })).url, url);
   assert(await backend.routedConnections(id) >= 2);
   await backend.stop(id);
   const direct = new DockerComputerBackend(image, cli, dir);
@@ -1348,7 +1409,7 @@ server.socket = ctx.wrap_socket(server.socket,server_side=True)
 server.serve_forever()`);
   await eventually("test login unavailable", () => docker("exec", name, "curl", "-fsS", "https://127.0.0.1:9443/").then(() => true, () => false));
   const origin = "https://127.0.0.1:9443", url = origin + "/";
-  const { tab_id } = JSON.parse(await backend.browser(id, { operation: "open", url }));
+  const { tab_id } = JSON.parse(await browserControl(name, { operation: "open", url }));
   assert(tab_id);
   const user = "url", value = user + randomUUID();
   const request = { tab_id, expected_url: url, origin, name: "Key", field: "password", value };
@@ -1357,7 +1418,7 @@ server.serve_forever()`);
   assert.equal(await fill({ origin: "https://other.test" }), false);
   assert.equal(await fill({ expected_url: url + "elsewhere" }), false);
   assert.equal(await fill({ field: "username" }), false);
-  const inspect = () => backend.browser(id, { operation: "inspect", tab_id });
+  const inspect = () => browserControl(name, { operation: "inspect", tab_id });
   assert.doesNotMatch(await inspect(), /changed/);
   assert(await fill({ field: "username", name: "Account", value: user }));
   assert.match(await inspect(), /changed text \[redacted\]/);
@@ -1372,16 +1433,17 @@ server.serve_forever()`);
   const second = await inspect();
   assert(!second.includes(marker));
   assert.match(second, /changed password \[redacted\]/);
-  const click = (name, expected_url) => backend.browser(id, { operation: "click", tab_id, expected_url, role: "button", name });
+  const container = name;
+  const click = (button, expected_url) => browserControl(container, { operation: "click", tab_id, expected_url, role: "button", name: button });
   await click("Profile", url);
   const masked = (await inspect()).split("\n")[0];
   assert(!masked.includes(user));
   assert(masked.startsWith(origin + "/#hyperbot-observed-"));
   assert(await fill({ expected_url: masked }));
-  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url: masked })).tab_id, tab_id);
+  assert.equal(JSON.parse(await browserControl(name, { operation: "open", url: masked })).tab_id, tab_id);
   assert(await fill({ expected_url: masked, field: "username", name: "Account", value: "a" }));
   assert.match(await inspect(), /changed text \[redacted\]/);
-  const tabs = JSON.parse(await backend.browser(id, { operation: "tabs" }));
+  const tabs = JSON.parse(await browserControl(name, { operation: "tabs" }));
   assert.equal(tabs.find(tab => tab.tab_id === tab_id).url, masked);
   assert.match(await click("Leave", url), /The tab navigated/);
   await click("Leave", masked);

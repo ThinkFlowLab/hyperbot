@@ -24,7 +24,7 @@ test("profiles replace file, attachment, and desktop tools independently while b
     const input = context.current_request;
     const call = input.startsWith("Propose") ? ["save_text_artifact", { format: "text", name: "notes.txt", text: input.slice(8) }]
       : input.startsWith("Inspect") ? ["read_artifact", { artifact_id: context.input_artifacts?.[0]?.id }]
-      : input.startsWith("Export") ? ["computer_export_file", { path: "Downloads/test.txt" }] : ["computer_read_window", {}];
+      : input.startsWith("Export") ? ["computer_export_file", { path: "Downloads/test.txt" }] : ["computer_use", { code: "print(1)" }];
     const offered = body.tools?.some(({ function: tool }) => tool.name === call[0]);
     const response = offered && !reply ? { role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function",
       function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { role: "assistant", content: reply?.content ?? "Unavailable" };
@@ -106,7 +106,7 @@ test("profiles replace file, attachment, and desktop tools independently while b
         const running = new Set();
         host.provide(platformServices.computerBackend, { backend: { width: 1024, height: 768,
           async running() { return [...running]; }, async start(id) { running.add(id); }, async stop(id) { running.delete(id); },
-          async input() {}, async clearClipboard() {}, async readWindow() { return "Window content"; },
+          async input() {}, async clearClipboard() {}, async computerUse() { return JSON.stringify({ content: "Window content" }); },
           async exportFile() { return Buffer.from("Fixture desktop export"); } } });
       } },
       { id: "fixture-desktop-tools", version: "1", provides: [executionToolServices.desktop], activate(host) {
@@ -141,7 +141,7 @@ test("profiles replace file, attachment, and desktop tools independently while b
   assert.deepEqual(JSON.parse((await done(read)).output), { text: "Read by the attachment plugin: Fixture report", next_offset: null });
   const unread = await client.createRun(bot.id, "Inspect the attachment", randomUUID());
   assert.equal((await done(unread)).output, "Unavailable");
-  await client.setBotTool(bot.id, "computer_read_window", true);
+  await client.setBotTool(bot.id, "computer_use", true);
   const desktop = await client.createRun(bot.id, "Read the desktop window", randomUUID());
   assert.match((await done(desktop)).output, /Read by the desktop plugin: .*Window content/);
 

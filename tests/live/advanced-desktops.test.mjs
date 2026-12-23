@@ -23,11 +23,22 @@ const exec = promisify(execFile);
 const cli = process.env.HYPERBOT_DOCKER_COMMAND ?? "docker";
 const image = process.env.HYPERBOT_DESKTOP_IMAGE ?? "hyperbot-desktop:test";
 const site = "http://127.0.0.1:8765";
-const tools = ["computer_browser_input", "computer_browser_read", "computer_export_file", "computer_request_takeover", "computer_view"];
+const tools = ["computer_use", "computer_export_file", "computer_request_takeover"];
 const value = (name, args) => ({ name, args });
-const navigator = (path) => value("computer_browser_input", { operation: "open", url: site + path });
-const inspect = (tab) => value("computer_browser_read", { operation: "inspect", tab_id: tab.tab_id });
-const browserAction = (operation, tab, current, args) => value("computer_browser_input", {
+const unwrapUseOutput = (text) => {
+  const match = String(text ?? "").match(/<<<HB_OUT>>>([\s\S]*?)<<<HB_END>>>/);
+  return match ? match[1] : String(text ?? "");
+};
+const browserCode = (command) => [
+  "import json, sys",
+  'if "/usr/local/bin" not in sys.path: sys.path.insert(0, "/usr/local/bin")',
+  "from hyperbot_browser import browser_request",
+  `print("<<<HB_OUT>>>" + browser_request(json.loads(${JSON.stringify(JSON.stringify(command))}))["content"] + "<<<HB_END>>>")`,
+].join("\n");
+const browserUse = (title, command) => value("computer_use", { title, code: browserCode(command) });
+const navigator = (path) => browserUse("Open page", { operation: "open", url: site + path });
+const inspect = (tab) => browserUse("Inspect tab", { operation: "inspect", tab_id: tab.tab_id });
+const browserAction = (operation, tab, current, args) => browserUse(`Browser ${operation}`, {
   operation, tab_id: tab.tab_id, expected_url: current.split("\n", 1)[0], ...args,
 });
 const fill = (tab, current, name, text) => browserAction("fill", tab, current, { name, text });
@@ -125,7 +136,7 @@ async function desktopSuite(t, plan, { capacity = 2, clock = Date.now } = {}) {
 
 function succeeded(receipt) {
   assert(receipt?.ok, receipt?.content);
-  return receipt.content;
+  return unwrapUseOutput(receipt.content);
 }
 
 function* open(path) {
@@ -247,7 +258,7 @@ test("HX-10 real handback checks the dedicated account and British order, and st
     assert.match(order, /3 units at £65 with £12 shipping/);
     const preview = yield* press(tab, order, "Save preview", "link");
     assert.match(preview, /£207/);
-    succeeded(yield value("computer_view", {}));
+    succeeded(yield value("computer_use", { title: "Capture desktop", code: 'computer.read(view="image", full=True)' }));
     return "British purchase PO-340: £207, preview only.";
   });
   const { actor, container } = await lab.bot("Purchase owner");
@@ -420,7 +431,7 @@ test("HX-33 separate Linux desktops keep conflicting same-name files isolated wh
 test("HX-34 the desktop wait releases the only worker slot while a separate Chat task finishes", { timeout: 110_000 }, async (t) => {
   const lab = await desktopSuite(t, function* ({ input }) {
     if (input === "Read the contract without using a desktop.") return "Contract verified.";
-    assert.deepEqual(JSON.parse(succeeded(yield value("computer_browser_read", { operation: "tabs" }))), []);
+    assert.deepEqual(JSON.parse(succeeded(yield browserUse("List tabs", { operation: "tabs" }))), []);
     succeeded(yield exportFile("stock-audit.csv"));
     return "One stock audit exported.";
   }, { capacity: 1 });
@@ -520,7 +531,7 @@ test("HX-24 a real desktop export, Chat reconnect and Host/Worker restart preser
     const context = contextTurns.find(({ input_artifacts }) => input_artifacts?.length === 2);
     assert(context);
     const input = (name) => context.input_artifacts.find((file) => file.name === name).id;
-    const browser = (id, operation, args) => call(id, "computer_browser_input", { operation, ...args });
+    const browser = (id, operation, args) => call(id, "computer_use", { title: `Browser ${operation}`, code: browserCode({ operation, ...args }) });
     const output = (id, name, spec, fail = false) => call(id, "generate_office_file", { name, spec, ...(fail && { fail }) });
 
     if (!byId.has("tickets")) return call("tickets", "read_artifact", { artifact_id: input("ticket-queue.json") });
@@ -528,13 +539,13 @@ test("HX-24 a real desktop export, Chat reconnect and Host/Worker restart preser
     if (!byId.has("open-risk")) return browser("open-risk", "open", { url: site + "/risk" });
     if (!byId.has("handover")) return call("handover", "computer_request_takeover", { reason: "Sign in to the isolated risk register." });
     if (!byId.has("confirm-login")) {
-      const { tab_id } = JSON.parse(byId.get("open-risk"));
-      return call("confirm-login", "computer_browser_read", { operation: "inspect", tab_id });
+      const { tab_id } = JSON.parse(unwrapUseOutput(byId.get("open-risk")));
+      return browser("confirm-login", "inspect", { tab_id });
     }
     assert.match(byId.get("confirm-login"), /Authenticated risk register/);
     if (!byId.has("download-risk")) return browser("download-risk", "open", { url: site + "/risk-export" });
     if (!byId.has("export-risk")) {
-      assert.equal(JSON.parse(byId.get("download-risk")).suggested_filename, "risk-source.csv");
+      assert.equal(JSON.parse(unwrapUseOutput(byId.get("download-risk"))).suggested_filename, "risk-source.csv");
       return call("export-risk", "computer_export_file", { path: "Downloads/risk-source.csv" });
     }
     if (!byId.has("read-risk"))
@@ -557,7 +568,7 @@ test("HX-24 a real desktop export, Chat reconnect and Host/Worker restart preser
     ] });
     return answer(`C7 is Medium risk. Release ${sha}. Recap ${url}`);
   }, { apiEnv: { HYPERBOT_DESKTOP_IMAGE: image, HYPERBOT_DOCKER_COMMAND: cli } });
-  for (const name of ["computer_browser_input", "computer_browser_read", "computer_request_takeover", "computer_export_file"])
+  for (const name of ["computer_use", "computer_request_takeover", "computer_export_file"])
     await setup.client.setBotTool(setup.bot.id, name, true);
   const computer = await setup.client.botComputer(setup.bot.id);
   const container = desktopContainerName(computer.id);

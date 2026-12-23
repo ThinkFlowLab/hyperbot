@@ -55,7 +55,7 @@ test("Agent Core discovers authorized app tools and retains write approval and r
               discovery: "deferred", effect: name === target ? "write" : "read", parameters: { type: "object", properties: {}, additionalProperties: false },
             }}));
           },
-          async execute() { return { content: "x".repeat(3100) + "continuation sentinel" + "x".repeat(7100) + "batch [7] delivered" }; },
+          async execute() { return { content: "x".repeat(3100) + "continuation sentinel" + "x".repeat(47_000) + "batch [7] delivered" }; },
         });
       },
     }] };

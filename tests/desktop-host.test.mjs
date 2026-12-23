@@ -28,9 +28,9 @@ function fixtureBackend() {
     async start(id) { starts.push(id); running.add(id); },
     async stop(id) { running.delete(id); },
     async snapshot(id) { assert(running.has(id)); return png; },
-    async readWindow(id, application) { assert(running.has(id)); return application === "Oversized" ? "characters".repeat(10_000) : `Window: ${application ?? "active"}`; },
+    async computerUse(id, command) { assert(running.has(id)); return JSON.stringify(command); },
     async runShell(id, query) { assert(running.has(id)); return JSON.stringify(query); },
-    async browser(id, command) { assert(running.has(id)); return JSON.stringify(command); },
+    async fillLogin(id) { assert(running.has(id)); return true; },
     async input(id, action) { assert(running.has(id)); inputs.push(action); },
     async clearClipboard(id) { assert(running.has(id)); },
     async exportFile(id, path) {
@@ -95,14 +95,11 @@ test("the private desktop protocol authenticates and bounds transfers and serial
   const id = randomUUID();
   const move = { type: "move", x: 10, y: 20 };
   const endpoint = `/v1/desktops/${id}/input`;
-  const windowEndpoint = `/v1/desktops/${id}/window`;
-  const browserEndpoint = `/v1/desktops/${id}/browser`;
+  const mcpEndpoint = `/v1/desktops/${id}/computer-use`;
   assert.equal(await post(socket, endpoint, { authorization: `Bearer ${apiToken}` }, JSON.stringify(move)), 401);
   assert.equal(await post(socket, endpoint, { authorization: `Bearer ${token}` }, JSON.stringify(move)), 409);
-  assert.equal(await post(socket, windowEndpoint, { authorization: `Bearer ${apiToken}` }, '{"application":null}'), 401);
-  assert.equal(await post(socket, windowEndpoint, { authorization: `Bearer ${token}` }, '{"application":null}'), 409);
-  assert.equal(await post(socket, browserEndpoint, { authorization: `Bearer ${apiToken}` }, '{"operation":"tabs"}'), 401);
-  assert.equal(await post(socket, browserEndpoint, { authorization: `Bearer ${token}` }, '{"operation":"tabs"}'), 409);
+  assert.equal(await post(socket, mcpEndpoint, { authorization: `Bearer ${apiToken}` }, '{}'), 401);
+  assert.equal(await post(socket, mcpEndpoint, { authorization: `Bearer ${token}` }, '{}'), 409);
   assert.deepEqual(backend.inputs, []);
   assert.deepEqual(await remote.running(), []);
   assert.equal(remote.browserAvailable, true);
@@ -115,10 +112,13 @@ test("the private desktop protocol authenticates and bounds transfers and serial
   await remote.running();
   assert.equal(remote.routedConnections, undefined);
   assert.deepEqual(await remote.snapshot(id), png);
-  assert.equal(await remote.readWindow(id, null), "Window: active");
-  assert.equal(await remote.readWindow(id, "Review"), "Window: Review");
-  await assert.rejects(remote.readWindow(id, "bad\ntitle"), /operation failed/);
-  await assert.rejects(remote.readWindow(id, "Oversized"), /operation failed/);
+  assert.equal(remote.computerUseAvailable, true);
+  const mcp = { name: "computer_use", session: "f".repeat(32), arguments: { code: "computer.list_apps()" } };
+  assert.deepEqual(JSON.parse(await remote.computerUse(id, mcp)), mcp);
+  for (const invalid of [{ ...mcp, name: "other" }, { ...mcp, name: "computer_use_reset" },
+    { ...mcp, session: "" }, { ...mcp, arguments: { code: "x".repeat(65537) } }]) {
+    await assert.rejects(remote.computerUse(id, invalid), /operation failed/);
+  }
   assert.equal(remote.shellAvailable, true);
   const query = { runId: randomUUID(), command: "pwd" };
   assert.deepEqual(JSON.parse(await remote.runShell(id, query)), query);
@@ -129,13 +129,9 @@ test("the private desktop protocol authenticates and bounds transfers and serial
   await remote.running();
   assert.equal(remote.shellAvailable, false);
   await assert.rejects(remote.runShell(id, query), /operation failed/);
-  assert.deepEqual(JSON.parse(await remote.browser(id, { operation: "tabs" })), { operation: "tabs" });
-  await assert.rejects(remote.browser(id, { operation: "open", url: "file:///tmp/fixture" }), /operation failed/);
-  await assert.rejects(remote.browser(id, { operation: "shutdown" }), /operation failed/);
   backend.browserAvailable = false;
   await remote.running();
   assert.equal(remote.browserAvailable, false);
-  await assert.rejects(remote.browser(id, { operation: "tabs" }), /operation failed/);
   await assert.rejects(remote.exportFile(id, "Downloads/missing.txt"), { code: "computer_file_unavailable" });
   await assert.rejects(remote.exportFile(id, "Downloads/pending.txt"), { code: "computer_export_timeout" });
   assert.deepEqual(await remote.exportFile(id, "Downloads/report.bin"), Buffer.from([0, 127, 128, 255]));

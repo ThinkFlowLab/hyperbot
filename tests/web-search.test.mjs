@@ -137,7 +137,8 @@ test("independent search queries share a bounded result without losing their low
   assert.deepEqual(two.slice(-2).map(source => source.title), ["alpha4", "beta4"]);
   const four = await search(["alpha", "beta", "gamma", "delta"]);
   assert.deepEqual(four.slice(0, 4).map(source => source.title), ["alpha0", "beta0", "gamma0", "delta0"]);
-  assert(four.length > 10 && four.length < 20 && JSON.stringify(four).length <= 8000);
+  assert.equal(four.length, 20);
+  assert(JSON.stringify(four).length <= 48_000);
 });
 
 test("partial searches retain healthy sources, evict failed queries and respect cancellation", async t => {
@@ -399,7 +400,7 @@ test("a paged inline read distinguishes stored text from a clipped source before
   const fetch = input => fetchPages(read, progress, 2, input, AbortSignal.timeout(1000));
   async function firstPage(url) {
     const { content } = await fetch({ url });
-    const page = JSON.parse(toolReply({ id: randomUUID(), effect: "read", status: "complete", content }, true));
+    const page = JSON.parse(toolReply({ id: randomUUID(), effect: "read", status: "complete", content }, true, { inlineLimit: 8192 }));
     assert.equal(page.status, "partial");
     assert(!content.includes("final correction"));
     return page;

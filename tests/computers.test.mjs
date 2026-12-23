@@ -28,6 +28,7 @@ class FixtureDesktop {
   height = 768;
   live = new Set();
   inputByDesktop = new Map();
+  computerUseByDesktop = new Map();
   screens = [];
   cleared = [];
   async running() { return [...this.live]; }
@@ -41,6 +42,12 @@ class FixtureDesktop {
   async input(id, input) {
     assert(this.live.has(id));
     this.inputByDesktop.set(id, [...(this.inputByDesktop.get(id) ?? []), input]);
+  }
+  async computerUse(id, command) {
+    assert(this.live.has(id));
+    this.computerUseByDesktop.set(id, [...(this.computerUseByDesktop.get(id) ?? []), command]);
+    if (command.name === "computer_use_reset") return JSON.stringify({ content: "cleared" });
+    return JSON.stringify({ content: "Desktop observation.", image: png });
   }
   async clearClipboard(id) { this.cleared.push(id); }
 }
@@ -189,62 +196,17 @@ test("only the human owner can request idle updates and confirm a specific compu
   assert.equal((await client.wakeComputer(id)).id, desktop.id);
 });
 
-test("lost browser navigation receipts reconcile by observation without replaying input", async (t) => {
-  const url = "https://example.test/article";
-  const tab = { tab_id: "a".repeat(32), url };
-  const calls = [];
-  let visible = true;
-  const backend = new FixtureDesktop();
-  backend.browser = async (_id, action) => {
-    calls.push(action.operation);
-    if (action.operation === "tabs") return JSON.stringify(visible ? [tab] : []);
-    throw new Error("Receipt lost");
-  };
-  backend.input = async (_id, input) => { calls.push(input.type); throw new Error("Receipt lost"); };
-  const runtime = {
-    async execute(request) {
-      const legacy = request.input === "open_url";
-      const operation = request.input === "click" ? "click" : "open";
-      const parameters = legacy ? { type: "open_url", url } : operation === "open" ? { operation, url }
-        : { operation, tab_id: tab.tab_id, expected_url: url, role: "link", name: "Article" };
-      return { protocol: 1, runId: request.runId, continuation: "inspect-result", tools: [{
-        name: legacy ? "computer_input" : "computer_browser_input", interruptId: "navigation", callId: "attempt", parameters,
-      }] };
-    },
-    async resume(runId, _continuation, replies) {
-      return { protocol: 1, runId, output: replies[0].content };
-    },
-  };
-  const { client } = await host(t, runtime, { backend });
-  const bot = await client.createBot("Navigation", "Use the assigned desktop.");
-  for (const name of ["computer_browser_input", "computer_input"]) await client.setBotTool(bot.id, name, true);
-  async function run(label) {
-    const run = await client.createRun(bot.id, label, randomUUID());
-    return client.waitForRun(run.id, undefined, AbortSignal.timeout(6000));
-  }
-  const observed = JSON.parse((await run("open")).output);
-  assert.equal(observed.status, "navigation_unconfirmed");
-  assert.equal(observed.observed_tab_id, tab.tab_id);
-  visible = false;
-  const missing = JSON.parse((await run("no matching tab")).output);
-  assert.equal(missing.status, "navigation_unconfirmed");
-  assert.equal(missing.observed_tab_id, undefined);
-  assert.equal(JSON.parse((await run("open_url")).output).status, "navigation_unconfirmed");
-  assert.equal((await run("click")).error, "tool_outcome_unknown");
-  assert.deepEqual(calls, ["open", "tabs", "open", "tabs", "open_url", "click"]);
-});
-
 test("desktop contention parks the original tool without holding a model slot or repeating input", { timeout: 20_000 }, async (t) => {
   const modelCalls = [];
   const resumes = [];
-  const input = { type: "move", x: 42, y: 12 };
+  const input = { code: "computer.move((42, 12))" };
   const runtime = {
     async execute(request) {
       modelCalls.push(request.runId);
       if (request.input === "plain task") return { protocol: 1, runId: request.runId, output: "Text work finished" };
-      assert(request.tools.some(({ name }) => name === "computer_input"));
+      assert(request.tools.some(({ name }) => name === "computer_use"));
       return { protocol: 1, runId: request.runId, continuation: "desktop-move", tools: [{
-        name: "computer_input", interruptId: "mouse", callId: "move-once", parameters: input,
+        name: "computer_use", interruptId: "mouse", callId: "move-once", parameters: input,
       }] };
     },
     async resume(runId, _continuation, replies) {
@@ -259,7 +221,7 @@ test("desktop contention parks the original tool without holding a model slot or
   const text = await client.createBot("Text bot", "Write the requested reply.");
   const waitingComputer = await client.botComputer(waiter.id);
   const lease = await client.takeOverComputer(owner.id);
-  await client.setBotTool(waiter.id, "computer_input", true);
+  await client.setBotTool(waiter.id, "computer_use", true);
 
   async function waitingRun(label) {
     const run = await client.createRun(waiter.id, label, randomUUID());
@@ -279,7 +241,7 @@ test("desktop contention parks the original tool without holding a model slot or
   const finish = (run) => client.waitForRun(run.id, undefined, AbortSignal.timeout(6_000));
   assert.equal((await finish(unrelated)).output, "Text work finished");
   assert.deepEqual(await backend.running(), [lease.computerId]);
-  assert.equal(backend.inputByDesktop.size, 0);
+  assert.equal(backend.computerUseByDesktop.size, 0);
   assert.equal((await client.cancelRun(cancelled.id)).state, "cancelled");
 
   const resumed = await waitingRun("Complete after the slot frees up");
@@ -287,7 +249,7 @@ test("desktop contention parks the original tool without holding a model slot or
   await client.returnComputer(owner.id, lease.token);
   assert.equal((await finish(resumed)).output, "Desktop work finished");
   assert.deepEqual(await backend.running(), [waitingComputer.id]);
-  assert.deepEqual([...backend.inputByDesktop], [[waitingComputer.id, [input]]]);
+  assert.deepEqual(backend.computerUseByDesktop.get(waitingComputer.id)?.map(c => c.arguments), [input]);
   assert.deepEqual(modelCalls, [cancelled.id, unrelated.id, resumed.id]);
   assert.deepEqual(resumes, [resumed.id]);
   assert.deepEqual((await Array.fromAsync(client.events(resumed.id))).map(({ state }) => state),
@@ -303,23 +265,25 @@ test("desktop contention parks the original tool without holding a model slot or
   };
   const delayed = await waitingRun("Wait for the backend to reconnect");
   const [pending] = store.tools.calls(store.tools.pause(delayed.id));
-  assert.deepEqual([pending.name, pending.status], ["computer_input", "ready"]);
+  assert.deepEqual([pending.name, pending.status], ["computer_use", "ready"]);
   assert.deepEqual(resumes, [resumed.id]);
-  assert.deepEqual(backend.inputByDesktop.get(waitingComputer.id), [input]);
+  assert.deepEqual(backend.computerUseByDesktop.get(waitingComputer.id)?.map(c => c.arguments), [input]);
   const whileOffline = await client.createRun(text.id, "plain task", randomUUID());
   assert.equal((await finish(whileOffline)).output, "Text work finished");
   unavailable = false;
   assert.equal((await finish(delayed)).output, "Desktop work finished");
   assert.deepEqual(modelCalls.slice(-2), [delayed.id, whileOffline.id]);
   assert.deepEqual(resumes, [resumed.id, delayed.id]);
-  assert.deepEqual(backend.inputByDesktop.get(waitingComputer.id), [input, input]);
+  assert.deepEqual(backend.computerUseByDesktop.get(waitingComputer.id)?.map(c => c.arguments), [input, input]);
 });
 
 test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates pending work after a backend switch", { timeout: 50_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-text-desktop-"));
   const database = join(directory, "hyperbot.sqlite");
   let app;
-  const move = { type: "move", x: 20, y: 30 };
+  const move = { code: "computer.move((20, 30))" };
+  const humanMove = { type: "move", x: 20, y: 30 };
+  const read = { code: "computer.read(view='tree')" };
   const approval = { type: "text", text: "Operator verified" };
   const requests = [];
   class TextDesktop extends FixtureDesktop {
@@ -329,9 +293,11 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
       if (this.offline) throw new DesktopTransportUnavailable("Fixture desktop is temporarily unavailable");
       return super.running();
     }
-    async readWindow(id) {
-      assert(this.live.has(id));
-      return `Active window: ${this.inputByDesktop.get(id)?.at(-1)?.text}`;
+    async computerUse(id, command) {
+      await super.computerUse(id, command);
+      if (command.name === "computer_use_reset") return JSON.stringify({ content: "cleared" });
+      if (command.arguments.code === read.code) return JSON.stringify({ content: `Active window: ${this.inputByDesktop.get(id)?.at(-1)?.text}` });
+      return JSON.stringify({ content: "Moved." });
     }
     async exportFile(id, path) {
       assert(this.live.has(id));
@@ -354,9 +320,9 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
     if (exportReport) {
       message = results.has("export") ? { role: "assistant", content: "Report exported." }
         : call("export", "computer_export_file", { path: "Downloads/report.txt" });
-    } else if (!results.has("move")) message = call("move", "computer_input", move);
+    } else if (!results.has("move")) message = call("move", "computer_use", move);
     else if (!results.has("takeover")) message = call("takeover", "computer_request_takeover", { reason: "Verify the window." });
-    else if (!results.has("read")) message = call("read", "computer_read_window", {});
+    else if (!results.has("read")) message = call("read", "computer_use", read);
     else message = { role: "assistant", content: String(results.get("read")) };
     modelReply(response, body, message, { id: `desktop-text-${requests.length}`, model: modelName });
   });
@@ -378,7 +344,7 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
   const firstWorker = await newWorker();
   const first = await newHost(firstWorker);
   const bot = await first.client.createBot("Desktop reviewer", "Follow the operator's instructions.");
-  for (const name of ["computer_view", "computer_input", "computer_request_takeover", "computer_read_window"]) {
+  for (const name of ["computer_use", "computer_use_reset", "computer_request_takeover"]) {
     await first.client.setBotTool(bot.id, name, true);
   }
   const run = await first.client.createRun(bot.id, "Verify the desktop", randomUUID());
@@ -387,7 +353,7 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
   assert(checkpoint);
   const oldLease = await first.client.takeOverComputer(bot.id, { actionId: action.id });
   const computerId = oldLease.computerId;
-  assert.deepEqual(backend.inputByDesktop.get(computerId), [move]);
+  assert.deepEqual(backend.computerUseByDesktop.get(computerId)?.map(c => c.name), ["computer_use", "computer_use_reset"]);
   const requestsBeforeRestart = requests.length;
   await app.close();
   app = undefined;
@@ -411,11 +377,11 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
   await client.returnComputer(bot.id, lease.token);
   const final = await client.waitForRun(run.id, undefined, AbortSignal.timeout(12_000));
   assert.equal(final.output, "Active window: Operator verified", secondWorker.diagnostics());
-  assert.deepEqual(backend.inputByDesktop.get(computerId), [move, approval]);
+  assert.deepEqual(backend.inputByDesktop.get(computerId), [approval]);
   assert.deepEqual(backend.screens, []);
-  assert(requests.every((body) => body.model === modelName && !body.tools?.some(({ function: tool }) => tool.name === "computer_view")));
+  assert(requests.every((body) => body.model === modelName && body.tools?.some(({ function: tool }) => tool.name === "computer_use")));
   assert(requests.slice(requestsBeforeRestart).some((body) => body.messages.some(({ role, content }) => role === "tool"
-    && typeof content === "string" && content.includes("The user handed the computer back") && content.includes("computer_read_window"))));
+    && typeof content === "string" && content.includes("The user handed the computer back") && content.includes("computer_use"))));
   assert.equal((await client.botComputer(bot.id)).runId, null);
 
   await client.setBotTool(bot.id, "computer_export_file", true);
@@ -454,11 +420,11 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
 
   const newLease = await replaced.client.takeOverComputer(bot.id);
   await replaced.client.returnComputer(bot.id, lease.token);
-  await assert.rejects(replaced.client.sendComputerInput(bot.id, lease.token, move),
+  await assert.rejects(replaced.client.sendComputerInput(bot.id, lease.token, humanMove),
     { status: 409, code: "computer_lease_invalid" });
-  await replaced.client.sendComputerInput(bot.id, newLease.token, move);
+  await replaced.client.sendComputerInput(bot.id, newLease.token, humanMove);
   await replaced.client.returnComputer(bot.id, newLease.token);
-  assert.deepEqual(replacement.inputByDesktop.get(computerId), [move]);
+  assert.deepEqual(replacement.inputByDesktop.get(computerId), [humanMove]);
 
   const fresh = await replaced.client.createRun(bot.id, "Export the desktop report", randomUUID());
   const freshApproval = await pendingAction(replaced.client, fresh.id, "approval");
@@ -782,7 +748,7 @@ test("PersistentAgent delivers screenshots and supports exclusive human takeover
       && ["Inspect desktop", "Cancel while parked"].some((task) => content.includes(task)));
     let message = { role: "assistant", content: "Completed." };
     if (askScreen && !called.includes("first_view")) {
-      message = call("first_view", "computer_view", {});
+      message = call("first_view", "computer_use", { code: "computer.read(view='both')" });
     } else if (askScreen && !called.includes("takeover")) {
       message = call("takeover", "computer_request_takeover", { reason: "Sign in to the browser." });
     }
@@ -802,14 +768,14 @@ test("PersistentAgent delivers screenshots and supports exclusive human takeover
   assert((await client.capabilities()).features.includes("persistent-agent"));
   const bot = await client.createBot("Atlas", "Use the desktop");
   const other = await client.createBot("Scout", "Work independently");
-  await client.setBotTool(bot.id, "computer_view", true);
+  await client.setBotTool(bot.id, "computer_use", true);
   await client.setBotTool(bot.id, "computer_request_takeover", true);
   const identity = await client.botComputer(bot.id);
 
   const run = await client.createRun(bot.id, "Inspect desktop", randomUUID());
   const action = await pendingAction(client, run.id).catch((error) => { throw new Error(`${error.message}\n${worker.diagnostics()}`); });
   assert.equal(action.parameters.reason, "Sign in to the browser.");
-  assert.deepEqual(backend.screens, [identity.id]);
+  assert.deepEqual(backend.computerUseByDesktop.get(identity.id)?.map(c => c.name), ["computer_use"]);
   assert.ok(JSON.stringify(messages.at(-1)).includes(`data:image/png;base64,${png}`), "screen should reach the model");
   const lease = await client.takeOverComputer(bot.id, { actionId: action.id });
   await assert.rejects(client.resolveAction(action.id, { decision: "answer", text: "Done" }), { status: 409 });
@@ -825,7 +791,7 @@ test("PersistentAgent delivers screenshots and supports exclusive human takeover
   await assert.rejects(client.sendComputerInput(bot.id, lease.token, input), { status: 409, code: "computer_lease_invalid" });
   const resolutions = await Array.fromAsync(client.events(run.id));
   assert.equal(resolutions.filter(({ type }) => type === "action.resolved").length, 1);
-  assert.deepEqual(backend.screens, [identity.id, identity.id]);
+  assert.deepEqual(backend.screens, [identity.id]);
   assert.deepEqual(backend.inputByDesktop.get(identity.id), [input]);
   assert.deepEqual(backend.cleared, [identity.id]);
   assert.ok(JSON.stringify(messages.at(-1)).includes("The user handed the computer back"));
@@ -844,7 +810,7 @@ test("PersistentAgent delivers screenshots and supports exclusive human takeover
     assert.equal((await client.waitForRun(noPreview.id, undefined, AbortSignal.timeout(8_000))).output, "Completed.");
     const handback = messages.at(-1).find(({ role, tool_call_id }) => role === "tool" && tool_call_id === "takeover");
     assert.equal(typeof handback?.content, "string");
-    assert.match(handback.content, /The user handed the computer back.*computer_read_window/);
+    assert.match(handback.content, /The user handed the computer back.*computer_use/);
     assert.equal((await client.listActions(noPreview.id)).length, 0);
     await assert.rejects(client.sendComputerInput(bot.id, noPreviewLease.token, input), { status: 409 });
     assert.deepEqual(backend.cleared, [identity.id, identity.id]);
@@ -878,7 +844,7 @@ test("PersistentAgent delivers screenshots and supports exclusive human takeover
   const firstOperator = await authenticate(operator.id);
   const newOperator = await authenticate(relief.id);
   const serviceBot = await service.createBot("Service Atlas", "Use the desktop");
-  await service.setBotTool(serviceBot.id, "computer_view", true);
+  await service.setBotTool(serviceBot.id, "computer_use", true);
   await service.setBotTool(serviceBot.id, "computer_request_takeover", true);
   const serviceRun = await service.createRun(serviceBot.id, "Inspect desktop", randomUUID());
   const serviceAction = await pendingAction(firstOperator, serviceRun.id);
@@ -925,9 +891,11 @@ test("the Computer Shell extension requires a supported backend and leaves stand
     const host = await activatePlugins(enabled ? [desktop, computerShellPlugin()] : [desktop]);
     t.after(() => host.close());
     for (const hasShell of [false, true]) {
-      const tools = host.require(executionToolServices.desktop)({}, { hasShell, canUseShell: hasShell }, {});
+      const tools = host.require(executionToolServices.desktop)({}, { hasComputerUse: true, hasShell, canUseShell: hasShell }, {});
       const names = tools.definitions().map(tool => tool.name);
-      assert(names.includes("computer_view"));
+      assert(names.includes("computer_use"));
+      assert(names.includes("computer_use_reset"));
+      assert(names.includes("computer_request_takeover"));
       assert.equal(names.includes("computer_shell"), enabled && hasShell);
     }
   }
@@ -990,4 +958,59 @@ test("owner approves a private vault login and only metadata survives in action,
     for (const value of [secret, replacement]) assert(!serialized.includes(value));
   }
   assert.deepEqual(sent, [replacement]);
+});
+
+test("Jiuwen MCP is built-in and resets the Python session before takeover", async t => {
+  const { builtinToolPlugins, executionToolServices } = await import("../packages/execution/dist/tool-plugins.js");
+  const { computerUseCatalog: catalog } = await import("../packages/execution/dist/jiuwen-cua.js");
+  const desktop = builtinToolPlugins(new FeatureSwitches()).find(plugin => plugin.id === executionToolServices.desktop.id);
+  const plugins = await activatePlugins([desktop]);
+  t.after(() => plugins.close());
+  const factory = plugins.require(executionToolServices.desktop);
+  assert(!factory({}, {}, {}).definitions().some(x => x.name === "computer_use"));
+  const definitions = factory({}, { hasComputerUse: true }, {}).definitions();
+  assert.deepEqual(catalog.map(t => t.name), ["computer_use", "computer_use_reset"]);
+  for (const tool of catalog) {
+    const actual = definitions.find(d => d.name === tool.name);
+    assert.equal(actual.description, tool.description);
+    assert.deepEqual(actual.parameters, tool.inputSchema);
+  }
+  const calls = [];
+  const backend = new FixtureDesktop();
+  backend.computerUse = async (_id, cmd) => {
+    calls.push(cmd);
+    return JSON.stringify(cmd.name === "computer_use_reset" ? { content: "cleared" } : { content: "desktop app", image: png });
+  };
+  const invoke = (runId, name, parameters, step) => ({ protocol: 1, runId, continuation: step,
+    tools: [{ name, parameters, interruptId: step, callId: step }] });
+  const read = { title: "Observe app", code: "app = computer.app(0)\napp.read(view='both')" };
+  const runtime = {
+    async execute({ runId }) { return invoke(runId, "computer_use", read, "read"); },
+    async resume(runId, step, [result]) {
+      if (step === "read") {
+        assert.match(result.content, /desktop app/);
+        assert(result.imageRef);
+        return invoke(runId, "computer_request_takeover", { reason: "Please review" }, "human");
+      }
+      if (step === "human") return invoke(runId, "computer_use", read, "refresh");
+      if (step === "refresh") return invoke(runId, "computer_use_reset", {}, "reset");
+      return { protocol: 1, runId, output: result.content };
+    },
+  };
+  const { client } = await host(t, runtime, { backend, profileToolProviders: { desktop: factory } });
+  const bot = await client.createBot("Reviewer", "Review the form.");
+  for (const name of ["computer_use", "computer_use_reset", "computer_request_takeover"]) await client.setBotTool(bot.id, name, true);
+  const run = await client.createRun(bot.id, "Review", randomUUID());
+  const action = await pendingAction(client, run.id);
+  const lease = await client.takeOverComputer(bot.id, { actionId: action.id });
+  assert.deepEqual(calls.map(c => c.name), ["computer_use", "computer_use_reset"]);
+  assert.deepEqual(calls[0].arguments, read);
+  assert.equal(calls[0].session, calls[1].session);
+  await client.returnComputer(bot.id, lease.token);
+  const done = await client.waitForRun(run.id, undefined, AbortSignal.timeout(15_000));
+  assert.equal(done.state, "succeeded", done.error);
+  assert.equal(done.output, "cleared");
+  assert.deepEqual(calls.map(c => c.name), ["computer_use", "computer_use_reset", "computer_use", "computer_use_reset"]);
+  assert.notEqual(calls[0].session, calls[2].session);
+  assert.equal(calls[2].session, calls[3].session);
 });

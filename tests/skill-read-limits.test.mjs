@@ -140,7 +140,7 @@ test("encoded continuations never become new paged results", async () => {
     [{ inlineLimit: 1024, pageSize: 3000 }, "📕abc".repeat(2200)],
     [{ inlineLimit: 24_576, pageSize: 12_000 }, "\u0001".repeat(26_000)],
     [{ inlineLimit: 1024, pageSize: 512 }, "\n\\\"💡".repeat(3000)],
-    [undefined, "文💡".repeat(4000)],
+    [undefined, "文💡".repeat(17_000)],
   ]) {
     const reader = new ToolResultPages({ hostExecutionRequest: () => ({ toolResultLimits: limits }),
       tools: { completedResult: (run, result) => run === runId && result === id ? content : undefined } });
@@ -148,7 +148,7 @@ test("encoded continuations never become new paged results", async () => {
     let response = deliver(id, content);
     let text = "";
     while (true) {
-      assert(response.length <= (limits?.inlineLimit ?? 8192));
+      assert(response.length <= (limits?.inlineLimit ?? 48_000));
       const page = JSON.parse(response);
       assert.equal(page.result_id, id);
       assert(page.text.length > 0 && page.text.length <= (limits?.pageSize ?? 3000));
