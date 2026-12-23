@@ -10,7 +10,7 @@ import { LocalVault } from "../../../packages/vault/dist/index.js";
 
 import { chromium } from "playwright";
 import { actionCard } from "@hyperbot/local-app/actions";
-import { createChatApp } from "../dist/server.js";
+import { start } from "../../../tests/support/process.mjs";
 
 test("website login review displays only the approved target and cannot save an allow rule", () => {
   const toolName = "computer_browser_fill_secret";
@@ -36,9 +36,11 @@ test("a human owner can save, reassign, rotate and remove a login without readin
   assert.ok(!(await limited.capabilities()).features.includes("vault-logins"));
   const bot = await client.createBot("Guide", "Assist.");
   const other = await client.createBot("Other", "Test");
-  const app = createChatApp({ baseUrl, accessKey, credential: token });
-  t.after(() => app.close());
-  const website = await app.listen({ host: "127.0.0.1", port: 0 });
+  const { address: website } = await start(t, process.execPath, "apps/chat/dist/main.js", {
+    HYPERBOT_CHAT_PORT: "0", HYPERBOT_API_URL: baseUrl, HYPERBOT_CHAT_ACCOUNTS_FILE: "",
+    HYPERBOT_CHAT_CREDENTIAL: token, HYPERBOT_CHAT_ACCESS_KEY: accessKey, HYPERBOT_CHAT_ORIGIN: "",
+    HYPERBOT_VAULT_KEY: "", HYPERBOT_CHAT_LOCAL_KEY_PATH: "",
+  }, "Hyperbot Chat listening at ");
   const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -79,4 +81,11 @@ test("a human owner can save, reassign, rotate and remove a login without readin
   await button("Delete login").click();
   await entry.waitFor({ state: "detached" });
   assert.deepEqual(await client.listVaultEntries(), []);
+  await page.getByLabel("Password", { exact: true }).fill("dismissed-fixture");
+  await page.locator("#sheet [data-close]").click();
+  await page.locator('#sheet input[type=password]').waitFor({ state: "detached" });
+  await button("Chat settings").click();
+  await button("Website logins").click();
+  assert.equal(await page.getByLabel("Password", { exact: true }).inputValue(), "");
+  assert.equal((await page.content()).includes(token), false);
 });
