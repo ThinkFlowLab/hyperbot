@@ -1,0 +1,65 @@
+export type RowCommand = { label: string; run: () => void };
+let menu: HTMLElement | undefined;
+
+export function dismissNavigationMenu() {
+  menu?.remove();
+  menu = undefined;
+}
+
+export function navigationMenu(commands: (row: HTMLButtonElement) => RowCommand[]) {
+  function open(event: Event, pointer?: MouseEvent) {
+    if (!(event.target instanceof Element)) return;
+    const source = event.target.closest<HTMLButtonElement>("#nav-items button");
+    const row = source?.closest(".nav-row")?.querySelector<HTMLButtonElement>('[data-cmd="select"]');
+    if (!source || !row) return;
+    event.preventDefault();
+    dismissNavigationMenu();
+    const panel = document.createElement("div");
+    panel.className = "nav-menu";
+    panel.setAttribute("role", "menu");
+    panel.setAttribute("aria-label", "Conversation actions");
+    menu = panel;
+    function close() {
+      dismissNavigationMenu();
+      const replacement = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(row!.dataset.id!)}"]`);
+      (source?.isConnected ? source : replacement)?.focus({ preventScroll: true });
+    }
+    const items = commands(row).map(({ label, run }) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.tabIndex = -1;
+      item.textContent = label;
+      item.onclick = () => { close(); run(); };
+      panel.append(item);
+      return item;
+    });
+    panel.onkeydown = e => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        close();
+        return;
+      }
+      const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+      if (!step && e.key !== "Home" && e.key !== "End") return;
+      e.preventDefault();
+      const index = items.indexOf(e.target as HTMLButtonElement);
+      items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + step + items.length) % items.length]?.focus();
+    };
+    document.body.append(panel);
+    const rect = source.getBoundingClientRect();
+    panel.style.left = Math.max(6, Math.min(pointer?.clientX ?? rect.left, innerWidth - panel.offsetWidth - 6)) + "px";
+    panel.style.top = Math.max(6, Math.min(pointer?.clientY ?? rect.bottom, innerHeight - panel.offsetHeight - 6)) + "px";
+    items[0]?.focus({ preventScroll: true });
+  }
+  document.addEventListener("contextmenu", event => open(event, event));
+  document.addEventListener("keydown", event => {
+    if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) open(event);
+  });
+  document.addEventListener("click", event => {
+    if (event.target instanceof Element && event.target.closest(".nav-more")) open(event);
+  });
+  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, event => {
+    if (menu && !menu.contains(event.target as Node)) dismissNavigationMenu();
+  });
+}

@@ -115,6 +115,12 @@ tasks and unread replies, in that order. While the tab is in the background,
 its title counts pending decisions and unread threads. Return to a thread
 to clear its unread indicator. The indicators stay in this tab only.
 
+Right-click a Bot or group, select **⋯** or press Shift+F10 on its row to
+copy its conversation ID, open a new window or mark it read or unread.
+The selected Bot uses the active conversation. Other Bots use their default
+conversation. A manual unread mark stays in the title until you open that
+thread or mark it read. Use the arrow keys to navigate and Escape to return.
+
 ### Multiple users
 
 The reference apps default to a single access key. To allow multiple users, issue each user an application credential and generate an independent access key. Put the entries below in a server-side JSON file and set its absolute path as `HYPERBOT_CHAT_ACCOUNTS_FILE` or `HYPERBOT_TASK_ACCOUNTS_FILE`.
