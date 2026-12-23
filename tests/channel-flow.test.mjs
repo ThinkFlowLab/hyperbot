@@ -98,8 +98,10 @@ test("Telegram webhook to SDK run to private delivery with retries, approvals an
 
 test("separate pairings drain outstanding requests before disposing their receipts", async () => {
   const started = Promise.withResolvers();
+  const signals = new Set();
   const client = { currentUser: signal => new Promise(resolve => {
-    started.resolve();
+    signals.add(signal);
+    if (signals.size === 2) started.resolve();
     signal.addEventListener("abort", () => resolve({ id: "owner" }), { once: true });
   }) };
   const host = await activatePlugins(["first", "second"].map(id => telegramChannel({
@@ -108,8 +110,10 @@ test("separate pairings drain outstanding requests before disposing their receip
   })));
   const [a, b] = host.collect(channelAdapters);
   assert.notEqual(a.value.id, b.value.id);
-  const pending = a.value.flush();
+  const pending = Promise.all([a.value.flush(), b.value.flush()]);
   await started.promise;
   await host.close();
   await pending;
+  assert.equal(signals.size, 2);
+  for (const signal of signals) assert(signal.aborted);
 });
