@@ -287,6 +287,8 @@ export interface BotComputer {
   leaseExpiresAt: string | null;
   runId: string | null;
   requiresLeaseForFrame?: true;
+  updatePending?: boolean;
+  canErase?: true;
 }
 export interface ComputerLease {
   token: string; computerId: string; expiresAt: string; runAttempt?: number;
