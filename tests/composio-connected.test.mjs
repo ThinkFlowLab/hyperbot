@@ -106,6 +106,8 @@ test("linking GitHub makes private reads available without catalog downloads or 
   assert.equal(await ask(), "Unavailable");
   request = { name: "find_github_tools", parameters: { query: "create issue" } };
   assert.deepEqual(JSON.parse(await ask()).matches, [write, "GITHUB_CREATE_AN_ISSUE_COMMENT"]);
+  request.parameters.query = "GITHUB_COMMENT_INLINE";
+  assert.deepEqual(JSON.parse(await ask()).matches, ["GITHUB_CREATE_AN_ISSUE_COMMENT"]);
   request.parameters.query = write;
   const found = JSON.parse(await ask());
   assert.equal(found.slug, write);
@@ -162,4 +164,22 @@ test("linking GitHub makes private reads available without catalog downloads or 
   assert.equal(JSON.parse(await ask()).slug, "SLACK_SEND_MESSAGE");
   assert.deepEqual(reads({}), []);
   assert.equal(calls.length, 3);
+});
+
+test("tool search ranks specific subjects and keeps approximate matches as suggestions", async () => {
+  const { matchTools } = await import("../packages/composio/dist/actions.js");
+  const slugs = ["GITHUB_GET_A_REPOSITORY", "GITHUB_GET_REPOSITORY_CONTENT", "GITHUB_LIST_COMMITS",
+    "GITHUB_LIST_BRANCHES", "GITHUB_LIST_REPOSITORY_TAGS", "GITHUB_GET_AN_ISSUE",
+    "GITHUB_LIST_ISSUE_COMMENTS", "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST", "GITHUB_REMOVE_LABEL"];
+  for (const [query, expected] of [
+    ["read file contents from repository at ref", 1], ["get commit or file history for repository", 2],
+    ["list repository branches or tags", 4], ["get issue details body comments", 6],
+    ["post inline review comment on PR", 7], ["repo contents", 1], ["branch", 3],
+  ]) assert.equal(matchTools(slugs, query, "github").matches[0], slugs[expected], query);
+  assert.deepEqual(matchTools(slugs, "github_get_an_issue", "github"), { matches: [slugs[5]], exact: true });
+  for (const query of ["...", "github", "get quux", "remove quux", "movi", "GITHUB_UNKNOWN_ACTION"]) {
+    assert.deepEqual(matchTools(slugs, query, "github").matches, []);
+  }
+  const many = Array.from({ length: 28 }, (_, i) => "APP_LIST_GROUP_" + i);
+  assert.deepEqual(matchTools(many, "groups", "app").matches, many.slice(0, 20));
 });
