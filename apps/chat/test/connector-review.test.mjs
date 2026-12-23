@@ -36,3 +36,15 @@ test("the private connector card directs owners back to chat after linking", () 
   assert(!card.includes("Grant tool access separately"));
   assert(!actionCard(request, "Assistant").includes("Open Connected apps"));
 });
+
+test("only eligible Chat approvals offer scoped rules", () => {
+  const descriptor = { tool: "unit", risk: "low", operation: "test", fingerprint: "a".repeat(64) };
+  const local = { id: "local", kind: "approval", toolName: "unit", botId: "builder", parameters: {}, approvalPlan: descriptor };
+  const options = { reviewRules: true };
+  assert.match(actionCard(local, "Builder", options), /Save scoped rule/);
+  assert.doesNotMatch(actionCard(local, "Builder"), /Save scoped rule/);
+  for (const change of [{ connectionId: "app" }, { approvalPlan: undefined }, { toolName: "other" },
+    { approvalPlan: { ...descriptor, risk: "critical" } }, { kind: "clarification", parameters: { question: "Test" } }]) {
+    assert.doesNotMatch(actionCard({ ...local, ...change }, "Builder", options), /Save scoped rule/);
+  }
+});

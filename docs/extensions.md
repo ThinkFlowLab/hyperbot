@@ -447,6 +447,8 @@ Tools appear as `mcp_bulletin_read` and `mcp_bulletin_append`. Set an explicit `
 
 Streamable HTTP is the default transport. For a legacy SSE server set `transport: "sse"` and supply its SSE URL. Use HTTPS or literal loopback HTTP. The host mounts a loopback relay per server. The Worker receives a temporary bearer nonce and must share the host’s loopback network. SSE message endpoints must stay on the original origin. Use a host-only `credential` with a non-secret `id` and an asynchronous `resolve(refresh, signal)` returning the complete Authorization header. The relay calls it with `refresh: true` once after a 401. Change the ID when switching accounts so old tool bindings expire. A fixed `authorization` still works without refresh. Never set both. Removing a mount closes the listener and cancels outstanding requests. No credential is exported to a Bot shell. [MCP transport reference](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
+To use a host vault for a remote HTTPS mount, supply `credential: { id: "account", secretRef: handle }` and pass the trusted vault owner's user ID as the third argument of `mcpPlugin(servers, waitMs, ownerId)`. Grant the handle to the exact HTTPS origin and `mcp.<server-name>` with a null Bot and application. The loopback relay resolves the authorization on every upstream request and refresh. Rotation takes effect on the next request. Providers can emit `onRevoke` to close the listener immediately. The Worker receives only a local address and nonce. Never mix a handle with inline authorization, a resolver or stdio.
+
 For a local process set `transport: "stdio"`, provide an absolute `command`, and optionally set `args`, an absolute `cwd`, and `env`. The executable runs on the Worker host with its process permissions. The transport passes the SDK's standard process environment and any variables named explicitly in the profile. Configure executables you trust.
 
 Set `readOnly: true` on a server to offer only tools explicitly configured with `effect: "read"` that also advertise `readOnlyHint: true`. Missing hints fail closed. Changing a positive hint invalidates the previously selected tool before dispatch. A server hint cannot override a local write classification. Only connect trusted servers because a hint cannot guarantee remote behavior.
@@ -1201,3 +1203,13 @@ outcomes and non-read fallbacks without delivery evidence do not qualify.
 A delivered file confirms publication only. Review the source turns and
 inspect the output before using any draft. The search provider cannot install
 or run a draft.
+
+### Optional encrypted vault
+
+Install `@hyperbot/vault` separately. In a trusted host extension, pass a dedicated SQLite path and the operator's `HYPERBOT_VAULT_KEY` to `vaultPlugin(file, key)`. Use a random 32-byte key encoded as canonical base64. Keep it outside child environments, configuration files and backups. Never use an example key. Neither default nor minimal profiles load the provider.
+
+The host can provision entries with `LocalVault.create(owner, entry)` and revoke a specific revision with `delete(owner, id, revision)`. Only metadata is suitable for display. See [D-005](decisions/D-005-credential-vault.md) for the credential boundary.
+
+When no key argument is provided, the plugin consumes `HYPERBOT_VAULT_KEY` from the host environment. Start the plugin before launching other services. The bundled launchers omit this variable from Worker and Chat processes.
+
+For host administration, require `vaultServices.admin` separately. Use the latest metadata revision to rotate the value, move an entry to one Bot or delete it. Rotating a value preserves the origin and grant. Binding to a Bot removes the previous grant, including a host-only mount. Concurrent updates using an old revision fail. This interface cannot resolve secrets.

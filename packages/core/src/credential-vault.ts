@@ -1,3 +1,4 @@
+import type { VaultInput, VaultMetadata, VaultRevision } from "@hyperbot/contracts";
 import { pluginService } from "@hyperbot/runtime";
 import type { ApplicationSubject } from "./server-extension.js";
 import { secretRedactor } from "./redact.js";
@@ -27,12 +28,23 @@ export interface CredentialResolution {
 }
 
 export interface CredentialVault {
+  onRevoke?(listener: (ref: string) => void): () => void;
   listMetadata(principal: Readonly<ApplicationSubject>): Promise<readonly CredentialMetadata[]>;
   resolve(ref: string, scope: CredentialScope): Promise<CredentialResolution>;
   redactValues?(refs: readonly string[], scope: CredentialScope): Promise<readonly string[]>;
 }
 
-export const vaultServices = Object.freeze({ secrets: pluginService<CredentialVault>("credential-vault") });
+export interface VaultAdministration {
+  listMetadata(owner: ApplicationSubject): Promise<readonly VaultMetadata[]>;
+  create(owner: ApplicationSubject, entry: VaultInput): VaultRevision;
+  rotate(owner: ApplicationSubject, ref: VaultRevision, value: string): VaultRevision;
+  bind(owner: ApplicationSubject, ref: VaultRevision, botId: string): VaultRevision;
+  delete(owner: ApplicationSubject, id: string, revision: string): void;
+}
+export const vaultServices = Object.freeze({
+  secrets: pluginService<CredentialVault>("credential-vault"),
+  admin: pluginService<VaultAdministration>("vault-administration"),
+});
 
 /** Register the exact value used, even if a key rotates before the upstream replies. */
 export async function resolveCredential(vault: CredentialVault, ref: string, scope: CredentialScope) {

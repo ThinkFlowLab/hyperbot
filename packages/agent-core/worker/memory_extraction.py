@@ -1,5 +1,6 @@
 """Extract Bot preferences using Agent Core's native long-term memory extractor."""
 
+import asyncio
 from datetime import datetime, timezone
 import re
 from urllib.parse import urlparse
@@ -27,6 +28,7 @@ class ProfileModel:
     def __init__(self, model, statements):
         self.model = model
         self.retry = False
+        self.enrich = False
         self.languages = ", ".join(f"HX-{i}: " + ("Chinese" if re.search(r"[\u3400-\u9fff]", s) else "original language (English for English)")
                                    for i, s in enumerate(statements, 1))
 
@@ -50,7 +52,12 @@ class ProfileModel:
             "Classify each numbered statement independently. Never merge markers. "
             "Use an empty array if no statement qualifies."
         )
-        if self.retry:
+        if self.enrich:
+            instruction += (
+                " The selected markers had no usable search phrases. Include four short topic phrases "
+                "after each marker, separated with ASCII |. A bare marker is not searchable."
+            )
+        elif self.retry:
             instruction += (
                 " The previous answer was unusable. Return only JSON. Each selected string "
                 "must start with one exact [HX-n] from the input. Omit unqualified statements."
@@ -63,6 +70,7 @@ class ProfileModel:
 
 
 async def extract_preferences(request, model_name: str, api_base: str, api_key: str) -> tuple[list[int], list[list[str]]]:
+    started = asyncio.get_running_loop().time()
     connection = request.usageHost.modelConnection if request.usageHost else None
     client_config = ModelClientConfig(client_id="hyperbot-bot-memory", client_provider="OpenAI",
                                       api_key=connection.apiKey if connection else api_key,
@@ -89,6 +97,23 @@ async def extract_preferences(request, model_name: str, api_base: str, api_key: 
             except HelperBudgetDenied:
                 return [], []
             indices, aliases = profile_indices(result, request.statements)
+            # Single selections stay single-call. If multiple notes all lack terms,
+            # spend only the unused second attempt on tags, never on a new selection.
+            if len(indices) > 1 and not attempt and not any(aliases) and not result.get("instruct_memories"):
+                remaining = 22 - (asyncio.get_running_loop().time() - started)
+                if remaining > 1:
+                    profile.enrich = True
+                    try:
+                        async with asyncio.timeout(min(remaining, 8)):
+                            richer = await LongTermMemoryExtractor.extract_long_term_memory(params, timestamp, config, retries=1)
+                        if not richer.get("instruct_memories"):
+                            _, terms = profile_indices(richer, request.statements)
+                            for index in indices:
+                                aliases[index] = terms[index]
+                    except Exception:
+                        # Optional enrichment may fail or exceed the grant. Cancellation still propagates.
+                        pass
+                return indices, aliases
             if indices or result.get("user_profile") == [] or result.get("instruct_memories"):
                 return indices, aliases
     return [], [[] for _ in request.statements]
@@ -112,10 +137,12 @@ def profile_indices(result: dict, statements: list[str]) -> tuple[list[int], lis
         references = EVIDENCE.findall(entry) if isinstance(entry, str) else []
         if len(references) == 1 and references[0] in allowed:
             indices.add(allowed[references[0]])
-            match = re.search(r"\[HX-\d+\]\s*[\{|]([^{}]{1,160})", entry)
+            match = re.search(r"\[HX-\d+\]\s*[{|｜]([^{}]{1,160})", entry)
             if match:
-                terms = [v.strip() for v in re.split("[,，、|]", match[1])]
-                aliases[allowed[references[0]]] = [v for v in terms if re.fullmatch(r"[\w -]{2,32}", v)][:4]
+                terms = [v.strip() for v in re.split("[,，、|｜]", match[1])]
+                target = allowed[references[0]]
+                safe = [v for v in terms if re.fullmatch(r"[\w -]{2,32}", v)]
+                aliases[target] = list(dict.fromkeys(aliases[target] + safe))[:4]
     return sorted(indices), aliases
 
 

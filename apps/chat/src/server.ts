@@ -1,4 +1,4 @@
-import type { LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -107,6 +107,17 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   app.patch<WithBody<BotEdit>>("/api/bots/:id", { bodyLimit: 90_000 }, ({ params, body, localClient: client }) => client.updateBot(params.id, body));
   app.get<Id>("/api/bots/:id/avatar", async ({ params, localClient: client }, reply) => bytes(reply, await client.botAvatar(params.id)));
   mountPrivateConversations(app);
+  const approvalPath = "/api/bots/:id/approval-rules";
+  app.put<WithBody<Pick<ApprovalSettings, "mode">>>(approvalPath, async ({ params, body, localClient }, reply) => {
+    await localClient.setApprovalMode(params.id, body.mode);
+    return reply.code(204).send();
+  });
+  app.post<WithBody<Pick<ApprovalRule, "effect" | "fingerprint"> & { actionId: string }>>(approvalPath,
+    ({ params, body, localClient }) => localClient.saveApprovalRule(params.id, body.actionId, body.fingerprint, body.effect));
+  app.delete<{ Params: { id: string; rule: string } }>(approvalPath + "/:rule", async ({ params, localClient }, reply) => {
+    await localClient.removeApprovalRule(params.id, params.rule);
+    return reply.code(204).send();
+  });
   app.get("/api/permissions", async ({ localClient }, reply) => {
     reply.header("Cache-Control", "no-store");
     return localClient.permissions();

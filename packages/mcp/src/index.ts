@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type { AutomationSource } from "@hyperbot/contracts";
 import { loopback, type AuthorizationSource } from "./proxy.js";
 import { McpLog } from "./log.js";
-import { permissionSources, matchesPermission, secretRedactor, mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
+import { resolveCredential, vaultServices, permissionSources, matchesPermission, secretRedactor, mcpDiagnostics, agentServices, toolServices, ToolNotDispatched, ToolReadFailed, type BoundTool, type McpCallReply, type McpConnection,
   type ScopedToolProvider, type ToolScope } from "@hyperbot/core";
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 
@@ -33,7 +33,7 @@ export interface McpResourceProfile {
 export type McpServerProfile = McpConnection & {
   readOnly?: boolean;
   /** A non-secret account/revision identifier and a host-only resolver. */
-  credential?: { id: string; resolve: AuthorizationSource };
+  credential?: { id: string } & ({ resolve: AuthorizationSource; secretRef?: never } | { secretRef: string; resolve?: never });
   tools?: readonly McpToolProfile[];
   resources?: readonly McpResourceProfile[];
 };
@@ -110,9 +110,14 @@ function configuredServers(servers: readonly McpServerProfile[]) {
     });
     const credential = profile.credential;
     if (credential !== undefined && (!credential || profile.transport === "stdio" || profile.authorization !== undefined
-      || !remoteName.test(credential.id) || typeof credential.resolve !== "function")) throw new Error("Invalid MCP credential source");
+      || !remoteName.test(credential.id) || (credential.secretRef === undefined
+        ? typeof credential.resolve !== "function"
+        : credential.resolve !== undefined || typeof credential.secretRef !== "string"
+          || !remoteName.test(credential.secretRef) || new URL(profile.url).protocol !== "https:"))) {
+      throw new Error("Invalid MCP credential source");
+    }
     return { server: endpoint(profile), entries, resourceEntries,
-      credential: credential && { id: credential.id, resolve: credential.resolve } };
+      credential: credential && { id: credential.id, secretRef: credential.secretRef, resolve: credential.resolve } };
   });
 }
 
@@ -129,7 +134,7 @@ type Server = ReturnType<typeof configuredServers>[number];
 type State = "connecting" | "ready" | "error" | "needs-approval";
 type Mount = {
   key: string; processKey?: string; state: State; tools: ActiveTool[];
-  resolver?: AuthorizationSource; controller: AbortController; loading?: Promise<void>;
+  secretRef?: string; resolver?: AuthorizationSource; controller: AbortController; loading?: Promise<void>;
 };
 type Update = { refresh?: readonly string[]; approveStdio?: readonly string[] };
 export const mcpLifecycle = pluginService<{
@@ -141,17 +146,18 @@ function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): HyperbotPlugin {
+export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500, vaultOwnerId?: string): HyperbotPlugin {
   if (!Number.isInteger(waitMs) || waitMs < 0 || waitMs > 15_000) throw new Error("Invalid MCP wait deadline");
   return {
     id: "agent-core-mcp",
     version: "1",
-    requires: [agentServices.runtime],
+    requires: [agentServices.runtime], optional: [vaultServices.secrets],
     contributes: [toolServices.scoped, permissionSources],
     provides: [mcpDiagnostics, mcpLifecycle],
     async activate(host) {
       const log = new McpLog();
       host.provide(mcpDiagnostics, log);
+      const vault = host.get(vaultServices.secrets);
       const runtime = host.require(agentServices.runtime);
       const discover = runtime.discoverMcp?.bind(runtime);
       const invoke = runtime.invokeMcp?.bind(runtime);
@@ -161,8 +167,19 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
       async function load({ server, entries, resourceEntries, credential }: Server, signal: AbortSignal, lifetime: AbortSignal): Promise<ActiveTool[]> {
         if (entries.length && (!discover || !invoke)) throw new Error("The selected Agent Core runtime does not support MCP tools");
         if (resourceEntries.length && (!discoverResources || !readResource)) throw new Error("The selected Agent Core runtime does not support MCP resources");
-        const client = server.transport === "stdio" ? server : await loopback(server, lifetime, credential?.resolve);
-        const identity = credential ? [server, credential.id] : server;
+        let source: Parameters<typeof loopback>[2] = credential?.resolve;
+        const ref = credential?.secretRef;
+        if (ref) {
+          if (!vault || !vaultOwnerId || server.transport === "stdio") throw new Error("Vault mount unavailable");
+          const origin = new URL(server.url).origin;
+          source = async (_, signal) => {
+            const credential = await resolveCredential(vault, ref, { principal: { userId: vaultOwnerId, appId: null },
+              botId: null, capability: "mcp." + server.name, origin, signal });
+            return { authorization: credential.read(), redact: credential.redact };
+          };
+        }
+        const client = server.transport === "stdio" ? server : await loopback(server, lifetime, source);
+        const identity = ref ? [server, credential!.id, ref, vaultOwnerId] : credential ? [server, credential.id] : server;
         const [tools, resources] = await Promise.all([
           entries.length ? discover!(client, entries.map(({ remote }) => remote), signal) : [],
           resourceEntries.length ? discoverResources!(client, resourceEntries.map(({ uri }) => uri), signal) : [],
@@ -227,7 +244,7 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
           if (old?.key === key && old.resolver === config.credential?.resolve && !options.refresh?.includes(name)
               && !(old.state === "needs-approval" && approved)) continue;
           remove(name);
-          const mount: Mount = { key, processKey, resolver: config.credential?.resolve, state: "connecting", tools: [], controller: new AbortController() };
+          const mount: Mount = { key, processKey, secretRef: config.credential?.secretRef, resolver: config.credential?.resolve, state: "connecting", tools: [], controller: new AbortController() };
           mounts.set(name, mount);
           if (processKey && !approved) {
             mount.state = "needs-approval";
@@ -247,6 +264,10 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500): 
         try { await Promise.race([Promise.all([...mounts.values()].map(item => item.loading)), deadline]); }
         finally { clearTimeout(timer); }
       }
+      const unsubscribe = vault?.onRevoke?.(ref => {
+        for (const [name, mount] of mounts) if (mount.secretRef === ref) remove(name);
+      });
+      if (unsubscribe) host.onDispose(unsubscribe);
       host.onDispose(() => { closed = true; for (const name of mounts.keys()) remove(name); });
       host.provide(mcpLifecycle, {
         status: name => mounts.get(name)?.state ?? "off",

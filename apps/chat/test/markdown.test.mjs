@@ -20,6 +20,11 @@ const reply = [
   "| The browser should display the full description of each change in the conversation without hiding the outcome in the next column. | Approved |",
   `| ${"long".repeat(36)} | Pending |`,
   "",
+  "| Instance | GPUs | Why |",
+  "| --- | --- | --- |",
+  `| Small | 2 | ${"A detailed comparison of training configurations. ".repeat(5)} |`,
+  `| Large | 4 | ${"long".repeat(36)} |`,
+  "",
   `| ${columns.join(" | ")} |`,
   `| ${columns.map(() => "---").join(" | ")} |`,
   ...Array.from({ length: 6 }, (_, index) => `| ${index + 1} | [issue ${index + 1}](https://github.com/ThinkFlowLab/hyperbot/issues/${364 + index})`
@@ -69,7 +74,7 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
 
   // GFM table rendered inside a horizontally scrollable wrapper.
   const tables = answer.locator(".md-table-wrap");
-  assert.equal(await tables.count(), 2);
+  assert.equal(await tables.count(), 3);
   const wrapper = tables.last();
   assert.equal(await wrapper.locator("table").count(), 1);
   assert.equal(await wrapper.locator("thead th").count(), columns.length);
@@ -84,7 +89,24 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
   assert.equal(scroll.padding, "8px");
   const logOverflow = await page.locator("#chat-log").evaluate((node) => node.scrollWidth - node.clientWidth);
   assert.ok(logOverflow <= 1, `the table does not widen the chat log (overflow ${logOverflow})`);
-  for (const width of [1100, 390]) {
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => document.documentElement.dataset.appearance = value, theme);
+    const colors = await tables.evaluateAll(nodes => nodes.map(node => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--paper)";
+      node.append(probe);
+      const paper = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const style = getComputedStyle(node);
+      return { paper, surface: style.backgroundColor, attachments: style.backgroundAttachment };
+    }));
+    for (const { paper, surface, attachments } of colors) {
+      assert.match(paper, /^rgb\(/);
+      assert.equal(surface, paper, theme);
+      assert.equal(attachments, "local, local, scroll, scroll");
+    }
+  }
+  for (const width of [1100, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     const comparison = await tables.first().evaluate(node => {
       const [summary, result] = node.querySelectorAll("td");
@@ -97,6 +119,17 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
       };
     });
     assert.deepEqual(comparison, { wrapped: true, visible: true, overflow: 0 });
+    const layout = await tables.nth(1).evaluate(node => {
+      const lines = cell => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return range.getClientRects().length;
+      };
+      return { headers: [...node.querySelectorAll("th")].map(lines),
+        wraps: [...node.querySelectorAll("td:last-child")].every(cell => lines(cell) > 1),
+        overflow: node.scrollWidth - node.clientWidth };
+    });
+    assert.deepEqual(layout, { headers: [1, 1, 1], wraps: true, overflow: 0 });
     const dimensions = await wrapper.evaluate(node => {
       const style = getComputedStyle(node);
       const bubble = node.closest(".message-text");

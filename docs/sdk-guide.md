@@ -229,7 +229,7 @@ if (cache) {
 
 The `personal` and `application` profiles let the model call `spawn_agent`, `fork_agent`, `list_agents`, `send_message`, `interrupt_agent` and `wait_agent` in private chat. The `minimal` profile disables specialists and previous-session search. Operators can also disable `subagents` or `session-search` independently.
 
-A spawned specialist receives a standalone assignment. Include any required identifiers, inputs and output format in the task. Use a fork when the specialist also needs completed turns from the parent conversation.
+A spawned specialist receives a standalone assignment. Set `artifact_ids` to pass selected authorized inputs or files produced by the current task. Private intermediate files and unrelated runs are excluded. Include any required identifiers, inputs and output format in the task. Use a fork when the specialist also needs completed turns from the parent conversation.
 
 ```ts
 const root = await client.sendMessage(conversation.id,

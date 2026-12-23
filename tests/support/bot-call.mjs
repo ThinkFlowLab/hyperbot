@@ -25,3 +25,25 @@ export function historyOf(messages) {
   const block = messages.find(m => m.role === "user" && m.content?.startsWith?.("Historical background only:\n"));
   return block ? JSON.parse(block.content.split("\n")[1]) : {};
 }
+
+// Prefer the other advertised route from the same provider over arbitrary catalog order.
+// An explicit selection must never silently fall back to another deployment.
+export function summaryRoute({ defaultModelId, models }, configured) {
+  const preferred = configured?.trim();
+  const alternatives = models.map(({ id }) => id).filter(id => id && id !== defaultModelId);
+  if (preferred) {
+    assert(alternatives.includes(preferred), "HX-68 requires a distinct configured route in the live catalog");
+    return preferred;
+  }
+  assert(alternatives.length, "A second selectable live model is required for HX-68");
+  if (defaultModelId.startsWith("deepseek-")) {
+    for (const id of ["deepseek-pro", "deepseek-v4-pro", "deepseek-flash"]) {
+      if (alternatives.includes(id)) return id;
+    }
+  }
+  return alternatives[0];
+}
+
+export function releaseLabelRequest(stage, label) {
+  return `Use only the release record in this message. Do not look up earlier releases. Return just the label, with no explanation or formatting.\n\n${stage} release record\nLabel: ${label}`;
+}

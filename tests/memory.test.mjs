@@ -526,6 +526,8 @@ test("revoked Bot memory interrupts paused work and asynchronous recall before t
     assert.equal(requests.length, beforeExpiry);
   } finally {
     t.mock.timers.reset();
+    // Keep the expired pinned note from briefly reappearing when real time resumes.
+    if (Date.now() < start + 1_000) await sleep(start + 1_000 - Date.now());
   }
 
   const unchanged = await admin.sendMessage(chat.id, "Pause with recalled memory and retain its text", randomUUID());

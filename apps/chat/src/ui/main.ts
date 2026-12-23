@@ -1224,7 +1224,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
     ${!transferred && run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
-    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewConnectors: canOpenApps() })).join("")}
+    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
         canPreview: has("artifact-preview") })).join("")}</section>`;
@@ -1739,7 +1739,7 @@ async function openAction(id: string) {
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
       ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(failure(current.error, current.lastModelFailure))}</p>` : ""}
       </section>
-      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewConnectors: canOpenApps() })).join("")}
+      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}
       ${files.length ? `<section class="panel-section settings-section"><h3>Files</h3>
         ${files.map((item) => artifactLink(item, { canPreview: has("artifact-preview") })).join("")}</section>` : ""}`;
@@ -2043,6 +2043,14 @@ async function perform(button: HTMLButtonElement) {
       expectedAttempt: button.dataset.attempt ? Number(button.dataset.attempt) : undefined,
     }, () => void refreshInbox());
     case "gmail-search": return reviewGmail(id, button.dataset.query ?? "", refreshActions);
+    case "save-rule": {
+      const { bot, fingerprint, effect } = button.dataset;
+      if (!bot || !fingerprint || !effect) return;
+      if (effect === "never_ask" && !window.confirm("Allow future matching calls without asking? The current request stays pending.")) return;
+      await api("/api/bots/" + segment(bot) + "/approval-rules", { actionId: id, fingerprint, effect });
+      notice("Rule saved in Permissions. Decide this request separately.");
+      return;
+    }
     case "resolve": return resolveAction(id, button.dataset.decision ?? "", button.dataset.answer);
     case "steer": return addRunInstruction(id, overview.user.id);
     case "edit-queued":

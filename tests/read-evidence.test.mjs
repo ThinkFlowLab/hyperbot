@@ -5,7 +5,7 @@ import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
-import { inspect, submittedExecution } from "./support/bot-call.mjs";
+import { inspect, submittedExecution, summaryRoute, releaseLabelRequest } from "./support/bot-call.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
 test("deferred reads distinguish empty and failed receipts and suggest another source", { timeout: 40_000 }, async (t) => {
@@ -95,4 +95,23 @@ test("deferred reads distinguish empty and failed receipts and suggest another s
   assert.throws(() => submittedExecution(calls, 0, run.input), assert.AssertionError);
   assert.throws(() => submittedExecution(calls, calls.length, run.input), /Missing execution/);
   assert.equal(reminders(8).length, 2, "query echoes should not disguise identical result rows");
+});
+
+test("summary switching honors an explicit second model and avoids arbitrary catalog order for DeepSeek", () => {
+  const catalog = { defaultModelId: "deepseek-flash", models: ["other", "deepseek-flash", "deepseek-pro"].map(id => ({ id })) };
+  assert.equal(summaryRoute(catalog), "deepseek-pro");
+  assert.equal(summaryRoute(catalog, " other "), "other");
+  assert.throws(() => summaryRoute(catalog, "deepseek-flash"));
+  assert.throws(() => summaryRoute(catalog, "unlisted"));
+  assert.throws(() => summaryRoute({ ...catalog, models: [{ id: "deepseek-flash" }] }));
+  assert.equal(summaryRoute({ ...catalog, models: [{ id: "other" }] }), "other");
+});
+
+test("strict cancellation probes use distinct records without leaking earlier labels into a new submission", () => {
+  for (const [stage, label] of [["Published", "REL-682"], ["Staged", "OLD-298"], ["Current", "NEW-337"]]) {
+    const prompt = releaseLabelRequest(stage, label);
+    assert.deepEqual(prompt.match(/[A-Z]{3}-\d{3}/g), [label]);
+    assert.match(prompt, /only the release record in this message/);
+    assert(prompt.endsWith(stage + " release record\nLabel: " + label));
+  }
 });
