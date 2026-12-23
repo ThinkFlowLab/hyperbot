@@ -16,6 +16,7 @@ export class ComposioSdkTransport implements ConnectorTransport {
   private catalogRetryAt = 0;
   private authPending = new Map<string, Promise<string | undefined>>();
   private toolCatalog = new Map<string, { expiresAt: number; value: Promise<string[]> }>();
+  private toolSchemas = new Map<string, { expiresAt: number; value: ReturnType<ComposioSdkTransport["fetchTool"]> }>();
 
   readonly redact: (text: string) => string;
 
@@ -142,7 +143,20 @@ export class ComposioSdkTransport implements ConnectorTransport {
     await this.client.connectedAccounts.disable(id, { signal: AbortSignal.timeout(12_000) });
   }
 
-  async loadTool(slug: string) {
+  loadTool(slug: string): ReturnType<ComposioSdkTransport["fetchTool"]> {
+    const cached = this.toolSchemas.get(slug);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    for (const [key, entry] of this.toolSchemas) if (entry.expiresAt <= Date.now()) this.toolSchemas.delete(key);
+    // Cache the in-flight promise so concurrent callers for one slug share a single fetch.
+    const value = this.fetchTool(slug).catch((error: unknown) => {
+      if (this.toolSchemas.get(slug)?.value === value) this.toolSchemas.delete(slug);
+      throw error;
+    });
+    this.toolSchemas.set(slug, { value, expiresAt: Date.now() + 300_000 });
+    return value;
+  }
+
+  private async fetchTool(slug: string) {
     const tool = await this.client.tools.getRawComposioToolBySlug(slug, undefined, { signal: AbortSignal.timeout(12_000) });
     if (tool.slug !== slug || !tool.inputParameters || !tool.toolkit?.slug) throw new Error("Composio tool schema is unavailable");
     const tags = tool.tags ?? [];

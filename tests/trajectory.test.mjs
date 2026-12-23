@@ -220,3 +220,73 @@ test("trajectory API returns normalized spans, KPIs, active step metadata, and e
   });
   assert.equal(badAttempt.status, 400);
 });
+
+test("queued tool calls in a live run do not get a fabricated +0ms to now duration", { timeout: 45_000 }, async (t) => {
+  const database = join(await testDirectory(t, "trajectory-queued-"), "trajectory.sqlite");
+  const upstream = await startFakeModel(t, (body, response) => {
+    modelReply(response, body, { role: "assistant", content: "Queued check." }, { id: "traj-queued", model: body.model });
+  });
+  const { client: admin, server } = await launchStack(t, {
+    model: { name: "traj-fixture", url: upstream.url },
+    database,
+    profile: "application",
+  });
+  const owner = await admin.createUser("Owner");
+  const app = await admin.createApplication("Trajectory App", ["bots"]);
+  const client = new HyperbotClient(server.address, await admin.issueAppCredential(app.id, owner.id));
+  const bot = await client.createBot("QueueBot", "Respond concisely.");
+  const conv = await client.createConversation(bot.id);
+
+  const runId = "run-queued-" + randomUUID().slice(0, 8);
+  const executingId = "tc-exec-" + randomUUID().slice(0, 6);
+  const readyId = "tc-ready-" + randomUUID().slice(0, 6);
+  const skippedId = "tc-skip-" + randomUUID().slice(0, 6);
+  const db = new DatabaseSync(database);
+  try {
+    const start = Date.now() - 20_000;
+    const insertRun = (id, state) => db.prepare("INSERT INTO runs(id, bot_id, conversation_id, input, state, request_key, owner_id, application_id) VALUES (?, ?, ?, 'Queued tool task', ?, ?, ?, ?)")
+      .run(id, bot.id, conv.id, state, randomUUID(), owner.id, app.id);
+    const insertTool = (id, run, name, status) => db.prepare("INSERT INTO tool_calls(id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, attempt, effect) VALUES (?, ?, 'cont', ?, ?, ?, '1', '{}', ?, 0, 'read')")
+      .run(id, run, "int-" + id, "mc-" + id, name, status);
+    insertRun(runId, "running");
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'running', ?, 'run.state_changed')").run(runId, new Date(start).toISOString());
+    // One tool is executing; a second tool from the same model turn is still queued behind it.
+    insertTool(executingId, runId, "read_github_tool", "executing");
+    db.prepare("INSERT OR REPLACE INTO step_timing(run_id, kind, step_id, started_ms, finished_ms) VALUES (?, 'tool', ?, ?, NULL)")
+      .run(runId, executingId, start + 14_000);
+    insertTool(readyId, runId, "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER", "ready");
+
+    // A finished run whose tool went pending -> complete without ever executing.
+    const doneRunId = runId + "-done";
+    insertRun(doneRunId, "succeeded");
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'running', ?, 'run.state_changed')").run(doneRunId, new Date(start).toISOString());
+    db.prepare("INSERT INTO events(run_id, state, at, kind) VALUES (?, 'succeeded', ?, 'run.state_changed')").run(doneRunId, new Date(start + 10_000).toISOString());
+    insertTool(skippedId, doneRunId, "computer_request_takeover", "complete");
+
+    const live = await client.runTrajectory(runId);
+    const executing = live.spans.find((s) => s.id === "tool:" + executingId);
+    const ready = live.spans.find((s) => s.id === "tool:" + readyId);
+    assert(executing && ready, "Expected both tool spans");
+    assert.equal(executing.status, "executing");
+    assert(executing.durationMs >= 5_000, "Expected executing tool to span until now, got " + executing.durationMs);
+    assert.equal(ready.status, "ready");
+    assert.equal(ready.durationMs, 0, "A queued tool must not report a duration before it starts executing");
+    assert(ready.startOffsetMs >= 19_000, "Expected queued tool placed at the current frontier, got +" + ready.startOffsetMs);
+    assert.equal(live.activeStep?.category, "read_github_tool");
+
+    const report = await client.trajectory({ conversationId: conv.id });
+    const listed = report.summary.categories.find((c) => c.category === "GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER");
+    assert(listed, "Expected queued tool category");
+    assert.equal(listed.durationMs, 0, "Queued tools must not inflate Time by category");
+    const running = report.summary.categories.find((c) => c.category === "read_github_tool");
+    assert(running && Math.abs(report.summary.measuredSpanMs - running.durationMs) < 1,
+      "Expected measured span time to come only from the executing tool, got " + report.summary.measuredSpanMs);
+
+    const done = await client.runTrajectory(doneRunId);
+    const skipped = done.spans.find((s) => s.id === "tool:" + skippedId);
+    assert(skipped, "Expected completed-without-executing tool span");
+    assert.equal(skipped.durationMs, 0);
+  } finally {
+    db.close();
+  }
+});

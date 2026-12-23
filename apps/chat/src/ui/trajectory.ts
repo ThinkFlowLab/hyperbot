@@ -18,6 +18,10 @@ const FILTERS: { id: TrajectoryFilterId; label: string; test: (run: TrajectoryRu
 
 const numFmt = new Intl.NumberFormat();
 
+// ttftMs is measured from the run starting until its first visible reply, so it includes
+// model turns, tool calls and waits for the user; it is not the model's time to first token.
+const FIRST_OUTPUT_HINT = "Time from the run starting until its first visible reply, including model turns, tool calls and waits for you. Not the model's time to first token.";
+
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "0ms";
   if (ms < 1_000) return `${Math.round(ms)}ms`;
@@ -193,7 +197,7 @@ export async function showTrajectory(options: {
       <dl class="trajectory-kpis" aria-label="Trajectory summary">
         <div><dt>Runs</dt><dd>${h(numFmt.format(summary.runCount))}</dd></div>
         <div><dt>Total time</dt><dd>${h(formatDuration(summary.totalDurationMs))}</dd></div>
-        <div><dt>Avg TTFT</dt><dd>${h(summary.avgTtftMs !== null ? formatDuration(summary.avgTtftMs) : "—")}</dd></div>
+        <div title="${h(FIRST_OUTPUT_HINT)}"><dt>Avg first output</dt><dd>${h(summary.avgTtftMs !== null ? formatDuration(summary.avgTtftMs) : "—")}</dd></div>
         <div><dt>Model calls</dt><dd>${h(numFmt.format(summary.totalModelCalls))}</dd></div>
         <div><dt>Tool calls</dt><dd>${h(numFmt.format(summary.totalToolCalls))}</dd></div>
         <div><dt>Tokens</dt><dd>${h(numFmt.format(summary.totalTokens))}</dd></div>
@@ -244,7 +248,7 @@ export async function showTrajectory(options: {
                     </span>
                     <span class="traj-run-stats">
                       <span>${h(formatDuration(run.durationMs))}</span>
-                      ${run.ttftMs !== null ? `<span class="muted">TTFT ${h(formatDuration(run.ttftMs))}</span>` : ""}
+                      ${run.ttftMs !== null ? `<span class="muted" title="${h(FIRST_OUTPUT_HINT)}">First output ${h(formatDuration(run.ttftMs))}</span>` : ""}
                       <span class="muted">${run.modelCalls}m · ${run.toolCalls}t</span>
                       ${flags.map((flag) => `<span class="traj-flag" data-flag="${h(flag.toLowerCase())}">${h(flag)}</span>`).join("")}
                     </span>
