@@ -1317,7 +1317,10 @@ export class Store implements MemoryStore {
       `, Date.now());
       const run = resumable ?? this.db.get<Run>(`
         SELECT ${runColumns} FROM runs WHERE state = 'queued' AND NOT ${awaitingTeam} AND NOT ${isLeased}
-        AND (group_id IS NULL OR parent_run_id IS NOT NULL OR NOT EXISTS (
+        AND (group_id IS NULL OR parent_run_id IS NOT NULL OR
+          (runs.request_key GLOB 'group:*' AND EXISTS (
+            SELECT 1 FROM messages origin WHERE origin.id = runs.origin_message_id AND origin.group_route IS NULL
+          )) OR NOT EXISTS (
           SELECT 1 FROM runs speaker WHERE speaker.conversation_id = runs.conversation_id
           AND speaker.origin_message_id = runs.origin_message_id AND speaker.rowid < runs.rowid
           AND speaker.parent_run_id IS NULL AND speaker.state IN ('queued', 'running')
@@ -2723,7 +2726,7 @@ export class Store implements MemoryStore {
       const source = { ...agentGroupMessage(invitation), mentionedBotIds: [run.botId] };
       return { groupId: group.id, name: group.name, source, messages: messages.filter(m => m.id !== source.id) };
     }
-    const assigned = entry.routing?.kind === "multiple" ? entry.routing.botIds : message.mentionedBotIds;
+    const assigned = entry.routing?.kind === "multiple" ? entry.routing.botIds : [];
     const mentionedBotIds = [...new Set([...assigned, run.botId])];
     const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds } : { ...message, mentionedBotIds };
     return { groupId: group.id, name: group.name, source, messages };

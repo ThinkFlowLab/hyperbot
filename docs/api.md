@@ -283,7 +283,7 @@ const dispatch = await client.postGroupMessage(group.id, {
 }, randomUUID());
 ```
 
-Use member kind `user` for human accounts and service principals. Mention multiple Bots to create a run for each speaker in the order supplied. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
+Use member kind `user` for human accounts and service principals. Explicitly mentioned Bots receive independent runs that can execute concurrently. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
 
 #### Group turns
 
