@@ -357,6 +357,8 @@ export function toolSchemaDigest(schema: ToolDefinition["parameters"]): string {
 }
 
 export interface ScopedToolProvider {
+  /** Synchronous, side-effect-free check before a write approval is recorded. Revalidate at dispatch. */
+  validateWrite?(tool: BoundTool, parameters: Readonly<Record<string, unknown>>, scope: ToolScope): boolean;
   timeoutMs?(name: string, parameters: Readonly<Record<string, unknown>>, runId: string): number | undefined;
   readonly implementation?: Readonly<ContextStrategy>;
   definitions(scope: ToolScope): readonly BoundTool[];
