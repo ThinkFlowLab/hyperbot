@@ -32,7 +32,7 @@ export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLin
       ${admin ? `<button type="button" data-general>${general}</button>
         <button type="button" data-team>${team}<span>Workspace</span></button>`
         : `<span aria-current="page">${general}</span>`}
-      ${navigationLinks(enabled, "settings")}
+      ${navigationLinks(enabled)}
     </nav>
     <div class="sheet-body">
       <div class="preference-user">${avatar(user.name, "user")}<strong>${h(user.name)}</strong></div>

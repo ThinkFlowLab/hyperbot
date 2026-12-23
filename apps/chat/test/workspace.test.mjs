@@ -32,7 +32,7 @@ test("workspace invitations appear once and only admins see membership controls"
     await page.getByLabel("Access key").fill(accessKey);
     await button("Continue").click();
     await button("Open navigation").click();
-    await button("Chat preferences").click();
+    await button("Chat settings").click();
     if (accessKey === accounts[0].accessKey) break;
     assert.equal(await button("Workspace").count(), 0);
     await button("Close").click();

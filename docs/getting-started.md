@@ -8,7 +8,7 @@ After the [quickstart](../README.md#quickstart) build and `pnpm build:chat`, run
 
 ### Connect apps locally
 
-With the default single-user `pnpm full` launcher, open **Connected apps**, follow the Composio link and paste your project API key into **Project API key**. Choose **Verify and save**. Chat checks project access with Composio and opens the app catalog immediately. A failed check leaves the previous key in place. The launcher stores the key as plain text in `composio.key` in the local data directory with owner-only permissions. Keep this directory private. Replace a saved key under **Composio project key**. Use the same project to keep existing account links valid.
+With the default single-user `pnpm full` launcher, open **Chat settings → Connected apps**, follow the Composio link and paste your project API key into **Project API key**. Choose **Verify and save**. Chat checks project access with Composio and opens the app catalog immediately. A failed check leaves the previous key in place. The launcher stores the key as plain text in `composio.key` in the local data directory with owner-only permissions. Keep this directory private. Replace a saved key under **Composio project key**. Use the same project to keep existing account links valid.
 
 Custom profiles, managed credentials, multi-user Chat and environment-based setups use the server configuration below. The local file is ignored in these modes. Never paste keys into messages.
 
@@ -57,7 +57,7 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 In group chat, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
-In the Chat sidebar, **Model usage** shows calls, reported tokens and cached input. Choose the last seven days, this week or this month (UTC), then group by source, Bot, routine or model. The share bar and daily chart use reported tokens. A dash means cached input was unavailable. Quotas show only your visible contribution to a shared limit. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
+In **Chat settings**, **Model usage** shows calls, reported tokens and cached input. Choose the last seven days, this week or this month (UTC), then group by source, Bot, routine or model. The share bar and daily chart use reported tokens. A dash means cached input was unavailable. Quotas show only your visible contribution to a shared limit. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
 
 In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select the **@** icon to choose who should respond. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
 

@@ -12,16 +12,12 @@ const shortcuts = {
 
 export type EnabledLinks = Record<keyof typeof shortcuts, boolean>;
 
-export function navigationLinks(enabled: EnabledLinks, placement: "sidebar" | "settings") {
+export function navigationLinks(enabled: EnabledLinks) {
   function link(command: keyof typeof shortcuts) {
     if (!enabled[command]) return "";
     const { name, short, icon } = shortcuts[command];
-    if (placement === "sidebar") {
-      return `<button class="nav-item utility" type="button" data-cmd="${command}">${navIcon(icon)}${name}</button>`;
-    }
     return `<button type="button" data-cmd="${command}" aria-label="${name}">
       ${navIcon(icon)}<span class="full-label">${name}</span><span class="short-label" aria-hidden="true">${short}</span></button>`;
   }
-  const diagnostics = link("usage") + link("trajectory");
-  return link("connections") + (placement === "sidebar" ? `<div class="nav-diagnostics">${diagnostics}</div>` : diagnostics);
+  return link("connections") + link("usage") + link("trajectory");
 }
