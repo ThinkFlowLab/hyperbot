@@ -1,5 +1,5 @@
 import { decisionArchive, filler } from "../../../tests/support/rolling-archive.mjs";
-import { inspect, submittedExecution } from "../../../tests/support/bot-call.mjs";
+import { inspect, submittedExecution, summaryRoute, releaseLabelRequest } from "../../../tests/support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -562,12 +562,10 @@ add("HX-68", "rolling summary reuse stays in the authorized application", pressu
   assert.deepEqual((await remote.runContext(run.id)).modelHistory.history ?? [], []);
 
   const catalog = await env.client.listModels();
-  const alternative = process.env.HYPERBOT_BASICS_SECOND_MODEL?.trim()
-    || catalog.models.find(model => model.id !== catalog.defaultModelId)?.id;
-  assert(alternative && alternative !== catalog.defaultModelId, "A second selectable live model is required for HX-68");
+  const alternative = summaryRoute(catalog, process.env.HYPERBOT_BASICS_SECOND_MODEL);
   await env.client.updateBot(env.bot.id, { modelId: alternative });
   let newCalls = env.calls.length;
-  const changedModel = await env.finish(await env.send("Continue the earlier archive summary using the same authorized sources."));
+  const changedModel = await env.finish(await env.send("Continue the archive summary using only the notes already provided in this chat. Do not search other sessions."));
   // Private checkpoints are portable across model routes within the same scope.
   const switched = await env.client.runContext(changedModel.id);
   assert.equal(switched.model?.id, alternative);
@@ -579,7 +577,7 @@ add("HX-68", "rolling summary reuse stays in the authorized application", pressu
   await env.setContextPolicy("2");
   await env.restart();
   newCalls = env.calls.length;
-  const changedPolicy = await env.finish(await env.send("Summarize the earlier archive notes using the current strategy."));
+  const changedPolicy = await env.finish(await env.send("Summarize only the archive notes in this chat using the current strategy. Do not search other sessions."));
   const rebuilt = await env.client.runContext(changedPolicy.id);
   assert.deepEqual(rebuilt.strategy, { id: original.strategy.id, version: "2" });
   assert.equal(rebuilt.model?.id, alternative);
@@ -720,7 +718,7 @@ add("HX-71", "opening failure and model budget preserve the main call", {}, asyn
 add("HX-72", "strict output and cancellation isolate a delayed reply", { browser: true }, async env => {
   const page = env.page;
   const before = env.calls.length;
-  const final = await env.finish(await env.send("Review the following published release record: effective label REL-682. Return only the version label, no explanation.", { ui: true }));
+  const final = await env.finish(await env.send(releaseLabelRequest("Published", "REL-682"), { ui: true }));
   assert.equal(final.output.trim(), "REL-682");
   assert(!env.calls.slice(before).some(call => call.kind === "opening"));
   const entered = Promise.withResolvers();
@@ -736,14 +734,14 @@ add("HX-72", "strict output and cancellation isolate a delayed reply", { browser
     }
   };
   const observer = env.secondClient();
-  const old = await env.send("Review the staged release OLD-298. Return only its release label.", { ui: true });
+  const old = await env.send(releaseLabelRequest("Staged", "OLD-298"), { ui: true });
   let replacement;
   try {
     await Promise.race([entered.promise, sleep(25_000, undefined, { ref: false }).then(() => assert.fail("Delayed call not received"))]);
     await page.locator(`[data-run-anchor="${old.id}"]`).getByRole("button", { name: "Stop task" }).click();
     await env.finish(old, "cancelled");
     replacement = await env.send(
-      "Review the current published label NEW-337. Reply with exactly NEW-337 on the first line and nothing else. No explanation.",
+      releaseLabelRequest("Current", "NEW-337"),
       { ui: true },
     );
   } finally { release.resolve(); }
