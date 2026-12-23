@@ -16,6 +16,42 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reply_opening_allows_reasoning_but_never_streams_clipped_text(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, AsyncMock
+        from reply_pacing import REPLY_PACING, ReplyPacingRail
+
+        request = SimpleNamespace(input="Compare the release records and save a report.",
+                                  bot=SimpleNamespace(instructions="Be concise."), triggerSource=None)
+        model = SimpleNamespace(model_client_config=object(),
+                                model_request_config=SimpleNamespace(model_name="deepseek-flash"))
+        progress = Mock()
+        context = SimpleNamespace(binding=None, extras={REPLY_PACING: (request, model, object(), progress, False)})
+        line = "I’ll compare the owners and status of each record."
+        for content, finish in [(line, "stop"), ("I’ll compare", "length"), ("", "stop"),
+                                ("one\ntwo", "stop"), ("x" * 221, "stop")]:
+            progress.reset_mock()
+            rail = ReplyPacingRail(context, {"deep": True})
+            with patch("model_budget.MeteredModel") as factory:
+                async def reply(*args, **kwargs):
+                    config = factory.call_args.args[1]
+                    self.assertEqual(config.model_dump()["thinking"], {"type": "disabled"})
+                    self.assertLessEqual(config.max_tokens, 512)
+                    self.assertIsNone(kwargs["tools"])
+                    if config.max_tokens <= 128:
+                        return SimpleNamespace(content="", finish_reason="length")
+                    return SimpleNamespace(content=content, finish_reason=finish)
+
+                factory.return_value.invoke = AsyncMock(side_effect=reply)
+                await rail.before_invoke(None)
+                await rail.before_invoke(None)
+                factory.return_value.invoke.assert_awaited_once()
+                self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "reply_opening"})
+            if content == line:
+                progress.opening.assert_called_once_with(line)
+            else:
+                progress.opening.assert_not_called()
+
     def test_group_confirmation_requires_an_adjacent_exchange_with_the_same_human_and_bot(self):
         from conversation_followup import accepted_group_question
         from types import SimpleNamespace
