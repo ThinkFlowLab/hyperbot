@@ -455,9 +455,10 @@ function drawWorkspace(current: Thread) {
       <div id="composer-quote" class="composer-quote" hidden></div>
       <textarea name="input" id="message-text" rows="1" disabled maxlength="${hostExecutionInputLimit}" aria-label="Message" placeholder="${current.kind === "bot" ? "Message " + h(current.name) : "Message the group"}"></textarea>
       <div id="composer-files" class="actions" hidden></div>
-      <div class="composer-actions"><div class="actions"><div id="mention-controls"></div>
+      <div class="composer-actions"><div class="actions">
         ${has("artifact-uploads") ? `<input id="attachment-picker" type="file" multiple hidden>
-          <button id="attach-files" type="button" aria-label="Attach files" title="Attach files" disabled><span aria-hidden="true">+</span></button>` : ""}</div>
+          <button id="attach-files" type="button" aria-label="Attach files" title="Attach files" disabled><span aria-hidden="true">+</span></button>` : ""}
+        <div id="mention-controls"></div></div>
         <div class="actions">
           <button type="submit" id="steer-message" hidden title="Adjust the current task at its next step">Steer</button>
           <button class="primary" id="send-message" type="submit" disabled><span>Send</span> <span aria-hidden="true">↑</span></button>
@@ -567,6 +568,10 @@ function drawHeader(current: Thread) {
   if (picker) picker.onchange = () => void select({ kind: "bot", id: current.id, conversationId: picker.value }, "push");
 }
 
+function mentionBot(current: Thread, bot: GroupMember) {
+  return avatar(bot.name, "bot", memberAvatarUrl(current, bot.id)) + `<span>${h(bot.name)}</span>`;
+}
+
 function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   const list = document.createElement("div");
   list.id = "mention-suggestions";
@@ -611,7 +616,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     if (!choices.length) return;
     const manual = document.querySelector<HTMLDetailsElement>("#mentions");
     if (manual) manual.open = false;
-    list.innerHTML = choices.map((bot, i) => `<div role="option" id="mention-${i}">${h(bot.name)}</div>`).join("");
+    list.innerHTML = choices.map((bot, i) => `<div role="option" id="mention-${i}">${mentionBot(current, bot)}</div>`).join("");
     $("#mention-controls").prepend(list);
     field.setAttribute("aria-controls", list.id);
     highlight(0);
@@ -621,7 +626,8 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   field.addEventListener("compositionstart", close);
   list.onmousedown = e => e.preventDefault();
   list.onclick = e => {
-    if (e.target instanceof HTMLElement && e.target.parentNode === list) select([...list.children].indexOf(e.target));
+    const option = e.target instanceof Element && e.target.closest('[role="option"]');
+    if (option && option.parentNode === list) select([...list.children].indexOf(option));
   };
   return (key: string) => {
     if (!list.isConnected) return false;
@@ -646,14 +652,25 @@ function drawMentions(current: Thread) {
   const popup = node.querySelector<HTMLElement>("#mention-suggestions");
   const currentItems = items.filter(({ id }) => current.mentions.has(id));
   const canHandoff = has("bot-handoff") && currentItems.length === 1 && items.length > 1;
-  node.innerHTML = `<details id="mentions" ${wasOpen ? "open" : ""}><summary>@ Mentions${currentItems.length ? ` · ${currentItems.length}` : ""}</summary>
+  node.innerHTML = `<details id="mentions" ${wasOpen ? "open" : ""}><summary title="Mention bots" aria-label="Mention bots">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.6 7.2"/></svg></summary>
     <fieldset class="mention-list"><legend>Choose bots to respond</legend>${items.map((item) =>
-      `<label><input type="checkbox" value="${h(item.id)}" ${current.mentions.has(item.id) ? "checked" : ""}> ${h(item.name)}</label>`).join("")}
+      `<label>${mentionBot(current, item)}<input type="checkbox" value="${h(item.id)}" ${current.mentions.has(item.id) ? "checked" : ""}></label>`).join("")}
     ${canHandoff ? `<label class="handoff-select">Handoff Bot <select id="handoff"><option value="">None</option>${choiceOptions(items
       .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}
-    <button type="button" data-cmd="done-mentions">Done</button></fieldset></details>
-    ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name }) => `@${h(name)}`).join(" ")}${current.handoff ? ` → ${h(nameOf(current.handoff))}` : ""}</span>` : ""}`;
+    <button class="primary" type="button" data-cmd="done-mentions">Done</button></fieldset></details>
+    ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name, id }) =>
+      `<button type="button" data-unmention="${h(id)}" aria-label="Remove mention of ${h(name)}">@${h(name)} <span aria-hidden="true">×</span></button>`).join("")}${current.handoff ? ` → ${h(nameOf(current.handoff))}` : ""}</span>` : ""}`;
   if (popup) node.prepend(popup);
+  for (const chip of node.querySelectorAll<HTMLButtonElement>("[data-unmention]")) {
+    chip.onclick = () => {
+      current.mentions.delete(chip.dataset.unmention!);
+      current.handoff = "";
+      drawMentions(current);
+      $("#message-text").focus();
+    };
+  }
   for (const box of node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
     box.onchange = () => {
       if (box.checked && current.mentions.size >= 8) { box.checked = false; notice("A message can mention up to 8 bots."); return; }
@@ -689,7 +706,7 @@ function updateSendButton(current: Thread) {
   const active = [...current.runs.values()].some(run => !isDone(run.state) && !run.triggerSource
     && (!current.mentions.size || current.mentions.has(run.botId)));
   const label = $("span", send);
-  composer.classList.toggle("compact", current.kind === "bot" && !active);
+  composer.classList.toggle("compact", !active);
   label.classList.toggle("sr-only", !active);
   send.title = active ? "Send follow-up" : "Send";
   const action = active ? "Send follow-up" : "Send";
@@ -2472,6 +2489,8 @@ const MESSAGE_ACTION_COMMANDS = new Set(["message-menu", "message-submenu", "quo
   "copy-message-link", "read-aloud", "share-message", "pin-message", "edit-message", "delete-message", "report-message"]);
 
 document.addEventListener("click", (event) => {
+  const picker = document.querySelector<HTMLDetailsElement>("#mentions[open]");
+  if (picker && event.target instanceof Element && !event.target.closest("#mentions")) picker.open = false;
   if (event.target instanceof Element && event.target.closest(".message-menu, [data-cmd='message-menu']")) return;
   closeMessageMenus();
 });
