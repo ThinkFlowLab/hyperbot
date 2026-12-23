@@ -10,7 +10,8 @@ import { desktopRevision, DesktopCapacityReached, DesktopExportError, DesktopTra
 type Identity = { id: string; botId: string };
 type ViewState = "sleeping" | "starting" | "stopping" | "ready" | "fault";
 type HumanPrincipal = Pick<Principal, "userId" | "appId" | "credentialId" | "requestOrigin">;
-export type ComputerService = Omit<ComputerManager, "start" | "close">;
+export type ComputerService = Omit<ComputerManager, "start" | "close" | "status" | "trust">
+  & Partial<Pick<ComputerManager, "status" | "trust">>;
 export const computerServices = Object.freeze({ manager: pluginService<ComputerService | null>("computer-manager") });
 
 export function computerBackendRevision(host: Pick<PluginContext, "get" | "provider">, external: ReadonlySet<string>): string | undefined {
@@ -42,6 +43,7 @@ type Desktop = Identity & {
   state: ViewState; touched: number; uses: number; gate: Mutex; human?: HumanLease; agentRunId?: string;
   humanClipboard?: boolean;
   pendingRecreate?: boolean;
+  session?: symbol;
 };
 
 export class ComputerError extends Error {
@@ -149,11 +151,15 @@ export class ComputerManager {
   }
 
   async status(identity: Identity): Promise<BotComputer> {
+    const desktop = this.desktop(identity);
+    const session = desktop.session;
     const current = this.describe(identity);
     if (!this.backend.routedConnections || !["ready", "agent", "takeover"].includes(current.state)) return current;
     try {
       const count = await this.backend.routedConnections(identity.id);
-      if (Number.isSafeInteger(count) && count >= 0) return { ...this.describe(identity), routedConnections: count };
+      if (Number.isSafeInteger(count) && count >= 0 && desktop.state === "ready" && desktop.session === session) {
+        return { ...this.describe(identity), routedConnections: count };
+      }
     } catch { /* Missing telemetry must not block desktop controls. */ }
     return this.describe(identity);
   }
@@ -512,6 +518,7 @@ export class ComputerManager {
         }
         desktop.state = "starting";
         await this.callBackend(() => this.backend.start(desktop.id));
+        desktop.session = Symbol();
         desktop.state = "ready";
       } catch (error) {
         if (error instanceof ComputerError) throw error;
