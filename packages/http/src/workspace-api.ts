@@ -7,7 +7,7 @@ declare module "fastify" {
   interface FastifyContextConfig { workspaceInvitationAcceptance?: boolean }
 }
 
-function administrativeWorkspace(store: RuntimeStore, { principal }: FastifyRequest) {
+export function administrativeWorkspace(store: RuntimeStore, { principal }: Pick<FastifyRequest, "principal">) {
   if (!principal.scopes.includes("workspace")) return undefined;
   const workspace = store.workspaces.profile(principal.userId);
   return workspace?.role === "admin" && store.access.isHuman(principal.userId) ? workspace : undefined;

@@ -11,6 +11,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/chat.css": [new URL("../public/chat.css", import.meta.url), "text/css; charset=utf-8"],
     "/hyperbot-icon.png": [new URL("../public/hyperbot-icon.png", import.meta.url), "image/png"],
     "/main.js": [new URL("./ui/main.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/workspace.js": [new URL("./ui/workspace.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/preferences.js": [new URL("./ui/preferences.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/panel-tabs.js": [new URL("./ui/panel-tabs.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/markdown.js": [new URL("./ui/markdown.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -56,6 +57,25 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       if (result === "unavailable") return reply.code(502).send({ error: "verification_unavailable" });
       return { configured: true };
     } finally { saving = false; }
+  });
+
+  app.get("/api/workspace", async ({ localClient: client }) => {
+    const [workspace, members, apps, invitations] = await Promise.all([client.currentWorkspace(), client.listWorkspaceMembers(),
+      client.listWorkspaceApplications(), client.listWorkspaceInvitations()]);
+    return { name: workspace.name, members: members.filter(m => !m.removedAt), apps: apps.filter(a => a.enabled),
+      invitations: invitations.filter(i => i.status === "pending") };
+  });
+  app.post<{ Body: { name: string; applicationId: string } }>("/api/workspace/invitations", ({ localClient, body }, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return localClient.inviteWorkspaceMember(body?.name, body?.applicationId);
+  });
+  app.delete<Id>("/api/workspace/invitations/:id", async ({ localClient, params }, reply) => {
+    await localClient.revokeWorkspaceInvitation(params.id);
+    return reply.code(204).send();
+  });
+  app.delete<Id>("/api/workspace/members/:id", async ({ localClient, params }, reply) => {
+    await localClient.removeWorkspaceMember(params.id);
+    return reply.code(204).send();
   });
 
   app.get("/api/overview", async ({ localClient: client }) => {
