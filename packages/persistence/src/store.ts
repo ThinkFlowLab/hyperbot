@@ -2699,8 +2699,8 @@ export class Store implements MemoryStore {
     `, run.id, run.conversationId, run.botId, Number(!completedOnly && !run.triggerSource), sourceIds ? JSON.stringify(sourceIds) : count);
     return rows.reverse().map(({ id, input, output, interrupted, uncertain }) => {
       if (interrupted) output = uncertain
-        ? "[Task interrupted. A tool's outcome is unknown. Verify it before repeating any action. A short reply does not authorize a retry.]"
-        : "[Task interrupted before a final reply. A short follow-up refers to this request, not an earlier offer.]";
+        ? "[Task interrupted. A tool's outcome is unknown. Verify it before repeating any action.]"
+        : "[Task interrupted before a final reply.]";
       return { kind: "turn", id, value: { input, output } };
     });
   }

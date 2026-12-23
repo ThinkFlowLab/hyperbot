@@ -591,13 +591,13 @@ The model-window tests separately check history that fits without compaction.
 
 ## Adaptive replies and streaming
 
-### HX-69 · C · Route a greeting according to its context
+### HX-69 · C · Preserve conversation context across greetings and attachments
 
 **User request** — Say hello in a long conversation. Repeat the greeting with a handover file. Then explicitly ask to continue the previous handover.
 
 **Fixture and procedure** — Populate enough history for native compaction. Record model inputs, compaction calls, thinking mode, attachment references and time to first visible reply. Add a fixed compaction delay.
 
-**Pass criteria** — A standalone greeting takes the fast path without waiting for compaction. The attachment forces full context and reaches the model. The explicit continuation uses relevant history and native compaction. Verify submitted text and model arguments for all three.
+**Pass criteria** — The greeting uses the normal context policy and waits for required compaction. The same text with a file uses that policy with thinking enabled and the attachment reaches the model. The explicit continuation uses relevant history and native compaction. Verify submitted text and model arguments for all three.
 
 ### HX-70 · C · Restore an approval after a quick opening reply
 

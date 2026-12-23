@@ -383,15 +383,14 @@ test("a short private reply follows the preceding assistant turn across a native
   const upstream = await startFakeModel(t, (body, response) => {
     calls.push(body.messages);
     const current = body.messages.findLast(({ role }) => role === "user")?.content;
-    const previous = body.messages.at(-2);
-    const accepted = current?.startsWith("好\n\n[Hyperbot dialogue context:");
+    // Script one tool round. The fixture never interprets the user's reply.
     const toolResult = body.messages.findLast(({ role }) => role === "tool");
     let message = { role: "assistant", content: "已收到。" };
     if (current === "我想知道现在几点" || (typeof current === "string" && current.includes('"current_request":"我想知道现在几点"'))) {
       message.content = "要我查一下当前 UTC 时间吗？";
-    } else if (accepted && toolResult) {
+    } else if (toolResult) {
       message.content = "已经查到 UTC 时间。";
-    } else if (accepted && previous?.content === "要我查一下当前 UTC 时间吗？") {
+    } else if (calls.length === 3) {
       message.content = null;
       message.tool_calls = [{ id: "get-utc", type: "function", function: { name: "get_utc_time", arguments: "{}" } }];
     }
@@ -422,16 +421,26 @@ test("a short private reply follows the preceding assistant turn across a native
   assert.equal(await send(conversation, "之前的事项已经完成"), "已收到。");
   assert.equal(await send(conversation, "我想知道现在几点"), "要我查一下当前 UTC 时间吗？");
   assert.equal(await send(conversation, "好"), "已经查到 UTC 时间。");
-  assert.deepEqual(calls[2].slice(-3, -1).map(({ role, content }) => [role, content]), [
+  assert.deepEqual(calls[2].slice(-4, -2).map(({ role, content }) => [role, content]), [
     ["user", "我想知道现在几点"], ["assistant", "要我查一下当前 UTC 时间吗？"],
   ]);
-  assert.match(calls[2].at(-1).content, /^好\n\n.*Continue that offer/);
-  assert(!calls[2].some(message => String(message.content).includes("之前的事项已经完成")));
-  assert.match(calls[2][0].content, /immediately preceding assistant message/);
+  assert.equal(JSON.parse(calls[2].at(-1).content).current_request, "好");
+  assert.equal(historyOf(calls[2]).prior_turns[0].input, "之前的事项已经完成");
+  assert.doesNotMatch(JSON.stringify(calls[2]), /Continue that offer|affirmative reply/);
   assert.equal(calls[3].filter(message => message.content === "要我查一下当前 UTC 时间吗？").length, 1);
   assert(calls[3].some(({ role }) => role === "tool"));
   assert.equal(await send(isolated, "好"), "已收到。");
   assert(!calls[4].some(message => message.content === "要我查一下当前 UTC 时间吗？"));
+
+  for (const text of ["ok", "继续", "好，先别查", "parlons plutôt du budget", "その件は後で"]) {
+    const room = await client.createConversation(bot.id);
+    await send(room, "我想知道现在几点");
+    await send(room, text);
+    const messages = calls.at(-1);
+    assert.deepEqual(messages.slice(-4, -2), calls[2].slice(-4, -2));
+    assert.equal(JSON.parse(messages.at(-1).content).current_request, text);
+    assert.equal(messages[0].content, calls[2][0].content);
+  }
 });
 
 test("private confirmations keep the interrupted request ahead of older offers across restart", { timeout: 40_000 }, async t => {
@@ -474,12 +483,12 @@ test("private confirmations keep the interrupted request ahead of older offers a
     const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(12_000));
     assert.equal(result.state, "succeeded", worker.diagnostics());
     const messages = calls.at(-1);
-    const [prior, status, reply] = messages.slice(-3);
+    const [prior, status, , reply] = messages.slice(-4);
     assert.equal(prior.role, "user");
-    assert.ok(prior.content.endsWith(request));
+    assert.equal(prior.content, request);
     assert.equal(status.role, "assistant");
     assert.match(status.content, /interrupted/i);
-    assert.equal(reply.content, text);
+    assert.equal(JSON.parse(reply.content).current_request, text);
     assert.doesNotMatch(JSON.stringify(messages), /Private elsewhere|Cancelled task|Continue that offer|tool_outcome_unknown|host_restarted/);
     const saved = await client.runContext(run.id);
     const rolling = store.rollingHistoryBefore(run, { id: "rolling-summary", version: "1" });

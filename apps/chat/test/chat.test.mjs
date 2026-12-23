@@ -410,7 +410,7 @@ test("an application group answers without a mention and hands off to a teammate
   assert.deepEqual(changedRoom.messages.filter(m => m.replyTo?.messageId === change.id).map(m => m.authorId), [second.id]);
 });
 
-test("a standalone greeting in a long private chat can answer without waiting for compaction", { timeout: 30_000 }, async (t) => {
+test("a greeting keeps the same private history policy as any other message", { timeout: 30_000 }, async (t) => {
   const model = await fixtureModel(t);
   const worker = await spawnWorker(t, workerToken, { name: "deepseek-v4-flash", url: model.base, key: "local-fixture" });
   const server = await spawnApi(t, worker, { api: adminToken, worker: workerToken }, ":memory:", { HYPERBOT_PROFILE: "application" });
@@ -426,8 +426,8 @@ test("a standalone greeting in a long private chat can answer without waiting fo
   const before = model.modes.length;
   const greeting = await send("你好！");
   assert.deepEqual(model.modes.slice(before), [{ prompt: "你好！", type: "disabled" }]);
-  assert.equal(greeting.strategy.id, "recent-turns");
-  assert.deepEqual(greeting.modelHistory.history.map(({ input }) => input), ["Project note 7", "Project note 8"]);
+  assert.equal(greeting.strategy.id, "agent-core-full-compact");
+  assert.deepEqual(greeting.modelHistory.history.map(({ input }) => input), Array.from({ length: 9 }, (_, i) => "Project note " + i));
   const followup = await send("你好，接着上文帮我整理成一份交接笔记。");
   assert.equal(followup.strategy.id, "agent-core-full-compact");
   assert.equal(followup.modelHistory.history.length, 10);

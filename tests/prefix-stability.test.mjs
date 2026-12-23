@@ -1,3 +1,4 @@
+import { historyOf, historyPrefix } from "./support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -80,18 +81,19 @@ test("a changing private request keeps shared conversation bytes in the provider
   assert.equal(requests.length, 4);
   const [, first, next, isolated] = requests;
   assert.deepEqual(first.tools, next.tools);
-  assert.deepEqual(first.messages.slice(0, -3), next.messages.slice(0, -3));
+  assert.deepEqual(first.messages.slice(0, -2), next.messages.slice(0, first.messages.length - 2));
   assert(!JSON.stringify(isolated).includes("Record A77"));
   const pair = [first, next].map(body => {
-    const [background, header, current] = body.messages.slice(-3);
-    assert.deepEqual([background.role, header.role, current.role], ["user", "user", "user"]);
-    assert.match(background.content, /^Historical background only:\n/);
+    const [header, current] = body.messages.slice(-2);
+    const background = historyPrefix(body.messages);
+    assert.deepEqual(background.slice(1, 3).map(m => m.role), ["user", "assistant"]);
+    assert.equal(background[1].content, record);
     assert.match(header.content, /request_id.*execution_id/);
-    const history = JSON.parse(background.content.split("\n")[1]);
+    const history = historyOf(body.messages);
     const { current_request, bot_notes } = JSON.parse(current.content);
     assert.deepEqual(JSON.parse(current.content), { current_request, bot_notes: [] });
     const data = { current_request, ...history, bot_notes };
-    return { header: header.content, data, prefix: background.content };
+    return { header: header.content, data, prefix: JSON.stringify(background) };
   });
   assert.notEqual(pair[0].header, pair[1].header);
   const before = pair.map(({ header, data }) => header + JSON.stringify(data));

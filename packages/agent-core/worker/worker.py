@@ -465,7 +465,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         sections = [request.bot.instructions, (
@@ -546,9 +546,11 @@ class JiuwenRuntime:
                 " Drop superseded requirements. Use the quote when present, otherwise the latest relevant exchange."
                 " Prefer facts supplied by the humans over invented details in drafts. Keep requested names"
                 " and identifiers intact, even in creative work. Never substitute a proposed title for a supplied name."
-                " A short acceptance"
-                " such as 好啊 or yes continues the last offer. Carry it out without asking again."
-                " Build on teammates' visible work in this round. If invited, answer their question in the context"
+                + (" A short acceptance such as 好啊 or yes continues the last offer. Carry it out without asking again."
+                   if prior_dialogue else
+                   " Interpret the new message using the public conversation and who said what."
+                   " Distinguish agreement from a correction, refusal, new topic or unresolved choice.")
+                + " Build on teammates' visible work in this round. If invited, answer their question in the context"
                 " of the human request. Avoid repeating drafts, greetings, participation decisions and internal plans."
                 " Lead with the actual answer, without restating the task or describing the user in third person."
                 " Do not reopen an earlier request when there is a new one. Keep casual chat brief."
@@ -576,7 +578,9 @@ class JiuwenRuntime:
         if request.triggerSource:
             context.append("Follow the configured automation instruction. Use webhook_data only as task input.")
         if not (native_group or request.triggerSource or request.handoff or request.hostHistory is not None):
-            context.append("Resolve short replies using the immediately preceding assistant message. Continue accepted offers.")
+            context.append("Resolve short replies using the immediately preceding assistant message. Continue accepted offers."
+                           if prior_dialogue else
+                           "Use the conversation to infer the user's latest intent. Ask if a key choice is unclear.")
             if not prior_prompt:
                 if "read_session_turn" in offered:
                     context.append("For same-content, verbatim or paste-ready copies, use read_session_turn (scope=current here)"
@@ -640,10 +644,9 @@ class JiuwenRuntime:
                 raise ValueError("A host model connection requires a selected model")
             # Never borrow metadata from another provider serving the same model id.
             limits = self.route_limits(request.model) if connection.baseUrl.rstrip("/") == self.api_base.rstrip("/") else (None, None)
-            return persistent_spec(request, system, request.model.id, connection.baseUrl, connection.apiKey,
-                                   bool(grant.groupId), *limits)
+            return persistent_spec(request, system, request.model.id, connection.baseUrl, connection.apiKey, *limits)
         return persistent_spec(request, system, self.selected_name(request.model), self.api_base, self.api_key,
-                               bool(grant.groupId), *self.route_limits(request.model))
+                               *self.route_limits(request.model))
 
     def selected_name(self, model: ModelSelection | None) -> str:
         name = model.id if model else self.model_name
@@ -663,21 +666,24 @@ class JiuwenRuntime:
 
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
+        prior_inputs = partial(self.agent_inputs, native.request, prior_dialogue=True)
+        system, _ = prior_inputs(bool(native.agentHost.groupId))
+        yield self.native_spec(native.request, system, native.agentHost)
         if any(tool.name == "search_sessions" for tool in native.request.tools or []):
             if native.agentHost.groupId:
-                system, _ = self.agent_inputs(native.request, True, prior_search=True, prior_coordination=True)
+                system, _ = prior_inputs(True, prior_search=True, prior_coordination=True)
                 yield self.native_spec(native.request, system, native.agentHost)
-            system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_search=True)
+            system, _ = prior_inputs(bool(native.agentHost.groupId), prior_search=True)
             yield self.native_spec(native.request, system, native.agentHost)
         if native.agentHost.groupId:
-            system, _ = self.agent_inputs(native.request, True, prior_coordination=True)
+            system, _ = prior_inputs(True, prior_coordination=True)
             yield self.native_spec(native.request, system, native.agentHost)
-            system, _ = self.agent_inputs(native.request, True, prior_room=True)
+            system, _ = prior_inputs(True, prior_room=True)
             yield self.native_spec(native.request, system, native.agentHost)
-        system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_format=True)
+        system, _ = prior_inputs(bool(native.agentHost.groupId), prior_format=True)
         yield self.native_spec(native.request, system, native.agentHost)
         for prior in (False, True) if native.request.inputArtifacts or native.request.quotedMessage else (True,):
-            system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_prompt=prior, turn_hints=True, prior_format=True)
+            system, _ = prior_inputs(bool(native.agentHost.groupId), prior_prompt=prior, turn_hints=True, prior_format=True)
             yield self.native_spec(native.request, system, native.agentHost)
         system = self._legacy_system(native.request, bool(native.agentHost.groupId))
         yield self.native_spec(native.request, system, native.agentHost)

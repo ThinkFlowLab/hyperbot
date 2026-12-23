@@ -120,10 +120,13 @@ test("consecutive confirmations keep the exact private draft and require one wri
 
   const name = "draft-fixture";
   let calls = 0;
+  const exchanges = [];
   const fixture = await startFakeModel(t, (body, response) => {
-    const text = JSON.stringify(body.messages);
-    assert.ok(text.includes(marker));
-    assert.ok(!text.includes("Archived topic"));
+    if (body.messages.some(m => m.content?.includes("Respond with TEXT ONLY"))) {
+      return modelReply(response, body, { role: "assistant", content: "<summary>Older records.</summary>" },
+        { id: randomUUID(), model: name });
+    }
+    exchanges.push(body.messages);
     const message = ++calls === 4 ? { role: "assistant", content: null, tool_calls: [{
       id: randomUUID(), type: "function", function: { name: "save_text_artifact",
         arguments: JSON.stringify({ name: "draft.txt", text: marker, format: "text" }) },
@@ -147,10 +150,15 @@ test("consecutive confirmations keep the exact private draft and require one wri
     }
     const result = await client.waitForRun(run.id, undefined, t.signal);
     assert.equal(result.state, "succeeded", result.error);
-    assert.equal((await client.runContext(run.id)).fragments[0].sourceId, draft);
-    assert.ok(!(await client.runUsage(run.id)).buckets.some(b => b.key === "context_compaction" && b.measuredCalls));
+    const context = await client.runContext(run.id);
+    assert.equal(context.strategy.id, "agent-core-full-compact");
+    assert.ok(context.fragments.some(fragment => fragment.sourceId === draft));
   }
   assert.equal(calls, 5);
+  for (const messages of exchanges) {
+    assert.equal(messages.filter(m => m.role === "assistant" && m.content === marker + "\nShould I post these comments?").length, 1);
+    assert.doesNotMatch(JSON.stringify(messages), /Continue that offer|affirmative reply/);
+  }
 });
 
 test("short turns fit without a model call even after the eighth fragment", async () => {

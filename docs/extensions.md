@@ -60,7 +60,7 @@ Declare new services with `pluginService<T>(id)` from `@hyperbot/runtime`. Impor
 
 Profiles that enable conversation history install `nativeWindowPlugin("auto")` by default. The Worker resolves the selected model's capacity through Agent Core's local catalog. Unknown names use the library fallback, which may exceed the capacity of a custom endpoint. Supply a numeric capacity for such routes. Use `nativeWindowPlugin("off")` to skip active-window management and keep pre-run history selection. Hosted requests retain their explicit `context.windowTokens` contract.
 
-`agent-core-reply-pacing` enables adaptive replies for DeepSeek V4 chats. Short requests use thinking off. Standalone greetings in private chats select a small recent history window so they can answer without waiting for context compaction. Longer requests may show a model-written opening while PersistentAgent works with thinking enabled. The opening uses the run's model budget and expires when the answer starts or the turn ends. A profile can replace the `replyPacing` service from `@hyperbot/agent-core` with `"off"`.
+`agent-core-reply-pacing` enables adaptive replies for DeepSeek V4 chats. Short requests use thinking off. All private messages use the same history and recall policies. A short message can require compaction in a long conversation. Longer requests may show a model-written opening while PersistentAgent works with thinking enabled. The opening uses the run's model budget and expires when the answer starts or the turn ends. A profile can replace the `replyPacing` service from `@hyperbot/agent-core` with `"off"`.
 
 ```js
 import { nativeWindowPlugin } from "@hyperbot/agent-core";

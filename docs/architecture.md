@@ -153,7 +153,11 @@ for the coordinator, successful sibling, failed read and replacement.
 
 The Worker places trust, tool policy and output format ahead of turn-specific context in the system prompt. Tool descriptions supply usage details. A paused approval from an older Worker can resume only when the reconstructed publication matches its saved fingerprint.
 
-Private chats pass authorized turns from that conversation. When a private task is interrupted, the next turn can see the user’s request and a fixed status notice in chronological order. This keeps a short reply tied to the interrupted task. The notice omits partial output, tool payloads and raw errors. An uncertain tool outcome still requires verification before retry. Cancelled tasks and interrupted automations are excluded. Session search and specialist forks still use completed turns.
+The host selects authorized private turns by conversation, identity, order and context budget. Before a new turn, the Worker imports the selected exchanges into the PersistentAgent window as ordered user and assistant messages. Older summaries are labelled as historical data. Both compaction and normal execution use the same role layout for their shared prefix. Tool continuations resume the saved window without importing the exchanges a second time.
+
+The model receives the current request verbatim in its own turn, alongside any notes, quotes and file references. It interprets corrections, topic changes and replies from the conversation. Neither a phrase match nor a routing decision supplies consent. The host enforces tool approvals separately.
+
+Interrupted private tasks contribute the original request and a status notice in chronological order. The notice omits partial output, tool payloads and raw errors. An uncertain tool outcome still requires verification before retry. Cancelled tasks and interrupted automations are excluded. Session search and specialist forks still use completed turns.
 
 Group history stops at the triggering message. Explicit quotes can add an older message. Standalone tasks have an independent context. When older history needs compaction, the default strategy invokes Agent Core's `ContextEngine` with `FullCompactProcessor`. The API validates sources, stores the resulting summary alongside exact recent turns, and can carry the summary between private runs. An extension can replace the host context policy. Run context records the selected policy, budget, and references.
 
@@ -217,7 +221,7 @@ receive this private index.
 
 `search_bot_memory` and automatic recall both use the scoped SQLite index. Index updates commit in the same transaction as the note. Startup resumes a partial index backfill in batches of 256. The index normalizes text and tags and adds overlapping Han character pairs. Automatic recall keeps up to 100 recent or pinned candidates plus five older matches. Explicit search preselects up to 128 lexical matches for Agent Core. Both paths can merge versioned semantic results by reciprocal rank and return at most five distinct notes. The Bot owner can inspect a current note and its last ten revision records using `read_bot_memory` in private chat.
 
-A memory source can carry a fixed group audience and a versioned fact state. Only current facts enter automatic recall. Group-specific notes stay in the granted group, including pinned greetings, full-text matches, semantic caches and tool results. Shared notes without a group retain their existing visibility.
+A memory source can carry a fixed group audience and a versioned fact state. Only current facts enter automatic recall. Group-specific notes stay in the granted group, including pinned notes, full-text matches, semantic caches and tool results. Shared notes without a group retain their existing visibility.
 
 With the application profile, the native Worker can classify explicit
 standing group decisions on successful owner turns. It uses the configured
@@ -298,7 +302,7 @@ Recovery checks in PR CI open a v1 database with the current SDK, replay its per
 
 Required PR CI publishes the deterministic cases as `base-test-results`. The separate [DeepSeek workflow](../.github/workflows/deepseek.yml) verifies native compaction, memory capture and recall, budget limits, and granted tools against `deepseek-flash` when configured.
 
-Standalone private greetings under adaptive reply pacing use the two most recent eligible pinned notes and bypass Worker ranking. Messages with an attachment, quotation, group, automation trigger or a substantive follow-up use normal context preparation. The headless benchmark records submit-to-first-SDK-delta distributions for greetings and follow-ups at 0, 1,000 and 10,000 saved notes.
+Adaptive reply pacing leaves history selection and memory ranking to the configured plugins for every private message. The headless benchmark records submit-to-first-SDK-delta distributions for greetings and follow-ups at 0, 1,000 and 10,000 saved notes.
 
 ### Memory deadlines
 
