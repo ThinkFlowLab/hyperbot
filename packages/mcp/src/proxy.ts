@@ -5,7 +5,8 @@ import { secretRedactor, type McpEndpoint } from "@hyperbot/core";
 
 export type AuthorizationSource = (refresh: boolean, signal: AbortSignal) => Promise<string>;
 
-export async function loopback(upstream: McpEndpoint, lifetime: AbortSignal, resolve?: AuthorizationSource) {
+export async function loopback(upstream: McpEndpoint, lifetime: AbortSignal, resolve?:
+  (refresh: boolean, signal: AbortSignal) => Promise<string | { authorization: string; redact(text: string): string }>) {
   lifetime.throwIfAborted();
   const authorization = "Bearer " + randomUUID();
   const endpoint = new URL(upstream.url);
@@ -50,8 +51,12 @@ export async function loopback(upstream: McpEndpoint, lifetime: AbortSignal, res
       if (typeof value === "string") headers.set(key, value);
     }
     const secrets = [...endpoint.searchParams.values()];
+    const scrubbers: ((text: string) => string)[] = [];
     async function send(refresh: boolean) {
-      const auth = resolve ? await resolve(refresh, signal) : upstream.authorization;
+      const resolved = resolve ? await resolve(refresh, signal) : upstream.authorization;
+      const auth = typeof resolved === "object" ? resolved.authorization : resolved;
+      if (typeof resolved === "object") scrubbers.push(resolved.redact);
+      signal.throwIfAborted();
       if (resolve && !auth) throw new Error("Missing authorization");
       if (auth) {
         headers.set("authorization", auth);
@@ -64,7 +69,8 @@ export async function loopback(upstream: McpEndpoint, lifetime: AbortSignal, res
       await response.body?.cancel();
       response = await send(true);
     }
-    const redact = secretRedactor(secrets);
+    const scrub = secretRedactor(secrets);
+    const redact = (text: string) => scrubbers.reduce((value, clean) => clean(value), scrub(text));
     for (const key of ["content-type", "mcp-session-id", "mcp-protocol-version"]) {
       const value = response.headers.get(key);
       if (value) res.setHeader(key, redact(value));

@@ -89,6 +89,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Truncated webpage extracts | `node --test tests/web-search.test.mjs tests/tool-results.test.mjs tests/gaia-capability-system.test.mjs` | Distinguish a paged result from a truncated source. Recover later text through a one-URL attachment at the distinct page limit. |
 | Paged webpage reads | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs tests/tool-results.test.mjs` | Cached previews and new page IDs cannot reset a stall. A change beyond the first slice does. |
 | MCP lifecycle | `node --test tests/{mcp-lifecycle,mcp,profiles}.test.mjs` | Check late and failed discovery, deduplication, stdio review and stale grants. |
+| Vault-backed MCP | `node --test tests/mcp-mounted-credentials.test.mjs` | Rotate and revoke on a real local relay with fixture upstream authorization. |
 | Record revisions | `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs` | Updated JSON values reset a stall even with the same ID. Reordered keys remain duplicates. |
 | HTML table evidence | `node --test tests/gaia-capability-system.test.mjs` | Caption units, row groups, merged headings, zeros and invalid span warnings reach the reader. Verify the SDK reply and downloaded attachment. |
 | Image labels in HTML | `node --test tests/gaia-capability-system.test.mjs` | Check the linked destination and status cell in both the inline SDK reply and batch file. Keep visible text and exclude hidden labels and image URLs. |
