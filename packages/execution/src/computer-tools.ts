@@ -1,3 +1,4 @@
+import { bindLogin, dispatchLogin, loginTool, privateLogin } from "./desktop-login.js";
 import type { ArtifactMediaType, ToolDefinition } from "@hyperbot/contracts";
 import type { ArtifactStore, ComputerShellTool, ToolContext, ToolProvider, ToolResult, ToolScope } from "@hyperbot/core";
 import { ComputerBackendChanged, ComputerError, type ComputerService } from "./computers.js";
@@ -70,7 +71,11 @@ function mediaType(name: string, bytes: Uint8Array): ArtifactMediaType {
 
 export class DesktopTools implements ToolProvider {
   constructor(private store: RuntimeStore, private computers: ComputerService, private artifacts: ArtifactStore,
-              private shell?: ComputerShellTool) {}
+              private shell?: ComputerShellTool, private vault?: import("@hyperbot/core").CredentialVault) {}
+
+  loginApproval?(args: Record<string, unknown>, scope: ToolScope) {
+    return this.vault && this.computers.hasLogin ? bindLogin(this.store, this.vault, args, scope) : undefined;
+  }
 
   bindRun(runId: string): void { this.computers.bindRun(runId); }
 
@@ -89,7 +94,7 @@ export class DesktopTools implements ToolProvider {
   }
 
   definitions(): readonly ToolDefinition[] {
-    return [...definitions, ...(this.shell && this.computers.hasShell ? [this.shell.definition, ...(this.computers.canExportFiles ? [readTaskFile] : [])] : []), ...(this.computers.canReadWindow ? [readWindow] : []), ...(this.computers.canExportFiles ? [exportFile] : []),
+    return [...definitions, ...(this.vault?.previewLogin && this.computers.hasLogin ? [loginTool] : []), ...(this.shell && this.computers.hasShell ? [this.shell.definition, ...(this.computers.canExportFiles ? [readTaskFile] : [])] : []), ...(this.computers.canReadWindow ? [readWindow] : []), ...(this.computers.canExportFiles ? [exportFile] : []),
       ...(this.computers.canStageArtifacts ? [stageArtifact] : []), ...(this.computers.hasBrowser ? [browserRead, browserInput] : [])];
   }
 
@@ -108,6 +113,7 @@ export class DesktopTools implements ToolProvider {
   }
 
   available(name: string, scope: ToolScope): boolean {
+    if (name === loginTool.name) return !!this.vault?.previewLogin && this.computers.hasLogin && privateLogin(this.store, scope);
     return this.store.ownsBot(scope.botId, scope.userId) && this.store.access.canUse(scope, "computers")
       && (name !== stageArtifact.name || this.store.authorizedInputArtifacts(scope.runId).length > 0);
   }
@@ -132,6 +138,11 @@ export class DesktopTools implements ToolProvider {
     const input = name === "computer_input" ? parseComputerInput(parameters, this.computers.width, this.computers.height) : undefined;
     if (name === "computer_input" && !input) return { content: "Invalid desktop input coordinates or parameters." };
     try {
+      if (name === loginTool.name) {
+        const filled = await this.computers.login(identity, scope, send =>
+          dispatchLogin(this.store, this.vault!, parameters, scope, send));
+        return { content: filled ? "Login field filled." : "Login unavailable." };
+      }
       if (name === this.shell?.definition.name) {
         return await this.shell.execute(parameters, command => this.computers.runShell(identity, scope, command));
       }

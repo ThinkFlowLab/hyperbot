@@ -409,6 +409,12 @@ export class Queue {
         const timeZone = this.store.timeZone(scope.userId, scope.appId, scope.botId) ?? "UTC";
         call = { ...call, parameters: { ...call.parameters, timeZone } };
       }
+      if (call.name === "computer_browser_fill_secret" && offer && offer.provider === this.desktopTools) {
+        const parameters = scope && this.registry.valid(offer, call.parameters)
+          && this.desktopTools?.loginApproval?.(call.parameters, scope);
+        if (!parameters) return { ...call, definition: undefined };
+        call = { ...call, parameters };
+      }
       const definition = offer && this.registry.valid(offer, call.parameters) ? invocationDefinition(offer, call.parameters, run.id) : undefined;
       if (definition && offer?.provider === this.desktopTools) this.desktopTools?.bindRun(run.id);
       const hostApproval = definition?.effect === "write" && offer?.kind === "scoped" && !!offer.provider.prepareHostApproval

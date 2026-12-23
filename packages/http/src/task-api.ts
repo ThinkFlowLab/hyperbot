@@ -169,6 +169,8 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
     if (!action || !usable(request.principal, action.runId)) return issue(reply, 404, "action_not_found");
     if (!store.access.isHuman(request.principal.userId)) return issue(reply, 403, "human_action_required");
     if (action.kind === "takeover") return issue(reply, 409, "computer_handback_required");
+    if (action.toolName === "computer_browser_fill_secret" && (request.principal.appId !== null
+      || !store.ownsBot(action.botId, request.principal.userId))) return issue(reply, 404, "action_not_found");
     if (action.toolName === gmailSearchTool) {
       const { principal } = request;
       const decision = value(request.body, "decision");
