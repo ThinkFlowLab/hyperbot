@@ -444,6 +444,14 @@ export class HyperbotClient {
     return this.request(`${this.computerPath(botId)}/wake`, {});
   }
 
+  updateComputer(botId: string, options: { defer?: boolean } = {}): Promise<BotComputer> {
+    return this.request(`${this.computerPath(botId)}/update`, options);
+  }
+
+  eraseComputer(botId: string, computerId: string): Promise<BotComputer> {
+    return this.request(`${this.computerPath(botId)}/erase`, { confirm: computerId });
+  }
+
   sleepComputer(botId: string): Promise<BotComputer> {
     return this.request(`${this.computerPath(botId)}/sleep`, {});
   }

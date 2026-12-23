@@ -104,6 +104,38 @@ async function pendingAction(client, id, kind = "takeover") {
   }
 }
 
+test("only the human owner can request idle updates and confirm a specific computer erase", async t => {
+  const events = [];
+  const backend = new FixtureDesktop();
+  backend.recreate = async id => { events.push(["update", id]); backend.live.delete(id); };
+  backend.erase = async id => { events.push(["erase", id]); backend.live.delete(id); };
+  const { client, address } = await host(t, {}, { backend });
+  const { id } = await client.createBot("Owner", "Assist.");
+  const desktop = await client.wakeComputer(id);
+  assert.equal(desktop.updatePending, false);
+  assert.equal(desktop.canErase, true);
+  const peer = await client.createUser("Peer");
+  const application = await client.createApplication("Other", ["bots", "computers"]);
+  const other = new HyperbotClient(address, await client.issueAppCredential(application.id, peer.id));
+  await assert.rejects(other.updateComputer(id), { status: 404 });
+  await assert.rejects(other.eraseComputer(id, desktop.id), { status: 404 });
+  await assert.rejects(client.eraseComputer(id, randomUUID()), { status: 400 });
+  await assert.rejects(client.updateComputer(id, { defer: "yes" }), { status: 400 });
+  const lease = await client.takeOverComputer(id);
+  await assert.rejects(client.updateComputer(id), { status: 409, code: "computer_in_use" });
+  await assert.rejects(client.eraseComputer(id, desktop.id), { status: 409, code: "computer_in_use" });
+  assert.equal((await client.updateComputer(id, { defer: true })).updatePending, true);
+  assert.equal((await client.botComputer(id)).state, "takeover");
+  await client.returnComputer(id, lease.token);
+  await client.sleepComputer(id);
+  assert.deepEqual(events, []);
+  assert.equal((await client.wakeComputer(id)).updatePending, false);
+  assert.equal((await client.updateComputer(id)).state, "ready");
+  assert.equal((await client.eraseComputer(id, desktop.id)).state, "sleeping");
+  assert.deepEqual(events, [["update", desktop.id], ["update", desktop.id], ["erase", desktop.id]]);
+  assert.equal((await client.wakeComputer(id)).id, desktop.id);
+});
+
 test("lost browser navigation receipts reconcile by observation without replaying input", async (t) => {
   const url = "https://example.test/article";
   const tab = { tab_id: "a".repeat(32), url };
@@ -313,6 +345,9 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
   assert.equal(store.tools.pause(run.id).nativeExecutionId, checkpoint);
   const computer = await client.botComputer(bot.id);
   assert.deepEqual([computer.id, computer.state, computer.runId], [computerId, "agent", run.id]);
+  backend.erase = backend.recreate = async () => assert.fail("Cannot replace a reserved desktop");
+  await assert.rejects(client.updateComputer(bot.id), { status: 409, code: "computer_in_use" });
+  await assert.rejects(client.eraseComputer(bot.id, computer.id), { status: 409, code: "computer_in_use" });
   assert.equal((await pendingAction(client, run.id)).id, action.id);
   await assert.rejects(client.takeOverComputer(bot.id), { status: 409, code: "computer_reserved_for_run" });
   await assert.rejects(client.sendComputerInput(bot.id, oldLease.token, approval), { status: 409, code: "computer_lease_invalid" });

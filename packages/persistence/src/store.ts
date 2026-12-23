@@ -333,11 +333,16 @@ export class Store implements MemoryStore {
       AND attempt = (SELECT execution_attempt FROM runs WHERE id = tool_calls.run_id)`, id);
   }
 
-  interruptChangedDesktopRuns(revision: string): void {
+  invalidateDesktopRuns(botId: string): void {
+    this.db.prepare(`UPDATE runs SET desktop_revision = 'retired' WHERE bot_id = ? AND desktop_revision IS NOT NULL
+      AND state NOT IN ('succeeded','failed','cancelled','interrupted')`).run(botId);
+  }
+
+  interruptChangedDesktopRuns(revision: string, botId?: string): void {
     this.db.transaction(() => {
       const runs = this.db.all<RunRecord>(`SELECT ${runColumns}, ${executionColumns} FROM runs
-        WHERE state = 'running' AND desktop_revision <> ? AND NOT ${isLeased} AND NOT ${hasHandoffChild}
-          AND EXISTS (SELECT 1 FROM tool_pauses WHERE run_id = runs.id)`, revision);
+        WHERE state = 'running' AND desktop_revision <> ? AND (? IS NULL OR bot_id = ?) AND NOT ${isLeased} AND NOT ${hasHandoffChild}
+          AND EXISTS (SELECT 1 FROM tool_pauses WHERE run_id = runs.id)`, revision, botId ?? null, botId ?? null);
       for (const run of runs) {
         const code = this.tools.hasExecutingCalls(run.id) ? "tool_outcome_unknown" : "computer_backend_changed";
         this.settle(run, "interrupted", null, code, false, "tool");
