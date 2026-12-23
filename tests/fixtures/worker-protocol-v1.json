@@ -1,4 +1,9 @@
 [
+  {"name":"selected peers","schema":"HostRequest","value":{"operation":"selectSpeakers","names":["Orion","Vega"]},"valid":true},
+  {"name":"empty selection","schema":"HostRequest","value":{"operation":"selectSpeakers","names":[]},"valid":false},
+  {"name":"committed route","schema":"WorkerRouted","value":{"protocol":1,"runId":"route","routed":true},"valid":true},
+  {"name":"streamed route","schema":"RoutedFrame","value":{"protocol":1,"runId":"route","type":"result","routed":true},"valid":true},
+  {"name":"no answer alongside route","schema":"WorkerRouted","value":{"protocol":1,"runId":"route","routed":true,"output":"hidden"},"valid":false},
   {"name":"optional group routing budget","schema":"HostRequest","value":{"operation":"admit","modelCallId":"mc_001","auxiliary":"room_routing"},"valid":true},
   {"name":"fixed history cost","schema":"HistoryCostReply","value":{"protocol":1,"runId":"run-001","tokens":360},"valid":true},
   {"name":"negative history cost","schema":"HistoryCostReply","value":{"protocol":1,"runId":"run-001","tokens":-1},"valid":false},

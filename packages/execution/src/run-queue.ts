@@ -330,6 +330,15 @@ export class Queue {
         if ("tools" in result) await this.discard(run.id, result.continuation, run.workerId);
         return;
       }
+      if ("routed" in result) {
+        // A Worker acknowledgement alone cannot finish a run. Only the authenticated
+        // host callback can commit the schedule and settle the routing attempt.
+        if (!this.agentState || !run.groupId || this.store.getRun(run.id)?.state !== "succeeded") {
+          throw new Error("Uncommitted group route");
+        }
+        this.offered.delete(run.id);
+        return;
+      }
       if ("tools" in result) {
         continuation = result.continuation;
         stage = "tool";
@@ -591,7 +600,7 @@ export class Queue {
     try {
       this.store.beginRunDispatch(run);
       const result = await withDeadline(this.runtime.execute({ ...frozen.request, agentHost: this.workerGrant(run, connection.grant) }, target), signal);
-      return this.durableResult(run, result);
+      return "routed" in result ? result : this.durableResult(run, result);
     } finally {
       await this.active.get(run.id)?.workerStop;
       connection.close();

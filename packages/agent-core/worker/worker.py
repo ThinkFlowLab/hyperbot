@@ -39,7 +39,7 @@ from worker_protocol import (
     McpDiscoverRequest, McpDiscoverReply, McpCallRequest, McpCallReply, ModelCatalogReply, ModelSelection,
     ResumeRequest, RunRequest, SkillDiscoveryRequest, SkillDiscoveryReply, SkillLoadRequest, SkillLoadReply,
     McpResourceDiscoverRequest, McpResourceDiscoverReply, McpResourceReadRequest,
-    WebpageReadReply, WebpageReadRequest, WorkerAnswer, WorkerError, WorkerPause,
+    WebpageReadReply, WebpageReadRequest, RoutedFrame, WorkerRouted, WorkerAnswer, WorkerError, WorkerPause,
 )
 
 LOGGER = logging.getLogger("hyperbot.worker")
@@ -1016,6 +1016,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
     @staticmethod
     def step_reply(run_id, result, streaming=False):
         reply = {"protocol": 1, "runId": run_id, **result}
+        if "routed" in result:
+            return RoutedFrame.model_validate({"type": "result", **reply}) if streaming else WorkerRouted.model_validate(reply)
         if streaming:
             model = AnswerFrame if "output" in result else PauseFrame
             return model.model_validate({"type": "result", **reply})
