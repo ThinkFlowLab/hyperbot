@@ -47,6 +47,16 @@ if __name__ == "__main__":
         if timing.get("timed") == failures and type(peak) is int and 1 <= peak <= failures:
             observed = f"peak of {peak} in a rolling minute"
         label += f"Failed runs observed by the browser harness: {failures} ({observed}).\n"
+        last = result.get("failed_run_last_agent_call", {})
+        counts = []
+        if isinstance(last, dict):
+            for key, name in (("model_http_524", "HTTP 524"), ("model_timeout", "timeout"),
+                              ("model_transport", "transport")):
+                count = last.get(key)
+                if type(count) is int and 0 < count <= failures:
+                    counts.append(f"{name}: {count}")
+        if counts:
+            label += "Last model call on failed runs — " + ", ".join(counts) + ".\n"
     if windows := result.get("window_diagnostics"):
         peak = windows["peak_agent_input_tokens"]
         value = "unavailable" if peak is None else f"{peak:,} tokens"
@@ -69,9 +79,14 @@ if __name__ == "__main__":
             label += "Quality and cost comparison not run. No measured baseline is pinned.\n"
             label += candidate_report(Path(sys.argv[1]), result)
         else:
-            compare = runpy.run_path(str(Path(__file__).with_name("compare-gaia.py")))["regression_check"]
+            comparison = runpy.run_path(str(Path(__file__).with_name("compare-gaia.py")))
             provenance = json.loads(Path(sys.argv[1]).with_name("provenance.json").read_text())
-            quality_down, cost_up = compare(baseline, result, provenance)
+            # A missing receipt must not hide a second, independent settings mismatch.
+            if not comparison["settings_match"](baseline, provenance):
+                label += "Settings do not match the pinned first pass. Do not compare costs across routes.\n"
+                if result["correct"] >= floor:
+                    label += candidate_report(Path(sys.argv[1]), result)
+            quality_down, cost_up = comparison["regression_check"](baseline, result, provenance)
             failed = cost_up
             if provenance["agent_core_version"] == "0.1.23":
                 label += "Agent Core 0.1.23. The gate accepts the 0.1.21 reference with the equivalent unlimited tool budget.\n"

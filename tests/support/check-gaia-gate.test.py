@@ -231,6 +231,7 @@ class GaiaComparisonTest(unittest.TestCase):
                 (root / "provenance.json").write_text(json.dumps(dict(provenance, model=model)))
 
             def gate(expected, message, floor=137):
+                (root / "report").write_text("")
                 run = subprocess.run([sys.executable, tool.with_name("check-gaia-gate.py"), source, baseline],
                                      env={**os.environ, "HYPERBOT_GAIA_MIN_CORRECT": str(floor),
                                           "GITHUB_STEP_SUMMARY": str(root / "report")}, text=True, capture_output=True)
@@ -270,15 +271,26 @@ class GaiaComparisonTest(unittest.TestCase):
             gate(1, "Higher weighted cost per accepted task: True")
             write(model="different")
             gate(1, "Comparison unavailable")
+            self.assertIn("Baseline candidate for review", (root / "report").read_text())
+            self.assertEqual(baseline.read_text(), record)
+            write(model="different", missing=1)
+            gate(1, "Settings do not match")
+            self.assertNotIn("Baseline candidate", (root / "report").read_text())
             write(missing=1)
             gate(1, "Comparison unavailable")
             incident = json.loads(source.read_text())
             incident.update(correct=81, states={"succeeded": 99, "failed": 66}, browser_verified=99,
                             failure_timing={"timed": 66, "peak_60s": 64})
+            incident["failed_run_last_agent_call"] = {"model_http_524": 60, "model_transport": 6,
+                                                       "private-endpoint": 77, "model_timeout": "private-endpoint"}
             incident["efficiency"].update(accepted=81, incomplete_usage=66, weighted_tokens_per_accepted=None)
             source.write_text(json.dumps(incident))
             gate(1, "64 in a rolling minute")
             self.assertIn("165 cases had an admitted model call", (root / "report").read_text())
+            self.assertIn("HTTP 524: 60", (root / "report").read_text())
+            self.assertIn("transport: 6", (root / "report").read_text())
+            self.assertNotIn("Settings do not match", (root / "report").read_text())
+            self.assertNotIn("Baseline candidate", (root / "report").read_text())
             self.assertIn("66 incomplete measurements", (root / "report").read_text())
             incident["failure_timing"] = {"timed": 65, "peak_60s": None}
             source.write_text(json.dumps(incident))
