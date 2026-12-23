@@ -1372,7 +1372,7 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
   assert.equal(await room.locator(".avatar.group").innerText(), "#");
 }, members);
 
-scenario("97-composer-actions", "The mobile composer offers uploads and eligible handoffs above the plus button", async page => {
+scenario("97-composer-actions", "The mobile composer offers uploads and eligible handoffs above the plus button", async (page, { atlas }) => {
   await button(page, "Open navigation").click();
   await select(page, "Editorial team");
   await message(page).fill("@Atl");
@@ -1400,4 +1400,11 @@ scenario("97-composer-actions", "The mobile composer offers uploads and eligible
   await button(page, "Remove mention of Atlas").click();
   await button(page, "Attach files").waitFor();
   assert.equal(await plus.count(), 0);
+  await message(page).fill("@Atl");
+  await page.getByRole("option", { name: "Atlas", exact: true }).click();
+  await plus.click();
+  await menu.waitFor();
+  await page.evaluate(id => { location.hash = "#bot/" + id; }, atlas.id);
+  await page.getByRole("heading", { name: "Atlas", exact: true }).waitFor();
+  await menu.waitFor({ state: "detached" });
 }, { ...members, viewport: { width: 320, height: 780 } });

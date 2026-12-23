@@ -536,6 +536,7 @@ function exampleCards() {
 }
 
 function emptyWorkspace() {
+  dismissNavigationMenu();
   $("#workspace").innerHTML = `<header class="workspace-heading"><button class="icon-button mobile-nav" data-cmd="navigation" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false">☰</button><h1>Chat</h1></header>
     <div class="empty welcome">${brand}<h2>Start a conversation</h2>
       <p>${has("direct-runs") ? "Create a Bot and tell it how you want it to help." : "Create a group to bring your team together."}</p>
@@ -652,6 +653,7 @@ function applyHistory(current: Thread, mode: "push" | "replace") {
 }
 
 function drawWorkspace(current: Thread) {
+  dismissNavigationMenu();
   $("#workspace").innerHTML = `<header class="workspace-heading"><div class="workspace-name">
     <button class="icon-button mobile-nav" type="button" data-cmd="navigation" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false">☰</button>
     ${threadAvatar(current)}<div class="workspace-title"><h1 title="${h(current.name)}">${h(current.name)}</h1><span id="connection-state" class="muted" data-status="reconnecting">Connecting</span></div></div>
