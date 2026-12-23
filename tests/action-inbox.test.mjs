@@ -83,3 +83,42 @@ test("the inbox skips inaccessible actions, signals partial replies and replays 
   const history = await Array.fromAsync(reader.events(run.id));
   assert.deepEqual(history.filter(({ type }) => type === "action.resolved"), [resolved]);
 });
+
+test("Gmail callbacks reject changed attempts on both asynchronous return paths", async t => {
+  const store = new Store(":memory:");
+  const token = "fixture-admin-action-inbox";
+  let stale = false, reject = false, searches = 0;
+  const connector = {
+    canSearchGmail: () => true,
+    async searchGmail(account, query, signal, authorized) {
+      searches++;
+      assert(authorized());
+      stale = true;
+      if (reject) throw new Error("cancelled");
+      return "outdated";
+    },
+  };
+  const app = createApi({ store, token, connector, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+    runtime: { workerId: async () => null, execute: () => assert.fail("Unexpected work") } });
+  t.after(() => app.close());
+  const client = new HyperbotClient(await app.listen({ port: 0, host: "127.0.0.1" }), token);
+  const bot = await client.createBot("Inbox", "Wait.");
+  const run = store.enqueue(bot.id, null, "Look up mail", randomUUID()).run;
+  const claim = store.claim();
+  const name = "request_gmail_search";
+  store.startToolPause(run.id, randomUUID(), [{ name, interruptId: "mail", callId: "call", parameters: { query: "test" },
+    definition: { name, version: "1", description: "Search", effect: "user_input", parameters: {} } }], Date.now() + 60_000);
+  store.releaseRunLease(claim);
+  const [action] = await client.listActions();
+  const expectedAttempt = (await client.getRun(run.id)).attempt ?? 0;
+  const get = store.getRun.bind(store);
+  store.getRun = id => stale ? { ...get(id), attempt: expectedAttempt + 1 } : get(id);
+  store.connections.account = id => ({ id, toolkit: "gmail", userId: localAdmin.userId, status: "active" });
+  for (reject of [false, true]) {
+    stale = false;
+    await assert.rejects(client.resolveAction(action.id, { decision: "search_gmail", connectionId: "id", expectedAttempt }),
+      { status: 409, code: "run_attempt_changed" });
+    assert.equal(store.actions.get(action.id).status, "pending");
+  }
+  assert.equal(searches, 2);
+});

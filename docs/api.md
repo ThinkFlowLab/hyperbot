@@ -344,7 +344,7 @@ Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `
 
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
 
-Pass `expectedAttempt` on a channel callback. The host checks it against the current run attempt before applying the response. A stale response returns 409 and leaves the pending action unchanged. An identical response for the same action and attempt is idempotent.
+Pass `expectedAttempt` on a channel callback. The host checks it against the current run attempt before applying the response. A stale response returns 409 and leaves the pending action unchanged. Identical approval and clarification responses for the same action and attempt are idempotent. Gmail searches require a pending action and cannot be replayed after resolution.
 
 Files remain private to eligible callers until published to a group or explicitly shared with a scoped application and user. Use `previewArtifact` for supported text, `downloadArtifact` for full bytes, and `listInputArtifacts` to enumerate available inputs.
 
