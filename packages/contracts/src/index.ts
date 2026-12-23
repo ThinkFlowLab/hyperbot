@@ -528,6 +528,7 @@ export type PermissionRule = {
   | { provider: "review"; decision: "deny" | "manual" | "review"; risk: "low" | "medium" | "high" | "critical" }
 );
 export interface BotPermissions {
+  approvalSettings?: ApprovalSettings;
   rules?: PermissionRule[];
   botId: string;
   tools: Array<Pick<ToolDefinition, "name" | "effect"> & { approval: "write" | "question" | "provider" | "none" }>;
@@ -537,7 +538,21 @@ export interface BotPermissions {
 }
 export interface BotTool extends ToolDefinition { enabled: boolean }
 
+export interface ApprovalRule {
+  id: string;
+  tool: string;
+  effect: "ask_first" | "never_ask";
+  fingerprint: string;
+}
+export interface ApprovalSettings {
+  enabled: boolean;
+  mode: "manual" | "auto_review";
+  rules: ApprovalRule[];
+  candidate?: { tool: string; operation: "test" | "build"; risk: "low" | "medium"; fingerprint: string };
+}
+
 export interface ActionRequest {
+  approvalPlan?: ApprovalSettings["candidate"];
   id: string;
   runId: string;
   botId: string;

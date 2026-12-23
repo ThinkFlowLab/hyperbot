@@ -129,6 +129,62 @@ test("switching to manual invalidates an in-flight model verdict", async t => {
   assert.equal(entries[0].outcome, "stale-context");
 });
 
+for (const [enabled, bind] of [[true, false], [false, false], [true, true]]) {
+  test("owner rules via the SDK, reviewer enabled=" + enabled + " app=" + bind, async t => {
+    const { KeywordMemories, RecentTurns } = await import("../packages/core/dist/index.js");
+    const { createApi } = await import("../packages/http/dist/api.js");
+    const { HyperbotClient } = await import("../packages/sdk/dist/index.js");
+    const { store, host, scope, park } = await setup(t, enabled, bind);
+    const token = "fixture-review-host";
+    const app = createApi({ store, token, closeStoreOnClose: false, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+      reviewPlans: enabled ? host.require(approvalPlans) : undefined,
+      runtime: { workerId: async () => null, execute: () => assert.fail("unexpected execution") } });
+    t.after(() => app.close());
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const key = bind ? store.access.issueCredential(scope.appId, scope.userId).token : token;
+    const direct = new HyperbotClient(address, token);
+    const admin = new HyperbotClient(address, key);
+    const { botId } = scope;
+    const other = (await admin.createBot("Other", "Test")).id;
+    const client = await direct.createApplication("Limited", ["bots"]);
+    const limited = new HyperbotClient(address, await direct.issueAppCredential(client.id, localAdmin.userId));
+    await assert.rejects(limited.approvalSettings(botId), { status: 404 });
+    await assert.rejects(limited.setApprovalMode(botId, "manual"), { status: 404 });
+    await assert.rejects(admin.setApprovalMode(botId, "always"), { status: 400 });
+    const initial = await admin.approvalSettings(botId);
+    assert.deepEqual(initial, { enabled, mode: enabled ? "auto_review" : "manual", rules: [] });
+    await admin.setApprovalMode(botId, "manual");
+    const id = park("unit", {}, bind ? store.access.resolve(key) : localAdmin)().id;
+    if (bind) assert.equal((await direct.approvalSettings(botId, id)).candidate, undefined);
+    const { candidate, mode } = await admin.approvalSettings(botId, id);
+    assert.equal(mode, "manual");
+    assert.deepEqual((await admin.actionInbox()).items.find(item => item.id === id).approvalPlan, candidate);
+    const summary = (await admin.permissions()).find(item => item.botId === botId);
+    assert.deepEqual(summary.approvalSettings, enabled ? { mode, enabled, rules: [] } : undefined);
+    assert.equal((await limited.permissions()).find(item => item.botId === botId).approvalSettings, undefined);
+    if (!enabled) {
+      assert.equal(candidate, undefined);
+      await assert.rejects(admin.setApprovalMode(botId, "auto_review"), { status: 409 });
+      await assert.rejects(admin.saveApprovalRule(botId, id, "a".repeat(64), "never_ask"), { status: 409 });
+      return;
+    }
+    assert.equal(candidate.tool, "unit");
+    const fp = candidate.fingerprint;
+    await assert.rejects(admin.saveApprovalRule(other, id, fp, "never_ask"), { status: bind ? 404 : 409 });
+    await assert.rejects(admin.saveApprovalRule(botId, id, "fake", "never_ask"), { status: 409 });
+    await assert.rejects(admin.saveApprovalRule(botId, id, fp, "allow all"), { status: 400 });
+    const rule = await admin.saveApprovalRule(botId, id, fp, "never_ask");
+    assert.deepEqual(await admin.saveApprovalRule(botId, id, fp, "never_ask"), rule);
+    assert.deepEqual((await admin.approvalSettings(botId)).rules, [rule]);
+    await assert.rejects(admin.removeApprovalRule(other, rule.id), { status: 404 });
+    await admin.removeApprovalRule(botId, rule.id);
+    assert.deepEqual((await admin.approvalSettings(botId)).rules, []);
+    assert.equal(store.actions.get(id).status, "pending");
+    store.resolveAction(store.actions.get(id), { decision: "deny" }, { id: scope.userId });
+    await assert.rejects(admin.saveApprovalRule(botId, id, fp, "ask_first"), { status: 409 });
+  });
+}
+
 test("an explicitly bound app plan is unavailable to the same owner outside that app", async t => {
   const { store, host, scope, park } = await setup(t, true, true);
   const review = host.require(approvalPlans);

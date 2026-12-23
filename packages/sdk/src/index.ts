@@ -4,7 +4,7 @@ import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conver
   type MemoryFact, type MemoryExportPage, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
   type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type TrajectoryQuery, type TrajectoryReport, type TrajectoryRun, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
-import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
+import type { ApprovalSettings, ApprovalRule, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
   Artifact, ArtifactPreview, ArtifactShare, BotComputer, BotCreateOptions, BotModelCatalog, BotShare, BotPermissions, BotTool,
   ComputerInput, ComputerLease, ComputerTakeoverTarget, ConnectionGrant, ConnectionGrantSpec, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec,
   ConversationDetails, ConversationMember, ConversationPage, ConversationRunSnapshot, Group,
@@ -481,6 +481,28 @@ export class HyperbotClient {
 
   listActions(runId?: string, signal?: AbortSignal): Promise<ActionRequest[]> {
     return this.request(`/v1/actions${runId ? `?runId=${encodeURIComponent(runId)}` : ""}`, undefined, undefined, signal);
+  }
+
+  private approvalPath(botId: string) {
+    return `/v1/bots/${encodeURIComponent(botId)}/approval-rules`;
+  }
+
+  approvalSettings(botId: string, actionId?: string): Promise<ApprovalSettings> {
+    return this.request(this.approvalPath(botId) + (actionId ? "?actionId=" + encodeURIComponent(actionId) : ""));
+  }
+
+  async setApprovalMode(botId: string, mode: ApprovalSettings["mode"]): Promise<void> {
+    await this.fetch(this.approvalPath(botId), {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }),
+    });
+  }
+
+  saveApprovalRule(botId: string, actionId: string, fingerprint: string, effect: ApprovalRule["effect"]): Promise<ApprovalRule> {
+    return this.request(this.approvalPath(botId), { actionId, fingerprint, effect });
+  }
+
+  async removeApprovalRule(botId: string, id: string): Promise<void> {
+    await this.fetch(this.approvalPath(botId) + "/" + encodeURIComponent(id), { method: "DELETE" });
   }
 
   actionInbox(): Promise<ActionInboxSnapshot> {
