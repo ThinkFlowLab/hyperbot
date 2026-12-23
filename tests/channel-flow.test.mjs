@@ -95,3 +95,21 @@ test("Telegram webhook to SDK run to private delivery with retries, approvals an
   assert.equal(calls, 4);
   assert.equal(writes, 1);
 });
+
+test("separate pairings drain outstanding requests before disposing their receipts", async () => {
+  const started = Promise.withResolvers();
+  const client = { currentUser: signal => new Promise(resolve => {
+    started.resolve();
+    signal.addEventListener("abort", () => resolve({ id: "owner" }), { once: true });
+  }) };
+  const host = await activatePlugins(["first", "second"].map(id => telegramChannel({
+    client, file: ":memory:", webhookSecret: id.repeat(6), botToken: "12:test",
+    pairing: { id, botId: "bot", conversationId: "chat", userId: "owner", peer: "42", receive: true },
+  })));
+  const [a, b] = host.collect(channelAdapters);
+  assert.notEqual(a.value.id, b.value.id);
+  const pending = a.value.flush();
+  await started.promise;
+  await host.close();
+  await pending;
+});

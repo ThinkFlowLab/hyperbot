@@ -2,7 +2,7 @@ import { channelAdapters, type ChannelAdapter, type ChannelPairing } from "@hype
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import type { HyperbotClient } from "@hyperbot/sdk";
 import { Link } from "./receipts.js";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 export type Update = { id: string; peer: string } & (
   { text: string } | { decision: "approve" | "deny" | "answer"; token: string; answer?: string }
@@ -83,7 +83,8 @@ export function telegramChannel(options: {
   const pairing = { ...options.pairing };
   if (!/^[a-zA-Z0-9_-]{24,256}$/.test(webhookSecret) || !/^[0-9]+:[A-Za-z0-9_-]+$/.test(botToken)
     || !Number.isSafeInteger(pollMs) || pollMs < 1000 || pollMs > 3600000) throw new Error("Invalid Telegram channel");
-  return { id: "channel-telegram", version: "1", contributes: [channelAdapters], activate(host) {
+  const id = "telegram-" + createHash("sha256").update(pairing.id).digest("hex").slice(0, 32);
+  return { id, version: "1", contributes: [channelAdapters], activate(host) {
     const link = new Link(file, { ...pairing, client },
       (delivery, signal) => send(botToken, pairing.peer, delivery, signal, transport));
     let pending = Promise.resolve();
@@ -93,7 +94,7 @@ export function telegramChannel(options: {
       return current;
     }
     const adapter: ChannelAdapter = {
-      id: "telegram",
+      id,
       revoke: id => link.revoke(id),
       async receive(request) {
         const update = await verifyUpdate(request, webhookSecret).catch(() => undefined);
@@ -111,7 +112,7 @@ export function telegramChannel(options: {
       finally { running = false; }
     }, pollMs);
     timer.unref();
-    host.onDispose(() => { clearInterval(timer); link.close(); });
+    host.onDispose(async () => { clearInterval(timer); link.stop(); await pending; link.close(); });
     const unmount = options.mount?.(adapter);
     if (unmount) host.onDispose(unmount);
   } };
