@@ -537,6 +537,28 @@ export interface BotPermissions {
 }
 export interface BotTool extends ToolDefinition { enabled: boolean }
 
+export interface VaultInput {
+  label: string;
+  kind: "login" | "authorization";
+  value: string;
+  username?: string;
+  origin: string;
+  botId: string | null;
+  capability: string;
+  expiresAt?: string;
+}
+export interface VaultRevision { id: string; revision: string }
+export interface VaultMetadata extends VaultRevision {
+  label: string;
+  kind: VaultInput["kind"];
+  origin: string;
+  botId: string | null;
+  boundCapabilities: readonly string[];
+  updatedAt: string;
+  lastUsedAt: string | null;
+  expiresAt?: string;
+}
+
 export interface ActionRequest {
   id: string;
   runId: string;

@@ -40,7 +40,7 @@ async function serve() {
     const workerUrl = await ready(worker, "Hyperbot worker", shutdown.signal);
     shutdown.signal.throwIfAborted();
     server = launch(process.execPath, fileURLToPath(new URL("./main.js", import.meta.url)), {
-      HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: workerUrl,
+      HYPERBOT_VAULT_KEY: process.env.HYPERBOT_VAULT_KEY, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: workerUrl,
     });
     await Promise.race([
       stopped,

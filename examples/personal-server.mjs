@@ -54,6 +54,7 @@ async function serve() {
     }
     const serverFile = "apps/server/dist/main.js";
     const serverEnv = {
+      HYPERBOT_VAULT_KEY: process.env.HYPERBOT_VAULT_KEY,
       HYPERBOT_PORT: "0", HYPERBOT_DB: join(directory, "hyperbot.sqlite"),
       HYPERBOT_API_TOKEN: token, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL_KEY: "",
       HYPERBOT_MAX_ACTIVE_RUNS: "1",

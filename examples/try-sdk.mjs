@@ -53,7 +53,7 @@ const worker = launch(python, "packages/agent-core/worker/worker.py", {
 cleanup.defer(() => stop(worker));
 const workerUrl = await ready(worker, "Hyperbot worker", signal);
 const server = launch(process.execPath, "apps/server/dist/main.js", {
-  HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: workerUrl, HYPERBOT_API_TOKEN: token,
+  HYPERBOT_VAULT_KEY: process.env.HYPERBOT_VAULT_KEY, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_URL: workerUrl, HYPERBOT_API_TOKEN: token,
   HYPERBOT_DB: join(root, "demo.sqlite"), HYPERBOT_PORT: "0", HYPERBOT_LOG_LEVEL: "warn",
 });
 cleanup.defer(() => stop(server));

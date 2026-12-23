@@ -99,6 +99,7 @@ async function serve() {
       && !process.env.HYPERBOT_CHAT_ACCOUNTS_FILE && !process.env.HYPERBOT_CHAT_CREDENTIAL
       && resolve(process.env.HYPERBOT_PROFILE) === defaultProfile ? join(directory, "composio.key") : "";
     const serverEnv = {
+      HYPERBOT_VAULT_KEY: process.env.HYPERBOT_VAULT_KEY,
       HYPERBOT_PORT: process.env.HYPERBOT_PORT || "0",
       HYPERBOT_DB: join(directory, "hyperbot.sqlite"),
       HYPERBOT_API_TOKEN: token,
