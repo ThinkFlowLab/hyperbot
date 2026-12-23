@@ -117,6 +117,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
 | Login grant preview | `node --test tests/local-vault.test.mjs` | Check exact field, principal, grant and revision without updating usage during approval. |
 | Login authorization | `node --test tests/desktop-login.test.mjs` | Check private action scope, denial, rotation and backend errors. |
+| Website logins | `pnpm build:chat && node --test apps/chat/test/vault.test.mjs` | Check the single-owner Chat process, dismissal, login creation, rotation, binding, deletion and redacted approval cards. |
 | Login approval flow | `node --test tests/computers.test.mjs tests/approval-review.test.mjs` | Check manual review despite a matching low-risk rule, SDK cards, same-user app denial, stale approvals and Worker and event isolation. |
 | Optional credential vault | `node --test tests/{vault-api,local-vault,credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, stale writes, rebinding, expiry and safe output across rotation. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
