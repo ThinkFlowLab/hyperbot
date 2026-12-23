@@ -8,6 +8,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, fai
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
 import { navIcon } from "./navigation.js";
 import { permissions } from "./permissions.js";
+import { vaultLogins } from "./vault.js";
 import { preferences, sendsMessage } from "./preferences.js";
 import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
@@ -406,6 +407,7 @@ function clearActivity() {
   dismissNavigationMenu();
   visibleRows.disconnect();
   snippets.clear();
+  groupFaces.clear();
   document.title = appTitle;
 }
 window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
@@ -413,6 +415,24 @@ window.addEventListener("blur", () => { focusedTab = false; paintActivity(); });
 document.addEventListener("visibilitychange", paintActivity);
 
 const enabledLinks = () => ({ connections: canOpenApps(), usage: has("model-usage"), trajectory: has("run-trajectory") });
+
+const groupFaces = new Map<string, GroupMember[]>();
+
+function groupIcon(id: string, name: string) {
+  const members = groupFaces.get(id);
+  if (!members || members.length < 2) return avatar(name, "group");
+  const faces = members.map(member => avatar(member.name, member.kind,
+    member.kind === "bot" && member.hasAvatar ? `/api/groups/${segment(id)}/bots/${segment(member.id)}/avatar` : undefined));
+  return `<span aria-hidden="true" class="avatar group collage">${faces.join("")}</span>`;
+}
+
+function updateFaces(id: string, members: GroupMember[]) {
+  const group = overview.groups.find(group => group.id === id);
+  if (!group) return;
+  groupFaces.set(id, members.slice(0, 4));
+  const icon = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"] > .avatar`);
+  if (icon) icon.outerHTML = groupIcon(id, group.name);
+}
 
 type Snippet = { id?: string; text: string; conversationId?: string };
 const snippets = new Map<string, Snippet>();
@@ -452,8 +472,10 @@ const visibleRows = new IntersectionObserver(entries => {
     visibleRows.unobserve(target);
     const { id, kind } = (target as HTMLElement).dataset;
     if (!id || id === thread?.id || snippets.has(id)) continue;
-    void api<Snippet>(`/api/sidebar/${kind}/${segment(id)}`).then(value => {
-      if (target.isConnected && !snippets.has(id) && id !== thread?.id) showSnippet(id, value);
+    void api<Snippet & { members?: GroupMember[] }>(`/api/sidebar/${kind}/${segment(id)}`).then(({ members, ...value }) => {
+      if (!target.isConnected || snippets.has(id) || id === thread?.id) return;
+      showSnippet(id, value);
+      if (members) updateFaces(id, members);
     }).catch(() => { /* A missing preview must not block navigation. */ });
   }
 });
@@ -472,7 +494,7 @@ function drawNav() {
   const focusedMore = document.activeElement?.classList.contains("nav-more");
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
     <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
-        aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
+        aria-current="${thread?.id === item.id ? "page" : "false"}">${kind === "group" ? groupIcon(item.id, item.name) : avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
     <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
   $("#nav-items").innerHTML = `
@@ -1077,6 +1099,7 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
 }
 
 function pruneMentions(current: Thread) {
+  if (current.kind === "group" && thread === current) updateFaces(current.id, current.members);
   const bots = new Set(current.members.filter(({ kind }) => kind === "bot").map(({ id }) => id));
   for (const id of current.mentions) if (!bots.has(id)) current.mentions.delete(id);
   if (current.mentions.size !== 1 || !bots.has(current.handoff)) current.handoff = "";
@@ -2012,7 +2035,8 @@ async function perform(button: HTMLButtonElement) {
   if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
-    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"));
+    case "vault-logins": if (has("vault-logins")) return vaultLogins(ownedBots()); break;
+    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"), has("vault-logins"));
     case "permissions": return permissions(ownedBots());
     case "navigation": {
       const open = !$(".layout").classList.contains("nav-open");

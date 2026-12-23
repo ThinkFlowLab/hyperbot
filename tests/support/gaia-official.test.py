@@ -362,8 +362,13 @@ sys.exit({exit_code})
             delivered = json.loads(path.read_text())
             delivered["usage"].update(calls=13, measuredCalls=12, unknownCalls=1,
                                       unreportedCalls=0, cachedInputTokens=None, reason=private)
+            delivered["unknownAgentReasons"] = ["model_http_524"]
             path.write_text(json.dumps(delivered))
             partial = json.loads(score().stdout)
+            self.assertEqual(partial["successful_run_unknown_agent_calls"], {"model_http_524": 1})
+            delivered["unknownAgentReasons"] = [private]
+            path.write_text(json.dumps(delivered))
+            self.assertEqual(json.loads(score().stdout)["successful_run_unknown_agent_calls"], {"unknown": 1})
             self.assertEqual(partial["correct"], 164)
             self.assertEqual(partial["usage_gaps"], {"unknown": 1})
             self.assertEqual(partial["efficiency"]["incomplete_usage"], 1)

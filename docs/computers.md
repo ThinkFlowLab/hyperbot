@@ -83,3 +83,21 @@ For a trusted direct Docker desktop, install the optional `vaultPlugin`, configu
 The direct human owner must approve each field. Review the vault label, HTTPS origin and field kind. A denial, changed grant, navigation or unexpected field type prevents filling. Rotation requires a new approval. Group, application, specialist and automation runs cannot fill credentials. The bridge does not submit the form.
 
 Only use a trusted desktop image, trusted software and trusted sites. The browser and the approved website receive the field value. Scripts at that origin can read it. Usernames can be visible on screen. Browser receipts redact session values, but a malicious page or desktop program could reveal them visually or send them elsewhere. Keep a separate desktop for untrusted work. Use human takeover for other backends.
+
+### Manage website logins in Chat
+
+Website logins require the direct human owner. Standard application credentials, including the generated `pnpm full` account, cannot manage, approve or use them. For the deployment owner on a trusted single-user machine, run a separate loopback Chat process against the vault-enabled local API. The Chat server will have deployment administrator privileges. Never share this instance, forward its port or use this configuration for multi-user Chat.
+
+In a private shell with the owner's `HYPERBOT_API_TOKEN` available, build Chat first. Supply a separate random 32-byte browser access key as `HYPERBOT_OWNER_CHAT_ACCESS_KEY` through the local secret manager. Keep both the API token and the vault key out of the browser. The vault key stays with the API.
+
+```sh
+unset HYPERBOT_CHAT_ACCOUNTS_FILE HYPERBOT_CHAT_ORIGIN HYPERBOT_CHAT_LOCAL_KEY_PATH HYPERBOT_VAULT_KEY
+export HYPERBOT_API_URL=http://127.0.0.1:8701 HYPERBOT_CHAT_PORT=8712
+export HYPERBOT_CHAT_CREDENTIAL="${HYPERBOT_API_TOKEN:?Owner credential required}"
+unset HYPERBOT_API_TOKEN
+HYPERBOT_CHAT_ACCESS_KEY="${HYPERBOT_OWNER_CHAT_ACCESS_KEY:?Dedicated key required}" node apps/chat/dist/main.js
+```
+
+Open `http://127.0.0.1:8712` and sign in with the dedicated browser access key. In **Chat settings**, open **Website logins**. Use an exact HTTPS origin such as `https://example.org`. Pick the Bot that may request this login and enter the value once. The list shows the label, website, reference ID and assigned Bot. Share only the reference ID with the Bot.
+
+Use **Replace password** to rotate a value, **Assign Bot** to transfer access or **Delete login** to revoke it. Review each fill request against the expected website and field before choosing **Allow once**. Choosing **Deny** leaves the field untouched.

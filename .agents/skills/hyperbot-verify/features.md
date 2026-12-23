@@ -13,6 +13,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Sidebar previews | `HYPERBOT_BROWSER_CASE='18-\|19-\|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |
 | Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check keyboard focus after pin and hide, pinned order, section persistence, restoring hidden items via search and unavailable storage. |
 | Compact header | `HYPERBOT_BROWSER_CASE="07-\|09-\|47-\|71-\|95-" node --test apps/chat/test/scenarios.test.mjs` | Check search focus, creation with omitted groups and mobile navigation. |
+| Group sidebar avatars | `HYPERBOT_BROWSER_CASE="48-\|49-\|96-" node --test apps/chat/test/scenarios.test.mjs` | Check member faces, theme stability and fallback after removals. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Channel callbacks | `node --test tests/action-inbox.test.mjs` | Check stale attempts, invalid attempts and duplicate callbacks through the SDK. |
@@ -78,6 +79,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Pinned connector read | `node --test tests/composio-read-acceptance.test.mjs` and `python tests/support/ci-workloads.test.py` | Check secret forwarding to the read-only job, no discovery without a pin and no change to group writes. |
 | Approval rules | `node --test tests/{approval-rules,approval-review,sqlite-baseline}.test.mjs apps/chat/test/{approval-rules,connector-review}.test.mjs` | Check owner isolation, restart, exact fingerprints and revocation. |
 | Weekly caps | `node --test tests/{task-budget,model-caps,usage,profiles}.test.mjs` | Check all four scopes after reopening the database, on Sunday and exactly at Monday UTC. |
+| Interrupted reasoning streams | `node --test tests/streaming.test.mjs` and `.venv/bin/python tests/support/worker-stream.test.py` | Retry a transient disconnect only before visible content. Keep failed attempts in unknown usage and reject incomplete stream observation. |
 | Model usage receipts | `node --test tests/usage.test.mjs` and `python tests/support/worker-stream.test.py` | Interrupt before and after the write, verify single accounting and no new inference. Preserve gaps on persistent failure. |
 | Current quota | `node --test tests/{model-caps,usage,task-budget}.test.mjs` | Check application isolation, owned Bot limits, current windows and policies without introspection. |
 | Binary image files | `node --test tests/uploads.test.mjs` | Check the original binary receipt, explicit vision read, custom reader priority, mismatched signatures, size limits, permission checks and restart. |
@@ -117,6 +119,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
 | Login grant preview | `node --test tests/local-vault.test.mjs` | Check exact field, principal, grant and revision without updating usage during approval. |
 | Login authorization | `node --test tests/desktop-login.test.mjs` | Check private action scope, denial, rotation and backend errors. |
+| Website logins | `pnpm build:chat && node --test apps/chat/test/vault.test.mjs` | Check the single-owner Chat process, dismissal, login creation, rotation, binding, deletion and redacted approval cards. |
 | Login approval flow | `node --test tests/computers.test.mjs tests/approval-review.test.mjs` | Check manual review despite a matching low-risk rule, SDK cards, same-user app denial, stale approvals and Worker and event isolation. |
 | Optional credential vault | `node --test tests/{vault-api,local-vault,credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, stale writes, rebinding, expiry and safe output across rotation. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
