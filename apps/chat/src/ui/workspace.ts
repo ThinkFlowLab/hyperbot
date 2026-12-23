@@ -6,13 +6,8 @@ type Team = { name: string; apps: Application[]; members: WorkspaceMember[]; inv
 
 export function workspacePanel(dialog: HTMLDialogElement, nav: HTMLElement, userId: string) {
   const panel = $(".sheet-body", dialog);
-  const general = document.createElement("button");
-  const workspace = document.createElement("button");
-  general.type = workspace.type = "button";
-  general.className = workspace.className = "nav-item";
-  general.textContent = "General";
-  workspace.textContent = "Workspace";
-  $("strong", nav).replaceWith(general, workspace);
+  const general = $<HTMLButtonElement>("[data-general]", nav);
+  const workspace = $<HTMLButtonElement>("[data-team]", nav);
   const team = document.createElement("div");
   team.className = "sheet-body";
   panel.after(team);

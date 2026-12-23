@@ -1134,6 +1134,18 @@ scenario("90-chat-settings", "Appearance and the send shortcut persist without d
   await page.emulateMedia({ colorScheme: "light" });
   await message(page).fill("Keep this draft");
   const panel = await sheet(page, "Chat preferences", "Chat settings");
+  const sections = panel.getByRole("navigation", { name: "Settings sections" });
+  const positions = () => sections.locator("button").evaluateAll(items => items.map(button => {
+    const icon = button.querySelector("svg");
+    const label = button.querySelector("span:nth-child(2)");
+    return [icon?.getBoundingClientRect().left, label?.getBoundingClientRect().left, button.clientHeight];
+  }));
+  const before = await positions();
+  assert(before.length >= 2 && before[0][0] > 0 && before[0][1] > before[0][0]);
+  assert(before.every(row => row.every((value, i) => value === before[0][i])));
+  await button(sections, "Workspace").click();
+  assert.deepEqual(await positions(), before);
+  await button(sections, "General").click();
   const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
   await panel.getByText("Dark", { exact: true }).click();
   assert.equal(await scheme(), "dark");
@@ -1158,6 +1170,14 @@ scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app s
   await button(page, "Open navigation").click();
   const panel = await sheet(page, "Chat preferences", "Chat settings");
   assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
+  const icons = panel.locator("nav svg");
+  assert.equal(await icons.count(), 3);
+  const centers = () => icons.evaluateAll(list => list.map(icon => icon.getBoundingClientRect().left));
+  const initial = await centers();
+  await button(panel, "Workspace").click();
+  assert.deepEqual(await centers(), initial);
+  assert(await panel.locator("nav").evaluate(nav => nav.scrollWidth <= nav.clientWidth));
+  await button(panel, "General").click();
   await button(panel, "Connected apps").click();
   await catalogReady(dialog(page, "Connected apps"));
 }, { ...narrow, ...linked });
