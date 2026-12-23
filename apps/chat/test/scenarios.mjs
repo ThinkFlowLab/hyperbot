@@ -218,11 +218,15 @@ scenario("18-conversation-picker", "The history picker can return to a previous 
   await page.reload();
   await page.getByLabel("Private chat history").selectOption(first.id);
   await text(page, "Completed: Review the agenda").waitFor();
+  await select(page, "Quill");
+  await select(page, "Atlas");
+  assert.equal(await page.getByLabel("Private chat history").inputValue(), first.id);
 });
 scenario("19-quote-message", "A quoted message survives submission and is navigable", async (page) => {
   await send(page, "Quote this original");
   await text(page, "Completed: Quote this original").waitFor();
   await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Quote this original") }).first(), "Quote reply").click();
+  assert.equal(await button(page, "Atlas").locator(".nav-label").getAttribute("data-preview"), "Draft: Quote reply");
   await send(page, "Follow-up on quote");
   await button(page, "Go to quoted message").click();
   await text(page, "Completed: Follow-up on quote").waitFor();
@@ -1240,4 +1244,47 @@ scenario("92-conversation-menu", "Sidebar actions preserve selection and support
   await room.click();
   await heading(page, "Editorial team").waitFor();
   assert.equal(await room.getAttribute("data-activity"), null);
+}, group);
+
+scenario("93-sidebar-preview", "Draft preview yields to the last reply and stays scoped to the row", async page => {
+  const preview = name => button(page, name).locator(".nav-label");
+  await send(page, "First prompt");
+  await text(page, "Completed: First prompt").waitFor();
+  await message(page).fill("Work in progress");
+  await select(page, "Quill");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Draft: Work in progress");
+  assert.equal(await preview("Quill").getAttribute("data-preview"), null);
+  await select(page, "Atlas");
+  await message(page).fill("");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Completed: First prompt");
+  await send(page, "Second prompt");
+  await text(page, "Completed: Second prompt").waitFor();
+  await select(page, "Quill");
+  await page.reload();
+  await button(page, "Atlas").locator(".nav-label[data-preview]").waitFor();
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Completed: Second prompt");
+  const latest = await (await page.request.get(new URL("/api/sidebar/bot/" + await button(page, "Atlas").getAttribute("data-id"), page.url()).href)).json();
+  assert(latest.id);
+  for (const [state, expected] of [[{ edited: { [latest.id]: " ".repeat(170) + "edited" } }, "edited"], [{ hidden: [latest.id] }, null]]) {
+    await page.evaluate(async state => {
+      const { user } = await (await fetch("/api/overview")).json();
+      localStorage.setItem("hyperbot.chat.message-actions." + user.id, JSON.stringify(state));
+    }, state);
+    const loaded = page.waitForResponse(response => response.url().includes("/api/sidebar/bot/"));
+    await page.reload();
+    await loaded;
+    await page.waitForFunction(expected => (document.querySelector('[aria-label="Atlas"] .nav-label')?.dataset.preview ?? null) === expected, expected);
+    assert.equal(await preview("Atlas").getAttribute("data-preview"), expected);
+  }
+  await attach(page, [file("draft.txt", "draft")]);
+  await button(page, "Remove reference draft.txt").waitFor();
+  await select(page, "Atlas");
+  assert.equal(await preview("Quill").getAttribute("data-preview"), "Draft: draft.txt");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), null);
+  await select(page, "Editorial team");
+  await message(page).fill("group ".repeat(100));
+  await select(page, "Atlas");
+  const label = preview("Editorial team");
+  assert.match(await label.getAttribute("data-preview"), /^Draft: group/);
+  assert(await label.evaluate(node => node.closest("button").scrollWidth <= node.closest("button").clientWidth));
 }, group);

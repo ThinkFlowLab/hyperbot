@@ -10,6 +10,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
 | Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Check visible message position before and after paging, delayed images and streaming. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
+| Sidebar previews | `HYPERBOT_BROWSER_CASE='18-|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Channel callbacks | `node --test tests/action-inbox.test.mjs` | Check stale attempts, invalid attempts and duplicate callbacks through the SDK. |

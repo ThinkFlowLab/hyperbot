@@ -1048,3 +1048,8 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
   max-height: calc(100dvh - 12px); overflow: auto; min-width: min(200px, 94vw); }
 .nav-menu button { text-align: left; border: 0; background: transparent; padding: 8px 10px; font-size: .86rem; }
 .nav-menu button:hover, .nav-menu button:focus-visible { background: var(--bubble); }
+.nav-label[data-preview] { flex: 1; }
+.nav-label[data-preview]::after {
+  content: attr(data-preview); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .79rem; line-height: 1.45; color: var(--muted); font-weight: 400;
+}
