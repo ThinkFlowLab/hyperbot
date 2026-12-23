@@ -11,6 +11,7 @@ from openjiuwen.core.memory.process.extract.common import ExtractMemoryParams
 from openjiuwen.core.memory.process.extract.long_term_memory_extractor import LongTermMemoryExtractor
 
 from model_budget import HelperBudgetDenied, helper_model
+from persistent import model_failure_reason
 
 EVIDENCE = re.compile(r"\[HX-(\d+)\]")
 
@@ -72,7 +73,10 @@ class ProfileModel:
 async def extract_preferences(request, model_name: str, api_base: str, api_key: str) -> tuple[list[int], list[list[str]]]:
     started = asyncio.get_running_loop().time()
     connection = request.usageHost.modelConnection if request.usageHost else None
-    client_config = ModelClientConfig(client_id="hyperbot-bot-memory", client_provider="OpenAI",
+    # The Worker deadline is 25s. Bound transport waits inside the metered
+    # invocation so a stalled first request can report usage and release the connection.
+    client_config = ModelClientConfig(client_id="hyperbot-bot-memory", client_provider="OpenAI", timeout=11,
+                                      stream_first_chunk_timeout=None, stream_idle_timeout=None,
                                       api_key=connection.apiKey if connection else api_key,
                                       api_base=connection.baseUrl if connection else api_base, verify_ssl=True)
     config = MemoryScopeConfig(
@@ -96,6 +100,15 @@ async def extract_preferences(request, model_name: str, api_base: str, api_key: 
                 result = await LongTermMemoryExtractor.extract_long_term_memory(params, timestamp, config, retries=1)
             except HelperBudgetDenied:
                 return [], []
+            except Exception as error:
+                # Do not retry a timeout at admission or while reporting usage.
+                if request.usageHost and not model.failure_reported:
+                    raise
+                if model_failure_reason(error) != "model_timeout":
+                    raise
+                if attempt:
+                    raise TimeoutError("memory extraction timed out") from None
+                continue
             indices, aliases = profile_indices(result, request.statements)
             # Single selections stay single-call. If multiple notes all lack terms,
             # spend only the unused second attempt on tags, never on a new selection.
