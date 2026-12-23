@@ -7,7 +7,7 @@ import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { reviewLocal, type LocalReview, type ReviewModel, type ReviewOutcome } from "./review-evidence.js";
 
 type Rule = { tool: string } & ({ risk: "critical" | "high" } | (LocalReview & {
-  botId: string; version: string; binding?: string; parameters: Record<string, unknown>;
+  botId: string; appId?: string; version: string; binding?: string; parameters: Record<string, unknown>;
 }));
 type Source = "manual" | "rule:never_ask" | "auto_review" | "deny" | "superseded";
 type Options = {
@@ -20,7 +20,7 @@ export function approvalReviewer(options: Options): HyperbotPlugin {
   const rules = structuredClone(options.rules);
   return { id: "approval-review", version: "1", requires: [persistenceServices.store], provides: [approvalPlans], contributes: [permissionSources], activate(host) {
     host.contribute(permissionSources, ({ botId, appId }) => rules
-      .filter(rule => !("botId" in rule) || (rule.botId === botId && appId === null))
+      .filter(rule => !("botId" in rule) || (rule.botId === botId && appId === (rule.appId ?? null)))
       .map(({ tool, risk }) => ({ provider: "review", tool, risk,
         decision: risk === "critical" ? "deny" : risk === "high" ? "manual" : "review" })));
     const store = host.require(persistenceServices.store);
@@ -36,7 +36,7 @@ export function approvalReviewer(options: Options): HyperbotPlugin {
 
     function plan(action: ActionRequest) {
       const scope = store.toolScope(action.runId);
-      if (!scope || scope.groupId || scope.triggerSource || scope.hostExecution || scope.appId
+      if (!scope || scope.groupId || scope.triggerSource || scope.hostExecution
         || !store.access.isHuman(scope.userId) || !store.ownsBot(scope.botId, scope.userId)
         || action.connectionId || action.inputArtifact || action.kind !== "approval" || action.botId !== scope.botId
         || store.specialist(action.runId) || store.isTeamDraft(action.runId)) return;
@@ -45,18 +45,21 @@ export function approvalReviewer(options: Options): HyperbotPlugin {
       if (matching.length !== 1 || !("operation" in rule) || !["low", "medium"].includes(rule.risk)) return;
       const pause = store.tools.pause(action.runId);
       const call = pause && store.tools.calls(pause).find(item => item.id === action.id);
-      if (call?.effect !== "write" || call.hostApproval || rule.botId !== scope.botId || call.version !== rule.version
+      if (call?.effect !== "write" || call.hostApproval || rule.botId !== scope.botId || (rule.appId ?? null) !== scope.appId
+        || call.version !== rule.version
         || (call.binding ?? undefined) !== rule.binding || !isDeepStrictEqual(action.parameters, rule.parameters)) return;
       const fingerprint = createHash("sha256").update(JSON.stringify(rule)).digest("hex");
       const { tool, operation, risk } = rule;
-      const { mode, rules: saved } = store.approvalRules.read({ botId: scope.botId, userId: scope.userId, appId: null });
+      const { mode, rules: saved } = store.approvalRules.read({ botId: scope.botId, userId: scope.userId, appId: scope.appId });
       const matches = saved.filter(item => item.tool === tool && item.fingerprint === fingerprint);
       const allow = matches.find(item => item.effect === "never_ask");
       const source = matches.some(item => item.effect === "ask_first") ? "manual" : allow ? "rule:never_ask"
         : mode === "manual" ? "manual" : "auto_review";
       return { rule, source, grant: allow?.id, descriptor: { tool, operation, risk, fingerprint } } as const;
     }
-    host.provide(approvalPlans, { match(id) {
+    host.provide(approvalPlans, {
+      supports: (botId, appId) => rules.some(rule => "operation" in rule && rule.botId === botId && (rule.appId ?? null) === appId),
+      match(id) {
       const action = store.actions.get(id);
       if (action?.status === "pending" && Date.parse(action.expiresAt) > Date.now() && store.canExecute(action.runId)) {
         return plan(action)?.descriptor;
