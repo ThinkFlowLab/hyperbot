@@ -7,6 +7,8 @@ export interface Bot {
   shared?: true;
   modelId?: string;
 }
+/** Stored for a Bot created without instructions, so it can be shaped later in conversation or settings. */
+export const defaultBotInstructions = "Help the user with their requests. Ask a short question when an important detail is missing.";
 export interface BotModel { id: string; acceptsImages: boolean }
 export interface BotModelCatalog { defaultModelId: string; models: BotModel[] }
 export interface BotShare {

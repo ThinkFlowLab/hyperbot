@@ -1089,3 +1089,14 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .nav-item .collage > .avatar { width: 12px; height: 12px; grid-column: span 2; }
 .nav-item .collage > .avatar.user { font-size: .5rem; }
 .nav-item .collage > :first-child:nth-last-child(3) { grid-column: 2 / span 2; }
+
+.bot-customize > summary { cursor: pointer; font-size: .86rem; font-weight: 580; }
+.bot-customize[open] { display: grid; gap: 10px; }
+.bot-customize > summary { margin-bottom: 4px; }
+.onboarding { width: min(100%, 640px); margin: 0 auto; padding: 18px 8px; display: grid; gap: 12px; }
+.onboarding-card { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--paper); }
+.onboarding-prompt { margin: 0 0 2px; font-size: .84rem; color: var(--muted); text-align: left; }
+.onboarding-option { display: flex; align-items: center; gap: 10px; text-align: left; min-height: 40px; border-radius: 12px; }
+.onboarding-letter { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; border-radius: 8px; background: var(--soft); font-size: .78rem; font-weight: 650; color: var(--ink); }
+.onboarding-other { display: flex; align-items: center; gap: 10px; }
+.onboarding-other input { flex: 1; min-width: 0; min-height: 40px; }

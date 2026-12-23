@@ -156,6 +156,7 @@ async function addBot(page, name, instruction) {
   await page.getByRole("menuitem", { name: "New Bot" }).click();
   const sheet = page.getByRole("dialog", { name: "New Bot" });
   await sheet.getByLabel("Name").fill(name);
+  await sheet.getByText("Customize instructions & tools").click();
   await sheet.getByLabel("Bot instructions").fill(instruction);
   await sheet.getByRole("button", { name: "Create and chat" }).click();
   await sheet.waitFor({ state: "hidden" });
@@ -697,6 +698,7 @@ test("the chat preview updates in place and catches up while PersistentAgent is 
     await page.getByRole("menuitem", { name: "New Bot" }).click();
     const creation = page.getByRole("dialog", { name: "New Bot" });
     await creation.getByLabel("Name").fill("Atlas");
+    await creation.getByText("Customize instructions & tools").click();
     await creation.getByLabel("Bot instructions").fill("Write a multipart answer.");
     await creation.getByRole("button", { name: "Create and chat" }).click();
     const originalBotId = await lostCreation.promise;
