@@ -47,17 +47,26 @@ export function prompt(templates, q, reply) {
   return templates[idx].replace(/\{\}/g, () => args.shift());
 }
 
+export function runFailure(result) {
+  if (result?.state === "succeeded") return result.output?.trim() ? undefined : "empty";
+  const code = result?.error;
+  return typeof code === "string" && /^(model_http_[45][0-9]{2}|model_timeout|model_unavailable|model_budget_exceeded)$/.test(code)
+    ? code : "failed";
+}
+
 export async function judge(model, content) {
+  const deadline = AbortSignal.timeout(90_000);
   const response = await fetch(model.url.replace(/\/$/, "") + "/chat/completions", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(60000),
+    method: "POST", redirect: "error", signal: deadline,
     headers: { authorization: "Bearer " + model.key, "content-type": "application/json" },
     body: JSON.stringify({ model: model.name, messages: [{ role: "user", content }],
       // Gateways can count internal reasoning toward the same response budget.
       temperature: 0, max_tokens: 3072, thinking: { type: "disabled" } }),
   }).catch(() => null);
-  if (!response) return { error: "transport" };
+  if (!response) return { error: deadline.aborted ? "timeout" : "transport" };
   if (!response.ok) return { error: "http_" + response.status };
   const result = await response.json().catch(() => null);
+  if (deadline.aborted) return { error: "timeout" };
   const choice = result?.choices?.[0];
   if (!choice?.message) return { error: "malformed" };
   if (choice.finish_reason === "length") return { error: "truncated" };
@@ -82,7 +91,7 @@ export async function evaluate(t, folder, full, model) {
   } finally { store.close(); }
   const { client } = await launchStack(t, { model, database, profile: "application",
     env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "4" } } });
-  const judgeFailures = {};
+  const judgeFailures = {}, runFailures = {};
   const stats = Object.fromEntries(categories.map(k => [k, { correct: 0, total: 0, runErrors: 0, judgeErrors: 0 }]));
   await Promise.all(Array.from({ length: 4 }, async () => {
     while (queue.length) {
@@ -96,24 +105,34 @@ export async function evaluate(t, folder, full, model) {
           + ". If the history does not provide the answer, say so. Be concise. " + q.question;
         const run = await client.sendMessage(chat.id, text, randomUUID());
         const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(120000));
-        if (result.state !== "succeeded" || !result.output?.trim()) { bucket.runErrors++; continue; }
+        const reason = runFailure(result);
+        if (reason) {
+          runFailures[reason] = (runFailures[reason] ?? 0) + 1;
+          bucket.runErrors++;
+          continue;
+        }
         stage = "judgeErrors";
         const verdict = await judge(model, prompt(templates, q, result.output));
         if (verdict.error) {
           bucket.judgeErrors++;
           judgeFailures[verdict.error] = (judgeFailures[verdict.error] ?? 0) + 1;
         } else if (verdict.correct) bucket.correct++;
-      } catch { bucket[stage]++; }
+      } catch (error) {
+        const counts = stage === "runErrors" ? runFailures : judgeFailures;
+        const reason = error?.name === "TimeoutError" ? "timeout" : "exception";
+        counts[reason] = (counts[reason] ?? 0) + 1;
+        bucket[stage]++;
+      }
     }
   }));
   const counts = Object.values(stats);
   const correct = counts.reduce((n, b) => n + b.correct, 0);
   const pass = correct >= total * 0.70 && stats.abstain.correct >= stats.abstain.total * 0.75
     && counts.every(b => b.total && !b.runErrors && !b.judgeErrors);
-  writeFileSync("long-memory.json", JSON.stringify({ model: model.name, total, correct, stats, judgeFailures, pass }, null, 2));
+  writeFileSync("long-memory.json", JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, pass }, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     ["## LongMemEval_S · " + correct + "/" + total, "", "| Category | Correct | Total | Run errors | Judge errors |",
       "|---|---:|---:|---:|---:|", ...Object.entries(stats).map(([k,b]) => ["", k, ...Object.values(b), ""].join("|")), "",
-      "Judge failures: " + JSON.stringify(judgeFailures), ""].join("\n"));
+      "Run failures " + JSON.stringify(runFailures), "", "Judge failures " + JSON.stringify(judgeFailures), ""].join("\n"));
   return pass;
 }

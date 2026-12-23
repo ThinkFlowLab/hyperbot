@@ -86,6 +86,18 @@ test("LongMemEval requires a visible verdict even when the gateway spends tokens
   }
 });
 
+test("LongMemEval distinguishes timeouts and run failures without exposing provider messages", async t => {
+  const { runFailure, judge } = await import("./support/long-memory.mjs");
+  assert.equal(runFailure({ state: "failed", error: "private token" }), "failed");
+  assert.equal(runFailure({ state: "failed", error: "model_http_524" }), "model_http_524");
+  assert.equal(runFailure({ state: "succeeded", output: " " }), "empty");
+  assert.equal(runFailure({ state: "succeeded", output: "Answer" }), undefined);
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => controller.signal);
+  t.mock.method(globalThis, "fetch", async () => { controller.abort(); throw new Error("private response"); });
+  assert.deepEqual(await judge({ url: "https://example.invalid" }, "private"), { error: "timeout" });
+});
+
 test("synthetic recall diagnostics distinguish capture from indexing and ranking", () => {
   const text = "Private preference";
   const captured = new Set([text]);
