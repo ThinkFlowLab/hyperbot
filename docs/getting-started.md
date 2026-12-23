@@ -84,6 +84,8 @@ Export `.env` in the terminal that starts each app, as shown above.
 
 In Chat, create a Bot or group. In **New Bot**, expand **Start from a template** to try meeting notes, research or editing instructions. Review the name, instructions and tools before creating the Bot. Templates leave tool selection unchanged. Use **+** beside the message field to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. You can also use **@ Mentions**. Open **Needs attention** for approvals, questions, and computer requests. In the Workbench, create a standalone task or link it to a private conversation, inspect its execution history, and download delivered files. Two apps authorized for the same user can work on the same task.
 
+Select your name at the bottom of the sidebar to open **Chat settings**. Choose **Light**, **Dark** or **System** and set the send shortcut to **Enter** or **Ctrl / ⌘ + Enter**. Shift + Enter always adds a line. These preferences stay in this browser.
+
 In a Bot’s **Settings**, select the avatar to preview the square crop. Choose **Undo** to discard a replacement or removal, or **Save profile** to apply it. Location has separate controls. **Tools** shows how many tools are enabled and saves each switch immediately. Under **Memory**, use **+ Add memory** for a note on this Bot or **My private Bots** for shared preferences.
 
 Open **Settings → Tools → Manage apps** to configure Composio and connect accounts without leaving the Bot’s settings. The current Bot is selected for grants. Close the app panel to return to your filters and drafts.

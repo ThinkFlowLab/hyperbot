@@ -1128,3 +1128,34 @@ scenario("89-handoff-error", "A receiver failure is reported once and both file 
   assert.equal(await target.locator("p.muted").count(), 1);
   for (const card of [source, target]) await button(card, "Files").waitFor();
 }, { group: true, members: true, failReceiver: true, screenshot: true });
+scenario("90-chat-settings", "Appearance and the send shortcut persist without disturbing a draft", async page => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await message(page).fill("Keep this draft");
+  const panel = await sheet(page, "Chat preferences", "Chat settings");
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  await panel.getByText("Dark", { exact: true }).click();
+  assert.equal(await scheme(), "dark");
+  await panel.getByText("System", { exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
+  await panel.getByLabel("Send messages with").selectOption("modifier");
+  await page.keyboard.press("Escape");
+  await expectValue(message(page), "Keep this draft");
+  await page.reload();
+  await page.locator("#message-text:enabled").waitFor();
+  assert.equal(await scheme(), "dark");
+  await message(page).fill("First");
+  await message(page).press("Enter");
+  await expectValue(message(page), "First\n");
+  await message(page).pressSequentially("Second");
+  await message(page).press("Control+Enter");
+  await text(page, "Completed: First Second").waitFor();
+});
+scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app settings", async page => {
+  await button(page, "Open navigation").click();
+  const panel = await sheet(page, "Chat preferences", "Chat settings");
+  assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await button(panel, "Connected apps").click();
+  await catalogReady(dialog(page, "Connected apps"));
+}, { ...narrow, ...linked });

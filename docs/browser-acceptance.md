@@ -16,6 +16,7 @@ Use independent scenarios with observable outcomes. CI runs the scripted Chromiu
 | Computer Use | Open a real Bot desktop from its action card, acquire control, navigate inside the desktop, type into the target page and return control to the Bot | Linux desktop Chromium |
 | Computer isolation and recovery | Keep two desktop files, browser cookies, and input leases isolated and verify persistence across sleep and desktop host restart | Linux desktop integration |
 | Computer browser recovery | Hide stale frames, regain a lease after disconnection and complete the same task | Reference Chat Chromium |
+| Chat settings | Switch themes and send shortcuts without losing a draft, reload preferences, and open apps on mobile (scenarios 90–91) | Reference Chat Chromium |
 | Attachments | Render an uploaded image and serve authorized files. Use native Agent Core readers for PDF, DOCX and XLSX | Reference Chat Chromium and attachment integration |
 | Conversation and Bot memory | Replay the same conversation across restart and verify that private memory stays with the owning Bot | Reference Chat Chromium and memory tests |
 | Agent context | Preserve sourced summaries beyond the raw turn window and across restart | Context tests |
