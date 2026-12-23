@@ -1,4 +1,4 @@
-import type { ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { VaultInput, VaultRevision, ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -13,6 +13,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/main.js": [new URL("./ui/main.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/workspace.js": [new URL("./ui/workspace.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/navigation.js": [new URL("./ui/navigation.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/vault.js": [new URL("./ui/vault.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/preferences.js": [new URL("./ui/preferences.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/permissions.js": [new URL("./ui/permissions.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/panel-tabs.js": [new URL("./ui/panel-tabs.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -116,6 +117,18 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   });
   app.delete<Id>("/api/bots/:id", ({ params, localClient }) => localClient.deleteBot(params.id));
   app.delete<Id>("/api/conversations/:id", ({ params, localClient }) => localClient.deleteConversation(params.id));
+  app.get("/api/logins", async ({ localClient }) => (await localClient.listVaultEntries()).filter(entry => entry.kind === "login"));
+  app.post<WithBody<VaultInput>>("/api/logins", { bodyLimit: 16384 }, ({ body, localClient }) =>
+    localClient.createVaultEntry({ kind: "login", capability: "computer_browser_fill_secret",
+      botId: body.botId, label: body.label, origin: body.origin, username: body.username, value: body.value }));
+  app.post<WithBody<VaultRevision & { value: string }>>("/api/logins/rotate", { bodyLimit: 16384 }, ({ body, localClient }) =>
+    localClient.rotateVaultEntry(body, body.value));
+  app.post<WithBody<VaultRevision & { botId: string }>>("/api/logins/bind", ({ body, localClient }) =>
+    localClient.bindVaultEntry(body, body.botId));
+  app.post<WithBody<VaultRevision>>("/api/logins/delete", async ({ body, localClient }, reply) => {
+    await localClient.deleteVaultEntry(body);
+    return reply.code(204).send();
+  });
   app.get<Id>("/api/bots/:id", ({ params, localClient: client }) => client.getBot(params.id));
   app.get("/api/models", ({ localClient: client }) => client.listModels());
   app.patch<WithBody<BotEdit>>("/api/bots/:id", { bodyLimit: 90_000 }, ({ params, body, localClient: client }) => client.updateBot(params.id, body));
