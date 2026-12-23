@@ -350,9 +350,36 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
   }
   const scheduleForm = dialog.querySelector<HTMLFormElement>("#new-schedule");
   bindDestinations(scheduleForm);
+  let zoneReady = Promise.resolve();
+  if (scheduleForm) {
+    const bot = $<HTMLSelectElement>('[name="botId"]', scheduleForm);
+    const zone = $<HTMLInputElement>('[name="timeZone"]', scheduleForm);
+    const target = $<HTMLSelectElement>('[name="destination"]', scheduleForm);
+    const fallback = zone.defaultValue;
+    let pending = 0;
+    let edited = false;
+    async function inherit() {
+      const version = ++pending;
+      if (edited) return;
+      zone.value = fallback;
+      if (!bot.value || target.value.startsWith("group:")) return;
+      try {
+        const saved = await api<{ timeZone: string | null }>(`/api/bots/${segment(bot.value)}/time-zone`);
+        if (version === pending && saved.timeZone && !edited) zone.value = saved.timeZone;
+      } catch (error) {
+        if (version === pending && !(error instanceof ChatError && error.status === 404)) noticeError(error);
+      }
+    }
+    zone.oninput = () => { edited = true; };
+    bot.addEventListener("change", () => { edited = false; zoneReady = inherit(); });
+    target.addEventListener("change", () => { zoneReady = inherit(); });
+    zoneReady = inherit();
+  }
+
   if (scheduleForm) scheduleForm.onsubmit = (event) => {
     event.preventDefault();
     void submitted(scheduleForm, async () => {
+      await zoneReady;
       const value = formValues(scheduleForm);
       await actions.createSchedule({
         ...inputFields(value),

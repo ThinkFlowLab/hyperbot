@@ -18,6 +18,8 @@ Complete the [quickstart](../README.md#quickstart) and keep `pnpm bot:serve` run
 
 The terminal displays clarification questions and write approvals. If you leave a task pending, run `pnpm bot --resume <run-id>` to return to it. When using an existing endpoint, set `HYPERBOT_API_URL` and `HYPERBOT_API_TOKEN`. Set `HYPERBOT_BOT_ID` when multiple bots are available.
 
+In Chat, open the Bot settings and save a **Time zone** for private chats and new schedules. Confirm the detected zone or choose an IANA name such as `Asia/Shanghai`. You can override it for each schedule. Changing or clearing the setting leaves existing schedules and pending proposals unchanged.
+
 ## Separate API and worker
 
 Install and build as in the quickstart. Set these values in your ignored `.env` file before starting the services.
