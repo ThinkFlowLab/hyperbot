@@ -73,7 +73,20 @@ test("linking GitHub makes private reads available without catalog downloads or 
   assert.deepEqual(calls, [[remote, name, parameters]]);
   assert.deepEqual([lists, loads], [0, 1]);
   const reads = change => connector.definitions({ ...scope, ...change }).filter(o => o.definition.name.startsWith("GITHUB_"));
-  assert.equal(reads({}).length, 6);
+  assert.equal(reads({}).length, 7);
+  const comments = "GITHUB_LIST_ISSUE_COMMENTS";
+  const page = { owner: "org", repo: "example", issue_number: 14, page: 2, per_page: 100 };
+  assert.equal(reads({}).find(o => o.definition.name === comments).definition.effect, "read");
+  request = { name: comments, parameters: page };
+  assert.equal(await ask(), "Fixture PR");
+  assert.deepEqual(calls.pop(), [remote, comments, page]);
+  assert.equal(lists, 0);
+  for (const patch of [{ page: 0 }, { per_page: 101 }, { issue_number: 0 }, { body: "comment" }]) {
+    request = { name: comments, parameters: { ...page, ...patch } };
+    assert.notEqual(await ask(), "Fixture PR");
+  }
+  assert.equal(calls.length, 1);
+  request = { name, parameters };
   for (const change of [{ groupId: "group" }, { triggerSource: "schedule" }, { userId: "stranger" }, { conversationId: null }]) {
     assert.deepEqual(reads(change), []);
     assert(!connector.definitions({ ...scope, ...change }).some(tool => tool.binding.startsWith("connected:")));

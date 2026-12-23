@@ -15,6 +15,8 @@ function read(name: string, description: string, properties = {}, required: stri
 export const githubLookups = [
   read("GITHUB_GET_A_REPOSITORY", "Get a connected GitHub repository by owner and repo name."),
   read("GITHUB_GET_AN_ISSUE", "Get a GitHub issue by number.", { issue_number: number }, ["issue_number"]),
+  read("GITHUB_LIST_ISSUE_COMMENTS", "List comments on a GitHub issue or pull request by issue number.",
+    { ...pages, issue_number: number }, ["issue_number"]),
   read("GITHUB_LIST_REPOSITORY_ISSUES", "List GitHub issues and pull requests in a repository.", list),
   read("GITHUB_GET_A_PULL_REQUEST", "Get a GitHub pull request by number.", { pull_number: number }, ["pull_number"]),
   read("GITHUB_LIST_PULL_REQUESTS", "List GitHub pull requests in a repository.", { ...list, base: text, head: text }),
