@@ -134,7 +134,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
 | Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, lazy search, exact approvals and revocation. |
-| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` | Check exact catalog results, schema mismatch and failures before and after dispatch. |
+| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` and `node --test --test-name-pattern=HX-32 apps/chat/test/advanced-product-automation.e2e.mjs` | Check wrong-target rejection before approval, revocation of pending writes, exact catalog results, schema mismatch and failures before and after dispatch. |
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |
