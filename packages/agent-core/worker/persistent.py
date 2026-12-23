@@ -40,7 +40,7 @@ from conversation_followup import (
 )
 from history_prefix import history_text, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
-from persistent_group import HostGroupChat, native_message
+from persistent_group import HostGroupChat, native_message, collective_turn, JOINT_TURN, OPEN_TURN
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
@@ -701,6 +701,13 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     # Keep published work separate from the sender's private summary.
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
+                    if (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
+                            and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
+                                    for t in request.tools)):
+                        joint = await collective_turn(snapshot, spec.model, host)
+                        if joint:
+                            await window.set(f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room", "all")
+                        context.system_prompt_addendum = JOINT_TURN if joint else OPEN_TURN
                     if exchange := accepted_group_question(request, snapshot):
                         query = (
                             "The same human accepted your preceding offer. Use the facts in this exchange. "
