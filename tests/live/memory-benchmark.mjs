@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { memoryState } from "../support/memory-state.mjs";
 import { deepSeekSettings } from "../support/live-dependencies.mjs";
 import { spawnWorker } from "../support/process.mjs";
-import { english, chinese, topics, corrections, unrelated } from "../support/memory-cases.mjs";
+import { english, chinese, topics, corrections, unrelated, recallMiss } from "../support/memory-cases.mjs";
 import { WorkerRuntime } from "../../packages/agent-core/dist/worker-runtime.js";
 import { AgentCoreMemoryRecall } from "../../packages/agent-core/dist/memory-recall.js";
 import { AgentCoreMemoryCapture } from "../../packages/agent-core/dist/memory-capture.js";
@@ -25,6 +25,9 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
   const bot = store.createBot("Guide", "Assist.").id;
   const stats = {};
   const failures = [];
+  const captured = new Set();
+  const emptyBatches = [];
+  const recallMisses = {};
   function check(name, i, ok) {
     const row = stats[name] ??= { passed: 0, total: 0 };
     row.total++;
@@ -39,15 +42,22 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
       const tags = new Map();
       const selected = await capture.extract(eligibleStatements(batch.join("\n")).join("\n"), deadline(),
         undefined, undefined, (text, terms) => tags.set(text, terms));
+      if (!selected.length) emptyBatches.push(name + "-" + (i + 1));
       for (const [j, text] of batch.entries()) {
         check(name, i + j, selected.includes(text));
-        if (selected.includes(text)) store.addMemory(bot, text, { tags: tags.get(text) });
+        if (selected.includes(text)) {
+          store.addMemory(bot, text, { tags: tags.get(text) });
+          captured.add(text);
+        }
       }
     }
   }
   const ranker = new AgentCoreMemoryRecall(runtime);
   for (const [i, [text, query]] of topics.entries()) {
-    const hits = await recallMemories(ranker, query, store.recallCandidates(bot, query, 100), deadline());
+    const candidates = store.recallCandidates(bot, query, 100);
+    const hits = await recallMemories(ranker, query, candidates, deadline());
+    const reason = recallMiss(text, captured, candidates, hits);
+    if (reason) recallMisses["paraphrase-" + (i + 1)] = reason;
     check("paraphrase", i, hits.has(text));
   }
   for (const [i, query] of unrelated.entries()) {
@@ -62,7 +72,7 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     check("correction", i, result.kind === "replace" && result.index === at);
   }
   const total = Object.values(stats).reduce((n, row) => n + row.total, 0);
-  const report = { model, total, passed: total - failures.length, stats, failures };
+  const report = { model, total, passed: total - failures.length, stats, failures, emptyBatches, recallMisses };
   console.log(JSON.stringify(report));
   if (process.env.MEMORY_REPORT) await writeFile(process.env.MEMORY_REPORT, JSON.stringify(report, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {

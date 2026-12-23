@@ -61,3 +61,12 @@ export const unrelated = [
   "Explain how bees navigate", "Compare bronze and brass", "Debug a sorting algorithm",
   "How does a battery work?", "Summarize the history of chess", "Why is ice less dense than water?",
 ];
+
+// Attribute a miss without publishing preference text, queries, or model-generated tags.
+export function recallMiss(text, captured, candidates, hits) {
+  if (hits.has(text)) return null;
+  if (!captured.has(text)) return "notCaptured";
+  const entry = candidates.find(row => row.text === text);
+  if (!entry) return "notCandidate";
+  return entry.tags.length ? "notRecalledWithTags" : "notRecalledWithoutTags";
+}
