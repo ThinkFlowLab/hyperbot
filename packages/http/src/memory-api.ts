@@ -87,7 +87,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
   const mayManage = (request: FastifyRequest, source: MemorySource) =>
     source.ownership !== "group" || (!!source.groupId && roomOwner(request, source.groupId));
 
-  if (store.features.enabled("group-chat") && memories.groupDecisions && memories.deleteMemoryIfVersion) {
+  if (store.features.enabled("group-chat") && memories?.groupDecisions && memories.deleteMemoryIfVersion) {
     const list = memories.groupDecisions.bind(memories);
     const remove = memories.deleteMemoryIfVersion.bind(memories);
     app.get<{ Params: { id: string } }>("/v1/groups/:id/decisions", async (request, reply) => {
