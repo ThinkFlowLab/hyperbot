@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -74,11 +75,15 @@ class DesktopBrowser:
 
     def visible_url(self, page):
         url = web_url(page.url)
-        if not any(value in url for value in self.login_forms):
+        if self.redact(url) == url:
             self.masked_urls.pop(page, None)
             return url
         if self.masked_urls.get(page, (None,))[0] != url:
-            self.masked_urls[page] = (url, "https://redacted.invalid/" + uuid4().hex)
+            target = urlsplit(url)
+            origin = f"{target.scheme}://{target.netloc}"
+            if self.redact(origin) != origin:
+                origin = "https://redacted.invalid"
+            self.masked_urls[page] = (url, origin + "/#hyperbot-observed-" + uuid4().hex)
         return self.masked_urls[page][1]
 
     def redact(self, text):
@@ -87,10 +92,11 @@ class DesktopBrowser:
             return text
         spans = {}
         for value in self.login_forms:
-            start = text.find(value)
-            while start >= 0:
-                spans[start] = max(spans.get(start, 0), start + len(value))
-                start = text.find(value, start + 1)
+            pattern = re.escape(value)
+            if len(value) < 5:
+                pattern = r"(?<!\w)" + pattern + r"(?!\w)"
+            for match in re.finditer("(?=(" + pattern + "))", text):
+                spans[match.start()] = max(spans.get(match.start(), 0), match.end(1))
         result, end = [], 0
         for start in sorted(spans):
             if start >= end:
@@ -166,10 +172,10 @@ class DesktopBrowser:
         return inventory
 
     async def fill_secret(self, page, command):
-        url, origin, field = command["expected_url"], command["origin"], command["field"]
+        url, origin, field = page.url, command["origin"], command["field"]
         value, name = command["value"], command["name"]
         target = urlsplit(url)
-        if (page.url != url or target.scheme != "https" or f"https://{target.netloc}" != origin
+        if (self.visible_url(page) != command["expected_url"] or target.scheme != "https" or f"https://{target.netloc}" != origin
                 or field not in ("password", "username") or not isinstance(value, str) or not value
                 or not isinstance(name, str) or not name.strip() or len(name) > 200 or len(self.login_values) >= 64):
             raise BrowserRequestError("Login unavailable.")
@@ -212,6 +218,12 @@ class DesktopBrowser:
 
             url = web_url(command["url"])
             context = await self.start()
+            if re.search(r"/#hyperbot-observed-[0-9a-f]{32}$", url):
+                for tab, (_, alias) in list(self.masked_urls.items()):
+                    if alias == url and not tab.is_closed() and self.visible_url(tab) == url:
+                        await tab.bring_to_front()
+                        return json.dumps({"tab_id": self.tab_id(tab), "url": url})
+                raise BrowserRequestError("Observation expired. Inspect the tab again.")
             page = await context.new_page()
             download_started = asyncio.get_running_loop().create_future()
 
