@@ -90,7 +90,7 @@ test("revoking a pairing aborts SDK requests without launching queued work", asy
     const link = new Link(":memory:", { id: "id", botId: "bot", userId: "owner", conversationId: "chat",
       peer: "42", receive: true, client }, async delivery => assert(!delivery.file));
     const update = { id: "id", peer: "42", text: "task" };
-    const pending = link.accept(update).then(() => link.flush());
+    const pending = link.accept(update).then(() => link.accept({ ...update, id: "queued" })).then(() => link.flush());
     const signal = await Promise.race([entered.promise, pending]);
     link.revoke("id");
     assert(signal?.aborted);
