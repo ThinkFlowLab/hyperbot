@@ -9,10 +9,10 @@ from the [quickstart](../../../docs/quickstart.md).
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
-| Sidebar previews | `HYPERBOT_BROWSER_CASE=93- node --test apps/chat/test/scenarios.test.mjs` | Check draft priority, latest reply after reload and truncation in groups. |
-| Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check pinned order, section persistence, restoring hidden items via search and unavailable storage. |
-| Compact header | `HYPERBOT_BROWSER_CASE="07-|09-|47-|71-|95-" node --test apps/chat/test/scenarios.test.mjs` | Check search focus, creation with omitted groups and mobile navigation. |
-| Group sidebar avatars | `HYPERBOT_BROWSER_CASE="48-|49-|96-" node --test apps/chat/test/scenarios.test.mjs` | Check member faces, theme stability and fallback after removals. |
+| Sidebar previews | `HYPERBOT_BROWSER_CASE='18-\|19-\|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |
+| Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check keyboard focus after pin and hide, pinned order, section persistence, restoring hidden items via search and unavailable storage. |
+| Compact header | `HYPERBOT_BROWSER_CASE="07-\|09-\|47-\|71-\|95-" node --test apps/chat/test/scenarios.test.mjs` | Check search focus, creation with omitted groups and mobile navigation. |
+| Group sidebar avatars | `HYPERBOT_BROWSER_CASE="48-\|49-\|96-" node --test apps/chat/test/scenarios.test.mjs` | Check member faces, theme stability and fallback after removals. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |

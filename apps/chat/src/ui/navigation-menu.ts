@@ -37,7 +37,8 @@ export function showNavigationMenu(source: HTMLButtonElement, commands: RowComma
   function close() {
     dismissNavigationMenu();
     const replacement = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(rowId ?? "")}"]`);
-    (source.isConnected ? source : replacement)?.focus({ preventScroll: true });
+    const more = source.classList.contains("nav-more") && replacement?.closest(".nav-row")?.querySelector<HTMLElement>(".nav-more");
+    (source.isConnected ? source : more || replacement)?.focus({ preventScroll: true });
   }
   const items = commands.map(({ label, run }) => {
     const item = document.createElement("button");
