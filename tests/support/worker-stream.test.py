@@ -169,6 +169,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             ([reply('{"user_profile":["[HX-2] | travel | rail", "no marker"]}')], [1]),
             ([reply('{"user_profile":[],"instruct_memories":[{"mem_instruct":"DELETE"}]}')], []),
             ([reply('{"user_profile":["not evidence"]}'), capture.HelperBudgetDenied()], []),
+            ([reply('{"user_profile":["[HX-1]"]}')], [0]),
+            ([reply('{"user_profile":["User prefers tea. [HX-1]"]}')], [0]),
             ([truncated, ok], [0, 1, 2]), ([reply(""), ok], [0, 1, 2]),
             ([truncated, truncated], []), ([reply('{"user_profile":[]}')], []),
             ([reply(""), capture.HelperBudgetDenied()], []),
@@ -187,10 +189,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             (capture.HelperBudgetDenied(), []), (TimeoutError(), []), (reply(""), []),
         ]:
             model.invoke.reset_mock()
-            model.invoke.side_effect = [reply('{"user_profile":["[HX-2]"]}'), second]
+            model.invoke.side_effect = [reply('{"user_profile":["[HX-2]", "[HX-3]"]}'), second]
             with patch.object(capture, "helper_model", helper):
                 result = await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
-            self.assertEqual(result, ([1], [[], expected_tags, []]))
+            self.assertEqual(result, ([1, 2], [[], expected_tags, []]))
             self.assertEqual(model.invoke.await_count, 2)
             self.assertIn("bare marker", model.invoke.call_args.kwargs["messages"][0]["content"])
 

@@ -97,9 +97,9 @@ async def extract_preferences(request, model_name: str, api_base: str, api_key: 
             except HelperBudgetDenied:
                 return [], []
             indices, aliases = profile_indices(result, request.statements)
-            # A bare marker is valid evidence. If the entire batch lacks search terms,
+            # Single selections stay single-call. If multiple notes all lack terms,
             # spend only the unused second attempt on tags, never on a new selection.
-            if indices and not attempt and not any(aliases) and not result.get("instruct_memories"):
+            if len(indices) > 1 and not attempt and not any(aliases) and not result.get("instruct_memories"):
                 remaining = 22 - (asyncio.get_running_loop().time() - started)
                 if remaining > 1:
                     profile.enrich = True
