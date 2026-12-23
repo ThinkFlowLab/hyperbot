@@ -85,6 +85,11 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
       "", "Synthetic failures · " + (failures.join(", ") || "none"), "",
     ].join("\n"));
   }
+  if (process.env.JIUWEN_REPORT) {
+    // Reuse the exact same captured notes and tags. No additional generation requests.
+    const { compare } = await import("../../examples/jiuwen-memory/benchmark.mjs");
+    await compare({ url: worker.address, token }, store.listMemories(bot, 100).reverse(), process.env.JIUWEN_REPORT);
+  }
   assert.equal(total, 200);
   for (const group of ["sessions", "longHistory", "privacy", "forget", "experience"]) {
     assert.equal(stats[group].passed, stats[group].total, group);

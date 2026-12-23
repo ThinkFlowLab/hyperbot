@@ -85,3 +85,9 @@ malformed responses, truncation and missing verdicts. The judge allows up
 to 3,072 completion tokens including any hidden reasoning. Only the visible
 yes/no verdict is scored. The downloaded inputs are digest checked and the Python file
 is read only as text. Never commit the dataset or raw responses.
+
+For a paired experiment using the same sample, see the
+[JiuwenMemory history ranking and note retrieval checks](../examples/jiuwen-memory/README.md#longmemeval_s).
+The optional history ranker changes the ordering of scoped previews for
+`search_sessions`. It leaves the transcript import and the judge unchanged.
+The separate note retrieval diagnostic measures evidence session coverage.

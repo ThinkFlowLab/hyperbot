@@ -99,7 +99,9 @@ export async function awaitMemoryRun(client, run, deadlines, signal = AbortSigna
   }
 }
 
-export async function evaluate(t, folder, full, model) {
+export async function evaluate(t, folder, full, model, {
+  profile = "application", reportPath = "long-memory.json", onResult,
+} = {}) {
   const data = JSON.parse(verified(folder + "/s.json", "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"));
   // Read only literal evaluation templates from the pinned upstream file. Never execute it.
   const source = verified(folder + "/judge.py", "ecce9c4c79dc89d99534ac17b383a5cbb5b9f0c69ee98adaf0684742e3d95251");
@@ -111,18 +113,19 @@ export async function evaluate(t, folder, full, model) {
   const store = new Store(database);
   const queue = [];
   try {
-    for (const q of rows) queue.push({ bot: seed(store, q), q });
+    for (const [index, q] of rows.entries()) queue.push({ bot: seed(store, q), q, index });
   } finally { store.close(); }
-  const { client } = await launchStack(t, { model, database, profile: "application",
+  const { client } = await launchStack(t, { model, database, profile,
     env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "4" } } });
   const judgeFailures = {}, runFailures = {}, deadlines = {};
   const stats = Object.fromEntries(categories.map(k => [k, { correct: 0, total: 0, runErrors: 0, judgeErrors: 0 }]));
   await Promise.all(Array.from({ length: 4 }, async () => {
     while (queue.length) {
-      const { bot, q } = queue.shift();
+      const { bot, q, index } = queue.shift();
+      const started = Date.now();
+      let status = "runErrors";
       const bucket = stats[category(q)];
       bucket.total++;
-      let stage = "runErrors";
       try {
         const chat = await client.createConversation(bot);
         const text = "Use our earlier conversations to answer this question as of " + q.question_date
@@ -135,25 +138,28 @@ export async function evaluate(t, folder, full, model) {
           bucket.runErrors++;
           continue;
         }
-        stage = "judgeErrors";
+        status = "judgeErrors";
         const verdict = await judge(model, prompt(templates, q, result.output));
         if (verdict.error) {
           bucket.judgeErrors++;
           judgeFailures[verdict.error] = (judgeFailures[verdict.error] ?? 0) + 1;
-        } else if (verdict.correct) bucket.correct++;
+        } else {
+          status = verdict.correct ? "correct" : "incorrect";
+          if (verdict.correct) bucket.correct++;
+        }
       } catch (error) {
-        const counts = stage === "runErrors" ? runFailures : judgeFailures;
+        const counts = status === "runErrors" ? runFailures : judgeFailures;
         const reason = error?.name === "TimeoutError" ? "timeout" : "exception";
         counts[reason] = (counts[reason] ?? 0) + 1;
-        bucket[stage]++;
-      }
+        bucket[status]++;
+      } finally { onResult?.({ index, status, ms: Date.now() - started }); }
     }
   }));
   const counts = Object.values(stats);
   const correct = counts.reduce((n, b) => n + b.correct, 0);
   const pass = correct >= total * 0.70 && stats.abstain.correct >= stats.abstain.total * 0.75
     && counts.every(b => b.total && !b.runErrors && !b.judgeErrors);
-  writeFileSync("long-memory.json", JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, deadlines, pass }, null, 2));
+  writeFileSync(reportPath, JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, deadlines, pass }, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     ["## LongMemEval_S · " + correct + "/" + total, "", "| Category | Correct | Total | Run errors | Judge errors |",
       "|---|---:|---:|---:|---:|", ...Object.entries(stats).map(([k,b]) => ["", k, ...Object.values(b), ""].join("|")), "",
