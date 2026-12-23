@@ -5,7 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
-| Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify private approval, filtered status, scope loss, automation and group rejection. |
+| Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify filtered app search, matching-account confirmation, private approval, scope loss, automation and group rejection. |
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
