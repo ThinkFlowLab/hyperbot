@@ -36,8 +36,9 @@ export function warmCacheRates(rows) {
 }
 
 // Keep provider text, table contents and run IDs out of public CI diagnostics.
-export function historyDelivery(result, pair, enabled, turn, calls) {
+export function historyDelivery(result, pair, enabled, turn, calls, relay) {
   const reason = /^(?:output_truncated|model_(?:http_(?:401|402|403|429|5xx)|context_overflow|timeout|transport))$/
     .test(result.lastModelFailure) ? result.lastModelFailure : "unclassified";
-  return `pair=${pair} layout=${enabled ? "split" : "inline"} turn=${turn} calls=${calls} failure=${reason}`;
+  const source = ["extra-request", "limit", "auth", "upstream"].includes(relay) ? " relay=" + relay : "";
+  return `pair=${pair} layout=${enabled ? "split" : "inline"} turn=${turn} calls=${calls} failure=${reason}` + source;
 }
