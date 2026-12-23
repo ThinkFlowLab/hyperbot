@@ -100,17 +100,25 @@ export class SqliteMemories implements PortableMemoryStore {
     }
   }
 
+  private roomSearch(expression: string, read: (fts: string) => Memory[]) {
+    try { return read(expression); }
+    catch (error) {
+      if (!expression || !(error instanceof Error) || !error.message.includes("memory_fts")) throw error;
+      return read("");
+    }
+  }
+
   // The recorder is provenance only. Ownership is immutable on the creation
   // revision, so old grants never silently become permanent room property.
   groupDecisions(groupId: string, query?: string): Memory[] {
     const terms = query && indexTerms(query).slice(0, 128);
     const expression = terms && terms.map(term => `"${term}"*`).join(" OR ");
-    return this.db.all<MemoryRow>(`${select}
-      ${expression ? "JOIN memory_fts ON memory_fts.rowid = m.rowid WHERE memory_fts MATCH ? AND" : "WHERE"}
+    return this.roomSearch(expression || "", fts => this.db.all<MemoryRow>(`${select}
+      ${fts ? "JOIN memory_fts ON memory_fts.rowid = m.rowid WHERE memory_fts MATCH ? AND" : "WHERE"}
       ${active} AND m.visibility = 'shared' AND json_extract(first.source, '$.ownership') = 'group'
       AND json_extract(first.source, '$.groupId') = ?
-      ORDER BY ${expression ? "rank," : ""} last.at DESC, m.rowid DESC ${query ? "LIMIT 16" : ""}`,
-      ...(expression ? [expression] : []), new Date().toISOString(), groupId).map(decode);
+      ORDER BY ${fts ? "rank," : ""} last.at DESC, m.rowid DESC ${query ? "LIMIT 16" : ""}`,
+      ...(fts ? [fts] : []), new Date().toISOString(), groupId).map(decode));
   }
 
   searchGroupMemories(groupId: string, publishers: readonly string[], query: string): Memory[] {
@@ -119,13 +127,14 @@ export class SqliteMemories implements PortableMemoryStore {
     // Apply the room grant and active publisher set before the limit. A noisy Bot
     // must not crowd an older exact hit out of a different Bot's candidate window.
     const expression = terms.map(term => `"${term}"*`).join(" OR ");
-    return this.db.all<MemoryRow>(`${select} JOIN memory_fts ON memory_fts.rowid = m.rowid
-      WHERE memory_fts MATCH ? AND ${active} AND m.visibility = 'shared'
+    return this.roomSearch(expression || "", fts => this.db.all<MemoryRow>(`${select}
+      ${fts ? "JOIN memory_fts ON memory_fts.rowid = m.rowid WHERE memory_fts MATCH ? AND" : "WHERE"}
+      ${active} AND m.visibility = 'shared'
         AND (m.bot_id IN (SELECT value FROM json_each(?)) OR json_extract(first.source, '$.ownership') = 'group')
         AND json_extract(first.source, '$.groupId') = ?
         AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current'
-      ORDER BY rank, last.at DESC, m.rowid DESC LIMIT 128`,
-      expression, new Date().toISOString(), JSON.stringify(publishers), groupId).map(decode);
+      ORDER BY ${fts ? "rank," : ""} last.at DESC, m.rowid DESC LIMIT 128`,
+      ...(fts ? [fts] : []), new Date().toISOString(), JSON.stringify(publishers), groupId).map(decode));
   }
 
   recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
