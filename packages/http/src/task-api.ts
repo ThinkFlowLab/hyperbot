@@ -21,7 +21,9 @@ function getResolution(action: ActionRequest, body: unknown): ActionResolution |
   if (action.kind === "approval") return decision === "approve" || decision === "deny" ? { decision } : undefined;
   const text = field(body, "text", 2000);
   const options = action.parameters.options;
-  if (decision === "answer" && text && (!Array.isArray(options) || options.includes(text))) return { decision, text };
+  // ask_user offers options as shortcuts; the user may still type a custom answer unless the model set allowOther: false.
+  const customAnswer = action.toolName === "ask_user" && action.parameters.allowOther !== false;
+  if (decision === "answer" && text && (customAnswer || !Array.isArray(options) || options.includes(text))) return { decision, text };
   return undefined;
 }
 

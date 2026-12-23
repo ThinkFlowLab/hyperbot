@@ -332,6 +332,40 @@ scenario("32-answer-text", "Submit a free-text answer in the conversation", asyn
   await button(page, "Submit answer").click();
   await text(page, /Tool result: .*Quarterly report/).waitFor();
 });
+scenario("32b-answer-something-else", "Type a custom answer beside the preset choices", async (page) => {
+  await send(page, "Ask a choice");
+  const card = page.getByRole("region", { name: "Your answer is needed" });
+  await button(card, "Markdown").waitFor();
+  assert.deepEqual(await card.locator(".choice-letter").allTextContents(), ["A", "B", "C"]);
+  const other = card.getByRole("textbox", { name: "Something else" });
+  await other.fill("HTML");
+  assert.equal(await other.evaluate((node) => node === document.activeElement), true);
+  // Moving to the composer lets queued live redraws rebuild the log; the draft and the preset rows must survive.
+  const before = await card.evaluate((node) => node.outerHTML);
+  await message(page).click();
+  await message(page).fill("Draft while answering");
+  await page.waitForTimeout(600);
+  assert.equal(await other.inputValue(), "HTML");
+  assert.equal(await card.evaluate((node) => node.outerHTML), before);
+  await other.click();
+  await other.press("Enter");
+  await text(page, /Tool result: .*HTML/).waitFor();
+});
+scenario("32c-answer-something-else-button", "Submit a custom answer with the Something else button", async (page) => {
+  await send(page, "Ask a choice");
+  const card = page.getByRole("region", { name: "Your answer is needed" });
+  await card.getByRole("textbox", { name: "Something else" }).fill("Plain text file");
+  await button(card, "Submit answer").click();
+  await text(page, /Tool result: .*Plain text file/).waitFor();
+});
+scenario("32d-closed-choice", "A closed ask_user choice offers no custom answer", async (page) => {
+  await send(page, "Ask a closed choice");
+  const card = page.getByRole("region", { name: "Your answer is needed" });
+  await button(card, "Text").waitFor();
+  assert.equal(await card.getByRole("textbox").count(), 0);
+  await button(card, "Markdown").click();
+  await text(page, /Tool result: .*Markdown/).waitFor();
+});
 scenario("33-action-inbox", "Needs attention opens the waiting task", async (page) => {
   await send(page, "Ask a choice");
   await page.getByRole("region", { name: "Your answer is needed" }).waitFor();
