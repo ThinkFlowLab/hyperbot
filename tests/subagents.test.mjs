@@ -235,3 +235,44 @@ test("specialist controls list, steer and interrupt within one parent", { timeou
     assert.equal((await client.listSubagents(run.id))[0].state, "cancelled");
   } finally { block.resolve(); }
 });
+
+test("spawn_agent passes only selected current outputs and authorized inputs to a real specialist", { timeout: 60000 }, async t => {
+  const { setTimeout: sleep } = await import("node:timers/promises");
+  const { postFiles } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const evidence = randomUUID();
+  let foreign, selected, child;
+  const { client } = await nativeProduct(t, body => {
+    const { context, call, results } = modelTurn(body);
+    if (context.current_request.startsWith("You are the private")) {
+      assert.deepEqual(context.input_artifacts.map(item => item.id).sort(), [...selected].sort());
+      if (!results.length) return call("read", "read_artifact", { artifact_id: selected[0] });
+      assert(results[0].content.includes(evidence));
+      return answer("Verified");
+    }
+    const start = (id, task, files) => call(id, "spawn_agent", { name: "audit", task, artifact_ids: files });
+    if (!results.length) return call("save", "save_text_artifact", { name: "report.md", text: evidence, format: "markdown" });
+    selected = [results[0].content.match(/Artifact ID: ([a-f0-9-]{36})/)[1], context.input_artifacts[0].id];
+    if (results.length === 1) return start("empty", " ", selected);
+    if (results.length === 2) {
+      assert.match(results[1].content, /specialist assignment/);
+      return start("foreign", "Read.", [...selected, foreign]);
+    }
+    if (results.length === 3) {
+      assert.match(results[2].content, /authorized inputs/);
+      return start("ok", "Read.", selected);
+    }
+    child = JSON.parse(results[3].content).id;
+    if (results.length === 4) return call("wait", "wait_agent", { name: "audit" });
+    assert.match(results[4].content, /Verified/);
+    return answer("Done");
+  });
+  const bot = await client.createBot("Coordinator", "Review documents.", { enabledTools: ["save_text_artifact"] });
+  foreign = (await client.uploadArtifact("unrelated.txt", new Blob(["private"]), randomUUID())).id;
+  const { run } = await postFiles(client, bot, "Check the report", [{ name: "input.txt", bytes: "source" }]);
+  let action;
+  while (!(action = (await client.listActions(run.id))[0])) await sleep(50, undefined, { signal: t.signal });
+  await client.resolveAction(action.id, { decision: "approve" });
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Done");
+  assert.equal((await client.getRun(child)).output, "Verified");
+  assert.deepEqual((await client.listSubagents(run.id)).map(item => item.id), [child]);
+});
