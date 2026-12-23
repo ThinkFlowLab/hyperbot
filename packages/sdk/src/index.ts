@@ -67,8 +67,8 @@ export class HyperbotClient {
     return this.request("/v1/health");
   }
 
-  currentUser(): Promise<LocalUser> {
-    return this.request("/v1/me");
+  currentUser(signal?: AbortSignal): Promise<LocalUser> {
+    return this.request("/v1/me", undefined, undefined, signal);
   }
 
   currentWorkspace(): Promise<WorkspaceProfile> {
@@ -537,8 +537,8 @@ export class HyperbotClient {
     return this.request(`/v1/actions/${encodeURIComponent(id)}/resolve`, resolution, undefined, signal);
   }
 
-  listArtifacts(runId: string): Promise<Artifact[]> {
-    return this.request(`/v1/runs/${encodeURIComponent(runId)}/artifacts`);
+  listArtifacts(runId: string, signal?: AbortSignal): Promise<Artifact[]> {
+    return this.request(`/v1/runs/${encodeURIComponent(runId)}/artifacts`, undefined, undefined, signal);
   }
 
   listInputArtifacts(runId: string): Promise<Artifact[]> {
@@ -558,8 +558,8 @@ export class HyperbotClient {
     return await this.readJson<Artifact>(response);
   }
 
-  downloadArtifact(id: string): Promise<Response> {
-    return this.fetch(`/v1/artifacts/${encodeURIComponent(id)}/download`, {});
+  downloadArtifact(id: string, signal?: AbortSignal): Promise<Response> {
+    return this.fetch(`/v1/artifacts/${encodeURIComponent(id)}/download`, { signal });
   }
 
   async uploadArtifact(name: string, body: Blob | ArrayBuffer, key: string, groupId?: string): Promise<Artifact> {
@@ -602,9 +602,9 @@ export class HyperbotClient {
     return this.request(`/v1/conversations?botId=${encodeURIComponent(botId)}${options?.includePreview ? "&includePreview=1" : ""}`);
   }
 
-  createRun(botId: string, input: string, key: string, destination?: string | RunOptions): Promise<Run> {
+  createRun(botId: string, input: string, key: string, destination?: string | RunOptions, signal?: AbortSignal): Promise<Run> {
     const options = typeof destination === "string" ? { conversationId: destination } : destination;
-    return this.request("/v1/runs", { botId, input, conversationId: options?.conversationId, artifactIds: options?.artifactIds }, key);
+    return this.request("/v1/runs", { botId, input, conversationId: options?.conversationId, artifactIds: options?.artifactIds }, key, signal);
   }
 
   sendMessage(conversationId: string, input: string, key: string): Promise<Run> {

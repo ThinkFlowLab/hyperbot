@@ -200,9 +200,11 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
       gmailInFlight.add(action.id);
       try {
         const text = await connector.searchGmail(account, query, AbortSignal.timeout(30_000), stillAuthorized);
+        if (!currentAttempt()) return issue(reply, 409, "run_attempt_changed");
         if (!stillAuthorized()) return issue(reply, 409, "action_unavailable");
         return finish(text);
       } catch {
+        if (!currentAttempt()) return issue(reply, 409, "run_attempt_changed");
         return issue(reply, 502, "gmail_search_unavailable");
       } finally {
         gmailInFlight.delete(action.id);

@@ -29,7 +29,8 @@ export class Link {
         run TEXT NOT NULL, action TEXT NOT NULL, attempt INTEGER NOT NULL, kind TEXT NOT NULL);`);
   }
 
-  close() { this.#abort.abort(); this.#db.close(); }
+  stop() { this.#abort.abort(); }
+  close() { this.stop(); this.#db.close(); }
   revoke(id: string) {
     if (this.pair.id !== id) return;
     this.#abort.abort();
@@ -42,7 +43,7 @@ export class Link {
 
   private async owner() {
     if (!this.active()) return false;
-    const user = await this.pair.client.currentUser();
+    const user = await this.pair.client.currentUser(this.#abort.signal);
     return this.active() && user.id === this.pair.userId && user.kind !== "service";
   }
 
@@ -53,13 +54,14 @@ export class Link {
     if (this.#db.prepare("SELECT 1 FROM incoming WHERE id=?").get(id)) return "duplicate" as const;
     let run: string | null = null;
     if ("text" in update) {
-      run = (await client.createRun(botId, update.text, id, conversationId)).id;
+      run = (await client.createRun(botId, update.text, id, conversationId, this.#abort.signal)).id;
     } else {
       const row = this.#db.prepare("SELECT * FROM prompts WHERE token=? AND scope=?").get(update.token, this.#scope) as Callback | undefined;
       if (!row || (row.kind === "clarification") !== (update.decision === "answer")) return "rejected" as const;
       const resolution = update.decision === "answer" ? { decision: update.decision, text: update.answer! } : { decision: update.decision };
       await client.resolveAction(row.action, { ...resolution, expectedAttempt: row.attempt }, this.#abort.signal);
     }
+    this.#abort.signal.throwIfAborted();
     this.#db.prepare("INSERT OR IGNORE INTO incoming VALUES(?,?,?)").run(id, this.#scope, run);
     return "accepted" as const;
   }
@@ -69,6 +71,7 @@ export class Link {
     const body = await delivery();
     if (!this.active()) throw new Error("Pairing revoked");
     await this.publish(body, this.#abort.signal);
+    this.#abort.signal.throwIfAborted();
     this.#db.prepare("INSERT OR IGNORE INTO sent VALUES(?)").run(id);
   }
 
@@ -76,21 +79,27 @@ export class Link {
     if (!await this.owner() || !this.active()) return;
     const { client, botId, conversationId } = this.pair;
     const rows = this.#db.prepare("SELECT id,run FROM incoming WHERE scope=? AND run IS NOT NULL").all(this.#scope);
-    for (const { id, run } of rows) {
+    let failure;
+    for (const { id, run } of rows) try {
       if (!this.active()) return;
       const task = await client.getRun(String(run), this.#abort.signal);
+      this.#abort.signal.throwIfAborted();
       if (task.botId !== botId || task.conversationId !== conversationId || task.groupId) continue;
       const attempt = task.attempt ?? 0;
       if (task.state === "waiting_user") {
         for (const action of await client.listActions(task.id, this.#abort.signal)) {
+          this.#abort.signal.throwIfAborted();
           if (action.runId !== task.id || action.status !== "pending" || action.kind === "takeover"
             || action.toolName === "computer_browser_fill_secret") continue;
           const prompt = key(String(id), action.id, String(attempt));
+          const text = action.toolName + "\n" + JSON.stringify(action.parameters);
+          if (text.length > 3800 || ["request_connector", "request_gmail_search"].includes(action.toolName)) {
+            await this.once(prompt, async () => ({ text: "Open Hyperbot to review this request in the paired conversation." }));
+            continue;
+          }
           this.#db.prepare("INSERT OR IGNORE INTO prompts VALUES(?,?,?,?,?,?,?)")
             .run(prompt, this.#scope, randomBytes(16).toString("hex"), task.id, action.id, attempt, action.kind);
           const token = String(this.#db.prepare("SELECT token FROM prompts WHERE id=?").get(prompt)!.token);
-          const text = action.toolName + "\n" + JSON.stringify(action.parameters);
-          if (text.length > 3800) continue;
           await this.once(prompt, async () => action.kind === "approval" ? { text, approve: token }
             : { text: text + "\n/answer " + token + " <response>" });
         }
@@ -100,13 +109,16 @@ export class Link {
       const parts = output.match(/[\s\S]{1,2000}/gu)!;
       for (const [i, text] of parts.entries()) await this.once(key(String(id), "text", String(i)), async () => ({ text }));
       if (task.state === "succeeded") {
-        for (const artifact of await client.listArtifacts(task.id)) {
-          if (artifact.runId !== task.id || !artifact.published || artifact.groupId) continue;
+        for (const artifact of await client.listArtifacts(task.id, this.#abort.signal)) {
+          this.#abort.signal.throwIfAborted();
+          if (artifact.runId !== task.id || artifact.groupId) continue;
           await this.once(key(String(id), "file", artifact.id), async () =>
-            ({ name: artifact.name, file: await (await client.downloadArtifact(artifact.id)).blob() }));
+            ({ name: artifact.name, file: await (await client.downloadArtifact(artifact.id, this.#abort.signal)).blob() }));
         }
       }
+      this.#abort.signal.throwIfAborted();
       this.#db.prepare("UPDATE incoming SET run=NULL WHERE id=?").run(id);
-    }
+    } catch (error) { failure ??= error; }
+    if (failure) throw failure;
   }
 }

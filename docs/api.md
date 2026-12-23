@@ -21,6 +21,8 @@ const final = await client.waitForRun(run.id, (event) => console.log(event.type)
 console.log(final.output);
 ```
 
+Pass an optional final `AbortSignal` to `currentUser`, `createRun` (after the destination), `listArtifacts` and `downloadArtifact` to stop waiting for the request. Aborting a request cannot undo a run the host already accepted. Reuse its idempotency key on retry.
+
 For a standalone task, use `createRun(botId, input, key)`. Add `{ conversationId, artifactIds }` to link a conversation or files. Use `runs({ state, before, limit })` to page through runs, `runSummary` to inspect the current attempt, and `runContext` to inspect context for a specific attempt.
 
 From a checkout, import from `./packages/sdk/dist/index.js` after building. In a downstream application, install the SDK and contracts archives from the [versioned distribution](releases/v0.0.3.md). The SDK imports `@hyperbot/contracts` from its own package dependency. The client preserves a reverse proxy path on its base URL. Its optional `requestTimeoutMs` bounds regular requests and SSE connection setup. Pass an `AbortSignal` to stop an open stream or cancel an in-flight SDK call. The optional `fetch` uses the caller's Fetch implementation.
@@ -344,7 +346,7 @@ Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `
 
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
 
-Pass `expectedAttempt` on a channel callback. The host checks it against the current run attempt before applying the response. A stale response returns 409 and leaves the pending action unchanged. An identical response for the same action and attempt is idempotent.
+Pass `expectedAttempt` on a channel callback. The host checks it against the current run attempt before applying the response. A stale response returns 409 and leaves the pending action unchanged. Identical approval and clarification responses for the same action and attempt are idempotent. Gmail searches require a pending action and cannot be replayed after resolution.
 
 Files remain private to eligible callers until published to a group or explicitly shared with a scoped application and user. Use `previewArtifact` for supported text, `downloadArtifact` for full bytes, and `listInputArtifacts` to enumerate available inputs.
 
