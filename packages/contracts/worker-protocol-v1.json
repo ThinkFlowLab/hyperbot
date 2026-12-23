@@ -962,7 +962,10 @@
         "auxiliary": {
           "anyOf": [
             {
-              "const": "reply_opening",
+              "enum": [
+                "reply_opening",
+                "room_routing"
+              ],
               "type": "string"
             },
             {
@@ -1235,6 +1238,40 @@
     "HostGroupContext": {
       "additionalProperties": false,
       "properties": {
+        "openFloor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostOpenFloor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "speakerNames": {
+          "items": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Speakernames",
+          "type": "array"
+        },
+        "publicDraft": {
+          "anyOf": [
+            {
+              "maxLength": 12000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publicdraft"
+        },
         "groupId": {
           "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
           "title": "Groupid",
@@ -1501,6 +1538,34 @@
         "apiKey"
       ],
       "title": "HostModelConnection",
+      "type": "object"
+    },
+    "HostOpenFloor": {
+      "additionalProperties": false,
+      "properties": {
+        "members": {
+          "items": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Members",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 8000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "members",
+        "text"
+      ],
+      "title": "HostOpenFloor",
       "type": "object"
     },
     "HostOutputEvent": {

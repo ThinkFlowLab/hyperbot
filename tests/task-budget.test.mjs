@@ -134,3 +134,22 @@ test("weekly call and token caps survive restart and reset at Monday UTC in all 
     }
   }
 });
+
+test("optional room routing leaves room for participation and the response", async t => {
+  const path = join(await testDirectory(t, "room-budget-"), "state.sqlite");
+  const store = new Store(path);
+  const botId = store.createBot("Host", "Speak").id;
+  const runId = store.enqueue(botId, null, "Discuss", randomUUID()).run.id;
+  store.close();
+  const db = new Sqlite(path);
+  t.after(() => db.close());
+  const usage = new ModelUsageStore(db);
+  const scope = { runId, botId, modelId: "main", attempt: 0, purpose: "agent", userId: "local-owner", appId: null, automated: false };
+  const admit = (id, budget, auxiliary = false) => db.transaction(() =>
+    usage.admit(scope, "execution", id, Date.now(), auxiliary, budget));
+  assert.equal(admit("skip", 2, "room_routing"), false);
+  assert.equal(admit("route", 3, "room_routing"), true);
+  assert.equal(admit("participation", 3), true);
+  assert.equal(admit("answer", 3), true);
+  assert.equal(usage.forRun(runId, 0).totals.calls, 3);
+});
