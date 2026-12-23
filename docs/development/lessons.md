@@ -415,3 +415,15 @@ lost the human's acceptance when it returned that Bot's name. Choosing a
 speaker and accepting an offer are independent decisions. Run
 `python tests/support/worker-stream.test.py` for the
 [identity and routing checks](../../tests/support/worker-stream.test.py).
+
+## Measure the visible history anchor before paging
+
+A late initial scroll can move the first message between layout and the
+first prepend. [PR #700](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51241553596/job/158280231215)
+reported drift after that prepend. [Main](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51252053206/job/158314788144)
+later failed the precondition even after waiting for fonts and two frames.
+[Scenario 82](../../apps/chat/test/scenarios.mjs) forces a late scroll and
+requires three stable frames at the top. It reports the viewport, scroll
+offset and message position on failure. After paging, the original 4px
+tolerance applies immediately. Run
+`HYPERBOT_BROWSER_CASE=82-history-anchor node --test apps/chat/test/scenarios.test.mjs`.
