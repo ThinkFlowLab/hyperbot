@@ -553,9 +553,13 @@ function drawHeader(current: Thread) {
     const label = title.length > 54 ? title.slice(0, 54).toWellFormed() + "…" : title;
     return `<option value="${h(id)}" ${id === current.conversationId ? "selected" : ""}>${h(label)}</option>`;
   }).join("") : "";
+  const memberCount = current.members.length ? ` · ${current.members.length}` : "";
   const markup = current.kind === "group"
-    ? `<button type="button" data-cmd="group-files">Group files</button>
-      <button type="button" data-cmd="members">Members${current.members.length ? ` · ${current.members.length}` : ""}</button>`
+    ? `<button type="button" data-cmd="group-files" title="Group files" aria-label="Group files">
+        ${navIcon("M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z")}<span>Files</span></button>
+      <button type="button" data-cmd="members" title="Members" aria-label="Members${memberCount}">
+        ${navIcon("M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1 M16 4.5a3.7 3.7 0 0 1 0 7 M18 14.5a5 5 0 0 1 4 5V20")}
+        <span>Members${memberCount}</span></button>`
     : `${history ? `<select id="conversation-picker" aria-label="Private chat history">${history}</select>` : ""}
       <button type="button" data-cmd="new-conversation"${current.conversationId ? "" : " disabled"}>New conversation</button>
       ${!shared && has("bot-computer") ? desktopButton(current.id, current.name) : ""}
@@ -1454,20 +1458,27 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
     const compact = runs.length && runs.every(run => run.state === "succeeded"
       && !current.artifacts.get(run.id)?.length && !current.pendingDeliveries.get(run.id)?.length
       && !run.teamProgress && !inbox.some(item => item.runId === run.id));
-    return `<article class="turn"><div class="line ${mine ? "own" : "answer"}">
+    const timestamp = `<time datetime="${h(message.at)}">${time(message.at)}</time>`;
+    const route = runs.length > 1 ? runs.map(run => nameOf(run.botId)).join(" → ") : "";
+    return `<article class="turn room-turn"><div class="line ${mine ? "own" : "answer"}">
       ${mine ? "" : avatar(message.authorName, message.authorKind, memberAvatarUrl(current, message.authorId))}
-      <div ${messageAnchor(message)}><div class="byline"><strong>${h(message.authorName)}</strong>
-        ${message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
-        <time datetime="${h(message.at)}">${time(message.at)}</time></div>
+      <div ${messageAnchor(message)}>
+        ${mine ? `<span class="sr-only">${h(message.authorName)}</span>` : `<div class="byline"><strong>${h(message.authorName)}</strong>
+          ${message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
+          ${timestamp}</div>`}
         ${renderQuote(current, quote)}
         ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
-        ${quoteAction(message, mine, copyAction(`message:${message.id}`, shownText(message, message.text)))}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
+        ${quoteAction(message, mine, has("message-quotes") ? "" : copyAction(`message:${message.id}`, shownText(message, message.text)))}
         ${compact ? `<details class="room-activity" data-sources="activity-${h(message.id)}">
-          <summary>Activity${runs.length > 1 ? ` · ${runs.map(run => h(nameOf(run.botId))).join(" → ")}` : ""}</summary>
-          ${cards}</details>` : cards}</div></div></article>`;
+          <summary title="${h(route || "Activity")}">
+            ${navIcon("M2 12h5l3-8 4 16 3-8h5")}
+            <span>${route ? `<span class="sr-only">Activity </span>${h(route)}` : "Activity"}</span>
+            ${navIcon("m6 9 6 6 6-6")}${mine ? timestamp : ""}
+          </summary>
+          ${cards}</details>` : `${mine ? timestamp : ""}${cards}`}</div></div></article>`;
   }).join("");
 }
 

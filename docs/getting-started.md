@@ -53,6 +53,8 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 ## Browser applications
 
+In group chat, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
+
 In the Chat sidebar, **Model usage** shows calls, reported tokens and cached input. Choose the last seven days, this week or this month (UTC), then group by source, Bot, routine or model. The share bar and daily chart use reported tokens. A dash means cached input was unavailable. Quotas show only your visible contribution to a shared limit. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
 
 In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In an empty group, choose **Mention a Bot** to select who should respond. Use **Group files** to attach a file to a new message or reference an existing file.

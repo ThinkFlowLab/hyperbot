@@ -18,16 +18,21 @@ function item(cmd: string, id: string, label: string, extra = "") {
   return `<button type="button" role="menuitem" tabindex="-1" data-cmd="${cmd}" data-id="${escape(id)}"${extra}>${label}</button>`;
 }
 
+function actionIcon(path: string) {
+  return `<span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span>`;
+}
+
 /** Hover/focus toolbar: Quote reply, Copy and the expanded ⋯ menu. `#367` can add its Copy button beside these. */
 export function messageActions(target: MessageActionTarget, copyButton = "") {
   const id = escape(target.id);
   const menuId = `message-menu-${id}`;
   return `<div class="message-actions" role="toolbar" aria-label="Message actions" data-actions-for="${id}">
-    <button class="message-action" type="button" data-cmd="quote-message" data-id="${id}" aria-label="Quote reply" title="Quote reply"><span aria-hidden="true">❝</span><span class="message-action-label">Quote reply</span></button>
-    <button class="message-action" type="button" data-cmd="copy-message" data-id="${id}" aria-label="Copy text" title="Copy text"><span aria-hidden="true">⧉</span></button>
+    <button class="message-action" type="button" data-cmd="quote-message" data-id="${id}" aria-label="Quote reply" title="Quote reply">${actionIcon("M10 5 3 11l7 6v-4c5 0 8 1 11 6 0-8-4-10-11-10z")}<span class="message-action-label">Quote reply</span></button>
+    <button class="message-action" type="button" data-cmd="copy-message" data-id="${id}" aria-label="Copy text" title="Copy text">${actionIcon("M10 9h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M4 15a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2")}</button>
     ${copyButton}
     <button class="message-action" type="button" data-cmd="message-menu" data-id="${id}" aria-label="More message actions" title="More actions"
-      aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}"><span aria-hidden="true">⋯</span></button>
+      aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}">${actionIcon("M4 12h1m6.5 0h1m6.5 0h1")}</button>
     <div class="message-menu" id="${menuId}" role="menu" aria-label="Message actions" hidden>
       ${item("reply-message", target.id, "Reply")}
       ${item("quote-message", target.id, "Quote reply")}
