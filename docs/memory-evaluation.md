@@ -73,8 +73,11 @@ These are internal scores, subject to model variation and same-model bias.
 
 The initial guardrails are 70% overall, 75% on abstention and zero execution
 or judge errors. Nightly retains only aggregate counts in `long-memory.json`
-for 14 days. The `judgeFailures` counts distinguish HTTP status, transport,
+for 14 days. On a 120-second deadline the harness requests cancellation of that
+attempt before moving on. The question still counts as an execution error.
+`deadlines` summarizes the last observed progress and cancellation outcome.
+The `judgeFailures` counts distinguish HTTP status, transport,
 malformed responses, truncation and missing verdicts. The judge allows up
-to 1,024 completion tokens including any hidden reasoning. Only the visible
+to 3,072 completion tokens including any hidden reasoning. Only the visible
 yes/no verdict is scored. The downloaded inputs are digest checked and the Python file
 is read only as text. Never commit the dataset or raw responses.
