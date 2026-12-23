@@ -107,6 +107,13 @@ test("the private desktop protocol authenticates and bounds transfers and serial
   assert.deepEqual(await remote.running(), []);
   assert.equal(remote.browserAvailable, true);
   await remote.start(id);
+  assert.equal(remote.routedConnections, undefined);
+  backend.routedConnections = async target => target === id ? 7 : -1;
+  await remote.running();
+  assert.equal(await remote.routedConnections(id), 7);
+  delete backend.routedConnections;
+  await remote.running();
+  assert.equal(remote.routedConnections, undefined);
   assert.deepEqual(await remote.snapshot(id), png);
   assert.equal(await remote.readWindow(id, null), "Window: active");
   assert.equal(await remote.readWindow(id, "Review"), "Window: Review");

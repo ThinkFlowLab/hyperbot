@@ -22,6 +22,7 @@ export class RemoteComputerBackend implements ComputerBackend {
   private instance?: string;
   private revision?: string;
   private supportsBrowser = false;
+  routedConnections?: (id: string) => Promise<number>;
   recreate?: (id: string) => Promise<void>;
   erase?: (id: string) => Promise<void>;
 
@@ -38,18 +39,25 @@ export class RemoteComputerBackend implements ComputerBackend {
   checkpointRevision(): string | undefined { return this.revision; }
 
   async running(): Promise<string[]> {
+    this.routedConnections = undefined;
     this.supportsShell = false;
     this.supportsBrowser = false;
     this.recreate = this.erase = undefined;
     const { status, instance, bytes } = await this.call({ method: "GET", path: catalog, timeout: 8_000, maxBytes: 65_536 });
     if (status !== 200 || !instance || !desktopIdPattern.test(instance)) throw new DesktopTransportUnavailable("Desktop host handshake failed");
-    const result = JSON.parse(bytes.toString("utf8")) as { running?: unknown; recreate?: unknown; erase?: unknown; browser?: unknown; shell?: unknown; revision?: unknown };
+    const result = JSON.parse(bytes.toString("utf8")) as { routedConnections?: unknown; running?: unknown; recreate?: unknown; erase?: unknown; browser?: unknown; shell?: unknown; revision?: unknown };
     if (!Array.isArray(result.running) || !result.running.every((id) => typeof id === "string" && desktopIdPattern.test(id))
       || (result.revision !== undefined && (typeof result.revision !== "string" || !desktopRevisionPattern.test(result.revision)))) {
       throw new DesktopTransportUnavailable("Desktop host returned invalid catalog metadata");
     }
     this.instance = instance;
     this.revision = desktopRevision(this.socket, typeof result.revision === "string" ? result.revision : `legacy-host:${instance}`);
+    if (result.routedConnections === true) this.routedConnections = async id => {
+      const bytes = await this.command(id, "routed", { method: "GET", timeout: 4_000, maxBytes: 32 });
+      const value = JSON.parse(bytes.toString("utf8"));
+      if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid routed connection count");
+      return value;
+    };
     this.supportsBrowser = result.browser === true;
     this.supportsShell = result.shell === true;
     for (const operation of ["recreate", "erase"] as const) {
