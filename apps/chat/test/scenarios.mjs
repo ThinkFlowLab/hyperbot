@@ -1007,15 +1007,36 @@ scenario("82-history-anchor", "Paging and streaming preserve the visible message
   const log = page.locator("#chat-log");
   const y = locator => locator.evaluate(node => node.getBoundingClientRect().y);
   for (let i = 0; i < 5; i++) {
-    // Finish the initial bottom scroll and font layout before measuring the top.
-    await log.evaluate(async node => {
+    const selector = '[data-message-id="history-' + (300 - 60 * i) + '"]';
+    const anchor = log.locator(selector);
+    await anchor.waitFor();
+    const view = await log.evaluate(async (node, { selector, bottom, disturb }) => {
       await document.fonts.ready;
       node.scrollTop = 0;
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    });
-    const anchor = log.locator('[data-message-id="history-' + (300 - 60 * i) + '"]');
-    const before = await y(anchor);
-    assert(before >= await y(log) && before < bottom, "expected the first message in view before prepend " + i);
+      // Reproduce a late initial scroll after the first layout sample.
+      if (disturb) requestAnimationFrame(() => requestAnimationFrame(() => { node.scrollTop = node.scrollHeight; }));
+      const deadline = performance.now() + 3000;
+      let stable = 0;
+      let sample;
+      do {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const bounds = node.getBoundingClientRect();
+        const y = node.querySelector(selector)?.getBoundingClientRect().y ?? null;
+        const { scrollTop } = node;
+        const top = bounds.top;
+        const end = Math.min(bounds.bottom, bottom);
+        const visible = scrollTop === 0 && y !== null && y >= top && y < end;
+        const unchanged = sample?.y === y && sample.top === top && sample.end === end;
+        stable = visible ? (unchanged ? stable + 1 : 1) : 0;
+        sample = { scrollTop, top, end, y, stable };
+        if (stable >= 3) break;
+        if (scrollTop !== 0) node.scrollTop = 0;
+      } while (performance.now() < deadline);
+      return sample;
+    }, { selector, bottom, disturb: i === 0 });
+    const before = view.y;
+    assert(view.stable >= 3 && view.scrollTop === 0 && before >= view.top && before < bottom,
+      `expected the first message in view before prepend ${i}: ${JSON.stringify(view)}`);
     await button(page, "Load earlier messages").click();
     await log.locator('[data-message-id="history-' + (240 - 60 * i) + '"]').waitFor();
     if (i < 2) await log.locator(".artifact-image img").evaluateAll(nodes =>

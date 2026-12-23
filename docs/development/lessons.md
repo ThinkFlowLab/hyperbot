@@ -424,3 +424,15 @@ route registration read an absent adapter. The
 [embedded host regression](../../tests/memory-group.test.mjs) checks startup
 and the absence of both decision routes. Run
 `node --test tests/memory-group.test.mjs` after building.
+
+## Measure the visible history anchor before paging
+
+A late initial scroll can move the first message between layout and the
+first prepend. [PR #700](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51241553596/job/158280231215)
+reported drift after that prepend. [Main](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51252053206/job/158314788144)
+later failed the precondition even after waiting for fonts and two frames.
+[Scenario 82](../../apps/chat/test/scenarios.mjs) forces a late scroll and
+requires three stable frames at the top. It reports the viewport, scroll
+offset and message position on failure. After paging, the original 4px
+tolerance applies immediately. Run
+`HYPERBOT_BROWSER_CASE=82-history-anchor node --test apps/chat/test/scenarios.test.mjs`.
