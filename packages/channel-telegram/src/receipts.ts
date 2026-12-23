@@ -76,7 +76,8 @@ export class Link {
     if (!await this.owner() || !this.active()) return;
     const { client, botId, conversationId } = this.pair;
     const rows = this.#db.prepare("SELECT id,run FROM incoming WHERE scope=? AND run IS NOT NULL").all(this.#scope);
-    for (const { id, run } of rows) {
+    let failure;
+    for (const { id, run } of rows) try {
       if (!this.active()) return;
       const task = await client.getRun(String(run), this.#abort.signal);
       if (task.botId !== botId || task.conversationId !== conversationId || task.groupId) continue;
@@ -86,11 +87,14 @@ export class Link {
           if (action.runId !== task.id || action.status !== "pending" || action.kind === "takeover"
             || action.toolName === "computer_browser_fill_secret") continue;
           const prompt = key(String(id), action.id, String(attempt));
+          const text = action.toolName + "\n" + JSON.stringify(action.parameters);
+          if (text.length > 3800 || ["request_connector", "request_gmail_search"].includes(action.toolName)) {
+            await this.once(prompt, async () => ({ text: "Open Hyperbot to review this request in the paired conversation." }));
+            continue;
+          }
           this.#db.prepare("INSERT OR IGNORE INTO prompts VALUES(?,?,?,?,?,?,?)")
             .run(prompt, this.#scope, randomBytes(16).toString("hex"), task.id, action.id, attempt, action.kind);
           const token = String(this.#db.prepare("SELECT token FROM prompts WHERE id=?").get(prompt)!.token);
-          const text = action.toolName + "\n" + JSON.stringify(action.parameters);
-          if (text.length > 3800) continue;
           await this.once(prompt, async () => action.kind === "approval" ? { text, approve: token }
             : { text: text + "\n/answer " + token + " <response>" });
         }
@@ -101,12 +105,13 @@ export class Link {
       for (const [i, text] of parts.entries()) await this.once(key(String(id), "text", String(i)), async () => ({ text }));
       if (task.state === "succeeded") {
         for (const artifact of await client.listArtifacts(task.id)) {
-          if (artifact.runId !== task.id || !artifact.published || artifact.groupId) continue;
+          if (artifact.runId !== task.id || artifact.groupId) continue;
           await this.once(key(String(id), "file", artifact.id), async () =>
             ({ name: artifact.name, file: await (await client.downloadArtifact(artifact.id)).blob() }));
         }
       }
       this.#db.prepare("UPDATE incoming SET run=NULL WHERE id=?").run(id);
-    }
+    } catch (error) { failure ??= error; }
+    if (failure) throw failure;
   }
 }
