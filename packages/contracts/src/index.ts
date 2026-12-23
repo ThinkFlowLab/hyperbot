@@ -287,6 +287,7 @@ export interface BotComputer {
   leaseExpiresAt: string | null;
   runId: string | null;
   requiresLeaseForFrame?: true;
+  routedConnections?: number;
   updatePending?: boolean;
   canErase?: true;
 }

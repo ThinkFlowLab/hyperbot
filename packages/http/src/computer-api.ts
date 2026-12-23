@@ -54,7 +54,7 @@ export function registerComputerApi(app: FastifyInstance, store: RuntimeStore, c
   app.get<BotRoute>("/v1/bots/:id/computer", async (request, reply) => {
     const target = viewTarget(request);
     if (!target) return issue(reply, 404, "computer_not_found");
-    const status = computers?.describe(target.id)
+    const status = await computers?.status(target.id)
       ?? { ...target.id, state: "disabled", width: 0, height: 0, leaseExpiresAt: null, runId: null };
     if (!target.runId) return status;
     return { ...status, requiresLeaseForFrame: true, runId: target.runId,

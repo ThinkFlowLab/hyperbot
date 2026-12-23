@@ -148,6 +148,16 @@ export class ComputerManager {
     await this.sweeping;
   }
 
+  async status(identity: Identity): Promise<BotComputer> {
+    const current = this.describe(identity);
+    if (!this.backend.routedConnections || !["ready", "agent", "takeover"].includes(current.state)) return current;
+    try {
+      const count = await this.backend.routedConnections(identity.id);
+      if (Number.isSafeInteger(count) && count >= 0) return { ...this.describe(identity), routedConnections: count };
+    } catch { /* Missing telemetry must not block desktop controls. */ }
+    return this.describe(identity);
+  }
+
   describe(identity: Identity): BotComputer {
     const desktop = this.desktop(identity);
     this.prune(desktop);
