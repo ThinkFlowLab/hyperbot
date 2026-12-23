@@ -738,7 +738,7 @@ add("HX-72", "strict output and cancellation isolate a delayed reply", { browser
   let replacement;
   try {
     await Promise.race([entered.promise, sleep(25_000, undefined, { ref: false }).then(() => assert.fail("Delayed call not received"))]);
-    await page.locator(`[data-run-anchor="${old.id}"]`).getByRole("button", { name: "Stop task" }).click();
+    await page.locator(`#stop-message[data-id="${old.id}"]`).click();
     await env.finish(old, "cancelled");
     replacement = await env.send(
       releaseLabelRequest("Current", "NEW-337"),

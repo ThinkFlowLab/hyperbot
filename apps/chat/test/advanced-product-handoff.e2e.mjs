@@ -90,6 +90,7 @@ test("HX-18 selected private quotes reach only Reviewer and the revised recommen
   assert.equal((await finish(client, childId)).output, review);
   const [file] = await client.listArtifacts(childId);
   await assert.rejects(observer.downloadArtifact(file.id), { status: 404 });
+  await taskCard.getByLabel(/^File actions for /).click();
   await taskCard.getByRole("button", { name: "Share with the group" }).click();
   await eventually(async () => (await observer.listGroupArtifacts(group.id)).some(({ id }) => id === file.id));
   assert.equal(await (await observer.downloadArtifact(file.id)).text(),

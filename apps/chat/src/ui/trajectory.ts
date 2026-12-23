@@ -27,13 +27,19 @@ export function formatDuration(ms: number): string {
   return `${mins}m ${secs}s`;
 }
 
-export function formatActiveStepBadge(step: TrajectoryActiveStep): string {
-  const stepName = step.kind === "tool" ? step.category : step.label;
-  return `Running · ${stepName} (${formatDuration(step.elapsedMs)})`;
+export function formatActiveStepBadge(step?: TrajectoryActiveStep): string {
+  switch (step?.category) {
+    case "web_search": return "Searching the web…";
+    case "fetch_webpage": return "Reading a page…";
+    case "save_text_artifact": return "Saving a file…";
+    case "local_bash": return "Running a command…";
+    default: return "Working…";
+  }
 }
 
 export function formatActiveStepMeta(step: TrajectoryActiveStep): string {
-  const parts: string[] = [];
+  const name = step.kind === "tool" ? step.category : step.label;
+  const parts = [`${name} (${formatDuration(step.elapsedMs)})`];
   if (step.modelCalls > 0) parts.push(`${step.modelCalls} model`);
   if (step.toolCount > 0) parts.push(`${step.toolCount} ${step.toolCount === 1 ? "tool" : "tools"}`);
   if (step.summary) parts.push(step.summary.length > 64 ? step.summary.slice(0, 63).trimEnd() + "…" : step.summary);

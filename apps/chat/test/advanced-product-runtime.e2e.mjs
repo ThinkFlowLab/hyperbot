@@ -278,7 +278,8 @@ test("HX-28 stop and steering races leave old receipts behind and a new attempt 
     try {
       await eventually(() => started);
       if (steerFirst) race = await oldReceipt();
-      await taskCard.getByRole("button", { name: "Stop task", exact: true }).click();
+      await taskCard.getByLabel("Task details").click();
+      await taskCard.getByRole("button", { name: "Stop this task", exact: true }).click();
       assert.equal((await finish(client, old.id)).state, "cancelled");
       if (!steerFirst) race = await oldReceipt();
       assert.equal(steerFirst ? race.data.runId : race.status, steerFirst ? old.id : 409);

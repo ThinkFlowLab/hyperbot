@@ -1057,6 +1057,25 @@ scenario("83-answer-refresh", "A waiting answer keeps its draft and replays back
   await answer.blur();
   await text(page, "Completed: Background request").waitFor();
   assert.equal(await answer.inputValue(), "Still editing");
+  const firstDetails = page.locator(".run-card").filter({ has: answer }).getByLabel("Task details");
+  await firstDetails.focus();
+  const { runs: [second] } = await post(quill, "Stream a report");
+  const task = page.locator(`[data-run-id="${second.id}"]`);
+  await text(task, "Drafting now").waitFor();
+  await firstDetails.and(page.locator(":focus")).waitFor();
+  // Streaming can replace the entire card between resolving a locator and measuring it.
+  await page.waitForFunction(id => {
+    const node = document.querySelector(`[data-run-id="${CSS.escape(id)}"]`);
+    const icon = node?.querySelector(":scope > .avatar.bot")?.getBoundingClientRect();
+    const header = node?.querySelector(".run-header")?.getBoundingClientRect();
+    return icon?.width && header && icon.right <= header.left && Math.abs(icon.top - header.top) < 2;
+  }, second.id);
+  assert.equal(await button(page, "Stop task").isVisible(), false);
+  await task.getByLabel("Task details").click();
+  await button(task, "Stop this task").click();
+  await button(page, "Stop task").waitFor();
+  assert.equal((await sdk.getRun(second.id)).state, "cancelled");
+  assert.equal(await answer.inputValue(), "Still editing");
 }, members);
 
 scenario("84-upload-width", "The busy upload label retains its space", async page => {
@@ -1157,7 +1176,11 @@ scenario("89-handoff-error", "A receiver failure is reported once and both file 
   assert.equal(await source.locator('[data-state="failed"]').count(), 0);
   assert.equal(await source.locator("p.muted").count(), 0);
   assert.equal(await target.locator("p.muted").count(), 1);
-  for (const card of [source, target]) await button(card, "Files").waitFor();
+  for (const card of [source, target]) {
+    assert.equal(await button(card, "Files").isVisible(), false);
+    await card.getByLabel("Task details").click();
+    await button(card, "Files").waitFor();
+  }
 }, { group: true, members: true, failReceiver: true, screenshot: true });
 scenario("90-chat-settings", "Appearance and the send shortcut persist without disturbing a draft", async page => {
   await page.emulateMedia({ colorScheme: "light" });

@@ -130,16 +130,23 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator('#connection-state[data-status="connected"]').waitFor();
 
-  // 1. Live integration: active run card shows compact active step metadata instead of bare "Running"
+  // Live progress stays readable while diagnostics remain available on demand.
   const liveBadge = page.locator(`[data-live-status="${activeRunId}"]`);
   await liveBadge.waitFor();
   await page.waitForFunction(
     (id) => {
       const el = document.querySelector(`[data-live-status="${id}"]`);
-      return !!el && /Running · local_bash \(/.test(el.textContent ?? "");
+      return !!el && el.textContent === "Running a command…";
     },
     activeRunId,
   );
+
+  const meta = page.locator(`[data-live-meta="${activeRunId}"]`);
+  assert.equal(await meta.isVisible(), false);
+  await page.getByLabel("Task details").click();
+  await meta.waitFor();
+  assert.match(await meta.innerText(), /local_bash \(/);
+  await page.getByLabel("Task details").click();
 
   const settings = page.getByRole("button", { name: "Chat settings" });
   const nav = page.getByRole("navigation", { name: "Settings sections" });
