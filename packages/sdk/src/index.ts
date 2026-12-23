@@ -166,6 +166,7 @@ export class HyperbotClient {
     return this.request(fresh ? "/v1/connectors?fresh=1" : "/v1/connectors");
   }
 
+  /** Active accounts can advertise readTools for use with readOnly grants. */
   listConnections(): Promise<AppConnection[]> {
     return this.request("/v1/connections");
   }

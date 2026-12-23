@@ -308,6 +308,10 @@ test("Composio links, fixed-account tools, approval binding, signed triggers, an
   await owner.addGroupMember(group.id, "bot", bot.id);
   await owner.addGroupMember(group.id, "user", bob.id);
   const fixedArguments = { owner: "acme", repo: "docs" };
+  assert.deepEqual(first.readTools, [read]);
+  await assert.rejects(owner.grantConnection(first.id, { botId: bot.id, groupId: group.id, tool: write, readOnly: true }),
+    { status: 400, code: "connector_tool_or_arguments_not_allowed" });
+  assert.deepEqual(await owner.listConnectionGrants(first.id), []);
   for (const tool of [read, write]) await owner.grantConnection(first.id, { tool, botId: bot.id, groupId: group.id, fixedArguments });
   const blocked = await owner.createRun(bot.id, "read private", randomUUID());
   assert.equal((await owner.waitForRun(blocked.id)).output, "tool not exposed");

@@ -188,6 +188,12 @@ export class ComposioProvider implements ConnectorGateway {
     return explicit ? explicit.authConfigId === authConfigId : this.discovery;
   }
 
+  readTools(toolkit: string): string[] {
+    const policy = this.policy.get(toolkit);
+    const candidates = policy ? Object.keys(policy.tools) : toolkit === "github" ? [...githubReads] : [];
+    return candidates.filter(tool => this.effect(toolkit, tool) === "read");
+  }
+
   private effect(toolkit: string, tool: string): "read" | "write" | undefined {
     const explicit = this.policy.get(toolkit);
     if (explicit) return Object.hasOwn(explicit.tools, tool) ? explicit.tools[tool] : undefined;
