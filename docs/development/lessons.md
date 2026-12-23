@@ -415,3 +415,12 @@ lost the human's acceptance when it returned that Bot's name. Choosing a
 speaker and accepting an offer are independent decisions. Run
 `python tests/support/worker-stream.test.py` for the
 [identity and routing checks](../../tests/support/worker-stream.test.py).
+
+## Register room decision routes only when the memory adapter supports them
+
+The Chat approval rules and website login tests start embedded hosts without
+a memory adapter. Both failed during startup in #730 and again in #735 when
+route registration read an absent adapter. The
+[embedded host regression](../../tests/memory-group.test.mjs) checks startup
+and the absence of both decision routes. Run
+`node --test tests/memory-group.test.mjs` after building.
