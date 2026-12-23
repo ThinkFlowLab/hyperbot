@@ -125,6 +125,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Short PDF reads | `node --test tests/pdf-visual-reader.test.mjs tests/gaia-capability-system.test.mjs` | Verify final text on the first read, older host pagination against the same cache, continuation offsets and escaped text limits |
 | Recover compacted messages | `node --test tests/compacted-history.test.mjs` | Read the original across Unicode page boundaries and reject IDs from another chat. |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Workflow and informational query guidance, discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
+| Private chat archives | `node --test tests/chat-archive.test.mjs tests/sqlite-baseline.test.mjs` | Check archive migration, ownership, active runs, schedules, group membership, sharing and history exclusion. |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
 | Chat style guards | `node --test apps/chat/test/style-guards.test.mjs` | Check zero raw colors or numeric layers outside the palette, AA contrast and a single dialog notice slot. |
 | Streaming web evidence and saved preferences | Run `node --test tests/chat-markdown.test.mjs` and `HYPERBOT_GAIA_CASE="HB-0(48\|88\|89\|90)" node --test apps/chat/test/gaia-100.browser.mjs` | Stream a partial URL and open Add memory before pinning each preference. |
