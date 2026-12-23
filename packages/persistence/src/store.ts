@@ -20,6 +20,8 @@ import { eligibleStatements } from "./memory-eligibility.js";
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
+import { roomAddresses } from "./room-address.js";
+import { containsRoomProtocol, requestedSpeaker, wantsSilentTransfer } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
 import { NativeGroupPublisher, ResultDeliveries } from "./result-deliveries.js";
@@ -1873,14 +1875,17 @@ export class Store implements MemoryStore {
   completeDelegation(id: string, callId: string, delegation: Delegation): boolean {
     return this.db.transaction(() => {
       const run = this.runRecord(id);
-      const available = run && this.handoffTargets(id)?.bots.some(({ id: targetId }) => targetId === delegation.botId);
+      const requiredSpeaker = run && this.speakerFor(run);
+      const available = run && (!requiredSpeaker || requiredSpeaker === delegation.botId)
+        && this.handoffTargets(id)?.bots.some(({ id: targetId }) => targetId === delegation.botId);
       const allowedFiles = available ? new Set([...this.tools.artifacts(id, true), ...this.authorizedInputArtifacts(id)].map(({ id }) => id)) : new Set<string>();
       if (!run?.groupId || !available || delegation.artifactIds.some((file) => !allowedFiles.has(file))) {
         this.tools.finishCall(callId, "failed", "Delegation target or selected artifact is unavailable to this task.");
         return false;
       }
       if (!this.tools.finishCall(callId, "complete", "Delegation accepted.")) return false;
-      if (!run.handoffBotId && delegation.publicReply) {
+      if (!run.handoffBotId && delegation.publicReply && !containsRoomProtocol(delegation.publicReply)
+          && !requiredSpeaker) {
         this.deliverReply(this.deliveries.prepare(id, run.groupId, null), delegation.publicReply);
       }
       this.startHandoff(run, delegation);
@@ -2048,8 +2053,41 @@ export class Store implements MemoryStore {
     } else this.groupTeam.decide(run.id, "rejected");
   }
 
+  private speakerFor(run: RunRecord): string | undefined {
+    if (!run.groupId || !run.originMessageId || run.handoffBotId || run.parentRunId || run.roomReply
+      || run.triggerSource || run.originConnectionId || !this.access.isHuman(run.ownerId)
+      || this.policies.messageRouter?.addresses !== roomAddresses
+      || !this.features.enabled("bot-handoff") || !wantsSilentTransfer(run.input)) return;
+    const source = this.groups.message(run.groupId, run.originMessageId);
+    if (source?.authorKind !== "user" || source.authorId !== run.ownerId || source.text !== run.input
+      || source.artifacts?.length || source.replyTo || this.roundSpeakers(run).size !== 1
+      || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", run.id)) return;
+    const member = requestedSpeaker(source.text, this.groups.members(run.groupId).filter(m => m.kind === "bot"));
+    return member === run.botId ? undefined : member;
+  }
+
   private conclude(run: RunRecord, state: "succeeded" | "failed" | "interrupted", output: string | null, error: string | null,
                    stage?: RunFailureStage): void {
+    if (state === "succeeded" && output && run.groupId && containsRoomProtocol(output)) {
+      this.settle(run, "failed", null, "handoff_invalid");
+      return;
+    }
+    if (state === "succeeded" && output && run.groupId) {
+      // If the model drafted a proxy response or only wrote an invitation,
+      // preserve the same authorized child and delivery semantics as delegate.
+      const recipient = this.speakerFor(run);
+      if (recipient) {
+        if (this.tools.attemptedDelegation(run.id) || !this.handoffTargets(run.id)?.bots.some(b => b.id === recipient)) {
+          this.settle(run, "failed", null, "handoff_invalid");
+          return;
+        }
+        this.startHandoff(run, {
+          botId: recipient, instruction: run.input.slice(0, 4_000).toWellFormed(), artifactIds: [],
+          summary: output.slice(0, 12_000).toWellFormed(),
+        });
+        return;
+      }
+    }
     if (state === "succeeded" && output && !run.groupId) this.reviewTeamDraft(run, output);
     if (state === "succeeded" && output && run.groupId && run.handoffBotId) {
       if (!this.groups.hasMember(run.groupId, "bot", run.handoffBotId)) {
@@ -2805,16 +2843,27 @@ export class Store implements MemoryStore {
       modelHistory: materializeContext(history, saved.fragments) };
   }
 
+  // Once a stream flattens a tool call, later chunks can contain its arguments.
+  // Never publish the tail, even when it arrives without the opening marker.
+  private readonly withheldPreviews = new WeakSet<ClaimedRun>();
+
   appendRunOutput(claim: ClaimedRun, text: string, phase?: "opening" | "replace"): void {
+    if (this.withheldPreviews.has(claim)) return;
     this.db.transaction(() => {
       const run = this.runRecord(claim.id);
       if (!run || run.state !== "running" || (run.handoffBotId && phase !== "opening") || !this.authorized(run)
         || !this.db.get(`SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?
           AND NOT EXISTS (SELECT 1 FROM agent_pause_receipts WHERE execution_id = run_leases.id)`, claim.id, claim.leaseId)) return;
       if (phase === "opening" && run.outputPreview) return;
+      if (run.groupId && !run.parentRunId && wantsSilentTransfer(run.input) && this.speakerFor(run)) return;
       const preview = phase === "replace" ? "" : run.outputPreview ?? "";
       const delta = text.slice(0, phase === "opening" ? 220 : 64_000 - preview.length).toWellFormed();
       if (!delta) return;
+      if (run.groupId && containsRoomProtocol(preview + delta)) {
+        this.withheldPreviews.add(claim);
+        this.clearRunOutput(run.id);
+        return;
+      }
       const replace = phase === "replace" && !!run.outputPreview;
       this.writeRunOutput(run.id, run, (run.outputRevision ?? 0) + 1, preview + delta, delta, replace);
     });

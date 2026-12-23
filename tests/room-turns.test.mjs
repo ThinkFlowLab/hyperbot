@@ -119,3 +119,62 @@ test("direct invitations in natural speech accept exact member identifiers but n
     "Please @everyone reply", "请 @NonMember 回复",
   ]) assert.deepEqual(addresses(text, bots, "bot"), [], text);
 });
+
+test("flattened handoffs are not receipts, replies or invitations, including split previews", async t => {
+  const { store, post, finish, id } = await room(t);
+  for (const marker of ["【本次执行】类型：新任务", "<invoke name=“delegate”>", "<parameter name='public_reply'>"]) {
+    post("@Atlas " + marker);
+    const run = store.claim();
+    store.appendRunOutput(run, marker.slice(0, 3));
+    store.appendRunOutput(run, marker.slice(3));
+    store.appendRunOutput(run, "hidden arguments");
+    assert.ok(!store.getRun(run.id).outputPreview);
+    finish(run, marker + "\n@Reviewer not a call");
+    assert.equal(store.getRun(run.id).error, "handoff_invalid");
+    assert.equal(store.claim(), undefined);
+  }
+  assert.ok(store.groupChatPage(id).messages.every(m => m.authorKind === "user"));
+});
+
+test("only the requested speaker delivers a silent transfer even if the first Bot wrote a proxy draft", async t => {
+  const { store, bots, post, finish, id } = await room(t);
+  const input = "@Atlas 请让 Editor 亲自回答，你不用代写。";
+  const initial = post(input);
+  const sender = store.claim();
+  store.appendRunOutput(sender, "private draft");
+  assert.ok(!store.getRun(sender.id).outputPreview);
+  finish(sender, "An unnecessary proxy response");
+  const receiver = store.claim();
+  assert.equal(receiver.parentRunId, sender.id);
+  assert.equal(receiver.botId, bots[2].id);
+  assert.deepEqual(store.executionContext(receiver.id).inputArtifacts, undefined);
+  assert.equal(post(input).runs[0].id, initial.runs[0].id);
+  finish(receiver, "My own answer");
+  assert.deepEqual(store.groupChatPage(id).messages.map(m => m.text), [input, "My own answer"]);
+  assert.equal(store.claim(), undefined);
+});
+
+test("no text fallback can bypass denied handoff policy or activate an example", async t => {
+  const { store, post, finish } = await room(t, { allows: () => false });
+  post("@Atlas 请让 Editor 亲自回答，你不用代写。");
+  const first = store.claim();
+  finish(first, "已转交");
+  assert.equal(store.getRun(first.id).state, "failed");
+  assert.equal(store.claim(), undefined);
+  post("@Atlas 例如请让 Editor 亲自回答，你不用代写。");
+  const next = store.claim();
+  finish(next, "Here is an explanation");
+  assert.equal(store.getRun(next.id).state, "succeeded");
+  assert.equal(store.claim(), undefined);
+});
+
+test("steering supersedes the original transfer request and never wakes the former recipient", async t => {
+  const { store, post, finish, id } = await room(t);
+  post("@Atlas 请让 Editor 亲自回答，你不用代写。");
+  const first = store.claim();
+  const update = store.steerConversation(id, true, localAdmin, "change", "不用转交了，直接告诉我时间。", [], () => true);
+  assert.equal(update?.dispatch?.steering?.runId, first.id);
+  finish(first, "Tomorrow morning.");
+  assert.equal(store.getRun(first.id).state, "succeeded");
+  assert.equal(store.claim(), undefined);
+});
