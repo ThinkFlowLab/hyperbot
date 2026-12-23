@@ -1355,8 +1355,10 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
   const room = button(page, "Editorial team");
   await room.locator(".collage > .user").waitFor();
   assert.equal(await room.locator(".collage > .bot").count(), 2);
-  const shapes = () => page.locator('#nav-items [data-kind="bot"] > .avatar').evaluateAll(nodes =>
-    nodes.map(node => getComputedStyle(node).borderRadius));
+  // Read the live nodes in one task. Inbox refresh can replace a locator's
+  // resolved handles between selection and style evaluation.
+  const shapes = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('#nav-items [data-kind="bot"] > .avatar'), node => getComputedStyle(node).borderRadius));
   const light = await shapes();
   assert.equal(new Set(light).size, 2);
   await page.emulateMedia({ colorScheme: "dark" });
