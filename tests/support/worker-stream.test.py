@@ -468,6 +468,26 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                                                      response=httpx.Response(code))
             self.assertEqual(model_failure_reason(wrapper), f"model_http_{code}")
 
+    def test_stream_error_and_wrapped_provider_details_are_bounded(self):
+        import httpx
+        import openai
+        from persistent import model_failure_reason
+        request = httpx.Request("POST", "https://example.org")
+        error = openai.APIError("private 524", request, body={"message": "secret"})
+        self.assertEqual(model_failure_reason(error), "model_api_error")
+        overflow = openai.APIError("private", request, body={"error": {"code": "context_length_exceeded"}})
+        self.assertEqual(model_failure_reason(overflow), "model_context_overflow")
+        wrapper = RuntimeError("private")
+        for code in (524, "503", True, "401 private", 600, None):
+            wrapper.details = {"provider_code": code, "provider_message": "private"}
+            expected = f"model_provider_{code}" if code in (524, "503") else "model call failed"
+            self.assertEqual(model_failure_reason(wrapper), expected)
+        wrapper.details = {"finish_reason": "max_tokens"}
+        self.assertEqual(model_failure_reason(wrapper), "output_truncated")
+        wrapper.details = {"provider_code": 524}
+        wrapper.__cause__ = httpx.ReadTimeout("secret")
+        self.assertEqual(model_failure_reason(wrapper), "model_timeout")
+
     def test_completion_reserve_adjusts_only_the_current_route(self):
         from model_window import effective_window
         self.assertEqual(effective_window(32768, 16384) * 4 // 5, 16384)

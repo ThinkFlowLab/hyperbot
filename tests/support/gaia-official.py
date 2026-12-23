@@ -20,7 +20,7 @@ ERROR_CODES = {"run_deadline", "run_cancelled", "waiting_user", "waiting_compute
                "continuation_unavailable", "worker_timeout", "worker_disconnected", "tool_outcome_unknown",
                "TimeoutError", "attachment_over_upload_limit", "invalid_attachment_path",
                "unexpected_dispatch_count"}
-LAST_CALL = re.compile(r"model_(?:http_[45][0-9]{2}|timeout|transport)|no_call|denied|unreported|measured|missing_usage")
+LAST_CALL = re.compile(r"model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|no_call|denied|unreported|measured|missing_usage")
 
 
 def prepare(directory):

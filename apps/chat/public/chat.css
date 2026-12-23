@@ -130,9 +130,16 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
   border-right: 1px solid var(--border); padding: 21px 14px 10px; gap: 14px;
 }
 .nav-brand { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 0 5px 5px; }
-.navigation .brand { color: var(--ink); }
+.navigation .brand { color: var(--ink); margin-right: auto; min-width: 0; }
+.nav-brand .icon-button { min-width: 30px; min-height: 30px; flex: none; }
+.nav-brand .brand strong { overflow: hidden; text-overflow: ellipsis; }
+.nav-brand svg { width: 18px; height: 18px; }
+#nav-create { font-size: 1.3rem; }
+.nav-brand { min-height: 38px; }
+.nav-brand:has(.nav-search:not([hidden])) .brand { display: none; }
+.nav-body { grid-row: 2 / 4; }
 .drawer-close { display: none; }
-.nav-search { display: block; position: relative; flex: none; }
+.nav-search { display: block; position: relative; flex: 1; min-width: 0; }
 .nav-search input {
   width: 100%; min-height: 37px; border: 1px solid var(--border); border-radius: 10px; color: var(--nav-text);
   background: var(--paper); padding: 7px 10px 7px 32px; font-size: .825rem;
@@ -1037,3 +1044,19 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .room-activity .run-card { color: var(--ink); }
 .mention-list .handoff-select { flex-wrap: wrap; justify-content: space-between; margin-top: 6px; border-top: 1px solid var(--border); border-radius: 0; color: var(--muted); }
 .mention-list .handoff-select select { max-width: 100%; }
+
+.nav-row { position: relative; }
+.nav-row .nav-item { padding-right: 32px; }
+.nav-more { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); opacity: 0; min-width: 28px; min-height: 28px; }
+.nav-row:hover .nav-more, .nav-row:focus-within .nav-more { opacity: 1; }
+@media (hover: none) { .nav-more { opacity: 1; } }
+.nav-menu { position: fixed; z-index: var(--z-menu); display: grid; padding: 5px; background: var(--paper);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 28px var(--menu-shadow);
+  max-height: calc(100dvh - 12px); overflow: auto; min-width: min(200px, 94vw); }
+.nav-menu button { text-align: left; border: 0; background: transparent; padding: 8px 10px; font-size: .86rem; }
+.nav-menu button:hover, .nav-menu button:focus-visible { background: var(--bubble); }
+.nav-label[data-preview] { flex: 1; }
+.nav-label[data-preview]::after {
+  content: attr(data-preview); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .79rem; line-height: 1.45; color: var(--muted); font-weight: 400;
+}

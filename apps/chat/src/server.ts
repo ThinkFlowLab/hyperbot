@@ -26,6 +26,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/navigation-menu.js": [new URL("./ui/navigation-menu.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/usage.js": [new URL("./ui/usage.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/trajectory.js": [new URL("./ui/trajectory.js", import.meta.url), "text/javascript; charset=utf-8"],
   });
@@ -82,6 +83,17 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return reply.code(204).send();
   });
 
+  // includePreview is a first-prompt label. Sidebar snippets use the latest
+  // visible message instead and never forward the rest of the page.
+  app.get<Id>("/api/sidebar/bot/:id", async ({ params, localClient: client }) => {
+    const [current] = await client.listConversations(params.id, { includePreview: true });
+    const last = current && (await client.conversationChat(current.id)).messages.at(-1);
+    return { id: last?.id, conversationId: current?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
+  });
+  app.get<Id>("/api/sidebar/group/:id", async ({ params, localClient: client }) => {
+    const last = (await client.groupChat(params.id)).messages.at(-1);
+    return { id: last?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
+  });
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);
     const [bots, groups] = await Promise.all([

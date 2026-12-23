@@ -14,6 +14,12 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_last_call_only_preserves_bounded_outcomes(self):
+        category = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["LAST_CALL"]
+        for reason in ("output_truncated", "model_context_overflow", "model_api_error", "model_provider_524"):
+            self.assertTrue(category.fullmatch(reason))
+            self.assertFalse(category.fullmatch(reason + " private"))
+
     def test_window_counts_do_not_infer_peaks_or_export_untrusted_receipts(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["window_counts"]
         entry = dict(agentRequests=2, measuredRequests=1, peakInputTokens=900, windowSwitches=1, repeatedToolCalls=0)

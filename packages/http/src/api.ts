@@ -236,6 +236,7 @@ export function createApi(options: Options) {
   app.get("/v1/capabilities", async ({ principal }) => ({
     ...(principal.scopes.includes("bots") ? { botTools: tools.definitions().map(({ name }) => name) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
+      ...(store.archiveChat && store.canArchiveChat?.(principal) ? ["private-chat-archive"] : []),
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
@@ -288,6 +289,17 @@ export function createApi(options: Options) {
   if (features.enabled("local-tools")) registerLocationApi(app, store);
   registerApprovalApi(app, store, options.reviewPlans);
   registerBotApi(app, store, tools, (id, pause) => queue.cancel(id, pause), modelCatalog);
+  for (const kind of ["bot", "conversation"] as const) {
+    app.delete<{ Params: { id: string } }>(`/v1/${kind}s/:id`, async ({ params, principal }, reply) => {
+      if (!store.archiveChat || !store.canArchiveChat) return issue(reply, 503, "capability_unavailable");
+      if (!store.canArchiveChat(principal)) return issue(reply, 403, "scope_required");
+      const result = store.archiveChat(kind, params.id, principal);
+      if (result === "forbidden") return issue(reply, 403, "scope_required");
+      if (result === "not_found") return issue(reply, 404, kind + "_not_found");
+      if (result === "in_use") return issue(reply, 409, "chat_in_use");
+      return result;
+    });
+  }
   function usableConversation(id: string, principal?: Principal) {
     if (!principal?.scopes.includes("bots")) return undefined;
     const conversation = store.getConversation(id, principal.userId, principal.appId);
@@ -311,7 +323,10 @@ export function createApi(options: Options) {
     if (key !== undefined && !requestKey(key)) return issue(reply, 400, "invalid_idempotency_key");
     const reuseExisting = value(request.body, "reuseExisting");
     if (reuseExisting !== undefined && typeof reuseExisting !== "boolean") return issue(reply, 400, "invalid_request");
-    return reply.code(201).send(store.createConversation(botId, principal.userId, applicationId, key, reuseExisting));
+    const conversation = store.createConversation(botId, principal.userId, applicationId, key, reuseExisting);
+    // A replay of an old creation receipt must never resurrect an archived chat.
+    if (key && !store.getConversation(conversation.id, principal.userId, principal.appId)) return issue(reply, 409, "idempotency_conflict");
+    return reply.code(201).send(conversation);
   });
   app.get<{ Querystring: { botId?: unknown; includePreview?: string } }>("/v1/conversations", async (request, reply) => {
     const { principal, query } = request;

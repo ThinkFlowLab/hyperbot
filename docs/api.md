@@ -32,6 +32,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Use | Main endpoints | SDK |
 | --- | --- | --- |
 | Health and identity | `GET /v1/health`, `/v1/capabilities`, `/v1/me` | `health`, `capabilities`, `currentUser` |
+| Private archives | `DELETE /v1/bots/:id`, `DELETE /v1/conversations/:id` | `deleteBot`, `deleteConversation` |
 | Bot profiles | `GET/POST /v1/bots`, `GET/PATCH /v1/bots/:id` | `listBots`, `createBot`, `getBot`, `updateBot` |
 | Bot model choices | `GET /v1/models` | `listModels` |
 | Conversations | `POST /v1/conversations`, `GET /v1/conversations/:id`, `/members`, `/messages` | `createConversation`, `conversationChat`, `postMessage` |
@@ -144,6 +145,14 @@ The host counts it once for the run, execution and model call. This retry
 does not repeat inference or admission. HTTP errors, including an expired
 grant or a conflicting receipt, stop the retry. If neither request reaches
 the host, the call stays unreported even when the answer was delivered.
+
+## Private archives
+
+Check for `private-chat-archive` before offering deletion. A human owner using direct access with the Bots scope can archive a personal Bot or one of its private conversations. App credentials and service accounts receive 403. A group, another owner's resource or a repeated deletion returns 404. Older storage providers can omit this capability.
+
+Both DELETE routes return a JSON receipt with `id`, `kind` and `archivedAt`. An active run or enabled automation targeting the resource returns 409 `chat_in_use`. Before archiving a Bot, revoke active Bot shares and remove the Bot from groups. Resolve pending tasks or stop them first.
+
+Archiving a Bot also archives its private conversations. Archived items disappear from lists, private history search and normal chat access. A previous creation key cannot reopen them. A new conversation needs a new key. The server retains historical runs, existing memories, artifacts and artifact shares under their own retention and authorization rules. This operation does not erase stored data. There is no restore endpoint.
 
 ## Conditional webhooks
 

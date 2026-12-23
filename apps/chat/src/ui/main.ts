@@ -1,3 +1,4 @@
+import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
@@ -24,7 +25,7 @@ import type { RunEvent } from "@hyperbot/contracts";
 
 type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
-type Draft = { input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
+type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
@@ -127,13 +128,17 @@ async function start() {
     root.setAttribute("aria-busy", "false");
     return;
   }
+  loadRowPreferences();
   if (has("app-connections")) void loadConnectorCatalog().catch(() => {});
   root.innerHTML = `<div class="layout">
     <aside class="navigation" id="navigation" aria-label="Workspace navigation">
       <div class="nav-brand">${brand}
-        <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
-      <label class="nav-search"><span class="sr-only">Find a Bot or group</span>
+        <label class="nav-search" hidden><span class="sr-only">Find a Bot or group</span>
         <input id="navigation-search" type="search" placeholder="Find a Bot or group" autocomplete="off"></label>
+        <button class="icon-button" id="toggle-search" type="button" aria-expanded="false" aria-controls="navigation-search"
+          aria-label="Search conversations">${navIcon("M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0")}</button>
+        ${has("direct-runs") || has("group-chat") ? '<button id="nav-create" class="icon-button" type="button" aria-label="Create" aria-haspopup="menu">+</button>' : ""}
+        <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
       <div class="nav-body" id="nav-items"></div>
       <div class="nav-utilities" id="nav-utilities"></div>
       <div class="profile"><button type="button" class="nav-item" data-cmd="preferences" aria-haspopup="dialog"
@@ -146,9 +151,34 @@ async function start() {
   </div>`;
   root.setAttribute("aria-busy", "false");
   const search = $<HTMLInputElement>("#navigation-search");
+  const toggle = $<HTMLButtonElement>("#toggle-search");
+  const create = document.querySelector<HTMLButtonElement>("#nav-create");
+  if (create) create.onclick = () => showNavigationMenu(create, [
+    ...(has("direct-runs") ? [{ label: "New Bot", run: () => newEntry("bot") }] : []),
+    ...(has("group-chat") ? [{ label: "New group", run: () => newEntry("group") }] : []),
+  ]);
+  const wrapper = $(".nav-search");
+  function expand(open: boolean) {
+    wrapper.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open) search.focus();
+    else {
+      search.value = "";
+      filterNavigation();
+    }
+  }
+  toggle.onclick = () => expand(wrapper.hidden);
+  search.onblur = e => { if (!search.value.trim() && e.relatedTarget !== toggle) expand(false); };
   search.oninput = filterNavigation;
   search.onkeydown = (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      expand(false);
+      toggle.focus();
+      return;
+    }
+    if (event.key !== "Enter") return;
     const matches = document.querySelectorAll<HTMLButtonElement>('#nav-items button[data-cmd="select"]:not([hidden])');
     if (matches.length === 1) matches[0].click();
   };
@@ -172,6 +202,71 @@ function selectionFromHash(): Selection | undefined {
   if (list.some((item) => item.id === id)) return { kind, id, conversationId: route.conversationId, messageId: route.messageId };
 }
 
+type RowPreference = { pinned?: boolean; hidden?: boolean; section?: string };
+const rowPreferences = new Map<string, RowPreference>();
+const preferenceKey = () => "hyperbot.chat.sidebar." + overview.user.id;
+
+function loadRowPreferences() {
+  rowPreferences.clear();
+  try {
+    const saved = JSON.parse(localStorage.getItem(preferenceKey()) ?? "{}");
+    for (const [id, raw] of Object.entries(saved)) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as RowPreference;
+      rowPreferences.set(id, { pinned: item.pinned === true, hidden: item.hidden === true,
+        section: typeof item.section === "string" ? item.section.trim().slice(0, 40) : "" });
+    }
+  } catch { /* Storage is optional. */ }
+}
+
+function updateRow(id: string, patch: RowPreference) {
+  rowPreferences.set(id, { ...rowPreferences.get(id), ...patch });
+  try { localStorage.setItem(preferenceKey(), JSON.stringify(Object.fromEntries(rowPreferences))); }
+  catch { notice("Sidebar changes are available in this tab only."); }
+  const more = document.activeElement?.classList.contains("nav-more");
+  drawNav();
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#nav-items .nav-row:not([hidden]) [data-cmd="select"]')];
+  const row = buttons.find(button => button.dataset.id === id);
+  const target = more ? row?.closest(".nav-row")?.querySelector<HTMLButtonElement>(".nav-more") : row;
+  (target ?? buttons[0] ?? $("#toggle-search")).focus();
+}
+
+function moveRow(id: string) {
+  const names = new Set([...rowPreferences.values()].map(item => item.section).filter(Boolean));
+  const dialog = controls("Move to section", `<form class="sheet-body" id="move-row">
+    <label>Section name<input name="section" list="section-names" required maxlength="40" autocomplete="off"></label>
+    <datalist id="section-names">${[...names].map(name => `<option value="${h(name!)}"></option>`).join("")}</datalist>
+    <button class="primary" type="submit">Move</button></form>`);
+  const form = $<HTMLFormElement>("#move-row", dialog);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const section = formValues(form)("section").trim();
+    if (!section) return;
+    dialog.close();
+    updateRow(id, { section, pinned: false, hidden: false });
+  };
+}
+
+function organizeRows() {
+  const nav = $("#nav-items");
+  const groups = new Map<string, HTMLElement>();
+  for (const button of nav.querySelectorAll<HTMLButtonElement>('[data-cmd="select"]')) {
+    const item = rowPreferences.get(button.dataset.id!);
+    if (!item?.pinned && !item?.section) continue;
+    const key = item.pinned ? "" : item.section!;
+    let section = groups.get(key);
+    if (!section) {
+      section = document.createElement("section");
+      section.dataset.custom = "true";
+      section.innerHTML = `<div class="nav-title"><h2>${h(key || "Pinned")}</h2></div>`;
+      groups.set(key, section);
+      if (item.pinned) nav.prepend(section);
+      else nav.insertBefore(section, $("#navigation-no-match"));
+    }
+    section.append(button.closest(".nav-row")!);
+  }
+}
+
 function filterNavigation() {
   const query = $<HTMLInputElement>("#navigation-search").value.trim().toLocaleLowerCase();
   const sections = document.querySelectorAll<HTMLElement>("#nav-items section");
@@ -180,10 +275,11 @@ function filterNavigation() {
     let count = 0;
     for (const button of section.querySelectorAll<HTMLButtonElement>('button[data-cmd="select"]')) {
       const name = button.querySelector("[title]")?.getAttribute("title") ?? "";
-      button.hidden = !!query && !name.toLocaleLowerCase().includes(query);
+      button.hidden = query ? !name.toLocaleLowerCase().includes(query) : !!rowPreferences.get(button.dataset.id!)?.hidden;
+      button.closest<HTMLElement>(".nav-row")!.hidden = button.hidden;
       if (!button.hidden) count++;
     }
-    section.hidden = !!query && count === 0;
+    section.hidden = count === 0;
     matches += count;
   }
   $("#navigation-no-match").hidden = !query || matches > 0;
@@ -197,7 +293,7 @@ function setNavigationOpen(open: boolean, returnFocus = false) {
   toggle?.setAttribute("aria-expanded", String(open));
   if (open) {
     const target = document.querySelector<HTMLElement>('#nav-items [aria-current="page"]');
-    (target && !target.hidden ? target : $("#navigation-search")).focus({ preventScroll: true });
+    (target && !target.hidden ? target : $("#toggle-search")).focus({ preventScroll: true });
   } else if (returnFocus) toggle?.focus({ preventScroll: true });
 }
 
@@ -207,11 +303,38 @@ const settled = new Map<string, number>();
 const pendingRows = new Map<string, string>();
 const unread = new Map<string, "failed" | "unread">();
 let focusedTab = document.hasFocus();
+const marked = new Set<string>();
+navigationMenu(row => {
+  const id = row.dataset.id!;
+  const kind = row.dataset.kind === "bot" ? "bot" : "group";
+  const conversationId = kind === "bot" && thread?.id === id ? thread.conversationId : undefined;
+  async function copy() {
+    const target = kind === "group" ? id : conversationId ?? (await api<Conversation[]>(`/api/bots/${segment(id)}/conversations`))[0]?.id;
+    if (!target) return notice("This Bot has no conversation yet.");
+    notice(await copyText(target) === "copied" ? "Conversation ID copied." : "Clipboard access denied.");
+  }
+  const pref = rowPreferences.get(id);
+  const read = unread.has(id);
+  return [
+    { label: read ? "Mark as read" : "Mark as unread", run() {
+      if (read) { marked.delete(id); unread.delete(id); }
+      else { marked.add(id); unread.set(id, "unread"); }
+      paintActivity();
+    } },
+    { label: pref?.pinned ? "Unpin" : "Pin", run: () => updateRow(id, { pinned: !pref?.pinned, hidden: false }) },
+    { label: pref?.hidden ? "Show in sidebar" : "Hide from sidebar", run: () => updateRow(id, { hidden: !pref?.hidden }) },
+    { label: "Move to new section", run: () => moveRow(id) },
+    ...(pref?.section ? [{ label: "Remove from section", run: () => updateRow(id, { section: "" }) }] : []),
+    { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
+    { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
+  ];
+});
+
 function paintActivity() {
   const visible = focusedTab && !document.hidden;
-  if (visible && thread && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
+  if (visible && thread && !marked.has(thread.id) && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
   const total = inbox.length + unread.size;
-  document.title = !visible && total ? `(${total}) ${appTitle}` : appTitle;
+  document.title = (!visible || marked.size) && total ? `(${total}) ${appTitle}` : appTitle;
   const active = new Set([...working.values()].map(item => item.row));
   const pending = new Set(pendingRows.values());
   const descriptions = { pending: "Needs attention", failed: "Failed or interrupted", working: "Working", unread: "Unread reply" };
@@ -224,7 +347,9 @@ function paintActivity() {
       button.setAttribute("aria-description", descriptions[state]);
     } else {
       delete button.dataset.activity;
-      button.removeAttribute("aria-description");
+      const snippet = button.querySelector<HTMLElement>(".nav-label")?.dataset.preview;
+      if (snippet) button.setAttribute("aria-description", snippet);
+      else button.removeAttribute("aria-description");
     }
   }
 }
@@ -242,6 +367,10 @@ function trackRun(run: Run) {
     settled.set(id, event.attempt ?? 0);
     if (settled.size > 256) settled.delete(settled.keys().next().value!);
     if (event.state !== "cancelled") unread.set(row, event.state === "succeeded" ? "unread" : "failed");
+    if (thread?.id !== row) {
+      snippets.delete(row);
+      refreshSnippets();
+    }
     paintActivity();
   }, state => {
     if (state === "unavailable") {
@@ -274,6 +403,10 @@ function clearActivity() {
   settled.clear();
   pendingRows.clear();
   unread.clear();
+  marked.clear();
+  dismissNavigationMenu();
+  visibleRows.disconnect();
+  snippets.clear();
   document.title = appTitle;
 }
 window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
@@ -282,27 +415,83 @@ document.addEventListener("visibilitychange", paintActivity);
 
 const enabledLinks = () => ({ connections: canOpenApps(), usage: has("model-usage"), trajectory: has("run-trajectory") });
 
+type Snippet = { id?: string; text: string; conversationId?: string };
+const snippets = new Map<string, Snippet>();
+function rowDraft(id: string) {
+  return [...drafts].reverse().find(([, draft]) => draft.row === id && (draft.input.trim() || draft.references.length || draft.quote));
+}
+
+function excerpt(text: string) {
+  return text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed();
+}
+
+function previewThread(current: Thread) {
+  const last = [...current.messages.values()].at(-1);
+  showSnippet(current.id, { id: last?.id, text: last?.text ?? "", conversationId: current.conversationId });
+}
+
+function showSnippet(id: string, value?: Snippet) {
+  if (value) snippets.set(id, { ...value, text: excerpt(value.text) });
+  const row = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"]`);
+  if (!row) return;
+  const draft = rowDraft(id)?.[1];
+  const last = snippets.get(id);
+  const state = messageState();
+  const shown = !last?.id || state.hidden.has(last.id) ? "" : state.edited.get(last.id) ?? last.text;
+  const text = excerpt(draft ? "Draft: " + (draft.input.trim() || draft.references[0]?.name || "Quote reply") : shown);
+  const label = row.querySelector<HTMLElement>(".nav-label")!;
+  if (text) label.dataset.preview = text;
+  else delete label.dataset.preview;
+  if (row.dataset.activity) return;
+  if (text) row.setAttribute("aria-description", text);
+  else row.removeAttribute("aria-description");
+}
+
+const visibleRows = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    visibleRows.unobserve(target);
+    const { id, kind } = (target as HTMLElement).dataset;
+    if (!id || id === thread?.id || snippets.has(id)) continue;
+    void api<Snippet>(`/api/sidebar/${kind}/${segment(id)}`).then(value => {
+      if (target.isConnected && !snippets.has(id) && id !== thread?.id) showSnippet(id, value);
+    }).catch(() => { /* A missing preview must not block navigation. */ });
+  }
+});
+
+function refreshSnippets() {
+  visibleRows.disconnect();
+  for (const row of document.querySelectorAll<HTMLElement>('#nav-items [data-cmd="select"]')) {
+    showSnippet(row.dataset.id!);
+    visibleRows.observe(row);
+  }
+}
+
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
-    ? { ...document.activeElement.dataset } : undefined;
+    ? document.activeElement.dataset : undefined;
+  const focusedMore = document.activeElement?.classList.contains("nav-more");
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
-    <button class="nav-item" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
-        aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span title="${h(item.name)}">${h(item.name)}</span></button>
+    <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
+        aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
+    <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
   $("#nav-items").innerHTML = `
-    ${has("direct-runs") ? `<section><div class="nav-title"><h2>Bot</h2>
-      <button class="icon-button" type="button" data-cmd="new-bot" aria-label="New Bot">+</button></div>${collection(overview.bots, "bot")}</section>` : ""}
-    ${has("group-chat") ? `<section><div class="nav-title"><h2>Group chat</h2>
-      <button class="icon-button" type="button" data-cmd="new-group" aria-label="New group">+</button></div>${collection(overview.groups, "group")}</section>` : ""}
+    ${has("direct-runs") ? `<section aria-label="Bot">${collection(overview.bots, "bot")}</section>` : ""}
+    ${has("group-chat") ? `<section aria-label="Group chat">${collection(overview.groups, "group")}</section>` : ""}
     <p class="nav-no-match" id="navigation-no-match" role="status" hidden>No matching Bots or groups.</p>`;
   $("#nav-utilities").innerHTML = `
     <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
     `;
+  organizeRows();
+  refreshSnippets();
   paintActivity();
   filterNavigation();
-  if (focused?.cmd) {
+  if (focusedMore && focused?.id) {
+    document.querySelector<HTMLElement>(`#nav-items .nav-row:not([hidden]) .nav-more[data-id="${CSS.escape(focused.id)}"]`)?.focus({ preventScroll: true });
+  } else if (focused?.cmd) {
     const replacement = [...document.querySelectorAll<HTMLButtonElement>("#navigation button[data-cmd]")]
       .find((button) => !button.hidden && button.dataset.cmd === focused.cmd && button.dataset.id === focused.id
         && button.dataset.kind === focused.kind);
@@ -367,6 +556,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     activeSteps: new Map(), liveStepFetching: new Set(),
   };
+  marked.delete(current.id);
   thread = current;
   const mobileSelection = $(".layout").classList.contains("nav-open");
   setNavigationOpen(false);
@@ -478,7 +668,14 @@ function drawWorkspace(current: Thread) {
     if (!$<HTMLButtonElement>("#send-message", composer).disabled) void runComposerOperation(
       () => send(current, event.submitter?.id === "steer-message"));
   };
-  input.oninput = () => updateSendButton(current);
+  input.oninput = () => {
+    updateSendButton(current);
+    if (thread === current) {
+      if (input.value || current.references.size || current.quote) saveDraft(current, input.value);
+      else drafts.delete(draftId(current));
+      showSnippet(current.id);
+    }
+  };
   const picker = composer.querySelector<HTMLInputElement>("#attachment-picker");
   if (picker) {
     const button = $<HTMLButtonElement>("#attach-files", composer);
@@ -721,6 +918,12 @@ function updateSendButton(current: Thread) {
 }
 
 function drawReferences(current: Thread) {
+  if (thread === current) {
+    const input = $<HTMLTextAreaElement>("#message-text").value;
+    if (input || current.references.size || current.quote) saveDraft(current, input);
+    else drafts.delete(draftId(current));
+    showSnippet(current.id);
+  }
   const preview = $("#composer-quote");
   preview.hidden = !current.quote;
   preview.innerHTML = current.quote ? `<div class="quote">${quoteText(current.quote)}</div>
@@ -733,7 +936,8 @@ function drawReferences(current: Thread) {
 }
 
 function saveDraft(current: Thread, input: string) {
-  drafts.set(draftId(current), { input, mentions: [...current.mentions], handoff: current.handoff,
+  drafts.delete(draftId(current));
+  drafts.set(draftId(current), { row: current.id, input, mentions: [...current.mentions], handoff: current.handoff,
     references: [...current.references.values()], quote: current.quote });
 }
 
@@ -810,6 +1014,7 @@ async function send(current: Thread, steerIfActive: boolean) {
     };
     if (remaining.input || remaining.references.length || remaining.quote) drafts.set(keyForDraft, remaining);
     else drafts.delete(keyForDraft);
+    previewThread(current);
   }
 }
 
@@ -1278,6 +1483,7 @@ function conversationStarters(current: Thread) {
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
+  previewThread(current);
   for (const run of current.runs.values()) trackRun(run);
   const log = $("#chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
@@ -1833,7 +2039,8 @@ async function perform(button: HTMLButtonElement) {
       pendingBotCreations.clear();
       clearSteeringSubmissions();
       return signIn();
-    case "select": return select({ kind: button.dataset.kind === "group" ? "group" : "bot", id }, "push");
+    case "select": return select(button.dataset.kind === "group" ? { kind: "group", id }
+      : { kind: "bot", id, conversationId: rowDraft(id)?.[0] ?? snippets.get(id)?.conversationId }, "push");
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");

@@ -41,6 +41,12 @@ test("failed-run evidence follows the last main call, excluding helpers and unre
     add.run("b", "agent", 1, null);
     assert.equal(lastAgentCall(db, "a"), expected);
   }
+  for (const reason of ["output_truncated", "model_provider_524", "model_api_error", "model_context_overflow"]) {
+    add.run("a", "agent", 0, JSON.stringify({ status: reason === "output_truncated" ? "known" : "unknown", reason }));
+    assert.equal(lastAgentCall(db, "a"), reason);
+  }
+  add.run("a", "agent", 0, JSON.stringify({ status: "unknown", reason: "model_provider_524 private" }));
+  assert.equal(lastAgentCall(db, "a"), "unknown");
   assert.equal(lastAgentCall(db, "b"), "denied");
 });
 

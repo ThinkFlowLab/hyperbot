@@ -11,6 +11,7 @@ import re
 from urllib.parse import urlparse
 
 import httpx
+import openai
 from openjiuwen.core.context_engine.context.context_utils import ContextUtils
 from visible_reply import visible_text
 from model_window import effective_window, model_window
@@ -231,6 +232,7 @@ def context_overflow(error):
 
 def model_failure_reason(error):
     """Retain a bounded category through Agent Core wrappers, never provider text."""
+    fallback = "model call failed"
     seen = set()
     while isinstance(error, BaseException) and id(error) not in seen:
         seen.add(id(error))
@@ -241,13 +243,28 @@ def model_failure_reason(error):
             if status in (400, 429) and context_overflow(error):
                 return "model_context_overflow"
             return f"model_http_{status}"
-        if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+        if isinstance(error, (TimeoutError, httpx.TimeoutException, openai.APITimeoutError)):
             return "model_timeout"
         if isinstance(error, httpx.TransportError):
             return "model_transport"
+        details = getattr(error, "details", None)
+        if isinstance(details, dict):
+            if details.get("finish_reason") in ("length", "max_tokens"):
+                return "output_truncated"
+            code = details.get("provider_code")
+            if type(code) in (str, int) and re.fullmatch(r"[45][0-9]{2}", str(code)):
+                fallback = f"model_provider_{code}"
+        if isinstance(error, openai.APIConnectionError):
+            # Prefer a timeout on the underlying transport, if present.
+            fallback = "model_transport"
+        elif isinstance(error, openai.APIError):
+            if context_overflow(error):
+                return "model_context_overflow"
+            if fallback == "model call failed":
+                fallback = "model_api_error"
         error = error.__cause__ or getattr(error, "cause", None) or (
             None if error.__suppress_context__ else error.__context__)
-    return "model call failed"
+    return fallback
 
 
 class CacheUsageRail(DeepAgentRail):

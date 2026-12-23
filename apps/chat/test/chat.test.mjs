@@ -147,7 +147,8 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
 }
 
 async function addBot(page, name, instruction) {
-  await page.getByRole("button", { name: "New Bot", exact: true }).first().click();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New Bot" }).click();
   const sheet = page.getByRole("dialog", { name: "New Bot" });
   await sheet.getByLabel("Name").fill(name);
   await sheet.getByLabel("Bot instructions").fill(instruction);
@@ -641,7 +642,8 @@ test("the chat preview updates in place and catches up while PersistentAgent is 
       await route.abort();
       lostCreation.resolve(id);
     }, { times: 1 });
-    await page.getByRole("button", { name: "New Bot", exact: true }).first().click();
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New Bot" }).click();
     const creation = page.getByRole("dialog", { name: "New Bot" });
     await creation.getByLabel("Name").fill("Atlas");
     await creation.getByLabel("Bot instructions").fill("Write a multipart answer.");
@@ -1381,7 +1383,8 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   })));
 
   await addBot(page, "Quill", "You are Quill. Deliver the handoff.");
-  await page.getByRole("button", { name: "New group" }).click();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New group" }).click();
   const groupForm = page.getByRole("dialog", { name: "New group" });
   await groupForm.getByLabel("Name").fill("Briefing team");
   await groupForm.getByRole("button", { name: "Create group" }).click();

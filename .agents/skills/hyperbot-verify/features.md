@@ -8,6 +8,11 @@ from the [quickstart](../../../docs/quickstart.md).
 | Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify filtered app search, matching-account confirmation, private approval, scope loss, automation and group rejection. |
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
+| Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Check visible message position before and after paging, delayed images and streaming. |
+| Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
+| Sidebar previews | `HYPERBOT_BROWSER_CASE='18-\|19-\|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |
+| Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check keyboard focus after pin and hide, pinned order, section persistence, restoring hidden items via search and unavailable storage. |
+| Compact header | `HYPERBOT_BROWSER_CASE="07-\|09-\|47-\|71-\|95-" node --test apps/chat/test/scenarios.test.mjs` | Check search focus, creation with omitted groups and mobile navigation. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Channel callbacks | `node --test tests/action-inbox.test.mjs` | Check stale attempts, invalid attempts and duplicate callbacks through the SDK. |
@@ -127,6 +132,8 @@ from the [quickstart](../../../docs/quickstart.md).
 | Short PDF reads | `node --test tests/pdf-visual-reader.test.mjs tests/gaia-capability-system.test.mjs` | Verify final text on the first read, older host pagination against the same cache, continuation offsets and escaped text limits |
 | Recover compacted messages | `node --test tests/compacted-history.test.mjs` | Read the original across Unicode page boundaries and reject IDs from another chat. |
 | Skills | `node --test tests/agent-capabilities.test.mjs tests/skill-read-limits.test.mjs tests/skills.test.mjs` | Workflow and informational query guidance, discovery and native reads for long frontmatter, byte limits, explicit invocation and grant isolation |
+| Archive API | `node --test tests/chat-archive-api.test.mjs` | Verify direct-owner DELETE receipts, application denial, capability fallback, archive persistence and old creation keys. |
+| Private chat archives | `node --test tests/chat-archive.test.mjs tests/sqlite-baseline.test.mjs` | Check archive migration, ownership, active runs, schedules, group membership, sharing and history exclusion. |
 | Chat | `pnpm build:chat && pnpm test:chat` | [Browser catalog](../../../docs/browser-acceptance.md) IDs, observed result and recording |
 | Chat style guards | `node --test apps/chat/test/style-guards.test.mjs` | Check zero raw colors or numeric layers outside the palette, AA contrast and a single dialog notice slot. |
 | Streaming web evidence and saved preferences | Run `node --test tests/chat-markdown.test.mjs` and `HYPERBOT_GAIA_CASE="HB-0(48\|88\|89\|90)" node --test apps/chat/test/gaia-100.browser.mjs` | Stream a partial URL and open Add memory before pinning each preference. |
@@ -136,8 +143,8 @@ from the [quickstart](../../../docs/quickstart.md).
 | Shared Chat events | `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs` | All tabs joining existing channels reach Connected, share one stream and survive leader changes. |
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
-| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, lazy search, exact approvals and revocation. |
-| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` | Check exact catalog results, schema mismatch and failures before and after dispatch. |
+| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, ranked keyword and exact slug search, partial matches without write authorization, exact approvals and revocation. |
+| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` and `node --test --test-name-pattern=HX-32 apps/chat/test/advanced-product-automation.e2e.mjs` | Check wrong-target rejection before approval, revocation of pending writes, exact catalog results, schema mismatch and failures before and after dispatch. |
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |
@@ -155,7 +162,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GAIA search diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Reconcile DSH and JSON outcomes with completed calls. Separate partial evidence from repeats and keep private sources out of exports. |
 | GAIA | `node --test tests/live-dependencies.test.mjs` for separate inference and search credentials, then `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
 | GAIA sandbox diagnostics | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Reconcile completed calls with exit codes and fixed failure categories. Verify redaction and blank legacy fields. |
-| GAIA failure diagnostics | `node --test tests/usage.test.mjs tests/gaia-run-evidence.test.mjs`, `python tests/support/worker-stream.test.py`, `python tests/support/gaia-official.test.py` | Provider rejection category, last Agent call scope and redacted totals |
+| GAIA failure diagnostics | `node --test tests/usage.test.mjs tests/gaia-run-evidence.test.mjs`, `python tests/support/worker-stream.test.py`, `python tests/support/gaia-official.test.py` | Provider rejection and stream errors, context overflow, truncation, last Agent call scope and redacted totals |
 | GAIA route changes | `python3 tests/support/check-gaia-gate.test.py` | Report settings drift independently of missing usage and offer complete redacted candidates only. |
 | GAIA cost coverage | `python3 tests/support/gaia-official.test.py` and `python3 tests/support/check-gaia-gate.test.py` | Separate missing receipts, unknown usage and absent cache counts on delivered tasks. Keep missing costs unavailable and block incomplete comparisons. |
 | GAIA failure timing | `python3 tests/support/gaia-official.test.py` and `python3 tests/support/check-gaia-gate.test.py` | Concurrent completions, rolling windows, unknown legacy timing, private observations and separate admission and cost counts |
