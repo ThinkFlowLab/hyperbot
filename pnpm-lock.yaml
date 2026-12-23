@@ -545,6 +545,15 @@ importers:
         specifier: workspace:*
         version: link:../runtime
 
+  packages/vault:
+    dependencies:
+      '@hyperbot/core':
+        specifier: workspace:*
+        version: link:../core
+      '@hyperbot/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+
   packages/web-search:
     dependencies:
       '@deepseek-ai/dsh-skill':
