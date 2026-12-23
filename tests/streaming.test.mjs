@@ -79,3 +79,42 @@ test("Agent Core previews arrive before the model finishes and replay from the S
   }
   assert.deepEqual(groupChanges, [first.change, ...replay.filter(({ type }) => type === "run.output_changed").map(({ change }) => change)]);
 });
+
+test("Agent Core retries a broken reasoning-only stream but never replays visible content", { timeout: 60000 }, async t => {
+  const { launchStack } = await import("./support/process.mjs");
+  const calls = new Map();
+  const model = await startFakeModel(t, async (body, response) => {
+    const visible = JSON.stringify(body.messages).includes("visible-case");
+    const count = (calls.get(visible) ?? 0) + 1;
+    calls.set(visible, count);
+    const info = { id: "stream-retry-" + count, model: "fixture" };
+    const stream = startModelStream(response, info);
+    if (count === 1) {
+      stream.write({ reasoning_content: "private-fixture" });
+      if (visible) stream.write({ content: "Visible" });
+      await new Promise(resolve => setTimeout(resolve, 400));
+      response.destroy();
+      return;
+    }
+    stream.write({ content: "Recovered" });
+    stream.finish("stop", { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 });
+  });
+  const { client } = await launchStack(t, { database: ":memory:", profile: "application",
+    model: { name: "fixture", url: model.url, key: "loopback-fixture" } });
+  const bot = await client.createBot("Guide", "Answer briefly.");
+  for (const visible of [true, false]) {
+    const chat = await client.createConversation(bot.id);
+    const run = await client.sendMessage(chat.id, visible ? "visible-case" : "private-case", randomUUID());
+    const changes = [];
+    const result = await client.waitForRun(run.id, e => {
+      if (e.type === "run.output_changed") changes.push(e.change.delta);
+    }, AbortSignal.timeout(20000));
+    assert.equal(result.state, visible ? "failed" : "succeeded");
+    assert.equal(calls.get(visible), visible ? 1 : 2);
+    assert.doesNotMatch(JSON.stringify(changes), /private-fixture/);
+    if (!visible) assert.equal(result.output, "Recovered");
+    const { totals } = await client.runUsage(run.id);
+    assert.equal(totals.unknownCalls, 1);
+    assert.equal(totals.measuredCalls, visible ? 0 : 1);
+  }
+});
