@@ -522,14 +522,13 @@ scenario("49-remove-member", "Removing a Bot makes it eligible to add again", as
 scenario("50-mention-bot", "A selected group mention reaches the run dispatch", async (page, { sdk, group, atlas }) => {
   await select(page, "Editorial team");
   const field = message(page);
-  const trigger = page.locator("#mentions > summary");
-  const box = await trigger.boundingBox();
-  assert.equal(box.width, box.height);
-  assert(Math.abs(box.y - (await field.boundingBox()).y) <= 2);
+  assert.equal(await page.locator("#mentions").count(), 0);
   await button(page, "Mention a Bot").click();
-  await page.locator("#mentions[open] input").first().waitFor();
-  await page.keyboard.press("Escape");
   const list = page.getByRole("listbox", { name: "Mention a Bot" });
+  await list.waitFor();
+  assert(await field.evaluate(node => document.activeElement === node));
+  await field.press("Escape");
+  await field.fill("");
   await field.pressSequentially("foo@bar.com");
   assert.equal(await field.inputValue(), "foo@bar.com");
   assert.equal(await list.count(), 0);
@@ -560,13 +559,13 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   await field.pressSequentially("@at");
   await list.waitFor();
   await field.press("Enter");
-  await page.locator("#mentions > summary").click();
-  await page.getByLabel("Handoff Bot").waitFor();
-  await field.click();
-  assert.equal(await page.locator("#mentions[open]").count(), 0);
-  await trigger.click();
-  assert(await page.getByRole("checkbox", { name: "Atlas" }).isChecked());
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByLabel("Handoff Bot").selectOption({ label: "Quill" });
+  await field.pressSequentially("@qu");
+  await field.press("Enter");
+  await button(page, "Remove mention of Atlas").waitFor();
+  assert.equal(await page.getByLabel("Handoff Bot").count(), 0);
+  await button(page, "Remove mention of Quill").click();
+  assert.equal(await page.getByLabel("Handoff Bot").inputValue(), "");
   assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
   await text(page, "Completed: Review the draft").waitFor();
@@ -1211,6 +1210,46 @@ scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app s
   await button(panel, "Connected apps").click();
   await catalogReady(dialog(page, "Connected apps"));
 }, { ...narrow, ...linked });
+
+scenario("98-archive-private", "Deletion confirms the selected target and preserves other drafts", async (page, { sdk, atlas }) => {
+  const action = name => page.getByRole("menuitem", { name, exact: true });
+  const choose = async (target, item, confirm) => {
+    await button(page, target).click({ button: "right" });
+    const dialog = page.waitForEvent("dialog");
+    const click = action(item).click();
+    const prompt = await dialog;
+    assert(prompt.message().includes(target));
+    if (confirm) await prompt.accept(); else await prompt.dismiss();
+    await click;
+  };
+  await message(page).fill("Keep this draft");
+  await select(page, "Quill");
+  await message(page).fill("Discard this draft");
+  await select(page, "Atlas");
+  const old = (await sdk.listConversations(atlas.id))[0].id;
+  await choose("Atlas", "Delete conversation", false);
+  assert.equal(await message(page).inputValue(), "Keep this draft");
+  await choose("Quill", "Delete Bot", true);
+  await button(page, "Quill").waitFor({ state: "detached" });
+  assert.equal(await message(page).inputValue(), "Keep this draft");
+  await choose("Atlas", "Delete conversation", true);
+  await page.waitForURL(url => !url.hash.includes(old));
+  await page.locator("#message-text:enabled").waitFor();
+  assert.equal(await message(page).inputValue(), "");
+  await assert.rejects(sdk.conversationChat(old), { status: 404 });
+  await choose("Atlas", "Delete Bot", true);
+  await text(page, "Start a conversation").waitFor();
+  assert.deepEqual(await sdk.listBots(), []);
+});
+
+scenario("99-archive-unavailable", "Older hosts and groups never offer private deletion", async page => {
+  for (const name of ["Atlas", "Editorial team"]) {
+    await button(page, name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New window" }).waitFor();
+    assert.equal(await page.getByRole("menuitem", { name: /Delete/ }).count(), 0);
+    await page.keyboard.press("Escape");
+  }
+}, { ...group, legacyArchive: true });
 
 scenario("92-conversation-menu", "Sidebar actions preserve selection and support keyboard, copy and window routes", async page => {
   const atlas = button(page, "Atlas");

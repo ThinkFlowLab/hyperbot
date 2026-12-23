@@ -288,8 +288,8 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .draft-starters button { min-height: 38px; border-radius: 22px; background: var(--paper); font-weight: 550; }
 .draft-starters button:hover { background: var(--soft); }
 #workspace:has(#message-text:is(:disabled, :not(:placeholder-shown))) .draft-starters,
-#workspace:has(#mentions) .draft-starters [data-cmd="members"],
-#workspace:not(:has(#mentions)) .draft-starters [data-cmd="pick-mentions"] { display: none; }
+#workspace:has(#mention-controls[data-bots]) .draft-starters [data-cmd="members"],
+#workspace:not(:has(#mention-controls[data-bots])) .draft-starters [data-cmd="pick-mentions"] { display: none; }
 .empty h2 { color: var(--ink); font-size: 1.13rem; }
 .empty .avatar { width: 49px; height: 49px; flex-basis: 49px; font-size: 1.2rem; }
 .run-card, .action-card {
@@ -344,11 +344,9 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .compact :is(#composer-files, #composer-quote) { grid-column: 1 / -1; }
 .compact #composer-quote { grid-row: 1; margin-bottom: 5px; }
 .compact #composer-files { grid-row: 2; }
-#composer.compact:has(#mentions) { grid-template-columns: auto auto minmax(0, 1fr) auto; }
 .compact #mention-controls { display: contents; }
 .compact .mention-preview { grid-column: 1 / -1; grid-row: 3; margin: 3px 4px 6px; }
 .compact #attach-files { grid-area: 4 / 1; }
-.compact #mentions { grid-area: 4 / 2; }
 .compact textarea { grid-area: 4 / -3; }
 .compact #send-message { grid-area: 4 / -2; padding: 0; }
 .composer:not(.compact) .composer-actions { padding-top: 4px; }
@@ -357,28 +355,18 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 #send-message { flex: none; white-space: nowrap; }
 .composer:not(.compact) .composer-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px; }
 #mention-controls { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .85rem; }
-.composer, #mentions { position: relative; }
-#mentions summary {
-  display: grid; place-items: center; list-style: none; width: 37px; height: 37px;
-  color: var(--nav-text); border-radius: 50%; cursor: pointer;
-}
-#mentions summary::-webkit-details-marker { display: none; }
-#composer:has(#mentions) #attach-files { border-color: transparent; background: transparent; }
-#composer:has(#mentions) #attach-files:hover, #mentions summary:hover, #mentions[open] summary { background: var(--accent-light); }
+.composer { position: relative; }
 .mention-list {
   margin: 0; min-width: 0; max-height: 48dvh; overflow: auto; position: absolute; left: 0;
   bottom: calc(100% + 10px); z-index: var(--z-popover); width: min(280px, calc(100vw - 80px)); padding: 7px;
   border: 1px solid var(--border); border-radius: 16px; background: var(--paper); box-shadow: 0 8px 26px var(--picker-shadow);
 }
-.mention-list legend { float: left; width: 100%; padding: 6px 9px 8px; color: var(--muted); font-weight: 600; font-size: .79rem; }
-.mention-list label, .mention-list [role="option"] {
+.mention-list [role="option"] {
   clear: both; display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; cursor: pointer; overflow-wrap: anywhere;
 }
 .mention-list .avatar { width: 26px; height: 26px; flex-basis: 26px; }
-.mention-list [aria-selected="true"], .mention-list label:has(input:checked) { background: var(--accent-light); font-weight: 600; }
-.mention-list :is(label:not(.handoff-select), [role="option"]):hover { background: var(--soft); }
-.mention-list input { margin: 0 0 0 auto; flex: none; width: 16px; height: 16px; accent-color: var(--user); }
-.mention-list button { width: 100%; margin-top: 8px; border-radius: 10px; }
+.mention-list [aria-selected="true"] { background: var(--accent-light); }
+.mention-list [role="option"]:hover { background: var(--soft); }
 .mention-preview { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; color: var(--mention); overflow-wrap: anywhere; }
 .mention-preview button { color: inherit; max-width: 100%; min-height: 28px; padding: 3px 10px; border-radius: 16px; font-size: .8rem; }
 .mention-preview button span { margin-left: 4px; }
@@ -1042,8 +1030,8 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
   .room-turn .message-content > time { line-height: 36px; }
 }
 .room-activity .run-card { color: var(--ink); }
-.mention-list .handoff-select { flex-wrap: wrap; justify-content: space-between; margin-top: 6px; border-top: 1px solid var(--border); border-radius: 0; color: var(--muted); }
-.mention-list .handoff-select select { max-width: 100%; }
+.mention-preview .handoff-select { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.mention-preview .handoff-select select { min-width: 0; max-width: 160px; }
 
 .nav-row { position: relative; }
 .nav-row .nav-item { padding-right: 32px; }

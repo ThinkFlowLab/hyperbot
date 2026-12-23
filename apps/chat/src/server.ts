@@ -118,6 +118,8 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       idempotencyKey: body.key, personalCapture: body.personalCapture, enabledTools,
     });
   });
+  app.delete<Id>("/api/bots/:id", ({ params, localClient }) => localClient.deleteBot(params.id));
+  app.delete<Id>("/api/conversations/:id", ({ params, localClient }) => localClient.deleteConversation(params.id));
   app.get("/api/logins", async ({ localClient }) => (await localClient.listVaultEntries()).filter(entry => entry.kind === "login"));
   app.post<WithBody<VaultInput>>("/api/logins", { bodyLimit: 16384 }, ({ body, localClient }) =>
     localClient.createVaultEntry({ kind: "login", capability: "computer_browser_fill_secret",
