@@ -114,9 +114,11 @@ export function lastAgentCall(db, runId) {
   if (!call) return "no_call";
   if (call.denied) return "denied";
   if (!call.status) return "unreported";
+  if (call.reason === "output_truncated") return "output_truncated";
   if (call.status === "known") return "measured";
   if (call.reason === "model returned no usage") return "missing_usage";
-  return /^model_(http_[45][0-9]{2}|timeout|transport)$/.test(call.reason) ? call.reason : "unknown";
+  return typeof call.reason === "string" && /^model_((http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)$/.test(call.reason)
+    ? call.reason : "unknown";
 }
 
 // Keep arguments inside SQLite. An exact repeated call is a diagnostic, not
