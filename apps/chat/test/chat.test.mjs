@@ -1538,6 +1538,13 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await message(page, "Open the computer");
   const takeover = page.getByRole("region", { name: "Computer takeover needed" });
+  const task = page.locator(".run-card").filter({ has: takeover });
+  await task.waitFor();
+  const computer = task.getByRole("button", { name: "Computer", exact: true });
+  assert.equal(await computer.isVisible(), false);
+  await task.getByLabel("Task details").click();
+  await computer.waitFor();
+  assert.equal(await computer.getAttribute("data-run"), await task.getAttribute("data-run-id"));
   await takeover.getByRole("button", { name: "Open computer and take over" }).click();
   const desktop = page.getByRole("dialog", { name: "Atlas's computer" });
   await desktop.getByRole("button", { name: "Take over", exact: true }).click();

@@ -1058,9 +1058,12 @@ scenario("83-answer-refresh", "A waiting answer keeps its draft and replays back
   await answer.blur();
   await text(page, "Completed: Background request").waitFor();
   assert.equal(await answer.inputValue(), "Still editing");
+  const firstDetails = page.locator(".run-card").filter({ has: answer }).getByLabel("Task details");
+  await firstDetails.focus();
   const { runs: [second] } = await post(quill, "Stream a report");
   const task = page.locator(`[data-run-id="${second.id}"]`);
   await text(task, "Drafting now").waitFor();
+  await firstDetails.and(page.locator(":focus")).waitFor();
   // Streaming can replace the entire card between resolving a locator and measuring it.
   await page.waitForFunction(id => {
     const node = document.querySelector(`[data-run-id="${CSS.escape(id)}"]`);

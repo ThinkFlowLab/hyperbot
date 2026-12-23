@@ -1428,6 +1428,8 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     : run.state === "running" ? formatActiveStepBadge(liveStep) : labels[run.state];
   const more = `
       ${has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
+      ${current.kind === "group" && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
+        ? desktopButton(run.botId, nameOf(run.botId), run.id, undefined, runAttempt(run)) : ""}
       ${owned && has("run-steering") && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
         ? `<button type="button" data-cmd="steer" data-id="${h(run.id)}">Add instruction</button>` : ""}
       ${owned && canStop(run) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop this task</button>` : ""}
@@ -1466,7 +1468,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
-        canPreview: has("artifact-preview") })).join("")}</section>`;
+        compactShare: true, canPreview: has("artifact-preview") })).join("")}</section>`;
 }
 
 function outputPreview(run: Run, botName?: string) {
@@ -1540,6 +1542,7 @@ function drawLog(current: Thread, forceScroll = false) {
   const anchor = !nearBottom && !forceScroll && [...log.querySelectorAll<HTMLElement>("[data-message-id]")]
     .find(node => node.getBoundingClientRect().bottom > top);
   const offset = anchor ? anchor.getBoundingClientRect().top : 0;
+  const focusedDetails = focused?.matches("details[data-sources] > summary") ? focused.parentElement?.dataset.sources : undefined;
   const focusKey = focused instanceof HTMLButtonElement ? { ...focused.dataset } : undefined;
   const openMenuState = captureOpenMessageMenu(log, focused);
   const expandedSources = new Set([...log.querySelectorAll<HTMLDetailsElement>("details[data-sources][open]")]
@@ -1555,6 +1558,9 @@ function drawLog(current: Thread, forceScroll = false) {
     ${recent || conversationStarters(current)}</div>`;
   for (const node of log.querySelectorAll<HTMLDetailsElement>("details[data-sources]")) {
     if (expandedSources.has(node.dataset.sources)) node.open = true;
+    if (focusedDetails && node.dataset.sources === focusedDetails) {
+      node.querySelector<HTMLElement>(":scope > summary")?.focus({ preventScroll: true });
+    }
   }
   if (forceScroll || nearBottom || oldHeight === 0) log.scrollTop = log.scrollHeight;
   else {

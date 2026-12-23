@@ -57,7 +57,7 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 With one active task, use the square stop button in the empty message box. Start typing to adjust the task or send a follow-up. If several tasks are active, open **Task details** on the one you want to stop.
 
-Open **Task details** (•••) beside a task for its trajectory, instructions and files when available. Group files stay private until you choose **Share with the group** under **File actions** (•••) or the Bot delivers them.
+Open **Task details** (•••) beside a task for its trajectory, computer, instructions and files when available. Group files stay private until you choose **Share with the group** under **File actions** (•••) or the Bot delivers them.
 
 In group chat, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
