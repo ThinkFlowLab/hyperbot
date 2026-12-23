@@ -201,6 +201,7 @@ memoryCapture(botId: string): Promise<{ enabled: boolean; }>;
 setMemoryCapture(botId: string, enabled: boolean): Promise<{ enabled: boolean; }>;
 listMemories(botId: string): Promise<Memory[]>;
 exportMemories(botId: string): Promise<Memory[]>;
+importMemories(botId: string, notes: readonly MemoryImportItem[]): Promise<MemoryImportResult>;
 addMemory(botId: string, text: string, settings?: MemorySettings & { sourceRunId?: string; groupId?: string; fact?: MemoryFact; }): Promise<Memory>;
 addExpiringMemory(botId: string, text: string, expiresAt: string): Promise<Memory>;
 updateMemory(botId: string, memoryId: string, edit: MemoryEdit & { sourceRunId?: string; fact?: MemoryFact; }): Promise<Memory>;

@@ -1,7 +1,7 @@
 import { inAudience } from "@hyperbot/memory";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { Memory, MemoryEdit, MemoryRevision, MemorySettings, MemorySource, MemoryVisibility } from "@hyperbot/contracts";
+import type { Memory, MemoryEdit, MemoryRevision, MemoryImportItem, MemoryImportResult, MemorySettings, MemorySource, MemoryVisibility } from "@hyperbot/contracts";
 import { isMemoryDeadline, memoryKeywordMatcher, type CapturedMemoryChange, type PortableMemoryStore, type StoredMemory } from "@hyperbot/core";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -123,6 +123,23 @@ export class SqliteMemories implements PortableMemoryStore {
     if (byId) return [byId];
     return this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND ${active} AND m.text = ? LIMIT 2`,
       botId, new Date().toISOString(), exactTextOrId).map(decode);
+  }
+
+  importMemories(botId: string, notes: MemoryImportItem[], source: MemorySource): MemoryImportResult {
+    return this.db.transaction(() => {
+      const keys = notes.map(note => captureDigest(note.text));
+      const pending = new Set(keys);
+      for (const note of this.iterateMemories(botId)) {
+        pending.delete(captureDigest(note.text));
+        if (!pending.size) break;
+      }
+      const result: MemoryImportResult = { imported: [], duplicates: [] };
+      notes.forEach((note, index) => {
+        if (pending.delete(keys[index]!)) result.imported.push(this.insert(botId, note.text, note, source));
+        else result.duplicates.push(index);
+      });
+      return result;
+    });
   }
 
   addMemory(botId: string, text: string, settings: MemorySettings = {}, source: MemorySource = manual): Memory {

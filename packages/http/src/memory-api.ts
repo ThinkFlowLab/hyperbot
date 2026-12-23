@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { MemoryFact, MemorySettings, MemorySource } from "@hyperbot/contracts";
+import type { MemoryFact, MemoryImportItem, MemorySettings, MemorySource } from "@hyperbot/contracts";
 import { isMemoryDeadline, type MemoryStore } from "@hyperbot/core";
 import { field, issue, value } from "./http.js";
 import type { RuntimeStore } from "@hyperbot/persistence";
@@ -106,6 +106,25 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     if (page === "invalid") return issue(reply, 400, "invalid_memory_cursor");
     if (page === "conflict") return issue(reply, 409, "memory_export_changed");
     return reply.header("Cache-Control", "no-store").send(page);
+  });
+
+  app.post<{ Params: BotParams }>("/v1/bots/:id/memories/import", async (request, reply) => {
+    const { id } = request.params;
+    if (!owner(request, id)) return issue(reply, 404, "bot_not_found");
+    if (!memories.importMemories) return issue(reply, 501, "memory_import_unavailable");
+    const notes = value(request.body, "notes");
+    if (!Array.isArray(notes) || !notes.length || notes.length > 100) return issue(reply, 400, "invalid_memory");
+    const rows: MemoryImportItem[] = [];
+    for (const note of notes) {
+      const text = field(note, "text", 1000);
+      const options = settings(note);
+      if (!text || !options || Object.keys(note).some(k => !["text", "tags", "pinned", "visibility"].includes(k))) {
+        return issue(reply, 400, "invalid_memory");
+      }
+      rows.push({ text, ...options });
+    }
+    const source: MemorySource = { kind: "manual", userId: request.principal.userId, runId: null, actionId: null };
+    return reply.header("Cache-Control", "no-store").send(memories.importMemories(id, rows, source));
   });
 
   app.post<{ Params: BotParams }>("/v1/bots/:id/memories", async (request, reply) => {
