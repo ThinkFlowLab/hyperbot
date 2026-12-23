@@ -9,7 +9,7 @@ import { persistenceServices } from "../packages/persistence/dist/ports.js";
 import { approvalReviewer } from "../packages/execution/dist/index.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
 
-async function setup(t, enabled = true, bind = false) {
+async function setup(t, enabled = true, bind = false, tool = "unit") {
   const store = new Store(":memory:");
   t.after(() => store.close());
   const bot = store.createBot("Builder", "Test");
@@ -20,7 +20,7 @@ async function setup(t, enabled = true, bind = false) {
     activate: host => host.provide(persistenceServices.store, store) }, ...enabled ? [approvalReviewer({
       current: () => model, audit: entry => entries.push(entry),
       rules: [{ tool: "danger", risk: "critical" }, { tool: "publish", risk: "high" },
-        { tool: "unit", botId: bot.id, appId, operation: "test", risk: "low", version: "1", parameters: {},
+        { tool, botId: bot.id, appId, operation: "test", risk: "low", version: "1", parameters: {},
           root: process.cwd(), files: ["package.json"] }],
     })] : []]);
   t.after(() => host.close());
@@ -200,4 +200,15 @@ test("an explicitly bound app plan is unavailable to the same owner outside that
   await setImmediate();
   assert.equal(bound().status, "approved");
   assert.equal(unrelated().status, "pending");
+});
+
+test("even an exact low-risk review rule cannot approve a browser login", async t => {
+  const name = "computer_browser_fill_secret";
+  const { host, park, entries, inputs } = await setup(t, true, false, name);
+  const action = park(name);
+  await setImmediate();
+  assert.equal(action().status, "pending");
+  assert.equal(host.require(approvalPlans).match(action().id), undefined);
+  assert.deepEqual(inputs, []);
+  assert.equal(entries[0].outcome, "manual");
 });

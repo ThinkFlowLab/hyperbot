@@ -35,6 +35,7 @@ export function approvalReviewer(options: Options): HyperbotPlugin {
     host.onDispose(async () => { unsubscribe(); control.abort(); await Promise.all(tasks); });
 
     function plan(action: ActionRequest) {
+      if (action.toolName === "computer_browser_fill_secret") return;
       const scope = store.toolScope(action.runId);
       if (!scope || scope.groupId || scope.triggerSource || scope.hostExecution
         || !store.access.isHuman(scope.userId) || !store.ownsBot(scope.botId, scope.userId)

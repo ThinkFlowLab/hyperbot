@@ -131,3 +131,61 @@ test("an interrupted live batch retains safe progress, never a partial score or 
     assert.doesNotMatch(await readFile(env.GITHUB_STEP_SUMMARY, "utf8"), /private/);
   }
 });
+
+test("LongMemEval cancels only the expired attempt and never trades a timeout for a score", async () => {
+  const { awaitMemoryRun } = await import("./support/long-memory.mjs");
+  const calls = [], totals = {};
+  const run = { id: "private", attempt: 2 };
+  for (const fail of [false, true]) {
+    const controller = new AbortController();
+    const client = {
+      async waitForRun(id, observe, signal) {
+        assert.equal(id, run.id);
+        observe({ type: "run.state_changed", state: "running" });
+        observe({ type: "run.output_changed", change: "sensitive" });
+        controller.abort(new DOMException("private", "TimeoutError"));
+        signal.throwIfAborted();
+      },
+      async cancelRun(...args) {
+        calls.push(args);
+        if (fail) throw Error("private");
+        return { state: "cancelled" };
+      },
+    };
+    await assert.rejects(awaitMemoryRun(client, run, totals, controller.signal), { name: "TimeoutError" });
+  }
+  assert.deepEqual(calls, [["private", 2], ["private", 2]]);
+  assert.deepEqual(totals, { output_cancelled: 1, output_unconfirmed: 1 });
+  const clean = { waitForRun: async () => run, cancelRun: () => assert.fail() };
+  assert.equal(await awaitMemoryRun(clean, run, totals), run);
+});
+
+test("an expired evaluation frees the only Worker slot for the next question", { timeout: 60000 }, async t => {
+  const { awaitMemoryRun } = await import("./support/long-memory.mjs");
+  const { launchStack } = await import("./support/process.mjs");
+  const { startFakeModel, modelReply } = await import("./support/openai.mjs");
+  const started = Promise.withResolvers(), closed = Promise.withResolvers();
+  let first = true;
+  const model = await startFakeModel(t, (body, response) => {
+    if (first) {
+      first = false;
+      response.once("close", closed.resolve);
+      started.resolve();
+      return;
+    }
+    modelReply(response, body, { role: "assistant", content: "Ready" }, { id: "next", model: "fixture" });
+  });
+  const { client } = await launchStack(t, { database: ":memory:", profile: "application",
+    model: { name: "fixture", url: model.url, key: "fixture" }, env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "1" } } });
+  const bot = await client.createBot("Guide", "Answer briefly.");
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Wait here", crypto.randomUUID());
+  await started.promise;
+  const deadlines = {};
+  await assert.rejects(awaitMemoryRun(client, run, deadlines, AbortSignal.timeout(250)), { name: "TimeoutError" });
+  assert.equal((await client.getRun(run.id)).state, "cancelled");
+  assert.deepEqual(Object.values(deadlines), [1]);
+  await closed.promise;
+  const next = await client.sendMessage(chat.id, "Continue now", crypto.randomUUID());
+  assert.equal((await awaitMemoryRun(client, next, deadlines, AbortSignal.timeout(12000))).state, "succeeded");
+});

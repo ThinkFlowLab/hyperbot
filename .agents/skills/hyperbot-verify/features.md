@@ -27,7 +27,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Memory keyword variants | `node --test tests/memory-quality.test.mjs tests/memory.test.mjs` | Check adjective queries against native BM25, ambiguous nouns and identifiers. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Exclude the whole steered run, stale retries and quote replies. Capture the next eligible private owner request. |
 | Memory helper routing | `.venv/bin/python tests/support/worker-stream.test.py` | Check Flash thinking settings for both trusted endpoints, exact output and previous checkpoint formats. |
-| LongMemEval judge | `node --test tests/memory-cases.test.mjs` | Require a visible verdict, count only safe failure categories and reject truncated completions. |
+| LongMemEval judge | `node --test tests/memory-cases.test.mjs` | Check deadline cancellation and attempt isolation, require a visible verdict, count only safe failure categories and reject truncated completions. |
 | Bot memory quality | `node --test tests/memory*.test.mjs tests/owner-memory.test.mjs apps/chat/test/private-settings.test.mjs` | Verify expiry, audience, edit conflicts, opt-out, idle capture and time-filtered history. Trusted integration Nightly runs the [200-case evaluation](../../../docs/memory-evaluation.md). |
 | Chat memory import | `node --test apps/chat/test/private-settings.test.mjs` | Preview inert bullets and exports, edit long notes, and save selected notes only. |
 | Bot settings | `pnpm test:chat` | Cases 39–41 and 78 cover avatar changes, tool switch layout, status filters, failed saves, counts and memory editor visibility. |
@@ -118,6 +118,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
 | Login grant preview | `node --test tests/local-vault.test.mjs` | Check exact field, principal, grant and revision without updating usage during approval. |
 | Login authorization | `node --test tests/desktop-login.test.mjs` | Check private action scope, denial, rotation and backend errors. |
+| Login approval flow | `node --test tests/computers.test.mjs tests/approval-review.test.mjs` | Check manual review despite a matching low-risk rule, SDK cards, same-user app denial, stale approvals and Worker and event isolation. |
 | Optional credential vault | `node --test tests/{vault-api,local-vault,credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, stale writes, rebinding, expiry and safe output across rotation. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
@@ -142,7 +143,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Shared Chat events | `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs` | All tabs joining existing channels reach Connected, share one stream and survive leader changes. |
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
-| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, lazy search, exact approvals and revocation. |
+| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, ranked keyword and exact slug search, partial matches without write authorization, exact approvals and revocation. |
 | Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` and `node --test --test-name-pattern=HX-32 apps/chat/test/advanced-product-automation.e2e.mjs` | Check wrong-target rejection before approval, revocation of pending writes, exact catalog results, schema mismatch and failures before and after dispatch. |
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
@@ -152,6 +153,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Desktop keyboard | `node --test apps/chat/test/desktop-keys.test.mjs` after building Chat | Check watch mode, focused takeover, Alt exit, and form dialogs. |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
 | Mention keyboard navigation | Run Chat scenario 50 and the steering test | Check email input, IME, arrows, Escape, Tab, handoff and the active-task cue. |
+| GAIA browser delivery | `node --test --test-name-pattern="official delivery" apps/chat/test/gaia.test.mjs` | Require one exact visible final reply after refresh. Exclude provisional, deleted and hidden replies. |
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |
 | GAIA webpage extracts | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Match clipped inline reads to the first successful batch reread in the same run. Preserve counts only and reject impossible totals. |
 | GAIA read diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Split cache reuse, source failures and explicit rereads. Omit private data and leave inconsistent counts blank. |
@@ -159,7 +161,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Chat preferences | Run browser scenarios 90–91, `apps/chat/test/{workspace,trajectory}.test.mjs` and `apps/chat/test/style-guards.test.mjs` | Check system theme changes, contrast, keyboard shortcuts, reload, aligned section labels and stable mobile navigation when switching sections. |
 | Chat navigation | Run browser scenarios 85–87 and `apps/chat/test/sse-multiplexing.test.mjs` | Check background results, failures, focused tab and private versus group action indicators. |
 | GAIA search diagnostics | `node --test tests/gaia-run-evidence.test.mjs`, `python3 tests/support/gaia-official.test.py` | Reconcile DSH and JSON outcomes with completed calls. Separate partial evidence from repeats and keep private sources out of exports. |
-| GAIA | `node --test tests/live-dependencies.test.mjs` for separate inference and search credentials, then `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
+| GAIA | `node --test tests/live-dependencies.test.mjs` for the live desktop job budget and separate inference and search credentials, then `pnpm test:gaia` for deterministic fixtures | Separate [official evaluation](../../../docs/benchmarks/gaia-2023/README.md) first pass and retry reports |
 | GAIA sandbox diagnostics | `node --test tests/gaia-run-evidence.test.mjs` and `python3 tests/support/gaia-official.test.py` | Reconcile completed calls with exit codes and fixed failure categories. Verify redaction and blank legacy fields. |
 | GAIA failure diagnostics | `node --test tests/usage.test.mjs tests/gaia-run-evidence.test.mjs`, `python tests/support/worker-stream.test.py`, `python tests/support/gaia-official.test.py` | Provider rejection and stream errors, context overflow, truncation, last Agent call scope and redacted totals |
 | GAIA route changes | `python3 tests/support/check-gaia-gate.test.py` | Report settings drift independently of missing usage and offer complete redacted candidates only. |

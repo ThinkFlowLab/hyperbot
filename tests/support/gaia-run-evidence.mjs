@@ -8,14 +8,29 @@ const unavailable = new Set(["unavailable", "invalid_url", "missing_credentials"
 
 // Markdown paragraphs have no blank line in textContent. Compare what
 // Chromium displays, without rewriting the answer passed to the scorer.
-export async function verifyOfficialReply(page, run) {
-  const reply = page.locator(`[data-run-anchor="${run.id}"] .line.answer .message-text:not([data-stream-output])`).first();
+export async function officialDelivery(page, run, timeout = 7_000) {
+  const expected = run.output?.trim();
+  if (!expected) return "empty";
+  const replies = page.locator(`[data-run-anchor="${run.id}"] .line.answer .message-text`
+    + ":not([data-stream-output]):not([data-pending-reply]):not([data-deleted-reply]):visible");
+  const until = performance.now() + timeout;
+  let outcome = "missing";
   try {
-    await reply.waitFor({ state: "visible", timeout: 7_000 });
-    return (await reply.innerText({ timeout: 7_000 })).trim() === run.output?.trim();
+    do {
+      // The SDK can finish before Chat replaces its last progress render.
+      const texts = await replies.evaluateAll(nodes => nodes.map(node => node.innerText.trim()));
+      if (texts.length === 1 && texts[0] === expected) return "verified";
+      if (texts.length) outcome = texts.length > 1 ? "ambiguous" : "mismatch";
+      await sleep(75);
+    } while (performance.now() < until);
+    return outcome;
   } catch {
-    return false;
+    return "unavailable";
   }
+}
+
+export async function verifyOfficialReply(page, run, timeout) {
+  return await officialDelivery(page, run, timeout) === "verified";
 }
 
 export function officialAttemptDirectory(root, attempt = "1") {
