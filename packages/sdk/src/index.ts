@@ -365,6 +365,10 @@ export class HyperbotClient {
     return this.request(`/v1/groups/${encodeURIComponent(groupId)}/chat${query.size ? `?${query}` : ""}`);
   }
 
+  listBotArtifacts(botId: string): Promise<Artifact[]> {
+    return this.request(`/v1/bots/${encodeURIComponent(botId)}/artifacts`);
+  }
+
   listGroupArtifacts(groupId: string): Promise<Artifact[]> {
     return this.request(`/v1/groups/${encodeURIComponent(groupId)}/artifacts`);
   }

@@ -94,6 +94,7 @@ deleteGroupDecision(groupId: string, decisionId: string, expectedVersion: number
 listGroupMessages(groupId: string, after?: string): Promise<GroupMessage[]>;
 groupRunContext(groupId: string, runId: string): Promise<GroupRunContext>;
 groupChat(groupId: string, before?: string, options?: { includePendingDeliveries?: boolean; }): Promise<GroupChatPage>;
+listBotArtifacts(botId: string): Promise<Artifact[]>;
 listGroupArtifacts(groupId: string): Promise<Artifact[]>;
 postGroupMessage(groupId: string, message: GroupMessageInput, key: string): Promise<GroupDispatch>;
 ```

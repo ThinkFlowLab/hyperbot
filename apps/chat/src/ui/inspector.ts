@@ -1,0 +1,239 @@
+import type { ApplicationRegistration, Artifact, Bot, BotComputer, BotShare, Group, WorkspaceMember } from "@hyperbot/contracts";
+import { $, api, avatar, controls, errorMessage, h, noticeError, segment, time } from "@hyperbot/local-app/view";
+import { automations } from "./automation-settings.js";
+import { botAvatarUrl, connections } from "./settings.js";
+
+export interface InspectorHost {
+  bot(): Bot | undefined;
+  features: readonly string[];
+  bots(): Bot[];
+  groups(): Group[];
+  automationActions(): Parameters<typeof automations>[3];
+  canConnect(): boolean;
+  fileLink(file: Artifact): string;
+  reference(file: Artifact): void;
+  saved(bot: Bot): void;
+}
+
+const key = "hyperbot.chat.bot-inspector";
+const read = (name: string) => { try { return JSON.parse(localStorage.getItem(name) ?? "null"); } catch { return null; } };
+const write = (name: string, value: unknown) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* Preferences are optional. */ } };
+const narrow = () => matchMedia("(max-width: 900px)").matches;
+const status = (error: unknown) => (error as { status?: number })?.status;
+let host: InspectorHost;
+let open = false;
+let tab: "activity" | "library" = "activity";
+let shownBot = "";
+let version = 0;
+
+export const inspectorWanted = () => { const saved = read(key); return typeof saved === "boolean" ? saved : !narrow(); };
+
+export function inspectorButton(shared: boolean) {
+  return shared ? "" : `<button type="button" data-inspector-toggle aria-controls="bot-inspector" aria-expanded="${open}"
+    title="Bot details" aria-label="Bot details">${open ? "Hide details" : "Details"}</button>`;
+}
+
+function setOpen(next: boolean, persist = true) {
+  open = next;
+  if (persist) write(key, next);
+  const panel = document.querySelector<HTMLElement>("#bot-inspector");
+  if (panel) panel.hidden = !next;
+  for (const button of document.querySelectorAll("[data-inspector-toggle]")) {
+    button.setAttribute("aria-expanded", String(next));
+    button.textContent = next ? "Hide details" : "Details";
+  }
+  if (next) void load();
+}
+
+export const toggleInspector = () => setOpen(!open);
+
+const computerLabels: Record<BotComputer["state"], string> = {
+  disabled: "Desktop disabled", sleeping: "Sleeping", starting: "Starting", ready: "Ready",
+  agent: "Bot in control", takeover: "Human takeover", fault: "Temporarily unavailable",
+};
+
+export function mountInspector(next: InspectorHost, botId: string | undefined) {
+  host = next;
+  if (!botId) { open = false; return; }
+  const workspace = $("#workspace");
+  const body = document.createElement("div");
+  body.className = "workspace-body";
+  while (workspace.firstChild) body.append(workspace.firstChild);
+  workspace.append(body);
+  const panel = document.createElement("aside");
+  panel.id = "bot-inspector";
+  panel.setAttribute("aria-label", "Bot details");
+  body.append(panel);
+  panel.addEventListener("click", (event) => void onClick(event));
+  if (shownBot !== botId) { tab = "activity"; shownBot = botId; }
+  setOpen(inspectorWanted(), false);
+}
+
+async function load() {
+  const bot = host.bot();
+  const panel = document.querySelector<HTMLElement>("#bot-inspector");
+  if (!bot || !panel || panel.hidden) return;
+  const current = ++version;
+  panel.innerHTML = `<header class="inspector-heading">${avatar(bot.name, "bot", botAvatarUrl(bot))}<h2 title="${h(bot.name)}">${h(bot.name)}</h2>
+      <button type="button" class="icon-button" data-cmd="bot-settings" aria-label="Bot settings" title="Bot settings">⚙</button>
+      <button type="button" class="icon-button" data-inspector-close aria-label="Close Bot details">×</button></header>
+    <section class="inspector-section"><h3>About</h3><p class="inspector-about" data-about>${h(bot.instructions) || '<span class="muted">No description yet.</span>'}</p>
+      <button type="button" data-about-edit aria-label="Edit about">Edit</button></section>
+    <section class="inspector-section" data-suggested></section>
+    ${host.features.includes("bot-computer") ? '<section class="inspector-section" data-computer><h3>Computer</h3><p class="muted">Checking status…</p></section>' : ""}
+    <div class="inspector-tabs" role="tablist"><button type="button" role="tab" data-tab="activity">Activity</button>
+      <button type="button" role="tab" data-tab="library">Library</button></div>
+    <div class="inspector-tab" data-tab-body role="tabpanel"><p class="muted">Loading…</p></div>`;
+  drawSuggested(panel, bot);
+  if (host.features.includes("bot-computer")) void loadComputer(panel, bot, current);
+  await loadTab(panel, bot, current);
+}
+
+function drawSuggested(panel: HTMLElement, bot: Bot) {
+  const box = $("[data-suggested]", panel);
+  const hidden: string[] = read(`${key}.hidden.${bot.id}`) ?? [];
+  const cards = [
+    ...(host.features.includes("schedules") || host.features.includes("webhooks") ? [["routine", "Create a routine", "Schedule recurring work for this Bot."]] : []),
+    ...(host.canConnect() ? [["connect", "Connect an app", "Let this Bot use your connected apps."]] : []),
+  ].filter(([id]) => !hidden.includes(id!));
+  box.hidden = !cards.length;
+  box.innerHTML = cards.length ? `<h3>Suggested</h3>${cards.map(([id, title, text]) => `<div class="inspector-card">
+    <strong>${title}</strong><p class="muted">${text}</p><div class="actions"><button type="button" data-suggest-open="${id}">Open</button>
+    <button type="button" data-suggest-hide="${id}" aria-label="Hide ${title}">Hide</button></div></div>`).join("")}` : "";
+}
+
+async function loadComputer(panel: HTMLElement, bot: Bot, current: number) {
+  const box = panel.querySelector<HTMLElement>("[data-computer]");
+  if (!box) return;
+  try {
+    const computer = await api<BotComputer>(`/api/bots/${segment(bot.id)}/computer`);
+    if (current !== version || !box.isConnected) return;
+    const live = ["ready", "agent", "takeover"].includes(computer.state) && !computer.requiresLeaseForFrame;
+    box.innerHTML = `<h3>Computer</h3><button type="button" class="inspector-computer" data-cmd="desktop" data-id="${h(bot.id)}" data-name="${h(bot.name)}">
+      ${live ? `<img src="/api/bots/${segment(bot.id)}/computer/frame" alt="" loading="lazy">` : '<span class="inspector-asleep" aria-hidden="true">☾</span>'}
+      <span>${h(computerLabels[computer.state] ?? computer.state)}</span></button>`;
+    const image = box.querySelector("img");
+    if (image) image.onerror = () => { image.outerHTML = '<span class="inspector-asleep" aria-hidden="true">▣</span>'; };
+  } catch (error) {
+    if (current === version && box.isConnected) box.innerHTML = `<h3>Computer</h3><p class="muted">${h(errorMessage(error))}</p>`;
+  }
+}
+
+async function loadTab(panel: HTMLElement, bot: Bot, current: number) {
+  for (const button of panel.querySelectorAll<HTMLElement>("[data-tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === tab));
+  const body = $("[data-tab-body]", panel);
+  body.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    if (tab === "activity") {
+      const tasks = await api<{ id: string; state: string; title: string; open: boolean }[]>(`/api/bots/${segment(bot.id)}/recent-work`);
+      if (current !== version || !body.isConnected) return;
+      body.innerHTML = tasks.length ? `<ul class="inspector-list">${tasks.map((task) => `<li><button type="button" data-cmd="open-action" data-id="${h(task.id)}">
+        <span class="status">${task.open ? "Unfinished" : h(task.state)}</span> ${h(task.title)}</button></li>`).join("")}</ul>`
+        : '<p class="panel-empty">No recent activity yet.</p>';
+    } else {
+      const files = await api<Artifact[]>(`/api/bots/${segment(bot.id)}/artifacts`);
+      if (current !== version || !body.isConnected) return;
+      body.innerHTML = files.length ? `<ul class="inspector-list">${files.map((file) => `<li>${host.fileLink(file)}
+        <small class="muted">${h(time(file.createdAt))}</small></li>`).join("")}</ul>` : '<p class="panel-empty">No files in this Bot\'s private chats yet.</p>';
+      body.dataset.files = JSON.stringify(files);
+    }
+  } catch (error) {
+    if (current === version && body.isConnected) body.innerHTML = `<p class="panel-empty">${h(errorMessage(error))}</p>`;
+  }
+}
+
+function editAbout(panel: HTMLElement, bot: Bot) {
+  const section = panel.querySelector<HTMLElement>("[data-about]")!.parentElement!;
+  section.innerHTML = `<h3>About</h3><form data-about-form><textarea name="instructions" rows="5" maxlength="4000" aria-label="About this Bot">${h(bot.instructions)}</textarea>
+    <div class="actions"><button class="primary" type="submit">Save</button><button type="button" data-about-cancel>Cancel</button></div>
+    <p class="inspector-error" role="alert" hidden></p></form>`;
+  const form = $("form", section);
+  $<HTMLTextAreaElement>("textarea", form).focus();
+  form.querySelector<HTMLButtonElement>("[data-about-cancel]")!.onclick = () => void load();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const instructions = $<HTMLTextAreaElement>("textarea", form).value.trim();
+    const error = $(".inspector-error", form);
+    error.hidden = true;
+    if (!instructions) { error.hidden = false; error.textContent = "About cannot be empty."; return; }
+    try {
+      host.saved(await api<Bot>(`/api/bots/${segment(bot.id)}`, { instructions, expectedVersion: bot.profileVersion }, "PATCH"));
+      if (host.bot()?.id === bot.id) void load();
+    } catch (failure) {
+      error.hidden = false;
+      error.textContent = status(failure) === 409 ? "This Bot changed elsewhere. Reload the details and try again." : errorMessage(failure);
+      if (status(failure) === 409) {
+        try { host.saved(await api<Bot>(`/api/bots/${segment(bot.id)}`)); } catch { /* Keep the conflict message. */ }
+      }
+    }
+  };
+}
+
+async function onClick(event: Event) {
+  const target = event.target instanceof Element ? event.target.closest<HTMLElement>("button") : null;
+  const panel = document.querySelector<HTMLElement>("#bot-inspector");
+  const bot = host.bot();
+  if (!target || !panel || !bot) return;
+  if (target.hasAttribute("data-inspector-close")) return setOpen(false);
+  if (target.dataset.tab === "activity" || target.dataset.tab === "library") {
+    tab = target.dataset.tab;
+    return void loadTab(panel, bot, ++version);
+  }
+  if (target.hasAttribute("data-about-edit")) return editAbout(panel, bot);
+  const hide = target.dataset.suggestHide;
+  if (hide) {
+    const name = `${key}.hidden.${bot.id}`;
+    write(name, [...new Set([...(read(name) ?? []), hide])]);
+    return drawSuggested(panel, bot);
+  }
+  const suggest = target.dataset.suggestOpen;
+  if (suggest === "routine") return void automations(host.bots(), host.groups(), host.features, host.automationActions(), undefined, undefined, bot.id);
+  if (suggest === "connect") return connections(host.bots(), host.groups(), bot.id, host.canConnect());
+  const reference = target.dataset.cmd === "reference-artifact" ? target.dataset.id : undefined;
+  if (reference) {
+    const files = JSON.parse($("[data-tab-body]", panel).dataset.files ?? "[]") as Artifact[];
+    const file = files.find(({ id }) => id === reference);
+    if (file) host.reference(file);
+  }
+}
+
+export async function shareBot(bot: Bot) {
+  const dialog = controls(`Share ${bot.name}`, '<div class="sheet-body" data-share-body><p role="status">Loading shares…</p></div>');
+  const body = $("[data-share-body]", dialog);
+  const path = `/api/bots/${segment(bot.id)}/shares`;
+  try {
+    const [shares, team] = await Promise.all([api<BotShare[]>(path),
+      api<{ members: WorkspaceMember[]; apps: ApplicationRegistration[] }>("/api/workspace")]);
+    const members = team.members.filter(({ kind }) => kind === "user");
+    const name = (id: string) => members.find((member) => member.id === id)?.name ?? id;
+    const app = (id: string) => team.apps.find((item) => item.id === id)?.name ?? id;
+    body.innerHTML = `${shares.length ? `<ul class="settings-list panel-list">${shares.map((share) => `<li><span>${h(name(share.userId))} · ${h(app(share.applicationId))}</span>
+        <button type="button" data-revoke="${h(share.id)}" aria-label="Revoke share with ${h(name(share.userId))}">Revoke</button></li>`).join("")}</ul>`
+      : '<p class="panel-empty">This Bot is not shared yet.</p>'}
+      <form id="share-bot" class="inline-form"><label>Person <select name="userId" required>${members.map((member) =>
+        `<option value="${h(member.id)}">${h(member.name)}</option>`).join("")}</select></label>
+        <label>App <select name="applicationId" required>${team.apps.map((item) => `<option value="${h(item.id)}">${h(item.name)}</option>`).join("")}</select></label>
+        <button class="primary" type="submit" ${members.length && team.apps.length ? "" : "disabled"}>Share</button></form>
+      <p class="inspector-error" role="alert" hidden></p>`;
+    for (const button of body.querySelectorAll<HTMLButtonElement>("[data-revoke]")) button.onclick = async () => {
+      button.disabled = true;
+      try { await api(`${path}/${segment(button.dataset.revoke!)}`, undefined, "DELETE"); await shareBot(bot); }
+      catch (error) { noticeError(error); button.disabled = false; }
+    };
+    $<HTMLFormElement>("form", body).onsubmit = async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target as HTMLFormElement);
+      try {
+        await api(path, { userId: String(data.get("userId")), applicationId: String(data.get("applicationId")) });
+        dialog.close();
+        await shareBot(bot);
+      } catch (error) {
+        const failure = $(".inspector-error", body);
+        failure.hidden = false;
+        failure.textContent = errorMessage(error);
+      }
+    };
+  } catch (error) {
+    body.innerHTML = `<p role="alert">${h(errorMessage(error))}</p>`;
+  }
+}

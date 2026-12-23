@@ -51,7 +51,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Actions | `GET /v1/actions/inbox`, `POST /v1/actions/:id/resolve` | `listActions`, `actionInbox`, `resolveAction` |
 | Schedules | `GET/POST /v1/schedules`, `PATCH/DELETE /v1/schedules/:id`, `PUT /v1/schedules/:id/state`, `POST /v1/schedules/:id/run` | `listSchedules`, `createSchedule`, `updateSchedule`, `deleteSchedule`, `setScheduleEnabled`, `scheduleHistory`, `runScheduleNow` |
 | Schedule checks | `POST /v1/schedules/:id/check/test` previews `{ reads: string[] }`. `PUT /v1/schedules/:id/check` requires `approved: true` and an array of reads or `null` to remove. Requires the owning human and application. The schedule list includes optional `check.available` and `check.configured` counters. |
-| Files and delivery | `POST /v1/artifacts/uploads`, `GET /v1/artifacts/:id/image`, `/download`, `GET /v1/runs/:id/artifacts`, `/deliveries` | `uploadArtifact`, `artifactImage`, `downloadArtifact`, `listArtifacts`, `publishArtifact`, `retryResultDelivery` |
+| Files and delivery | `POST /v1/artifacts/uploads`, `GET /v1/artifacts/:id/image`, `/download`, `GET /v1/runs/:id/artifacts`, `/deliveries`, `GET /v1/bots/:id/artifacts` (owner only; files produced in or uploaded to the Bot's private chats) | `uploadArtifact`, `artifactImage`, `downloadArtifact`, `listArtifacts`, `listBotArtifacts`, `publishArtifact`, `retryResultDelivery` |
 
 ### Connected app catalog
 

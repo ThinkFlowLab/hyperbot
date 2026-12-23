@@ -20,6 +20,7 @@ import { botAvatarUrl, botSettings, toolTitle, connections, loadConnectorCatalog
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
 import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
 import { formatActiveStepBadge, formatActiveStepMeta, showTrajectory } from "./trajectory.js";
+import { inspectorButton, mountInspector, shareBot, toggleInspector } from "./inspector.js";
 import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOptions, configureEventStream, controls, errorMessage, formValues, h, isDone, labels, mergeRunPreview, notice, noticeError, observeEvents,
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
@@ -720,6 +721,13 @@ function drawWorkspace(current: Thread) {
         </div>
       </div></form></footer>`;
   drawHeader(current);
+  const bot = current.kind === "bot" && !overview.bots.find(({ id }) => id === current.id)?.shared;
+  mountInspector({
+    bot: () => overview.bots.find(({ id }) => id === current.id), features: overview.features, bots: ownedBots,
+    groups: () => overview.groups, automationActions: automationActions, canConnect: canOpenApps,
+    fileLink: (file) => fileLink(file, has("artifact-uploads")), saved: profileChanged,
+    reference: (file) => { if (thread === current && referenceArtifact(current, file)) $("#message-text").focus(); },
+  }, bot ? current.id : undefined);
   const composer = $<HTMLFormElement>("#composer");
   const input = $<HTMLTextAreaElement>("#message-text");
   async function runComposerOperation(operation: () => Promise<void>) {
@@ -834,7 +842,9 @@ function drawHeader(current: Thread) {
     : `${history ? `<select id="conversation-picker" aria-label="Private chat history">${history}</select>` : ""}
       <button type="button" data-cmd="new-conversation"${current.conversationId ? "" : " disabled"}>New conversation</button>
       ${!shared && has("bot-computer") ? desktopButton(current.id, current.name) : ""}
-      ${shared ? '<span class="status">Shared Bot</span>' : '<button type="button" data-cmd="bot-settings">Settings</button>'}`;
+      ${shared ? '<span class="status">Shared Bot</span>' : '<button type="button" data-cmd="bot-settings">Settings</button>'}
+      ${!shared && has("workspace-admin") ? '<button type="button" data-share-bot>Share</button>' : ""}
+      ${inspectorButton(!!shared)}`;
   if (workspaceHeaders.get(node) === markup) return;
   workspaceHeaders.set(node, markup);
   node.innerHTML = markup;
@@ -2231,6 +2241,60 @@ async function refreshActions() {
   if (thread?.kind === "bot") await refreshPrivate(thread);
 }
 
+function automationActions(): Parameters<typeof automations>[3] {
+  return {
+      async createConnectorTrigger(spec, reload) {
+        const pending = has("connector-trigger-creation-idempotency")
+          ? await pendingDispatches.prepare([overview.user.id, "create-connector-trigger", spec]) : undefined;
+        await api("/api/connector-triggers", { ...spec, key: pending?.key });
+        await reload();
+        if (pending) pendingDispatches.complete(pending);
+      },
+      async createWebhook(spec, reveal) {
+        const pending = has("webhook-creation-idempotency")
+          ? await pendingDispatches.prepare([overview.user.id, "create-webhook", spec]) : undefined;
+        const registration = await api<WebhookCreation>("/api/webhooks", { ...spec, key: pending?.key });
+        await reveal(registration);
+        if (pending) pendingDispatches.complete(pending);
+      },
+      async createSchedule(spec, reload) {
+        const pending = has("schedule-creation-idempotency")
+          ? await pendingDispatches.prepare([overview.user.id, "create-schedule", spec]) : undefined;
+        await api("/api/schedules", { ...spec, key: pending?.key });
+        await reload();
+        if (pending) pendingDispatches.complete(pending);
+      },
+      async updateSchedule(scheduleId, edit, reload) {
+        const pending = await pendingDispatches.prepare([overview.user.id, "update-schedule", scheduleId, edit]);
+        await api(`/api/schedules/${segment(scheduleId)}`, { ...edit, key: pending.key }, "PATCH");
+        await reload();
+        pendingDispatches.complete(pending);
+      },
+      async deleteSchedule(scheduleId, reload) {
+        const pending = await pendingDispatches.prepare([overview.user.id, "delete-schedule", scheduleId]);
+        await api(`/api/schedules/${segment(scheduleId)}?key=${encodeURIComponent(pending.key)}`, undefined, "DELETE");
+        await reload();
+        pendingDispatches.complete(pending);
+      },
+      async setupScheduleInChat(botId, prompt) {
+        await select({ kind: "bot", id: botId }, "push");
+        if (thread?.kind === "bot" && thread.id === botId) {
+          const field = $<HTMLTextAreaElement>("#message-text");
+          field.value = prompt;
+          saveDraft(thread, prompt);
+          updateSendButton(thread);
+          field.focus();
+        }
+      },
+      async runSchedule(scheduleId) {
+        const pending = await pendingDispatches.prepare([overview.user.id, "schedule-run", scheduleId]);
+        const receipt = await api<ScheduleOccurrence>(`/api/schedules/${segment(scheduleId)}/run`, { key: pending.key });
+        pendingDispatches.complete(pending);
+        return receipt;
+      },
+  };
+}
+
 async function perform(button: HTMLButtonElement) {
   const { cmd, id = "" } = button.dataset;
   const current = thread;
@@ -2365,57 +2429,7 @@ async function perform(button: HTMLButtonElement) {
       focusRunId: id,
       botNameOf: nameOf,
     });
-    case "automations": return automations(ownedBots(), overview.groups, overview.features, {
-      async createConnectorTrigger(spec, reload) {
-        const pending = has("connector-trigger-creation-idempotency")
-          ? await pendingDispatches.prepare([overview.user.id, "create-connector-trigger", spec]) : undefined;
-        await api("/api/connector-triggers", { ...spec, key: pending?.key });
-        await reload();
-        if (pending) pendingDispatches.complete(pending);
-      },
-      async createWebhook(spec, reveal) {
-        const pending = has("webhook-creation-idempotency")
-          ? await pendingDispatches.prepare([overview.user.id, "create-webhook", spec]) : undefined;
-        const registration = await api<WebhookCreation>("/api/webhooks", { ...spec, key: pending?.key });
-        await reveal(registration);
-        if (pending) pendingDispatches.complete(pending);
-      },
-      async createSchedule(spec, reload) {
-        const pending = has("schedule-creation-idempotency")
-          ? await pendingDispatches.prepare([overview.user.id, "create-schedule", spec]) : undefined;
-        await api("/api/schedules", { ...spec, key: pending?.key });
-        await reload();
-        if (pending) pendingDispatches.complete(pending);
-      },
-      async updateSchedule(scheduleId, edit, reload) {
-        const pending = await pendingDispatches.prepare([overview.user.id, "update-schedule", scheduleId, edit]);
-        await api(`/api/schedules/${segment(scheduleId)}`, { ...edit, key: pending.key }, "PATCH");
-        await reload();
-        pendingDispatches.complete(pending);
-      },
-      async deleteSchedule(scheduleId, reload) {
-        const pending = await pendingDispatches.prepare([overview.user.id, "delete-schedule", scheduleId]);
-        await api(`/api/schedules/${segment(scheduleId)}?key=${encodeURIComponent(pending.key)}`, undefined, "DELETE");
-        await reload();
-        pendingDispatches.complete(pending);
-      },
-      async setupScheduleInChat(botId, prompt) {
-        await select({ kind: "bot", id: botId }, "push");
-        if (thread?.kind === "bot" && thread.id === botId) {
-          const field = $<HTMLTextAreaElement>("#message-text");
-          field.value = prompt;
-          saveDraft(thread, prompt);
-          updateSendButton(thread);
-          field.focus();
-        }
-      },
-      async runSchedule(scheduleId) {
-        const pending = await pendingDispatches.prepare([overview.user.id, "schedule-run", scheduleId]);
-        const receipt = await api<ScheduleOccurrence>(`/api/schedules/${segment(scheduleId)}/run`, { key: pending.key });
-        pendingDispatches.complete(pending);
-        return receipt;
-      },
-    }, undefined, undefined, current?.kind === "bot" ? current.id : undefined);
+    case "automations": return automations(ownedBots(), overview.groups, overview.features, automationActions(), undefined, undefined, current?.kind === "bot" ? current.id : undefined);
     case "connections": {
       const dialog = $<HTMLDialogElement>("#sheet");
       const settings = button.closest<HTMLElement>("[data-bot-settings]");
@@ -3004,6 +3018,14 @@ document.addEventListener("keydown", (event) => {
     void copyTextWithNotice(displayedMessageText(thread, content.dataset.messageId!), "Copied message text.");
   }
 }, true);
+
+document.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("[data-inspector-toggle]")) return toggleInspector();
+  const share = target?.closest<HTMLButtonElement>("[data-share-bot]");
+  const bot = share && thread?.kind === "bot" ? overview.bots.find(({ id }) => id === thread!.id) : undefined;
+  if (bot) void shareBot(bot).catch(noticeError);
+});
 
 document.addEventListener("click", (event) => {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-cmd]") : null;

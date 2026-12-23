@@ -30,6 +30,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/navigation-menu.js": [new URL("./ui/navigation-menu.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/usage.js": [new URL("./ui/usage.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/trajectory.js": [new URL("./ui/trajectory.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/inspector.js": [new URL("./ui/inspector.js", import.meta.url), "text/javascript; charset=utf-8"],
   });
 
   app.get<{ Querystring: UsageQuery }>("/api/usage", ({ query, localClient }) => localClient.usage(query));
@@ -136,6 +137,15 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   app.get<Id>("/api/bots/:id", ({ params, localClient: client }) => client.getBot(params.id));
   app.get("/api/models", ({ localClient: client }) => client.listModels());
   app.patch<WithBody<BotEdit>>("/api/bots/:id", { bodyLimit: 90_000 }, ({ params, body, localClient: client }) => client.updateBot(params.id, body));
+  app.get<Id>("/api/bots/:id/artifacts", ({ params, localClient: client }) => client.listBotArtifacts(params.id));
+  app.get<Id>("/api/bots/:id/shares", ({ params, localClient: client }) => client.listBotShares(params.id));
+  app.post<Id & WithBody<{ applicationId: string; userId: string }>>("/api/bots/:id/shares",
+    async ({ params, body, localClient: client }, reply) =>
+      reply.code(201).send(await client.shareBot(params.id, body?.applicationId, body?.userId)));
+  app.delete<{ Params: { id: string; shareId: string } }>("/api/bots/:id/shares/:shareId", async ({ params, localClient: client }, reply) => {
+    await client.revokeBotShare(params.id, params.shareId);
+    return reply.code(204).send();
+  });
   app.get<Id>("/api/bots/:id/avatar", async ({ params, localClient: client }, reply) => bytes(reply, await client.botAvatar(params.id)));
   mountPrivateConversations(app);
   const approvalPath = "/api/bots/:id/approval-rules";
