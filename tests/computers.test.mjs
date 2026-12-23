@@ -106,7 +106,7 @@ async function pendingAction(client, id, kind = "takeover") {
 
 test("desktop status counts routed connections only for live sessions and tolerates missing telemetry", async t => {
   const backend = new FixtureDesktop();
-  const { client } = await host(t, {}, { backend });
+  const { client, computers } = await host(t, {}, { backend });
   const { id } = await client.createBot("Owner", "Assist.");
   const desktop = await client.wakeComputer(id);
   assert.equal((await client.botComputer(id)).routedConnections, undefined);
@@ -114,8 +114,12 @@ test("desktop status counts routed connections only for live sessions and tolera
   assert.equal((await client.botComputer(id)).routedConnections, 3);
   backend.routedConnections = async () => { throw new Error("gone"); };
   assert.equal((await client.botComputer(id)).routedConnections, undefined);
-  backend.routedConnections = async () => 4;
-  await client.sleepComputer(id);
+  backend.routedConnections = async () => { await client.sleepComputer(id); return 4; };
+  assert.equal((await client.botComputer(id)).routedConnections, undefined);
+  computers.status = undefined;
+  computers.trust = undefined;
+  assert.equal((await client.botComputer(id)).state, "sleeping");
+  await assert.rejects(client.setComputerTrust(id, null), { status: 404 });
   assert.equal((await client.botComputer(id)).routedConnections, undefined);
 });
 

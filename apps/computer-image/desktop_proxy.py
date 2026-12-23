@@ -16,10 +16,13 @@ def public(address):
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
-async def relay(reader, writer):
-    while chunk := await asyncio.wait_for(reader.read(65536), 60):
+async def relay(reader, writer, deadline, idle):
+    while chunk := await reader.read(65536):
         writer.write(chunk)
-        await asyncio.wait_for(writer.drain(), 10)
+        await writer.drain()
+        if not deadline.expired():
+            deadline.reschedule(asyncio.get_running_loop().time() + idle)
+    writer.write_eof()
 
 
 class Router:
@@ -30,6 +33,7 @@ class Router:
             raise ValueError("Invalid trusted desktop proxy")
         self.allowed = set(hosts.lower().split(","))
         self.count = 0
+        self.idle = 60
         self.limit = asyncio.Semaphore(32)
 
     async def connect(self, reader):
@@ -68,8 +72,10 @@ class Router:
                     self.count += 1
                     writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     await writer.drain()
-                tasks = [asyncio.create_task(relay(reader, upstream)), asyncio.create_task(relay(remote, writer))]
-                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                async with asyncio.timeout(self.idle) as deadline:
+                    tasks = [asyncio.create_task(relay(r, w, deadline, self.idle))
+                             for r, w in ((reader, upstream), (remote, writer))]
+                    await asyncio.gather(*tasks)
         except (OSError, EOFError, ValueError, asyncio.LimitOverrunError):
             pass
         finally:

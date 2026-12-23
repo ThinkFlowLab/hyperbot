@@ -18,6 +18,13 @@ class ProxyTest(unittest.IsolatedAsyncioTestCase):
             requests.append(await reader.readuntil(b"\r\n\r\n"))
             if len(requests) == 1:
                 writer.write(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+            elif len(requests) >= 3:
+                writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
+                data = await reader.read() if len(requests) == 3 else await reader.readexactly(4)
+                for byte in data:
+                    await asyncio.sleep(.04)
+                    writer.write(bytes([byte]))
+                    await writer.drain()
             else:
                 writer.write(b"HTTP/1.1 200 OK\r\nHidden: upstream\r\n\r\n")
                 writer.write(await reader.readexactly(4))
@@ -37,6 +44,8 @@ class ProxyTest(unittest.IsolatedAsyncioTestCase):
             reader, writer = await asyncio.open_connection("127.0.0.1", local)
             with patch.object(asyncio.get_running_loop(), "getaddrinfo", return_value=[(0, 0, 0, "", (ip, 443)) for ip in answers]):
                 writer.write(f"CONNECT {target} HTTP/1.1\r\nHost: other.test\r\nPrivate: local\r\n\r\nping".encode())
+                if len(requests) == 2:
+                    writer.write_eof()
                 reply = await asyncio.wait_for(reader.read(), 2)
                 self.assertTrue(reply.startswith(b"HTTP/1.1 " + status))
                 if status == b"200":
@@ -55,6 +64,11 @@ class ProxyTest(unittest.IsolatedAsyncioTestCase):
         await request("OK.test:443", public, b"200")
         self.assertEqual(requests, [b"CONNECT ok.test:443 HTTP/1.1\r\nHost: ok.test:443\r\n\r\n"] * 2)
         self.assertEqual(router.count, 1)
+        router.idle = .12
+        await request("ok.test:443", public, b"200")
+        self.assertEqual(router.count, 2)
+        await request("ok.test:443", public, b"200")
+        self.assertEqual(router.count, 3)
 
 
 if __name__ == "__main__":

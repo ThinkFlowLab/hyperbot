@@ -1329,9 +1329,13 @@ class Login(BaseHTTPRequestHandler):
     def do_GET(self):
         body = b"""<input aria-label="Account" type="text"><input aria-label="Key" type="password">
         <textarea aria-label="Notes"></textarea><div aria-label="Body" contenteditable="true"></div>
+        <button onclick="history.pushState(null, '', '/user/url')">Profile</button>
         <button onclick="location.href='/other'">Leave</button><p id="receipt"></p>
-        <script>document.oninput = e => document.getElementById('receipt').textContent =
-          'changed ' + e.target.type + ' ' + e.target.value</script>"""
+        <button id="echo">Echo</button>
+        <script>document.oninput = e => {
+          document.getElementById('echo').setAttribute('aria-label', e.target.value)
+          document.getElementById('receipt').textContent = 'changed ' + e.target.type + ' ' + e.target.value
+        }</script>"""
         self.send_response(200)
         self.send_header("Content-Type","text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -1346,7 +1350,7 @@ server.serve_forever()`);
   const origin = "https://127.0.0.1:9443", url = origin + "/";
   const { tab_id } = JSON.parse(await backend.browser(id, { operation: "open", url }));
   assert(tab_id);
-  const value = randomUUID(), user = randomUUID();
+  const user = "url", value = user + randomUUID();
   const request = { tab_id, expected_url: url, origin, name: "Key", field: "password", value };
   const fill = (changes = {}) => backend.fillLogin(id, { ...request, ...changes }, new AbortController().signal);
   for (const name of ["Account", "Notes", "Body", "Missing"]) assert.equal(await fill({ name }), false);
@@ -1361,7 +1365,21 @@ server.serve_forever()`);
   const snapshot = await inspect();
   assert.match(snapshot, /changed password \[redacted\]/);
   assert(!snapshot.includes(value) && !snapshot.includes(user));
-  await backend.browser(id, { operation: "click", tab_id, expected_url: url, role: "button", name: "Leave" });
+  assert(!snapshot.includes(value.slice(user.length)));
+  const marker = randomUUID();
+  const escaped = String.raw`"x\y'${marker}`;
+  assert(await fill({ value: escaped }));
+  const second = await inspect();
+  assert(!second.includes(marker));
+  assert.match(second, /changed password \[redacted\]/);
+  const click = (name, expected_url) => backend.browser(id, { operation: "click", tab_id, expected_url, role: "button", name });
+  await click("Profile", url);
+  const masked = (await inspect()).split("\n")[0];
+  assert(!masked.includes(user));
+  const tabs = JSON.parse(await backend.browser(id, { operation: "tabs" }));
+  assert.equal(tabs.find(tab => tab.tab_id === tab_id).url, masked);
+  assert.match(await click("Leave", url), /The tab navigated/);
+  await click("Leave", masked);
   await eventually("test tab did not navigate", async () => (await inspect()).includes("/other"));
   assert.equal(await fill(), false);
   assert.doesNotMatch(await inspect(), /changed/);
