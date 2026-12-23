@@ -22,7 +22,7 @@ FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     at-spi2-core ca-certificates chromium curl dbus-daemon fonts-dejavu-core fonts-wqy-zenhei gir1.2-atspi-2.0 \
-    libxkbcommon0 openbox python3 python3-gi wmctrl x11-utils xclip xdotool xterm xvfb \
+    libnss3-tools libxkbcommon0 openbox python3 python3-gi wmctrl x11-utils xclip xdotool xterm xvfb \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 desktop \
     && useradd --uid 10001 --gid desktop --create-home --shell /bin/bash desktop \
@@ -32,7 +32,7 @@ COPY --from=computer-use-build /opt/computer-use /opt/computer-use
 RUN /opt/computer-use/bin/python -m pip install --no-cache-dir 'playwright==1.65.1'
 COPY --chmod=0755 desktop.sh /usr/local/bin/hyperbot-desktop
 COPY --chmod=0755 control.py /usr/local/bin/hyperbot-desktop-control
-COPY browser.py /usr/local/bin/hyperbot_browser.py
+COPY --chmod=0644 browser.py /usr/local/bin/hyperbot_browser.py
 USER 10001:10001
 ENV HOME=/home/desktop DISPLAY=:99 XDG_SESSION_TYPE=x11 XDG_RUNTIME_DIR=/tmp/hyperbot-session \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/hyperbot-session/bus ACCESSIBILITY_ENABLED=1

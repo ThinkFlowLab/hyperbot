@@ -69,6 +69,7 @@ class DesktopBrowser:
             PROFILE,
             executable_path=CHROMIUM,
             headless=False,
+            env={**os.environ, "HOME": os.environ.get("HYPERBOT_BROWSER_HOME", str(Path.home()))},
             no_viewport=True,
             timeout=6000,
             ignore_default_args=["--enable-automation", "--disable-popup-blocking"],
