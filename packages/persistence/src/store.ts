@@ -17,7 +17,7 @@ import { agentHostReplySchemas, isWorkerMessage, type AgentHostRequest } from "@
 import { packSnapshot, readSnapshot } from "./agent-snapshot.js";
 import { AgentStateConflict, InvalidAgentState } from "./agent-state.js";
 import { ConnectionStore } from "./connections.js";
-import { eligibleStatements } from "./memory-eligibility.js";
+import { confirmedProposal, eligibleStatements } from "./memory-eligibility.js";
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
@@ -185,6 +185,7 @@ export class Store implements MemoryStore {
   readonly supportsScopedFacts = true;
   private diagnosticObserver?: DiagnosticObserver;
   private memoryCaptureImplementation?: string;
+  private groupCapture = false;
   private readonly db: Sqlite;
   private readonly memories: SqliteMemories;
   private readonly steering: RunSteeringStore;
@@ -2239,9 +2240,11 @@ export class Store implements MemoryStore {
       const bot = this.runBot(run.id);
       if (bot && run.conversationId) this.conversations.insert({ conversationId: run.conversationId, authorKind: "bot", authorId: bot.id,
         authorName: bot.name, text: output, runId: run.id, artifacts: this.tools.artifacts(run.id, true).map(artifactReference) });
+    }
+    if (state === "succeeded" && output && (!run.groupId || this.groupCapture)) {
       const captureImplementation = this.memoryCaptureImplementation;
       const captureSource = captureImplementation && this.memoryCaptureSource(run.id);
-      if (captureImplementation && captureSource && eligibleStatements(captureSource.message).length) {
+      if (captureImplementation && captureSource && eligibleStatements(captureSource.message, !!captureSource.groupId).length) {
         const job = this.db.prepare("INSERT OR IGNORE INTO memory_capture_jobs (run_id, implementation, available_at) VALUES (?, ?, ?)")
           .run(run.id, captureImplementation, Date.now());
         if (job.changes) this.db.eventChanged("memory-capture");
@@ -2345,7 +2348,8 @@ export class Store implements MemoryStore {
     });
   }
 
-  configureMemoryCapture(implementation: ContextStrategy): void {
+  configureMemoryCapture(implementation: ContextStrategy, groupCapture = false): void {
+    this.groupCapture = groupCapture;
     this.memoryCaptureImplementation = JSON.stringify([implementation.id, implementation.version]);
   }
 
@@ -2358,7 +2362,13 @@ export class Store implements MemoryStore {
         SELECT candidate.run_id FROM memory_capture_jobs candidate JOIN runs run ON run.id = candidate.run_id
         WHERE candidate.implementation = ? AND candidate.available_at <= ? AND NOT EXISTS (
           SELECT 1 FROM memory_capture_jobs active JOIN runs owner ON owner.id = active.run_id
-          WHERE owner.bot_id = run.bot_id AND active.lease IS NOT NULL AND active.available_at > ?
+          WHERE (owner.bot_id = run.bot_id OR owner.group_id = run.group_id)
+            AND active.lease IS NOT NULL AND active.available_at > ?
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM memory_capture_jobs older JOIN runs prior ON prior.id = older.run_id
+          JOIN messages a ON a.id = prior.origin_message_id JOIN messages b ON b.id = run.origin_message_id
+          WHERE prior.group_id = run.group_id AND older.implementation = candidate.implementation AND a.sequence < b.sequence
         )
         AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = candidate.run_id)
         AND (? = 0 OR NOT EXISTS (
@@ -2374,6 +2384,25 @@ export class Store implements MemoryStore {
   memoryCaptureSource(runId: string) {
     const run = this.runRecord(runId);
     const hosted = this.hostExecutionRequest(runId);
+    if (run?.groupId && this.groupCapture) {
+      const groupId = run.groupId;
+      if (run.state !== "succeeded" || !run.originMessageId || run.parentRunId || hosted || run.triggerSource
+        || !this.memoryCaptureEnabled(run.botId, run.appId, true) || !this.access.isHuman(run.ownerId)
+        || !this.ownsBot(run.botId, run.ownerId) || !this.authorized(run)
+        || !this.groups.hasMember(groupId, "user", run.ownerId) || !this.groups.hasMember(groupId, "bot", run.botId)
+        || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", runId)
+        || this.db.get("SELECT 1 FROM runs WHERE id = ? AND memory_command = 1", runId)) return undefined;
+      const message = this.groups.message(groupId, run.originMessageId);
+      if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.artifacts?.length
+        || message.replyTo || message.mentionedBotIds[0] !== run.botId) return undefined;
+      const roomOwner = this.groups.get(groupId)?.ownerId === run.ownerId;
+      // Anchor history at the triggering turn. Never use later messages, generated replies
+      // or unconfirmed proposals as instructions to the extractor.
+      const adopted = roomOwner && confirmedProposal(message, () => this.groups.before(groupId, message.id),
+        id => this.access.isHuman(id) && this.groups.hasMember(groupId, "user", id));
+      return { botId: run.botId, userId: run.ownerId, message: adopted ? adopted.text : message.text, groupId,
+        roomOwner, evidenceIds: adopted ? adopted.evidenceIds : undefined };
+    }
     if (!run || run.state !== "succeeded" || (!hosted && (!run.conversationId || !run.originMessageId)) || run.groupId
       || !this.memoryCaptureEnabled(run.botId, run.appId, !!hosted)
       || run.triggerSource || (!hosted && !this.access.isHuman(run.ownerId))
@@ -3201,8 +3230,22 @@ export class Store implements MemoryStore {
     return this.memories.listMemories(botId, limit, visibility);
   }
 
+  /** Local projection for trusted persistent recall plugins. Revision and expiry govern refresh. */
+  memoryProjection() {
+    const bots = this.db.all<{ id: string }>("SELECT DISTINCT bot_id AS id FROM memories WHERE deleted_at IS NULL");
+    return { path: this.db.location(), notes: bots.flatMap(({ id }) => [...this.iterateMemories(id)]) };
+  }
+
   memoryRevision() {
     return this.memories.memoryRevision();
+  }
+
+  groupDecisions(groupId: string, query?: string) {
+    return this.memories.groupDecisions(groupId, query);
+  }
+
+  searchGroupMemories(groupId: string, publishers: readonly string[], query: string) {
+    return this.memories.searchGroupMemories(groupId, publishers, query);
   }
 
   searchMemories(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null) {

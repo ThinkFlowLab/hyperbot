@@ -43,6 +43,10 @@ export interface MemoryFact {
   effectiveAt: string;
 }
 export interface MemorySource {
+  /** For adopted decisions the room owns the record. botId identifies the original recorder. */
+  ownership?: "group";
+  /** Chronological message evidence for a confirmed proposal. */
+  evidenceIds?: string[];
   /** Immutable audience on the creation revision. */
   groupId?: string;
   fact?: MemoryFact;

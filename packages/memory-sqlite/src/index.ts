@@ -2,7 +2,7 @@ import { inAudience } from "@hyperbot/memory";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Memory, MemoryEdit, MemoryRevision, MemoryImportItem, MemoryImportResult, MemorySettings, MemorySource, MemoryVisibility } from "@hyperbot/contracts";
-import { isMemoryDeadline, memoryKeywordMatcher, type CapturedMemoryChange, type PortableMemoryStore, type StoredMemory } from "@hyperbot/core";
+import { isMemoryDeadline, memoryIndexTerms as indexTerms, memoryKeywordMatcher, type CapturedMemoryChange, type PortableMemoryStore, type StoredMemory } from "@hyperbot/core";
 import type { DatabaseSync } from "node:sqlite";
 
 export interface MemoryDatabase extends Pick<DatabaseSync, "prepare" | "exec"> {
@@ -100,6 +100,43 @@ export class SqliteMemories implements PortableMemoryStore {
     }
   }
 
+  private roomSearch(expression: string, read: (fts: string) => Memory[]) {
+    try { return read(expression); }
+    catch (error) {
+      if (!expression || !(error instanceof Error) || !error.message.includes("memory_fts")) throw error;
+      return read("");
+    }
+  }
+
+  // The recorder is provenance only. Ownership is immutable on the creation
+  // revision, so old grants never silently become permanent room property.
+  groupDecisions(groupId: string, query?: string): Memory[] {
+    const terms = query && indexTerms(query).slice(0, 128);
+    const expression = terms && terms.map(term => `"${term}"*`).join(" OR ");
+    return this.roomSearch(expression || "", fts => this.db.all<MemoryRow>(`${select}
+      ${fts ? "JOIN memory_fts ON memory_fts.rowid = m.rowid WHERE memory_fts MATCH ? AND" : "WHERE"}
+      ${active} AND m.visibility = 'shared' AND json_extract(first.source, '$.ownership') = 'group'
+      AND json_extract(first.source, '$.groupId') = ?
+      ORDER BY ${fts ? "rank," : ""} last.at DESC, m.rowid DESC ${query ? "LIMIT 16" : ""}`,
+      ...(fts ? [fts] : []), new Date().toISOString(), groupId).map(decode));
+  }
+
+  searchGroupMemories(groupId: string, publishers: readonly string[], query: string): Memory[] {
+    const terms = indexTerms(query).slice(0, 128);
+    if (!terms.length) return [];
+    // Apply the room grant and active publisher set before the limit. A noisy Bot
+    // must not crowd an older exact hit out of a different Bot's candidate window.
+    const expression = terms.map(term => `"${term}"*`).join(" OR ");
+    return this.roomSearch(expression || "", fts => this.db.all<MemoryRow>(`${select}
+      ${fts ? "JOIN memory_fts ON memory_fts.rowid = m.rowid WHERE memory_fts MATCH ? AND" : "WHERE"}
+      ${active} AND m.visibility = 'shared'
+        AND (m.bot_id IN (SELECT value FROM json_each(?)) OR json_extract(first.source, '$.ownership') = 'group')
+        AND json_extract(first.source, '$.groupId') = ?
+        AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current'
+      ORDER BY ${fts ? "rank," : ""} last.at DESC, m.rowid DESC LIMIT 128`,
+      ...(fts ? [fts] : []), new Date().toISOString(), JSON.stringify(publishers), groupId).map(decode));
+  }
+
   recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
     const candidates: Memory[] = [];
     for (const note of this.iterateMemories(botId, visibility)) {
@@ -161,30 +198,52 @@ export class SqliteMemories implements PortableMemoryStore {
   reconcileCapturedMemories(botId: string, changes: readonly CapturedMemoryChange[], source: MemorySource & { runId: string }): void {
     this.db.transaction(() => {
       if (!this.db.prepare("INSERT OR IGNORE INTO memory_capture_receipts VALUES (?)").run(source.runId).changes) return;
+      const groupId = source.groupId;
+      const room = source.ownership === "group" ? groupId : undefined;
+      if (source.ownership && (!room || source.kind !== "agent" || source.actionId !== null || !this.db.get(`
+        SELECT 1 FROM runs r JOIN conversations c ON c.id = r.group_id
+        WHERE r.id = ? AND r.bot_id = ? AND r.state = 'succeeded' AND c.id = ? AND c.kind = 'group'
+        AND r.owner_id = c.owner_id AND c.owner_id = ?`, source.runId, botId, room, source.userId))) return;
+      const visibility = groupId ? "shared" : "private";
+      const digestFor = (text: string) => captureDigest(room ? JSON.stringify(["room", room, text]) : groupId ? JSON.stringify([groupId, text]) : text);
       const fingerprint = this.db.prepare("INSERT OR IGNORE INTO memory_capture_fingerprints VALUES (?, ?)");
       for (const { text, replace, tags = [] } of changes) {
-        const previous = replace && this.get(botId, replace.id);
-        if (replace && (!previous || previous.version !== replace.version || previous.visibility !== "private" || previous.pinned
+        const target = replace && room ? this.db.get<{ bot: string }>(
+          "SELECT bot_id AS bot FROM memories WHERE id = ?", replace.id)?.bot : botId;
+        const previous = replace && target ? this.get(target, replace.id) : undefined;
+        if (replace && (!previous || previous.version !== replace.version || previous.visibility !== visibility
+          || previous.createdFrom.groupId !== groupId || previous.pinned || previous.createdFrom.fact
+          || (previous.createdFrom.ownership !== source.ownership && !(room && previous.botId === botId && !previous.createdFrom.ownership))
           || [previous.createdFrom, previous.updatedFrom].some((origin) => origin.kind !== "agent" || !origin.runId
             || origin.userId !== source.userId || origin.actionId !== null))) continue;
-        if (previous && !this.db.get(`
-          SELECT 1 FROM runs incoming JOIN runs last ON last.id = ?
-          WHERE incoming.id = ? AND incoming.bot_id = ? AND last.bot_id = incoming.bot_id
-          AND incoming.rowid > last.rowid
-        `, previous.updatedFrom.runId, source.runId, botId)) continue;
-        const digest = captureDigest(text);
-        const fresh = fingerprint.run(botId, digest).changes;
-        if (this.findMemories(botId, text).some(note => inAudience(note))) continue;
+        if (previous) {
+          const newer = room ? this.db.get(`
+            SELECT 1 FROM runs incoming JOIN runs last ON last.id = ?
+            JOIN messages a ON a.id = incoming.origin_message_id JOIN messages b ON b.id = last.origin_message_id
+            WHERE incoming.id = ? AND incoming.group_id = ? AND last.group_id = incoming.group_id
+              AND a.conversation_id = incoming.group_id AND b.conversation_id = incoming.group_id
+              AND a.sequence > b.sequence`, previous.updatedFrom.runId, source.runId, room)
+            : this.db.get(`SELECT 1 FROM runs incoming JOIN runs last ON last.id = ?
+              WHERE incoming.id = ? AND incoming.bot_id = ? AND last.bot_id = incoming.bot_id
+              AND incoming.rowid > last.rowid`, previous.updatedFrom.runId, source.runId, botId);
+          if (!newer) continue;
+        }
+        const digest = digestFor(text);
+        // A different recorder cannot resurrect a deleted or superseded room decision.
+        const recorder = previous?.botId ?? botId;
+        const fresh = !(room && this.db.get("SELECT 1 FROM memory_capture_fingerprints WHERE digest = ?", digest))
+          && fingerprint.run(recorder, digest).changes;
+        if (this.findMemories(botId, text).some(note => inAudience(note, groupId) && note.createdFrom.groupId === groupId)) continue;
         // Keep superseded digests reserved against delayed additions. Only a
         // newer, version-checked replacement of the same note can reuse one.
         if (!fresh && (!previous || !this.db.prepare(
           "DELETE FROM memory_capture_fingerprints WHERE bot_id = ? AND digest = ?"
-        ).run(botId, `superseded:${previous.id}:${digest}`).changes)) continue;
+        ).run(recorder, `superseded:${previous.id}:${digest}`).changes)) continue;
         if (previous) {
-          fingerprint.run(botId, `superseded:${previous.id}:${captureDigest(previous.text)}`);
+          fingerprint.run(recorder, `superseded:${previous.id}:${digestFor(previous.text)}`);
           this.revise(previous, { text, tags: ["captured", ...tags] }, source);
         } else {
-          this.insert(botId, text, { tags: ["captured", ...tags] }, source);
+          this.insert(botId, text, { visibility, tags: ["captured", ...tags] }, source);
         }
       }
     });
@@ -304,12 +363,7 @@ export class SqliteMemories implements PortableMemoryStore {
 }
 
 // Keep CJK bigrams searchable without loading a tokenizer extension.
-export function indexTerms(input: string): string[] {
-  const text = input.normalize("NFKC").toLowerCase();
-  const words = text.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
-  const pairs = Array.from(text.matchAll(/(?=(\p{Script=Han}{2}))/gu), m => m[1]);
-  return [...new Set([...words, ...pairs])];
-}
+export { memoryIndexTerms as indexTerms } from "@hyperbot/core";
 
 export function backfillMemories(db: MemoryDatabase): void {
   while (db.get("SELECT cursor FROM memory_index_progress")) {

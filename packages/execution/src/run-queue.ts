@@ -1,3 +1,4 @@
+import { groupHits, resolveNote } from "./group-memory.js";
 import { createHash } from "node:crypto";
 import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ExecutionRequest, type ExecutionResult,
   type HostToolCatalogReference, type HyperbotHealth,
@@ -480,6 +481,9 @@ export class Queue {
     }
     const semantic = memoryOn && !greeting && !specialist && this.memories && scope
       ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
+    if (memoryOn && !greeting && !specialist && this.memories && scope?.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
+      semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, input, signal));
+    }
     if (candidates.length || semantic.length) {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
       try {
@@ -497,8 +501,8 @@ export class Queue {
     if (semantic.length && this.memories) {
       for (const [text, id] of notes) {
         const version = [...candidates, ...semantic].find(m => m.id === id)?.version;
-        if (!this.memories.findMemories(bot.id, id).some(m => inAudience(m, scope?.groupId) && m.id === id && m.version === version
-          && m.botId === bot.id && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
+        if (!resolveNote(this.store, this.memories, this.retriever, scope, id).some(m => inAudience(m, scope?.groupId) && m.id === id && m.version === version
+          && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
       }
     }
     if (!this.store.memoryEnabled(bot.id)) notes.clear();
@@ -699,8 +703,10 @@ export class Queue {
       const sharedOnly = memoryVisibility(this.store, scope) === "shared";
       return notes.every(({ text, id, version }) => {
         if (id === "owner-preference") return this.store.ownerPreference(scope) === text;
-        return store.findMemories(scope.botId, id ?? text).some((memory) => {
-          if (!inAudience(memory, scope.groupId) || memory.botId !== scope.botId || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
+        const current = id ? resolveNote(this.store, store, this.retriever, scope, id)
+          : store.findMemories(scope.botId, text).filter(memory => memory.botId === scope.botId);
+        return current.some((memory) => {
+          if (!inAudience(memory, scope.groupId) || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
           return memoryText(memory.text) === text && (version == null || memory.version === version);
         });
       });

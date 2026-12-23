@@ -1,3 +1,4 @@
+import { groupHits, resolveNote } from "./group-memory.js";
 import { inAudience, memoryText, recallMemories, searchCandidates, semanticHits } from "@hyperbot/memory";
 import type { ToolDefinition } from "@hyperbot/contracts";
 import type { BoundTool, MemoryRetriever, MemoryStore, ScopedToolProvider, ToolContext, ToolScope } from "@hyperbot/core";
@@ -29,6 +30,7 @@ export class BotMemorySearch implements ScopedToolProvider {
 
   definitions(scope: ToolScope) {
     if (!this.eligible(scope)) return [];
+    if (scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) return this.offers(scope);
     const visibility = memoryVisibility(this.store, scope);
     const notes = this.memories.iterateMemories?.(scope.botId, visibility)
       ?? this.memories.listMemories(scope.botId, Number.MAX_SAFE_INTEGER, visibility);
@@ -72,6 +74,7 @@ export class BotMemorySearch implements ScopedToolProvider {
     const entries = this.memories.searchMemories?.(botId, query, visibility, scope.groupId) ?? this.memories.iterateMemories?.(botId, visibility) ?? this.memories.listMemories(botId, Number.MAX_SAFE_INTEGER, visibility);
     const candidates = searchCandidates(query, entries, botId, visibility === "shared", scope.groupId);
     const semantic = await semanticHits(this.retriever, this.memories, scope, query, visibility, signal);
+    if (scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, query, signal));
     const versions = new Map([...candidates, ...semantic].map(entry => [entry.id, entry.version]));
     const ranked = await recallMemories(this.retriever, query, candidates, signal, semantic, limit);
     const currentScope = this.store.toolScope(context.runId);
@@ -79,7 +82,7 @@ export class BotMemorySearch implements ScopedToolProvider {
     const currentVisibility = memoryVisibility(this.store, currentScope);
     const matches = [];
     for (const [text, id] of ranked) {
-      const current = this.memories.findMemories(botId, id).find(entry => inAudience(entry, currentScope.groupId) && entry.botId === botId && entry.id === id && entry.version === versions.get(id)
+      const current = resolveNote(this.store, this.memories, this.retriever, currentScope, id).find(entry => inAudience(entry, currentScope.groupId) && entry.id === id && entry.version === versions.get(id)
         && (!currentVisibility || entry.visibility === currentVisibility) && memoryText(entry.text) === text);
       if (current) matches.push({ id, version: current.version, text });
       if (matches.length === limit) break;

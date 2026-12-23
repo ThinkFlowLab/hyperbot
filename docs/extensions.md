@@ -1165,6 +1165,14 @@ lookups. Cold indexes fill incrementally. The lexical path stays available
 during warmup, on provider failure and after the 1.5 second search deadline.
 Restarting discards vectors. Use the external index adapter for larger stores.
 
+### Room decision storage
+
+An adapter implementing `groupDecisions` opts into room ownership. It must
+enforce versioned reconciliation across recorders of the same owner and room,
+protect manual and pinned notes and reject older source messages. A lexical
+adapter must include these records even when the recorder is absent from the
+publisher list. Adapters without this capability retain publisher-bound grants.
+
 ### Incremental idle memory capture
 
 A host can replace the default memory capture runner with

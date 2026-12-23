@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
+import { createApi } from "../packages/http/dist/api.js";
+import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/index.js";
+import { groupHits, resolveNote } from "../packages/execution/dist/group-memory.js";
+import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
+import { Store } from "../packages/persistence/dist/store.js";
+import { localAdmin } from "../packages/persistence/dist/access.js";
+import { modelReply, startFakeModel } from "./support/openai.mjs";
+import { HyperbotClient } from "../packages/sdk/dist/index.js";
+import { launchStack } from "./support/process.mjs";
+
+const { userId } = localAdmin;
+
+test("native peer search scopes grants before ranking and rechecks revisions at delivery", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const [a, b, botId] = ["A", "B", "Reader"].map(name => store.createBot(name, "Assist").id);
+  const [room, other] = ["one", "two"].map(name => store.groups.create(name, userId).id);
+  for (const id of [room, other]) for (const bot of [a, b, botId]) store.groups.addMember(id, "bot", bot);
+  const source = { kind: "manual", groupId: room, userId, runId: null, actionId: null };
+  const shared = { visibility: "shared" };
+  const target = store.addMemory(a, "Kestrel incident owner Dana", { ...shared, tags: ["helpdesk"] }, source);
+  const extra = store.addMemory(b, "Kestrel runbook in binder seven", shared, source);
+  store.addMemory(a, "Kestrel private");
+  store.addMemory(b, "Kestrel unscoped", shared);
+  store.addMemory(b, "Kestrel closed", shared, { ...source, fact: { key: "owner", state: "ended" } });
+  for (let i = 0; i < 145; i++) {
+    store.addMemory(a, "Kestrel incident owner other room " + i, shared, { ...source, groupId: other });
+    store.addMemory(b, "Filing request " + i, shared, source);
+  }
+  const retriever = new AgentCoreMemoryRecall({});
+  const { dispatch } = store.postGroup(room, "Kestrel", [botId], null, randomUUID(), localAdmin);
+  store.claim();
+  const scope = store.toolScope(dispatch.runs[0].id);
+  const lookup = (query, s = scope) => groupHits(store, store, retriever, s, query, t.signal);
+  const unavailable = { searchGroupMemories() { throw new Error("offline"); } };
+  assert.deepEqual(await groupHits(store, unavailable, retriever, scope, "Kestrel", t.signal), []);
+  await assert.rejects(groupHits(store, unavailable, retriever, scope, "Kestrel", AbortSignal.abort()), { name: "AbortError" });
+  const tool = new BotMemorySearch(store, store, retriever);
+  const offer = tool.definitions(scope).find(t => t.definition.name === "search_bot_memory");
+  const result = await tool.execute(offer, { query: "Kestrel" }, { ...scope, signal: t.signal });
+  assert.deepEqual(new Set(result.memoryReferences.map(r => r.text)), new Set([target.text, extra.text]));
+  assert.equal((await lookup("helpdesk"))[0].text, target.text);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, groupId: null }), []);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, userId: "unknown" }), []);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, triggerSource: "hook" }), []);
+  assert.deepEqual(await lookup("Kestrel", { ...scope, hostExecution: {} }), []);
+  assert.deepEqual(store.listMemories(botId), []);
+  const ref = result.memoryReferences.find(r => r.text === target.text);
+  const validate = () => resolveNote(store, store, retriever, scope, ref.id);
+  assert.equal(validate().length, 1);
+  const pending = lookup("helpdesk");
+  store.groups.removeMember(room, "bot", a);
+  assert.deepEqual(await pending, []);
+  assert.deepEqual(validate(), []);
+  store.groups.addMember(room, "bot", a);
+  store.setMemoryEnabled(botId, false);
+  assert.deepEqual(validate(), []);
+  store.setMemoryEnabled(botId, true);
+  store.setMemoryEnabled(a, false);
+  assert.deepEqual(await lookup("helpdesk"), []);
+  store.setMemoryEnabled(a, true);
+  assert.equal(validate().length, 1);
+  store.updateMemory(a, target.id, { expectedVersion: 1, text: "Kestrel contact Morgan" }, source);
+  assert.deepEqual(validate(), []);
+  assert.equal((await lookup("Morgan"))[0].version, 2);
+  store.deleteMemory(a, target.id);
+  assert.deepEqual(await lookup("Morgan"), []);
+});
+
+test("ambiguous subsets abstain, shared subjects and exact broad queries remain searchable", async t => {
+  const retriever = new AgentCoreMemoryRecall({});
+  const notes = ["Vega rotation Monday", "Deneb rotation Friday"].map(text => ({ text, tags: [], botId: "a" }));
+  const rank = query => retriever.rankGroup({ query, notes, signal: t.signal });
+  assert.deepEqual(await rank("Sirius rotation"), []);
+  assert.deepEqual(await rank("which rotation"), [0, 1]);
+  assert.equal((await rank("When is the Deneb rotation?"))[0], 1);
+  assert.deepEqual(await rank("lunch"), []);
+});
+
+test("application uses only the native Worker for opt-in decisions and peer recall", { timeout: 60000 }, async t => {
+  const record = "团队正式约定每周三进行清水项目复盘。";
+  const seen = [], extracted = [];
+  const model = await startFakeModel(t, (body, response) => {
+    const input = body.messages.findLast(m => m.role === "user").content;
+    const classify = body.messages.some(m => m.role === "system" && m.content.includes("standing decisions"));
+    if (classify) extracted.push(JSON.parse(input));
+    else seen.push(input.startsWith("{") ? JSON.parse(input).bot_notes : []);
+    if (classify && extracted.length === 1) {
+      return modelReply(response, body, { role: "assistant", content: "invalid" }, { id: randomUUID(), model: "fixture" });
+    }
+    modelReply(response, body, { role: "assistant", content: classify ? '{"indices":[0],"aliases":{"0":["总结会","密钥","bad!"]}}' : "OK" },
+      { id: randomUUID(), model: "fixture" });
+  });
+  const { client, server } = await launchStack(t, { profile: "application", database: ":memory:", model: { ...model, name: "fixture" },
+    env: { server: { LLMBOTS_API_KEY: "", HYPERBOT_JIUWEN_PYTHON: "/absent", HYPERBOT_JIUWEN_BGE_PATH: "/absent" } } });
+  const a = (await client.createBot("Planner", "Assist")).id;
+  const b = (await client.createBot("Reviewer", "Assist")).id;
+  const room = (await client.createGroup("Planning")).id;
+  for (const id of [a, b]) await client.addGroupMember(room, "bot", id);
+  const post = async (input, bot, key = randomUUID()) => {
+    const { runs } = await client.postGroupMessage(room, { input, mentionedBotIds: [bot] }, key);
+    assert.equal((await client.waitForRun(runs[0].id, undefined, t.signal)).state, "succeeded");
+  };
+  await post("团队正式约定每月核算。", a);
+  await client.setMemoryCapture(a, true);
+  await post("本群正式约定保密，不要保存。", a);
+  const key = randomUUID();
+  await post(record, a, key);
+  await post(record, a, key);
+  for (let i = 0; i < 200 && !(await client.listMemories(a)).length; i++) await sleep(30);
+  const saved = await client.listMemories(a);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].createdFrom.groupId, room);
+  assert.equal(saved[0].visibility, "shared");
+  assert.deepEqual(saved[0].tags, ["captured", "总结会"]);
+  assert.deepEqual(extracted, [[record], [record]]);
+  await post("清水项目复盘", b);
+  assert.deepEqual(seen.at(-1), [record]);
+  await client.removeGroupMember(room, "bot", a);
+  const [decision] = await client.listGroupDecisions(room);
+  const user = await client.createUser("Peer");
+  const app = await client.createApplication("Group reader", ["groups"]);
+  const peer = new HyperbotClient(server.address, await client.issueAppCredential(app.id, user.id));
+  await client.addGroupMember(room, "user", user.id);
+  await assert.rejects(peer.listGroupDecisions(room), { status: 404 });
+  await assert.rejects(peer.deleteGroupDecision(room, decision.id, 1), { status: 404 });
+  assert.equal(decision.id, saved[0].id);
+  const other = (await client.createGroup("Other")).id;
+  await assert.rejects(client.deleteGroupDecision(other, decision.id, 1), { status: 404 });
+  await assert.rejects(client.deleteGroupDecision(room, decision.id, 2), { status: 409 });
+  await post("清水项目复盘", b);
+  assert.deepEqual(seen.at(-1), [record]);
+  await client.deleteGroupDecision(room, decision.id, 1);
+  assert.deepEqual(await client.listGroupDecisions(room), []);
+  assert.deepEqual(await client.listMemories(b), []);
+
+  // Two distinct humans. The proposing member can neither adopt nor revoke.
+  await client.setMemoryCapture(b, true);
+  const proposal = await peer.postGroupMessage(room, {
+    input: "我提议，白鹭项目的审批人统一由宋工负责。", mentionedBotIds: [b],
+  }, randomUUID());
+  await peer.waitForRun(proposal.runs[0].id, undefined, t.signal);
+  assert.deepEqual(await client.listGroupDecisions(room), []);
+  await post("大家一致同意，正式按刚才的方案执行。", b);
+  for (let i = 0; i < 200 && !(await client.listGroupDecisions(room)).length; i++) await sleep(30);
+  const [adopted] = await client.listGroupDecisions(room);
+  assert.equal(adopted.text, "团队正式约定，白鹭项目的审批人统一由宋工负责。");
+  assert.equal(adopted.createdFrom.evidenceIds.length, 2);
+  assert.equal(adopted.createdFrom.evidenceIds[0], proposal.message.id);
+});
+
+test("adoption keeps ordered evidence and stops at another subject, unsafe content or a stale proposal", async () => {
+  const { confirmedProposal, eligibleStatements } = await import("../packages/persistence/dist/memory-eligibility.js");
+  const now = new Date();
+  const msg = (id, text, fields) => ({ id, text, authorId: "owner", authorKind: "user", groupId: "room",
+    at: now.toISOString(), ...fields });
+  const approve = msg("c", "大家一致同意，正式按刚才的方案执行。");
+  const propose = msg("a", "我提议，白鹭项目的审批人统一由宋工负责。", { authorId: "peer" });
+  const adopt = (...prev) => confirmedProposal(approve, () => prev, id => id !== "gone");
+  assert.deepEqual(eligibleStatements(propose.text, true), []);
+  assert.deepEqual(adopt(msg("b", "没问题。"), msg("reply", "无关内容", { authorKind: "bot" }), propose), {
+    text: "团队正式约定，白鹭项目的审批人统一由宋工负责。", evidenceIds: ["a", "b", "c"],
+  });
+  assert.equal(confirmedProposal(msg("c", "那就定在周二。"), () =>
+    [msg("a", "白鹭项目验收时间定在什么时候？")], () => true).text, "团队正式约定，白鹭项目验收时间 / 那就定在周二。");
+  for (const fields of [{ authorId: "gone" }, { groupId: "other" }, { authorSubjectKind: "service" },
+    { at: new Date(+now - 901000).toISOString() }, { artifacts: [{}] }, { replyTo: {} }, { source: "webhook" },
+    { text: "建议团队使用保密方案。" }, { text: "我提议，团队停止记录，不要保存。" },
+    { text: "建议团队改用密码。" }, { text: "建议团队周三或者周四。" }]) {
+    assert.equal(adopt({ ...propose, ...fields }), undefined);
+  }
+  for (const text of ["不同意。", "接下来讨论别的项目。", "建议改成另一个方案。"]) {
+    assert.equal(adopt(msg("b", text), propose), undefined);
+  }
+  assert.equal(confirmedProposal(msg("c", "暂时就这样"), () => [propose], () => true), undefined);
+});
+
+test("only owner decisions survive recorder exit and cross-Bot corrections preserve the journal", async t => {
+  const { createMemoryCaptureRunner } = await import("../packages/execution/dist/index.js");
+  const store = new Store(":memory:");
+  const [a, b, reader] = ["A", "B", "Reader"].map(name => store.createBot(name, "Assist").id);
+  const groupId = store.groups.create("Team", userId).id;
+  for (const bot of [a, b, reader]) store.groups.addMember(groupId, "bot", bot);
+  store.setMemoryCapture(a, true);
+  store.setMemoryCapture(b, true);
+  const retriever = new AgentCoreMemoryRecall({});
+  const scope = { userId, groupId, botId: reader };
+  const lookup = () => groupHits(store, store, retriever, scope, "Falcon", t.signal);
+  const initial = "Our team agreed to hold Falcon reviews on Monday.";
+  const change = "Our team agreed to change Falcon reviews to Friday.";
+  const failures = [];
+  const runner = createMemoryCaptureRunner(store, store, {
+    id: "proposal", version: "1", extract: () => [], extractGroup: text => [text],
+    reviewGroup: async (text, prior) => {
+      assert.equal(prior.length, 1);
+      return { kind: "replace", index: 0 };
+    },
+  })({ report(run) { failures.push(run); } });
+  t.after(async () => { await runner.stop(); store.close(); });
+  runner.start();
+  async function post(bot, input) {
+    const { dispatch } = store.postGroup(groupId, input, [bot], null, randomUUID(), localAdmin);
+    const claim = store.claim();
+    const id = dispatch.runs[0].id;
+    store.finish(id, "succeeded", "OK", null);
+    store.releaseRunLease(claim);
+    for (let i = 0; i < 100 && store.db.get("SELECT 1 FROM memory_capture_jobs"); i++) await sleep(15);
+    assert.deepEqual(failures, []);
+    return id;
+  }
+  const created = await post(a, initial);
+  const [original] = store.groupDecisions(groupId);
+  assert.equal(original.createdFrom.runId, created);
+  assert.equal(original.createdFrom.ownership, "group");
+  const ref = (await lookup())[0].id;
+  store.groups.removeMember(groupId, "bot", a);
+  store.setMemoryEnabled(a, false);
+  assert.equal((await lookup())[0].text, initial);
+  const updated = await post(b, change);
+  assert.deepEqual(resolveNote(store, store, retriever, scope, ref), []);
+  assert.equal(store.groupDecisions(groupId).length, 1);
+  const [current] = store.groupDecisions(groupId);
+  assert.equal(current.id, original.id);
+  assert.equal(current.version, 2);
+  assert.equal(current.updatedFrom.runId, updated);
+  assert.equal((await lookup())[0].text, change);
+  store.groups.removeMember(groupId, "bot", reader);
+  assert.deepEqual(await lookup(), []);
+  store.groups.addMember(groupId, "bot", reader);
+  assert.equal(store.listMemories(b).length, 0);
+  assert.equal(store.listMemories(reader).length, 0);
+  assert.equal(store.deleteMemoryIfVersion(a, original.id, 1), "conflict");
+  assert.equal(store.deleteMemoryIfVersion(a, original.id, 2), true);
+  await post(b, initial);
+  await post(b, change);
+  assert.deepEqual(await lookup(), []);
+  assert.deepEqual(store.groupDecisions(groupId), []);
+});
+
+test("late or unauthorized replacements cannot supersede a newer decision", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const a = store.createBot("A", "Assist").id;
+  const b = store.createBot("B", "Assist").id;
+  const room = store.groups.create("Team", userId).id;
+  const other = store.groups.create("Other", userId).id;
+  for (const id of [room, other]) for (const bot of [a, b]) store.groups.addMember(id, "bot", bot);
+  const run = (bot, groupId = room) => {
+    const { dispatch } = store.postGroup(groupId, "Our team agreed to review.", [bot], null, randomUUID(), localAdmin);
+    const claim = store.claim();
+    const runId = dispatch.runs[0].id;
+    store.finish(runId, "succeeded", "OK", null);
+    store.releaseRunLease(claim);
+    return { kind: "agent", ownership: "group", groupId, userId, runId, actionId: null };
+  };
+  const delayed = run(b);
+  store.reconcileCapturedMemories(a, [{ text: "Our team agreed on Friday." }], run(a));
+  const [record] = store.groupDecisions(room);
+  const replace = (source, version = 1, id = record.id) => store.reconcileCapturedMemories(b, [{
+    text: "Our team agreed on Sunday.", replace: { id, version },
+  }], source);
+  replace(delayed);
+  replace(run(b, other));
+  replace({ ...run(b), userId: "other" });
+  replace(run(b), 2);
+  assert.deepEqual(store.groupDecisions(room), [record]);
+  store.updateMemory(a, record.id, { pinned: true }, { kind: "manual", userId, actionId: null, runId: null });
+  replace(run(b), 2);
+  assert.equal(store.groupDecisions(room)[0].text, record.text);
+  assert.deepEqual(store.groupDecisions(other), []);
+});
+
+test("embedded hosts without a memory adapter omit room decision routes", async t => {
+  const store = new Store(":memory:");
+  const app = createApi({ store, token: randomUUID(), runtime: {}, logger: false,
+    compressor: new RecentTurns(), retriever: new KeywordMemories() });
+  t.after(() => app.close());
+  await app.ready();
+  assert.equal(app.hasRoute({ method: "GET", url: "/v1/groups/:id/decisions" }), false);
+  assert.equal(app.hasRoute({ method: "DELETE", url: "/v1/groups/:id/decisions/:decisionId" }), false);
+});

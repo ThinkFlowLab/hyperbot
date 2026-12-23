@@ -57,7 +57,10 @@ class MemoryCaptureQueue implements BackgroundRunner {
     if (!isContextStrategy(capture) || typeof capture.extract !== "function" || !memories.captureMemories) {
       throw new Error("Memory capture requires a versioned extractor and an idempotent memory adapter");
     }
-    store.configureMemoryCapture(capture);
+    if (capture.extractGroup && !capture.reviewGroup) {
+      throw new Error("Group capture requires scoped review and reconciliation");
+    }
+    store.configureMemoryCapture(capture, !!capture.extractGroup && !!memories.reconcileCapturedMemories);
   }
 
   start(): void {
@@ -91,8 +94,11 @@ class MemoryCaptureQueue implements BackgroundRunner {
   private async captureJob(job: MemoryCaptureJob): Promise<void> {
     try {
       const source = this.store.memoryCaptureSource(job.runId);
-      const eligible = source ? eligibleStatements(source.message) : [];
-      if (source && eligible.length) {
+      const groupId = source?.groupId;
+      const eligible = source ? eligibleStatements(source.message, !!groupId) : [];
+      const extractor = groupId ? this.capture.extractGroup : this.capture.extract;
+      const review = (groupId ? this.capture.reviewGroup : this.capture.review)?.bind(this.capture);
+      if (source && extractor && eligible.length) {
         const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(39_000)]);
         const budget = this.options.openBudget?.(job);
         try {
@@ -100,33 +106,45 @@ class MemoryCaptureQueue implements BackgroundRunner {
           const tags = new Map<string, string[]>();
           const extract = async (rows: string[]) => {
             const result = await withDeadline(Promise.resolve().then(() =>
-              this.capture.extract(rows.join("\n"), signal, model, budget?.grant,
+              extractor.call(this.capture, rows.join("\n"), signal, model, budget?.grant,
                 (text, terms) => tags.set(text, [...new Set(terms.filter(tag => tag.length <= 32 && safeMemoryReviewText(tag)))].slice(0, 4)))), signal);
             if (!Array.isArray(result)) throw new Error("Invalid memory capture result");
             return rows.filter(text => result.includes(text));
           };
           const selected = await extract(eligible);
           const missed = eligible.filter(text => correction.test(text) && !selected.includes(text));
-          if (missed.length && this.capture.review && this.store.ownsMemoryCapture(job) && this.store.memoryCaptureSource(job.runId)) {
+          if (missed.length && review && this.store.ownsMemoryCapture(job) && this.store.memoryCaptureSource(job.runId)) {
             signal.throwIfAborted();
             const checked = await extract(missed);
             if (checked.length < missed.length) this.options.report(job.runId);
             selected.push(...checked);
           }
           const exact = [...new Set(selected)].sort((a,b) => Number(correction.test(b)) - Number(correction.test(a))).slice(0, 3);
-          const provenance = { kind: "agent", userId: source.userId, runId: job.runId, actionId: null } as const;
-          const mayWrite = () => this.store.ownsMemoryCapture(job) && !!this.store.memoryCaptureSource(job.runId);
+          const room = groupId && source.roomOwner && this.memories.groupDecisions ? groupId : undefined;
+          const provenance = { kind: "agent", userId: source.userId, runId: job.runId, actionId: null,
+            ...(groupId && { groupId }), ...(room && { ownership: "group" as const }),
+            ...(source.evidenceIds && { evidenceIds: source.evidenceIds }) } as const;
+          const mayWrite = () => {
+            const current = this.store.memoryCaptureSource(job.runId);
+            return this.store.ownsMemoryCapture(job) && current?.message === source.message && current.roomOwner === source.roomOwner
+              && JSON.stringify(current.evidenceIds) === JSON.stringify(source.evidenceIds);
+          };
           if (exact.length && mayWrite()) {
-            const review = this.capture.review?.bind(this.capture);
+            const visibility = groupId ? "shared" : "private";
             if (review && this.memories.reconcileCapturedMemories) {
               const changes: CapturedMemoryChange[] = [];
               for (const text of exact) {
                 signal.throwIfAborted();
                 if (!mayWrite()) break;
-                if (this.memories.findMemories(source.botId, text).some(note => inAudience(note))) continue;
-                const notes = (this.memories.recallCandidates?.(source.botId, text, 4, "private")
-                  ?? this.memories.listMemories(source.botId, 8, "private"))
-                  .filter((note) => note.botId === source.botId && note.visibility === "private" && inAudience(note) && !note.createdFrom.fact
+                if (this.memories.findMemories(source.botId, text).some(note => inAudience(note, groupId) && note.createdFrom.groupId === groupId)) continue;
+                const shared = room ? this.memories.groupDecisions!(room, text) : [];
+                if (shared.some(note => note.text === text)) continue;
+                const own = this.memories.recallCandidates?.(source.botId, text, 4, visibility, groupId)
+                  ?? this.memories.listMemories(source.botId, 8, visibility);
+                const notes = [...new Map([...shared, ...own].map(note => [note.id, note])).values()]
+                  .filter(note => (note.botId === source.botId || (room && note.createdFrom.ownership === "group"
+                    && note.createdFrom.userId === source.userId)) && note.visibility === visibility
+                    && note.createdFrom.groupId === groupId && inAudience(note, groupId) && !note.createdFrom.fact
                     && note.text.length <= 400 && safeMemoryReviewText(note.text)).slice(0, 8);
                 if (!notes.length) {
                   changes.push({ text, tags: tags.get(text) });
@@ -142,7 +160,7 @@ class MemoryCaptureQueue implements BackgroundRunner {
               }
               signal.throwIfAborted();
               if (changes.length && mayWrite()) this.memories.reconcileCapturedMemories(source.botId, changes, provenance);
-            } else {
+            } else if (!groupId) {
               signal.throwIfAborted();
               this.memories.captureMemories!(source.botId, exact, provenance);
             }

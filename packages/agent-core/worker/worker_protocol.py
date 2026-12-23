@@ -140,6 +140,7 @@ class CompactContextReply(RunRequest):
 
 
 class MemoryExtractionRequest(RunRequest):
+    group: bool = False
     model: ModelSelection | None = None
     usageHost: ModelBudgetGrant | None = None
     statements: list[Annotated[str, Field(min_length=1, max_length=400)]] = Field(min_length=1, max_length=5)
