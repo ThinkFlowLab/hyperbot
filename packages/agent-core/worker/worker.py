@@ -480,6 +480,8 @@ class JiuwenRuntime:
             policy.append("Prefer user corrections and current saved notes over a past reply.")
         if "search_sessions" in offered:
             if not (prior_search or prior_room or prior_format):
+                if not prior_dialogue:
+                    policy.append("Resolve follow-ups in this chat. Decisions in other chats never change this task.")
                 policy.append("Answer self-contained requests from the supplied facts. Do not search other sessions"
                               " when the current request or context suffices. For questions about what is currently"
                               " saved, check current Bot memory only. Never reconstruct deleted notes from chats."
@@ -580,7 +582,7 @@ class JiuwenRuntime:
         if not (native_group or request.triggerSource or request.handoff or request.hostHistory is not None):
             context.append("Resolve short replies using the immediately preceding assistant message. Continue accepted offers."
                            if prior_dialogue else
-                           "Use the conversation to infer the user's latest intent. Ask if a key choice is unclear.")
+                           "Act on replies in context. Ask only for essential missing details. Omit runtime metadata.")
             if not prior_prompt:
                 if "read_session_turn" in offered:
                     context.append("For same-content, verbatim or paste-ready copies, use read_session_turn (scope=current here)"

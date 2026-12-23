@@ -9,6 +9,7 @@ from openjiuwen.harness.rails.base import DeepAgentRail
 
 
 REPLY_PACING = "hyperbot_reply_pacing"
+ASSIGNED_ROOM_TURN = "hyperbot_assigned_room_turn"
 _ACTION = re.compile(
     r"\b(build|fix|debug|implement|refactor|deploy|install|research|search|look up|browse|edit|review|compare|"
     r"analy[sz]e|verify|design|audit|investigate|schedule|send|email|book|download|upload|migrate|summari[sz]e)\b"
@@ -56,6 +57,7 @@ class ReplyPacingRail(DeepAgentRail):
         self.binding = context.binding
         self.request, self.model, self.host, self.progress, self.resumed = context.extras[REPLY_PACING]
         self.deep = params["deep"]
+        self.assigned = context.extras.get(ASSIGNED_ROOM_TURN, False)
         self.switched = False
         self.opened = False
 
@@ -84,8 +86,12 @@ class ReplyPacingRail(DeepAgentRail):
         if text and len(text) <= 220 and "\n" not in text:
             self.progress.opening(text)
 
-    async def before_model_call(self, _ctx):
-        if self.switched or not self.deep:
+    async def before_model_call(self, ctx):
+        # A previous answer can make even a short message a multi-step task.
+        # Use the actual Core window without launching a separate opening call.
+        if self.switched or not (self.deep or self.assigned or any(
+                m.role == "assistant" and m.content and not getattr(m, "tool_calls", None)
+                for m in ctx.inputs.messages)):
             return
         model_name = self.model.model_request_config.model_name
         request = ModelRequestConfig(model_name=model_name, thinking={"type": "enabled"})

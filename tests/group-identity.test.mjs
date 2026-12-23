@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
+import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 
 test("native groups keep the addressed Bot identity and never summarize teammates as self", { timeout: 45000 }, async t => {
   const calls = [];
@@ -34,8 +34,48 @@ test("native groups keep the addressed Bot identity and never summarize teammate
   assert.equal(await ask(a, "你是谁"), a.name);
   const last = calls.at(-1);
   assert(last.some(m => m.role === "system" && m.content.includes(a.id)));
-  assert.match(JSON.stringify(last), /bot-b/);
+  assert(last.some(m => m.role === "user" && m.content.includes(b.id) && m.content.includes("bot-b")));
+  assert(!last.some(m => m.role === "assistant"));
+  for (const [index, text] of ["那就这么办", "please hold off", "nouveau sujet"].entries()) {
+    assert.equal(await ask(b, text), b.name);
+    const messages = calls.at(-1);
+    assert.equal(messages.at(-1).content, text);
+    assert.equal(messages.filter(m => m.role === "assistant").length, index + 1);
+    assert(messages.filter(m => m.role === "assistant").every(m => m.content === b.name));
+    assert(messages.some(m => m.role === "user" && m.content.includes(a.id) && m.content.includes(a.name)));
+    assert.doesNotMatch(JSON.stringify(messages), /The human agrees|accepts_offer/);
+  }
   assert.doesNotMatch(JSON.stringify(calls), /history_summaries|Respond with TEXT ONLY/);
+});
+
+test("a group answer survives a host tool pause once, with the original speakers", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    if (JSON.stringify(body.messages).includes('"decision":"ignore|respond|intervene"')) {
+      return answer(JSON.stringify({ decision: "ignore", effort: "quick", reason: "fixture" }));
+    }
+    if (!body.tools?.length) return answer("");
+    const { call, results } = modelTurn(body);
+    calls.push(body.messages);
+    if (calls.length === 1) return answer("Shall I check the time for the launch?");
+    return results.length ? answer("Checked.") : call("clock", "get_utc_time", {});
+  });
+  const bot = await client.createBot("Guide", "Help.");
+  await client.setBotTool(bot.id, "get_utc_time", true);
+  const group = await client.createGroup("Launch");
+  await client.addGroupMember(group.id, "bot", bot.id);
+  for (const input of ["Plan a launch for Kestrel-17.", "Please do."]) {
+    const { runs: [run] } = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bot.id] }, randomUUID());
+    const result = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(result.state, "succeeded", result.error);
+  }
+  assert.equal(calls.length, 3);
+  assert(calls[2].some(m => m.role === "tool"));
+  for (const messages of calls.slice(1)) {
+    assert.equal(messages.filter(m => m.role === "user" && m.content.includes("Kestrel-17")).length, 1);
+    assert.equal(messages.filter(m => m.role === "assistant" && m.content === "Shall I check the time for the launch?").length, 1);
+    assert.equal(messages.filter(m => m.role === "user" && m.content === "Please do.").length, 1);
+  }
 });
 
 test("fallback compaction preserves teammate attribution without converting it to an assistant claim", async t => {

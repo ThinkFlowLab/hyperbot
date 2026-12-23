@@ -41,7 +41,7 @@ from history_prefix import history_messages, observe_layout, prefix_shape, priva
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import HostGroupChat, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
-from reply_pacing import REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
+from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
 from run_steering import RUN_STEERING, build_host_steering
 from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params, pressure_deferred
@@ -280,9 +280,13 @@ class CacheUsageRail(DeepAgentRail):
         self.session = context.session
         self.prefix = context.extras.get(CACHE_USAGE)
         self.request, self.spec, _, grant, resumed = context.extras[HOST_HISTORY]
+        self.group = context.ports.group_chat if grant.groupId and not resumed else None
         self.observe = not (resumed or grant.modelConnection or grant.groupId)
 
     async def before_invoke(self, _ctx):
+        if self.group:
+            self.group.attribute_dialogue(self.session, self.request.bot.id)
+            self.group = None
         if self.prefix:
             prepend_history(self.session, self.prefix)
             self.prefix = None
@@ -752,6 +756,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             if group is not None:
                 snapshot = await group.snapshot()
                 source = native_message(snapshot["source"])
+                context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor")
                 if request.handoff and snapshot.get("publicDraft"):
                     # Keep published work separate from the sender's private summary.
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)

@@ -496,6 +496,7 @@ test("private confirmations keep the interrupted request ahead of older offers a
     assert.deepEqual(saved.modelHistory.history.at(-1), { input: request, output: status.content });
     assert.equal(saved.modelHistory.history.length, room === first ? 2 : 1);
     if (room === first) {
+      assert.match(status.content, /neither success nor failure is confirmed/i);
       assert.match(status.content, /verify/i);
       assert.equal(saved.fragments.at(-1).sourceId, stopped);
       assert.deepEqual(store.previousTurns(run.id, { current: true, query: "shipment" }), []);

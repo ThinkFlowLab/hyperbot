@@ -597,7 +597,7 @@ The model-window tests separately check history that fits without compaction.
 
 **Fixture and procedure** — Populate enough history for native compaction. Record model inputs, compaction calls, thinking mode, attachment references and time to first visible reply. Add a fixed compaction delay.
 
-**Pass criteria** — The greeting uses the normal context policy and waits for required compaction. The same text with a file uses that policy with thinking enabled and the attachment reaches the model. The explicit continuation uses relevant history and native compaction. Verify submitted text and model arguments for all three.
+**Pass criteria** — The greeting uses the normal context policy, waits for required compaction and enables thinking with prior answers present. The same text with a file uses that policy with thinking enabled and the attachment reaches the model. The explicit continuation uses relevant history and native compaction. Verify submitted text and model arguments for all three.
 
 ### HX-70 · C · Restore an approval after a quick opening reply
 

@@ -597,7 +597,7 @@ add("HX-69", "identical greetings share context policy with and without an attac
   };
   const plain = await env.finish(await env.send(greeting, { ui: true }));
   const first = submittedExecution(env.calls, 0, greeting);
-  assert.equal(first.thinking, "disabled");
+  assert.equal(first.thinking, "enabled");
   assert(first.at >= releasedAt);
   const policy = (await env.client.runContext(plain.id)).strategy;
   assert.equal(policy.id, "agent-core-full-compact");
