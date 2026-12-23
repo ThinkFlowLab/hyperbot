@@ -72,7 +72,7 @@ export class BotMemorySearch implements ScopedToolProvider {
     }
     const visibility = memoryVisibility(this.store, scope);
     const entries = this.memories.searchMemories?.(botId, query, visibility, scope.groupId) ?? this.memories.iterateMemories?.(botId, visibility) ?? this.memories.listMemories(botId, Number.MAX_SAFE_INTEGER, visibility);
-    const candidates = searchCandidates(query, entries, botId, visibility === "shared", scope.groupId);
+    const candidates = searchCandidates(query, entries, botId, visibility === "shared", scope.groupId, this.retriever.preserveSearchPins);
     const semantic = await semanticHits(this.retriever, this.memories, scope, query, visibility, signal);
     if (scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, query, signal));
     const versions = new Map([...candidates, ...semantic].map(entry => [entry.id, entry.version]));
