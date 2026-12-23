@@ -7,7 +7,7 @@ import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
 import { actionTools, matchTools } from "./actions.js";
-import { githubLookups } from "./github.js";
+import { githubLookups, listRepositories, repositoryPage } from "./github.js";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
 
 // Exact operations only. GET_OR_CREATE and other unknown slugs still require approval.
@@ -63,7 +63,7 @@ export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, config
 
 const connectorTools: ToolDefinition[] = [
   { name: "list_connectors", version: "2", effect: "read",
-    description: "Find available connectors by slug and check account status. Use available connected tools directly.",
+    description: "Check app connection status by slug. Prefer an already connected app. Use its findTools catalog for actions beyond the directly available tools.",
     parameters: { type: "object", properties: { query: { type: "string", maxLength: 64 } }, additionalProperties: false } },
   { name: requestConnectorTool, version: "1", effect: "user_input",
     description: "Ask the private Bot owner to connect an app from list_connectors. Never ask for credentials.",
@@ -209,7 +209,7 @@ export class ComposioProvider implements ConnectorGateway {
     if (this.canRequestConnector(scope)) for (const definition of connectorTools) {
       tools.push({ definition: { ...definition, version: this.executionVersion(definition.version) }, binding: definition.name });
     }
-    if (this.canSearchGmail(scope)) tools.unshift({
+    if (this.canSearchGmail(scope) && !this.connected(scope, "gmail")) tools.unshift({
       definition: { ...gmailLookup, version: this.executionVersion(gmailLookup.version) }, binding: gmailSearchTool,
     });
     if (!this.discovery || scope.hostExecution || !this.canRequestConnector(scope)) return tools;
@@ -230,7 +230,7 @@ export class ComposioProvider implements ConnectorGateway {
     const accounts = active.filter(a => a.toolkit === toolkit);
     if (accounts.length !== 1) return;
     const account = this.store.connections.account(accounts[0].id);
-    if (account && account.authConfigId !== publicConnectorAuthConfigId) return account.id;
+    return account?.id;
   }
 
   private connected(scope: ToolScope, toolkit: string, active?: { toolkit: string; id: string }[]) {
@@ -297,11 +297,13 @@ export class ComposioProvider implements ConnectorGateway {
       if (!allowed() || tool.binding !== "list_connectors") throw new Error("Private Bot chat required");
       const catalog = await this.toolkits();
       if (!allowed()) throw new Error("Private Bot chat required");
-      const active = new Set(this.store.connections.list(context.userId).filter(c => c.status === "active").map(c => c.toolkit));
+      const accounts = this.store.connections.list(context.userId).filter(c => c.status === "active");
+      const active = new Set(accounts.map(c => c.toolkit));
       const query = String(input.query ?? "").trim().toLowerCase();
       const matches = catalog.filter(c => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(c.slug) && c.slug.includes(query));
       const items = matches.slice(0, 40).map(({ slug, authMode, authStatus }) => ({
         slug, authMode, status: active.has(slug) ? "connected" : authStatus ?? "available",
+        ...(active.has(slug) && this.connected(context, slug, accounts) && { findTools: "find_" + slug + "_tools" }),
       }));
       return { content: JSON.stringify({ items, total: matches.length }) };
     }
@@ -347,9 +349,9 @@ export class ComposioProvider implements ConnectorGateway {
   private async prepareConnected(tool: BoundTool, input: Record<string, unknown>, context: ToolContext): Promise<() => Promise<ToolResult>> {
     const toolkit = this.store.connections.account(tool.binding.slice("connected:".length))?.toolkit;
     if (!toolkit) throw new Error("Connected account unavailable");
-    const [find, use] = actionTools(toolkit);
+    const [find, use, read] = actionTools(toolkit);
     const direct = toolkit === "github" ? githubLookups.find(d => d.name === tool.definition.name) : undefined;
-    const definition = direct ?? [find, use].find(d => d.name === tool.definition.name);
+    const definition = direct ?? [find, use, read].find(d => d.name === tool.definition.name);
     const slug = direct?.name ?? String(input.slug ?? "");
     const load = () => {
       const scope = this.store.toolScope(context.runId);
@@ -367,28 +369,45 @@ export class ComposioProvider implements ConnectorGateway {
     const allowed = () => !!load() && this.transport === transport;
     if (!direct) {
       const tools = (await this.toolkitTools(account)).filter(name => /^[A-Z][A-Z0-9_]{0,255}$/.test(name)
-        && name.startsWith(toolkit.toUpperCase() + "_") && !manual.has(name) && this.effect(toolkit, name) === "write");
+        && name.startsWith(toolkit.toUpperCase() + "_") && !manual.has(name));
       if (!allowed()) throw new Error("Connected tool unavailable");
       if (definition === find) {
-        const { matches, exact } = matchTools(tools, String(input.query), toolkit);
+        const query = String(input.query).trim();
+        if (query === "*") {
+          const page = Number(input.page ?? 1);
+          const end = page * 20;
+          const matches = tools.slice(end - 20, end);
+          return async () => ({ content: JSON.stringify({ matches, total: tools.length,
+            ...(end < tools.length && { nextPage: page + 1 }) }) });
+        }
+        const { matches, exact } = matchTools(tools, query, toolkit);
         if (!exact) return async () => ({ content: JSON.stringify({ matches }) });
+        // Direct reads never populate the approval cache for use_<toolkit>_tool.
+        const builtin = toolkit === "github" && githubLookups.find(tool => tool.name === matches[0]);
+        if (builtin) return async () => ({ content: JSON.stringify({ callDirectly: builtin.name, parameters: builtin.parameters }) });
         const schema = await transport.loadTool(matches[0]).catch(() => undefined);
         if (schema?.toolkit !== toolkit || !allowed()) throw new Error("Connected tool unavailable");
         if (schema.parameters.type !== "object") throw new Error("Connected schema unavailable");
         const key = JSON.stringify([tool.binding, context.botId, context.appId, matches[0]]);
-        this.discovered.set(key, { schema: structuredClone(schema.parameters), transport, expires: Date.now() + 300000 });
-        if (this.discovered.size > 128) this.discovered.delete(this.discovered.keys().next().value!);
-        const content = JSON.stringify({ slug: matches[0], parameters: schema.parameters });
+        const callWith = schema.readOnlyHint === true ? read.name : use.name;
+        if (callWith === read.name) this.discovered.delete(key);
+        else {
+          this.discovered.set(key, { schema: structuredClone(schema.parameters), transport, expires: Date.now() + 300000 });
+          if (this.discovered.size > 128) this.discovered.delete(this.discovered.keys().next().value!);
+        }
+        const content = JSON.stringify({ slug: matches[0], callWith, parameters: schema.parameters });
         return async () => ({ content: (transport.redact?.(content) ?? content).slice(0, 16000).toWellFormed() });
       }
-      if (!tools.includes(slug) || !isObject(input.arguments)) {
+      if (!tools.includes(slug) || (toolkit === "github" && githubReads.has(slug)) || !isObject(input.arguments)) {
         this.discovered.delete(JSON.stringify([tool.binding, context.botId, context.appId, slug]));
         throw new Error("Connected tool unavailable");
       }
       input = input.arguments;
     }
     const schema = await transport.loadTool(slug).catch(() => undefined);
+    // Never let a model-supplied slug or a stale search result decide the effect.
     if (schema?.toolkit !== account.toolkit || schema.parameters.type !== "object"
+      || (definition === read && schema.readOnlyHint !== true)
       || !new Ajv({ strict: false }).validate(schema.parameters, input) || !allowed()) throw new Error("Connected tool unavailable");
     return async () => {
       if (!allowed()) throw new ToolNotDispatched("Connected account unavailable.");
@@ -403,7 +422,8 @@ export class ComposioProvider implements ConnectorGateway {
       const transport = this.transport;
       const data = await transport.execute(args[0], args[1], args[2], args[3],
         () => this.configured && this.transport === transport && args[4]());
-      const text = typeof data === "string" ? data : JSON.stringify(data);
+      const result = args[0].toolkit === "github" && args[1] === listRepositories ? repositoryPage(data, args[2]) : data;
+      const text = typeof result === "string" ? result : JSON.stringify(result);
       return text && transport.redact ? transport.redact(text) : text;
     } catch (error) {
       args[3].throwIfAborted();

@@ -108,7 +108,9 @@ In **Connected apps**, typing a new search clears the category filter. Select **
 
 When a Bot asks you to connect an app, choose **Open Connected apps** to find that app. Once the requested account is active, choose **Continue chat** to return to the pending request.
 
-When the account shows a private chat hint, ask your Bot directly. For example, “List open pull requests in owner/repo.” With one connected GitHub account, repository, issue and pull request lookups, issue and pull request lists, and pull request file lists run as reads. Other discovered actions require your approval for each call. Check the proposed action and its arguments before approving.
+When an account shows the automatic access message, ask your own Bot directly in private chat. The Bot can search the app’s full catalog without a separate grant for each action. Verified reads run directly. Review the arguments before approving a write, deletion or action with unknown effects. If you linked multiple accounts for the same app or the server uses an explicit policy, select the account and grant access manually.
+
+For example, after connecting GitHub, ask “Which repositories can I access?” The Bot can list repositories without a username or repository name. Ask for “only repositories I own” to exclude other accounts’ repositories. The list depends on the permissions you gave GitHub. Sharing this account-wide list with a group requires an individual grant in **Advanced**.
 
 For group access, choose **Manage** on the app card and open **Manage group access and restrictions**. With an explicit policy or multiple accounts, open **Grant Bot tool access**. Check the Bot and group under **Scope**. Choose **Allow group reads** to share the listed reads with members through that Bot. This can include private repositories. Only actions the server classifies as reads appear in the bundle. Retrying adds missing permissions and preserves existing restrictions.
 
@@ -116,7 +118,7 @@ Use **Advanced** for individual actions or fixed arguments. Review existing gran
 
 Personal and application profiles require the `connections` scope. Managed servers use `HYPERBOT_COMPOSIO_API_KEY` to load the app catalog. Some apps need a custom authentication configuration in Composio. [Server settings](operations.md#configuration)
 
-For a private Gmail lookup, ask your Bot to search for specific messages. The conversation shows the query and opens Composio authorization if the Gmail account needs to be connected. Choose **Search once** to run that query and continue the existing task.
+If Gmail is not yet connected, ask your Bot to search for specific messages in private chat. The conversation shows the query and opens Composio authorization. Choose **Search once** to run the pending query. After linking, new private requests use the account’s automatic tools when available.
 
 The Chat sidebar marks pending decisions before unseen failures, working
 tasks and unread replies, in that order. While the tab is in the background,

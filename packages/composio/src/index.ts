@@ -145,7 +145,10 @@ export class ComposioSdkTransport implements ConnectorTransport {
   async loadTool(slug: string) {
     const tool = await this.client.tools.getRawComposioToolBySlug(slug, undefined, { signal: AbortSignal.timeout(12_000) });
     if (tool.slug !== slug || !tool.inputParameters || !tool.toolkit?.slug) throw new Error("Composio tool schema is unavailable");
-    return { toolkit: tool.toolkit.slug, description: tool.description || tool.name, parameters: tool.inputParameters };
+    const tags = tool.tags ?? [];
+    const readOnlyHint = tags.includes("readOnlyHint")
+      && !tags.some(tag => ["createHint", "updateHint", "destructiveHint"].includes(tag));
+    return { toolkit: tool.toolkit.slug, description: tool.description || tool.name, parameters: tool.inputParameters, readOnlyHint };
   }
 
   async execute(account: ConnectorAccount, tool: string, input: Record<string, unknown>, signal: AbortSignal,
