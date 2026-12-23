@@ -1,5 +1,5 @@
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
-import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
+import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
@@ -13,6 +13,7 @@ import { preferences, sendsMessage } from "./preferences.js";
 import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
 import { renderMarkdown } from "./markdown.js";
+import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, toolTitle, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
@@ -1601,7 +1602,59 @@ const draftStarters = [
   ["Compare options", "Compare the trade-offs and recommend an option. I'm choosing between "],
 ] as const;
 
+const onboardingDrafts = new Map<string, string>();
+let connectedApps: string[] = [];
+let connectedAppsRequested = false;
+
+function refreshConnectedApps() {
+  if (connectedAppsRequested || !has("app-connections")) return;
+  connectedAppsRequested = true;
+  api<AppConnection[]>("/api/connections").then((list) => {
+    const next = list.filter(({ status }) => status === "active").map(({ toolkit }) => toolkit);
+    if (next.join("\n") === connectedApps.join("\n")) return;
+    connectedApps = next;
+    if (thread?.kind === "bot" && document.querySelector("[data-onboarding]")) drawLog(thread);
+  }).catch(() => { connectedAppsRequested = false; });
+}
+
+function botOnboarding(current: Thread) {
+  const bot = overview.bots.find(({ id }) => id === current.id);
+  if (current.kind !== "bot" || !needsOnboarding(bot, !current.messages.size && !current.runs.size && !current.before)) return "";
+  refreshConnectedApps();
+  const locale = navigator.languages?.[0] ?? navigator.language;
+  const copy = onboardingCopy(locale);
+  const owner = overview.user.kind === "service" ? "" : overview.user.name;
+  const letters = ["A", "B", "C", "D"];
+  const options = onboardingOptions(current.name, connectedApps, locale).map(({ label }, index) =>
+    '<button type="button" class="onboarding-option" data-cmd="onboarding-choice" data-id="' + index + '">'
+    + '<span class="onboarding-letter" aria-hidden="true">' + letters[index] + '</span><span>' + h(label) + '</span></button>').join("");
+  return '<div class="onboarding" data-onboarding="' + h(current.id) + '">'
+    + '<div class="line answer">' + threadAvatar(current) + '<div>'
+    + '<div class="byline"><strong>' + h(current.name) + '</strong></div>'
+    + '<div class="message-text" data-onboarding-greeting>' + h(copy.greeting(owner, current.name)) + '</div></div></div>'
+    + '<section class="onboarding-card draft-starters" aria-label="' + h(copy.prompt) + '">'
+    + '<p class="onboarding-prompt">' + h(copy.prompt) + '</p>'
+    + options
+    + '<form class="onboarding-other" data-onboarding-other>'
+    + '<span class="onboarding-letter" aria-hidden="true">E</span>'
+    + '<input name="other" maxlength="' + hostExecutionInputLimit + '" autocomplete="off" aria-label="' + h(copy.somethingElse) + '"'
+    + ' placeholder="' + h(copy.somethingElse + " · " + copy.placeholder) + '" value="' + h(onboardingDrafts.get(current.id) ?? "") + '">'
+    + '<button type="submit">' + h(copy.send) + '</button>'
+    + '</form></section></div>';
+}
+
+async function startOnboarding(current: Thread, text: string) {
+  const field = $<HTMLTextAreaElement>("#message-text");
+  if (current.kind !== "bot" || !text.trim() || field.disabled || field.value.trim()) return;
+  field.value = text.trim();
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  await $<HTMLFormElement>("#composer").requestSubmit();
+  if (!field.value.trim()) onboardingDrafts.delete(current.id);
+}
+
 function conversationStarters(current: Thread) {
+  const onboarding = botOnboarding(current);
+  if (onboarding) return onboarding;
   const group = current.kind === "group";
   const actions = group
     ? `<button type="button" data-cmd="pick-mentions">Mention a Bot</button>
@@ -1932,10 +1985,11 @@ async function showGroupFiles(current: Thread) {
 function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
   const bot = kind === "bot";
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
-    ${bot ? `<details class="bot-templates"><summary>Start from a template</summary>
-      ${exampleCards()}<small role="status" hidden>Clear your instructions to use a template.</small></details>` : ""}
     <label>Name<input name="name" required maxlength="100" autocomplete="off" placeholder="${bot ? "Research assistant" : "Project team"}"></label>
-    ${bot ? '<label>Bot instructions<textarea name="instructions" rows="4" required maxlength="4000" placeholder="What should this bot do?"></textarea></label>' : ""}
+    ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>
+    <details class="bot-templates"><summary>Start from a template</summary>
+      ${exampleCards()}<small role="status" hidden>Clear your instructions to use a template.</small></details>
+    <label>Bot instructions <span class="muted">(optional)</span><textarea name="instructions" rows="4" maxlength="4000" placeholder="Leave blank and shape this Bot in chat"></textarea></label>` : ""}
     ${bot && overview.starterTools?.length ? `<fieldset class="starter-tools">
       <legend>Tools for this Bot</legend>
       <div class="panel-heading">
@@ -1952,7 +2006,7 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
         ${h(toolTitle(name))}</label>`).join("")}</div>
       <small>Adjust anytime in Settings → Tools.</small></fieldset>` : ""}
     ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
-    ${bot ? "" : '<p class="muted">Add people and Bots after creating the group.</p>'}
+    ${bot ? "</details>" : '<p class="muted">Add people and Bots after creating the group.</p>'}
     <div class="panel-actions"><button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></div></form>`);
   const form = $<HTMLFormElement>("#new-entry");
   if (bot) {
@@ -2003,11 +2057,11 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
       const get = formValues(form);
       if (bot) {
         const name = get("name");
-        const instructions = get("instructions");
+        const instructions = get("instructions") || undefined;
         const personalCapture = form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
         const enabledTools = [...form.querySelectorAll<HTMLInputElement>("[name=tool]:checked")].map(input => input.value);
         const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare(
-          [overview.user.id, name, instructions, String(personalCapture), ...enabledTools]) : undefined;
+          [overview.user.id, name, instructions ?? "", String(personalCapture), ...enabledTools]) : undefined;
         const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, personalCapture, enabledTools });
         if (pending) pendingBotCreations.complete(pending);
         const index = overview.bots.findIndex(({ id }) => id === entry.id);
@@ -2283,6 +2337,13 @@ async function perform(button: HTMLButtonElement) {
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");
+    case "onboarding-choice": {
+      if (current?.kind !== "bot") return;
+      const locale = navigator.languages?.[0] ?? navigator.language;
+      const option = onboardingOptions(current.name, connectedApps, locale)[Number(id)];
+      if (option) await startOnboarding(current, option.message);
+      return;
+    }
     case "start-draft": {
       const field = $<HTMLTextAreaElement>("#message-text");
       const draft = draftStarters[Number(id)];
@@ -2981,7 +3042,20 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   setNavigationOpen(false, true);
 });
+document.addEventListener("input", (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.name === "other" && event.target.form?.matches("[data-onboarding-other]") && thread) {
+    onboardingDrafts.set(thread.id, event.target.value);
+  }
+});
 document.addEventListener("submit", (event) => {
+  if (event.target instanceof HTMLFormElement && event.target.matches("[data-onboarding-other]")) {
+    event.preventDefault();
+    const form = event.target;
+    const current = thread;
+    const text = formValues(form)("other");
+    if (current && text) void submitted(form, () => startOnboarding(current, text));
+    return;
+  }
   if (!(event.target instanceof HTMLFormElement) || !event.target.matches(".answer-form")) return;
   event.preventDefault();
   const form = event.target;

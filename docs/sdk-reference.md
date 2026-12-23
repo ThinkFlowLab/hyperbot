@@ -104,7 +104,7 @@ postGroupMessage(groupId: string, message: GroupMessageInput, key: string): Prom
 ```ts
 listBots(): Promise<Bot[]>;
 deleteBot(id: string): Promise<ChatArchive>;
-createBot(name: string, instructions: string, { idempotencyKey, ...options }?: BotCreateOptions): Promise<Bot>;
+createBot(name: string, instructions?: string, { idempotencyKey, ...options }?: BotCreateOptions): Promise<Bot>;
 getBot(botId: string): Promise<Bot>;
 listVaultEntries(): Promise<VaultMetadata[]>;
 createVaultEntry(entry: VaultInput): Promise<VaultRevision>;

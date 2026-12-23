@@ -129,7 +129,7 @@ async function loadTab(panel: HTMLElement, bot: Bot, current: number) {
       if (current !== version || !body.isConnected) return;
       body.innerHTML = tasks.length ? `<ul class="inspector-list">${tasks.map((task) => `<li><button type="button" data-cmd="open-action" data-id="${h(task.id)}">
         <span class="status">${task.open ? "Unfinished" : h(task.state)}</span> ${h(task.title)}</button></li>`).join("")}</ul>`
-        : '<p class="panel-empty">No recent private tasks.</p>';
+        : '<p class="panel-empty">No recent activity yet.</p>';
     } else {
       const files = await api<Artifact[]>(`/api/bots/${segment(bot.id)}/artifacts`);
       if (current !== version || !body.isConnected) return;
