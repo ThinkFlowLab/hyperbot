@@ -181,3 +181,37 @@ test("auth guidance never exposes configuration and missing OAuth clients cannot
     } })), /authentication metadata/);
   }
 });
+
+test("tool schemas are cached per slug for five minutes, shared while in flight, and failures are not cached", async t => {
+  const transport = new ComposioSdkTransport("fixture-catalog");
+  const calls = [];
+  let now = Date.now();
+  let fail = false;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(transport.client.tools, "getRawComposioToolBySlug", async slug => {
+    calls.push(slug);
+    if (fail) throw new Error("Composio unavailable");
+    return { slug, toolkit: { slug: "github" }, name: slug, tags: ["readOnlyHint"], inputParameters: { type: "object" } };
+  });
+
+  const [first, shared] = await Promise.all([transport.loadTool("GITHUB_GET_A_REPOSITORY"), transport.loadTool("GITHUB_GET_A_REPOSITORY")]);
+  assert.equal(shared, first);
+  assert.equal(first.toolkit, "github");
+  assert.equal(calls.length, 1);
+  now += 299_000;
+  assert.equal(await transport.loadTool("GITHUB_GET_A_REPOSITORY"), first);
+  assert.equal(calls.length, 1);
+  await transport.loadTool("GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER");
+  assert.equal(calls.length, 2);
+  now += 1_001;
+  await transport.loadTool("GITHUB_GET_A_REPOSITORY");
+  assert.equal(calls.length, 3);
+
+  fail = true;
+  await assert.rejects(transport.loadTool("GITHUB_GET_AN_ISSUE"), /Composio unavailable/);
+  await assert.rejects(transport.loadTool("GITHUB_GET_AN_ISSUE"), /Composio unavailable/);
+  assert.equal(calls.filter(slug => slug === "GITHUB_GET_AN_ISSUE").length, 2);
+  fail = false;
+  assert.equal((await transport.loadTool("GITHUB_GET_AN_ISSUE")).readOnlyHint, true);
+  assert.equal(calls.filter(slug => slug === "GITHUB_GET_AN_ISSUE").length, 3);
+});

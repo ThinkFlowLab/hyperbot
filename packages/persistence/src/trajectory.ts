@@ -357,9 +357,14 @@ export class TrajectoryStore {
     }
 
     for (const t of toolRows) {
-      const startMs = t.timingStart ?? baseMs;
-      const inFlight = (t.status === "executing" || t.status === "pending" || t.status === "ready") && !terminal;
-      const finishMs = t.timingEnd ?? (inFlight ? Math.max(startMs, nowMs) : startMs);
+      // step_timing only records a tool once it moves ready -> executing. A tool that is still
+      // queued (ready/pending) or finished without executing has no start, so it gets no duration
+      // instead of a fabricated baseMs -> now bar; while queued it is placed at the current frontier.
+      const started = typeof t.timingStart === "number" && Number.isFinite(t.timingStart);
+      const queued = !started && !terminal && (t.status === "ready" || t.status === "pending");
+      const startMs = started ? t.timingStart! : queued ? Math.max(baseMs, nowMs) : baseMs;
+      const executing = started && t.timingEnd === null && t.status === "executing" && !terminal;
+      const finishMs = !started ? startMs : t.timingEnd ?? (executing ? Math.max(startMs, nowMs) : startMs);
       const durationMs = Math.max(0, finishMs - startMs);
       spans.push({
         id: `tool:${t.id}`,
@@ -469,9 +474,10 @@ export class TrajectoryStore {
     modelCalls: number,
   ): TrajectoryActiveStep | null {
     if (isTerminal(state)) return null;
-    const activeTool = [...spans].reverse().find((s) =>
-      s.kind === "tool" && (s.status === "executing" || s.status === "pending" || s.status === "ready")
-    );
+    // Prefer the tool that is actually executing over calls still queued behind it.
+    const toolSpans = [...spans].reverse().filter((s) => s.kind === "tool");
+    const activeTool = toolSpans.find((s) => s.status === "executing")
+      ?? toolSpans.find((s) => s.status === "pending" || s.status === "ready");
     const activeSubagent = [...spans].reverse().find((s) =>
       s.kind === "subagent" && !isTerminal(s.status as RunState)
     );
