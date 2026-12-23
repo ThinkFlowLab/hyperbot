@@ -381,17 +381,30 @@ document.addEventListener("visibilitychange", paintActivity);
 
 const enabledLinks = () => ({ connections: canOpenApps(), usage: has("model-usage"), trajectory: has("run-trajectory") });
 
-const snippets = new Map<string, string>();
+type Snippet = { id?: string; text: string; conversationId?: string };
+const snippets = new Map<string, Snippet>();
 function rowDraft(id: string) {
-  return [...drafts].reverse().find(([, draft]) => draft.row === id && draft.input.trim());
+  return [...drafts].reverse().find(([, draft]) => draft.row === id && (draft.input.trim() || draft.references.length || draft.quote));
 }
 
-function showSnippet(id: string, value?: string) {
-  if (value !== undefined) snippets.set(id, value.slice(0, 160));
+function excerpt(text: string) {
+  return text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed();
+}
+
+function previewThread(current: Thread) {
+  const last = [...current.messages.values()].at(-1);
+  showSnippet(current.id, { id: last?.id, text: last?.text ?? "", conversationId: current.conversationId });
+}
+
+function showSnippet(id: string, value?: Snippet) {
+  if (value) snippets.set(id, { ...value, text: excerpt(value.text) });
   const row = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"]`);
   if (!row) return;
-  const draft = rowDraft(id)?.[1].input.trim();
-  const text = (draft ? "Draft: " + draft : snippets.get(id) ?? "").replace(/\s+/gu, " ").trim().slice(0, 160);
+  const draft = rowDraft(id)?.[1];
+  const last = snippets.get(id);
+  const state = messageState();
+  const shown = !last?.id || state.hidden.has(last.id) ? "" : state.edited.get(last.id) ?? last.text;
+  const text = excerpt(draft ? "Draft: " + (draft.input.trim() || draft.references[0]?.name || "Quote reply") : shown);
   const label = row.querySelector<HTMLElement>(".nav-label")!;
   if (text) label.dataset.preview = text;
   else delete label.dataset.preview;
@@ -406,8 +419,8 @@ const visibleRows = new IntersectionObserver(entries => {
     visibleRows.unobserve(target);
     const { id, kind } = (target as HTMLElement).dataset;
     if (!id || id === thread?.id || snippets.has(id)) continue;
-    void api<{ text: string }>(`/api/sidebar/${kind}/${segment(id)}`).then(({ text }) => {
-      if (target.isConnected && !snippets.has(id) && id !== thread?.id) showSnippet(id, text);
+    void api<Snippet>(`/api/sidebar/${kind}/${segment(id)}`).then(value => {
+      if (target.isConnected && !snippets.has(id) && id !== thread?.id) showSnippet(id, value);
     }).catch(() => { /* A missing preview must not block navigation. */ });
   }
 });
@@ -870,6 +883,12 @@ function updateSendButton(current: Thread) {
 }
 
 function drawReferences(current: Thread) {
+  if (thread === current) {
+    const input = $<HTMLTextAreaElement>("#message-text").value;
+    if (input || current.references.size || current.quote) saveDraft(current, input);
+    else drafts.delete(draftId(current));
+    showSnippet(current.id);
+  }
   const preview = $("#composer-quote");
   preview.hidden = !current.quote;
   preview.innerHTML = current.quote ? `<div class="quote">${quoteText(current.quote)}</div>
@@ -960,7 +979,7 @@ async function send(current: Thread, steerIfActive: boolean) {
     };
     if (remaining.input || remaining.references.length || remaining.quote) drafts.set(keyForDraft, remaining);
     else drafts.delete(keyForDraft);
-    showSnippet(current.id, [...current.messages.values()].at(-1)?.text);
+    previewThread(current);
   }
 }
 
@@ -1429,7 +1448,7 @@ function conversationStarters(current: Thread) {
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
-  showSnippet(current.id, [...current.messages.values()].at(-1)?.text ?? "");
+  previewThread(current);
   for (const run of current.runs.values()) trackRun(run);
   const log = $("#chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
@@ -1985,7 +2004,7 @@ async function perform(button: HTMLButtonElement) {
       clearSteeringSubmissions();
       return signIn();
     case "select": return select(button.dataset.kind === "group" ? { kind: "group", id }
-      : { kind: "bot", id, conversationId: rowDraft(id)?.[0] }, "push");
+      : { kind: "bot", id, conversationId: rowDraft(id)?.[0] ?? snippets.get(id)?.conversationId }, "push");
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");

@@ -218,11 +218,15 @@ scenario("18-conversation-picker", "The history picker can return to a previous 
   await page.reload();
   await page.getByLabel("Private chat history").selectOption(first.id);
   await text(page, "Completed: Review the agenda").waitFor();
+  await select(page, "Quill");
+  await select(page, "Atlas");
+  assert.equal(await page.getByLabel("Private chat history").inputValue(), first.id);
 });
 scenario("19-quote-message", "A quoted message survives submission and is navigable", async (page) => {
   await send(page, "Quote this original");
   await text(page, "Completed: Quote this original").waitFor();
   await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Quote this original") }).first(), "Quote reply").click();
+  assert.equal(await button(page, "Atlas").locator(".nav-label").getAttribute("data-preview"), "Draft: Quote reply");
   await send(page, "Follow-up on quote");
   await button(page, "Go to quoted message").click();
   await text(page, "Completed: Follow-up on quote").waitFor();
@@ -1252,6 +1256,24 @@ scenario("93-sidebar-preview", "Draft preview yields to the last reply and stays
   await page.reload();
   await button(page, "Atlas").locator(".nav-label[data-preview]").waitFor();
   assert.equal(await preview("Atlas").getAttribute("data-preview"), "Completed: Second prompt");
+  const latest = await (await page.request.get(new URL("/api/sidebar/bot/" + await button(page, "Atlas").getAttribute("data-id"), page.url()).href)).json();
+  assert(latest.id);
+  for (const [state, expected] of [[{ edited: { [latest.id]: " ".repeat(170) + "edited" } }, "edited"], [{ hidden: [latest.id] }, null]]) {
+    await page.evaluate(async state => {
+      const { user } = await (await fetch("/api/overview")).json();
+      localStorage.setItem("hyperbot.chat.message-actions." + user.id, JSON.stringify(state));
+    }, state);
+    const loaded = page.waitForResponse(response => response.url().includes("/api/sidebar/bot/"));
+    await page.reload();
+    await loaded;
+    await page.waitForFunction(expected => (document.querySelector('[aria-label="Atlas"] .nav-label')?.dataset.preview ?? null) === expected, expected);
+    assert.equal(await preview("Atlas").getAttribute("data-preview"), expected);
+  }
+  await attach(page, [file("draft.txt", "draft")]);
+  await button(page, "Remove reference draft.txt").waitFor();
+  await select(page, "Atlas");
+  assert.equal(await preview("Quill").getAttribute("data-preview"), "Draft: draft.txt");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), null);
   await select(page, "Editorial team");
   await message(page).fill("group ".repeat(100));
   await select(page, "Atlas");
