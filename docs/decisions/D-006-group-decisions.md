@@ -30,4 +30,5 @@ and general meeting summaries are outside automatic adoption.
 
 ## Evidence
 
-See [room ownership tests](../../tests/memory-group.test.mjs).
+See [room ownership tests](../../tests/memory-group.test.mjs) and the
+[restart comparison](../../examples/jiuwen-memory/README.md#verify-the-full-profile).
