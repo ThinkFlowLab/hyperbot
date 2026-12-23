@@ -3,7 +3,7 @@
 Start with the [issue and review workflow](docs/development/workflow.md). See
 [AGENTS.md](AGENTS.md) for package boundaries, setup and test commands.
 
-- Keep each PR below 200 changed lines, counting additions and deletions.
+- Keep each PR below 1,000 changed lines, counting additions and deletions.
   Report lockfiles and generated files separately if excluded.
 - Make each change verifiable in isolation. For a stack, target the preceding
   branch and write `Depends on #N` in the PR body.
