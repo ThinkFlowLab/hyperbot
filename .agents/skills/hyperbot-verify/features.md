@@ -52,6 +52,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Desktop CA ownership | `node --test tests/computers.test.mjs` | Verify direct owner access, invalid requests and deferred replacement under a lease. |
 | Desktop proxy policy | `node --test tests/desktop-proxy.test.mjs` | Exercise loopback CONNECT fixtures, private and mixed DNS, header isolation and counters. |
 | Desktop proxy status | `node --test tests/computers.test.mjs` and Linux desktops | Check live counters, fixture TLS and disabling the route. |
+| Desktop login bridge | `node --test --test-name-pattern="host login" tests/live/desktops.test.mjs` | Verify HTTPS, live URL, password type, navigation and browser result scrubbing. |
 | Desktop recreation | `node --test tests/desktop-host.test.mjs` and Linux desktop system tests | Verify host capabilities, retained files and erased volume. |
 | CI latency and Docker | `python tests/support/ci-workloads.test.py` | Run latency once before the image build. Require its artifact. Collect both Docker reports even if the first test fails. |
 | CI job allocation | `python tests/support/ci-workloads.test.py` in the Worker environment | Confirm both jobs gate the same SHA, compare first-attempt timings and check JUnit and coverage uploads |
@@ -134,7 +135,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
 | Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, ranked keyword and exact slug search, partial matches without write authorization, exact approvals and revocation. |
-| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` | Check exact catalog results, schema mismatch and failures before and after dispatch. |
+| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` and `node --test --test-name-pattern=HX-32 apps/chat/test/advanced-product-automation.e2e.mjs` | Check wrong-target rejection before approval, revocation of pending writes, exact catalog results, schema mismatch and failures before and after dispatch. |
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |

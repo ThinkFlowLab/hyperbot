@@ -397,7 +397,14 @@ export type DesktopBrowserCommand =
 
 export type ComputerShellRequest = { runId: string; command: string };
 
+/** Host-only dispatch. Never include a resolved value in DesktopBrowserCommand. */
+export interface DesktopLogin {
+  tab_id: string; expected_url: string; origin: string; name: string;
+  field: "password" | "username"; value: string;
+}
+
 export interface ComputerBackend {
+  fillLogin?(id: string, request: DesktopLogin, signal: AbortSignal): Promise<boolean>;
   readonly shellAvailable?: boolean;
   runShell?(id: string, request: ComputerShellRequest, signal?: AbortSignal): Promise<string>;
   readonly width: number;
