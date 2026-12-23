@@ -62,7 +62,7 @@ provider. Native group recall also looks up room-granted peer notes.
 
 BGE is off by default. Local retrieval uses Jieba and hashing vectors.
 The full profile supports BGE-M3 for both personal and group notes. The
-history profile can use the same encoder for private session ranking.
+standalone and hybrid profiles can use the same encoder for individual recall.
 These profiles retain the SDK's keyword retrieval and overlap reranking.
 Only dense vectors change. The group-only demo uses its own settings.
 
