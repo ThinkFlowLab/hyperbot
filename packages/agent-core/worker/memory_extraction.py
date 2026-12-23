@@ -26,6 +26,7 @@ def preference_model_config(model_name: str, api_base: str) -> ModelRequestConfi
 class ProfileModel:
     def __init__(self, model, statements):
         self.model = model
+        self.retry = False
         self.languages = ", ".join(f"HX-{i}: " + ("Chinese" if re.search(r"[\u3400-\u9fff]", s) else "original language (English for English)")
                                    for i, s in enumerate(statements, 1))
 
@@ -42,6 +43,18 @@ class ProfileModel:
             "For example, for owning a poodle: [HX-n] | pets | dog breed | animal care | canine companion. "
             "Only use actual marker numbers. Mandatory phrase languages: " + self.languages
         )
+        # The native template also asks for third-person prose. Keep its classification
+        # and privacy rules, but resolve the conflicting output formats explicitly.
+        instruction += (
+            ". For user_profile, the marker format overrides Step 5's third-person prose. "
+            "Classify each numbered statement independently. Never merge markers. "
+            "Use an empty array if no statement qualifies."
+        )
+        if self.retry:
+            instruction += (
+                " The previous answer was unusable. Return only JSON. Each selected string "
+                "must start with one exact [HX-n] from the input. Omit unqualified statements."
+            )
         response = await self.model.invoke(messages=[{"role": "system", "content": instruction}, *messages])
         # A clipped but parseable object can silently drop later records.
         if getattr(response, "finish_reason", None) == "length":
@@ -65,13 +78,20 @@ async def extract_preferences(request, model_name: str, api_base: str, api_key: 
     )
     messages = [UserMessage(content=f"{statement} [HX-{number}]") for number, statement in enumerate(request.statements, 1)]
     async with helper_model(client_config, preference_model_config(model_name, client_config.api_base), request.usageHost) as model:
-        params = ExtractMemoryParams("owner", "bot", messages, [], ProfileModel(model, request.statements))
-        try:
-            result = await LongTermMemoryExtractor.extract_long_term_memory(
-                params, datetime.now(timezone.utc).isoformat(), config, retries=2)
-        except HelperBudgetDenied:
-            return [], []
-    return profile_indices(result, request.statements)
+        profile = ProfileModel(model, request.statements)
+        params = ExtractMemoryParams("owner", "bot", messages, [], profile)
+        timestamp = datetime.now(timezone.utc).isoformat()
+        # Share the two-call allowance between syntax errors and unusable evidence.
+        for attempt in range(2):
+            profile.retry = bool(attempt)
+            try:
+                result = await LongTermMemoryExtractor.extract_long_term_memory(params, timestamp, config, retries=1)
+            except HelperBudgetDenied:
+                return [], []
+            indices, aliases = profile_indices(result, request.statements)
+            if indices or result.get("user_profile") == [] or result.get("instruct_memories"):
+                return indices, aliases
+    return [], [[] for _ in request.statements]
 
 
 def profile_indices(result: dict, statements: list[str]) -> tuple[list[int], list[list[str]]]:

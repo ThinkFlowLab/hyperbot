@@ -296,8 +296,12 @@ diff docs/benchmarks/gaia-2023/baseline.json proposed.json
 python3 tests/support/check-gaia-gate.py candidate/summary.json proposed.json
 ```
 
-When the baseline is unpinned, the Nightly score step also prints the
-same candidate in its log and job summary. If you cannot download the
+When the baseline is unpinned, or a complete first pass clears the score
+floor with different settings, Nightly also prints the candidate in its log
+and job summary. A settings mismatch still fails the gate. Changing the
+inference endpoint requires a new reviewed measurement. The score summary
+reports mismatches even when usage is incomplete, alongside counts of
+failed runs ending with HTTP 524, model timeouts or transport errors. If you cannot download the
 artifact, copy the JSON block under **Baseline candidate for review**.
 Check that the commit matches the workflow head, that this was the
 first scheduled attempt and that the score and usage match the report.

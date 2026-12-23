@@ -1,7 +1,7 @@
 import type { McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
-  type MemoryFact, type MemoryExportPage, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
+  type MemoryFact, type MemoryExportPage, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
   type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type TrajectoryQuery, type TrajectoryReport, type TrajectoryRun, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
@@ -727,6 +727,19 @@ export class HyperbotClient {
       cursor = page.next;
     } while (cursor);
     return notes;
+  }
+
+  importMemories(botId: string, notes: readonly MemoryImportItem[]): Promise<MemoryImportResult> {
+    // Transfer only portable fields from ordinary exports. Let the server reject
+    // scoped, time-limited or structured notes instead of widening their audience.
+    const rows = Array.isArray(notes) ? notes.map((row: MemoryImportItem | Memory) => {
+      if (!row || typeof row !== "object" || !("createdFrom" in row)
+        || !row.createdFrom || !row.updatedFrom || "expiresAt" in row || "groupId" in row || "fact" in row
+        || row.createdFrom.groupId !== undefined || row.createdFrom.fact || row.updatedFrom.fact) return row;
+      const { text, tags, pinned, visibility } = row;
+      return { text, tags, pinned, visibility };
+    }) : notes;
+    return this.request(`/v1/bots/${encodeURIComponent(botId)}/memories/import`, { notes: rows });
   }
 
   addMemory(botId: string, text: string, settings?: MemorySettings & { sourceRunId?: string; groupId?: string; fact?: MemoryFact }): Promise<Memory> {

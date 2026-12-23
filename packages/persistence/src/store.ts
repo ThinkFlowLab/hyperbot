@@ -36,7 +36,7 @@ import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResol
   type AutomationDelivery, type Bot, type BotEdit, type ContextSource, type ContextStrategy, type Conversation, type ConversationPage, type ConversationRunSnapshot,
   type BotModel, type Delegation, type ExecutionEvent, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
   type HostToolResolution, type HostToolWait,
-  type GroupChatPage, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemorySettings, type MemorySource, type MemoryVisibility,
+  type GroupChatPage, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type MemorySource, type MemoryVisibility,
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
   type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
@@ -3082,6 +3082,10 @@ export class Store implements MemoryStore {
 
   addExpiringMemory(botId: string, text: string, expiresAt: string, source?: MemorySource) {
     return this.memories.addExpiringMemory(botId, text, expiresAt, source);
+  }
+
+  importMemories(botId: string, notes: MemoryImportItem[], source: MemorySource): MemoryImportResult {
+    return this.memories.importMemories(botId, notes, source);
   }
 
   addMemory(botId: string, text: string, settings?: MemorySettings, source?: MemorySource) {

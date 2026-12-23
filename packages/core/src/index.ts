@@ -2,7 +2,7 @@ export { secretRedactor } from "./redact.js";
 import { createHash } from "node:crypto";
 import type { ModelBudgetGrant } from "./usage.js";
 import type { Artifact, ArtifactReference, AutomationSource, BotModel, ComputerInput, ContextStrategy, Delegation, ExecutionRequest, ExecutionResult, HostExecutionRequest, Memory, MemoryEdit,
-  MemoryExportPage, MemoryRevision, MemorySettings, MemorySource, MemoryVisibility, NativeToolResume, ResultDelivery, RunHooks, ToolDefinition,
+  MemoryExportPage, MemoryRevision, MemoryImportItem, MemoryImportResult, MemorySettings, MemorySource, MemoryVisibility, NativeToolResume, ResultDelivery, RunHooks, ToolDefinition,
   HostToolCatalogReference, ToolCatalogEntry, WorkerToolReply } from "@hyperbot/contracts";
 import type { ContextCompressor, SummarizeContext } from "./context.js";
 import type { AttachmentTextReader, AuthorizationPolicy, ConnectorTransport, DesktopArchives, GroupTeamPlanner, HandoffPolicy, IdentityProvider, MessageRouter,
@@ -419,6 +419,7 @@ export interface MemoryStore {
   iterateMemories?(botId: string, visibility?: MemoryVisibility): Iterable<Memory>;
   /** Include relevant older entries alongside the recent candidates for the same Bot and visibility. */
   recallCandidates?(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null): Memory[];
+  importMemories?(botId: string, notes: MemoryImportItem[], source: MemorySource): MemoryImportResult;
   addMemory(botId: string, text: string, settings?: MemorySettings, source?: MemorySource): Memory;
   updateMemory(botId: string, memoryId: string, edit: MemoryEdit, source?: MemorySource): Memory | "conflict" | undefined;
   deleteMemory(botId: string, memoryId: string, source?: MemorySource): boolean;

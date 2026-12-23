@@ -53,7 +53,7 @@ export async function judge(model, content) {
     headers: { authorization: "Bearer " + model.key, "content-type": "application/json" },
     body: JSON.stringify({ model: model.name, messages: [{ role: "user", content }],
       // Gateways can count internal reasoning toward the same response budget.
-      temperature: 0, max_tokens: 1024, thinking: { type: "disabled" } }),
+      temperature: 0, max_tokens: 3072, thinking: { type: "disabled" } }),
   }).catch(() => null);
   if (!response) return { error: "transport" };
   if (!response.ok) return { error: "http_" + response.status };
