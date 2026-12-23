@@ -1259,3 +1259,35 @@ scenario("93-sidebar-preview", "Draft preview yields to the last reply and stays
   assert.match(await label.getAttribute("data-preview"), /^Draft: group/);
   assert(await label.evaluate(node => node.closest("button").scrollWidth <= node.closest("button").clientWidth));
 }, group);
+
+scenario("94-sidebar-organize", "Pin, section, hide and restore stay local and survive reload", async page => {
+  async function act(name, label) {
+    await button(page, name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+  }
+  await act("Quill", "Pin");
+  const first = page.locator('#nav-items [data-cmd="select"]').first();
+  assert.equal(await first.getAttribute("aria-label"), "Quill");
+  await act("Editorial team", "Move to new section");
+  await page.getByLabel("Section name").fill("My team");
+  await button(page, "Move").click();
+  await act("Atlas", "Hide from sidebar");
+  await page.reload();
+  await button(page, "Quill").waitFor();
+  assert.equal(await first.getAttribute("aria-label"), "Quill");
+  assert(await button(page, "Atlas").isHidden());
+  const section = page.locator("#nav-items section").filter({ hasText: "My team" });
+  await button(section, "Editorial team").waitFor();
+  const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
+  await search.fill("atlas");
+  await act("Atlas", "Show in sidebar");
+  await search.fill("");
+  await button(page, "Atlas").waitFor();
+  await act("Quill", "Unpin");
+  await act("Editorial team", "Remove from section");
+  assert.equal(await section.count(), 0);
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
+  await act("Quill", "Pin");
+  assert.equal(await first.getAttribute("aria-label"), "Quill");
+  await select(page, "Quill");
+}, group);

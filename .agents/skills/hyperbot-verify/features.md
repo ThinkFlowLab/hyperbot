@@ -10,6 +10,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
 | Sidebar previews | `HYPERBOT_BROWSER_CASE=93- node --test apps/chat/test/scenarios.test.mjs` | Check draft priority, latest reply after reload and truncation in groups. |
+| Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check pinned order, section persistence, restoring hidden items via search and unavailable storage. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |
