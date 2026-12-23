@@ -102,6 +102,11 @@ postGroupMessage(groupId: string, message: GroupMessageInput, key: string): Prom
 listBots(): Promise<Bot[]>;
 createBot(name: string, instructions: string, { idempotencyKey, ...options }?: BotCreateOptions): Promise<Bot>;
 getBot(botId: string): Promise<Bot>;
+listVaultEntries(): Promise<VaultMetadata[]>;
+createVaultEntry(entry: VaultInput): Promise<VaultRevision>;
+rotateVaultEntry({ id, revision }: VaultRevision, value: string): Promise<VaultRevision>;
+bindVaultEntry({ id, revision }: VaultRevision, botId: string): Promise<VaultRevision>;
+deleteVaultEntry({ id, revision }: VaultRevision): Promise<void>;
 listModels(): Promise<BotModelCatalog>;
 shareBot(id: string, applicationId: string, userId: string): Promise<BotShare>;
 listBotShares(id: string): Promise<BotShare[]>;

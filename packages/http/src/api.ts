@@ -1,3 +1,4 @@
+import { registerVaultApi } from "./vault-api.js";
 import { registerLocationApi } from "./location-api.js";
 import { timingSafeEqual } from "node:crypto";
 import Fastify, { LogController, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
@@ -30,6 +31,7 @@ const runStates: readonly RunState[] =
 interface Options extends ExecutionSessionOptions {
   mcpCalls?: import("@hyperbot/core").McpDiagnostics;
   closeStoreOnClose?: boolean;
+  vaultAdmin?: import("@hyperbot/core").VaultAdministration;
   token: string;
   identity?: IdentityProvider;
   webhookIngress?: WebhookIngress;
@@ -143,6 +145,7 @@ export function createApi(options: Options) {
     }
     return calls.read(principal.userId, principal.appId, Number(cursor), id => !!store.visibleRun(id, principal));
   });
+  if (options.vaultAdmin) registerVaultApi(app, store, options.vaultAdmin);
   registerAdminApi(app, store, (id, pause) => queue.cancel(id, pause));
   registerWorkspaceApi(app, store, (id, pause) => queue.cancel(id, pause));
   const canSteerConversation = steeringPolicy && resumable ? queue.canSteerConversation.bind(queue) : undefined;
