@@ -8,14 +8,29 @@ const unavailable = new Set(["unavailable", "invalid_url", "missing_credentials"
 
 // Markdown paragraphs have no blank line in textContent. Compare what
 // Chromium displays, without rewriting the answer passed to the scorer.
-export async function verifyOfficialReply(page, run) {
-  const reply = page.locator(`[data-run-anchor="${run.id}"] .line.answer .message-text:not([data-stream-output])`).first();
+export async function officialDelivery(page, run, timeout = 7_000) {
+  const expected = run.output?.trim();
+  if (!expected) return "empty";
+  const replies = page.locator(`[data-run-anchor="${run.id}"] .line.answer .message-text`
+    + ":not([data-stream-output]):not([data-pending-reply]):not([data-deleted-reply]):visible");
+  const until = performance.now() + timeout;
+  let outcome = "missing";
   try {
-    await reply.waitFor({ state: "visible", timeout: 7_000 });
-    return (await reply.innerText({ timeout: 7_000 })).trim() === run.output?.trim();
+    do {
+      // The SDK can finish before Chat replaces its last progress render.
+      const texts = await replies.evaluateAll(nodes => nodes.map(node => node.innerText.trim()));
+      if (texts.length === 1 && texts[0] === expected) return "verified";
+      if (texts.length) outcome = texts.length > 1 ? "ambiguous" : "mismatch";
+      await sleep(75);
+    } while (performance.now() < until);
+    return outcome;
   } catch {
-    return false;
+    return "unavailable";
   }
+}
+
+export async function verifyOfficialReply(page, run, timeout) {
+  return await officialDelivery(page, run, timeout) === "verified";
 }
 
 export function officialAttemptDirectory(root, attempt = "1") {
@@ -111,12 +126,26 @@ export function lastAgentCall(db, runId) {
     SELECT denied, json_extract(usage, '$.status') AS status, json_extract(usage, '$.reason') AS reason
     FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent' ORDER BY rowid DESC LIMIT 1
   `).get(runId);
+  return agentCallReason(call);
+}
+
+export function unknownAgentReasons(db, runId) {
+  return db.prepare(`
+    SELECT json_extract(usage, '$.status') AS status, json_extract(usage, '$.reason') AS reason
+    FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent' AND denied = 0
+      AND json_extract(usage, '$.status') = 'unknown' ORDER BY rowid
+  `).all(runId).map(agentCallReason);
+}
+
+function agentCallReason(call) {
   if (!call) return "no_call";
   if (call.denied) return "denied";
   if (!call.status) return "unreported";
+  if (call.reason === "output_truncated") return "output_truncated";
   if (call.status === "known") return "measured";
   if (call.reason === "model returned no usage") return "missing_usage";
-  return /^model_(http_[45][0-9]{2}|timeout|transport)$/.test(call.reason) ? call.reason : "unknown";
+  return typeof call.reason === "string" && /^model_((http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)$/.test(call.reason)
+    ? call.reason : "unknown";
 }
 
 // Keep arguments inside SQLite. An exact repeated call is a diagnostic, not

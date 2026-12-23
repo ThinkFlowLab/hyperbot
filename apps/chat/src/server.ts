@@ -1,4 +1,4 @@
-import type { ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { VaultInput, VaultRevision, ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -13,6 +13,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/main.js": [new URL("./ui/main.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/workspace.js": [new URL("./ui/workspace.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/navigation.js": [new URL("./ui/navigation.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/vault.js": [new URL("./ui/vault.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/preferences.js": [new URL("./ui/preferences.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/permissions.js": [new URL("./ui/permissions.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/panel-tabs.js": [new URL("./ui/panel-tabs.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -25,6 +26,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/navigation-menu.js": [new URL("./ui/navigation-menu.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/usage.js": [new URL("./ui/usage.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/trajectory.js": [new URL("./ui/trajectory.js", import.meta.url), "text/javascript; charset=utf-8"],
   });
@@ -81,6 +83,20 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return reply.code(204).send();
   });
 
+  // includePreview is a first-prompt label. Sidebar snippets use the latest
+  // visible message instead and never forward the rest of the page.
+  app.get<Id>("/api/sidebar/bot/:id", async ({ params, localClient: client }) => {
+    const [current] = await client.listConversations(params.id, { includePreview: true });
+    const last = current && (await client.conversationChat(current.id)).messages.at(-1);
+    return { id: last?.id, conversationId: current?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
+  });
+  app.get<Id>("/api/sidebar/group/:id", async ({ params, localClient: client }) => {
+    const [page, members] = await Promise.all([
+      client.groupChat(params.id), client.listGroupMembers(params.id).catch(() => []),
+    ]);
+    const last = page.messages.at(-1);
+    return { id: last?.id, members: members.slice(0, 4), text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
+  });
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);
     const [bots, groups] = await Promise.all([
@@ -101,6 +117,20 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return client.createBot(body.name, body.instructions, {
       idempotencyKey: body.key, personalCapture: body.personalCapture, enabledTools,
     });
+  });
+  app.delete<Id>("/api/bots/:id", ({ params, localClient }) => localClient.deleteBot(params.id));
+  app.delete<Id>("/api/conversations/:id", ({ params, localClient }) => localClient.deleteConversation(params.id));
+  app.get("/api/logins", async ({ localClient }) => (await localClient.listVaultEntries()).filter(entry => entry.kind === "login"));
+  app.post<WithBody<VaultInput>>("/api/logins", { bodyLimit: 16384 }, ({ body, localClient }) =>
+    localClient.createVaultEntry({ kind: "login", capability: "computer_browser_fill_secret",
+      botId: body.botId, label: body.label, origin: body.origin, username: body.username, value: body.value }));
+  app.post<WithBody<VaultRevision & { value: string }>>("/api/logins/rotate", { bodyLimit: 16384 }, ({ body, localClient }) =>
+    localClient.rotateVaultEntry(body, body.value));
+  app.post<WithBody<VaultRevision & { botId: string }>>("/api/logins/bind", ({ body, localClient }) =>
+    localClient.bindVaultEntry(body, body.botId));
+  app.post<WithBody<VaultRevision>>("/api/logins/delete", async ({ body, localClient }, reply) => {
+    await localClient.deleteVaultEntry(body);
+    return reply.code(204).send();
   });
   app.get<Id>("/api/bots/:id", ({ params, localClient: client }) => client.getBot(params.id));
   app.get("/api/models", ({ localClient: client }) => client.listModels());

@@ -387,7 +387,8 @@ export class WorkerRuntime implements AgentCoreRuntime {
         // The worker replays its preview from offset zero. The terminal result already contains the full answer.
         result = await read(receipt);
       }
-      if ((isWorkerMessage("WorkerAnswer", result) || isWorkerMessage("WorkerPause", result))
+      if ((isWorkerMessage("WorkerAnswer", result) || isWorkerMessage("WorkerPause", result)
+        || (path === "execute" && isWorkerMessage("WorkerRouted", result)))
         && result.runId === request.runId) return result;
       throw new Error("Invalid Worker result");
     } finally {
@@ -424,7 +425,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
           if (line === "") continue; // Negotiated NDJSON heartbeat.
           if (line.length > 2_100_000) throw new Error("Worker stream record too large");
           const frame: unknown = JSON.parse(line);
-          if (isWorkerMessage("AnswerFrame", frame) || isWorkerMessage("PauseFrame", frame)) {
+          if (isWorkerMessage("RoutedFrame", frame) || isWorkerMessage("AnswerFrame", frame) || isWorkerMessage("PauseFrame", frame)) {
             const { type: _, ...result } = frame;
             return result;
           }

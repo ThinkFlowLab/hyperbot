@@ -87,7 +87,7 @@ async function host(t, runtime, options) {
   const computers = new ComputerManager(store, backend, options?.limit, options?.idleMs, options?.clock);
   const app = await createDesktopTestApi({ store, computers, runtime, token: ownerToken, memories: store,
     compressor: new RecentTurns(), retriever: new KeywordMemories(),
-    maxActiveRuns: options?.maxActiveRuns });
+    maxActiveRuns: options?.maxActiveRuns, profileToolProviders: options?.profileToolProviders });
   t.after(() => app.close());
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   return { backend, address, store, computers, client: new HyperbotClient(address, ownerToken) };
@@ -931,4 +931,63 @@ test("the Computer Shell extension requires a supported backend and leaves stand
       assert.equal(names.includes("computer_shell"), enabled && hasShell);
     }
   }
+});
+
+test("owner approves a private vault login and only metadata survives in action, Worker history and events", async t => {
+  const { builtinToolPlugins, executionToolServices } = await import("../packages/execution/dist/tool-plugins.js");
+  const { vaultPlugin } = await import("../packages/vault/dist/index.js");
+  const { vaultServices } = await import("../packages/core/dist/index.js");
+  const { randomBytes } = await import("node:crypto");
+  const desktop = builtinToolPlugins(new FeatureSwitches()).find(plugin => plugin.id === executionToolServices.desktop.id);
+  const plugins = await activatePlugins([desktop, vaultPlugin(":memory:", randomBytes(32).toString("base64"))]);
+  t.after(() => plugins.close());
+  const admin = plugins.require(vaultServices.admin);
+  const owner = { userId: localOwnerId, appId: null };
+  const secret = randomUUID(), replacement = randomUUID();
+  const backend = new FixtureDesktop();
+  const sent = [], worker = [];
+  backend.browser = async () => "[]";
+  backend.fillLogin = async (_id, request) => { sent.push(request.value); return true; };
+  const tool = "computer_browser_fill_secret";
+  const origin = "https://login.example.test";
+  let ref;
+  const runtime = {
+    async execute(request) {
+      worker.push(request);
+      const parameters = { tab_id: "a".repeat(32), expected_url: origin + "/account?private=1",
+        secret_id: ref.id, name: "Password", field: "password" };
+      return { protocol: 1, runId: request.runId, continuation: "login", tools: [{
+        name: tool, interruptId: "fill", callId: "login", parameters,
+      }] };
+    },
+    async resume(runId, _continuation, replies) {
+      worker.push(replies);
+      return { protocol: 1, runId, output: replies[0].content };
+    },
+  };
+  const { client, store, address } = await host(t, runtime, { backend,
+    profileToolProviders: { desktop: plugins.require(executionToolServices.desktop) } });
+  const bot = await client.createBot("Login", "Use the login field.");
+  await client.setBotTool(bot.id, tool, true);
+  ref = admin.create(owner, { label: "Example", kind: "login", origin, value: secret, botId: bot.id, capability: tool });
+  const application = await client.createApplication("Delegated", ["bots", "computers"]);
+  const delegate = new HyperbotClient(address, await client.issueAppCredential(application.id, localOwnerId));
+  for (const step of ["deny", "stale", "approve"]) {
+    const run = await client.createRun(bot.id, step, randomUUID());
+    const card = await pendingAction(client, run.id, "approval");
+    assert.deepEqual(card.parameters, { label: "Example", origin, field: "password" });
+    assert.deepEqual(sent, []);
+    if (step === "stale") ref = admin.rotate(owner, ref, replacement);
+    await assert.rejects(delegate.resolveAction(card.id, { decision: "approve" }), { status: 404 });
+    await client.resolveAction(card.id, { decision: step === "deny" ? "deny" : "approve" });
+    const final = await client.waitForRun(run.id, undefined, AbortSignal.timeout(6000));
+    assert.equal(final.state, "succeeded");
+    if (step === "approve") assert.equal(final.output, "Login field filled.");
+    if (step === "stale") assert.equal(final.output, "Login unavailable.");
+    const events = [];
+    for await (const event of client.events(run.id, 0, AbortSignal.timeout(3000), { follow: false })) events.push(event);
+    const serialized = JSON.stringify([card, events, worker, final, store.db.all("SELECT * FROM tool_calls")]);
+    for (const value of [secret, replacement]) assert(!serialized.includes(value));
+  }
+  assert.deepEqual(sent, [replacement]);
 });

@@ -24,7 +24,7 @@ export function sendsMessage(event: KeyboardEvent) {
   return event.key === "Enter" && !event.shiftKey && (shortcut === "enter" || event.ctrlKey || event.metaKey);
 }
 
-export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLinks, inspect: boolean) {
+export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLinks, inspect: boolean, logins = false) {
   const general = navIcon("M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0") + "<span>General</span>";
   const team = navIcon("M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1 M16 4.5a3.7 3.7 0 0 1 0 7 M18 14.5a5 5 0 0 1 4 5V20");
   const dialog = controls("Chat settings", `<div class="preferences">
@@ -35,6 +35,7 @@ export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLin
       ${inspect ? `<button type="button" data-cmd="permissions" aria-label="Permissions">
         ${navIcon("M12 2l8 3v6q0 7-8 11Q4 18 4 11V5z M8 12l3 3 5-6")}
         <span class="full-label">Permissions</span><span class="short-label" aria-hidden="true">Access</span></button>` : ""}
+      ${logins ? '<button data-cmd="vault-logins" type="button">Website logins</button>' : ""}
       ${navigationLinks(enabled)}
     </nav>
     <div class="sheet-body">

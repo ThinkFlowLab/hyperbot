@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, lastAgentCall, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases, verifyOfficialReply } from "../../../tests/support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases, officialDelivery } from "../../../tests/support/gaia-run-evidence.mjs";
 import test from "node:test";
 import { chromium } from "playwright";
 import { maxUploadBytes } from "../../../packages/contracts/dist/index.js";
@@ -66,7 +66,9 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
     result.answer = run.output;
     result.error = run.error;
     if (run.state === "succeeded") {
-      result.browserVerified = await verifyOfficialReply(page, run);
+      const delivery = await officialDelivery(page, run);
+      result.browserVerified = delivery === "verified";
+      if (!result.browserVerified) console.log(`${entry.id} browser_delivery=${delivery}`);
       await sleep(650);
     }
   } catch (error) {
@@ -85,6 +87,9 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
           result.timings = db.prepare("SELECT kind, step_id, started_ms, finished_ms FROM step_timing WHERE run_id = ? ORDER BY started_ms").all(result.runId);
           Object.assign(result, collectToolEvidence(db, result));
           result.windowEvidence = collectWindowEvidence(db, result.runId);
+          if (result.state === "succeeded" && result.usage?.unknownCalls) {
+            result.unknownAgentReasons = unknownAgentReasons(db, result.runId);
+          }
           if (result.state === "failed") result.lastAgentCall = lastAgentCall(db, result.runId);
         } finally { db.close(); }
       } catch {

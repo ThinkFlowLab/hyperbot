@@ -61,7 +61,7 @@ In **Chat settings → Permissions**, choose a Bot to inspect its tools and prov
 
 In **Chat settings**, **Model usage** shows calls, reported tokens and cached input. Choose the last seven days, this week or this month (UTC), then group by source, Bot, routine or model. The share bar and daily chart use reported tokens. A dash means cached input was unavailable. Quotas show only your visible contribution to a shared limit. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
 
-In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select the **@** icon to choose who should respond. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
+In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select **Mention a Bot** in an empty group. Repeat to select up to eight Bots. With one Bot selected, use **Handoff Bot** beside its name when handoff is available. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
 
 In Chat, **Load earlier messages** keeps your current message in view as
 image previews load. While you type a clarification, background replies
@@ -88,7 +88,7 @@ Export `.env` in the terminal that starts each app, as shown above.
 | Chat | `pnpm build:chat && pnpm chat` | [localhost:8710](http://127.0.0.1:8710) |
 | Task Workbench | `pnpm build:task && pnpm task` | [localhost:8720](http://127.0.0.1:8720) |
 
-In Chat, create a Bot or group. In **New Bot**, expand **Start from a template** to try meeting notes, research or editing instructions. Review the name, instructions and tools before creating the Bot. Templates leave tool selection unchanged. Use **+** beside the message field to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. You can also use **@ Mentions**. Open **Needs attention** for approvals, questions, and computer requests. In the Workbench, create a standalone task or link it to a private conversation, inspect its execution history, and download delivered files. Two apps authorized for the same user can work on the same task.
+In Chat, select **+** at the top of the sidebar to create a Bot or group. Select the search icon to find an existing conversation. In **New Bot**, expand **Start from a template** to try meeting notes, research or editing instructions. Review the name, instructions and tools before creating the Bot. Templates leave tool selection unchanged. Use **+** beside the message field to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. Open **Needs attention** for approvals, questions, and computer requests. In the Workbench, create a standalone task or link it to a private conversation, inspect its execution history, and download delivered files. Two apps authorized for the same user can work on the same task.
 
 Select your name at the bottom of the sidebar to open **Chat settings**. Choose **Light**, **Dark** or **System** and set the send shortcut to **Enter** or **Ctrl / ⌘ + Enter**. Shift + Enter always adds a line. These preferences stay in this browser.
 
@@ -115,6 +115,19 @@ tasks and unread replies, in that order. While the tab is in the background,
 its title counts pending decisions and unread threads. Return to a thread
 to clear its unread indicator. The indicators stay in this tab only.
 
+The second line shows an unsent draft first. Clearing or sending it restores
+the latest message preview. Drafts stay in this tab and disappear on reload.
+
+Right-click a Bot or group, select **⋯** or press Shift+F10 on its row to
+copy its conversation ID, open a new window or mark it read or unread.
+The selected Bot uses the active conversation. Other Bots use their default
+conversation. A manual unread mark stays in the title until you open that
+thread or mark it read. Use the arrow keys to navigate and Escape to return.
+
+Pin a row to keep it at the top. Choose **Move to new section** and enter a
+new or existing section name. To restore a hidden row, search for its name
+and choose **Show in sidebar**. These settings are local to this user and browser.
+
 ### Multiple users
 
 The reference apps default to a single access key. To allow multiple users, issue each user an application credential and generate an independent access key. Put the entries below in a server-side JSON file and set its absolute path as `HYPERBOT_CHAT_ACCOUNTS_FILE` or `HYPERBOT_TASK_ACCOUNTS_FILE`.
@@ -137,3 +150,7 @@ With `DEEPSEEK_API_KEY` set, the Worker defaults to `https://api.deepseek.com` a
 When the host registers a review plan for your Bot and Chat application, an eligible build or test request offers **Save scoped rule**. Choose **Ask first** to require approval for matching calls, or confirm **Never ask** to allow that exact plan in future private runs. Decide the current request separately. Ask first takes priority if both rules exist.
 
 In **Chat settings → Permissions**, select the Bot to change the review mode or remove individual rules. Removing a Never ask rule switches unmatched calls to manual review. Other explicit rules still apply. The default installation keeps approvals manual.
+
+### Delete a private chat or Bot
+
+On a host with private archives, use the sidebar actions for an owned Bot. **Delete conversation** archives the open private conversation. **Delete Bot** archives the Bot and its private conversations. Both actions ask for confirmation. Stored runs, files and saved memories remain. You cannot restore the chat in the app. Use **Hide from sidebar** for a reversible change on this browser.

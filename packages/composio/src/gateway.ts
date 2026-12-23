@@ -364,8 +364,8 @@ export class ComposioProvider implements ConnectorGateway {
         && name.startsWith(toolkit.toUpperCase() + "_") && !manual.has(name) && this.effect(toolkit, name) === "write");
       if (!allowed()) throw new Error("Connected tool unavailable");
       if (definition === find) {
-        const matches = matchTools(tools, String(input.query));
-        if (matches.length !== 1) return async () => ({ content: JSON.stringify({ matches }) });
+        const { matches, exact } = matchTools(tools, String(input.query), toolkit);
+        if (!exact) return async () => ({ content: JSON.stringify({ matches }) });
         const schema = await transport.loadTool(matches[0]).catch(() => undefined);
         if (schema?.toolkit !== toolkit || !allowed()) throw new Error("Connected tool unavailable");
         if (schema.parameters.type !== "object") throw new Error("Connected schema unavailable");
