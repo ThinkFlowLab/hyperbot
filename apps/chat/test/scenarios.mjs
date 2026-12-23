@@ -1225,7 +1225,7 @@ scenario("92-conversation-menu", "Sidebar actions preserve selection and support
   await page.keyboard.press("ArrowUp");
   assert(await action("New window").evaluate(node => document.activeElement === node));
   await page.keyboard.press("Escape");
-  assert(await atlas.evaluate(node => document.activeElement === node));
+  await page.locator('#nav-items [data-cmd="select"][aria-label="Atlas"]:focus').waitFor();
   await button(page, "Actions for Atlas").click();
   await action("Mark as read").click();
   assert.equal(await page.title(), "Hyperbot");
