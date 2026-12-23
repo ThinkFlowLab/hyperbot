@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -1224,4 +1224,35 @@ Path("/home/desktop/Downloads/report.crdownload").write_text("unfinished")`);
     await assert.rejects(docker("exec", first, "test", "-e", stagedPath));
   }
   diagnostics.stage("complete");
+});
+
+test("desktop trusts the mounted root in curl and Chromium and drops it on recreation", { timeout: 90000 }, async t => {
+  const { desktopAuthority } = await import("../support/desktop-ca.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "hb-desktop-ca-"));
+  const backend = new DockerComputerBackend(image, cli, dir);
+  const id = randomUUID(), name = desktopContainerName(id);
+  t.after(async () => { await cleanDesktop(name); await rm(dir, { recursive: true, force: true }); });
+  const url = "https://127.0.0.1:9443/";
+  const pem = desktopAuthority(dir);
+  const start = async () => {
+    await backend.start(id);
+    for (const file of ["server.key", "server.pem"]) {
+      execFileSync(cli, ["exec", "-i", name, "sh", "-c", "umask 077; cat >/tmp/" + file],
+        { input: await readFile(join(dir, file)), timeout: 5000 });
+    }
+    await docker("exec", "-d", name, "openssl", "s_server", "-accept", "127.0.0.1:9443", "-key",
+      "/tmp/server.key", "-cert", "/tmp/server.pem", "-www");
+    await eventually("test HTTPS server unavailable", () => docker("exec", name, "python3", "-c",
+      "import socket; socket.create_connection(('127.0.0.1',9443)).close()").then(() => true, () => false));
+  };
+  assert(await backend.setTrustedRoot(id, pem));
+  await start();
+  await assert.rejects(docker("exec", name, "sh", "-c", "echo bad >>/run/hyperbot-ca.crt"));
+  await docker("exec", name, "curl", "-fsS", "-o", "/dev/null", url);
+  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).url, url);
+  await backend.stop(id);
+  assert(await backend.setTrustedRoot(id, null));
+  await start();
+  await assert.rejects(docker("exec", name, "curl", "-fsS", "-o", "/dev/null", url));
+  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).status, "navigation_unavailable");
 });

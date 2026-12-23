@@ -1,3 +1,4 @@
+import { DesktopTrust } from "./desktop-trust.js";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -29,7 +30,14 @@ export class DockerComputerBackend implements ComputerBackend {
   readonly height = desktopHeight;
   private imageId?: string;
 
-  constructor(private readonly image: string, private readonly cli = "docker") {
+  private readonly trust?: DesktopTrust;
+  readonly setTrustedRoot?: (id: string, pem: string | null) => Promise<boolean>;
+
+  constructor(private readonly image: string, private readonly cli = "docker", trustDirectory?: string) {
+    if (trustDirectory) {
+      const trust = this.trust = new DesktopTrust(trustDirectory);
+      this.setTrustedRoot = (id, pem) => trust.set(id, pem);
+    }
     validateDesktopImage(image);
   }
 
@@ -47,9 +55,14 @@ export class DockerComputerBackend implements ComputerBackend {
   async start(id: string): Promise<void> {
     const name = desktopContainerName(id);
     const image = await this.resolveImage();
+    const ca = await this.trust?.read(id);
     const existing = await this.command(["ps", "-a", "--filter", `label=${label}=${id}`, "--filter", `name=^/${name}$`,
-      "--format", "{{.State}}"], { timeout: 6_000 });
-    const state = existing.toString().trim();
+      "--format", '{{.State}} {{.Label "org.hyperbot.ca"}}'], { timeout: 6_000 });
+    let [state, installed] = existing.toString().trim().split(" ");
+    if (state && installed !== ca?.fingerprint) {
+      await this.recreate(id);
+      state = "";
+    }
     if (state && state !== "running") await this.command(["start", name], { timeout: 20_000 });
     if (!state) {
       const network = `${name}-network`;
@@ -60,6 +73,9 @@ export class DockerComputerBackend implements ComputerBackend {
           { timeout: 10_000 });
       }
       await this.command(["run", "--detach", "--pull=never", "--name", name, "--label", `${label}=${id}`,
+        ...(ca ? ["--label", "org.hyperbot.ca=" + ca.fingerprint,
+          "--mount", "type=bind,source=" + ca.path + ",target=/run/hyperbot-ca.crt,readonly",
+          "--env", "CURL_CA_BUNDLE=/tmp/hyperbot-session/ca-bundle.crt"] : []),
         "--init", "--network", network, "--user", "10001:10001", "--cap-drop=ALL", "--security-opt=no-new-privileges",
         "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=128m", "--pids-limit", "256", "--cpus", "1.5",
         "--memory", "1200m", "--shm-size", "256m",
@@ -106,6 +122,7 @@ export class DockerComputerBackend implements ComputerBackend {
     const network = desktopContainerName(id) + "-network";
     const home = desktopHomeVolume(id);
     await this.recreate(id);
+    await this.trust?.set(id, null);
     const networks = await this.command(["network", "ls", "--filter", `label=${label}=${id}`,
       "--filter", `name=^${network}$`, "--format", "{{.Name}}"], { timeout: 6_000 });
     if (networks.toString().trim() === network) {
