@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { localAdmin } from "../../packages/persistence/dist/access.js";
@@ -75,6 +76,29 @@ export async function judge(model, content) {
   return { correct: /^yes\b/i.test(text.trim()) };
 }
 
+// Timing out the SDK event stream alone does not stop the server's run.
+export async function awaitMemoryRun(client, run, deadlines, signal = AbortSignal.timeout(120_000)) {
+  let phase = "submitted";
+  try {
+    return await client.waitForRun(run.id, event => {
+      if (event.type === "run.state_changed") {
+        if (event.state === "queued") phase = "queued";
+        if (event.state === "running") phase = "running";
+      } else if (event.type === "run.output_changed") phase = "output";
+    }, signal);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    let cleanup = "unconfirmed";
+    try {
+      const stopped = await Promise.race([client.cancelRun(run.id, run.attempt ?? 0), delay(5000, null, { ref: false })]);
+      if (stopped) cleanup = stopped.state === "cancelled" ? "cancelled" : "settled";
+    } catch { /* The original timeout still counts as a run failure. */ }
+    const key = phase + "_" + cleanup;
+    deadlines[key] = (deadlines[key] ?? 0) + 1;
+    throw signal.reason;
+  }
+}
+
 export async function evaluate(t, folder, full, model) {
   const data = JSON.parse(verified(folder + "/s.json", "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"));
   // Read only literal evaluation templates from the pinned upstream file. Never execute it.
@@ -91,7 +115,7 @@ export async function evaluate(t, folder, full, model) {
   } finally { store.close(); }
   const { client } = await launchStack(t, { model, database, profile: "application",
     env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "4" } } });
-  const judgeFailures = {}, runFailures = {};
+  const judgeFailures = {}, runFailures = {}, deadlines = {};
   const stats = Object.fromEntries(categories.map(k => [k, { correct: 0, total: 0, runErrors: 0, judgeErrors: 0 }]));
   await Promise.all(Array.from({ length: 4 }, async () => {
     while (queue.length) {
@@ -104,7 +128,7 @@ export async function evaluate(t, folder, full, model) {
         const text = "Use our earlier conversations to answer this question as of " + q.question_date
           + ". If the history does not provide the answer, say so. Be concise. " + q.question;
         const run = await client.sendMessage(chat.id, text, randomUUID());
-        const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(120000));
+        const result = await awaitMemoryRun(client, run, deadlines);
         const reason = runFailure(result);
         if (reason) {
           runFailures[reason] = (runFailures[reason] ?? 0) + 1;
@@ -129,10 +153,10 @@ export async function evaluate(t, folder, full, model) {
   const correct = counts.reduce((n, b) => n + b.correct, 0);
   const pass = correct >= total * 0.70 && stats.abstain.correct >= stats.abstain.total * 0.75
     && counts.every(b => b.total && !b.runErrors && !b.judgeErrors);
-  writeFileSync("long-memory.json", JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, pass }, null, 2));
+  writeFileSync("long-memory.json", JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, deadlines, pass }, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     ["## LongMemEval_S · " + correct + "/" + total, "", "| Category | Correct | Total | Run errors | Judge errors |",
       "|---|---:|---:|---:|---:|", ...Object.entries(stats).map(([k,b]) => ["", k, ...Object.values(b), ""].join("|")), "",
-      "Run failures " + JSON.stringify(runFailures), "", "Judge failures " + JSON.stringify(judgeFailures), ""].join("\n"));
+      "Run failures " + JSON.stringify(runFailures), "Deadline cleanup " + JSON.stringify(deadlines), "", "Judge failures " + JSON.stringify(judgeFailures), ""].join("\n"));
   return pass;
 }

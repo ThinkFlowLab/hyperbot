@@ -218,6 +218,19 @@ export class DockerComputerBackend implements ComputerBackend {
     return result.toString("utf8").trimEnd();
   }
 
+  async fillLogin(id: string, request: import("@hyperbot/core").DesktopLogin, signal: AbortSignal) {
+    signal.throwIfAborted();
+    try {
+      const url = URL.parse(request.expected_url);
+      if (!url || url.protocol !== "https:" || url.username || url.password || url.origin !== request.origin) return false;
+      const input = JSON.stringify({ ...request, operation: "fill_secret" });
+      if (Buffer.byteLength(input) > 23000) return false;
+      const result = await this.command(["exec", "-i", desktopContainerName(id), "timeout", "--kill-after=1", "12",
+        controller, "browser"], { timeout: 15000, maxOutput: 128, input, signal });
+      return !signal.aborted && result.toString().trim() === "Login field filled.";
+    } catch { return false; }
+  }
+
   async clearClipboard(id: string): Promise<void> {
     await this.command(["exec", desktopContainerName(id), "timeout", "--kill-after=1", "4",
       controller, "clear-clipboard"], { timeout: 8_000 });

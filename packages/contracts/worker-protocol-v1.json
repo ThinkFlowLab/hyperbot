@@ -2159,6 +2159,9 @@
           "$ref": "#/$defs/HostReport"
         },
         {
+          "$ref": "#/$defs/HostSelectSpeakers"
+        },
+        {
           "$ref": "#/$defs/HostGroup"
         },
         {
@@ -2204,6 +2207,33 @@
         "value"
       ],
       "title": "HostScanReply",
+      "type": "object"
+    },
+    "HostSelectSpeakers": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "const": "selectSpeakers",
+          "title": "Operation",
+          "type": "string"
+        },
+        "names": {
+          "items": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 7,
+          "minItems": 1,
+          "title": "Names",
+          "type": "array"
+        }
+      },
+      "required": [
+        "operation",
+        "names"
+      ],
+      "title": "HostSelectSpeakers",
       "type": "object"
     },
     "HostSteeringInstruction": {
@@ -3585,6 +3615,40 @@
       "title": "ResumeRequest",
       "type": "object"
     },
+    "RoutedFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "title": "Protocol",
+          "type": "integer"
+        },
+        "runId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "routed": {
+          "const": true,
+          "title": "Routed",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "result",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "runId",
+        "routed",
+        "type"
+      ],
+      "title": "RoutedFrame",
+      "type": "object"
+    },
     "RunHooks": {
       "additionalProperties": false,
       "properties": {
@@ -4297,6 +4361,34 @@
         "tools"
       ],
       "title": "WorkerPause",
+      "type": "object"
+    },
+    "WorkerRouted": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "title": "Protocol",
+          "type": "integer"
+        },
+        "runId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "routed": {
+          "const": true,
+          "title": "Routed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "protocol",
+        "runId",
+        "routed"
+      ],
+      "title": "WorkerRouted",
       "type": "object"
     },
     "WorkerToolCall": {

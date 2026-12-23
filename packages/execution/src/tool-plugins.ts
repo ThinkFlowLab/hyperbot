@@ -1,5 +1,5 @@
 import { locationPlugin } from "./location.js";
-import { agentServices, platformServices, toolServices, type ArtifactStore, type AttachmentTextReader, type MemoryRetriever, type MemoryStore, type ScopedToolProvider, type ToolProvider } from "@hyperbot/core";
+import { vaultServices, agentServices, platformServices, toolServices, type ArtifactStore, type AttachmentTextReader, type MemoryRetriever, type MemoryStore, type ScopedToolProvider, type ToolProvider } from "@hyperbot/core";
 import { pluginService, type activatePlugins, type HyperbotPlugin, type PluginService } from "@hyperbot/runtime";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import type { FeatureSwitches } from "@hyperbot/persistence/features";
@@ -64,11 +64,12 @@ export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] 
     activate(host) { host.provide(handoff, builtIn(new HandoffTools(host.require(store)))); },
   });
   if (features.enabled("desktop-cua")) plugins.push({
-    id: desktop.id, version: "1", optional: [platformServices.computerShell], provides: [desktop],
+    id: desktop.id, version: "1", optional: [platformServices.computerShell, vaultServices.secrets], provides: [desktop],
     activate(host) {
       const shell = host.get(platformServices.computerShell);
-      host.provide(desktop, shell
-        ? (store, computers, artifacts) => builtIn(new DesktopTools(store, computers, artifacts, shell))
+      const vault = host.get(vaultServices.secrets);
+      host.provide(desktop, shell || vault?.previewLogin
+        ? (store, computers, artifacts) => builtIn(new DesktopTools(store, computers, artifacts, shell, vault))
         : createDesktopTools);
     },
   });

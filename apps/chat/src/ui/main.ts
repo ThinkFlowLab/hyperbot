@@ -1,3 +1,4 @@
+import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
@@ -7,6 +8,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, fai
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
 import { navIcon } from "./navigation.js";
 import { permissions } from "./permissions.js";
+import { vaultLogins } from "./vault.js";
 import { preferences, sendsMessage } from "./preferences.js";
 import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
@@ -23,9 +25,10 @@ import type { RunEvent } from "@hyperbot/contracts";
 
 type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
-type Draft = { input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
+type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
+  refreshMentionChoices?: () => void;
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
   messages: Map<string, Message | GroupMessage>; runs: Map<string, Run>; specialists?: Map<string, RunSummary["subagents"]>; source: Map<string, string>;
   artifacts: Map<string, Artifact[]>; pendingDeliveries: Map<string, PendingDelivery[]>; refreshingRuns: Set<string>; before: string | null;
@@ -126,13 +129,17 @@ async function start() {
     root.setAttribute("aria-busy", "false");
     return;
   }
+  loadRowPreferences();
   if (has("app-connections")) void loadConnectorCatalog().catch(() => {});
   root.innerHTML = `<div class="layout">
     <aside class="navigation" id="navigation" aria-label="Workspace navigation">
       <div class="nav-brand">${brand}
-        <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
-      <label class="nav-search"><span class="sr-only">Find a Bot or group</span>
+        <label class="nav-search" hidden><span class="sr-only">Find a Bot or group</span>
         <input id="navigation-search" type="search" placeholder="Find a Bot or group" autocomplete="off"></label>
+        <button class="icon-button" id="toggle-search" type="button" aria-expanded="false" aria-controls="navigation-search"
+          aria-label="Search conversations">${navIcon("M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0")}</button>
+        ${has("direct-runs") || has("group-chat") ? '<button id="nav-create" class="icon-button" type="button" aria-label="Create" aria-haspopup="menu">+</button>' : ""}
+        <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
       <div class="nav-body" id="nav-items"></div>
       <div class="nav-utilities" id="nav-utilities"></div>
       <div class="profile"><button type="button" class="nav-item" data-cmd="preferences" aria-haspopup="dialog"
@@ -145,9 +152,34 @@ async function start() {
   </div>`;
   root.setAttribute("aria-busy", "false");
   const search = $<HTMLInputElement>("#navigation-search");
+  const toggle = $<HTMLButtonElement>("#toggle-search");
+  const create = document.querySelector<HTMLButtonElement>("#nav-create");
+  if (create) create.onclick = () => showNavigationMenu(create, [
+    ...(has("direct-runs") ? [{ label: "New Bot", run: () => newEntry("bot") }] : []),
+    ...(has("group-chat") ? [{ label: "New group", run: () => newEntry("group") }] : []),
+  ]);
+  const wrapper = $(".nav-search");
+  function expand(open: boolean) {
+    wrapper.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open) search.focus();
+    else {
+      search.value = "";
+      filterNavigation();
+    }
+  }
+  toggle.onclick = () => expand(wrapper.hidden);
+  search.onblur = e => { if (!search.value.trim() && e.relatedTarget !== toggle) expand(false); };
   search.oninput = filterNavigation;
   search.onkeydown = (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      expand(false);
+      toggle.focus();
+      return;
+    }
+    if (event.key !== "Enter") return;
     const matches = document.querySelectorAll<HTMLButtonElement>('#nav-items button[data-cmd="select"]:not([hidden])');
     if (matches.length === 1) matches[0].click();
   };
@@ -171,6 +203,71 @@ function selectionFromHash(): Selection | undefined {
   if (list.some((item) => item.id === id)) return { kind, id, conversationId: route.conversationId, messageId: route.messageId };
 }
 
+type RowPreference = { pinned?: boolean; hidden?: boolean; section?: string };
+const rowPreferences = new Map<string, RowPreference>();
+const preferenceKey = () => "hyperbot.chat.sidebar." + overview.user.id;
+
+function loadRowPreferences() {
+  rowPreferences.clear();
+  try {
+    const saved = JSON.parse(localStorage.getItem(preferenceKey()) ?? "{}");
+    for (const [id, raw] of Object.entries(saved)) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as RowPreference;
+      rowPreferences.set(id, { pinned: item.pinned === true, hidden: item.hidden === true,
+        section: typeof item.section === "string" ? item.section.trim().slice(0, 40) : "" });
+    }
+  } catch { /* Storage is optional. */ }
+}
+
+function updateRow(id: string, patch: RowPreference) {
+  rowPreferences.set(id, { ...rowPreferences.get(id), ...patch });
+  try { localStorage.setItem(preferenceKey(), JSON.stringify(Object.fromEntries(rowPreferences))); }
+  catch { notice("Sidebar changes are available in this tab only."); }
+  const more = document.activeElement?.classList.contains("nav-more");
+  drawNav();
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#nav-items .nav-row:not([hidden]) [data-cmd="select"]')];
+  const row = buttons.find(button => button.dataset.id === id);
+  const target = more ? row?.closest(".nav-row")?.querySelector<HTMLButtonElement>(".nav-more") : row;
+  (target ?? buttons[0] ?? $("#toggle-search")).focus();
+}
+
+function moveRow(id: string) {
+  const names = new Set([...rowPreferences.values()].map(item => item.section).filter(Boolean));
+  const dialog = controls("Move to section", `<form class="sheet-body" id="move-row">
+    <label>Section name<input name="section" list="section-names" required maxlength="40" autocomplete="off"></label>
+    <datalist id="section-names">${[...names].map(name => `<option value="${h(name!)}"></option>`).join("")}</datalist>
+    <button class="primary" type="submit">Move</button></form>`);
+  const form = $<HTMLFormElement>("#move-row", dialog);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const section = formValues(form)("section").trim();
+    if (!section) return;
+    dialog.close();
+    updateRow(id, { section, pinned: false, hidden: false });
+  };
+}
+
+function organizeRows() {
+  const nav = $("#nav-items");
+  const groups = new Map<string, HTMLElement>();
+  for (const button of nav.querySelectorAll<HTMLButtonElement>('[data-cmd="select"]')) {
+    const item = rowPreferences.get(button.dataset.id!);
+    if (!item?.pinned && !item?.section) continue;
+    const key = item.pinned ? "" : item.section!;
+    let section = groups.get(key);
+    if (!section) {
+      section = document.createElement("section");
+      section.dataset.custom = "true";
+      section.innerHTML = `<div class="nav-title"><h2>${h(key || "Pinned")}</h2></div>`;
+      groups.set(key, section);
+      if (item.pinned) nav.prepend(section);
+      else nav.insertBefore(section, $("#navigation-no-match"));
+    }
+    section.append(button.closest(".nav-row")!);
+  }
+}
+
 function filterNavigation() {
   const query = $<HTMLInputElement>("#navigation-search").value.trim().toLocaleLowerCase();
   const sections = document.querySelectorAll<HTMLElement>("#nav-items section");
@@ -179,10 +276,11 @@ function filterNavigation() {
     let count = 0;
     for (const button of section.querySelectorAll<HTMLButtonElement>('button[data-cmd="select"]')) {
       const name = button.querySelector("[title]")?.getAttribute("title") ?? "";
-      button.hidden = !!query && !name.toLocaleLowerCase().includes(query);
+      button.hidden = query ? !name.toLocaleLowerCase().includes(query) : !!rowPreferences.get(button.dataset.id!)?.hidden;
+      button.closest<HTMLElement>(".nav-row")!.hidden = button.hidden;
       if (!button.hidden) count++;
     }
-    section.hidden = !!query && count === 0;
+    section.hidden = count === 0;
     matches += count;
   }
   $("#navigation-no-match").hidden = !query || matches > 0;
@@ -196,7 +294,7 @@ function setNavigationOpen(open: boolean, returnFocus = false) {
   toggle?.setAttribute("aria-expanded", String(open));
   if (open) {
     const target = document.querySelector<HTMLElement>('#nav-items [aria-current="page"]');
-    (target && !target.hidden ? target : $("#navigation-search")).focus({ preventScroll: true });
+    (target && !target.hidden ? target : $("#toggle-search")).focus({ preventScroll: true });
   } else if (returnFocus) toggle?.focus({ preventScroll: true });
 }
 
@@ -206,11 +304,77 @@ const settled = new Map<string, number>();
 const pendingRows = new Map<string, string>();
 const unread = new Map<string, "failed" | "unread">();
 let focusedTab = document.hasFocus();
+const marked = new Set<string>();
+navigationMenu(row => {
+  const id = row.dataset.id!;
+  const kind = row.dataset.kind === "bot" ? "bot" : "group";
+  const conversationId = kind === "bot" && thread?.id === id ? thread.conversationId : undefined;
+  async function copy() {
+    const target = kind === "group" ? id : conversationId ?? (await api<Conversation[]>(`/api/bots/${segment(id)}/conversations`))[0]?.id;
+    if (!target) return notice("This Bot has no conversation yet.");
+    notice(await copyText(target) === "copied" ? "Conversation ID copied." : "Clipboard access denied.");
+  }
+  const owner = kind === "bot" && has("private-chat-archive") && ownedBots().find(bot => bot.id === id);
+  async function archive(chat?: string) {
+    if (!owner || !window.confirm(`Delete ${chat ? "the open conversation with " : "the Bot and all private conversations for "}${owner.name}? This archives the chat and discards its drafts. Stored runs, files and saved memories remain. There is no restore button.`)) return;
+    const user = overview.user.id;
+    try {
+      await api(chat ? "/api/conversations/" + segment(chat) : "/api/bots/" + segment(id), undefined, "DELETE");
+    } catch (error) {
+      if (error instanceof ChatError && error.code === "chat_in_use") return notice("Finish active tasks and disable automations first. To delete a Bot, also remove group memberships and shares.");
+      return noticeError(error);
+    }
+    if (overview.user.id !== user) return;
+    for (const [key, draft] of drafts) if (chat ? key === chat : draft.row === id) drafts.delete(key);
+    snippets.delete(id);
+    if (!chat) {
+      overview.bots = overview.bots.filter(bot => bot.id !== id);
+      unread.delete(id);
+      marked.delete(id);
+      paintActivity();
+    }
+    if (thread?.id !== id || (chat && thread.conversationId !== chat)) {
+      if (thread?.id === id && chat) {
+        thread.conversations = thread.conversations.filter(c => c.id !== chat);
+        drawHeader(thread);
+      }
+      return drawNav();
+    }
+    thread.events?.close();
+    thread.upload?.abort();
+    clearTimeout(thread.reload);
+    thread = undefined;
+    generation++;
+    const next = chat ? { kind: "bot" as const, id } : defaultSelection();
+    if (next) return select(next);
+    history.replaceState(null, "", location.pathname + location.search);
+    drawNav();
+    emptyWorkspace();
+  }
+  const pref = rowPreferences.get(id);
+  const read = unread.has(id);
+  return [
+    { label: read ? "Mark as read" : "Mark as unread", run() {
+      if (read) { marked.delete(id); unread.delete(id); }
+      else { marked.add(id); unread.set(id, "unread"); }
+      paintActivity();
+    } },
+    { label: pref?.pinned ? "Unpin" : "Pin", run: () => updateRow(id, { pinned: !pref?.pinned, hidden: false }) },
+    { label: pref?.hidden ? "Show in sidebar" : "Hide from sidebar", run: () => updateRow(id, { hidden: !pref?.hidden }) },
+    { label: "Move to new section", run: () => moveRow(id) },
+    ...(pref?.section ? [{ label: "Remove from section", run: () => updateRow(id, { section: "" }) }] : []),
+    { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
+    ...(owner && conversationId ? [{ label: "Delete conversation", run: () => void archive(conversationId) }] : []),
+    ...(owner ? [{ label: "Delete Bot", run: () => void archive() }] : []),
+    { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
+  ];
+});
+
 function paintActivity() {
   const visible = focusedTab && !document.hidden;
-  if (visible && thread && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
+  if (visible && thread && !marked.has(thread.id) && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
   const total = inbox.length + unread.size;
-  document.title = !visible && total ? `(${total}) ${appTitle}` : appTitle;
+  document.title = (!visible || marked.size) && total ? `(${total}) ${appTitle}` : appTitle;
   const active = new Set([...working.values()].map(item => item.row));
   const pending = new Set(pendingRows.values());
   const descriptions = { pending: "Needs attention", failed: "Failed or interrupted", working: "Working", unread: "Unread reply" };
@@ -223,7 +387,9 @@ function paintActivity() {
       button.setAttribute("aria-description", descriptions[state]);
     } else {
       delete button.dataset.activity;
-      button.removeAttribute("aria-description");
+      const snippet = button.querySelector<HTMLElement>(".nav-label")?.dataset.preview;
+      if (snippet) button.setAttribute("aria-description", snippet);
+      else button.removeAttribute("aria-description");
     }
   }
 }
@@ -241,6 +407,10 @@ function trackRun(run: Run) {
     settled.set(id, event.attempt ?? 0);
     if (settled.size > 256) settled.delete(settled.keys().next().value!);
     if (event.state !== "cancelled") unread.set(row, event.state === "succeeded" ? "unread" : "failed");
+    if (thread?.id !== row) {
+      snippets.delete(row);
+      refreshSnippets();
+    }
     paintActivity();
   }, state => {
     if (state === "unavailable") {
@@ -273,6 +443,11 @@ function clearActivity() {
   settled.clear();
   pendingRows.clear();
   unread.clear();
+  marked.clear();
+  dismissNavigationMenu();
+  visibleRows.disconnect();
+  snippets.clear();
+  groupFaces.clear();
   document.title = appTitle;
 }
 window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
@@ -281,27 +456,103 @@ document.addEventListener("visibilitychange", paintActivity);
 
 const enabledLinks = () => ({ connections: canOpenApps(), usage: has("model-usage"), trajectory: has("run-trajectory") });
 
+const groupFaces = new Map<string, GroupMember[]>();
+
+function groupIcon(id: string, name: string) {
+  const members = groupFaces.get(id);
+  if (!members || members.length < 2) return avatar(name, "group");
+  const faces = members.map(member => avatar(member.name, member.kind,
+    member.kind === "bot" && member.hasAvatar ? `/api/groups/${segment(id)}/bots/${segment(member.id)}/avatar` : undefined));
+  return `<span aria-hidden="true" class="avatar group collage">${faces.join("")}</span>`;
+}
+
+function updateFaces(id: string, members: GroupMember[]) {
+  const group = overview.groups.find(group => group.id === id);
+  if (!group) return;
+  groupFaces.set(id, members.slice(0, 4));
+  const icon = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"] > .avatar`);
+  if (icon) icon.outerHTML = groupIcon(id, group.name);
+}
+
+type Snippet = { id?: string; text: string; conversationId?: string };
+const snippets = new Map<string, Snippet>();
+function rowDraft(id: string) {
+  return [...drafts].reverse().find(([, draft]) => draft.row === id && (draft.input.trim() || draft.references.length || draft.quote));
+}
+
+function excerpt(text: string) {
+  return text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed();
+}
+
+function previewThread(current: Thread) {
+  const last = [...current.messages.values()].at(-1);
+  showSnippet(current.id, { id: last?.id, text: last?.text ?? "", conversationId: current.conversationId });
+}
+
+function showSnippet(id: string, value?: Snippet) {
+  if (value) snippets.set(id, { ...value, text: excerpt(value.text) });
+  const row = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"]`);
+  if (!row) return;
+  const draft = rowDraft(id)?.[1];
+  const last = snippets.get(id);
+  const state = messageState();
+  const shown = !last?.id || state.hidden.has(last.id) ? "" : state.edited.get(last.id) ?? last.text;
+  const text = excerpt(draft ? "Draft: " + (draft.input.trim() || draft.references[0]?.name || "Quote reply") : shown);
+  const label = row.querySelector<HTMLElement>(".nav-label")!;
+  if (text) label.dataset.preview = text;
+  else delete label.dataset.preview;
+  if (row.dataset.activity) return;
+  if (text) row.setAttribute("aria-description", text);
+  else row.removeAttribute("aria-description");
+}
+
+const visibleRows = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    visibleRows.unobserve(target);
+    const { id, kind } = (target as HTMLElement).dataset;
+    if (!id || id === thread?.id || snippets.has(id)) continue;
+    void api<Snippet & { members?: GroupMember[] }>(`/api/sidebar/${kind}/${segment(id)}`).then(({ members, ...value }) => {
+      if (!target.isConnected || snippets.has(id) || id === thread?.id) return;
+      showSnippet(id, value);
+      if (members) updateFaces(id, members);
+    }).catch(() => { /* A missing preview must not block navigation. */ });
+  }
+});
+
+function refreshSnippets() {
+  visibleRows.disconnect();
+  for (const row of document.querySelectorAll<HTMLElement>('#nav-items [data-cmd="select"]')) {
+    showSnippet(row.dataset.id!);
+    visibleRows.observe(row);
+  }
+}
+
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
-    ? { ...document.activeElement.dataset } : undefined;
+    ? document.activeElement.dataset : undefined;
+  const focusedMore = document.activeElement?.classList.contains("nav-more");
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
-    <button class="nav-item" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
-        aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span title="${h(item.name)}">${h(item.name)}</span></button>
+    <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
+        aria-current="${thread?.id === item.id ? "page" : "false"}">${kind === "group" ? groupIcon(item.id, item.name) : avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
+    <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
   $("#nav-items").innerHTML = `
-    ${has("direct-runs") ? `<section><div class="nav-title"><h2>Bot</h2>
-      <button class="icon-button" type="button" data-cmd="new-bot" aria-label="New Bot">+</button></div>${collection(overview.bots, "bot")}</section>` : ""}
-    ${has("group-chat") ? `<section><div class="nav-title"><h2>Group chat</h2>
-      <button class="icon-button" type="button" data-cmd="new-group" aria-label="New group">+</button></div>${collection(overview.groups, "group")}</section>` : ""}
+    ${has("direct-runs") ? `<section aria-label="Bot">${collection(overview.bots, "bot")}</section>` : ""}
+    ${has("group-chat") ? `<section aria-label="Group chat">${collection(overview.groups, "group")}</section>` : ""}
     <p class="nav-no-match" id="navigation-no-match" role="status" hidden>No matching Bots or groups.</p>`;
   $("#nav-utilities").innerHTML = `
     <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
     `;
+  organizeRows();
+  refreshSnippets();
   paintActivity();
   filterNavigation();
-  if (focused?.cmd) {
+  if (focusedMore && focused?.id) {
+    document.querySelector<HTMLElement>(`#nav-items .nav-row:not([hidden]) .nav-more[data-id="${CSS.escape(focused.id)}"]`)?.focus({ preventScroll: true });
+  } else if (focused?.cmd) {
     const replacement = [...document.querySelectorAll<HTMLButtonElement>("#navigation button[data-cmd]")]
       .find((button) => !button.hidden && button.dataset.cmd === focused.cmd && button.dataset.id === focused.id
         && button.dataset.kind === focused.kind);
@@ -366,6 +617,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     activeSteps: new Map(), liveStepFetching: new Set(),
   };
+  marked.delete(current.id);
   thread = current;
   const mobileSelection = $(".layout").classList.contains("nav-open");
   setNavigationOpen(false);
@@ -477,7 +729,14 @@ function drawWorkspace(current: Thread) {
     if (!$<HTMLButtonElement>("#send-message", composer).disabled) void runComposerOperation(
       () => send(current, event.submitter?.id === "steer-message"));
   };
-  input.oninput = () => updateSendButton(current);
+  input.oninput = () => {
+    updateSendButton(current);
+    if (thread === current) {
+      if (input.value || current.references.size || current.quote) saveDraft(current, input.value);
+      else drafts.delete(draftId(current));
+      showSnippet(current.id);
+    }
+  };
   const picker = composer.querySelector<HTMLInputElement>("#attachment-picker");
   if (picker) {
     const button = $<HTMLButtonElement>("#attach-files", composer);
@@ -581,6 +840,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   let active = 0;
   let start = 0;
   function close() {
+    delete current.refreshMentionChoices;
     list.remove();
     field.removeAttribute("aria-controls");
     field.removeAttribute("aria-activedescendant");
@@ -593,6 +853,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     current.mentions.add(id);
     if (current.mentions.size !== 1 || current.handoff === id) current.handoff = "";
     field.setRangeText("", start, field.selectionStart, "end");
+    field.dispatchEvent(new Event("input"));
     drawMentions(current);
     updateSendButton(current);
     field.focus();
@@ -604,21 +865,21 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     field.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
   }
-  field.addEventListener("input", event => {
+  function refresh(event?: Event) {
     close();
     const prefix = field.value.slice(0, field.selectionStart);
     const token = /(?:^|[\s，、,：:。！？])[@＠]([^\s@＠]*)$/u.exec(prefix);
     if (!token || (event instanceof InputEvent && event.isComposing)) return;
     start = Math.max(prefix.lastIndexOf("@"), prefix.lastIndexOf("＠"));
+    current.refreshMentionChoices = refresh;
     choices = current.members.filter(m => m.kind === "bot" && m.name.toLowerCase().includes(token[1]!.toLowerCase()));
     if (!choices.length) return;
-    const manual = document.querySelector<HTMLDetailsElement>("#mentions");
-    if (manual) manual.open = false;
     list.innerHTML = choices.map((bot, i) => `<div role="option" id="mention-${i}">${mentionBot(current, bot)}</div>`).join("");
     $("#mention-controls").prepend(list);
     field.setAttribute("aria-controls", list.id);
     highlight(0);
-  });
+  }
+  field.addEventListener("input", refresh);
   field.addEventListener("blur", close);
   field.addEventListener("click", close);
   field.addEventListener("compositionstart", close);
@@ -628,7 +889,10 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     if (option && option.parentNode === list) select([...list.children].indexOf(option));
   };
   return (key: string) => {
-    if (!list.isConnected) return false;
+    if (!list.isConnected) {
+      if (["Escape", "Home", "End", "ArrowLeft", "ArrowRight"].includes(key)) close();
+      return false;
+    }
     if (key === "ArrowDown" || key === "ArrowUp") highlight(active + (key === "ArrowDown" ? 1 : -1));
     else if (key === "Enter" || key === "Tab") select(active);
     else if (key === "Escape") close();
@@ -645,21 +909,15 @@ function drawMentions(current: Thread) {
   drawReferences(current);
   if (current.kind !== "group") return;
   const items = current.members.filter(({ kind }) => kind === "bot");
+  node.toggleAttribute("data-bots", !!items.length);
   if (!items.length) { node.innerHTML = ""; return; }
-  const wasOpen = node.querySelector<HTMLDetailsElement>("details")?.open;
   const popup = node.querySelector<HTMLElement>("#mention-suggestions");
   const currentItems = items.filter(({ id }) => current.mentions.has(id));
   const canHandoff = has("bot-handoff") && currentItems.length === 1 && items.length > 1;
-  node.innerHTML = `<details id="mentions" ${wasOpen ? "open" : ""}><summary title="Mention bots" aria-label="Mention bots">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-        <circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.6 7.2"/></svg></summary>
-    <fieldset class="mention-list"><legend>Choose bots to respond</legend>${items.map((item) =>
-      `<label>${mentionBot(current, item)}<input type="checkbox" value="${h(item.id)}" ${current.mentions.has(item.id) ? "checked" : ""}></label>`).join("")}
+  node.innerHTML = currentItems.length ? `<div class="mention-preview">${currentItems.map(({ name, id }) =>
+    `<button type="button" data-unmention="${h(id)}" aria-label="Remove mention of ${h(name)}">@${h(name)} <span aria-hidden="true">×</span></button>`).join("")}
     ${canHandoff ? `<label class="handoff-select">Handoff Bot <select id="handoff"><option value="">None</option>${choiceOptions(items
-      .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}
-    <button class="primary" type="button" data-cmd="done-mentions">Done</button></fieldset></details>
-    ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name, id }) =>
-      `<button type="button" data-unmention="${h(id)}" aria-label="Remove mention of ${h(name)}">@${h(name)} <span aria-hidden="true">×</span></button>`).join("")}${current.handoff ? ` → ${h(nameOf(current.handoff))}` : ""}</span>` : ""}`;
+      .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}</div>` : "";
   if (popup) node.prepend(popup);
   for (const chip of node.querySelectorAll<HTMLButtonElement>("[data-unmention]")) {
     chip.onclick = () => {
@@ -667,15 +925,6 @@ function drawMentions(current: Thread) {
       current.handoff = "";
       drawMentions(current);
       $("#message-text").focus();
-    };
-  }
-  for (const box of node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
-    box.onchange = () => {
-      if (box.checked && current.mentions.size >= 8) { box.checked = false; notice("A message can mention up to 8 bots."); return; }
-      if (box.checked) current.mentions.add(box.value); else current.mentions.delete(box.value);
-      if (current.mentions.size !== 1 || current.mentions.has(current.handoff)) current.handoff = "";
-      drawMentions(current);
-      [...node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(({ value }) => value === box.value)?.focus();
     };
   }
   const handoff = node.querySelector<HTMLSelectElement>("#handoff");
@@ -720,6 +969,12 @@ function updateSendButton(current: Thread) {
 }
 
 function drawReferences(current: Thread) {
+  if (thread === current) {
+    const input = $<HTMLTextAreaElement>("#message-text").value;
+    if (input || current.references.size || current.quote) saveDraft(current, input);
+    else drafts.delete(draftId(current));
+    showSnippet(current.id);
+  }
   const preview = $("#composer-quote");
   preview.hidden = !current.quote;
   preview.innerHTML = current.quote ? `<div class="quote">${quoteText(current.quote)}</div>
@@ -732,7 +987,8 @@ function drawReferences(current: Thread) {
 }
 
 function saveDraft(current: Thread, input: string) {
-  drafts.set(draftId(current), { input, mentions: [...current.mentions], handoff: current.handoff,
+  drafts.delete(draftId(current));
+  drafts.set(draftId(current), { row: current.id, input, mentions: [...current.mentions], handoff: current.handoff,
     references: [...current.references.values()], quote: current.quote });
 }
 
@@ -809,6 +1065,7 @@ async function send(current: Thread, steerIfActive: boolean) {
     };
     if (remaining.input || remaining.references.length || remaining.quote) drafts.set(keyForDraft, remaining);
     else drafts.delete(keyForDraft);
+    previewThread(current);
   }
 }
 
@@ -872,6 +1129,8 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
 }
 
 function pruneMentions(current: Thread) {
+  if (thread === current) current.refreshMentionChoices?.();
+  if (current.kind === "group" && thread === current) updateFaces(current.id, current.members);
   const bots = new Set(current.members.filter(({ kind }) => kind === "bot").map(({ id }) => id));
   for (const id of current.mentions) if (!bots.has(id)) current.mentions.delete(id);
   if (current.mentions.size !== 1 || !bots.has(current.handoff)) current.handoff = "";
@@ -1277,6 +1536,7 @@ function conversationStarters(current: Thread) {
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
+  previewThread(current);
   for (const run of current.runs.values()) trackRun(run);
   const log = $("#chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
@@ -1806,7 +2066,8 @@ async function perform(button: HTMLButtonElement) {
   if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
-    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"));
+    case "vault-logins": if (has("vault-logins")) return vaultLogins(ownedBots()); break;
+    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"), has("vault-logins"));
     case "permissions": return permissions(ownedBots());
     case "navigation": {
       const open = !$(".layout").classList.contains("nav-open");
@@ -1831,7 +2092,8 @@ async function perform(button: HTMLButtonElement) {
       pendingBotCreations.clear();
       clearSteeringSubmissions();
       return signIn();
-    case "select": return select({ kind: button.dataset.kind === "group" ? "group" : "bot", id }, "push");
+    case "select": return select(button.dataset.kind === "group" ? { kind: "group", id }
+      : { kind: "bot", id, conversationId: rowDraft(id)?.[0] ?? snippets.get(id)?.conversationId }, "push");
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");
@@ -1846,10 +2108,12 @@ async function perform(button: HTMLButtonElement) {
       return;
     }
     case "pick-mentions": {
-      const picker = document.querySelector<HTMLDetailsElement>("#mentions");
-      if (!picker || current?.kind !== "group") return;
-      picker.open = true;
-      picker.querySelector("input")?.focus();
+      if (current?.kind !== "group") return;
+      const field = $<HTMLTextAreaElement>("#message-text");
+      field.focus();
+      const prefix = field.value.slice(0, field.selectionStart);
+      field.setRangeText(prefix && !/\s$/.test(prefix) ? " @" : "@", field.selectionStart, field.selectionStart, "end");
+      field.dispatchEvent(new Event("input"));
       return;
     }
     case "inbox": return showInbox();
@@ -1996,10 +2260,6 @@ async function perform(button: HTMLButtonElement) {
       }, { once: true });
       return;
     }
-    case "done-mentions":
-      $<HTMLDetailsElement>("#mentions").open = false;
-      $("#message-text").focus();
-      break;
     case "new-conversation": {
       if (current?.kind === "bot" && current.conversationId) {
         const field = $<HTMLTextAreaElement>("#message-text");
@@ -2514,8 +2774,6 @@ const MESSAGE_ACTION_COMMANDS = new Set(["message-menu", "message-submenu", "quo
   "copy-message-link", "read-aloud", "share-message", "pin-message", "edit-message", "delete-message", "report-message"]);
 
 document.addEventListener("click", (event) => {
-  const picker = document.querySelector<HTMLDetailsElement>("#mentions[open]");
-  if (picker && event.target instanceof Element && !event.target.closest("#mentions")) picker.open = false;
   if (event.target instanceof Element && event.target.closest(".message-menu, [data-cmd='message-menu']")) return;
   closeMessageMenus();
 });
@@ -2571,13 +2829,6 @@ matchMedia("(max-width: 730px)").addEventListener("change", ({ matches }) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
-  const picker = document.querySelector<HTMLDetailsElement>("#mentions[open]");
-  if (picker) {
-    event.preventDefault();
-    picker.open = false;
-    picker.querySelector("summary")?.focus();
-    return;
-  }
   if (!root.querySelector(".layout.nav-open")) return;
   event.preventDefault();
   setNavigationOpen(false, true);

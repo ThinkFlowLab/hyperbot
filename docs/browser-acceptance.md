@@ -97,6 +97,8 @@ Pull request CI and the nightly `Hyperbot trusted integration` workflow both run
 
 ## GAIA-inspired browser workflows
 
+The trusted desktop job runs setup, desktop checks, live Bot fundamentals and the recorded GAIA suite in sequence. It reserves 65 minutes for this combined workload, including uploads. The GAIA suite retains its 2,000-second timeout and each live case retains its 150-second limit. Pull requests keep the 17-minute desktop budget.
+
 The [case manifest](../apps/chat/test/gaia-100-cases.mjs) contains 100 original prompts. The active suite selects 90 functional workflows and excludes 10 standalone reasoning prompts. The Chromium suite covers attachments, vision, search and citations, mail, multi-source questions, code artifacts, approvals, in-flight steering, Bot memory, handoffs, scheduling, and Computer handback. It uses the actual Chat, Hyperbot API and Jiuwen Agent Core. Search and mail use isolated data fixtures in both modes. The last three cases use a real Linux desktop.
 
 ```sh

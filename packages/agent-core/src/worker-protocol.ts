@@ -42,6 +42,7 @@ export type AgentHostRequest =
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
   | { operation: "group" }
+  | { operation: "selectSpeakers"; names: string[] }
   | { operation: "toolImage"; digest: string }
   | { operation: "toolSchemas"; names: string[] }
   | { operation: "steeringPull" }
@@ -56,6 +57,7 @@ export const agentHostReplySchemas = {
   admit: "HostBooleanReply",
   report: "HostCommitReply",
   group: "HostGroupReply",
+  selectSpeakers: "HostBooleanReply",
   toolImage: "HostToolImageReply",
   toolSchemas: "HostToolSchemasReply",
   steeringPull: "HostSteeringReply",
@@ -104,6 +106,8 @@ export interface WorkerMessages {
   AttachmentReadReply: RunEnvelope & { text: string; nextOffset: number | null; preview?: string | null; truncated?: boolean };
   CompactContextReply: Answer & { processor: "FullCompactProcessor" };
   WorkerAnswer: Answer;
+  WorkerRouted: RunEnvelope & { routed: true };
+  RoutedFrame: RunEnvelope & { type: "result"; routed: true };
   WorkerPause: Pause;
   WorkerError: WorkerError;
   AnswerFrame: Answer & { type: "result" };

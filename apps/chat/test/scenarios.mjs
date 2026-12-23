@@ -37,7 +37,10 @@ async function attach(page, files) {
 }
 async function sheet(page, entry, title = entry) {
   if (entry === "Connected apps") await button(page, "Chat settings").click();
-  await button(page, entry).click();
+  if (entry === "New Bot" || entry === "New group") {
+    await button(page, "Create").click();
+    await page.getByRole("menuitem", { name: entry }).click();
+  } else await button(page, entry).click();
   const opened = dialog(page, title);
   await opened.waitFor();
   return opened;
@@ -218,11 +221,15 @@ scenario("18-conversation-picker", "The history picker can return to a previous 
   await page.reload();
   await page.getByLabel("Private chat history").selectOption(first.id);
   await text(page, "Completed: Review the agenda").waitFor();
+  await select(page, "Quill");
+  await select(page, "Atlas");
+  assert.equal(await page.getByLabel("Private chat history").inputValue(), first.id);
 });
 scenario("19-quote-message", "A quoted message survives submission and is navigable", async (page) => {
   await send(page, "Quote this original");
   await text(page, "Completed: Quote this original").waitFor();
   await button(page.locator(".line.own [data-message-id]").filter({ has: text(page, "Quote this original") }).first(), "Quote reply").click();
+  assert.equal(await button(page, "Atlas").locator(".nav-label").getAttribute("data-preview"), "Draft: Quote reply");
   await send(page, "Follow-up on quote");
   await button(page, "Go to quoted message").click();
   await text(page, "Completed: Follow-up on quote").waitFor();
@@ -515,14 +522,13 @@ scenario("49-remove-member", "Removing a Bot makes it eligible to add again", as
 scenario("50-mention-bot", "A selected group mention reaches the run dispatch", async (page, { sdk, group, atlas }) => {
   await select(page, "Editorial team");
   const field = message(page);
-  const trigger = page.locator("#mentions > summary");
-  const box = await trigger.boundingBox();
-  assert.equal(box.width, box.height);
-  assert(Math.abs(box.y - (await field.boundingBox()).y) <= 2);
+  assert.equal(await page.locator("#mentions").count(), 0);
   await button(page, "Mention a Bot").click();
-  await page.locator("#mentions[open] input").first().waitFor();
-  await page.keyboard.press("Escape");
   const list = page.getByRole("listbox", { name: "Mention a Bot" });
+  await list.waitFor();
+  assert(await field.evaluate(node => document.activeElement === node));
+  await field.press("Escape");
+  await field.fill("");
   await field.pressSequentially("foo@bar.com");
   assert.equal(await field.inputValue(), "foo@bar.com");
   assert.equal(await list.count(), 0);
@@ -553,13 +559,13 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   await field.pressSequentially("@at");
   await list.waitFor();
   await field.press("Enter");
-  await page.locator("#mentions > summary").click();
-  await page.getByLabel("Handoff Bot").waitFor();
-  await field.click();
-  assert.equal(await page.locator("#mentions[open]").count(), 0);
-  await trigger.click();
-  assert(await page.getByRole("checkbox", { name: "Atlas" }).isChecked());
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByLabel("Handoff Bot").selectOption({ label: "Quill" });
+  await field.pressSequentially("@qu");
+  await field.press("Enter");
+  await button(page, "Remove mention of Atlas").waitFor();
+  assert.equal(await page.getByLabel("Handoff Bot").count(), 0);
+  await button(page, "Remove mention of Quill").click();
+  assert.equal(await page.getByLabel("Handoff Bot").inputValue(), "");
   assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
   await text(page, "Completed: Review the draft").waitFor();
@@ -823,6 +829,7 @@ scenario("70-catalog-background-refresh", "Cached apps stay searchable until a f
   assert.deepEqual(await shown(), ["slack"]);
 }, { ...linked, ...signIn });
 scenario("71-navigation-search", "Navigation search filters Bots and groups and Enter opens one match", async (page) => {
+  await button(page, "Search conversations").click();
   const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
   await search.fill("editorial");
   await button(page, "Atlas").waitFor({ state: "hidden" });
@@ -832,6 +839,7 @@ scenario("71-navigation-search", "Navigation search filters Bots and groups and 
   await button(page, "Atlas").waitFor();
 }, group);
 scenario("72-navigation-empty", "Navigation search provides an empty state and can be cleared", async (page) => {
+  await button(page, "Search conversations").click();
   const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
   await search.fill("no match");
   await text(page, "No matching Bots or groups.").waitFor();
@@ -999,14 +1007,21 @@ scenario("82-history-anchor", "Paging and streaming preserve the visible message
   const log = page.locator("#chat-log");
   const y = locator => locator.evaluate(node => node.getBoundingClientRect().y);
   for (let i = 0; i < 5; i++) {
-    await log.evaluate(node => { node.scrollTop = 0; });
+    // Finish the initial bottom scroll and font layout before measuring the top.
+    await log.evaluate(async node => {
+      await document.fonts.ready;
+      node.scrollTop = 0;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     const anchor = log.locator('[data-message-id="history-' + (300 - 60 * i) + '"]');
     const before = await y(anchor);
+    assert(before >= await y(log) && before < bottom, "expected the first message in view before prepend " + i);
     await button(page, "Load earlier messages").click();
     await log.locator('[data-message-id="history-' + (240 - 60 * i) + '"]').waitFor();
     if (i < 2) await log.locator(".artifact-image img").evaluateAll(nodes =>
       Promise.all(nodes.map(img => { img.loading = "eager"; return img.decode(); })));
-    assert(Math.abs(await y(anchor) - before) <= 4, "anchor drift after prepend " + i);
+    const after = await y(anchor);
+    assert(Math.abs(after - before) <= 4, `anchor drift after prepend ${i} from ${before} to ${after}`);
     assert.equal(await y(footer), bottom);
   }
   assert(images >= 12);
@@ -1195,3 +1210,208 @@ scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app s
   await button(panel, "Connected apps").click();
   await catalogReady(dialog(page, "Connected apps"));
 }, { ...narrow, ...linked });
+
+scenario("98-archive-private", "Deletion confirms the selected target and preserves other drafts", async (page, { sdk, atlas }) => {
+  const action = name => page.getByRole("menuitem", { name, exact: true });
+  const choose = async (target, item, confirm) => {
+    await button(page, target).click({ button: "right" });
+    const dialog = page.waitForEvent("dialog");
+    const click = action(item).click();
+    const prompt = await dialog;
+    assert(prompt.message().includes(target));
+    if (confirm) await prompt.accept(); else await prompt.dismiss();
+    await click;
+  };
+  await message(page).fill("Keep this draft");
+  await select(page, "Quill");
+  await message(page).fill("Discard this draft");
+  await select(page, "Atlas");
+  const old = (await sdk.listConversations(atlas.id))[0].id;
+  await choose("Atlas", "Delete conversation", false);
+  assert.equal(await message(page).inputValue(), "Keep this draft");
+  await choose("Quill", "Delete Bot", true);
+  await button(page, "Quill").waitFor({ state: "detached" });
+  assert.equal(await message(page).inputValue(), "Keep this draft");
+  await choose("Atlas", "Delete conversation", true);
+  await page.waitForURL(url => !url.hash.includes(old));
+  await page.locator("#message-text:enabled").waitFor();
+  assert.equal(await message(page).inputValue(), "");
+  await assert.rejects(sdk.conversationChat(old), { status: 404 });
+  await choose("Atlas", "Delete Bot", true);
+  await text(page, "Start a conversation").waitFor();
+  assert.deepEqual(await sdk.listBots(), []);
+});
+
+scenario("99-archive-unavailable", "Older hosts and groups never offer private deletion", async page => {
+  for (const name of ["Atlas", "Editorial team"]) {
+    await button(page, name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New window" }).waitFor();
+    assert.equal(await page.getByRole("menuitem", { name: /Delete/ }).count(), 0);
+    await page.keyboard.press("Escape");
+  }
+}, { ...group, legacyArchive: true });
+
+scenario("92-conversation-menu", "Sidebar actions preserve selection and support keyboard, copy and window routes", async page => {
+  const atlas = button(page, "Atlas");
+  await heading(page, "Atlas").waitFor();
+  await page.waitForURL(/#bot\/[^/]+\/[^/]+$/);
+  const route = new URL(page.url()).hash;
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async value => { window.copiedId = value; } } });
+    window.open = (...args) => { window.openedArgs = args; };
+  });
+  const action = name => page.getByRole("menuitem", { name, exact: true });
+  await atlas.click({ button: "right" });
+  await action("Mark as unread").click();
+  assert.equal(await atlas.getAttribute("data-activity"), "unread");
+  assert.equal(await page.title(), "(1) Hyperbot");
+  await atlas.press("Shift+F10");
+  await page.keyboard.press("ArrowUp");
+  assert(await action("New window").evaluate(node => document.activeElement === node));
+  await page.keyboard.press("Escape");
+  await page.locator('#nav-items [data-cmd="select"][aria-label="Atlas"]:focus').waitFor();
+  await button(page, "Actions for Atlas").click();
+  await action("Mark as read").click();
+  assert.equal(await page.title(), "Hyperbot");
+  const room = button(page, "Editorial team");
+  for (const [row, hash] of [[atlas, route], [room, "#group/" + await room.getAttribute("data-id")]]) {
+    await row.click({ button: "right" });
+    await action("Copy conversation ID").click();
+    assert.equal(await page.evaluate(() => window.copiedId), hash.split("/").at(-1));
+    await row.press("Shift+F10");
+    await action("New window").click();
+    assert.deepEqual(await page.evaluate(() => window.openedArgs), [hash, "_blank", "noopener"]);
+    assert.equal(new URL(page.url()).hash, route);
+  }
+  await room.click({ button: "right" });
+  await action("Mark as unread").click();
+  await room.click();
+  await heading(page, "Editorial team").waitFor();
+  assert.equal(await room.getAttribute("data-activity"), null);
+}, group);
+
+scenario("93-sidebar-preview", "Draft preview yields to the last reply and stays scoped to the row", async page => {
+  const preview = name => button(page, name).locator(".nav-label");
+  await send(page, "First prompt");
+  await text(page, "Completed: First prompt").waitFor();
+  await message(page).fill("Work in progress");
+  await select(page, "Quill");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Draft: Work in progress");
+  assert.equal(await preview("Quill").getAttribute("data-preview"), null);
+  await select(page, "Atlas");
+  await message(page).fill("");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Completed: First prompt");
+  await send(page, "Second prompt");
+  await text(page, "Completed: Second prompt").waitFor();
+  await select(page, "Quill");
+  await page.reload();
+  await button(page, "Atlas").locator(".nav-label[data-preview]").waitFor();
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Completed: Second prompt");
+  const latest = await (await page.request.get(new URL("/api/sidebar/bot/" + await button(page, "Atlas").getAttribute("data-id"), page.url()).href)).json();
+  assert(latest.id);
+  for (const [state, expected] of [[{ edited: { [latest.id]: " ".repeat(170) + "edited" } }, "edited"], [{ hidden: [latest.id] }, null]]) {
+    await page.evaluate(async state => {
+      const { user } = await (await fetch("/api/overview")).json();
+      localStorage.setItem("hyperbot.chat.message-actions." + user.id, JSON.stringify(state));
+    }, state);
+    const loaded = page.waitForResponse(response => response.url().includes("/api/sidebar/bot/"));
+    await page.reload();
+    await loaded;
+    await page.waitForFunction(expected => (document.querySelector('[aria-label="Atlas"] .nav-label')?.dataset.preview ?? null) === expected, expected);
+    assert.equal(await preview("Atlas").getAttribute("data-preview"), expected);
+  }
+  await attach(page, [file("draft.txt", "draft")]);
+  await button(page, "Remove reference draft.txt").waitFor();
+  await select(page, "Atlas");
+  assert.equal(await preview("Quill").getAttribute("data-preview"), "Draft: draft.txt");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), null);
+  await select(page, "Editorial team");
+  await message(page).fill("group ".repeat(100));
+  await select(page, "Atlas");
+  const label = preview("Editorial team");
+  assert.match(await label.getAttribute("data-preview"), /^Draft: group/);
+  assert(await label.evaluate(node => node.closest("button").scrollWidth <= node.closest("button").clientWidth));
+}, group);
+
+scenario("94-sidebar-organize", "Pin, section, hide and restore stay local and survive reload", async page => {
+  async function act(name, label) {
+    await button(page, name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+  }
+  const actions = button(page, "Actions for Quill");
+  await actions.press("Enter");
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).press("Enter");
+  await page.locator('.nav-more[aria-label="Actions for Quill"]:focus').waitFor();
+  const first = page.locator('#nav-items [data-cmd="select"]').first();
+  assert.equal(await first.getAttribute("aria-label"), "Quill");
+  await act("Editorial team", "Move to new section");
+  await page.getByLabel("Section name").fill("My team");
+  await button(page, "Move").click();
+  await act("Atlas", "Hide from sidebar");
+  assert(await first.evaluate(node => document.activeElement === node));
+  await page.reload();
+  await button(page, "Quill").waitFor();
+  assert.equal(await first.getAttribute("aria-label"), "Quill");
+  assert(await button(page, "Atlas").isHidden());
+  const section = page.locator("#nav-items section").filter({ hasText: "My team" });
+  await button(section, "Editorial team").waitFor();
+  await button(page, "Search conversations").click();
+  const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
+  await search.fill("atlas");
+  await act("Atlas", "Show in sidebar");
+  await search.fill("");
+  await button(page, "Atlas").waitFor();
+  await act("Quill", "Unpin");
+  await act("Editorial team", "Remove from section");
+  assert.equal(await section.count(), 0);
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
+  await act("Quill", "Pin");
+  assert.equal(await first.getAttribute("aria-label"), "Quill");
+  await select(page, "Quill");
+}, group);
+
+scenario("95-compact-navigation", "Search restores focus and Create respects omitted groups", async page => {
+  const toggle = button(page, "Search conversations");
+  const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
+  assert(await search.isHidden());
+  await toggle.click();
+  assert(await search.evaluate(node => document.activeElement === node));
+  await search.fill("Quill");
+  await search.press("Escape");
+  assert(await search.isHidden());
+  assert(await toggle.evaluate(node => document.activeElement === node));
+  await button(page, "Atlas").waitFor();
+  await toggle.click();
+  await button(page, "Create").click();
+  assert(await search.isHidden());
+  await page.getByRole("menuitem", { name: "New Bot" }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "New group" }).count(), 0);
+  await page.keyboard.press("Escape");
+  assert(await button(page, "Create").evaluate(node => document.activeElement === node));
+}, { disable: "group-chat" });
+
+scenario("96-group-collage", "Visible rows use member faces and stable Bot shapes across color schemes", async page => {
+  const room = button(page, "Editorial team");
+  await room.locator(".collage > .user").waitFor();
+  assert.equal(await room.locator(".collage > .bot").count(), 2);
+  // Read the live nodes in one task. Inbox refresh can replace a locator's
+  // resolved handles between selection and style evaluation.
+  const shapes = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('#nav-items [data-kind="bot"] > .avatar'), node => getComputedStyle(node).borderRadius));
+  const light = await shapes();
+  assert.equal(new Set(light).size, 2);
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "light");
+  const settings = await sheet(page, "Chat settings", "Chat settings");
+  await settings.getByText("Dark", { exact: true }).click();
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "dark");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await shapes(), light);
+  await select(page, "Editorial team");
+  const panel = await sheet(page, /^Members/, "Group members");
+  for (const name of ["Atlas", "Quill"]) {
+    await button(panel, "Remove " + name).click();
+    await panel.getByRole("option", { name }).waitFor({ state: "attached" });
+  }
+  await room.locator(".avatar.group:not(.collage)").waitFor();
+  assert.equal(await room.locator(".avatar.group").innerText(), "#");
+}, members);

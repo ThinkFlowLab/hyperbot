@@ -3,7 +3,7 @@ import type { ToolDefinition } from "@hyperbot/contracts";
 export function actionTools(toolkit: string): ToolDefinition[] {
   return [
     { name: "find_" + toolkit + "_tools", version: "1", effect: "read",
-      description: `Search connected ${toolkit} actions by keywords. Use an exact slug to get its input schema before calling use_${toolkit}_tool. Prefer directly available tools.`,
+      description: `Search connected ${toolkit} actions with one or two specific keywords. Use an exact slug to get its input schema before calling use_${toolkit}_tool. Prefer directly available tools.`,
       parameters: { type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 256 } },
         required: ["query"], additionalProperties: false } },
     { name: "use_" + toolkit + "_tool", version: "1", effect: "write",
@@ -13,9 +13,39 @@ export function actionTools(toolkit: string): ToolDefinition[] {
   ];
 }
 
-export function matchTools(slugs: string[], query: string) {
+const filler = new Set("A AN THE TO FROM OF AT IN ON WITH BY FOR OR AND".split(" "));
+const verbs = new Set("GET LIST CREATE DELETE UPDATE REMOVE SEND SEARCH".split(" "));
+const aliases = new Map(Object.entries({
+  REPO: "REPOSITORY", REPOS: "REPOSITORY", REPOSITORIES: "REPOSITORY", BRANCHES: "BRANCH",
+  READ: "GET", FETCH: "GET", POST: "CREATE", PR: "PULL", PRS: "PULL",
+}));
+
+function terms(value: string) {
+  return new Set(value.split(/[^A-Z0-9]+/).filter(word => word && !filler.has(word))
+    .map(word => aliases.get(word) ?? (word.length > 3 && !word.endsWith("SS") ? word.replace(/S$/, "") : word)));
+}
+
+export function matchTools(slugs: string[], query: string, toolkit: string) {
   const pattern = query.trim().toUpperCase();
-  if (slugs.includes(pattern)) return [pattern];
-  const words = pattern.split(/[^A-Z0-9]+/).filter(Boolean);
-  return slugs.filter(slug => words.every(word => slug.includes(word))).slice(0, 20);
+  if (slugs.includes(pattern)) return { matches: [pattern], exact: true };
+  const prefix = toolkit.toUpperCase();
+  const words = terms(pattern);
+  for (const word of terms(prefix)) words.delete(word);
+  const subjects = [...words].filter(word => !verbs.has(word));
+  const ranked = [];
+  for (const slug of slugs) {
+    const tokens = terms(slug.slice(prefix.length + 1));
+    const hits = subjects.filter(word => tokens.has(word));
+    // A generic verb on its own should never drown out a requested subject.
+    if (subjects.length && !hits.length) continue;
+    const matched = [...words].filter(word => tokens.has(word)).length;
+    if (!matched) continue;
+    const score = hits.length * 4 + matched + (hits.includes("COMMIT") && words.has("HISTORY") ? 2 : 0);
+    ranked.push({ slug, score, complete: matched === words.size });
+  }
+  ranked.sort((a, b) => b.score - a.score);
+  const matches = ranked.slice(0, 20).map(item => item.slug);
+  // A guessed slug or a partial natural-language hit is only a suggestion.
+  const exact = matches.length === 1 && !pattern.includes("_") && !!ranked[0]?.complete;
+  return { matches, exact };
 }

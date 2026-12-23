@@ -14,6 +14,12 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_last_call_only_preserves_bounded_outcomes(self):
+        category = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["LAST_CALL"]
+        for reason in ("output_truncated", "model_context_overflow", "model_api_error", "model_provider_524"):
+            self.assertTrue(category.fullmatch(reason))
+            self.assertFalse(category.fullmatch(reason + " private"))
+
     def test_window_counts_do_not_infer_peaks_or_export_untrusted_receipts(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["window_counts"]
         entry = dict(agentRequests=2, measuredRequests=1, peakInputTokens=900, windowSwitches=1, repeatedToolCalls=0)
@@ -356,8 +362,13 @@ sys.exit({exit_code})
             delivered = json.loads(path.read_text())
             delivered["usage"].update(calls=13, measuredCalls=12, unknownCalls=1,
                                       unreportedCalls=0, cachedInputTokens=None, reason=private)
+            delivered["unknownAgentReasons"] = ["model_http_524"]
             path.write_text(json.dumps(delivered))
             partial = json.loads(score().stdout)
+            self.assertEqual(partial["successful_run_unknown_agent_calls"], {"model_http_524": 1})
+            delivered["unknownAgentReasons"] = [private]
+            path.write_text(json.dumps(delivered))
+            self.assertEqual(json.loads(score().stdout)["successful_run_unknown_agent_calls"], {"unknown": 1})
             self.assertEqual(partial["correct"], 164)
             self.assertEqual(partial["usage_gaps"], {"unknown": 1})
             self.assertEqual(partial["efficiency"]["incomplete_usage"], 1)

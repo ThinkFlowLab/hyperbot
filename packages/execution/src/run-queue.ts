@@ -330,6 +330,15 @@ export class Queue {
         if ("tools" in result) await this.discard(run.id, result.continuation, run.workerId);
         return;
       }
+      if ("routed" in result) {
+        // A Worker acknowledgement alone cannot finish a run. Only the authenticated
+        // host callback can commit the schedule and settle the routing attempt.
+        if (!this.agentState || !run.groupId || this.store.getRun(run.id)?.state !== "succeeded") {
+          throw new Error("Uncommitted group route");
+        }
+        this.offered.delete(run.id);
+        return;
+      }
       if ("tools" in result) {
         continuation = result.continuation;
         stage = "tool";
@@ -408,6 +417,12 @@ export class Queue {
         && this.store.access.isHuman(scope.userId) && call.parameters.timeZone === undefined) {
         const timeZone = this.store.timeZone(scope.userId, scope.appId, scope.botId) ?? "UTC";
         call = { ...call, parameters: { ...call.parameters, timeZone } };
+      }
+      if (call.name === "computer_browser_fill_secret" && offer && offer.provider === this.desktopTools) {
+        const parameters = scope && this.registry.valid(offer, call.parameters)
+          && this.desktopTools?.loginApproval?.(call.parameters, scope);
+        if (!parameters) return { ...call, definition: undefined };
+        call = { ...call, parameters };
       }
       const definition = offer && this.registry.valid(offer, call.parameters) ? invocationDefinition(offer, call.parameters, run.id) : undefined;
       if (definition && offer?.provider === this.desktopTools) this.desktopTools?.bindRun(run.id);
@@ -591,7 +606,7 @@ export class Queue {
     try {
       this.store.beginRunDispatch(run);
       const result = await withDeadline(this.runtime.execute({ ...frozen.request, agentHost: this.workerGrant(run, connection.grant) }, target), signal);
-      return this.durableResult(run, result);
+      return "routed" in result ? result : this.durableResult(run, result);
     } finally {
       await this.active.get(run.id)?.workerStop;
       connection.close();

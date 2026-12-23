@@ -20,7 +20,7 @@ ERROR_CODES = {"run_deadline", "run_cancelled", "waiting_user", "waiting_compute
                "continuation_unavailable", "worker_timeout", "worker_disconnected", "tool_outcome_unknown",
                "TimeoutError", "attachment_over_upload_limit", "invalid_attachment_path",
                "unexpected_dispatch_count"}
-LAST_CALL = re.compile(r"model_(?:http_[45][0-9]{2}|timeout|transport)|no_call|denied|unreported|measured|missing_usage")
+LAST_CALL = re.compile(r"model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|no_call|denied|unreported|measured|missing_usage")
 
 
 def prepare(directory):
@@ -286,7 +286,7 @@ def score(directory, partial=False, attempt=1):
         raise ValueError("Question IDs and answer IDs do not match the official validation split")
     levels = {level: {"correct": 0, "total": total, "finished": 0} for level, total in LEVEL_COUNTS.items()}
     states, errors, tools = Counter(), Counter(), Counter()
-    failed_calls = Counter()
+    failed_calls, unknown_on_success = Counter(), Counter()
     failed_at = []
     research, tool_failures, delivery = Counter(), Counter(), Counter()
     web_reads = {}
@@ -317,6 +317,11 @@ def score(directory, partial=False, attempt=1):
             if state != "succeeded":
                 error = result.get("error")
                 errors[error if error in ERROR_CODES else state] += 1
+            reasons = result.get("unknownAgentReasons")
+            if state == "succeeded" and isinstance(reasons, list):
+                for reason in reasons:
+                    safe = isinstance(reason, str) and LAST_CALL.fullmatch(reason)
+                    unknown_on_success[reason if safe and (reason.startswith("model_") or reason == "missing_usage") else "unknown"] += 1
             if state == "failed":
                 failed_at.append(result.get("failureObservedMs"))
                 call = result.get("lastAgentCall")
@@ -373,6 +378,7 @@ def score(directory, partial=False, attempt=1):
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
                "usage_gaps": Counter(row["usage_gap"] for row in scored if row["usage_gap"]),
                "failure_timing": failure_timing(failed_at),
+               "successful_run_unknown_agent_calls": unknown_on_success,
                "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
                "page_diagnostics": diagnostics, "window_diagnostics": window_diagnostics(rows),
