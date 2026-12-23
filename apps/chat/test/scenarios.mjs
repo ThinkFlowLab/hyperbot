@@ -514,6 +514,10 @@ scenario("49-remove-member", "Removing a Bot makes it eligible to add again", as
 scenario("50-mention-bot", "A selected group mention reaches the run dispatch", async (page, { sdk, group, atlas }) => {
   await select(page, "Editorial team");
   const field = message(page);
+  const trigger = page.locator("#mentions > summary");
+  const box = await trigger.boundingBox();
+  assert.equal(box.width, box.height);
+  assert(Math.abs(box.y - (await field.boundingBox()).y) <= 2);
   await button(page, "Mention a Bot").click();
   await page.locator("#mentions[open] input").first().waitFor();
   await page.keyboard.press("Escape");
@@ -541,10 +545,19 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   assert.equal(await list.count(), 0);
   await field.fill("");
   await field.pressSequentially("@at");
-  assert.deepEqual(await list.getByRole("option").allTextContents(), ["Atlas"]);
+  assert.equal(await list.getByRole("option").count(), 1);
+  await list.getByRole("option", { name: "Atlas", exact: true }).locator(".avatar").click();
+  await button(page, "Remove mention of Atlas").click();
+  assert.equal(await page.locator(".mention-preview").count(), 0);
+  await field.pressSequentially("@at");
+  await list.waitFor();
   await field.press("Enter");
   await page.locator("#mentions > summary").click();
   await page.getByLabel("Handoff Bot").waitFor();
+  await field.click();
+  assert.equal(await page.locator("#mentions[open]").count(), 0);
+  await trigger.click();
+  assert(await page.getByRole("checkbox", { name: "Atlas" }).isChecked());
   await page.getByRole("button", { name: "Done", exact: true }).click();
   assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
