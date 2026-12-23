@@ -21,6 +21,28 @@ export function registerLocationApi(app: FastifyInstance, store: RuntimeStore) {
   type Route = { Params: { id: string } };
   const allowed = ({ principal, params }: FastifyRequest<Route>) => principal.scopes.includes("bots")
     && store.access.isHuman(principal.userId) && store.ownsBot(params.id, principal.userId);
+  const zone = "/v1/bots/:id/time-zone";
+  app.get<Route>(zone, async (request, reply) => {
+    if (!allowed(request)) return issue(reply, 404, "bot_not_found");
+    reply.header("Cache-Control", "no-store");
+    return { timeZone: store.timeZone(request.principal.userId, request.principal.appId, request.params.id) };
+  });
+  app.put<Route>(zone, async (request, reply) => {
+    if (!allowed(request)) return issue(reply, 404, "bot_not_found");
+    const timeZone = value(request.body, "timeZone");
+    if (typeof timeZone !== "string" || !timeZone || timeZone.length > 64 || /^[+-]/.test(timeZone)) {
+      return issue(reply, 400, "invalid_time_zone");
+    }
+    try { new Intl.DateTimeFormat("en", { timeZone }); }
+    catch { return issue(reply, 400, "invalid_time_zone"); }
+    store.setTimeZone(request.principal.userId, request.principal.appId, request.params.id, timeZone);
+    return reply.code(204).send();
+  });
+  app.delete<Route>(zone, async (request, reply) => {
+    if (!allowed(request)) return issue(reply, 404, "bot_not_found");
+    store.setTimeZone(request.principal.userId, request.principal.appId, request.params.id, null);
+    return reply.code(204).send();
+  });
   const path = "/v1/bots/:id/location";
   app.get<Route>(path, async (request, reply) => {
     if (!allowed(request)) return issue(reply, 404, "bot_not_found");

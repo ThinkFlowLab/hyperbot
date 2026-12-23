@@ -215,3 +215,14 @@ export function migrateSpecialistLinks(db: Sqlite): void {
     PRAGMA user_version = 81;
   `));
 }
+
+export function migrateTimeZones(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_time_zones (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      app TEXT NOT NULL, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      zone TEXT NOT NULL, PRIMARY KEY(user_id, app, bot_id)
+    ) STRICT;
+    PRAGMA user_version = 82;
+  `));
+}
