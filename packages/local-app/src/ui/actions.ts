@@ -25,7 +25,7 @@ function connectorReview(action: ActionRequest) {
     ${target}<small>${h(slug)}</small><pre>${h(JSON.stringify(args, null, 2))}</pre>`;
 }
 
-export function actionCard(action: ActionRequest, botName: string, { reviewGmail = false, reviewConnectors = false } = {}) {
+export function actionCard(action: ActionRequest, botName: string, { reviewGmail = false, reviewConnectors = false, reviewRules = false } = {}) {
   if (action.toolName === requestConnectorTool) return `<section class="action-card" data-action-id="${h(action.id)}"
     aria-label="Connect an app" tabindex="-1"><h3>Connect an app</h3>
     <p>${h(botName)} requests a connection to <strong>${h(action.parameters.toolkit)}</strong>.
@@ -55,9 +55,18 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
     const { name, startAtLocal, timeZone, cadence, instruction } = action.parameters;
     details = `<p><strong>${h(name)}</strong></p><p>${h(String(startAtLocal).replace("T", " "))} · ${h(timeZone)} · ${h(cadence)}</p><pre>${h(instruction)}</pre>`;
   }
+  const plan = reviewRules && !action.connectionId && action.approvalPlan;
+  const save = plan && ["low", "medium"].includes(plan.risk) && plan.tool === action.toolName
+    ? `<details class="scoped-rule"><summary>Save scoped rule</summary>
+      <p>${h(botName)} · ${h(plan.tool)} · ${h(plan.operation)} · ${h(plan.risk)} risk</p>
+      <p>Only future private calls with this exact tool version and arguments. Decide this request separately.</p>
+      <div class="actions">${["ask_first", "never_ask"].map(effect =>
+        `<button type="button" data-cmd="save-rule" data-id="${h(action.id)}" data-bot="${h(action.botId)}"
+          data-fingerprint="${h(plan.fingerprint)}" data-effect="${effect}">${effect === "ask_first" ? "Ask first" : "Never ask"}</button>`
+      ).join("")}</div></details>` : "";
   const body = action.kind === "approval" ? `${details}
     <div class="actions"><button class="primary" type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="approve">${schedule ? "Create schedule" : "Allow once"}</button>
-    <button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="deny">Deny</button></div>`
+    <button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="deny">Deny</button></div>${save}`
     : action.kind === "takeover" ? `<p>${h(action.parameters.reason)}</p>${desktopButton(action.botId, botName, action.runId, action.id)}`
       : `<p>${h(action.parameters.question)}</p>${options.length ? `<div class="actions">${options.map((text) =>
         `<button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="answer" data-answer="${h(text)}">${h(text)}</button>`).join("")}</div>`
