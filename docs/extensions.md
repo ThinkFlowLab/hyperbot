@@ -1209,3 +1209,7 @@ or run a draft.
 Install `@hyperbot/vault` separately. In a trusted host extension, pass a dedicated SQLite path and the operator's `HYPERBOT_VAULT_KEY` to `vaultPlugin(file, key)`. Use a random 32-byte key encoded as canonical base64. Keep it outside child environments, configuration files and backups. Never use an example key. Neither default nor minimal profiles load the provider.
 
 The host can provision entries with `LocalVault.create(owner, entry)` and revoke a specific revision with `delete(owner, id, revision)`. Only metadata is suitable for display. See [D-005](decisions/D-005-credential-vault.md) for the credential boundary.
+
+When no key argument is provided, the plugin consumes `HYPERBOT_VAULT_KEY` from the host environment. Start the plugin before launching other services. The bundled launchers omit this variable from Worker and Chat processes.
+
+For host administration, require `vaultServices.admin` separately. Use the latest metadata revision to rotate the value, move an entry to one Bot or delete it. Rotating a value preserves the origin and grant. Binding to a Bot removes the previous grant, including a host-only mount. Concurrent updates using an old revision fail. This interface cannot resolve secrets.

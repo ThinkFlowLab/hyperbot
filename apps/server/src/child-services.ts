@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 
 export function launch(command: string, file: string, env: NodeJS.ProcessEnv, args: string[] = []) {
   const child = spawn(command, [file, ...args], { detached: process.platform !== "win32",
-    env: { ...process.env, ...env, HYPERBOT_STOP_WITH_PARENT: "1" },
+    env: { ...process.env, HYPERBOT_VAULT_KEY: undefined, ...env, HYPERBOT_STOP_WITH_PARENT: "1" },
     stdio: ["pipe", "pipe", "inherit"] });
   child.stdin.on("error", () => { /* The child may have exited before the pipe is closed. */ });
   child.stdout.pipe(process.stdout, { end: false });

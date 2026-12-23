@@ -38,3 +38,60 @@ test("the optional encrypted store binds a revision to the owner, application, o
   assert.deepEqual(await vault.listMetadata(owner), []);
   await host.close();
 });
+
+test("host administration rotates and moves an exact grant with optimistic concurrency", async t => {
+  const file = (await testDirectory(t, "hb-revisions-")) + "/vault.sqlite";
+  const host = await activatePlugins([vaultPlugin(file, randomBytes(32).toString("base64"))]);
+  t.after(() => host.close());
+  const admin = host.require(vaultServices.admin);
+  const vault = host.require(vaultServices.secrets);
+  const principal = { userId: "owner", appId: null };
+  const entry = { label: "service", kind: "authorization", origin: "https://api.example.test",
+    value: "Bearer initial-value", capability: "mcp.service", botId: null };
+  const revoked = [];
+  vault.onRevoke(() => { throw new Error("listener failure"); });
+  const unsubscribe = vault.onRevoke(id => revoked.push(id));
+  const ref = admin.create(principal, entry);
+  const { origin, capability } = entry;
+  const scope = { principal, origin, capability, botId: null, signal: new AbortController().signal };
+  assert.equal(admin.resolve, undefined);
+  assert.equal((await vault.resolve(ref.id, scope)).value, entry.value);
+  assert.throws(() => admin.rotate({ ...principal, appId: "app" }, ref, "invalid"));
+  assert.throws(() => admin.rotate(principal, ref, "invalid\nheader"));
+  const next = admin.rotate(principal, ref, "Bearer replacement-value");
+  assert.notEqual(next.revision, ref.revision);
+  assert.equal((await vault.resolve(ref.id, scope)).value, "Bearer replacement-value");
+  assert.throws(() => admin.rotate(principal, ref, "stale"));
+  assert.throws(() => admin.bind(principal, ref, "bot"));
+  assert.deepEqual(revoked, []);
+  const bound = admin.bind(principal, next, "bot");
+  assert.deepEqual(revoked, [ref.id]);
+  await assert.rejects(vault.resolve(ref.id, scope));
+  assert.equal((await vault.resolve(ref.id, { ...scope, botId: "bot" })).revision, bound.revision);
+  assert.throws(() => admin.delete(principal, ref.id, next.revision));
+  assert.doesNotMatch(JSON.stringify(await admin.listMetadata(principal)), /initial-value|replacement-value/);
+  assert.doesNotMatch((await readFile(file)).toString(), /initial-value|replacement-value/);
+  admin.delete(principal, bound.id, bound.revision);
+  assert.deepEqual(revoked, [ref.id, ref.id]);
+  unsubscribe();
+  await assert.rejects(vault.resolve(ref.id, { ...scope, botId: "bot" }));
+});
+
+test("the launcher does not inherit the vault key into a Worker or reference app", async t => {
+  const { writeFile } = await import("node:fs/promises");
+  const { launch } = await import("../apps/server/dist/child-services.js");
+  const file = (await testDirectory(t, "hb-child-")) + "/check.mjs";
+  await writeFile(file, "process.exit(process.env.HYPERBOT_VAULT_KEY ? 5 : 0)");
+  const original = process.env.HYPERBOT_VAULT_KEY;
+  try {
+    process.env.HYPERBOT_VAULT_KEY = randomBytes(32).toString("base64");
+    assert.equal(await launch(process.execPath, file, {}).exited, 0);
+    const plugin = vaultPlugin(":memory:");
+    assert.equal(process.env.HYPERBOT_VAULT_KEY, undefined);
+    const host = await activatePlugins([plugin]);
+    await host.close();
+  } finally {
+    if (original === undefined) delete process.env.HYPERBOT_VAULT_KEY;
+    else process.env.HYPERBOT_VAULT_KEY = original;
+  }
+});
