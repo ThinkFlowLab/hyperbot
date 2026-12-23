@@ -22,6 +22,8 @@ export class RemoteComputerBackend implements ComputerBackend {
   private instance?: string;
   private revision?: string;
   private supportsBrowser = false;
+  recreate?: (id: string) => Promise<void>;
+  erase?: (id: string) => Promise<void>;
 
   private supportsShell = false;
   get shellAvailable() { return this.supportsShell; }
@@ -38,9 +40,10 @@ export class RemoteComputerBackend implements ComputerBackend {
   async running(): Promise<string[]> {
     this.supportsShell = false;
     this.supportsBrowser = false;
+    this.recreate = this.erase = undefined;
     const { status, instance, bytes } = await this.call({ method: "GET", path: catalog, timeout: 8_000, maxBytes: 65_536 });
     if (status !== 200 || !instance || !desktopIdPattern.test(instance)) throw new DesktopTransportUnavailable("Desktop host handshake failed");
-    const result = JSON.parse(bytes.toString("utf8")) as { running?: unknown; browser?: unknown; shell?: unknown; revision?: unknown };
+    const result = JSON.parse(bytes.toString("utf8")) as { running?: unknown; recreate?: unknown; erase?: unknown; browser?: unknown; shell?: unknown; revision?: unknown };
     if (!Array.isArray(result.running) || !result.running.every((id) => typeof id === "string" && desktopIdPattern.test(id))
       || (result.revision !== undefined && (typeof result.revision !== "string" || !desktopRevisionPattern.test(result.revision)))) {
       throw new DesktopTransportUnavailable("Desktop host returned invalid catalog metadata");
@@ -49,6 +52,11 @@ export class RemoteComputerBackend implements ComputerBackend {
     this.revision = desktopRevision(this.socket, typeof result.revision === "string" ? result.revision : `legacy-host:${instance}`);
     this.supportsBrowser = result.browser === true;
     this.supportsShell = result.shell === true;
+    for (const operation of ["recreate", "erase"] as const) {
+      if (result[operation] === true) this[operation] = async id => {
+        await this.command(id, operation, { method: "POST", timeout: 75_000 });
+      };
+    }
     return result.running;
   }
 

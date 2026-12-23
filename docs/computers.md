@@ -23,6 +23,8 @@ HYPERBOT_DESKTOP_IMAGE=hyperbot-desktop:local pnpm desktop
 
 Start the API in another terminal with the shared socket settings. If the host reconnects, the server rediscovers running containers and invalidates old takeover leases. It rechecks the backend revision before resuming pending desktop work. Back up and sleep computers before upgrading the image. Their identities and profiles reside in SQLite and the named volumes.
 
+Docker hosts support two private maintenance operations. Recreate removes the container and preserves the home volume. The next wake starts the image resolved by the running desktop service. Erase removes the container, network and home volume, including files and browser sessions. Back up files first. Older hosts advertise neither operation.
+
 ## Tools
 
 An owner enables desktop tools per bot with `setBotTool`. Use a model endpoint that supports tools. Set `HYPERBOT_MODEL_ACCEPTS_IMAGES=0` to use text-based observations on a text-only model.

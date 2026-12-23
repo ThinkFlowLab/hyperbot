@@ -390,6 +390,10 @@ export interface ComputerBackend {
   running(): Promise<string[]>;
   start(id: string): Promise<void>;
   stop(id: string): Promise<void>;
+  /** Remove the container, retaining home for the next start. */
+  recreate?(id: string): Promise<void>;
+  /** Remove the isolated container, network and persistent home. */
+  erase?(id: string): Promise<void>;
   snapshot(id: string, signal?: AbortSignal): Promise<Uint8Array>;
   readWindow?(id: string, application: string | null, signal?: AbortSignal): Promise<string>;
   browser?(id: string, action: DesktopBrowserCommand, signal?: AbortSignal): Promise<string>;
