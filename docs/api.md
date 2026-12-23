@@ -283,13 +283,13 @@ const dispatch = await client.postGroupMessage(group.id, {
 }, randomUUID());
 ```
 
-Use member kind `user` for human accounts and service principals. Mention multiple Bots to create a run for each speaker in the order supplied. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
+Use member kind `user` for human accounts and service principals. Explicitly mentioned Bots receive independent runs that can execute concurrently. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
 
 #### Group turns
 
 In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Use `@everyone` to ask the room to take turns. The default router also recognizes direct requests such as `大家各自说一下` and `Reviewer，怎么看？`. A round includes up to eight distinct Bots. In larger rooms, use explicit IDs to choose the participants.
 
-For a sequence of three or more named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` The default router can schedule those speakers at submission. Each receives the preceding public work when their turn starts. For exact scheduling in SDK clients, supply the ordered IDs explicitly. Names in examples and ambiguous names do not establish assignments.
+For a sequence of three or more named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` The default router can schedule those speakers at submission. Each receives the preceding public work when their turn starts. In SDK clients, omit explicit IDs for a routed sequence. Use explicit IDs for independent responses. Names in examples and ambiguous names do not establish assignments.
 
 For an unaddressed message, the router prefers the Bot whose reply was quoted, then the most recent active Bot that replied, then the first remaining Bot. Short replies such as "yes" continue the preceding offer. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
 

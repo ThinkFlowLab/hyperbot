@@ -22,6 +22,16 @@ async function room(t, policy) {
   return { store, id, bots, post, finish, addresses: messageRouter.addresses };
 }
 
+test("explicit SDK recipients can run concurrently without consuming sibling replies", async t => {
+  const { store, bots: [a, b], id, finish } = await room(t);
+  store.postGroup(id, "Independent reviews", [a.id, b.id], null, "two", localAdmin);
+  const first = store.claim(), second = store.claim();
+  assert.deepEqual(new Set([first.botId, second.botId]), new Set([a.id, b.id]));
+  finish(first, "First response");
+  assert.deepEqual(store.historyBefore(second), []);
+  finish(second, "Independent response");
+});
+
 test("room addresses respect explicit scope, quoted speech, names, email and ambiguity", async t => {
   const { bots, addresses } = await room(t);
   const [a, b, c] = bots.map(bot => bot.id);
