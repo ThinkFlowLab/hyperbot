@@ -168,7 +168,11 @@ test("warm history retains at least 95 percent of the token-weighted baseline", 
 test("history delivery diagnostics include only the failed stage and bounded model reason", async () => {
   const { historyDelivery } = await import("./support/prefix-usage.mjs");
   const result = { lastModelFailure: "output_truncated", output: "private table", error: "provider body" };
+  for (const reason of ["extra-request", "upstream", "auth", "limit"]) {
+    assert.equal(historyDelivery({ lastModelFailure: "model_http_403" }, 0, 1, 3, 6, reason),
+      "pair=0 layout=split turn=3 calls=6 failure=model_http_403 relay=" + reason);
+  }
   assert.equal(historyDelivery(result, 0, 1, 2, 5), "pair=0 layout=split turn=2 calls=5 failure=output_truncated");
-  assert.equal(historyDelivery({ ...result, lastModelFailure: "model_http_429 private" }, 1, 0, 1, 7),
+  assert.equal(historyDelivery({ ...result, lastModelFailure: "model_http_429 private" }, 1, 0, 1, 7, "provider response"),
     "pair=1 layout=inline turn=1 calls=7 failure=unclassified");
 });

@@ -20,6 +20,12 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
         return response.writeHead(400).end();
       }
       const stream = startModelStream(response, { id: randomUUID(), model: body.model });
+      // Built-in session tools are advertised even on a Bot with no optional tools.
+      if (calls === 6 && body.tool_choice !== "none" && body.tools?.length) {
+        stream.write({ tool_calls: [{ index: 0, id: "history-read", type: "function",
+          function: { name: "search_session_history", arguments: '{"query":"row 119"}' } }] });
+        return stream.finish("tool_calls", { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 });
+      }
       stream.write({ content: fixtureTurn.expected });
       stream.finish("stop", { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105,
         prompt_tokens_details: { cached_tokens: fixtureTurn.split ? 80 : 20 } });
@@ -29,9 +35,11 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
   const key = randomUUID();
   let pending;
   let calls = 0;
+  let relay;
   const origin = await serveFixture(t, async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") return response.writeHead(404).end();
     if (!pending || request.headers.authorization !== "Bearer " + key || calls >= 12) {
+      relay = request.headers.authorization !== "Bearer " + key ? "auth" : calls >= 12 ? "limit" : "extra-request";
       return response.writeHead(403).end();
     }
     const turn = pending;
@@ -53,8 +61,14 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
       if (!live) fixtureTurn = turn;
       // Some gateways charge hidden reasoning to the same completion budget.
       // Keep both layouts identical and still require an exact visible answer.
+      // Keep declarations in the measured prefix. The comparison allows one
+      // answer per turn and cannot submit the result of a tool call.
+      if (body.tools?.length) body.tool_choice = "none";
       body.max_tokens = 2048;
       body.thinking = { type: "disabled" };
+      response.once("finish", () => {
+        if (response.statusCode === 403 && !relay) relay = "upstream";
+      });
       await forwardDeepSeek(provider, request, response, JSON.stringify(body), body);
     } catch {
       if (!response.headersSent) response.writeHead(400);
@@ -92,10 +106,11 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
       const turns = [];
       for (const [input, expected] of tasks) {
         if (live && turns.length === 2) await sleep(5000);
+        relay = undefined;
         pending = { marker, expected, followup: turns.length > 0, split: Boolean(enabled && turns.length) };
         const run = await client.sendMessage(chat.id, input, randomUUID());
         const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(40_000));
-        const stage = historyDelivery(result, pair, enabled, turns.length + 1, calls);
+        const stage = historyDelivery(result, pair, enabled, turns.length + 1, calls, relay);
         assert.equal(result.state, "succeeded", "History comparison stopped before delivery: " + stage);
         assert(result.output?.trim() === expected, "History comparison answer mismatch: " + stage);
         turns.push((await client.runUsage(run.id)).totals);

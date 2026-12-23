@@ -343,7 +343,11 @@ with `nightly_memory=true`. This includes the 200 synthetic memory cases and
 LongMemEval. Ordinary manual runs omit those two benchmarks.
 
 - The layout comparison makes 12 calls. A relay reconstructs the earlier
-  inline layout for the control. Two pairs reverse the order and each chat
+  inline layout for the control. Both layouts keep tool definitions in
+  the prefix but set `tool_choice` to `none` for direct answers. The
+  separate pressure test exercises real tool calls. For HTTP 403, check
+  `relay` to distinguish a rejected extra request from upstream refusal.
+  Two pairs reverse the order and each chat
   uses its own random table. Compare `final.cached / final.input` between
   the default history prefix (`enabled: 1`) and the control. Use `full` for
   warmup costs. The test checks answers, receipt coverage and at least one
