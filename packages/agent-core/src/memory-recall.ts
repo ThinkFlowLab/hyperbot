@@ -40,7 +40,10 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
     if (!query) return pinned.map(({ id }) => id);
     const documents = eligible.map(({ text, tags }) => expand([text, ...tags].join(" ").normalize("NFKC"), 1_536));
     // Avoid scoring both "preferences" and "preference" above the actual topic.
-    const topic = query.replace(/\b(?:preferences?|preferred|prefer)\b/gi, " ").trim() || query;
+    const specific = query.replace(/\b(?:preferences?|preferred|prefer)\b/gi, " ").trim();
+    // Punctuation and request scaffolding alone do not identify a topic.
+    const content = specific.replace(/\b(?:did|which|have|has|had|tell|show|give|list|please|could|would|should|may|any|all|about|know|remember|saved|current)\b/gi, " ");
+    const topic = /[\p{L}\p{N}]/u.test(content) ? specific : query;
     const ranked = await this.runtime.rankMemory(expand(topic, 8192), documents, signal);
     // Preserve literal matching when the native tokenizer has no overlap, including other writing systems.
     if (!ranked.length) return /^[\x00-\x7F]+$/.test(topic) ? pinned.map(({ id }) => id)

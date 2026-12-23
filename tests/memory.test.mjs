@@ -251,6 +251,9 @@ test("Bot memory preserves provenance, scopes recall and preserves manual contro
   options.push({ id: "food", text: "I am vegetarian", tags: ["diet", "nutrition"] });
   const dietary = await ranker.retrieveIds("dietary preferences for dinner", options);
   assert.equal(dietary[0], "food");
+  for (const question of ["What are my preferences?", "Tell me my preferences.", "Which preference do I have?"]) {
+    assert((await ranker.retrieveIds(question, options)).includes("1"));
+  }
   assert.deepEqual(await ranker.retrieveIds("secretary", [{ id: "note", text: "secret", tags: [] }]), []);
   assert.deepEqual(await runtime.extractMemory(["I prefer titles.", "I prefer red.", "I prefer short replies."]), [0]);
 });

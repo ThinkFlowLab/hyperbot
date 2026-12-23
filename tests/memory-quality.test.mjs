@@ -57,3 +57,14 @@ test("preference words alone cannot crowd out a more specific topic", async () =
   await recall.retrieveIds("my preferences", entries);
   assert.deepEqual(calls, ["audio format", "preferences preference"]);
 });
+
+test("generic preference questions retain the query when only punctuation or auxiliaries remain", async () => {
+  const calls = [];
+  const recall = new AgentCoreMemoryRecall({ rankMemory: async query => { calls.push(query); return []; } });
+  for (const question of ["What are my preferences?", "What do I prefer?", "What did I prefer?",
+    "Tell me my preferences.", "Which preference do I have?", "Could you list my preferences please?"]) {
+    await recall.retrieveIds(question, [{ id: "1", text: "Travel preferences", tags: [] }]);
+  }
+  assert.equal(calls.length, 6);
+  for (const query of calls) assert.match(query, /\bprefer(?:ences?)?\b/i);
+});
