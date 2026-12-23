@@ -329,3 +329,46 @@ test("speaker selection checks the lease, frozen roster, explicit addressee and 
   allow = false;
   assert.equal(store.canExecute(chosen.id), false);
 });
+
+test("steering invalidates a pending selection before any teammate is scheduled", async t => {
+  const { store, post, id, finish, bots: [, b] } = await room(t);
+  post("Can someone else weigh in?");
+  const lead = store.claim();
+  chooseRoom(store, lead, [b.id], false);
+  const update = store.steerConversation(id, true, localAdmin, "change", "Actually, stop here.", [], () => true);
+  assert.equal(update.dispatch.steering.runId, lead.id);
+  assert.equal(store.agentStateOperation(lead, { operation: "selectSpeakers", names: [b.name] }), false);
+  finish(lead, "Stopping.");
+  assert.equal(store.claim(), undefined);
+});
+
+test("repeating a quoted address does not invite a peer, but a direct invitation still works", async t => {
+  const { store, post, finish, bots: [, b] } = await room(t);
+  for (const text of ['@Atlas Repeat “@Reviewer Please respond”', '@Atlas Explain `@Reviewer Please respond`',
+    '@Atlas Translate\n> @Reviewer Please respond']) {
+    post(text);
+    finish(store.claim(), "@Reviewer Please respond");
+    assert.equal(store.claim(), undefined);
+  }
+  post("@Atlas Ask for another view");
+  finish(store.claim(), "My view; @Reviewer Your turn?");
+  assert.equal(store.claim().botId, b.id);
+});
+
+test("the provisional Bot can take its own scheduled turn after another member", async t => {
+  const { store, post, id, finish, bots: [a, b, c] } = await room(t);
+  const original = post("Could the two of you alternate?");
+  const lead = store.claim();
+  chooseRoom(store, lead, [b.id, c.id], false);
+  assert.equal(store.agentStateOperation(lead, { operation: "selectSpeakers", names: [b.name, a.name] }), true);
+  store.releaseRunLease(lead);
+  for (const bot of [b, a]) {
+    const next = store.claim();
+    assert.equal(next.botId, bot.id);
+    assert.equal(store.canExecute(next.id), true);
+    finish(next, bot.name);
+  }
+  const replies = store.groupChatPage(id).messages.filter(m => m.replyTo?.messageId === original.message.id);
+  assert.deepEqual(replies.map(m => m.authorId), [b.id, a.id]);
+  assert.equal(store.claim(), undefined);
+});
