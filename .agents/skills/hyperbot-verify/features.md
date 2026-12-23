@@ -10,12 +10,14 @@ from the [quickstart](../../../docs/quickstart.md).
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
+| Channel callbacks | `node --test tests/action-inbox.test.mjs` | Check stale attempts, invalid attempts and duplicate callbacks through the SDK. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check presets and selected counts, offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |
 | Private shell | `node --test tests/local-bash.test.mjs` | Check the advertised PATH, HOME and TMPDIR, credential guidance, sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Memory evidence | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/memory-cases.test.mjs` | Check invalid markers, no-retry selections, bounded judge output and aggregate capture versus recall misses. Reject incomplete runs without assigning a score. |
 | Memory batch recovery | `.venv/bin/python tests/support/worker-stream.test.py` | Recover missing search terms only for selected records. Retry empty or truncated extraction once with the same grant, respect a valid empty selection and stop on denial. |
+| Memory keyword variants | `node --test tests/memory-quality.test.mjs tests/memory.test.mjs` | Check adjective queries against native BM25, ambiguous nouns and identifiers. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Exclude the whole steered run, stale retries and quote replies. Capture the next eligible private owner request. |
 | Memory helper routing | `.venv/bin/python tests/support/worker-stream.test.py` | Check Flash thinking settings for both trusted endpoints, exact output and previous checkpoint formats. |
 | LongMemEval judge | `node --test tests/memory-cases.test.mjs` | Require a visible verdict, count only safe failure categories and reject truncated completions. |
@@ -131,7 +133,8 @@ from the [quickstart](../../../docs/quickstart.md).
 | Shared Chat events | `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs` | All tabs joining existing channels reach Connected, share one stream and survive leader changes. |
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
-| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check private reads after linking, multiple accounts, fixed grants, lazy search, exact approvals and revocation. |
+| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, lazy search, exact approvals and revocation. |
+| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` | Check exact catalog results, schema mismatch and failures before and after dispatch. |
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |

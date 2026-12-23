@@ -417,6 +417,13 @@ export class Queue {
       }
       const definition = offer && this.registry.valid(offer, call.parameters) ? invocationDefinition(offer, call.parameters, run.id) : undefined;
       if (definition && offer?.provider === this.desktopTools) this.desktopTools?.bindRun(run.id);
+      if (offer?.kind === "scoped" && offer.definition.effect === "write" && offer.provider.validateWrite) {
+        const tool = { definition: offer.definition, binding: offer.originalBinding ?? offer.binding };
+        let valid = false;
+        try { valid = !!definition && !!scope && offer.provider.validateWrite(tool, call.parameters, scope) === true; }
+        catch { /* Invalid or unavailable schemas cannot authorize an approval. */ }
+        if (!valid) return { ...call, definition: undefined, preflightDenied: true };
+      }
       const hostApproval = definition?.effect === "write" && offer?.kind === "scoped" && !!offer.provider.prepareHostApproval
         && !!this.store.parkHostTool && !!this.store.hostExecutionRequest?.(run.id);
       return { ...call, definition, binding: definition ? offer?.binding : undefined, ...(hostApproval && { hostApproval }) };

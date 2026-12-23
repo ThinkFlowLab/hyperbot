@@ -27,6 +27,7 @@ export interface PreparedCall extends WorkerToolCall {
   definition?: ToolDefinition;
   binding?: string;
   hostApproval?: boolean;
+  preflightDenied?: boolean;
 }
 
 const artifactSelect = `SELECT a.id, a.run_id AS runId, a.name, a.media_type AS mediaType, a.size,
@@ -76,7 +77,9 @@ export class ToolStore {
           parameters, status, content, binding, attempt, effect, host_approval)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, runId, continuation, call.interruptId, call.callId, call.name, call.definition?.version ?? "",
-        JSON.stringify(effect ? call.parameters : {}), status, effect ? null : "Tool unavailable or arguments invalid.",
+        JSON.stringify(effect ? call.parameters : {}), status, effect ? null : call.preflightDenied
+          ? JSON.stringify({ error: "tool_not_dispatched", next: "Look up the exact tool schema and check the arguments before requesting approval." })
+          : "Tool unavailable or arguments invalid.",
         call.binding ?? null, attempt, effect ?? null, Number(call.hostApproval === true));
       if (status === "pending") {
         actions.push({ id, kind: effect === "write" ? "approval" : "clarification" });

@@ -3,11 +3,17 @@ import { KeywordMemories, memoryKeywordMatcher, type AgentCoreRuntime, type Memo
 
 // Keep original identifiers. Add conservative English variants for lexical BM25.
 function expand(text: string, limit: number) {
+  // Score one preference token on both sides. Retain generic questions
+  // without guessing which other words in the question carry a topic.
+  text = text.replace(/\b(?:preferences?|preferred|prefer)\b/gi, "preference");
   const variants = new Set<string>();
-  for (const [word] of text.matchAll(/\b[a-z]{5,}\b/g)) {
+  for (const [raw] of text.matchAll(/\b[a-z]{5,}\b/gi)) {
+    const word = raw.toLowerCase();
     if (word.endsWith("ies") && word.length > 6) variants.add(word.slice(0, -3) + "y");
     else if (/[^siu]s$/.test(word)) variants.add(word.slice(0, -1));
     else if (word.endsWith("ation") && word.length >= 10) variants.add(word.slice(0, -5));
+    // Only transparent noun stems. Broad suffix stripping would also turn secretary into secret.
+    else if (/^(?:budget|diet|element|moment|planet|supplement|complement)ary$/.test(word)) variants.add(word.slice(0, -3));
   }
   return [text, ...variants].join(" ").slice(0, limit).toWellFormed();
 }
