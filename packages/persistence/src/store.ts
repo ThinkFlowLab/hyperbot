@@ -21,7 +21,7 @@ import { eligibleStatements } from "./memory-eligibility.js";
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
-import { roomAddresses } from "./room-address.js";
+import { roomAddresses, routingText } from "./room-address.js";
 import { containsRoomProtocol, requestedSpeaker, wantsSilentTransfer } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
@@ -1837,8 +1837,34 @@ export class Store implements MemoryStore {
 
   private roundSpeakers(run: RunRecord): Set<string> {
     return new Set(this.db.all<{ id: string }>(
-      "SELECT bot_id AS id FROM runs WHERE group_id = ? AND origin_message_id = ?", run.groupId, run.originMessageId,
+      "SELECT bot_id AS id FROM runs WHERE group_id = ? AND origin_message_id = ? ORDER BY rowid", run.groupId, run.originMessageId,
     ).map(({ id }) => id));
+  }
+
+  private openRoomTurn(run: RunRecord, entry: GroupMessage, members: { id: string; name: string }[]): boolean {
+    return !run.parentRunId && !run.roomReply && !run.triggerSource && !run.originConnectionId
+      && !entry.replyTo && !entry.mentionedBotIds.length && entry.routing?.kind === "respond"
+      && entry.routing.botIds[0] === run.botId && entry.authorKind === "user" && entry.authorId === run.ownerId
+      && this.access.isHuman(run.ownerId) && this.features.enabled("bot-handoff")
+      && members.length > 1 && members.length <= 8 && this.policies.messageRouter?.addresses === roomAddresses
+      && !roomAddresses(entry.text, members, "user").length;
+  }
+
+  private collectiveSpeakers(run: RunRecord, members: { id: string; name: string }[]): string[] {
+    if (!run.groupId || !run.originMessageId || run.parentRunId || run.roomReply
+      || !this.agentState.collectiveTurn(run)) return [];
+    const source = this.groups.message(run.groupId, run.originMessageId);
+    if (!source || !this.openRoomTurn(run, source, members)
+      || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", run.id)
+      || this.tools.attemptedDelegation(run.id)) return [];
+    // Only the roster frozen for this attempt can participate. Joining later
+    // or gaining access after the first response cannot expand the audience.
+    const snapshot = this.nativeAgentSnapshot(run);
+    if (snapshot?.toolBindings.delegate !== "handoff:group") return [];
+    const tool = snapshot.request.tools?.find(t => t.name === "delegate" && t.effect === "handoff");
+    const properties = tool?.parameters.properties as { bot_id?: { enum?: unknown } } | undefined;
+    const ids = properties?.bot_id?.enum;
+    return Array.isArray(ids) && ids.length <= 7 && ids.every(id => typeof id === "string") ? ids : [];
   }
 
   // A published @address continues the human's round under the receiver's
@@ -1853,6 +1879,8 @@ export class Store implements MemoryStore {
       invited = this.policies.messageRouter?.addresses?.(text, members, "bot") ?? [];
     } catch { return; }
     if (!Array.isArray(invited)) return;
+    const collective = this.collectiveSpeakers(run, members);
+    if (collective.length) invited = collective;
     if (!invited.length) return;
     const spoken = this.roundSpeakers(run);
     const principal = { userId, appId };
@@ -2779,19 +2807,27 @@ export class Store implements MemoryStore {
     const messages = run.parentRunId ? []
       : this.groups.turnHistory(group.id, message.id).filter(({ id }) => allowed.has(id)).map(agentGroupMessage);
     const invitation = this.invitation(run);
-    if (invitation) {
+    // A public group turn belongs to the human. Treating the first Bot's
+    // answer as the new request makes later speakers echo it.
+    const members = this.groups.members(group.id).filter(m => m.kind === "bot");
+    const lead = invitation?.runId && this.runRecord(invitation.runId);
+    const collective = lead && this.collectiveSpeakers(lead, members).includes(run.botId);
+    if (invitation && !collective) {
       const source = { ...agentGroupMessage(invitation), mentionedBotIds: [run.botId] };
       return { groupId: group.id, name: group.name, source, messages: messages.filter(m => m.id !== source.id) };
     }
-    const assigned = entry.routing?.kind === "multiple" ? entry.routing.botIds : [];
+    const assigned = collective ? [...this.roundSpeakers(run)]
+      : entry.routing?.kind === "multiple" ? entry.routing.botIds : [];
     const mentionedBotIds = [...new Set([...assigned, run.botId])];
-    const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds } : { ...message, mentionedBotIds };
-    const members = assigned.length > 1 ? this.groups.members(group.id).filter(m => m.kind === "bot") : [];
+    const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds }
+      : { ...message, ...(collective ? { artifacts: [] } : {}), mentionedBotIds };
+    const openFloor = this.openRoomTurn(run, entry, members) && routingText(entry.text);
     const speakerNames = assigned.flatMap(id => members.filter(m => m.id === id).map(m => m.name));
     // A delegate summary can omit the draft. Only attach text already published
     // by this parent in this group, never its pending delivery or another turn.
     const published = run.parentRunId && this.groups.replyForRun(group.id, run.parentRunId);
     return { groupId: group.id, name: group.name, source, messages,
+      ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, members: members.map(m => m.name) } } : {}),
       ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
       ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };
   }

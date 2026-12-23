@@ -52,6 +52,14 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
         { id: "group-participation", model: "chat-fixture" });
       return;
     }
+    if (messages[0]?.content?.startsWith("Choose the audience")) {
+      assert(!body.tools?.length);
+      const scope = JSON.parse(messages[1].content);
+      const audience = scope.new_message.text === "Cast your votes." ? "ALL" : "ONE";
+      const content = JSON.stringify({ intent: "fixture", audience, confidence: "high" });
+      modelReply(response, body, { role: "assistant", content }, { id: "room-routing", model: body.model });
+      return;
+    }
     const current = messages.findLast(({ role, content }) => role === "user" && typeof content === "string" && !content.startsWith("[STEERING] "))?.content;
     let prompt = current;
     if (current?.startsWith("{")) {
@@ -109,6 +117,10 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
       text = "Hi, this is Quill.";
     } else if (prompt === "Review this poem: Moonlight crosses the quiet river.") {
       text = "The poem sets a quiet scene.";
+    } else if (prompt === "Cast your votes.") {
+      text = "I vote for blue.";
+    } else if (prompt?.startsWith("Cast your votes.") && prompt.includes("speaker 2 of 2")) {
+      text = "I vote for gold.";
     } else if (prompt === "＠Atlas invite a comment") {
       text = "Autumn sunset.\n@Quill Thoughts?";
     } else if (prompt?.includes('"invitation":')) {
@@ -384,6 +396,15 @@ test("an application group answers without a mention and hands off to a teammate
   }
   await activity.locator("summary").click();
   assert.equal(await activity.locator(".run-card:visible").count(), 2);
+
+  // Neither the human nor the first public response names a teammate.
+  await message(page, "Cast your votes.");
+  await publishedText.filter({ hasText: /^I vote for gold\.$/ }).waitFor();
+  const votes = await client.groupChat(groupId);
+  const poll = votes.messages.find(m => m.text === "Cast your votes.");
+  assert.deepEqual(poll.mentionedBotIds, []);
+  assert.deepEqual(votes.messages.filter(m => m.replyTo?.messageId === poll.id).map(m => [m.authorId, m.text]),
+    [[second.id, "I vote for blue."], [first.id, "I vote for gold."]]);
 });
 
 test("a standalone greeting in a long private chat can answer without waiting for compaction", { timeout: 30_000 }, async (t) => {
