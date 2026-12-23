@@ -344,6 +344,8 @@ Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `
 
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
 
+Pass `expectedAttempt` on a channel callback. The host checks it against the current run attempt before applying the response. A stale response returns 409 and leaves the pending action unchanged. An identical response for the same action and attempt is idempotent.
+
 Files remain private to eligible callers until published to a group or explicitly shared with a scoped application and user. Use `previewArtifact` for supported text, `downloadArtifact` for full bytes, and `listInputArtifacts` to enumerate available inputs.
 
 Upload local files through `uploadArtifact(name, blob, key, groupId?)`, then pass the returned IDs as `artifactIds` when posting a message or creating a standalone run. The upload endpoint accepts raw `application/octet-stream` bytes, a URL-encoded filename in `X-Hyperbot-File-Name` and an `Idempotency-Key`. A private upload is available to its owner in the uploading application. To attach it to a group message, upload it with that group's ID. Group members gain access when the message is sent. Uploaded artifacts have a null `runId`.

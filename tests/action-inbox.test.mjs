@@ -58,7 +58,13 @@ test("the inbox skips inaccessible actions, signals partial replies and replays 
 
   const answer = { decision: "answer", text: "Private answer" };
   const received = events.next();
-  const result = await admin.resolveAction(first.id, answer);
+  const expectedAttempt = (await reader.getRun(run.id)).attempt ?? 0;
+  await assert.rejects(reader.resolveAction(first.id, { ...answer, expectedAttempt: -1 }), { status: 400 });
+  await assert.rejects(reader.resolveAction(first.id, { ...answer, expectedAttempt: expectedAttempt + 1 }),
+    { status: 409, code: "run_attempt_changed" });
+  assert.equal((await reader.listActions()).length, 2);
+  const result = await admin.resolveAction(first.id, { ...answer, expectedAttempt });
+  assert.deepEqual(await reader.resolveAction(first.id, { ...answer, expectedAttempt }), result);
   assert.deepEqual(await reader.resolveAction(first.id, answer), result);
   const resolved = (await received).value;
   assert.equal(resolved.type, "action.resolved");
