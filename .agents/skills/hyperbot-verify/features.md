@@ -20,6 +20,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Channel callbacks | `node --test tests/action-inbox.test.mjs` | Check stale attempts, invalid attempts and duplicate callbacks through the SDK. |
 | Telegram transport | `node --test tests/channel-telegram.test.mjs` | Verify private sender binding, webhook authentication, replay window and response redaction. |
 | Channel delivery receipts | `node --test tests/channel-receipts.test.mjs` | Check private scope, independent file retries, restart, permanent revocation and SDK cancellation at each request boundary. |
+| Telegram pairing lifecycle | `node --test tests/channel-flow.test.mjs` | Exercise HTTP and SDK calls, restart, duplicate approval callbacks, denial and immediate revocation. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check presets and selected counts, offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |

@@ -1,4 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
+import { channelAdapters, type ChannelAdapter, type ChannelPairing } from "@hyperbot/core";
+import type { HyperbotPlugin } from "@hyperbot/runtime";
+import type { HyperbotClient } from "@hyperbot/sdk";
+import { Link } from "./receipts.js";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 export type Update = { id: string; peer: string } & (
   { text: string } | { decision: "approve" | "deny" | "answer"; token: string; answer?: string }
@@ -68,4 +72,48 @@ export async function send(token: string, peer: string, delivery: Delivery, sign
     else if ((await response.json() as { ok?: boolean }).ok === true) return;
   } catch { /* Transport errors may contain the Bot token. */ }
   throw new Error("Telegram delivery unavailable");
+}
+
+export function telegramChannel(options: {
+  file: string; client: HyperbotClient; pairing: ChannelPairing; botToken: string; webhookSecret: string;
+  transport?: typeof fetch; pollMs?: number;
+  mount?: (adapter: ChannelAdapter) => () => void;
+}): HyperbotPlugin {
+  const { file, client, botToken, webhookSecret, transport, pollMs = 5000 } = options;
+  const pairing = { ...options.pairing };
+  if (!/^[a-zA-Z0-9_-]{24,256}$/.test(webhookSecret) || !/^[0-9]+:[A-Za-z0-9_-]+$/.test(botToken)
+    || !Number.isSafeInteger(pollMs) || pollMs < 1000 || pollMs > 3600000) throw new Error("Invalid Telegram channel");
+  const id = "telegram-" + createHash("sha256").update(pairing.id).digest("hex").slice(0, 32);
+  return { id, version: "1", contributes: [channelAdapters], activate(host) {
+    const link = new Link(file, { ...pairing, client },
+      (delivery, signal) => send(botToken, pairing.peer, delivery, signal, transport));
+    let pending = Promise.resolve();
+    function serial<T>(work: () => Promise<T>): Promise<T> {
+      const current = pending.then(work);
+      pending = current.then(() => {}, () => {});
+      return current;
+    }
+    const adapter: ChannelAdapter = {
+      id,
+      revoke: id => link.revoke(id),
+      async receive(request) {
+        const update = await verifyUpdate(request, webhookSecret).catch(() => undefined);
+        if (!update) return "rejected";
+        return serial(() => link.accept(update));
+      },
+      flush: () => serial(() => link.flush()),
+    };
+    host.contribute(channelAdapters, adapter);
+    let running = false;
+    const timer = setInterval(async () => {
+      if (running) return;
+      running = true;
+      try { await adapter.flush(); } catch { /* The next poll resumes from the durable receipt. */ }
+      finally { running = false; }
+    }, pollMs);
+    timer.unref();
+    host.onDispose(async () => { clearInterval(timer); link.stop(); await pending; link.close(); });
+    const unmount = options.mount?.(adapter);
+    if (unmount) host.onDispose(unmount);
+  } };
 }

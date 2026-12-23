@@ -1254,3 +1254,25 @@ The host can provision entries with `LocalVault.create(owner, entry)` and revoke
 When no key argument is provided, the plugin consumes `HYPERBOT_VAULT_KEY` from the host environment. Start the plugin before launching other services. The bundled launchers omit this variable from Worker and Chat processes.
 
 For host administration, require `vaultServices.admin` separately. Use the latest metadata revision to rotate the value, move an entry to one Bot or delete it. Rotating a value preserves the origin and grant. Binding to a Bot removes the previous grant, including a host-only mount. Concurrent updates using an old revision fail. This interface cannot resolve secrets.
+
+## Private messaging channels
+
+`channelAdapters` from `@hyperbot/core` collects optional `ChannelAdapter` implementations. An adapter verifies each inbound request, delivers durable pending results with `flush()`, and stops both directions with `revoke(pairingId)`. Pairings are provisioned by the operator. Verify the peer out of band. Never derive the Bot, user or conversation ID from message text. User-owned inbox adapters must check `receive` and `sendAsUser` independently.
+
+For a Telegram private chat, install `@hyperbot/channel-telegram` separately. Add the following plugin to a trusted profile extension. Both default profiles work without the package.
+
+```ts
+telegramChannel({
+  file: "/var/lib/hyperbot/telegram.sqlite",
+  client, botToken, webhookSecret,
+  pairing: { id: pairingId, peer: telegramUserId, userId, botId, conversationId,
+    receive: true, sendAsUser: false },
+  mount: adapter => receiver.install(request => adapter.receive(request)),
+})
+```
+
+Supply a scoped SDK client for that user and an existing private Bot conversation. Use a fresh pairing ID, a decimal Telegram peer ID string and a separate random webhook secret of 24–256 URL-safe characters. Configure Telegram's webhook with the same secret. The operator supplies `receiver.install`, an HTTPS route registration returning an unregister function. Forward the POST as a Fetch Request, preserve the Telegram secret header and limit bodies to 64 KiB. Acknowledge accepted and duplicate updates. Reject unauthorized requests and let transient host failures retry. Only the Bot sends replies. Impersonation is unsupported.
+
+Use a distinct pairing ID, webhook secret, route and receipt database per adapter. Review connector, Gmail and oversized requests directly in Hyperbot. Keep it private and persistent. The adapter retries unacknowledged text, approval prompts and private output files every five seconds. A crash after provider acceptance but before the receipt commit can duplicate an outbound message. The inbound run retains its idempotency key. Use the buttons to approve or deny, or reply with `/answer TOKEN response` for questions. Login and takeover stay in the host UI.
+
+On unlink, call `adapter.revoke(pairingId)` before removing the extension and revoke its SDK credential. The old ID stays blocked after restart. Revocation aborts pending adapter requests and prevents further dispatch. It cannot retract a message already accepted by Telegram. Pair again with a fresh ID.
