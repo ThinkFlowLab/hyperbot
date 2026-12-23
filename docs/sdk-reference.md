@@ -128,6 +128,7 @@ setBotTool(botId: string, name: string, enabled: boolean): Promise<void>;
 botComputer(botId: string, runId?: string): Promise<BotComputer>;
 wakeComputer(botId: string): Promise<BotComputer>;
 updateComputer(botId: string, options?: { defer?: boolean; }): Promise<BotComputer>;
+setComputerTrust(botId: string, pem: string | null): Promise<BotComputer>;
 eraseComputer(botId: string, computerId: string): Promise<BotComputer>;
 sleepComputer(botId: string): Promise<BotComputer>;
 computerFrame(botId: string, signal?: AbortSignal, runId?: string, leaseToken?: string): Promise<Response>;

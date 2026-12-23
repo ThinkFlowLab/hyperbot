@@ -647,6 +647,16 @@ Each new note starts its own manual revision history. The SDK also accepts ordin
 notes from `exportMemories` and transfers only their portable fields. Group-scoped,
 expiring and structured facts cannot be imported as permanent unscoped notes.
 
+## Desktop root certificates
+
+For direct Docker deployments, set `HYPERBOT_DESKTOP_TRUST_DIR` to an absolute, private
+directory shared with the daemon. A direct human owner can then use
+`PUT /v1/bots/:id/computer/trust` with `{ "pem": "..." }` or `client.setComputerTrust(botId, pem)`.
+Supply a single current self-signed CA certificate or explicit `null` to remove it.
+Invalid certificates return 400 and leave the prior CA intact. Application credentials
+and backends without this capability cannot change trust. Updates take effect on the
+next wake after sleep. The CA file persists across API restarts.
+
 ## Optional host credential administration
 
 With the administration plugin installed, a direct human owner can use the following endpoints over a trusted connection. Application credentials receive `403 owner_required`. Without the plugin the routes are absent. Do not send values through prompts, client logs or query strings.

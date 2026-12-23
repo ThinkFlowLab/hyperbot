@@ -57,6 +57,7 @@ class DesktopBrowser:
         self.playwright = None
         self.context = None
         self.tab_ids = {}
+        self.login_values = set()
 
     async def start(self):
         if self.context:
@@ -73,7 +74,8 @@ class DesktopBrowser:
             no_viewport=True,
             timeout=6000,
             ignore_default_args=["--enable-automation", "--disable-popup-blocking"],
-            args=["--force-renderer-accessibility=complete"],
+            args=["--force-renderer-accessibility=complete"] + (["--proxy-server=https=127.0.0.1:18773",
+                  "--proxy-bypass-list=<-loopback>"] if os.environ.get("HYPERBOT_DESKTOP_PROXY") else []),
         )
         self.context = context
         context.set_default_timeout(3200)
@@ -123,7 +125,41 @@ class DesktopBrowser:
             recent.pop(0)
         return inventory
 
+    async def fill_secret(self, page, command):
+        url, origin, field = command["expected_url"], command["origin"], command["field"]
+        value, name = command["value"], command["name"]
+        target = urlsplit(url)
+        if (page.url != url or target.scheme != "https" or f"https://{target.netloc}" != origin
+                or field not in ("password", "username") or not isinstance(value, str) or not value
+                or not isinstance(name, str) or not name.strip() or len(name) > 200 or len(self.login_values) >= 64):
+            raise BrowserRequestError("Login unavailable.")
+        selector = "input[type=password]" if field == "password" else "input[type=email], input[type=text], input:not([type])"
+        locator = page.get_by_label(name, exact=True).and_(page.locator(selector))
+        if not await locator.is_visible() or not await locator.is_editable():
+            raise BrowserRequestError("Login unavailable.")
+        self.login_values.add(value)
+        # Recheck the live document and input in the same JavaScript turn as the assignment.
+        filled = await locator.evaluate("""(node, [url, origin, field, value]) => {
+          if (location.href !== url || location.origin !== origin || !node.isConnected ||
+              node.tagName !== 'INPUT' || node.disabled || node.readOnly || !node.checkVisibility() ||
+              (field === 'password' ? node.type !== 'password' : !['text', 'email'].includes(node.type))) return false;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, value);
+          node.dispatchEvent(new Event('input', { bubbles: true }));
+          node.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        }""", [url, origin, field, value])
+        if not filled:
+            raise BrowserRequestError("Login unavailable.")
+        return "Login field filled."
+
     async def execute(self, command):
+        content = await self.perform(command)
+        if command["operation"] != "fill_secret":
+            for value in self.login_values:
+                content = content.replace(value, "[redacted]").replace(json.dumps(value, ensure_ascii=False)[1:-1], "[redacted]")
+        return content
+
+    async def perform(self, command):
         operation = command["operation"]
         if operation == "shutdown":
             if self.context:
@@ -176,6 +212,8 @@ class DesktopBrowser:
             return json.dumps({"tab_id": self.tab_id(page), "url": web_url(page.url)}, ensure_ascii=False)
 
         page = self.tab(command["tab_id"])
+        if operation == "fill_secret":
+            return await self.fill_secret(page, command)
         if operation == "inspect":
             snapshot = await page.locator("body").aria_snapshot()
             text = f"{page.url}\n{snapshot}"
