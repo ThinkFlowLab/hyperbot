@@ -24,6 +24,7 @@ from openjiuwen.core.foundation.tool import ToolCard, ToolOutput
 from openjiuwen.core.session.agent import create_agent_session
 from openjiuwen.core.session.checkpointer import NoopCheckpointer
 from openjiuwen.core.single_agent import AgentCard
+from openjiuwen.core.single_agent.rail.base import MODEL_VISIBLE_OUTPUT_EMITTED_KEY
 from openjiuwen.core.single_agent.interrupt.response import InterruptKind, InterruptRequest
 from openjiuwen.harness.persistent_agent import (
     BudgetAdmission, BudgetReport, ConfirmReply, DirectMessageSource, ExecutionContext, InvocationRef, PermissionResponse,
@@ -289,6 +290,20 @@ class CacheUsageRail(DeepAgentRail):
             prepend_history(self.session, [UserMessage(content=self.prefix)])
             self.prefix = None
 
+    async def before_model_call(self, ctx):
+        # Pinned Agent Core marks reasoning as visible. PersistentAgent only
+        # publishes content. Observe flags, never retain either chunk payload.
+        ctx.extra["_hyperbot_stream"] = {"chunks": 0, "reasoning": False, "visible": False}
+        inspectors = ctx.extra.setdefault("_stream_chunk_inspectors", [])
+        if isinstance(inspectors, list) and self.observe_chunk not in inspectors:
+            inspectors.append(self.observe_chunk)
+
+    def observe_chunk(self, ctx, chunk):
+        flags = ctx.extra["_hyperbot_stream"]
+        flags["chunks"] += 1
+        flags["reasoning"] |= bool(chunk.reasoning_content)
+        flags["visible"] |= bool(chunk.content)
+
     async def after_model_call(self, ctx):
         if self.observe:
             self.observe = False
@@ -306,6 +321,11 @@ class CacheUsageRail(DeepAgentRail):
                 self.control.mark_fatal(RuntimeError("output_truncated"))
 
     async def on_model_exception(self, ctx):
+        # Leave retry classification, limits and admission to the native rails.
+        flags = ctx.extra.get("_hyperbot_stream")
+        if (flags and flags["reasoning"] and not flags["visible"]
+                and flags["chunks"] == ctx.extra.get("_stream_chunks_emitted")):
+            ctx.extra[MODEL_VISIBLE_OUTPUT_EMITTED_KEY] = False
         call = ctx.extra.get("_persistent_model_call_id")
         if call:
             self.host.usage_details[call] = {"reason": model_failure_reason(ctx.exception)}

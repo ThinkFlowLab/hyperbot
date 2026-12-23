@@ -16,6 +16,24 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_visibility_is_attempt_local_and_requires_complete_observation(self):
+        from types import SimpleNamespace
+        from persistent import CacheUsageRail
+        from openjiuwen.core.single_agent.rail.base import MODEL_VISIBLE_OUTPUT_EMITTED_KEY as visible
+
+        rail = object.__new__(CacheUsageRail)
+        ctx = SimpleNamespace(extra={})
+        for text, count, blocked in [("shown", 1, True), ("", 2, True), ("", 1, False)]:
+            await rail.before_model_call(ctx)
+            ctx.extra[visible] = True
+            ctx.extra["_stream_chunks_emitted"] = count
+            inspectors = ctx.extra["_stream_chunk_inspectors"]
+            self.assertEqual(len(inspectors), 1)
+            inspectors[0](ctx, AssistantMessageChunk(content=text, reasoning_content="private-fixture"))
+            await rail.on_model_exception(ctx)
+            self.assertIs(ctx.extra[visible], blocked)
+            self.assertNotIn("private-fixture", str(ctx.extra["_hyperbot_stream"]))
+
     async def test_reply_opening_allows_reasoning_but_never_streams_clipped_text(self):
         from types import SimpleNamespace
         from unittest.mock import Mock, AsyncMock

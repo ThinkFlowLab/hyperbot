@@ -28,6 +28,7 @@ type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; m
 type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
+  refreshMentionChoices?: () => void;
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
   messages: Map<string, Message | GroupMessage>; runs: Map<string, Run>; specialists?: Map<string, RunSummary["subagents"]>; source: Map<string, string>;
   artifacts: Map<string, Artifact[]>; pendingDeliveries: Map<string, PendingDelivery[]>; refreshingRuns: Set<string>; before: string | null;
@@ -446,6 +447,7 @@ function clearActivity() {
   dismissNavigationMenu();
   visibleRows.disconnect();
   snippets.clear();
+  groupFaces.clear();
   document.title = appTitle;
 }
 window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
@@ -453,6 +455,24 @@ window.addEventListener("blur", () => { focusedTab = false; paintActivity(); });
 document.addEventListener("visibilitychange", paintActivity);
 
 const enabledLinks = () => ({ connections: canOpenApps(), usage: has("model-usage"), trajectory: has("run-trajectory") });
+
+const groupFaces = new Map<string, GroupMember[]>();
+
+function groupIcon(id: string, name: string) {
+  const members = groupFaces.get(id);
+  if (!members || members.length < 2) return avatar(name, "group");
+  const faces = members.map(member => avatar(member.name, member.kind,
+    member.kind === "bot" && member.hasAvatar ? `/api/groups/${segment(id)}/bots/${segment(member.id)}/avatar` : undefined));
+  return `<span aria-hidden="true" class="avatar group collage">${faces.join("")}</span>`;
+}
+
+function updateFaces(id: string, members: GroupMember[]) {
+  const group = overview.groups.find(group => group.id === id);
+  if (!group) return;
+  groupFaces.set(id, members.slice(0, 4));
+  const icon = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"] > .avatar`);
+  if (icon) icon.outerHTML = groupIcon(id, group.name);
+}
 
 type Snippet = { id?: string; text: string; conversationId?: string };
 const snippets = new Map<string, Snippet>();
@@ -492,8 +512,10 @@ const visibleRows = new IntersectionObserver(entries => {
     visibleRows.unobserve(target);
     const { id, kind } = (target as HTMLElement).dataset;
     if (!id || id === thread?.id || snippets.has(id)) continue;
-    void api<Snippet>(`/api/sidebar/${kind}/${segment(id)}`).then(value => {
-      if (target.isConnected && !snippets.has(id) && id !== thread?.id) showSnippet(id, value);
+    void api<Snippet & { members?: GroupMember[] }>(`/api/sidebar/${kind}/${segment(id)}`).then(({ members, ...value }) => {
+      if (!target.isConnected || snippets.has(id) || id === thread?.id) return;
+      showSnippet(id, value);
+      if (members) updateFaces(id, members);
     }).catch(() => { /* A missing preview must not block navigation. */ });
   }
 });
@@ -512,7 +534,7 @@ function drawNav() {
   const focusedMore = document.activeElement?.classList.contains("nav-more");
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
     <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
-        aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
+        aria-current="${thread?.id === item.id ? "page" : "false"}">${kind === "group" ? groupIcon(item.id, item.name) : avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
     <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
   $("#nav-items").innerHTML = `
@@ -818,6 +840,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   let active = 0;
   let start = 0;
   function close() {
+    delete current.refreshMentionChoices;
     list.remove();
     field.removeAttribute("aria-controls");
     field.removeAttribute("aria-activedescendant");
@@ -830,6 +853,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     current.mentions.add(id);
     if (current.mentions.size !== 1 || current.handoff === id) current.handoff = "";
     field.setRangeText("", start, field.selectionStart, "end");
+    field.dispatchEvent(new Event("input"));
     drawMentions(current);
     updateSendButton(current);
     field.focus();
@@ -841,21 +865,21 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     field.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
   }
-  field.addEventListener("input", event => {
+  function refresh(event?: Event) {
     close();
     const prefix = field.value.slice(0, field.selectionStart);
     const token = /(?:^|[\s，、,：:。！？])[@＠]([^\s@＠]*)$/u.exec(prefix);
     if (!token || (event instanceof InputEvent && event.isComposing)) return;
     start = Math.max(prefix.lastIndexOf("@"), prefix.lastIndexOf("＠"));
+    current.refreshMentionChoices = refresh;
     choices = current.members.filter(m => m.kind === "bot" && m.name.toLowerCase().includes(token[1]!.toLowerCase()));
     if (!choices.length) return;
-    const manual = document.querySelector<HTMLDetailsElement>("#mentions");
-    if (manual) manual.open = false;
     list.innerHTML = choices.map((bot, i) => `<div role="option" id="mention-${i}">${mentionBot(current, bot)}</div>`).join("");
     $("#mention-controls").prepend(list);
     field.setAttribute("aria-controls", list.id);
     highlight(0);
-  });
+  }
+  field.addEventListener("input", refresh);
   field.addEventListener("blur", close);
   field.addEventListener("click", close);
   field.addEventListener("compositionstart", close);
@@ -865,7 +889,10 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     if (option && option.parentNode === list) select([...list.children].indexOf(option));
   };
   return (key: string) => {
-    if (!list.isConnected) return false;
+    if (!list.isConnected) {
+      if (["Escape", "Home", "End", "ArrowLeft", "ArrowRight"].includes(key)) close();
+      return false;
+    }
     if (key === "ArrowDown" || key === "ArrowUp") highlight(active + (key === "ArrowDown" ? 1 : -1));
     else if (key === "Enter" || key === "Tab") select(active);
     else if (key === "Escape") close();
@@ -882,21 +909,15 @@ function drawMentions(current: Thread) {
   drawReferences(current);
   if (current.kind !== "group") return;
   const items = current.members.filter(({ kind }) => kind === "bot");
+  node.toggleAttribute("data-bots", !!items.length);
   if (!items.length) { node.innerHTML = ""; return; }
-  const wasOpen = node.querySelector<HTMLDetailsElement>("details")?.open;
   const popup = node.querySelector<HTMLElement>("#mention-suggestions");
   const currentItems = items.filter(({ id }) => current.mentions.has(id));
   const canHandoff = has("bot-handoff") && currentItems.length === 1 && items.length > 1;
-  node.innerHTML = `<details id="mentions" ${wasOpen ? "open" : ""}><summary title="Mention bots" aria-label="Mention bots">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-        <circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.6 7.2"/></svg></summary>
-    <fieldset class="mention-list"><legend>Choose bots to respond</legend>${items.map((item) =>
-      `<label>${mentionBot(current, item)}<input type="checkbox" value="${h(item.id)}" ${current.mentions.has(item.id) ? "checked" : ""}></label>`).join("")}
+  node.innerHTML = currentItems.length ? `<div class="mention-preview">${currentItems.map(({ name, id }) =>
+    `<button type="button" data-unmention="${h(id)}" aria-label="Remove mention of ${h(name)}">@${h(name)} <span aria-hidden="true">×</span></button>`).join("")}
     ${canHandoff ? `<label class="handoff-select">Handoff Bot <select id="handoff"><option value="">None</option>${choiceOptions(items
-      .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}
-    <button class="primary" type="button" data-cmd="done-mentions">Done</button></fieldset></details>
-    ${currentItems.length ? `<span class="mention-preview">${currentItems.map(({ name, id }) =>
-      `<button type="button" data-unmention="${h(id)}" aria-label="Remove mention of ${h(name)}">@${h(name)} <span aria-hidden="true">×</span></button>`).join("")}${current.handoff ? ` → ${h(nameOf(current.handoff))}` : ""}</span>` : ""}`;
+      .filter(({ id }) => !current.mentions.has(id)))}</select></label>` : ""}</div>` : "";
   if (popup) node.prepend(popup);
   for (const chip of node.querySelectorAll<HTMLButtonElement>("[data-unmention]")) {
     chip.onclick = () => {
@@ -904,15 +925,6 @@ function drawMentions(current: Thread) {
       current.handoff = "";
       drawMentions(current);
       $("#message-text").focus();
-    };
-  }
-  for (const box of node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
-    box.onchange = () => {
-      if (box.checked && current.mentions.size >= 8) { box.checked = false; notice("A message can mention up to 8 bots."); return; }
-      if (box.checked) current.mentions.add(box.value); else current.mentions.delete(box.value);
-      if (current.mentions.size !== 1 || current.mentions.has(current.handoff)) current.handoff = "";
-      drawMentions(current);
-      [...node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(({ value }) => value === box.value)?.focus();
     };
   }
   const handoff = node.querySelector<HTMLSelectElement>("#handoff");
@@ -1117,6 +1129,8 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
 }
 
 function pruneMentions(current: Thread) {
+  if (thread === current) current.refreshMentionChoices?.();
+  if (current.kind === "group" && thread === current) updateFaces(current.id, current.members);
   const bots = new Set(current.members.filter(({ kind }) => kind === "bot").map(({ id }) => id));
   for (const id of current.mentions) if (!bots.has(id)) current.mentions.delete(id);
   if (current.mentions.size !== 1 || !bots.has(current.handoff)) current.handoff = "";
@@ -2094,10 +2108,12 @@ async function perform(button: HTMLButtonElement) {
       return;
     }
     case "pick-mentions": {
-      const picker = document.querySelector<HTMLDetailsElement>("#mentions");
-      if (!picker || current?.kind !== "group") return;
-      picker.open = true;
-      picker.querySelector("input")?.focus();
+      if (current?.kind !== "group") return;
+      const field = $<HTMLTextAreaElement>("#message-text");
+      field.focus();
+      const prefix = field.value.slice(0, field.selectionStart);
+      field.setRangeText(prefix && !/\s$/.test(prefix) ? " @" : "@", field.selectionStart, field.selectionStart, "end");
+      field.dispatchEvent(new Event("input"));
       return;
     }
     case "inbox": return showInbox();
@@ -2244,10 +2260,6 @@ async function perform(button: HTMLButtonElement) {
       }, { once: true });
       return;
     }
-    case "done-mentions":
-      $<HTMLDetailsElement>("#mentions").open = false;
-      $("#message-text").focus();
-      break;
     case "new-conversation": {
       if (current?.kind === "bot" && current.conversationId) {
         const field = $<HTMLTextAreaElement>("#message-text");
@@ -2762,8 +2774,6 @@ const MESSAGE_ACTION_COMMANDS = new Set(["message-menu", "message-submenu", "quo
   "copy-message-link", "read-aloud", "share-message", "pin-message", "edit-message", "delete-message", "report-message"]);
 
 document.addEventListener("click", (event) => {
-  const picker = document.querySelector<HTMLDetailsElement>("#mentions[open]");
-  if (picker && event.target instanceof Element && !event.target.closest("#mentions")) picker.open = false;
   if (event.target instanceof Element && event.target.closest(".message-menu, [data-cmd='message-menu']")) return;
   closeMessageMenus();
 });
@@ -2819,13 +2829,6 @@ matchMedia("(max-width: 730px)").addEventListener("change", ({ matches }) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
-  const picker = document.querySelector<HTMLDetailsElement>("#mentions[open]");
-  if (picker) {
-    event.preventDefault();
-    picker.open = false;
-    picker.querySelector("summary")?.focus();
-    return;
-  }
   if (!root.querySelector(".layout.nav-open")) return;
   event.preventDefault();
   setNavigationOpen(false, true);

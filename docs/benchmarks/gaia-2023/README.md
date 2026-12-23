@@ -27,6 +27,13 @@ call. See `efficiency.incomplete_usage` for gaps in cost measurement.
 
 ## Diagnose incomplete cost measurements
 
+`successful_run_unknown_agent_calls` counts individual main Agent calls with
+unknown usage on successful runs. The categories include provider and HTTP
+errors, transport failures and missing usage. This can reveal a failed
+attempt followed by a delivered answer. An empty map can also mean the
+receipt predates this diagnostic. Retries still consume admission and a
+missing token report still prevents a complete cost.
+
 An accepted reply can still lack a complete cost. Check `summary.json` for
 `usage_gaps`. Each affected scored task counts once. The sum equals
 `efficiency.incomplete_usage`. The appended `usage_gap` column in `scores.csv`

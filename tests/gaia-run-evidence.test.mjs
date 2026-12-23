@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, lastAgentCall, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
 
 test("window evidence isolates agent input peaks, switch events and exact repeat calls", t => {
   const db = new DatabaseSync(":memory:");
@@ -48,6 +48,14 @@ test("failed-run evidence follows the last main call, excluding helpers and unre
   add.run("a", "agent", 0, JSON.stringify({ status: "unknown", reason: "model_provider_524 private" }));
   assert.equal(lastAgentCall(db, "a"), "unknown");
   assert.equal(lastAgentCall(db, "b"), "denied");
+  add.run("a", "helper", 0, JSON.stringify({ status: "unknown", reason: "model_timeout" }));
+  add.run("a", "agent", 1, JSON.stringify({ status: "unknown", reason: "model_timeout" }));
+  add.run("a", "agent", 0, JSON.stringify({ status: "known" }));
+  assert.equal(lastAgentCall(db, "a"), "measured");
+  assert.deepEqual(unknownAgentReasons(db, "a"), [
+    "unknown", "model_http_429", "model_provider_524", "model_api_error", "model_context_overflow", "unknown",
+  ]);
+  assert.deepEqual(unknownAgentReasons(db, "b"), []);
 });
 
 test("GAIA first-pass receipts survive a restart and retries have a separate destination", async t => {
