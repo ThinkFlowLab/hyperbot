@@ -3,6 +3,9 @@ import { KeywordMemories, memoryKeywordMatcher, type AgentCoreRuntime, type Memo
 
 // Keep original identifiers. Add conservative English variants for lexical BM25.
 function expand(text: string, limit: number) {
+  // Score one preference token on both sides. Retain generic questions
+  // without guessing which other words in the question carry a topic.
+  text = text.replace(/\b(?:preferences?|preferred|prefer)\b/gi, "preference");
   const variants = new Set<string>();
   for (const [raw] of text.matchAll(/\b[a-z]{5,}\b/gi)) {
     const word = raw.toLowerCase();
@@ -39,15 +42,10 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
       .trim();
     if (!query) return pinned.map(({ id }) => id);
     const documents = eligible.map(({ text, tags }) => expand([text, ...tags].join(" ").normalize("NFKC"), 1_536));
-    // Avoid scoring both "preferences" and "preference" above the actual topic.
-    const specific = query.replace(/\b(?:preferences?|preferred|prefer)\b/gi, " ").trim();
-    // Punctuation and request scaffolding alone do not identify a topic.
-    const content = specific.replace(/\b(?:did|which|have|has|had|tell|show|give|list|please|could|would|should|may|any|all|about|know|remember|saved|current)\b/gi, " ");
-    const topic = /[\p{L}\p{N}]/u.test(content) ? specific : query;
-    const ranked = await this.runtime.rankMemory(expand(topic, 8192), documents, signal);
+    const ranked = await this.runtime.rankMemory(expand(query, 8192), documents, signal);
     // Preserve literal matching when the native tokenizer has no overlap, including other writing systems.
-    if (!ranked.length) return /^[\x00-\x7F]+$/.test(topic) ? pinned.map(({ id }) => id)
-      : this.keywords.retrieveIds(topic, [...pinned, ...eligible]);
+    if (!ranked.length) return /^[\x00-\x7F]+$/.test(query) ? pinned.map(({ id }) => id)
+      : this.keywords.retrieveIds(query, [...pinned, ...eligible]);
     return [...pinned.map(({ id }) => id), ...ranked.map((index) => eligible[index].id)];
   }
 
