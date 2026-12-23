@@ -73,6 +73,7 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
   const computer = await solo.botComputer(bot.id);
   assert.equal(computer.state, "disabled");
   await assert.rejects(solo.wakeComputer(bot.id), unavailable);
+  await assert.rejects(solo.setComputerTrust(bot.id, null), unavailable);
   await assert.rejects(solo.listConnections(), unavailable);
   const run = await solo.createRun(bot.id, "Check the profile", randomUUID());
   assert.equal((await solo.waitForRun(run.id, undefined, AbortSignal.timeout(5_000))).output, "Profile ready.");

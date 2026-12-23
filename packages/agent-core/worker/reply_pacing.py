@@ -18,7 +18,7 @@ _ACTION = re.compile(
 _CONTINUE = re.compile(r"^(?:please\s+)?(continue|proceed|go ahead|do it|try again)\b|^(继续|接着|再试一次)", re.I)
 _CODE = re.compile(r"```|https?://|[\w-]+\.(?:py|tsx?|jsx?|sql|pdf|docx|xlsx)\b", re.I)
 _NO_OPENING = re.compile(
-    r"\b(?:(?:only|exactly)\s+(?:return|output|reply)|(?:return|output|reply)\s+(?:only|exactly)|"
+    r"\b(?:(?:only|exactly|just)\s+(?:return|output|reply)|(?:return|output|reply)\s+(?:with\s+)?(?:only|exactly|just)|"
     r"no preamble|no commentary)\b|只(?:输出|回复|返回|给)|仅(?:输出|回复|返回|给)|"
     r"无需(?:开场|解释)|不要(?:开场|解释|前言)", re.I,
 )

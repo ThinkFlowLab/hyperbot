@@ -117,16 +117,34 @@ export class LocalVault implements CredentialVault, VaultAdministration {
     });
   }
 
-  async resolve(id: string, request: CredentialScope) {
+  #authorized(id: string, request: CredentialScope) {
     if (request.signal.aborted) deny();
     const row = this.#db.prepare("SELECT * FROM vault_v1 WHERE id=? AND owner=?").get(id, scope(request.principal)) as Row | undefined;
     if (!row) deny();
     const entry = this.#entry(request.principal, row);
     if (entry.botId !== request.botId || entry.capability !== request.capability || entry.origin !== request.origin
       || (entry.expiresAt !== undefined && !(Date.parse(entry.expiresAt) > Date.now()))) deny();
+    return { entry, row };
+  }
+
+  previewLogin(id: string, request: CredentialScope, field: "username" | "password") {
+    const { entry, row } = this.#authorized(id, request);
+    if (entry.kind !== "login" || request.principal.appId !== null || !request.botId
+      || (field !== "password" && (field !== "username" || !entry.username || entry.username.includes(entry.value)))) deny();
+    return { label: entry.label, revision: row.revision };
+  }
+
+  async resolve(id: string, request: CredentialScope) {
+    const { entry, row } = this.#authorized(id, request);
+    let value = entry.value;
+    if (request.login) {
+      const { revision, field } = request.login;
+      if (revision !== row.revision || this.previewLogin(id, request, field).revision !== revision) deny();
+      if (field === "username") value = entry.username!;
+    }
     if (!this.#db.prepare("UPDATE vault_v1 SET used=? WHERE id=? AND revision=?")
       .run(new Date().toISOString(), id, row.revision).changes) deny();
-    return { value: entry.value, revision: row.revision, expiresAt: entry.expiresAt };
+    return { value, revision: row.revision, expiresAt: entry.expiresAt };
   }
 
   delete(owner: Owner, id: string, revision: string) {

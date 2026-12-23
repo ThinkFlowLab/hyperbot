@@ -17,9 +17,12 @@ export const actionEventKinds = "kind IN ('action.required', 'action.resolved', 
 
 function decodeAction(row: ActionRow): ActionRequest {
   const { connectionId, expiresAt, parameters, resolution, resolvedBy, resolvedAt, ...action } = row;
+  const args = JSON.parse(parameters);
+  const visible = action.toolName === "computer_browser_fill_secret"
+    ? { label: args.approval?.label, origin: URL.parse(args.expected_url)?.origin, field: args.field } : args;
   return { ...action, ...(connectionId ? { connectionId } : {}), expiresAt: new Date(expiresAt).toISOString(),
     ...(resolvedBy && resolvedAt ? { resolvedBy, resolvedAt } : {}),
-    parameters: JSON.parse(parameters) as Record<string, unknown>,
+    parameters: visible as Record<string, unknown>,
     resolution: resolution ? JSON.parse(resolution) as ActionResolution : null };
 }
 

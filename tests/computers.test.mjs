@@ -104,6 +104,59 @@ async function pendingAction(client, id, kind = "takeover") {
   }
 }
 
+test("desktop status counts routed connections only for live sessions and tolerates missing telemetry", async t => {
+  const backend = new FixtureDesktop();
+  const { client, computers } = await host(t, {}, { backend });
+  const { id } = await client.createBot("Owner", "Assist.");
+  const desktop = await client.wakeComputer(id);
+  assert.equal((await client.botComputer(id)).routedConnections, undefined);
+  backend.routedConnections = async target => target === desktop.id ? 3 : -1;
+  assert.equal((await client.botComputer(id)).routedConnections, 3);
+  backend.routedConnections = async () => { throw new Error("gone"); };
+  assert.equal((await client.botComputer(id)).routedConnections, undefined);
+  backend.routedConnections = async () => { await client.sleepComputer(id); return 4; };
+  assert.equal((await client.botComputer(id)).routedConnections, undefined);
+  computers.status = undefined;
+  computers.trust = undefined;
+  assert.equal((await client.botComputer(id)).state, "sleeping");
+  await assert.rejects(client.setComputerTrust(id, null), { status: 404 });
+  assert.equal((await client.botComputer(id)).routedConnections, undefined);
+});
+
+test("desktop CA changes require a direct owner, retain active leases and only recreate after sleep", async t => {
+  const events = [];
+  const backend = new FixtureDesktop();
+  backend.recreate = async id => { events.push("update"); backend.live.delete(id); };
+  const { client, address } = await host(t, {}, { backend });
+  const { id } = await client.createBot("Owner", "Assist.");
+  const desktop = await client.wakeComputer(id);
+  await assert.rejects(client.setComputerTrust(id, null), { status: 404 });
+  backend.setTrustedRoot = async (target, pem) => {
+    assert.equal(target, desktop.id);
+    if (pem !== "valid" && pem !== null) return false;
+    events.push(pem);
+    return true;
+  };
+  const app = await client.createApplication("Delegate", ["computers"]);
+  const same = new HyperbotClient(address, await client.issueAppCredential(app.id, localOwnerId));
+  await assert.rejects(same.setComputerTrust(id, "valid"), { status: 404 });
+  for (const bad of [false, undefined, "malformed"]) {
+    await assert.rejects(client.setComputerTrust(id, bad), { status: 400, code: "invalid_computer_ca" });
+  }
+  assert.equal((await client.botComputer(id)).updatePending, false);
+  const lease = await client.takeOverComputer(id);
+  assert.equal((await client.setComputerTrust(id, "valid")).updatePending, true);
+  assert.equal((await client.botComputer(id)).state, "takeover");
+  await client.returnComputer(id, lease.token);
+  await client.sleepComputer(id);
+  assert.deepEqual(events, ["valid"]);
+  assert.equal((await client.wakeComputer(id)).updatePending, false);
+  await client.sleepComputer(id);
+  assert.equal((await client.setComputerTrust(id, null)).updatePending, true);
+  await client.wakeComputer(id);
+  assert.deepEqual(events, ["valid", "update", null, "update"]);
+});
+
 test("only the human owner can request idle updates and confirm a specific computer erase", async t => {
   const events = [];
   const backend = new FixtureDesktop();

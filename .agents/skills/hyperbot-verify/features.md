@@ -20,6 +20,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Private shell | `node --test tests/local-bash.test.mjs` | Check the advertised PATH, HOME and TMPDIR, credential guidance, sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
 | Memory evidence | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/memory-cases.test.mjs` | Check invalid markers, no-retry selections, bounded judge output and aggregate capture versus recall misses. Reject incomplete runs without assigning a score. |
 | Memory batch recovery | `.venv/bin/python tests/support/worker-stream.test.py` | Recover missing search terms only for selected records. Retry empty or truncated extraction once with the same grant, respect a valid empty selection and stop on denial. |
+| Memory keyword variants | `node --test tests/memory-quality.test.mjs tests/memory.test.mjs` | Check adjective queries against native BM25, ambiguous nouns and identifiers. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Exclude the whole steered run, stale retries and quote replies. Capture the next eligible private owner request. |
 | Memory helper routing | `.venv/bin/python tests/support/worker-stream.test.py` | Check Flash thinking settings for both trusted endpoints, exact output and previous checkpoint formats. |
 | LongMemEval judge | `node --test tests/memory-cases.test.mjs` | Require a visible verdict, count only safe failure categories and reject truncated completions. |
@@ -43,12 +44,15 @@ from the [quickstart](../../../docs/quickstart.md).
 | Check controls | `node --test apps/chat/test/schedule-checks.test.mjs` | On mobile, preview, confirm, save and remove a check without running the Bot. |
 | Schedule time zones | `node --test tests/conversation-schedules.test.mjs apps/chat/test/{private-settings,schedule-management}.test.mjs` | Owner default, explicit override and stable approved time across restart. |
 | Schedule check API | `node --test tests/schedule-check-api.test.mjs` | Measure model calls and conversation history before and after a wake. |
-| Opening delivery | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | Check bounded reasoning, a complete single-line preview and no duplicate call. |
+| Opening delivery | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | Check bounded reasoning, a complete single-line preview, no duplicate call and no opening request for strict output (HX-72). |
 | Silent schedules | `node --test tests/{schedule-monitor,schedules,sqlite-baseline}.test.mjs` | Check atomic advancement, restart deduplication, failure pause and a single alert. |
 | Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |
 | CI levels | `python tests/support/redlines.py` and `python tests/support/ci-workloads.test.py` | L1 → L2 → L3 dependencies, no skipped red lines and an independent L4 schedule |
 | CI preparation | `python tests/support/ci-workloads.test.py` | Both commands overlap after the frozen install. Either failure blocks testing. Only the desktop job adds the Office dependencies. |
 | Desktop CA | `node --test tests/desktop-trust.test.mjs` and Linux desktops | Verify invalid uploads, curl and Chromium before and after CA removal. |
+| Desktop CA ownership | `node --test tests/computers.test.mjs` | Verify direct owner access, invalid requests and deferred replacement under a lease. |
+| Desktop proxy policy | `node --test tests/desktop-proxy.test.mjs` | Exercise loopback CONNECT fixtures, private and mixed DNS, header isolation and counters. |
+| Desktop proxy status | `node --test tests/computers.test.mjs` and Linux desktops | Check live counters, fixture TLS and disabling the route. |
 | Desktop recreation | `node --test tests/desktop-host.test.mjs` and Linux desktop system tests | Verify host capabilities, retained files and erased volume. |
 | CI latency and Docker | `python tests/support/ci-workloads.test.py` | Run latency once before the image build. Require its artifact. Collect both Docker reports even if the first test fails. |
 | CI job allocation | `python tests/support/ci-workloads.test.py` in the Worker environment | Confirm both jobs gate the same SHA, compare first-attempt timings and check JUnit and coverage uploads |
@@ -106,6 +110,8 @@ from the [quickstart](../../../docs/quickstart.md).
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | MCP import | `node --test tests/mcp-import.test.mjs` | Confirm a clean preview, empty startup and explicit per-tool grants. |
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
+| Login grant preview | `node --test tests/local-vault.test.mjs` | Check exact field, principal, grant and revision without updating usage during approval. |
+| Login authorization | `node --test tests/desktop-login.test.mjs` | Check private action scope, denial, rotation and backend errors. |
 | Optional credential vault | `node --test tests/{vault-api,local-vault,credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, stale writes, rebinding, expiry and safe output across rotation. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
@@ -128,7 +134,8 @@ from the [quickstart](../../../docs/quickstart.md).
 | Shared Chat events | `node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs` | All tabs joining existing channels reach Connected, share one stream and survive leader changes. |
 | Search within a tool result | `node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs` | Find an end marker without replaying an approved write. Preserve Unicode offsets and deny a second run access. |
 | Task Workbench | `pnpm build:task && pnpm test:task` | Visible result in the reference application |
-| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check private reads after linking, multiple accounts, fixed grants, lazy search, exact approvals and revocation. |
+| Connected GitHub reads | `node --test tests/composio-connected.test.mjs` | Check paginated issue comments, private reads after linking, multiple accounts, fixed grants, lazy search, exact approvals and revocation. |
+| Connected write validation | `node --test tests/composio-connected.test.mjs tests/tools.test.mjs` | Check exact catalog results, schema mismatch and failures before and after dispatch. |
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |
@@ -152,6 +159,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GAIA failure timing | `python3 tests/support/gaia-official.test.py` and `python3 tests/support/check-gaia-gate.test.py` | Concurrent completions, rolling windows, unknown legacy timing, private observations and separate admission and cost counts |
 | History comparison delivery | `node --test tests/prefix-stability.test.mjs tests/live/history-prefix.test.mjs` | Require one direct answer per turn, equal budgets and safe relay diagnostics for both orders. |
 | Session lookup policy | `python tests/support/worker-stream.test.py` and `node --test tests/read-evidence.test.mjs`, HX-62, HX-68, HX-71, HX-72 | Separate saved notes and self-contained tasks from prior session searches. |
+| Summary evidence | `.venv/bin/python tests/support/worker-stream.test.py` and live rolling context | Preserve facts after empty lookup, permission boundaries and checkpoint compatibility. |
 | Rolling decision archive | `node --test tests/decision-archive.test.mjs tests/rolling-compaction.test.mjs` | Require two separate compaction phases and both source IDs at 16K before live HX-65. |
 | Agent Core windows | `.venv/bin/python tests/support/tool-effect-policy.test.py` and `node --test tests/persistent-agent.test.mjs` | Check automatic and explicit window sizing, stale reads, receipts, rollover and cold resume. Run `node --test tests/prefix-stability.test.mjs tests/model-history-window.test.mjs tests/conversation-cache.test.mjs tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs` offline to check cold route sizing, multi-batch source coverage, short confirmations, fragment pressure, permissions, summary reuse and cache receipts (both orders, warmed hit rate at least 95% of inline baseline). |
 | Fresh local install | `node --test tests/headless.test.mjs` and `pnpm try:minimal` | Standard and fresh readiness deadlines, setup duration, Worker startup and verified fixture reply |

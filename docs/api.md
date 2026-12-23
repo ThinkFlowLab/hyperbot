@@ -75,9 +75,9 @@ The `workspace-admin` capability enables Chat workspace controls for a human adm
 
 Private conversations with a human Bot owner and connection access can use `list_connectors` to search slugs and read account status. The result contains up to 40 entries and a total. A `request_connector` call asks the user to open Connected apps. Only the human can authorize. Resolve the clarification with `decision: "answer"` and text `Connected` after linking or `Decline` to skip. The request creates no account or tool grants. Group and automated runs receive neither tool.
 
-With a discovered catalog and one active GitHub account, the account owner can ask their Bot in a private chat to look up a repository, get or list issues and pull requests, or list changed files. These six reads are available from the next message after linking. They create no persistent grants. A manual private grant or its revocation takes precedence for that operation. Groups, automation, hosted runs, static policies and multiple active GitHub accounts still require explicit grants.
+With a discovered catalog and one active GitHub account, the account owner can ask their Bot in a private chat to look up a repository, get or list issues and pull requests, list their comments, or list changed files. These seven reads are available from the next message after linking. They create no persistent grants. A manual private grant or its revocation takes precedence for that operation. Groups, automation, hosted runs, static policies and multiple active GitHub accounts still require explicit grants.
 
-`GET /v1/connections` and `client.listConnections()` return `automaticTools: true` for eligible accounts. In the same private scope, the Bot can search actions with `find_<toolkit>_tools` and request approval with `use_<toolkit>_tool`. Each approval pins one account, action slug and argument object. Public tools, ambiguous accounts and explicit policies use manual grants. Clients should keep manual controls available when the field is absent.
+`GET /v1/connections` and `client.listConnections()` return `automaticTools: true` for eligible accounts. In the same private scope, the Bot can search actions with `find_<toolkit>_tools` and request approval with `use_<toolkit>_tool`. First resolve the exact action schema through discovery. The host checks a five-minute account-, Bot- and application-scoped schema before approval and rechecks the live catalog before dispatch. Invalid calls return `tool_not_dispatched`. Each approval pins one account, action slug and argument object. Public tools, ambiguous accounts and explicit policies use manual grants. Clients should keep manual controls available when the field is absent.
 
 Use `Idempotency-Key` for task submissions and mutations that support replay. Reuse the key with the same logical payload if a response is lost. A changed payload for the same key may return `409`. On `503 capability_unavailable`, check the returned feature ID. Stale attempt-sensitive requests return either the current run or `409 run_attempt_changed`, depending on the operation.
 
@@ -650,6 +650,16 @@ All active Bot notes count, including earlier entries in the same transaction.
 Each new note starts its own manual revision history. The SDK also accepts ordinary
 notes from `exportMemories` and transfers only their portable fields. Group-scoped,
 expiring and structured facts cannot be imported as permanent unscoped notes.
+
+## Desktop root certificates
+
+For direct Docker deployments, set `HYPERBOT_DESKTOP_TRUST_DIR` to an absolute, private
+directory shared with the daemon. A direct human owner can then use
+`PUT /v1/bots/:id/computer/trust` with `{ "pem": "..." }` or `client.setComputerTrust(botId, pem)`.
+Supply a single current self-signed CA certificate or explicit `null` to remove it.
+Invalid certificates return 400 and leave the prior CA intact. Application credentials
+and backends without this capability cannot change trust. Updates take effect on the
+next wake after sleep. The CA file persists across API restarts.
 
 ## Optional host credential administration
 
