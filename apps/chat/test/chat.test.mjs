@@ -55,8 +55,10 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
     if (messages[0]?.content?.startsWith("Choose the audience")) {
       assert(!body.tools?.length);
       const scope = JSON.parse(messages[1].content);
-      const audience = scope.new_message.text === "Cast your votes." ? "ALL" : "ONE";
-      const content = JSON.stringify({ intent: "fixture", audience, confidence: "high", participation: "collective" });
+      const choice = scope.new_message.text === "Cast your votes." ? { audience: "ALL", participation: "collective" }
+        : scope.new_message.text === "Give the other speaker the floor." ? { audience: "SELECT", names: ["Quill"] }
+        : { audience: "ONE" };
+      const content = JSON.stringify({ intent: "fixture", confidence: "high", ...choice });
       modelReply(response, body, { role: "assistant", content }, { id: "room-routing", model: body.model });
       return;
     }
@@ -117,7 +119,10 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
       text = "Hi, this is Quill.";
     } else if (prompt === "Review this poem: Moonlight crosses the quiet river.") {
       text = "The poem sets a quiet scene.";
+    } else if (prompt === "Give the other speaker the floor.") {
+      text = "My contribution.";
     } else if (prompt === "Cast your votes.") {
+      assert(!body.tools?.some(({ function: tool }) => tool.name === "delegate"));
       text = "I vote for blue.";
     } else if (prompt?.startsWith("Cast your votes.") && prompt.includes("speaker 2 of 2")) {
       text = "I vote for gold.";
@@ -406,6 +411,11 @@ test("an application group answers without a mention and hands off to a teammate
   assert.deepEqual(poll.mentionedBotIds, []);
   assert.deepEqual(votes.messages.filter(m => m.replyTo?.messageId === poll.id).map(m => [m.authorId, m.text]),
     [[second.id, "I vote for blue."], [first.id, "I vote for gold."]]);
+  await message(page, "Give the other speaker the floor.");
+  await publishedText.filter({ hasText: /^My contribution\.$/ }).waitFor();
+  const changedRoom = await client.groupChat(groupId);
+  const change = changedRoom.messages.find(m => m.text === "Give the other speaker the floor.");
+  assert.deepEqual(changedRoom.messages.filter(m => m.replyTo?.messageId === change.id).map(m => m.authorId), [second.id]);
 });
 
 test("a standalone greeting in a long private chat can answer without waiting for compaction", { timeout: 30_000 }, async (t) => {

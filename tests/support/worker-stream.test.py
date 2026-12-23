@@ -358,9 +358,54 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["history"][0], {"from": "One", "text": "2" * 500})
             for _ in range(6):
                 self.assertFalse(await room_choice(snapshot, model, host, "One"))
+            snapshot["openFloor"]["members"].append("Three")
+            snapshot["messages"][-1]["authorKind"] = "bot"
+            def selection(names):
+                return SimpleNamespace(content=json.dumps(dict(intent="change", audience="SELECT",
+                                                               confidence="high", names=names)))
+            invoke.side_effect = [selection(["Three", "Two"]), selection(["One"]), selection(["Other"]),
+                                  selection(["Two", "Two"]), selection([{}]),
+                                  SimpleNamespace(content=json.dumps(dict(intent="resume", audience="ONE",
+                                                                          confidence="high", accepts_offer=True))),
+                                  SimpleNamespace(content=json.dumps(dict(intent="courtesy", audience="ALL",
+                                                                          participation="individual", confidence="high")))]
+            self.assertEqual(await room_choice(snapshot, model, host, "One"), ["Three", "Two"])
+            exchange = json.loads(invoke.call_args.args[0][1]["content"])["last_exchange"]
+            self.assertEqual(exchange, {"spoke_in_order": ["One"], "did_not_speak": ["Two", "Three"]})
+            for _ in range(4):
+                self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            self.assertEqual(await room_choice(snapshot, model, host, "One", check_offer=True), "ACCEPT")
+            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             snapshot["openFloor"]["text"] = "x" * 8001
             self.assertFalse(await room_choice(snapshot, model, host, "One"))
-            self.assertEqual(invoke.await_count, 7)
+            self.assertEqual(invoke.await_count, 14)
+
+    async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
+        from types import SimpleNamespace
+        from persistent import HostToolGate
+        tools = [SimpleNamespace(name=name) for name in ("delegate", "read_tool_result")]
+        for public in (True, False):
+            gate = HostToolGate([t.name for t in tools], {}, None, False, [], public_round=public)
+            ctx = SimpleNamespace(inputs=SimpleNamespace(tools=tools))
+            await gate.before_model_call(ctx)
+            self.assertEqual(ctx.inputs.tools, tools[1:] if public else tools)
+            self.assertEqual(len(tools), 2)
+
+    async def test_offer_acceptance_never_switches_a_speaker_or_skips_identity_checks(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from persistent_group import room_choice
+        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], text="Please proceed."),
+                        source=dict(authorName="M"), messages=[dict(authorName="One", authorKind="bot",
+                                                                    text="I can do it once you agree.")])
+        model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
+        with patch("model_budget.MeteredModel") as factory:
+            invoke = factory.return_value.invoke = AsyncMock()
+            for check, names, expected in [(False, ["One"], None), (True, ["Two"], None), (True, ["One"], "ACCEPT")]:
+                invoke.return_value = SimpleNamespace(content=json.dumps(dict(
+                    intent="resume", confidence="high", audience="SELECT", names=names, accepts_offer=True)))
+                self.assertEqual(await room_choice(snapshot, model, object(), "One", check_offer=check), expected)
 
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
         from types import SimpleNamespace

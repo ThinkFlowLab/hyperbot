@@ -401,3 +401,17 @@ truncated checkpoint after restart. Run the [checkpoint regressions](../../tests
 with `node --test tests/history-checkpoint.test.mjs` to verify a metered
 retry, complete source coverage and bounded fallback after repeated
 truncation. A successful main reply alone cannot establish recall.
+
+## Separate a public turn from an invitation
+
+In two browser runs a Bot copied an address from a quoted example. The
+copy woke the named Bot and changed the default speaker for the next turn.
+The [room tests](../../tests/room-turns.test.mjs) exercise quoted prose,
+code, block quotes and a genuine invitation with
+`node --test tests/room-turns.test.mjs`.
+
+In a separate pair of exchanges, the router identified the right Bot but
+lost the human's acceptance when it returned that Bot's name. Choosing a
+speaker and accepting an offer are independent decisions. Run
+`python tests/support/worker-stream.test.py` for the
+[identity and routing checks](../../tests/support/worker-stream.test.py).
