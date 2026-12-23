@@ -3996,7 +3996,7 @@
           "type": "string"
         },
         "description": {
-          "maxLength": 5000,
+          "maxLength": 32768,
           "minLength": 1,
           "title": "Description",
           "type": "string"
@@ -4053,7 +4053,7 @@
           "type": "string"
         },
         "description": {
-          "maxLength": 5000,
+          "maxLength": 32768,
           "minLength": 1,
           "title": "Description",
           "type": "string"

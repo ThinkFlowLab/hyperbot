@@ -2,7 +2,7 @@ import { bindLogin, dispatchLogin, loginTool, privateLogin } from "./desktop-log
 import type { ArtifactMediaType, ToolDefinition } from "@hyperbot/contracts";
 import type { ArtifactStore, ComputerShellTool, ToolContext, ToolProvider, ToolResult, ToolScope } from "@hyperbot/core";
 import { ComputerBackendChanged, ComputerError, type ComputerService } from "./computers.js";
-import { browserInput, browserRead, computerInputSchema, DesktopTransportUnavailable,
+import { desktopMcpTimeoutMs, validComputerFrame, browserInput, browserRead, computerInputSchema, DesktopTransportUnavailable,
   parseBrowserCommand, parseComputerInput, safeDesktopAppName } from "@hyperbot/computer-protocol";
 import type { RuntimeStore } from "@hyperbot/persistence";
 import { imageMediaType } from "@hyperbot/persistence/artifact-media";
@@ -71,7 +71,8 @@ function mediaType(name: string, bytes: Uint8Array): ArtifactMediaType {
 
 export class DesktopTools implements ToolProvider {
   constructor(private store: RuntimeStore, private computers: ComputerService, private artifacts: ArtifactStore,
-              private shell?: ComputerShellTool, private vault?: import("@hyperbot/core").CredentialVault) {}
+              private shell?: ComputerShellTool, private vault?: import("@hyperbot/core").CredentialVault,
+              private mcp?: readonly ToolDefinition[]) {}
 
   loginApproval?(args: Record<string, unknown>, scope: ToolScope) {
     return this.vault && this.computers.hasLogin ? bindLogin(this.store, this.vault, args, scope) : undefined;
@@ -94,7 +95,7 @@ export class DesktopTools implements ToolProvider {
   }
 
   definitions(): readonly ToolDefinition[] {
-    return [...definitions, ...(this.vault?.previewLogin && this.computers.hasLogin ? [loginTool] : []), ...(this.shell && this.computers.hasShell ? [this.shell.definition, ...(this.computers.canExportFiles ? [readTaskFile] : [])] : []), ...(this.computers.canReadWindow ? [readWindow] : []), ...(this.computers.canExportFiles ? [exportFile] : []),
+    return [...definitions, ...(this.mcp && this.computers.hasComputerUse ? this.mcp : []), ...(this.vault?.previewLogin && this.computers.hasLogin ? [loginTool] : []), ...(this.shell && this.computers.hasShell ? [this.shell.definition, ...(this.computers.canExportFiles ? [readTaskFile] : [])] : []), ...(this.computers.canReadWindow ? [readWindow] : []), ...(this.computers.canExportFiles ? [exportFile] : []),
       ...(this.computers.canStageArtifacts ? [stageArtifact] : []), ...(this.computers.hasBrowser ? [browserRead, browserInput] : [])];
   }
 
@@ -105,9 +106,17 @@ export class DesktopTools implements ToolProvider {
       && parts.slice(2).every(part => !!part && part !== "." && part !== ".." && !/[\\\x00-\x1f\x7f]/.test(part));
   }
 
-  timeoutMs(name: string) { return name === this.shell?.definition.name ? this.shell.timeoutMs : undefined; }
+  private mcpTool(name: string) {
+    return this.mcp?.some(tool => tool.name === name);
+  }
+
+  timeoutMs(name: string) {
+    if (this.mcpTool(name)) return desktopMcpTimeoutMs + 12_000;
+    return name === this.shell?.definition.name ? this.shell.timeoutMs : undefined;
+  }
 
   supports(name: string): boolean {
+    if (this.mcpTool(name)) return this.computers.canUseComputerUse;
     if (name === this.shell?.definition.name || name === readTaskFile.name) return this.computers.canUseShell;
     return (name !== browserRead.name && name !== browserInput.name) || this.computers.canUseBrowser;
   }
@@ -138,6 +147,13 @@ export class DesktopTools implements ToolProvider {
     const input = name === "computer_input" ? parseComputerInput(parameters, this.computers.width, this.computers.height) : undefined;
     if (name === "computer_input" && !input) return { content: "Invalid desktop input coordinates or parameters." };
     try {
+      if (this.mcpTool(name)) {
+        const receipt = await this.computers.computerUse(identity, scope, name, parameters);
+        const { content, image } = JSON.parse(receipt);
+        if (typeof content !== "string") throw new Error("Missing Computer Use MCP receipt");
+        const frame = typeof image === "string" ? Buffer.from(image, "base64") : undefined;
+        return frame && validComputerFrame(frame) ? { content, image: frame } : { content };
+      }
       if (name === loginTool.name) {
         const filled = await this.computers.login(identity, scope, send =>
           dispatchLogin(this.store, this.vault!, parameters, scope, send));

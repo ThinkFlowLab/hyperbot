@@ -1,8 +1,8 @@
 import { lstatSync } from "node:fs";
 import { request } from "node:http";
 import type { Artifact, ComputerInput } from "@hyperbot/contracts";
-import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopBrowserCommand, type ComputerShellRequest } from "@hyperbot/core";
-import { DesktopExportError, desktopArtifactHeader, desktopFilenameHeader, desktopHeight, desktopIdPattern, desktopInstanceHeader, desktopRunHeader,
+import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopBrowserCommand, type DesktopMcpRequest, type ComputerShellRequest } from "@hyperbot/core";
+import { desktopMcpTimeoutMs, maxDesktopMcpBytes, DesktopExportError, desktopArtifactHeader, desktopFilenameHeader, desktopHeight, desktopIdPattern, desktopInstanceHeader, desktopRunHeader,
   desktopRevision, desktopRevisionPattern, desktopShellTimeoutMs, desktopSocketOwner, desktopSocketPath, desktopToken, desktopWidth, DesktopCapacityReached, DesktopTransportUnavailable,
   maxComputerFrameBytes, maxDesktopBrowserBytes, maxDesktopShellBytes, maxDesktopWindowBytes, validComputerFrame } from "@hyperbot/computer-protocol";
 
@@ -21,6 +21,8 @@ export class RemoteComputerBackend implements ComputerBackend {
   private readonly authorization: string;
   private instance?: string;
   private revision?: string;
+  private supportsComputerUse = false;
+  get computerUseAvailable() { return this.supportsComputerUse; }
   private supportsBrowser = false;
   routedConnections?: (id: string) => Promise<number>;
   recreate?: (id: string) => Promise<void>;
@@ -42,10 +44,11 @@ export class RemoteComputerBackend implements ComputerBackend {
     this.routedConnections = undefined;
     this.supportsShell = false;
     this.supportsBrowser = false;
+    this.supportsComputerUse = false;
     this.recreate = this.erase = undefined;
     const { status, instance, bytes } = await this.call({ method: "GET", path: catalog, timeout: 8_000, maxBytes: 65_536 });
     if (status !== 200 || !instance || !desktopIdPattern.test(instance)) throw new DesktopTransportUnavailable("Desktop host handshake failed");
-    const result = JSON.parse(bytes.toString("utf8")) as { routedConnections?: unknown; running?: unknown; recreate?: unknown; erase?: unknown; browser?: unknown; shell?: unknown; revision?: unknown };
+    const result = JSON.parse(bytes.toString("utf8")) as { computerUse?: unknown; routedConnections?: unknown; running?: unknown; recreate?: unknown; erase?: unknown; browser?: unknown; shell?: unknown; revision?: unknown };
     if (!Array.isArray(result.running) || !result.running.every((id) => typeof id === "string" && desktopIdPattern.test(id))
       || (result.revision !== undefined && (typeof result.revision !== "string" || !desktopRevisionPattern.test(result.revision)))) {
       throw new DesktopTransportUnavailable("Desktop host returned invalid catalog metadata");
@@ -58,6 +61,7 @@ export class RemoteComputerBackend implements ComputerBackend {
       if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid routed connection count");
       return value;
     };
+    this.supportsComputerUse = result.computerUse === true;
     this.supportsBrowser = result.browser === true;
     this.supportsShell = result.shell === true;
     for (const operation of ["recreate", "erase"] as const) {
@@ -82,6 +86,14 @@ export class RemoteComputerBackend implements ComputerBackend {
     signal?.throwIfAborted();
     if (!validComputerFrame(bytes)) throw new Error("Desktop host returned an invalid frame");
     return bytes;
+  }
+
+  async computerUse(id: string, command: DesktopMcpRequest, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    const bytes = await this.command(id, "computer-use", { method: "POST", timeout: desktopMcpTimeoutMs + 8_000,
+      maxBytes: maxDesktopMcpBytes, body: JSON.stringify(command) });
+    signal?.throwIfAborted();
+    return bytes.toString("utf8");
   }
 
   async readWindow(id: string, application: string | null, signal?: AbortSignal): Promise<string> {

@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
 import { gmailSearchTool, requestConnectorTool, type ConnectorToolkit, type ToolDefinition } from "@hyperbot/contracts";
-import { ToolNotDispatched, ConnectorFailure, platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
+import { defaultToolInlineLimit, ToolNotDispatched, ConnectorFailure, platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
@@ -253,7 +253,7 @@ export class ComposioProvider implements ConnectorGateway {
       throw new Error("Gmail search unavailable");
     }
     const text = await this.resultText(account, gmailReadTool, input, signal, stillAuthorized);
-    return (text ?? "Gmail returned no data.").slice(0, 8000).toWellFormed();
+    return (text ?? "Gmail returned no data.").slice(0, defaultToolInlineLimit).toWellFormed();
   }
 
   async toolDefinition(account: AccountRecord, slug: string, fixed: Record<string, string>): Promise<ToolDefinition | undefined> {
@@ -310,7 +310,7 @@ export class ComposioProvider implements ConnectorGateway {
     }
     const text = await this.resultText(account, grant.tool, input, context.signal,
       () => !!this.store.toolScope(context.runId) && !!load());
-    return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
+    return { content: (text || "Composio tool completed.").slice(0, defaultToolInlineLimit).toWellFormed() };
   }
 
   private readonly discovered = new Map<string, { expires: number; transport: ConnectorTransport; schema: object }>();
@@ -388,7 +388,7 @@ export class ComposioProvider implements ConnectorGateway {
       if (!allowed()) throw new ToolNotDispatched("Connected account unavailable.");
       const text = await this.resultText(account, slug, input, context.signal, allowed);
       if (!allowed()) throw new Error("Connection permission was removed");
-      return { content: (text || "Composio tool completed.").slice(0, 8000).toWellFormed() };
+      return { content: (text || "Composio tool completed.").slice(0, defaultToolInlineLimit).toWellFormed() };
     };
   }
 

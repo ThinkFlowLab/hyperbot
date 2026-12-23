@@ -315,6 +315,9 @@ export type SubagentCommand =
   | { action: "wait" | "interrupt"; name: string }
   | { action: "message"; name: string; text: string };
 
+/** Default maximum inline tool text, measured in UTF-16 code units. */
+export const defaultToolInlineLimit = 48_000;
+
 export interface ToolResult {
   readProgram?: (read: (name: string, args: Record<string, unknown>) => Promise<string>) => Promise<string>;
   subagent?: SubagentCommand;
@@ -404,7 +407,15 @@ export interface DesktopLogin {
   field: "password" | "username"; value: string;
 }
 
+export type DesktopMcpRequest = {
+  session: string;
+  name: "computer_use" | "computer_use_reset";
+  arguments: Record<string, unknown>;
+};
+
 export interface ComputerBackend {
+  readonly computerUseAvailable?: boolean;
+  computerUse?(id: string, request: DesktopMcpRequest, signal?: AbortSignal): Promise<string>;
   fillLogin?(id: string, request: DesktopLogin, signal: AbortSignal): Promise<boolean>;
   readonly shellAvailable?: boolean;
   runShell?(id: string, request: ComputerShellRequest, signal?: AbortSignal): Promise<string>;

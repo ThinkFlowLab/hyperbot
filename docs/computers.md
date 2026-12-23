@@ -43,6 +43,36 @@ An owner enables desktop tools per bot with `setBotTool`. Use a model endpoint t
 
 Browser mutations require the tab ID and observed URL. Reinspect after navigation. Files transferred through the desktop have an 8 MiB limit. Staged files are read-only copies. Exported artifacts stay private until shared or published.
 
+### Optional Jiuwen Computer Use MCP
+
+The [source profile](../examples/jiuwen-cua.profile.json) loads the [Jiuwen extension](../examples/jiuwen-cua-plugin.mjs). Rebuild the desktop image and the workspace before enabling the tools. For a dedicated host, upgrade its image and service too.
+
+```sh
+pnpm build
+docker build -t hyperbot-desktop:jiuwen apps/computer-image
+HYPERBOT_DESKTOP_IMAGE=hyperbot-desktop:jiuwen HYPERBOT_PROFILE=examples/jiuwen-cua.profile.json pnpm start
+```
+
+Grant access only to trusted Bots. **`computer_use` runs Python inside the Bot's desktop** and can access its files and signed-in applications. The desktop starts the [official MCP server](https://github.com/openJiuwen-ai/computer-use) over stdio on first use. It needs no model API key. To use Jiuwen alone for agent input, leave `computer_input` and `computer_browser_input` disabled.
+
+```js
+for (const name of ["computer_use", "computer_use_reset", "computer_request_takeover"]) {
+  await client.setBotTool(bot.id, name, true);
+}
+```
+
+Follow the [upstream MCP guide](https://github.com/openJiuwen-ai/computer-use/blob/550e7d6801d1665bea81f0236ca18282d5f3169d/docs/mcp.md). Pass synchronous Python in `code` and optionally a short `title`. Start with `print(computer.list_apps())`. Select the target with `app = computer.app(id)`, then call `app.read(view="both")` to see the accessibility tree and screenshot together. Prefer clearly identified controls such as `app.element("Save draft").click()`. If the tree lacks a usable control, use the app image and its own coordinate mapping.
+
+Jiuwen defaults to both views for `computer.read()` and the accessibility tree for `app.read()`. The first observation includes full text. Subsequent reads normally show changes. Inspect automatic observations and action receipts before requesting another read. Ask for `full=True` only when needed. Verify field values before submitting a form.
+
+Variables and UI handles persist across calls within one run attempt on the same live desktop. Call `computer_use_reset` with `{}` to discard them. [Human takeover](#human-takeover) resets the MCP session before granting control. After handback, read the current UI again. A reset does not undo actions or clear the desktop volume.
+
+The extension reads a [snapshot of the official tool catalog](../examples/jiuwen-cua.tools.json) so the host can advertise tools before waking a desktop. It passes the upstream descriptions and input schemas to the model unchanged. To refresh after changing `JIUWEN_COMPUTER_USE_REV`, build the new image, run the command below and review the diff before upgrading. The live desktop test compares this file with the server's `tools/list` response.
+
+```sh
+docker run --rm --entrypoint /usr/local/bin/hyperbot-desktop-mcp hyperbot-desktop:jiuwen catalog > examples/jiuwen-cua.tools.json
+```
+
 ### Optional Computer Shell
 
 Add the bundled [computer shell extension](../examples/computer-shell-plugin.mjs) to your profile’s `extensions` and enable the `computer_shell` tool for the Bot with `setBotTool(bot.id, "computer_shell", true)`. Extension paths are relative to the profile file. Use a Docker or dedicated desktop host with shell support. For an embedded application, register `computerShellPlugin()` from `@hyperbot/computer-shell`.

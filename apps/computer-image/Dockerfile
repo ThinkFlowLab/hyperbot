@@ -29,7 +29,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && install -o desktop -g desktop -d -m 0700 /home/desktop/.hyperbot /home/desktop/Downloads /home/desktop/Exports
 
 COPY --from=computer-use-build /opt/computer-use /opt/computer-use
-RUN /opt/computer-use/bin/python -m pip install --no-cache-dir 'playwright==1.65.1'
+RUN /opt/computer-use/bin/python -m pip install --no-cache-dir 'playwright==1.65.1' 'mcp==1.30.0' \
+    && test -x /opt/computer-use/bin/computer-use-mcp
+COPY --chmod=0755 desktop_mcp.py /usr/local/bin/hyperbot-desktop-mcp
 COPY --chmod=0755 desktop.sh /usr/local/bin/hyperbot-desktop
 COPY --chmod=0755 control.py /usr/local/bin/hyperbot-desktop-control
 COPY --chmod=0644 browser.py /usr/local/bin/hyperbot_browser.py

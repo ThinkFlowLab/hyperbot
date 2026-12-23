@@ -991,3 +991,62 @@ test("owner approves a private vault login and only metadata survives in action,
   }
   assert.deepEqual(sent, [replacement]);
 });
+
+test("Jiuwen MCP is opt-in and resets the Python session before takeover", async t => {
+  const { builtinToolPlugins, executionToolServices } = await import("../packages/execution/dist/tool-plugins.js");
+  const { default: extension } = await import("../examples/jiuwen-cua-plugin.mjs");
+  const desktop = builtinToolPlugins(new FeatureSwitches()).find(plugin => plugin.id === executionToolServices.desktop.id);
+  const base = await activatePlugins([desktop]);
+  const plugins = await activatePlugins([desktop, ...extension.plugins]);
+  t.after(() => base.close());
+  t.after(() => plugins.close());
+  const factory = plugins.require(executionToolServices.desktop);
+  assert(!base.require(executionToolServices.desktop)({}, { hasComputerUse: true }, {}).definitions().some(x => x.name === "computer_use"));
+  assert(!factory({}, {}, {}).definitions().some(x => x.name === "computer_use"));
+  const catalog = (await import("../examples/jiuwen-cua.tools.json", { with: { type: "json" } })).default;
+  const definitions = factory({}, { hasComputerUse: true }, {}).definitions();
+  assert.deepEqual(catalog.map(t => t.name), ["computer_use", "computer_use_reset"]);
+  for (const tool of catalog) {
+    const actual = definitions.find(d => d.name === tool.name);
+    assert.equal(actual.description, tool.description);
+    assert.deepEqual(actual.parameters, tool.inputSchema);
+  }
+  const calls = [];
+  const backend = new FixtureDesktop();
+  backend.computerUse = async (_id, cmd) => {
+    calls.push(cmd);
+    return JSON.stringify(cmd.name === "computer_use_reset" ? { content: "cleared" } : { content: "desktop app", image: png });
+  };
+  const invoke = (runId, name, parameters, step) => ({ protocol: 1, runId, continuation: step,
+    tools: [{ name, parameters, interruptId: step, callId: step }] });
+  const read = { title: "Observe app", code: "app = computer.app(0)\napp.read(view='both')" };
+  const runtime = {
+    async execute({ runId }) { return invoke(runId, "computer_use", read, "read"); },
+    async resume(runId, step, [result]) {
+      if (step === "read") {
+        assert.match(result.content, /desktop app/);
+        assert(result.imageRef);
+        return invoke(runId, "computer_request_takeover", { reason: "Please review" }, "human");
+      }
+      if (step === "human") return invoke(runId, "computer_use", read, "refresh");
+      if (step === "refresh") return invoke(runId, "computer_use_reset", {}, "reset");
+      return { protocol: 1, runId, output: result.content };
+    },
+  };
+  const { client } = await host(t, runtime, { backend, profileToolProviders: { desktop: factory } });
+  const bot = await client.createBot("Reviewer", "Review the form.");
+  for (const name of ["computer_use", "computer_use_reset", "computer_request_takeover"]) await client.setBotTool(bot.id, name, true);
+  const run = await client.createRun(bot.id, "Review", randomUUID());
+  const action = await pendingAction(client, run.id);
+  const lease = await client.takeOverComputer(bot.id, { actionId: action.id });
+  assert.deepEqual(calls.map(c => c.name), ["computer_use", "computer_use_reset"]);
+  assert.deepEqual(calls[0].arguments, read);
+  assert.equal(calls[0].session, calls[1].session);
+  await client.returnComputer(bot.id, lease.token);
+  const done = await client.waitForRun(run.id, undefined, AbortSignal.timeout(15_000));
+  assert.equal(done.state, "succeeded", done.error);
+  assert.equal(done.output, "cleared");
+  assert.deepEqual(calls.map(c => c.name), ["computer_use", "computer_use_reset", "computer_use", "computer_use_reset"]);
+  assert.notEqual(calls[0].session, calls[2].session);
+  assert.equal(calls[2].session, calls[3].session);
+});

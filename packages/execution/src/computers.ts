@@ -5,7 +5,7 @@ import { persistenceServices } from "@hyperbot/persistence/ports";
 import { pluginService, type HyperbotPlugin, type PluginContext } from "@hyperbot/runtime";
 import type { Principal } from "@hyperbot/persistence/access";
 import type { ComputerHandbackAction, RuntimeStore } from "@hyperbot/persistence";
-import { desktopRevision, DesktopCapacityReached, DesktopExportError, DesktopTransportUnavailable } from "@hyperbot/computer-protocol";
+import { parseDesktopMcp, desktopRevision, DesktopCapacityReached, DesktopExportError, DesktopTransportUnavailable } from "@hyperbot/computer-protocol";
 
 type Identity = { id: string; botId: string };
 type ViewState = "sleeping" | "starting" | "stopping" | "ready" | "fault";
@@ -42,6 +42,7 @@ type HumanLease = HumanPrincipal & {
 type Desktop = Identity & {
   state: ViewState; touched: number; uses: number; gate: Mutex; human?: HumanLease; agentRunId?: string;
   humanClipboard?: boolean;
+  mcp?: { run: string; attempt: number; session: string };
   pendingRecreate?: boolean;
   session?: symbol;
 };
@@ -85,6 +86,8 @@ export class ComputerManager {
   get canExportFiles() { return typeof this.backend.exportFile === "function"; }
   get canStageArtifacts() { return typeof this.backend.stageArtifact === "function"; }
   get canReadWindow() { return typeof this.backend.readWindow === "function"; }
+  get hasComputerUse() { return typeof this.backend.computerUse === "function"; }
+  get canUseComputerUse() { return this.hasComputerUse && this.backend.computerUseAvailable !== false; }
   get hasShell() { return typeof this.backend.runShell === "function"; }
   get canUseShell() { return this.hasShell && this.backend.shellAvailable !== false; }
   get hasLogin() { return this.canUseBrowser && !!this.backend.fillLogin; }
@@ -305,6 +308,11 @@ export class ComputerManager {
       if (desktop.agentRunId && desktop.agentRunId !== runId) throw new ComputerError("computer_reserved_for_run");
       const token = randomBytes(32).toString("base64url");
       const expiresAt = this.clock() + 5 * 60_000;
+      if (desktop.mcp && this.backend.computerUse) {
+        const session = desktop.mcp.session;
+        await this.callBackend(() => this.backend.computerUse!(desktop.id, { session, name: "computer_use_reset", arguments: {} }));
+        desktop.mcp = undefined;
+      }
       if (!desktop.human) await this.clearHumanClipboard(desktop);
       requireTarget();
       if (runId) {
@@ -397,6 +405,24 @@ export class ComputerManager {
         if (error instanceof ComputerError) throw error;
         throw new ComputerError("computer_window_unavailable", 404);
       }
+    });
+  }
+
+  computerUse(identity: Identity, scope: ToolContext, name: string, parameters: Record<string, unknown>): Promise<string> {
+    return this.withAgentDesktop(identity, scope, scope.signal, async desktop => {
+      const execute = this.backend.computerUse?.bind(this.backend);
+      if (!execute || !this.canUseComputerUse) throw new ComputerError("computer_use_unavailable", 503);
+      const attempt = this.store.getRun(scope.runId)?.attempt ?? 0;
+      const session = desktop.mcp?.run === scope.runId && desktop.mcp.attempt === attempt
+        ? desktop.mcp.session : randomBytes(16).toString("hex");
+      const request = parseDesktopMcp({ session, name, arguments: parameters });
+      if (!request) return JSON.stringify({ content: "Invalid Computer Use MCP arguments." });
+      desktop.mcp = { run: scope.runId, attempt, session };
+      const result = await this.callBackend(() => execute(desktop.id, request, scope.signal));
+      if (name === "computer_use_reset") desktop.mcp = undefined;
+      scope.signal.throwIfAborted();
+      this.requireAgent(desktop, scope);
+      return result;
     });
   }
 

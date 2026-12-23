@@ -263,12 +263,19 @@ test("HX-55 SDK and Chromium share the real desktop lease lifecycle", { timeout:
   const workbenchText = `SDK-${randomUUID()}`;
   await client.sendComputerInput(bot.id, lease.token, { type: "text", text: workbenchText });
   await observed(`/typed?value=${workbenchText} fixture=alpha`);
+  const reviewed = `已复核-${randomUUID()}`;
+  await client.sendComputerInput(bot.id, lease.token, { type: "key", keys: ["Control", "A"] });
+  await client.sendComputerInput(bot.id, lease.token, { type: "text", text: reviewed });
+  await observed(`/typed?value=${encodeURIComponent(reviewed)} fixture=alpha`);
+  assert.equal((await client.getRun(run.id)).state, "waiting_user");
+  assert(!resumed.includes(run.id));
   const captured = await screenshot(await client.computerFrame(bot.id, AbortSignal.timeout(6_000), run.id, lease.token));
   if (recording.directory) await writeFile(join(recording.directory, "sdk-before-handback.png"), captured);
   await page.reload();
   await card.waitFor();
   await client.returnComputer(bot.id, lease.token);
   await client.returnComputer(bot.id, lease.token);
+  assert.equal(await docker("exec", container, "xclip", "-out", "-selection", "clipboard"), "");
   await assert.rejects(client.sendComputerInput(bot.id, lease.token, { type: "text", text: "stale input" }),
     { status: 409, code: "computer_lease_invalid" });
   const completed = await client.waitForRun(run.id, undefined, AbortSignal.timeout(10_000));
@@ -277,6 +284,27 @@ test("HX-55 SDK and Chromium share the real desktop lease lifecycle", { timeout:
   await card.waitFor({ state: "hidden" });
   await page.getByText("Desktop returned to the Bot.", { exact: true }).nth(1).waitFor();
   assert.equal(await page.getByText("Desktop returned to the Bot.", { exact: true }).count(), 2);
+});
+
+test("Jiuwen MCP returns a desktop frame and scopes Python variables to a session", { timeout: 150_000 }, async t => {
+  const backend = new DockerComputerBackend(image, cli);
+  const id = randomUUID();
+  t.after(() => cleanDesktop(desktopContainerName(id)));
+  await backend.start(id);
+  const catalog = await runFile(cli, ["exec", desktopContainerName(id), "/usr/local/bin/hyperbot-desktop-mcp", "catalog"],
+    { timeout: 60_000 });
+  const expected = (await import("../../examples/jiuwen-cua.tools.json", { with: { type: "json" } })).default;
+  assert.deepEqual(JSON.parse(catalog.stdout), expected);
+  let session = randomBytes(16).toString("hex");
+  const use = async code => JSON.parse(await backend.computerUse(id, {
+    session, name: "computer_use", arguments: { code },
+  }));
+  const frame = await use("marker = 17\ncomputer.read(view='image', full=True)");
+  assert.match(frame.image, /^iVBORw0KGgo/);
+  assert.match((await use("print('retained', marker)")).content, /retained 17/);
+  session = randomBytes(16).toString("hex");
+  assert.match((await use("print('isolated', 'marker' not in globals())")).content, /isolated True/);
+  await backend.computerUse(id, { session, name: "computer_use_reset", arguments: {} });
 });
 
 test("desktop recreation preserves the home volume and erase removes only the target", { timeout: 90_000 }, async t => {

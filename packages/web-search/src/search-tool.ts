@@ -1,3 +1,4 @@
+import { defaultToolInlineLimit } from "@hyperbot/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withDeadline } from "@hyperbot/runtime";
 import { registerSearch } from "../upstream/dsh.mjs";
@@ -82,7 +83,7 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
           const source = { title: item.title.trim().slice(0, 160).toWellFormed(), url: item.url,
             snippet: (item.snippet ?? "").trim().slice(0, 420).toWellFormed(),
             date: (item.publishedAt ?? "").trim().slice(0, 64).toWellFormed() };
-          if (JSON.stringify([...sources, source]).length > 8_000) break;
+          if (JSON.stringify([...sources, source]).length > defaultToolInlineLimit - 256) break;
           sources.push(source);
         }
         const newSources = sources.filter(s => !progress?.sources.has(s.url)).length;

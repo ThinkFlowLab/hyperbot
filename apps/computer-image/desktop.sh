@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 set -eu
 umask 077
 mkdir -p "$XDG_RUNTIME_DIR"
@@ -28,11 +28,13 @@ openbox --sm-disable &
 window_manager=$!
 /opt/computer-use/bin/python /usr/local/bin/hyperbot_browser.py &
 browser_host=$!
+/usr/local/bin/hyperbot-desktop-mcp serve &
+mcp_host=$!
 xterm -geometry 92x25+50+55 -fa DejaVuSansMono -fs 12 -T "Hyperbot Desktop" &
 shutdown() {
   /usr/local/bin/hyperbot-desktop-control shutdown || true
-  kill "$browser_host" "$window_manager" "$display_pid" 2>/dev/null || true
+  kill "$mcp_host" "$browser_host" "$window_manager" "$display_pid" 2>/dev/null || true
   exit 0
 }
 trap shutdown INT TERM
-wait "$display_pid"
+wait -n "$display_pid" "$mcp_host"

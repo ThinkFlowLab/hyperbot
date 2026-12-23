@@ -28,6 +28,7 @@ function fixtureBackend() {
     async start(id) { starts.push(id); running.add(id); },
     async stop(id) { running.delete(id); },
     async snapshot(id) { assert(running.has(id)); return png; },
+    async computerUse(id, command) { assert(running.has(id)); return JSON.stringify(command); },
     async readWindow(id, application) { assert(running.has(id)); return application === "Oversized" ? "characters".repeat(10_000) : `Window: ${application ?? "active"}`; },
     async runShell(id, query) { assert(running.has(id)); return JSON.stringify(query); },
     async browser(id, command) { assert(running.has(id)); return JSON.stringify(command); },
@@ -119,6 +120,13 @@ test("the private desktop protocol authenticates and bounds transfers and serial
   assert.equal(await remote.readWindow(id, "Review"), "Window: Review");
   await assert.rejects(remote.readWindow(id, "bad\ntitle"), /operation failed/);
   await assert.rejects(remote.readWindow(id, "Oversized"), /operation failed/);
+  assert.equal(remote.computerUseAvailable, true);
+  const mcp = { name: "computer_use", session: "f".repeat(32), arguments: { code: "computer.list_apps()" } };
+  assert.deepEqual(JSON.parse(await remote.computerUse(id, mcp)), mcp);
+  for (const invalid of [{ ...mcp, name: "other" }, { ...mcp, name: "computer_use_reset" },
+    { ...mcp, session: "" }, { ...mcp, arguments: { code: "x".repeat(65537) } }]) {
+    await assert.rejects(remote.computerUse(id, invalid), /operation failed/);
+  }
   assert.equal(remote.shellAvailable, true);
   const query = { runId: randomUUID(), command: "pwd" };
   assert.deepEqual(JSON.parse(await remote.runShell(id, query)), query);

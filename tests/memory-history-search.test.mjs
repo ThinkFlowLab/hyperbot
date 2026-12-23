@@ -69,7 +69,7 @@ test("history pagination preserves literal matches within the inline and candida
   let offset = 0;
   do {
     const page = historyPage(matches, "aster", offset, false, 100);
-    assert.ok(JSON.stringify(page).length <= 8192);
+    assert.ok(JSON.stringify(page).length <= 48_000);
     assert.match(page.guidance, /Narrow/);
     assert.ok(page.turns.length > 0);
     ids.push(...page.turns.map(t => t.id));
@@ -90,11 +90,10 @@ test("prior chat previews keep later sessions and matching evidence within the i
     input: "Delivery " + "x".repeat(250), output: "y".repeat(285) + " #" + String(i).padStart(2, "0"),
   }));
   const page = historyPage(matches, "delivery", 0, false, 50);
-  assert.ok(JSON.stringify(page).length <= 8192);
+  assert.ok(JSON.stringify(page).length <= 48_000);
   assert.deepEqual(page.turns[10], matches[10]);
-  assert.ok(page.next_offset < matches.length);
-  const rest = historyPage(matches, "delivery", page.next_offset, false, 50);
-  assert.deepEqual([...page.turns, ...rest.turns], matches);
+  assert.equal(page.next_offset, undefined);
+  assert.deepEqual(page.turns, matches);
 });
 
 test("optional history ranking preserves the authorized page and excludes stale turns", async t => {

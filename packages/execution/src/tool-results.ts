@@ -1,3 +1,4 @@
+import { defaultToolInlineLimit } from "@hyperbot/core";
 import type { ToolDefinition } from "@hyperbot/contracts";
 import type { ScopedToolProvider } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence";
@@ -5,7 +6,6 @@ import type { ToolCallRecord } from "@hyperbot/persistence/tool-store";
 
 export const maxStoredToolResult = 128_000;
 const defaultPageSize = 3_000;
-const defaultInlineLimit = 8_192;
 const name = "read_tool_result";
 
 export type ToolResultLimits = { inlineLimit?: number; hostInlineLimit?: number; skillInlineLimit?: number; pageSize?: number };
@@ -26,9 +26,9 @@ function endAt(text: string, offset: number) {
 }
 
 export function effectiveInlineLimit(limits?: ToolResultLimits, hostTool = false, toolName?: string): number {
-  if (hostTool) return limits?.hostInlineLimit ?? limits?.inlineLimit ?? defaultInlineLimit;
+  if (hostTool) return limits?.hostInlineLimit ?? limits?.inlineLimit ?? defaultToolInlineLimit;
   if (toolName === "read_skill" && limits?.skillInlineLimit !== undefined) return limits.skillInlineLimit;
-  return limits?.inlineLimit ?? defaultInlineLimit;
+  return limits?.inlineLimit ?? defaultToolInlineLimit;
 }
 
 // A provider can report progress for the complete read. Never infer it from
@@ -42,7 +42,7 @@ function progressHint(content: string) {
 }
 
 function page(id: string, text: string, offset: number, limits?: ToolResultLimits, first?: { status: "partial"; noNewEvidence?: boolean }) {
-  const inlineLimit = limits?.inlineLimit ?? defaultInlineLimit;
+  const inlineLimit = limits?.inlineLimit ?? defaultToolInlineLimit;
   const pageSize = limits?.pageSize ?? defaultPageSize;
   function encode(boundary: number) {
     const end = endAt(text, boundary);

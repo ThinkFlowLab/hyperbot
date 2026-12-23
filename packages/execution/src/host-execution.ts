@@ -83,7 +83,7 @@ function parseRequest(value: unknown): HostExecutionRequest | undefined {
     if (!fields(toolResultLimits, ["inlineLimit", "hostInlineLimit", "skillInlineLimit", "pageSize"])) return;
     const { inlineLimit, hostInlineLimit, skillInlineLimit, pageSize } = toolResultLimits;
     if (inlineLimit !== undefined && (typeof inlineLimit !== "number" || !Number.isSafeInteger(inlineLimit)
-      || inlineLimit < 1_024 || inlineLimit > 28_672)) return;
+      || inlineLimit < 1_024 || inlineLimit > maxStoredToolResult)) return;
     if (hostInlineLimit !== undefined && (typeof hostInlineLimit !== "number" || !Number.isSafeInteger(hostInlineLimit)
       || hostInlineLimit < 1_024 || hostInlineLimit > maxStoredToolResult)) return;
     if (skillInlineLimit !== undefined && (typeof skillInlineLimit !== "number" || !Number.isSafeInteger(skillInlineLimit)

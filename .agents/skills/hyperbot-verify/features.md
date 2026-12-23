@@ -56,6 +56,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |
 | CI levels | `python tests/support/redlines.py` and `python tests/support/ci-workloads.test.py` | L1 → L2 → L3 dependencies, no skipped red lines and an independent L4 schedule |
 | CI preparation | `python tests/support/ci-workloads.test.py` | Both commands overlap after the frozen install. Either failure blocks testing. Only the desktop job adds the Office dependencies. |
+| Jiuwen Computer Use MCP | `node --test tests/computers.test.mjs tests/desktop-host.test.mjs` and Linux desktops | Check opt-in tools, private transport, screenshot delivery, session isolation and reset before human takeover. |
 | Desktop CA | `node --test tests/desktop-trust.test.mjs` and Linux desktops | Verify invalid uploads, curl and Chromium before and after CA removal. |
 | Desktop CA ownership | `node --test tests/computers.test.mjs` | Verify direct owner access, invalid requests and deferred replacement under a lease. |
 | Desktop proxy policy | `node --test tests/desktop-proxy.test.mjs` | Exercise loopback CONNECT fixtures, private and mixed DNS, header isolation and counters. |

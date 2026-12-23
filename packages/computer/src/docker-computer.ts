@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Artifact, ComputerInput } from "@hyperbot/contracts";
-import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopBrowserCommand, type ComputerShellRequest } from "@hyperbot/core";
-import { DesktopExportError, desktopHeight, desktopIdPattern, desktopRevision, desktopShellTimeoutMs, desktopWidth, maxComputerFrameBytes, maxDesktopBrowserBytes,
+import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopBrowserCommand, type DesktopMcpRequest, type ComputerShellRequest } from "@hyperbot/core";
+import { desktopMcpTimeoutMs, maxDesktopMcpBytes, parseDesktopMcp, DesktopExportError, desktopHeight, desktopIdPattern, desktopRevision, desktopShellTimeoutMs, desktopWidth, maxComputerFrameBytes, maxDesktopBrowserBytes,
   maxDesktopShellBytes, maxDesktopWindowBytes, parseShellCommand, validComputerFrame } from "@hyperbot/computer-protocol";
 
 const label = "org.hyperbot.computer-id";
@@ -166,6 +166,16 @@ export class DockerComputerBackend implements ComputerBackend {
     signal?.throwIfAborted();
     if (!validComputerFrame(result)) throw new Error("Desktop returned an invalid PNG");
     return result;
+  }
+
+  async computerUse(id: string, command: DesktopMcpRequest, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    if (!parseDesktopMcp(command)) throw new Error("Invalid desktop MCP request");
+    const result = await this.command(["exec", "-i", desktopContainerName(id), "timeout", "--kill-after=1",
+      String(desktopMcpTimeoutMs / 1000), "/usr/local/bin/hyperbot-desktop-mcp", "call"],
+      { timeout: desktopMcpTimeoutMs + 4_000, maxOutput: maxDesktopMcpBytes, input: JSON.stringify(command) });
+    signal?.throwIfAborted();
+    return result.toString("utf8");
   }
 
   async readWindow(id: string, application: string | null, signal?: AbortSignal): Promise<string> {

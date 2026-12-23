@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { toolReply, ToolResultPages } from "../packages/execution/dist/tool-results.js";
+import { parseHostWait } from "../packages/execution/dist/host-execution.js";
+
+test("host requests can explicitly select the new default or the retained result limit", () => {
+  const child = inlineLimit => parseHostWait({ kind: "child", request: {
+    version: 1, externalId: "inline-test", input: "Read a report", context: { revision: "v1", history: [] },
+    toolResultLimits: { inlineLimit },
+  } });
+  for (const limit of [8192, 48_000, 128_000]) {
+    assert.equal(child(limit).request.toolResultLimits.inlineLimit, limit);
+  }
+  assert.throws(() => child(128_001), /Invalid host tool wait request/);
+});
 
 function completedCall(content, extra = {}) {
   return {
@@ -51,9 +63,16 @@ test("a hit fits the smallest host envelope even with escaped control characters
   assert.ok(JSON.parse(reply).text.includes(key));
 });
 
-test("toolReply keeps 8192/3000 defaults and honors host toolResultLimits", async () => {
+test("toolReply delivers up to 48,000 characters inline for all tools and honors host limits", async () => {
+  const full = "x".repeat(48_000);
+  for (const extra of [{ name: "computer_use" }, { name: "read_skill" }, { name: "fetch_webpage" }, { hostWait: true }]) {
+    const call = completedCall(full, extra);
+    assert.equal(toolReply(call, false), full);
+    assert.equal(toolReply(call, true), full);
+    assert.equal(JSON.parse(toolReply(call, true, { inlineLimit: 8192 })).status, "partial");
+  }
   const medium = "a".repeat(12_000);
-  const defaultPaged = JSON.parse(toolReply(completedCall(medium), true));
+  const defaultPaged = JSON.parse(toolReply(completedCall(full + "x"), true));
   assert.equal(defaultPaged.status, "partial");
   assert.equal(defaultPaged.text.length, 3_000);
   assert.equal(defaultPaged.next_offset, 3_000);

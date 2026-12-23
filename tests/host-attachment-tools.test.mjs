@@ -248,6 +248,8 @@ test("JSON text reads preserve stored metadata, offsets and the host inline limi
   bytes = Buffer.from(JSON.stringify("\n".repeat(2200)));
   assert.equal((await read()).next_offset, null);
   bytes = Buffer.from(JSON.stringify("\n".repeat(2800)));
+  assert.deepEqual(await read(), { text: bytes.toString(), next_offset: null });
+  inlineLimit = 8192;
   const escaped = await read();
   assert(escaped.next_offset > 1000);
   assert.equal(escaped.text + (await read(escaped.next_offset)).text, bytes.toString());

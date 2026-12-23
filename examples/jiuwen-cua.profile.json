@@ -1,0 +1,4 @@
+{
+  "base": "personal",
+  "extensions": ["./jiuwen-cua-plugin.mjs"]
+}
