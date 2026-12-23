@@ -2563,7 +2563,7 @@ export class Store implements MemoryStore {
 
   historyBefore(run: Run): ContextSource[] {
     const specialist = !run.conversationId && this.specialist(run.id);
-    if (specialist) return specialist.mode === "fork" ? this.privateHistoryBefore(this.getRun(specialist.rootId)!) : [];
+    if (specialist) return specialist.mode === "fork" ? this.privateHistoryBefore(this.getRun(specialist.rootId)!, { completedOnly: true }) : [];
     const hosted = this.hostExecutionRequest(run.id);
     if (hosted) return hosted.context.history.map(({ id, input, output }) => ({ kind: "turn", id, value: { input, output } }));
     if (run.groupId) {
@@ -2588,13 +2588,13 @@ export class Store implements MemoryStore {
   rollingHistoryBefore(run: Run, strategy: ContextStrategy, historyLimit = 32, portable = false): { history: ContextSource[]; previous?: ContextSummary } {
     if (!run.conversationId || run.groupId) return { history: this.historyBefore(run) };
     // Read one overflow row so the oldest turn enters the digest before eviction.
-    let recent = this.privateHistoryBefore(run, undefined, historyLimit + 1);
+    let recent = this.privateHistoryBefore(run, { count: historyLimit + 1 });
     const portableHistory = portable && !run.triggerSource && !this.hostExecutionRequest(run.id);
     // A fallback reply advances the window. Re-read the original authorized
     // slice so that the Worker can verify the cursor before evicting its prefix.
     const progress = portableHistory && recent.length > historyLimit && this.privateProgress(run.id);
     if (progress && progress.run_id !== run.id) {
-      const prior = this.privateHistoryBefore({ ...run, id: progress.run_id }, undefined, historyLimit + 1);
+      const prior = this.privateHistoryBefore({ ...run, id: progress.run_id }, { count: historyLimit + 1 });
       const overlap = prior.findIndex(source => source.id === recent[0]?.id);
       if (overlap > 0) recent = [...prior.slice(0, overlap), ...recent];
     }
@@ -2613,7 +2613,7 @@ export class Store implements MemoryStore {
     const previous = (JSON.parse(row.snapshot) as ContextSnapshot).fragments[0] as ContextSummary;
     if (!previous.sourceIds.length) return { history: recent };
     if (previous.sourceIds.every((id, i) => recent[i]?.id === id)) return { history: recent, previous };
-    const history = this.privateHistoryBefore(run, [...new Set([...previous.sourceIds, ...recent.map(({ id }) => id)])]);
+    const history = this.privateHistoryBefore(run, { sourceIds: [...new Set([...previous.sourceIds, ...recent.map(({ id }) => id)])] });
     // A carry is usable only while every original source belongs to the authorized slice.
     if (!previous.sourceIds.every((id, index) => history[index]?.id === id)) return { history };
     return { history, previous };
@@ -2677,18 +2677,32 @@ export class Store implements MemoryStore {
     });
   }
 
-  private privateHistoryBefore(run: Run, sourceIds?: readonly string[], count = 32): ContextSource[] {
+  private privateHistoryBefore(run: Run, { sourceIds, count = 32, completedOnly = false }: {
+    sourceIds?: readonly string[]; count?: number; completedOnly?: boolean;
+  } = {}): ContextSource[] {
     if (!run.conversationId || sourceIds?.length === 0) return [];
     // Recover saved sources within the same conversation even if newer completed turns changed the recent window.
     const selection = sourceIds ? "AND r.id IN (SELECT value FROM json_each(?))" : "";
     const limit = sourceIds ? "" : "LIMIT ?";
-    return this.db.all<Turn & { id: string }>(`
-      SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output
-      FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
-      WHERE r.conversation_id = ? AND r.bot_id = ? AND r.state = 'succeeded' AND r.output IS NOT NULL AND r.memory_command = 0
-      AND r.rowid < (SELECT rowid FROM runs WHERE id = ?) ${selection} ORDER BY r.rowid DESC ${limit}
-    `, run.conversationId, run.botId, run.id, sourceIds ? JSON.stringify(sourceIds) : count)
-      .reverse().map(({ id, input, output }) => ({ kind: "turn", id, value: { input, output } }));
+    // Keep an interruption in its conversational position. Never replay a partial
+    // answer, tool payload or raw diagnostic as a completed assistant response.
+    const rows = this.db.all<Turn & { id: string; interrupted: number; uncertain: number }>(`
+      SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output,
+        r.state = 'interrupted' AS interrupted, r.error IS 'tool_outcome_unknown' AS uncertain
+      FROM runs current JOIN runs r ON r.conversation_id = current.conversation_id
+        AND r.bot_id = current.bot_id AND r.owner_id = current.owner_id AND r.application_id IS current.application_id
+      JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
+      WHERE current.id = ? AND r.conversation_id = ? AND r.bot_id = ? AND r.memory_command = 0
+        AND ((r.state = 'succeeded' AND r.output IS NOT NULL)
+          OR (? AND r.state = 'interrupted' AND r.error IS NOT 'cancelled' AND r.trigger_source IS NULL))
+        AND r.rowid < current.rowid ${selection} ORDER BY r.rowid DESC ${limit}
+    `, run.id, run.conversationId, run.botId, Number(!completedOnly && !run.triggerSource), sourceIds ? JSON.stringify(sourceIds) : count);
+    return rows.reverse().map(({ id, input, output, interrupted, uncertain }) => {
+      if (interrupted) output = uncertain
+        ? "[Task interrupted. A tool's outcome is unknown. Verify it before repeating any action. A short reply does not authorize a retry.]"
+        : "[Task interrupted before a final reply. A short follow-up refers to this request, not an earlier offer.]";
+      return { kind: "turn", id, value: { input, output } };
+    });
   }
 
   saveRunContext(claim: ClaimedRun, snapshot: ContextSnapshot): boolean {
@@ -3018,8 +3032,9 @@ export class Store implements MemoryStore {
     `, run.id, attempt ?? null, attempt ?? null);
     if (!row) return undefined;
     const saved = JSON.parse(row.snapshot) as ContextSnapshot;
-    const history = run.groupId || this.specialist(run.id) || saved.sourceRevision !== undefined ? this.historyBefore(run) : this.privateHistoryBefore(run, saved.fragments.flatMap((fragment) =>
-      fragment.kind === "source" ? [fragment.sourceId] : fragment.sourceIds));
+    const history = run.groupId || this.specialist(run.id) || saved.sourceRevision !== undefined ? this.historyBefore(run) : this.privateHistoryBefore(run, {
+      sourceIds: saved.fragments.flatMap(fragment => fragment.kind === "source" ? [fragment.sourceId] : fragment.sourceIds),
+    });
     return { ...saved, runId: run.id, attempt: row.attempt, createdAt: row.createdAt,
       modelHistory: materializeContext(history, saved.fragments) };
   }
