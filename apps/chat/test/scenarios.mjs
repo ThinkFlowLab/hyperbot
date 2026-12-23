@@ -1287,13 +1287,17 @@ scenario("94-sidebar-organize", "Pin, section, hide and restore stay local and s
     await button(page, name).click({ button: "right" });
     await page.getByRole("menuitem", { name: label, exact: true }).click();
   }
-  await act("Quill", "Pin");
+  const actions = button(page, "Actions for Quill");
+  await actions.press("Enter");
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).press("Enter");
+  await page.locator('.nav-more[aria-label="Actions for Quill"]:focus').waitFor();
   const first = page.locator('#nav-items [data-cmd="select"]').first();
   assert.equal(await first.getAttribute("aria-label"), "Quill");
   await act("Editorial team", "Move to new section");
   await page.getByLabel("Section name").fill("My team");
   await button(page, "Move").click();
   await act("Atlas", "Hide from sidebar");
+  assert(await first.evaluate(node => document.activeElement === node));
   await page.reload();
   await button(page, "Quill").waitFor();
   assert.equal(await first.getAttribute("aria-label"), "Quill");

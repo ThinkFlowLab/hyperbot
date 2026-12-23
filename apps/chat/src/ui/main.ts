@@ -194,7 +194,12 @@ function updateRow(id: string, patch: RowPreference) {
   rowPreferences.set(id, { ...rowPreferences.get(id), ...patch });
   try { localStorage.setItem(preferenceKey(), JSON.stringify(Object.fromEntries(rowPreferences))); }
   catch { notice("Sidebar changes are available in this tab only."); }
+  const more = document.activeElement?.classList.contains("nav-more");
   drawNav();
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#nav-items .nav-row:not([hidden]) [data-cmd="select"]')];
+  const row = buttons.find(button => button.dataset.id === id);
+  const target = more ? row?.closest(".nav-row")?.querySelector<HTMLButtonElement>(".nav-more") : row;
+  (target ?? buttons[0] ?? $("#navigation-search")).focus();
 }
 
 function moveRow(id: string) {
@@ -435,7 +440,8 @@ function refreshSnippets() {
 
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
-    ? { ...document.activeElement.dataset } : undefined;
+    ? document.activeElement.dataset : undefined;
+  const focusedMore = document.activeElement?.classList.contains("nav-more");
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
     <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
         aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
@@ -456,7 +462,9 @@ function drawNav() {
   refreshSnippets();
   paintActivity();
   filterNavigation();
-  if (focused?.cmd) {
+  if (focusedMore && focused?.id) {
+    document.querySelector<HTMLElement>(`#nav-items .nav-row:not([hidden]) .nav-more[data-id="${CSS.escape(focused.id)}"]`)?.focus({ preventScroll: true });
+  } else if (focused?.cmd) {
     const replacement = [...document.querySelectorAll<HTMLButtonElement>("#navigation button[data-cmd]")]
       .find((button) => !button.hidden && button.dataset.cmd === focused.cmd && button.dataset.id === focused.id
         && button.dataset.kind === focused.kind);
