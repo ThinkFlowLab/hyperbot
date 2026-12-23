@@ -66,9 +66,8 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
     result.answer = run.output;
     result.error = run.error;
     if (run.state === "succeeded") {
-      const delivery = await officialDelivery(page, run);
-      result.browserVerified = delivery === "verified";
-      if (!result.browserVerified) console.log(`${entry.id} browser_delivery=${delivery}`);
+      result.browserDelivery = await officialDelivery(page, run);
+      result.browserVerified = result.browserDelivery === "verified";
       await sleep(650);
     }
   } catch (error) {

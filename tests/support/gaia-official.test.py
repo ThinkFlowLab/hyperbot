@@ -213,6 +213,32 @@ sys.exit({exit_code})
         for bad in [None, True, -1, 1.5, "private"]:
             self.assertEqual(window([101, bad]), {"timed": 1, "peak_60s": None})
 
+    def test_step_diagnostics_count_only_observed_durations_and_bounded_delivery_reasons(self):
+        diagnostics = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["StepDiagnostics"]()
+        private = "PRIVATE_REFERENCE_AND_QUESTION"
+        start = 1797351200123
+
+        def row(kind, end):
+            return dict(kind=kind, step_id=private, started_ms=start, finished_ms=end)
+
+        diagnostics.observe(dict(state="succeeded", browserVerified=False, browserDelivery="mismatch",
+                                 elapsedMs=1000, timings=[
+                                     row("model", start + 300), row("model", start + 500),
+                                     row("tool", start + 200), row("worker_reconnect", start),
+                                     row("model", None), row("tool", start - 1), row("tool", start + 1001),
+                                     row("tool", True), row(private, start), row([], start), private]))
+        for reason in [private, ["missing"], None]:
+            diagnostics.observe(dict(state="succeeded", browserVerified=False, browserDelivery=reason))
+        diagnostics.observe(dict(state="failed", browserDelivery="missing", timings=private))
+        diagnostics.observe(dict(state="succeeded", browserVerified=True, browserDelivery="missing"))
+        summary = diagnostics.summary()
+        self.assertEqual(summary["unverified_replies"], {"mismatch": 1, "unknown": 3})
+        self.assertEqual(summary["step_timing"]["model"], dict(timed=2, incomplete=1, p50_ms=300, p95_ms=500))
+        self.assertEqual(summary["step_timing"]["tool"], dict(timed=1, incomplete=3, p50_ms=200, p95_ms=200))
+        self.assertEqual(summary["step_timing"]["worker_reconnect"]["p50_ms"], 0)
+        self.assertNotIn(private, json.dumps(summary))
+        self.assertNotIn(str(start), json.dumps(summary))
+
     def test_partial_retry_cannot_replace_the_first_pass_or_disclose_private_values(self):
         private = "PRIVATE_REFERENCE_AND_QUESTION"
         with TemporaryDirectory() as directory:
@@ -242,6 +268,8 @@ sys.exit({exit_code})
                 if index == 0:
                     result["windowEvidence"] = dict(agentRequests=1, measuredRequests=1, peakInputTokens=20,
                                                     windowSwitches=2, repeatedToolCalls=3, extra=private)
+                    result["timings"] = [dict(kind="model", step_id=private, started_ms=1797351200123,
+                                              finished_ms=1797351200154)]
                     result["lastAgentCall"] = "model_http_402"
                     purpose = "agent" if destination == root else "context_compaction"
                     result["usageByPurpose"] = [dict(result["usage"], key=purpose, extra=private)]
@@ -300,6 +328,10 @@ sys.exit({exit_code})
                 self.assertEqual(summary["failure_timing"], {"timed": expected, "peak_60s": expected})
                 self.assertNotIn("1797351200123", scored.stdout)
                 self.assertEqual(summary["performance"]["timed"], 165 if attempt == 1 else 1)
+                self.assertEqual(summary["step_timing"]["model"]["p95_ms"], 31)
+                self.assertEqual(summary["step_timing"]["model"]["timed"], 1)
+                self.assertIsNone(summary["step_timing"]["tool"]["p50_ms"])
+                self.assertEqual(summary["unverified_replies"], {})
                 self.assertEqual(summary["performance"]["cached_input_share"], 0.5)
                 self.assertAlmostEqual(summary["efficiency"]["weighted_tokens_per_accepted"],
                                        20 * 165 / 164 if attempt == 1 else 20)
