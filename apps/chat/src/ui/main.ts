@@ -24,7 +24,7 @@ import type { RunEvent } from "@hyperbot/contracts";
 
 type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
-type Draft = { input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
+type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
@@ -247,7 +247,9 @@ function paintActivity() {
       button.setAttribute("aria-description", descriptions[state]);
     } else {
       delete button.dataset.activity;
-      button.removeAttribute("aria-description");
+      const snippet = button.querySelector<HTMLElement>(".nav-label")?.dataset.preview;
+      if (snippet) button.setAttribute("aria-description", snippet);
+      else button.removeAttribute("aria-description");
     }
   }
 }
@@ -265,6 +267,10 @@ function trackRun(run: Run) {
     settled.set(id, event.attempt ?? 0);
     if (settled.size > 256) settled.delete(settled.keys().next().value!);
     if (event.state !== "cancelled") unread.set(row, event.state === "succeeded" ? "unread" : "failed");
+    if (thread?.id !== row) {
+      snippets.delete(row);
+      refreshSnippets();
+    }
     paintActivity();
   }, state => {
     if (state === "unavailable") {
@@ -299,6 +305,8 @@ function clearActivity() {
   unread.clear();
   marked.clear();
   dismissNavigationMenu();
+  visibleRows.disconnect();
+  snippets.clear();
   document.title = appTitle;
 }
 window.addEventListener("focus", () => { focusedTab = true; paintActivity(); });
@@ -307,12 +315,51 @@ document.addEventListener("visibilitychange", paintActivity);
 
 const enabledLinks = () => ({ connections: canOpenApps(), usage: has("model-usage"), trajectory: has("run-trajectory") });
 
+const snippets = new Map<string, string>();
+function rowDraft(id: string) {
+  return [...drafts].reverse().find(([, draft]) => draft.row === id && draft.input.trim());
+}
+
+function showSnippet(id: string, value?: string) {
+  if (value !== undefined) snippets.set(id, value.slice(0, 160));
+  const row = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"]`);
+  if (!row) return;
+  const draft = rowDraft(id)?.[1].input.trim();
+  const text = (draft ? "Draft: " + draft : snippets.get(id) ?? "").replace(/\s+/gu, " ").trim().slice(0, 160);
+  const label = row.querySelector<HTMLElement>(".nav-label")!;
+  if (text) label.dataset.preview = text;
+  else delete label.dataset.preview;
+  if (row.dataset.activity) return;
+  if (text) row.setAttribute("aria-description", text);
+  else row.removeAttribute("aria-description");
+}
+
+const visibleRows = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    visibleRows.unobserve(target);
+    const { id, kind } = (target as HTMLElement).dataset;
+    if (!id || id === thread?.id || snippets.has(id)) continue;
+    void api<{ text: string }>(`/api/sidebar/${kind}/${segment(id)}`).then(({ text }) => {
+      if (target.isConnected && !snippets.has(id) && id !== thread?.id) showSnippet(id, text);
+    }).catch(() => { /* A missing preview must not block navigation. */ });
+  }
+});
+
+function refreshSnippets() {
+  visibleRows.disconnect();
+  for (const row of document.querySelectorAll<HTMLElement>('#nav-items [data-cmd="select"]')) {
+    showSnippet(row.dataset.id!);
+    visibleRows.observe(row);
+  }
+}
+
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
     ? { ...document.activeElement.dataset } : undefined;
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
-    <div class="nav-row"><button class="nav-item" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
-        aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span title="${h(item.name)}">${h(item.name)}</span></button>
+    <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
+        aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
     <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
   $("#nav-items").innerHTML = `
@@ -326,6 +373,7 @@ function drawNav() {
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
     `;
+  refreshSnippets();
   paintActivity();
   filterNavigation();
   if (focused?.cmd) {
@@ -505,7 +553,14 @@ function drawWorkspace(current: Thread) {
     if (!$<HTMLButtonElement>("#send-message", composer).disabled) void runComposerOperation(
       () => send(current, event.submitter?.id === "steer-message"));
   };
-  input.oninput = () => updateSendButton(current);
+  input.oninput = () => {
+    updateSendButton(current);
+    if (thread === current) {
+      if (input.value || current.references.size || current.quote) saveDraft(current, input.value);
+      else drafts.delete(draftId(current));
+      showSnippet(current.id);
+    }
+  };
   const picker = composer.querySelector<HTMLInputElement>("#attachment-picker");
   if (picker) {
     const button = $<HTMLButtonElement>("#attach-files", composer);
@@ -760,7 +815,8 @@ function drawReferences(current: Thread) {
 }
 
 function saveDraft(current: Thread, input: string) {
-  drafts.set(draftId(current), { input, mentions: [...current.mentions], handoff: current.handoff,
+  drafts.delete(draftId(current));
+  drafts.set(draftId(current), { row: current.id, input, mentions: [...current.mentions], handoff: current.handoff,
     references: [...current.references.values()], quote: current.quote });
 }
 
@@ -837,6 +893,7 @@ async function send(current: Thread, steerIfActive: boolean) {
     };
     if (remaining.input || remaining.references.length || remaining.quote) drafts.set(keyForDraft, remaining);
     else drafts.delete(keyForDraft);
+    showSnippet(current.id, [...current.messages.values()].at(-1)?.text);
   }
 }
 
@@ -1305,6 +1362,7 @@ function conversationStarters(current: Thread) {
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
   updateSendButton(current);
+  showSnippet(current.id, [...current.messages.values()].at(-1)?.text ?? "");
   for (const run of current.runs.values()) trackRun(run);
   const log = $("#chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
@@ -1859,7 +1917,8 @@ async function perform(button: HTMLButtonElement) {
       pendingBotCreations.clear();
       clearSteeringSubmissions();
       return signIn();
-    case "select": return select({ kind: button.dataset.kind === "group" ? "group" : "bot", id }, "push");
+    case "select": return select(button.dataset.kind === "group" ? { kind: "group", id }
+      : { kind: "bot", id, conversationId: rowDraft(id)?.[0] }, "push");
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");

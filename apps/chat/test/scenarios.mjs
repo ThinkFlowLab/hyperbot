@@ -1234,3 +1234,28 @@ scenario("92-conversation-menu", "Sidebar actions preserve selection and support
   await heading(page, "Editorial team").waitFor();
   assert.equal(await room.getAttribute("data-activity"), null);
 }, group);
+
+scenario("93-sidebar-preview", "Draft preview yields to the last reply and stays scoped to the row", async page => {
+  const preview = name => button(page, name).locator(".nav-label");
+  await send(page, "First prompt");
+  await text(page, "Completed: First prompt").waitFor();
+  await message(page).fill("Work in progress");
+  await select(page, "Quill");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Draft: Work in progress");
+  assert.equal(await preview("Quill").getAttribute("data-preview"), null);
+  await select(page, "Atlas");
+  await message(page).fill("");
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Completed: First prompt");
+  await send(page, "Second prompt");
+  await text(page, "Completed: Second prompt").waitFor();
+  await select(page, "Quill");
+  await page.reload();
+  await button(page, "Atlas").locator(".nav-label[data-preview]").waitFor();
+  assert.equal(await preview("Atlas").getAttribute("data-preview"), "Completed: Second prompt");
+  await select(page, "Editorial team");
+  await message(page).fill("group ".repeat(100));
+  await select(page, "Atlas");
+  const label = preview("Editorial team");
+  assert.match(await label.getAttribute("data-preview"), /^Draft: group/);
+  assert(await label.evaluate(node => node.closest("button").scrollWidth <= node.closest("button").clientWidth));
+}, group);
