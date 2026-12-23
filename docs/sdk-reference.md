@@ -89,6 +89,8 @@ createGroup(name: string): Promise<Group>;
 listGroupMembers(groupId: string): Promise<GroupMember[]>;
 addGroupMember(groupId: string, kind: MemberKind, memberId: string): Promise<void>;
 removeGroupMember(groupId: string, kind: MemberKind, memberId: string): Promise<void>;
+listGroupDecisions(groupId: string): Promise<Memory[]>;
+deleteGroupDecision(groupId: string, decisionId: string, expectedVersion: number): Promise<void>;
 listGroupMessages(groupId: string, after?: string): Promise<GroupMessage[]>;
 groupRunContext(groupId: string, runId: string): Promise<GroupRunContext>;
 groupChat(groupId: string, before?: string, options?: { includePendingDeliveries?: boolean; }): Promise<GroupChatPage>;

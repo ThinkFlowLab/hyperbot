@@ -40,6 +40,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Runs | `GET/POST /v1/runs`, `GET /v1/runs/:id/summary`, `POST /v1/runs/:id/cancel` | `createRun`, `runSummary`, `cancelRun` |
 | Private specialists | `GET /v1/runs/:id/summary`, existing child run endpoints | `listSubagents`, `waitForRun`, `steerRun`, `cancelRun` |
 | Memory | `GET/POST /v1/bots/:id/memories`, `PATCH /v1/bots/:id/memories/:memoryId` | `addMemory`, `listMemories`, `updateMemory`, `memoryHistory`, `deleteMemory` |
+| Group decisions | `GET /v1/groups/:id/decisions`, `DELETE /v1/groups/:id/decisions/:decisionId?expectedVersion=N` | `listGroupDecisions`, `deleteGroupDecision` |
 | Temporary private memory | `POST /v1/bots/:id/memories/expiring` | `addExpiringMemory` |
 | Owner memory import | `POST /v1/bots/:id/memories/import` | `importMemories` |
 | Owner memory export | `GET /v1/bots/:id/memories/export?cursor=...` | `exportMemories` |
@@ -540,6 +541,19 @@ response can still report `pending`. If the destination is unavailable
 (409) or the file cannot be verified (503), restore access or the original
 file before retrying. Other group members cannot inspect or retry the
 owner's deliveries. This API covers local group publication only.
+
+## Group decisions
+
+Group chat and a room-aware memory store must both be enabled. Only a current
+human group owner with the groups scope may list and revoke adopted decisions.
+Revocation requires the positive version from the list. A stale version returns
+409, an invalid version 400, and an unavailable room or record 404.
+The creation source carries `ownership: "group"` and the room ID. The Bot ID
+is the original recorder. Its departure or disabling its memory does not revoke
+the decision. The owner can still see the record through the original Bot with
+both scopes. Prior grants and notes from other members retain their original
+publisher lifetime. Confirmed proposals also record the source message IDs.
+No existing notes are automatically promoted.
 
 ## Temporary Bot memories
 

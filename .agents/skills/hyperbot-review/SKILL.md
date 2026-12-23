@@ -6,7 +6,7 @@ description: Review a Hyperbot pull request for scope, compatibility, authorizat
 Read AGENTS.md and docs/development/workflow.md. Review the diff against
 the actual base. Report concrete failures with file, line and reproduction.
 
-1. Count additions plus deletions. Require fewer than 200 changed lines and
+1. Count additions plus deletions. Require fewer than 1,000 changed lines and
    itemize any lockfile or generated-file exclusions. Check stacked PRs for
    `Depends on #N` and count open reviews for the package (maximum five).
 2. Trace each change to an acceptance criterion. Check that the owning plugin

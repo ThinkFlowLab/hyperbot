@@ -217,6 +217,30 @@ receive this private index.
 
 A memory source can carry a fixed group audience and a versioned fact state. Only current facts enter automatic recall. Group-specific notes stay in the granted group, including pinned greetings, full-text matches, semantic caches and tool results. Shared notes without a group retain their existing visibility.
 
+With the application profile, the native Worker can classify explicit
+standing group decisions on successful owner turns. It uses the configured
+model and existing capture budget. The writer needs explicit capture consent
+and must be the first Bot mentioned. The host verifies evidence positions
+and records [room ownership](decisions/D-006-group-decisions.md) on new
+decisions adopted by the group owner. A different authorized recorder can
+correct these decisions. The journal checks room, owner, source order,
+version and manual changes in the write transaction. Confirmed proposals
+carry chronological source message IDs. The host can inspect up to eight
+preceding messages within fifteen minutes of confirmation. The extractor
+sees a bounded statement assembled from the proposal and approval or a
+question's subject and the owner's resolution.
+
+Peer reads require an active reader and receiving Bot. The host includes
+room-owned decisions even after the recording Bot leaves. Older grants and
+other members' notes still require an active publisher. Revocation cannot
+retract content already delivered to a model. The SQLite FTS5 query applies
+these conditions before the 128-hit limit. It searches original
+text and tags, prioritizes distinctive terms, and breaks equal scores using
+FTS rank and revision recency. When several notes only match the same
+partial set of query terms, the native ranker abstains. Up to three peer
+references join the normal five-note budget. Only current, unexpired
+versions with a matching group grant survive the final read.
+
 Explicit search keeps the first result and normally returns the next two in rank order. If the requested results all closely resemble the first note and cover no additional query terms, the last slot can show another ranked note. It must match both a covered term and a missing term. For this check, each note must share at least 80% of the larger token set with the first note, including tags. A one-result search and automatic recall keep their original order. This step uses the existing ranking and makes no additional provider calls.
 
 A semantic provider is optional. The default lexical path can miss paraphrases with no matching terms. `search_sessions` retrieves completed private turns independently of the active window. The current conversation requires explicit `scope: "current"`. The same scope is checked again for each page of `read_session_turn`. This search reads conversation messages, separate from Agent Core's archived tool windows for one run. Session results never create a saved preference by themselves. [Configure retrieval](extensions.md#semantic-memory)
