@@ -2,7 +2,7 @@ import { ApprovalRules } from "./approval-rules.js";
 import type { SavedLocation } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
-import type { SubagentCommand } from "@hyperbot/core";
+import { memoryIndexTerms, type SubagentCommand } from "@hyperbot/core";
 import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, TrajectoryRun } from "@hyperbot/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -2684,6 +2684,100 @@ export class Store implements MemoryStore {
       return { id, input: prompt.slice(offset, end).join(""), output: reply.slice(offset, end).join(""),
         ...(Math.max(prompt.length, reply.length) > end && { next_offset: end }) };
     });
+  }
+
+  previousGroupMessages(runId: string, filter: (
+    { query?: string; queries?: readonly string[]; candidates?: boolean; since?: string; until?: string }
+    | { id: string; offset?: number }
+  )) {
+    const scope = this.toolScope(runId);
+    if (!scope?.groupId || scope.triggerSource || scope.hostExecution || !this.memoryEnabled(scope.botId)) return [];
+    if (!this.groups.hasMember(scope.groupId, "user", scope.userId)
+      || !this.groups.hasMember(scope.groupId, "bot", scope.botId)) return [];
+    const origin = this.db.get<{ sequence: number }>(`
+      SELECT m.sequence FROM runs r
+      JOIN messages m ON m.id = r.origin_message_id AND m.conversation_id = r.group_id
+      WHERE r.id = ? AND r.group_id = ? AND r.bot_id = ? AND r.owner_id = ?
+    `, runId, scope.groupId, scope.botId, scope.userId);
+    if (!origin) return [];
+    const detail = "id" in filter;
+    if (detail) {
+      const id = filter.id.trim();
+      const offset = filter.offset ?? 0;
+      if (!id || id.length > 256 || !Number.isSafeInteger(offset) || offset < 0 || offset > 64_000) return [];
+      const row = this.db.get<{ id: string; at: string; authorKind: MemberKind; authorName: string; text: string; replyToMessageId: string | null }>(`
+        SELECT id, at, author_kind AS authorKind, author_name AS authorName, text, reply_to_id AS replyToMessageId
+        FROM messages
+        WHERE conversation_id = ? AND sequence < ? AND text != '' AND id = ?
+        LIMIT 1
+      `, scope.groupId, origin.sequence, id);
+      if (!row) return [];
+      const end = offset + 4000;
+      const chars = Array.from(row.text);
+      return [{
+        id: row.id, at: row.at, authorKind: row.authorKind, authorName: row.authorName,
+        text: chars.slice(offset, end).join(""),
+        ...(row.replyToMessageId ? { replyToMessageId: row.replyToMessageId } : {}),
+        ...(chars.length > end ? { next_offset: end } : {}),
+      }];
+    }
+    const bound = (s?: string) => s === undefined ? null
+      : /^\d{4}-\d\d-\d\d(?:T.*(?:Z|[+-]\d\d:\d\d))?$/.test(s) ? Date.parse(s) : NaN;
+    const since = bound(filter.since), until = bound(filter.until);
+    const rawQueries = filter.queries?.length ? [...filter.queries] : filter.query ? [filter.query] : [];
+    const queries: string[] = [];
+    const seenQ = new Set<string>();
+    for (const raw of rawQueries) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      if (trimmed.length > 256 || queries.length >= 7) return [];
+      const key = trimmed.normalize("NFKC").toLowerCase();
+      if (seenQ.has(key)) continue;
+      seenQ.add(key);
+      queries.push(trimmed);
+    }
+    if ((!queries.length && since === null && until === null)
+      || Number.isNaN(since) || Number.isNaN(until) || (since !== null && until !== null && since >= until)) return [];
+    const terms: string[] = [];
+    const seenTerms = new Set<string>();
+    for (const q of queries) {
+      for (const term of [q.normalize("NFKC").toLowerCase(), ...memoryIndexTerms(q)]) {
+        if (!term || seenTerms.has(term)) continue;
+        seenTerms.add(term);
+        terms.push(term);
+        if (terms.length >= 32) break;
+      }
+      if (terms.length >= 32) break;
+    }
+    const termClause = terms.length ? `AND (${terms.map(() => "instr(lower(text), ?) > 0").join(" OR ")})` : "";
+    const limit = filter.candidates ? 201 : 5;
+    const rows = this.db.all<{ id: string; at: string; authorKind: MemberKind; authorName: string; text: string; replyToMessageId: string | null }>(`
+      SELECT id, at, author_kind AS authorKind, author_name AS authorName, text, reply_to_id AS replyToMessageId
+      FROM messages
+      WHERE conversation_id = ? AND sequence < ? AND text != ''
+        AND (? IS NULL OR at >= ?) AND (? IS NULL OR at < ?)
+        ${termClause}
+      ORDER BY sequence DESC LIMIT ?
+    `, scope.groupId, origin.sequence,
+      since, since === null ? null : new Date(since).toISOString(),
+      until, until === null ? null : new Date(until).toISOString(),
+      ...terms, limit);
+    const needles = [...queries.map(q => q.toLowerCase()), ...terms];
+    function excerpt(text: string) {
+      const lower = text.toLowerCase();
+      let pos = -1;
+      for (const needle of needles) {
+        const idx = lower.indexOf(needle);
+        if (idx >= 0 && (pos < 0 || idx < pos)) pos = idx;
+      }
+      const start = Math.max(0, (pos >= 0 ? pos : 0) - 80);
+      return text.slice(start, start + 320);
+    }
+    return rows.map(({ id, at, authorKind, authorName, text, replyToMessageId }) => ({
+      id, at, authorKind, authorName, text: excerpt(text),
+      ...(replyToMessageId ? { replyToMessageId } : {}),
+      ...(text.length > 320 ? { clipped: true } : {}),
+    }));
   }
 
   private privateHistoryBefore(run: Run, { sourceIds, count = 32, completedOnly = false }: {

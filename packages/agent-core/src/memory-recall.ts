@@ -24,6 +24,26 @@ function groupTerms(input: string) {
   return new Set(memoryIndexTerms(input).filter(term => !filler.has(term)));
 }
 
+function groupQueryUnits(input: string): string[][] {
+  const text = input.normalize("NFKC").toLowerCase();
+  const units: string[][] = [];
+  const seen = new Set<string>();
+  const words = text.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  for (const word of words) {
+    if (filler.has(word) || seen.has(word)) continue;
+    seen.add(word);
+    units.push([word]);
+  }
+  const hanRuns = text.match(/\p{Script=Han}+/gu) ?? [];
+  for (const run of hanRuns) {
+    if (seen.has(run)) continue;
+    seen.add(run);
+    const subTerms = [...groupTerms(run)];
+    if (subTerms.length) units.push(subTerms);
+  }
+  return units;
+}
+
 export class AgentCoreMemoryRecall implements MemoryRetriever {
   readonly implementation = { id: "agent-core-bm25", version: "1" };
   private readonly keywords = new KeywordMemories();
@@ -33,10 +53,11 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
   readonly groupCandidateSource = "lexical";
 
   // FTS5 already orders room hits by BM25 and then revision time. Prefer
-  // distinctive terms over boilerplate shared by many team decisions.
+  // distinct query-term coverage and distinctive terms over boilerplate.
   async rankGroup({ query, notes, signal }: Parameters<NonNullable<MemoryRetriever["rankGroup"]>>[0]) {
     signal.throwIfAborted();
     const terms = groupTerms(query);
+    const units = groupQueryUnits(query);
     const matches = notes.map(note => {
       const words = groupTerms([note.text, ...note.tags.filter(tag => tag !== "captured")].join(" "));
       return [...terms].filter(term => words.has(term));
@@ -48,11 +69,16 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
     const rows = matches.filter(row => row.length);
     if (!rows.length || (rows.length > 1 && frequency.size < terms.size &&
       rows.every(row => row.length === frequency.size))) return [];
-    const hits = matches.map((row, index) => ({ index, score: row.reduce((sum, term) =>
-      sum + Math.log(1 + (notes.length - frequency.get(term)! + 0.5) / (frequency.get(term)! + 0.5)), 0) }))
-      .filter(hit => hit.score > 0).sort((a, b) => b.score - a.score);
+    const hits = matches.map((row, index) => {
+      const rowSet = new Set(row);
+      const covered = units.filter(unit => unit.some(term => rowSet.has(term))).length;
+      const bucket = units.length ? Math.floor((covered / units.length) * 4) : 0;
+      const score = row.reduce((sum, term) =>
+        sum + Math.log(1 + (notes.length - frequency.get(term)! + 0.5) / (frequency.get(term)! + 0.5)), 0);
+      return { index, bucket, score };
+    }).filter(hit => hit.score > 0).sort((a, b) => b.bucket - a.bucket || b.score - a.score);
     // Leave room for the receiving Bot's own notes. Drop weak partial matches.
-    return hits.filter(hit => hit.score >= hits[0].score * 0.55).slice(0, 3).map(hit => hit.index);
+    return hits.filter(hit => hit.bucket === hits[0].bucket && hit.score >= hits[0].score * 0.55).slice(0, 3).map(hit => hit.index);
   }
 
   async retrieveIds(input: string, candidates: readonly Memory[], signal?: AbortSignal): Promise<string[]> {

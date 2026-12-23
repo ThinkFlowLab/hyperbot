@@ -67,6 +67,36 @@ export async function recallMemories(retriever: MemoryRetriever, input: string, 
   return new Map(ranked.slice(0, 5).map(entry => [memoryText(entry.text), entry.id]));
 }
 
+export function fuseMemoryRankings(rankings: readonly (readonly (readonly [string, string])[])[], candidates: readonly Memory[],
+  queries: readonly string[], searchLimit?: number): Map<string, string> {
+  const byId = new Map<string, Memory>();
+  for (const entry of candidates) if (!byId.has(entry.id)) byId.set(entry.id, entry);
+  const scores = new Map<string, number>();
+  for (const ranking of rankings) {
+    const seen = new Set<string>();
+    let index = 0;
+    for (const [, id] of ranking) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      scores.set(id, (scores.get(id) ?? 0) + 1 / (60 + index++));
+    }
+  }
+  if (!scores.size) return new Map<string, string>();
+  const pinned = [...byId.values()].filter(c => c.pinned).slice(0, 2).map(c => c.id);
+  const order = [...pinned, ...[...scores.keys()].sort((a, b) => scores.get(b)! - scores.get(a)!)];
+  const distinct = new Map<string, Memory>();
+  for (const id of order) {
+    const candidate = byId.get(id);
+    if (!candidate) continue;
+    const text = memoryText(candidate.text);
+    if (!distinct.has(text)) distinct.set(text, candidate);
+    if (distinct.size === 5 && (!searchLimit || searchLimit === 1)) break;
+  }
+  const ranked = [...distinct.values()];
+  if (searchLimit) diversifySearch(queries.join(" "), ranked, searchLimit);
+  return new Map(ranked.slice(0, 5).map(entry => [memoryText(entry.text), entry.id]));
+}
+
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
 const candidateLimit = 128; // Agent Core's memory ranking request accepts up to 128 documents.
 
@@ -74,6 +104,31 @@ function tokens(phrase: string) {
   const words = phrase.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
   const pairs = Array.from(phrase.matchAll(/(?=(\p{Script=Han}{2}))/gu), match => match[1]);
   return new Set([...words, ...pairs]);
+}
+
+// Group overlapping Han bigrams under their parent run so a single long Chinese
+// compound cannot crowd out candidates covering more distinct query terms.
+function queryUnits(phrase: string): string[][] {
+  const units: string[][] = [];
+  const seen = new Set<string>();
+  const words = phrase.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  for (const word of words) {
+    if (seen.has(word)) continue;
+    seen.add(word);
+    units.push([word]);
+  }
+  const hanRuns = phrase.match(/\p{Script=Han}+/gu) ?? [];
+  for (const run of hanRuns) {
+    if (seen.has(run)) continue;
+    seen.add(run);
+    if (run.length >= 2) {
+      const pairs = [...new Set(Array.from(run.matchAll(/(?=(\p{Script=Han}{2}))/gu), match => match[1]))];
+      units.push(pairs);
+    } else {
+      units.push([run]);
+    }
+  }
+  return units;
 }
 
 // Keep the leading ranks. If one template fills the entire visible window,
@@ -105,9 +160,10 @@ function diversifySearch(query: string, ranked: Memory[], limit: number) {
 export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean, groupId?: string | null, preservePins = false) {
   const phrase = normalize(query);
   const terms = [...tokens(phrase)];
-  const best: { entry: Memory; score: number }[] = [];
+  const units = queryUnits(phrase);
+  const best: { entry: Memory; bucket: number; score: number }[] = [];
   function trim() {
-    best.sort((a, b) => b.score - a.score);
+    best.sort((a, b) => b.bucket - a.bucket || b.score - a.score);
     if (best.length > candidateLimit) best.length = candidateLimit;
   }
   for (const entry of entries) {
@@ -115,7 +171,9 @@ export function searchCandidates(query: string, entries: Iterable<Memory>, botId
     const text = normalize([entry.text, ...entry.tags].join("\n"));
     const score = (text.includes(phrase) ? terms.length + 1 : 0) + terms.filter(term => text.includes(term)).length;
     if (!score) continue;
-    best.push({ entry, score });
+    const covered = units.filter(unit => unit.some(sub => text.includes(sub))).length;
+    const bucket = units.length ? Math.floor((covered / units.length) * 4) : 0;
+    best.push({ entry, bucket, score });
     if (best.length === candidateLimit * 2) trim();
   }
   trim();
