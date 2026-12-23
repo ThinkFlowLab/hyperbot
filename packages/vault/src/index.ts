@@ -29,6 +29,16 @@ function deny(): never { throw new Error("Credential unavailable"); }
 export class LocalVault implements CredentialVault, VaultAdministration {
   #db: DatabaseSync;
   #key: Buffer;
+  #listeners = new Set<(id: string) => void>();
+  onRevoke(listener: (id: string) => void) {
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  }
+  #revoke(id: string) {
+    for (const listener of this.#listeners) {
+      try { listener(id); } catch { /* The grant is already gone. */ }
+    }
+  }
   constructor(file: string, key: string) {
     if (!key || !/^[a-zA-Z0-9+/]{43}=$/.test(key) || Buffer.from(key, "base64").toString("base64") !== key) deny();
     this.#key = Buffer.from(key, "base64");
@@ -43,7 +53,7 @@ export class LocalVault implements CredentialVault, VaultAdministration {
       }
     } catch { this.close(); deny(); }
   }
-  close() { this.#key.fill(0); this.#db.close(); }
+  close() { this.#listeners.clear(); this.#key.fill(0); this.#db.close(); }
 
   create(owner: Owner, input: Entry) { return this.#write(owner, input); }
 
@@ -93,7 +103,9 @@ export class LocalVault implements CredentialVault, VaultAdministration {
 
   bind(owner: Owner, ref: Ref, botId: string) {
     if (!botId) deny();
-    return this.#write(owner, { ...this.#current(owner, ref), botId }, ref);
+    const updated = this.#write(owner, { ...this.#current(owner, ref), botId }, ref);
+    this.#revoke(ref.id);
+    return updated;
   }
 
   async listMetadata(owner: Owner) {
@@ -119,6 +131,7 @@ export class LocalVault implements CredentialVault, VaultAdministration {
 
   delete(owner: Owner, id: string, revision: string) {
     if (!this.#db.prepare("DELETE FROM vault_v1 WHERE id=? AND revision=? AND owner=?").run(id, revision, scope(owner)).changes) deny();
+    this.#revoke(id);
   }
 }
 
