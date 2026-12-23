@@ -1256,3 +1256,137 @@ test("desktop trusts the mounted root in curl and Chromium and drops it on recre
   await assert.rejects(docker("exec", name, "curl", "-fsS", "-o", "/dev/null", url));
   assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).status, "navigation_unavailable");
 });
+
+test("desktop proxy routes only approved HTTPS traffic, reports counts and can be disabled", { timeout: 125000 }, async t => {
+  const { desktopAuthority } = await import("../support/desktop-ca.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "hb-desktop-proxy-"));
+  const id = randomUUID(), name = desktopContainerName(id);
+  t.after(async () => { await cleanDesktop(name); await rm(dir, { recursive: true, force: true }); });
+  const wrapper = join(dir, "docker-fixture");
+  // Only the DNS check sees the synthetic public answer. The fixture never contacts the target.
+  await writeFile(wrapper, `#!/bin/sh
+if [ "$1" = run ]; then
+  shift
+  set -- run --add-host=allowed.test:1.1.1.1 "$@"
+fi
+exec "\${HYPERBOT_DOCKER_COMMAND:-docker}" "$@"
+`, { mode: 0o700 });
+  const backend = new DockerComputerBackend(image, wrapper, dir,
+    { endpoint: "http://127.0.0.1:9444", hosts: "allowed.test" });
+  assert(await backend.setTrustedRoot(id, desktopAuthority(dir)));
+  await backend.start(id);
+  for (const file of ["server.key", "server.pem"]) {
+    execFileSync(cli, ["exec", "-i", name, "sh", "-c", "umask 077; cat >/tmp/" + file],
+      { input: await readFile(join(dir, file)), timeout: 5000 });
+  }
+  await docker("exec", "-d", name, "python3", "-c", `
+import socketserver, ssl
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain('/tmp/server.pem', '/tmp/server.key')
+class Fixture(socketserver.StreamRequestHandler):
+    def handle(self):
+        if self.rfile.readline() != b'CONNECT allowed.test:443 HTTP/1.1\\r\\n':
+            return
+        while self.rfile.readline().strip():
+            pass
+        self.wfile.write(b'HTTP/1.1 200 OK\\r\\n\\r\\n')
+        with ctx.wrap_socket(self.request, server_side=True) as tls:
+            tls.recv(16384)
+            tls.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\nConnection: close\\r\\n\\r\\nfixture')
+socketserver.ThreadingTCPServer(('127.0.0.1',9444),Fixture).serve_forever()`);
+  await eventually("test proxy unavailable", () => docker("exec", name, "python3", "-c",
+    "import socket; socket.create_connection(('127.0.0.1',9444)).close()").then(() => true, () => false));
+  assert.equal(await backend.routedConnections(id), 0);
+  await assert.rejects(docker("exec", name, "curl", "-fsS", "--max-time", "3", "https://127.0.0.1/"));
+  assert.equal(await backend.routedConnections(id), 0);
+  const url = "https://allowed.test/";
+  assert.equal(await docker("exec", name, "curl", "-fsS", "--max-time", "5", url), "fixture");
+  assert.equal(await backend.routedConnections(id), 1);
+  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url })).url, url);
+  assert(await backend.routedConnections(id) >= 2);
+  await backend.stop(id);
+  const direct = new DockerComputerBackend(image, cli, dir);
+  await direct.start(id);
+  await docker("exec", name, "sh", "-c", "test -z \"$HYPERBOT_DESKTOP_PROXY\" && test ! -S \"$XDG_RUNTIME_DIR/routed.sock\"");
+});
+
+test("host login checks the live HTTPS tab and field type and suppresses browser echoes", { timeout: 90000 }, async t => {
+  const { desktopAuthority } = await import("../support/desktop-ca.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "hb-desktop-login-"));
+  const id = randomUUID(), name = desktopContainerName(id);
+  const backend = new DockerComputerBackend(image, cli, dir);
+  t.after(async () => { await cleanDesktop(name); await rm(dir, { recursive: true, force: true }); });
+  assert(await backend.setTrustedRoot(id, desktopAuthority(dir)));
+  await backend.start(id);
+  for (const file of ["server.key", "server.pem"]) {
+    execFileSync(cli, ["exec", "-i", name, "sh", "-c", "umask 077; cat >/tmp/" + file],
+      { input: await readFile(join(dir, file)), timeout: 5000 });
+  }
+  await docker("exec", "-d", name, "python3", "-c", `
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ssl
+class Login(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"""<input aria-label="Account" type="text"><input aria-label="Key" type="password">
+        <textarea aria-label="Notes"></textarea><div aria-label="Body" contenteditable="true"></div>
+        <button onclick="history.pushState(null, '', '/user/url')">Profile</button>
+        <button onclick="location.href='/other'">Leave</button><p id="receipt"></p>
+        <button id="echo">Echo</button>
+        <script>document.oninput = e => {
+          document.getElementById('echo').setAttribute('aria-label', e.target.value)
+          document.getElementById('receipt').textContent = 'changed ' + e.target.type + ' ' + e.target.value
+        }</script>"""
+        self.send_response(200)
+        self.send_header("Content-Type","text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain('/tmp/server.pem', '/tmp/server.key')
+server = ThreadingHTTPServer(('127.0.0.1',9443), Login)
+server.socket = ctx.wrap_socket(server.socket,server_side=True)
+server.serve_forever()`);
+  await eventually("test login unavailable", () => docker("exec", name, "curl", "-fsS", "https://127.0.0.1:9443/").then(() => true, () => false));
+  const origin = "https://127.0.0.1:9443", url = origin + "/";
+  const { tab_id } = JSON.parse(await backend.browser(id, { operation: "open", url }));
+  assert(tab_id);
+  const user = "url", value = user + randomUUID();
+  const request = { tab_id, expected_url: url, origin, name: "Key", field: "password", value };
+  const fill = (changes = {}) => backend.fillLogin(id, { ...request, ...changes }, new AbortController().signal);
+  for (const name of ["Account", "Notes", "Body", "Missing"]) assert.equal(await fill({ name }), false);
+  assert.equal(await fill({ origin: "https://other.test" }), false);
+  assert.equal(await fill({ expected_url: url + "elsewhere" }), false);
+  assert.equal(await fill({ field: "username" }), false);
+  const inspect = () => backend.browser(id, { operation: "inspect", tab_id });
+  assert.doesNotMatch(await inspect(), /changed/);
+  assert(await fill({ field: "username", name: "Account", value: user }));
+  assert.match(await inspect(), /changed text \[redacted\]/);
+  assert(await fill());
+  const snapshot = await inspect();
+  assert.match(snapshot, /changed password \[redacted\]/);
+  assert(!snapshot.includes(value) && !snapshot.includes(user));
+  assert(!snapshot.includes(value.slice(user.length)));
+  const marker = randomUUID();
+  const escaped = String.raw`"x\y'${marker}`;
+  assert(await fill({ value: escaped }));
+  const second = await inspect();
+  assert(!second.includes(marker));
+  assert.match(second, /changed password \[redacted\]/);
+  const click = (name, expected_url) => backend.browser(id, { operation: "click", tab_id, expected_url, role: "button", name });
+  await click("Profile", url);
+  const masked = (await inspect()).split("\n")[0];
+  assert(!masked.includes(user));
+  assert(masked.startsWith(origin + "/#hyperbot-observed-"));
+  assert(await fill({ expected_url: masked }));
+  assert.equal(JSON.parse(await backend.browser(id, { operation: "open", url: masked })).tab_id, tab_id);
+  assert(await fill({ expected_url: masked, field: "username", name: "Account", value: "a" }));
+  assert.match(await inspect(), /changed text \[redacted\]/);
+  const tabs = JSON.parse(await backend.browser(id, { operation: "tabs" }));
+  assert.equal(tabs.find(tab => tab.tab_id === tab_id).url, masked);
+  assert.match(await click("Leave", url), /The tab navigated/);
+  await click("Leave", masked);
+  await eventually("test tab did not navigate", async () => (await inspect()).includes("/other"));
+  assert.equal(await fill(), false);
+  assert.equal(await fill({ expected_url: masked }), false);
+  assert.doesNotMatch(await inspect(), /changed/);
+});

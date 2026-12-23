@@ -1007,14 +1007,21 @@ scenario("82-history-anchor", "Paging and streaming preserve the visible message
   const log = page.locator("#chat-log");
   const y = locator => locator.evaluate(node => node.getBoundingClientRect().y);
   for (let i = 0; i < 5; i++) {
-    await log.evaluate(node => { node.scrollTop = 0; });
+    // Finish the initial bottom scroll and font layout before measuring the top.
+    await log.evaluate(async node => {
+      await document.fonts.ready;
+      node.scrollTop = 0;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     const anchor = log.locator('[data-message-id="history-' + (300 - 60 * i) + '"]');
     const before = await y(anchor);
+    assert(before >= await y(log) && before < bottom, "expected the first message in view before prepend " + i);
     await button(page, "Load earlier messages").click();
     await log.locator('[data-message-id="history-' + (240 - 60 * i) + '"]').waitFor();
     if (i < 2) await log.locator(".artifact-image img").evaluateAll(nodes =>
       Promise.all(nodes.map(img => { img.loading = "eager"; return img.decode(); })));
-    assert(Math.abs(await y(anchor) - before) <= 4, "anchor drift after prepend " + i);
+    const after = await y(anchor);
+    assert(Math.abs(after - before) <= 4, `anchor drift after prepend ${i} from ${before} to ${after}`);
     assert.equal(await y(footer), bottom);
   }
   assert(images >= 12);
@@ -1222,7 +1229,7 @@ scenario("92-conversation-menu", "Sidebar actions preserve selection and support
   await page.keyboard.press("ArrowUp");
   assert(await action("New window").evaluate(node => document.activeElement === node));
   await page.keyboard.press("Escape");
-  assert(await atlas.evaluate(node => document.activeElement === node));
+  await page.locator('#nav-items [data-cmd="select"][aria-label="Atlas"]:focus').waitFor();
   await button(page, "Actions for Atlas").click();
   await action("Mark as read").click();
   assert.equal(await page.title(), "Hyperbot");
@@ -1347,8 +1354,10 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
   const room = button(page, "Editorial team");
   await room.locator(".collage > .user").waitFor();
   assert.equal(await room.locator(".collage > .bot").count(), 2);
-  const shapes = () => page.locator('#nav-items [data-kind="bot"] > .avatar').evaluateAll(nodes =>
-    nodes.map(node => getComputedStyle(node).borderRadius));
+  // Read the live nodes in one task. Inbox refresh can replace a locator's
+  // resolved handles between selection and style evaluation.
+  const shapes = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('#nav-items [data-kind="bot"] > .avatar'), node => getComputedStyle(node).borderRadius));
   const light = await shapes();
   assert.equal(new Set(light).size, 2);
   await page.emulateMedia({ colorScheme: "dark" });

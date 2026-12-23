@@ -25,6 +25,7 @@ export interface BotEdit {
   expectedVersion?: number;
   modelId?: string | null;
 }
+export interface ChatArchive { id: string; kind: "bot" | "conversation"; archivedAt: string }
 export interface Conversation { id: string; botId: string; preview?: string | null }
 export type ConversationDetails =
   | (Conversation & { kind: "private"; ownerId: string; workspaceId: string })
@@ -287,6 +288,7 @@ export interface BotComputer {
   leaseExpiresAt: string | null;
   runId: string | null;
   requiresLeaseForFrame?: true;
+  routedConnections?: number;
   updatePending?: boolean;
   canErase?: true;
 }
@@ -590,7 +592,8 @@ export interface ActionRequest {
 }
 export const requestConnectorTool = "request_connector";
 export const gmailSearchTool = "request_gmail_search";
-export type ActionSubmission = ActionResolution | { decision: "search_gmail"; connectionId: string };
+export type ActionSubmission = (ActionResolution | { decision: "search_gmail"; connectionId: string })
+  & { expectedAttempt?: number };
 export type ActionResolution = { decision: "approve" | "deny" } | { decision: "answer"; text: string };
 export interface ActionInboxSnapshot { items: ActionRequest[]; eventCursor: number }
 type ActionInboxEventKind = "action.required" | "action.resolved" | "action.expired";

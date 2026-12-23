@@ -1,4 +1,4 @@
-import type { McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
+import type { ChatArchive, McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { VaultInput, VaultMetadata, VaultRevision, OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
   type MemoryFact, type MemoryExportPage, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
@@ -365,6 +365,10 @@ export class HyperbotClient {
     return this.request("/v1/bots");
   }
 
+  async deleteBot(id: string): Promise<ChatArchive> {
+    return this.readJson(await this.fetch(`/v1/bots/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  }
+
   createBot(name: string, instructions: string, { idempotencyKey, ...options }: BotCreateOptions = {}): Promise<Bot> {
     return this.request("/v1/bots", { name, instructions, ...options }, idempotencyKey);
   }
@@ -599,6 +603,10 @@ export class HyperbotClient {
 
   async revokeArtifactShare(id: string, shareId: string): Promise<void> {
     await this.fetch(`/v1/artifacts/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`, { method: "DELETE" });
+  }
+
+  async deleteConversation(id: string): Promise<ChatArchive> {
+    return this.readJson(await this.fetch(`/v1/conversations/${encodeURIComponent(id)}`, { method: "DELETE" }));
   }
 
   createConversation(botId: string, key?: string, options: { reuseExisting?: boolean } = {}): Promise<Conversation> {

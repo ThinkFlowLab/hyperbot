@@ -1,3 +1,4 @@
+export { channelAdapters, type ChannelAdapter, type ChannelPairing } from "./channel.js";
 export { vaultServices, resolveCredential, type VaultAdministration, type CredentialVault, type CredentialScope, type CredentialResolution, type CredentialMetadata } from "./credential-vault.js";
 export { secretRedactor } from "./redact.js";
 import { createHash } from "node:crypto";
@@ -396,7 +397,14 @@ export type DesktopBrowserCommand =
 
 export type ComputerShellRequest = { runId: string; command: string };
 
+/** Host-only dispatch. Never include a resolved value in DesktopBrowserCommand. */
+export interface DesktopLogin {
+  tab_id: string; expected_url: string; origin: string; name: string;
+  field: "password" | "username"; value: string;
+}
+
 export interface ComputerBackend {
+  fillLogin?(id: string, request: DesktopLogin, signal: AbortSignal): Promise<boolean>;
   readonly shellAvailable?: boolean;
   runShell?(id: string, request: ComputerShellRequest, signal?: AbortSignal): Promise<string>;
   readonly width: number;
@@ -409,6 +417,7 @@ export interface ComputerBackend {
   stop(id: string): Promise<void>;
   /** Remove the container, retaining home for the next start. */
   recreate?(id: string): Promise<void>;
+  routedConnections?(id: string): Promise<number>;
   setTrustedRoot?(id: string, pem: string | null): Promise<boolean>;
   /** Remove the isolated container, network and persistent home. */
   erase?(id: string): Promise<void>;
