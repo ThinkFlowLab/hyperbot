@@ -96,33 +96,6 @@ def snapshot():
         raise ValueError("invalid screenshot size")
     sys.stdout.buffer.write(png.getbuffer())
 
-
-def read_window():
-    from computer_use import Computer
-
-    application = json.loads(sys.stdin.buffer.read(2048))
-    with Computer(allow_global_input=False) as computer:
-        if application is None:
-            desktop = computer.read(view="image", full=True)
-            # The Linux SDK reports the foreground app reference in the desktop observation.
-            match = re.search(r'^Foreground: "[^\n]*"; computer\.app\(([0-9]+)\)$', desktop.text, re.MULTILINE)
-            if not match:
-                raise ValueError("no foreground desktop application")
-            app_id = int(match.group(1))
-        else:
-            if not isinstance(application, str) or not 1 <= len(application) <= 200 or any(ord(c) < 32 for c in application):
-                raise ValueError("invalid application name")
-            matches = [app.id for app in computer.list_apps() if app.is_running and app.display_name == application]
-            if len(matches) != 1:
-                raise ValueError("the running desktop application could not be identified uniquely")
-            app_id = matches[0]
-        observation = computer.app(app_id).read(view="tree", full=True)
-    if not observation.text.strip():
-        raise ValueError("desktop accessibility tree unavailable")
-    text = window_text(observation.text)
-    print(text)
-
-
 def window_text(text):
     lines = text.splitlines()
     # Chromium's toolbar can fill the output budget before the page appears.
@@ -250,8 +223,6 @@ def main():
             raise ValueError("browser socket unavailable")
     elif sys.argv[1:] == ["snapshot"]:
         snapshot()
-    elif sys.argv[1:] == ["read-window"]:
-        read_window()
     elif sys.argv[1:] == ["browser"]:
         print(browser_request(json.loads(sys.stdin.buffer.read(24_000)))["content"])
     elif sys.argv[1:] == ["input"]:

@@ -1,4 +1,3 @@
-import { desktopMcp } from "./jiuwen-cua.js";
 import { locationPlugin } from "./location.js";
 import { vaultServices, agentServices, platformServices, toolServices, type ArtifactStore, type AttachmentTextReader, type MemoryRetriever, type MemoryStore, type ScopedToolProvider, type ToolProvider } from "@hyperbot/core";
 import { pluginService, type activatePlugins, type HyperbotPlugin, type PluginService } from "@hyperbot/runtime";
@@ -65,13 +64,12 @@ export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] 
     activate(host) { host.provide(handoff, builtIn(new HandoffTools(host.require(store)))); },
   });
   if (features.enabled("desktop-cua")) plugins.push({
-    id: desktop.id, version: "1", optional: [platformServices.computerShell, vaultServices.secrets, desktopMcp], provides: [desktop],
+    id: desktop.id, version: "1", optional: [platformServices.computerShell, vaultServices.secrets], provides: [desktop],
     activate(host) {
-      const mcp = host.get(desktopMcp);
       const shell = host.get(platformServices.computerShell);
       const vault = host.get(vaultServices.secrets);
-      host.provide(desktop, mcp || shell || vault?.previewLogin
-        ? (store, computers, artifacts) => builtIn(new DesktopTools(store, computers, artifacts, shell, vault, mcp))
+      host.provide(desktop, shell || vault?.previewLogin
+        ? (store, computers, artifacts) => builtIn(new DesktopTools(store, computers, artifacts, shell, vault))
         : createDesktopTools);
     },
   });

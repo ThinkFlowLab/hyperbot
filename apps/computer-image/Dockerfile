@@ -36,6 +36,9 @@ COPY --chmod=0755 desktop.sh /usr/local/bin/hyperbot-desktop
 COPY --chmod=0755 control.py /usr/local/bin/hyperbot-desktop-control
 COPY --chmod=0644 browser.py /usr/local/bin/hyperbot_browser.py
 COPY --chmod=0644 desktop_proxy.py /usr/local/bin/hyperbot_desktop_proxy.py
+RUN printf '%s\n' \
+  'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage --force-renderer-accessibility=complete"' \
+  > /etc/chromium.d/hyperbot-container
 USER 10001:10001
 ENV HOME=/home/desktop DISPLAY=:99 XDG_SESSION_TYPE=x11 XDG_RUNTIME_DIR=/tmp/hyperbot-session \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/hyperbot-session/bus ACCESSIBILITY_ENABLED=1

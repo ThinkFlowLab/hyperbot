@@ -165,7 +165,7 @@ export function registerComputerApi(app: FastifyInstance, store: RuntimeStore, c
           || !store.access.canUsePrincipal(request.principal, "computers")) return undefined;
         const image = frame && validComputerFrame(frame) ? Buffer.from(frame).toString("base64") : undefined;
         const text = image ? "The user handed the computer back. Continue from the current screen."
-          : "The user handed the computer back. Read the current window with computer_read_window if it is available.";
+          : "The user handed the computer back. Inspect the current desktop with computer_use if it is available.";
         return { action, userId: request.principal.userId, text, image };
       });
       if (changed) wake();

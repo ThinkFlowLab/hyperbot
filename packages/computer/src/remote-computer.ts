@@ -1,10 +1,10 @@
 import { lstatSync } from "node:fs";
 import { request } from "node:http";
 import type { Artifact, ComputerInput } from "@hyperbot/contracts";
-import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopBrowserCommand, type DesktopMcpRequest, type ComputerShellRequest } from "@hyperbot/core";
+import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopMcpRequest, type ComputerShellRequest } from "@hyperbot/core";
 import { desktopMcpTimeoutMs, maxDesktopMcpBytes, DesktopExportError, desktopArtifactHeader, desktopFilenameHeader, desktopHeight, desktopIdPattern, desktopInstanceHeader, desktopRunHeader,
   desktopRevision, desktopRevisionPattern, desktopShellTimeoutMs, desktopSocketOwner, desktopSocketPath, desktopToken, desktopWidth, DesktopCapacityReached, DesktopTransportUnavailable,
-  maxComputerFrameBytes, maxDesktopBrowserBytes, maxDesktopShellBytes, maxDesktopWindowBytes, validComputerFrame } from "@hyperbot/computer-protocol";
+  maxComputerFrameBytes, maxDesktopShellBytes, validComputerFrame } from "@hyperbot/computer-protocol";
 
 const catalog = "/v1/desktops";
 const binary = "application/octet-stream";
@@ -96,14 +96,6 @@ export class RemoteComputerBackend implements ComputerBackend {
     return bytes.toString("utf8");
   }
 
-  async readWindow(id: string, application: string | null, signal?: AbortSignal): Promise<string> {
-    signal?.throwIfAborted();
-    const bytes = await this.command(id, "window", { method: "POST", timeout: 16_000, maxBytes: maxDesktopWindowBytes,
-      body: JSON.stringify({ application }) });
-    signal?.throwIfAborted();
-    return bytes.toString("utf8");
-  }
-
   async input(id: string, action: ComputerInput, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     // Once issued, keep waiting for the bounded input operation to finish before releasing the caller's gate.
@@ -114,14 +106,6 @@ export class RemoteComputerBackend implements ComputerBackend {
   async runShell(id: string, request: ComputerShellRequest, signal?: AbortSignal): Promise<string> {
     const bytes = await this.command(id, "shell", { method: "POST", timeout: desktopShellTimeoutMs + 12_000,
       maxBytes: maxDesktopShellBytes, body: JSON.stringify(request), signal });
-    return bytes.toString("utf8");
-  }
-
-  async browser(id: string, action: DesktopBrowserCommand, signal?: AbortSignal): Promise<string> {
-    signal?.throwIfAborted();
-    const bytes = await this.command(id, "browser", { method: "POST", timeout: 18_000, maxBytes: maxDesktopBrowserBytes,
-      body: JSON.stringify(action) });
-    signal?.throwIfAborted();
     return bytes.toString("utf8");
   }
 

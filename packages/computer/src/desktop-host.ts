@@ -2,8 +2,8 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import Fastify, { type FastifyReply } from "fastify";
 import { maxDesktopArtifactBytes, type ComputerBackend } from "@hyperbot/core";
 import { parseDesktopMcp, maxDesktopMcpBytes, DesktopExportError, desktopArtifactHeader, desktopFilenameHeader, desktopHeight, desktopIdPattern, desktopInstanceHeader, desktopRunHeader,
-  desktopRevision, desktopToken, desktopWidth, maxDesktopBrowserBytes, maxDesktopShellBytes, maxDesktopWindowBytes, parseBrowserCommand, parseShellCommand, parseComputerInput,
-  safeDesktopAppName, safeDesktopExport, safeDesktopName, validComputerFrame } from "@hyperbot/computer-protocol";
+  desktopRevision, desktopToken, desktopWidth, maxDesktopShellBytes, parseShellCommand, parseComputerInput,
+  safeDesktopExport, safeDesktopName, validComputerFrame } from "@hyperbot/computer-protocol";
 
 type DesktopRoute = { Params: { id: string } };
 const catalog = "/v1/desktops";
@@ -64,7 +64,7 @@ export function createDesktopHost(backend: ComputerBackend, token: string, maxAc
     const running = await backend.running();
     const implementation = backend.checkpointRevision?.();
     if (backend.checkpointRevision && implementation === undefined) throw new Error("Desktop backend revision unavailable");
-    return { running, ...(backend.computerUse && backend.computerUseAvailable !== false ? { computerUse: true } : {}), routedConnections: !!backend.routedConnections, recreate: !!backend.recreate, erase: !!backend.erase, shell: !!backend.runShell && backend.shellAvailable !== false, browser: !!backend.browser && backend.browserAvailable !== false,
+    return { running, ...(backend.computerUse && backend.computerUseAvailable !== false ? { computerUse: true } : {}), routedConnections: !!backend.routedConnections, recreate: !!backend.recreate, erase: !!backend.erase, shell: !!backend.runShell && backend.shellAvailable !== false, browser: !!backend.fillLogin && backend.browserAvailable !== false,
       revision: desktopRevision(providerRevision, implementation ?? "") };
   });
   app.post<DesktopRoute>(`${catalog}/:id/wake`, async ({ params: { id } }, reply) =>
@@ -116,18 +116,6 @@ export function createDesktopHost(backend: ComputerBackend, token: string, maxAc
       });
     });
   }
-  if (backend.readWindow) {
-    const readWindow = backend.readWindow.bind(backend);
-    app.post<DesktopRoute>(`${catalog}/:id/window`, async ({ params: { id }, body }, reply) => {
-      const application = (body as { application?: unknown } | undefined)?.application;
-      if (application !== null && !safeDesktopAppName(application)) return reply.code(400).send({ error: "invalid_desktop_application" });
-      return onDesktop(reply, id, async (signal) => {
-        const text = await readWindow(id, application, signal);
-        if (!text.trim() || Buffer.byteLength(text) > maxDesktopWindowBytes) throw new Error("Invalid desktop window observation");
-        return reply.type("text/plain; charset=utf-8").send(text);
-      });
-    });
-  }
   if (backend.runShell) {
     const execute = backend.runShell.bind(backend);
     app.post<DesktopRoute>(`${catalog}/:id/shell`, { bodyLimit: maxDesktopShellBytes }, async ({ params: { id }, body }, reply) => {
@@ -141,19 +129,6 @@ export function createDesktopHost(backend: ComputerBackend, token: string, maxAc
       return onDesktop(reply, id, async signal => {
         const text = await execute(id, { runId, command }, signal);
         if (!text.trim() || Buffer.byteLength(text) > maxDesktopShellBytes) throw new Error("Invalid shell receipt");
-        return reply.type("text/plain; charset=utf-8").send(text);
-      });
-    });
-  }
-  if (backend.browser) {
-    const browser = backend.browser.bind(backend);
-    app.post<DesktopRoute>(`${catalog}/:id/browser`, async ({ params: { id }, body }, reply) => {
-      if (backend.browserAvailable === false) return reply.code(404).send({ error: "browser_unavailable" });
-      const action = parseBrowserCommand(body);
-      if (!action) return reply.code(400).send({ error: "invalid_browser_command" });
-      return onDesktop(reply, id, async (signal) => {
-        const text = await browser(id, action, signal);
-        if (!text.trim() || Buffer.byteLength(text) > maxDesktopBrowserBytes) throw new Error("Invalid desktop browser response");
         return reply.type("text/plain; charset=utf-8").send(text);
       });
     });

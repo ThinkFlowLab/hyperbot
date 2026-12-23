@@ -35,25 +35,25 @@ An owner enables desktop tools per bot with `setBotTool`. Use a model endpoint t
 
 | Tools | Purpose |
 | --- | --- |
-| `computer_view`, `computer_input` | Observe a screenshot and send mouse or keyboard input |
-| `computer_read_window` | Read the current window or an identified application through accessibility |
-| `computer_browser_read`, `computer_browser_input` | List tabs, inspect pages, open a URL, click by accessible name, or fill a labeled field |
+| `computer_use`, `computer_use_reset` | Observe and control desktop applications with the built-in Jiuwen Computer Use MCP, or discard its Python session |
 | `computer_export_file`, `computer_stage_artifact` | Export from Downloads or Exports, or stage an authorized task file, after approval |
 | `computer_request_takeover` | Pause for a human to take over the same computer |
 
-Browser mutations require the tab ID and observed URL. Reinspect after navigation. Files transferred through the desktop have an 8 MiB limit. Staged files are read-only copies. Exported artifacts stay private until shared or published.
+Files transferred through the desktop have an 8 MiB limit. Staged files are read-only copies. Exported artifacts stay private until shared or published.
 
-### Optional Jiuwen Computer Use MCP
+### Computer Use
 
-The [source profile](../examples/jiuwen-cua.profile.json) loads the [Jiuwen extension](../examples/jiuwen-cua-plugin.mjs). Rebuild the desktop image and the workspace before enabling the tools. For a dedicated host, upgrade its image and service too.
+`computer_use` and `computer_use_reset` are built in and available whenever the desktop host supports Computer Use. Rebuild the desktop image and the workspace after upgrading. For a dedicated host, upgrade its image and service too.
 
 ```sh
 pnpm build
-docker build -t hyperbot-desktop:jiuwen apps/computer-image
-HYPERBOT_DESKTOP_IMAGE=hyperbot-desktop:jiuwen HYPERBOT_PROFILE=examples/jiuwen-cua.profile.json pnpm start
+docker build -t hyperbot-desktop:local apps/computer-image
+HYPERBOT_DESKTOP_IMAGE=hyperbot-desktop:local pnpm start
 ```
 
-Grant access only to trusted Bots. **`computer_use` runs Python inside the Bot's desktop** and can access its files and signed-in applications. The desktop starts the [official MCP server](https://github.com/openJiuwen-ai/computer-use) over stdio on first use. It needs no model API key. To use Jiuwen alone for agent input, leave `computer_input` and `computer_browser_input` disabled.
+The desktop image sets `--no-sandbox`, `--disable-dev-shm-usage` and `--force-renderer-accessibility=complete` for Chromium through `/etc/chromium.d/hyperbot-container`, so Chromium starts from any entry point inside the restricted container and exposes its accessibility tree.
+
+Grant access only to trusted Bots. **`computer_use` runs Python inside the Bot's desktop** and can access its files and signed-in applications. The desktop starts the [official MCP server](https://github.com/openJiuwen-ai/computer-use) over stdio on first use. It needs no model API key.
 
 ```js
 for (const name of ["computer_use", "computer_use_reset", "computer_request_takeover"]) {
@@ -67,10 +67,10 @@ Jiuwen defaults to both views for `computer.read()` and the accessibility tree f
 
 Variables and UI handles persist across calls within one run attempt on the same live desktop. Call `computer_use_reset` with `{}` to discard them. [Human takeover](#human-takeover) resets the MCP session before granting control. After handback, read the current UI again. A reset does not undo actions or clear the desktop volume.
 
-The extension reads a [snapshot of the official tool catalog](../examples/jiuwen-cua.tools.json) so the host can advertise tools before waking a desktop. It passes the upstream descriptions and input schemas to the model unchanged. To refresh after changing `JIUWEN_COMPUTER_USE_REV`, build the new image, run the command below and review the diff before upgrading. The live desktop test compares this file with the server's `tools/list` response.
+The host keeps a snapshot of the official tool catalog in `packages/execution/src/jiuwen-cua.ts` so it can advertise tools before waking a desktop. It passes the upstream descriptions and input schemas to the model unchanged. To refresh after changing `JIUWEN_COMPUTER_USE_REV`, build the new image, run the command below and review the diff before upgrading. The live desktop test compares the built-in catalog with the server's `tools/list` response.
 
 ```sh
-docker run --rm --entrypoint /usr/local/bin/hyperbot-desktop-mcp hyperbot-desktop:jiuwen catalog > examples/jiuwen-cua.tools.json
+docker run --rm --entrypoint /usr/local/bin/hyperbot-desktop-mcp hyperbot-desktop:local catalog
 ```
 
 ### Optional Computer Shell

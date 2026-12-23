@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Artifact, ComputerInput } from "@hyperbot/contracts";
-import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopBrowserCommand, type DesktopMcpRequest, type ComputerShellRequest } from "@hyperbot/core";
-import { desktopMcpTimeoutMs, maxDesktopMcpBytes, parseDesktopMcp, DesktopExportError, desktopHeight, desktopIdPattern, desktopRevision, desktopShellTimeoutMs, desktopWidth, maxComputerFrameBytes, maxDesktopBrowserBytes,
-  maxDesktopShellBytes, maxDesktopWindowBytes, parseShellCommand, validComputerFrame } from "@hyperbot/computer-protocol";
+import { maxDesktopArtifactBytes, type ComputerBackend, type DesktopMcpRequest, type ComputerShellRequest } from "@hyperbot/core";
+import { desktopMcpTimeoutMs, maxDesktopMcpBytes, parseDesktopMcp, DesktopExportError, desktopHeight, desktopIdPattern, desktopRevision, desktopShellTimeoutMs, desktopWidth, maxComputerFrameBytes,
+  maxDesktopShellBytes, parseShellCommand, validComputerFrame } from "@hyperbot/computer-protocol";
 
 const label = "org.hyperbot.computer-id";
 const controller = "/usr/local/bin/hyperbot-desktop-control";
@@ -178,14 +178,6 @@ export class DockerComputerBackend implements ComputerBackend {
     return result.toString("utf8");
   }
 
-  async readWindow(id: string, application: string | null, signal?: AbortSignal): Promise<string> {
-    signal?.throwIfAborted();
-    const result = await this.command(["exec", "-i", desktopContainerName(id), "timeout", "--kill-after=1", "9",
-      controller, "read-window"], { timeout: 13_000, maxOutput: maxDesktopWindowBytes, input: JSON.stringify(application) });
-    signal?.throwIfAborted();
-    return result.toString("utf8").trimEnd();
-  }
-
   async input(id: string, action: ComputerInput, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     // Wait for the bounded in-container command before releasing the input gate.
@@ -218,14 +210,6 @@ export class DockerComputerBackend implements ComputerBackend {
         await this.command(["exec", name, "rm", "-f", "--", marker], { timeout: 5000 }).catch(() => {});
       }
     }
-  }
-
-  async browser(id: string, action: DesktopBrowserCommand, signal?: AbortSignal): Promise<string> {
-    signal?.throwIfAborted();
-    const result = await this.command(["exec", "-i", desktopContainerName(id), "timeout", "--kill-after=1", "12",
-      controller, "browser"], { timeout: 15_000, maxOutput: maxDesktopBrowserBytes, input: JSON.stringify(action) });
-    signal?.throwIfAborted();
-    return result.toString("utf8").trimEnd();
   }
 
   async fillLogin(id: string, request: import("@hyperbot/core").DesktopLogin, signal: AbortSignal) {

@@ -501,10 +501,8 @@ export class Queue {
       if (notes.size >= 5) notes.delete([...notes.keys()].at(-1)!);
       notes.set(preference, "owner-preference");
     }
-    const textOnly = (model?.acceptsImages ?? this.runtime.acceptsImages?.(run.workerId)) === false;
     const offers = this.runtime.resume ? this.currentTools(run)
-      .filter(({ definition }) => (!textOnly || definition.name !== "computer_view")
-        && (!teamDraft || this.store.teamDraftToolAllowed(run.id, definition.name, definition.effect))) : [];
+      .filter(({ definition }) => !teamDraft || this.store.teamDraftToolAllowed(run.id, definition.name, definition.effect)) : [];
     const tools = offers.map(({ definition }) => definition);
     const reference = hosted?.toolCatalog;
     if (reference) this.requireCatalogWorker(run);

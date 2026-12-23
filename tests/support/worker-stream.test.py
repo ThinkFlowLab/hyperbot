@@ -272,7 +272,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                          ([0, 1], [["运动", "休闲", "health", "hobby"], []]))
 
     def test_static_prompt_and_gated_turn_context(self):
-        names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_view",
+        names = ["search_bot_memory", "search_sessions", "read_skill", "delegate", "computer_use",
                  "sandbox_bash", "spawn_agent", "read_artifact"]
         def prompt(group=False, extra=(), enabled=names, **options):
             request = worker.ExecutionRequest(protocol=1, runId="fixture", input="hello", memories=[], history=[],

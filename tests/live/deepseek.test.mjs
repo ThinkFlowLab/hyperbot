@@ -47,10 +47,10 @@ test("DeepSeek reads a Bot's Computer through the private channel without starti
   const reads = new Set();
   const desktop = { width: 1024, height: 768, async running() { return [...running]; },
     async start(id) { running.add(id); }, async stop(id) { running.delete(id); },
-    async input() {}, async clearClipboard() {}, async readWindow(id) {
+    async input() {}, async clearClipboard() {}, async computerUse(id) {
       assert(running.has(id));
       reads.add(id);
-      return `The visible reference code is ${marker}.`;
+      return JSON.stringify({ content: `The visible reference code is ${marker}.` });
     },
   };
   const issues = [];
@@ -63,9 +63,9 @@ test("DeepSeek reads a Bot's Computer through the private channel without starti
   assert.equal(Object.getPrototypeOf(embedded.store), null);
   const bot = embedded.store.createBot("Embedded acceptance Bot", "Read the reference code from your own Computer. Follow the requested output format.");
   const other = embedded.store.createBot("Other Bot", "Use your own Computer.");
-  embedded.store.setBotTool(bot.id, "computer_read_window", true);
+  embedded.store.setBotTool(bot.id, "computer_use", true);
   const { run } = embedded.store.enqueue(bot.id, null,
-    "Call computer_read_window and return only the reference code shown in the window.", randomUUID());
+    "Call computer_use with the code app = computer.app(0); app.read(view='tree') and return only the reference code shown in the window.", randomUUID());
   embedded.queue.wake();
   const deadline = AbortSignal.timeout(50_000);
   let result = embedded.store.getRun(run.id);

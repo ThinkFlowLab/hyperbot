@@ -105,7 +105,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     </form>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden>
     <div class="panel-heading"><h3>Tools</h3><small class="muted">Changes save automatically</small></div>
-    ${!tools.some(t => t.name === "computer_view") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
+    ${!tools.some(t => t.name === "computer_use") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
     ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
       ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
     <div class="tools-search">
@@ -389,8 +389,7 @@ function memoryHistory(revisions: MemoryRevision[], user: LocalUser) {
 
 export function toolTitle(tool: string) {
   const names: Record<string, string> = {
-    computer_view: "View computer screen", computer_input: "Control the computer", computer_request_takeover: "Request human takeover",
-    computer_read_window: "Read the active window", computer_browser_read: "List browser tabs", computer_browser_input: "Control the browser",
+    computer_use: "Use the Bot computer", computer_use_reset: "Reset computer session", computer_request_takeover: "Request human takeover",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
     ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
     web_search: "Search the web", fetch_webpage: "Read public webpages", schedule_follow_up: "Schedule a follow-up",

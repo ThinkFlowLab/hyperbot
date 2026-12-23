@@ -390,18 +390,9 @@ export interface ResultPublisher {
   publish(publication: Readonly<ResultPublication>, commit: () => string): string;
 }
 
-export const desktopBrowserRoles = ["button", "link", "checkbox", "radio", "tab", "menuitem", "option"] as const;
-export type DesktopBrowserRole = typeof desktopBrowserRoles[number];
-export type DesktopBrowserCommand =
-  | { operation: "tabs" }
-  | { operation: "inspect"; tab_id: string }
-  | { operation: "open"; url: string }
-  | { operation: "click"; tab_id: string; expected_url: string; name: string; role: DesktopBrowserRole }
-  | { operation: "fill"; tab_id: string; expected_url: string; name: string; text: string };
-
 export type ComputerShellRequest = { runId: string; command: string };
 
-/** Host-only dispatch. Never include a resolved value in DesktopBrowserCommand. */
+/** Host-only dispatch. Never include a resolved value in model-visible tool parameters. */
 export interface DesktopLogin {
   tab_id: string; expected_url: string; origin: string; name: string;
   field: "password" | "username"; value: string;
@@ -434,8 +425,6 @@ export interface ComputerBackend {
   /** Remove the isolated container, network and persistent home. */
   erase?(id: string): Promise<void>;
   snapshot(id: string, signal?: AbortSignal): Promise<Uint8Array>;
-  readWindow?(id: string, application: string | null, signal?: AbortSignal): Promise<string>;
-  browser?(id: string, action: DesktopBrowserCommand, signal?: AbortSignal): Promise<string>;
   input(id: string, action: ComputerInput, signal?: AbortSignal): Promise<void>;
   clearClipboard(id: string): Promise<void>;
   exportFile?(id: string, path: string, signal?: AbortSignal): Promise<Uint8Array>;
