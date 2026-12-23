@@ -64,6 +64,8 @@ export function openDesktop(target: Target, returned: () => void) {
   let reading: AbortController | undefined;
   let lastWheel = 0;
   let busy = false;
+  let streamActive = false;
+  let streamFallback = false;
 
   function heldLease() {
     const lease = leases.get(target.botId);
@@ -85,6 +87,7 @@ export function openDesktop(target: Target, returned: () => void) {
   }
 
   function hideFrame(message: string) {
+    streamActive = false;
     frameLease = undefined;
     screen.hidden = true;
     screen.removeAttribute("src");
@@ -92,6 +95,33 @@ export function openDesktop(target: Target, returned: () => void) {
     empty.hidden = false;
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = undefined;
+  }
+
+  function startStream(viewingLease: ActiveLease | undefined) {
+    const streamUrl = path + "/stream" + query;
+    if (streamActive && screen.getAttribute("src") === streamUrl) {
+      frameLease = viewingLease;
+      render();
+      return;
+    }
+    if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = undefined; }
+    streamActive = true;
+    screen.onload = () => {
+      if (!streamActive || controller.signal.aborted || !navigator.onLine) return;
+      screen.hidden = false;
+      empty.hidden = true;
+      frameLease = localLease();
+      render();
+    };
+    screen.onerror = () => {
+      if (!streamActive) return;
+      streamActive = false;
+      streamFallback = true;
+      screen.removeAttribute("src");
+      if (!controller.signal.aborted && navigator.onLine) void poll();
+    };
+    screen.setAttribute("src", streamUrl);
+    frameLease = viewingLease;
   }
 
   function render() {
@@ -152,18 +182,22 @@ export function openDesktop(target: Target, returned: () => void) {
       render();
       const viewingLease = localLease();
       if (["ready", "agent", "takeover"].includes(computer.state) && (!computer.requiresLeaseForFrame || viewingLease)) {
-        const frame = await request(`${path}/frame${query}`, { signal,
-          headers: viewingLease ? { "x-hyperbot-computer-lease": viewingLease.token } : undefined });
-        const blob = await frame.blob();
-        if (signal.aborted || !navigator.onLine || localLease() !== viewingLease) return;
-        const next = URL.createObjectURL(blob);
-        screen.src = next;
-        screen.hidden = false;
-        empty.hidden = true;
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = next;
-        frameLease = viewingLease;
-        render();
+        if (!computer.requiresLeaseForFrame && !streamFallback) {
+          startStream(viewingLease);
+        } else {
+          const frame = await request(`${path}/frame${query}`, { signal,
+            headers: viewingLease ? { "x-hyperbot-computer-lease": viewingLease.token } : undefined });
+          const blob = await frame.blob();
+          if (signal.aborted || !navigator.onLine || localLease() !== viewingLease) return;
+          const next = URL.createObjectURL(blob);
+          screen.src = next;
+          screen.hidden = false;
+          empty.hidden = true;
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+          objectUrl = next;
+          frameLease = viewingLease;
+          render();
+        }
       }
     } catch (error) {
       if (signal.aborted) return;
@@ -195,7 +229,7 @@ export function openDesktop(target: Target, returned: () => void) {
       if (leaseUnavailable(error)) forget(lease);
       if (!controller.signal.aborted) { render(); noticeError(error); }
       return false;
-    } finally { void poll(); }
+    } finally { if (!streamActive) void poll(); }
   }
 
   if (target.inspect && !target.runId) {
@@ -254,7 +288,7 @@ export function openDesktop(target: Target, returned: () => void) {
   screen.addEventListener("wheel", (event) => {
     if (!frameInputLease()) return;
     event.preventDefault();
-    if (Date.now() - lastWheel < 150) return;
+    if (Date.now() - lastWheel < 50) return;
     lastWheel = Date.now();
     void input({ type: "scroll", amount: Math.min(8, Math.max(1, Math.round(Math.abs(event.deltaY) / 45))),
       direction: event.deltaY < 0 ? "up" : "down" });
@@ -310,6 +344,8 @@ export function openDesktop(target: Target, returned: () => void) {
     render();
   }
   function close() {
+    streamActive = false;
+    screen.removeAttribute("src");
     controller.abort();
     reading?.abort();
     clearInterval(timer);
