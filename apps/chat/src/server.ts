@@ -90,8 +90,10 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return { text: last?.text.slice(0, 160) ?? "" };
   });
   app.get<Id>("/api/sidebar/group/:id", async ({ params, localClient: client }) => {
-    const last = (await client.groupChat(params.id)).messages.at(-1);
-    return { text: last?.text.slice(0, 160) ?? "" };
+    const [page, members] = await Promise.all([
+      client.groupChat(params.id), client.listGroupMembers(params.id).catch(() => []),
+    ]);
+    return { text: page.messages.at(-1)?.text.slice(0, 160) ?? "", members: members.slice(0, 4) };
   });
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);

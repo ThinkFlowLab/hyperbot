@@ -1060,3 +1060,15 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
   content: attr(data-preview); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: .79rem; line-height: 1.45; color: var(--muted); font-weight: 400;
 }
+
+.nav-item > .avatar.group.collage {
+  border-radius: 7px; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 12px;
+  padding: 1px; gap: 1px; align-content: center; background: var(--paper);
+}
+.nav-item .collage > .avatar { width: 12px; height: 12px; grid-column: span 2; }
+.nav-item .collage > .avatar.user { font-size: .5rem; }
+.nav-item .collage > :first-child:nth-last-child(3) { grid-column: 2 / span 2; }
+.layout .nav-item .avatar.bot.mint:not(:has(img)) { border-radius: 30%; }
+.layout .nav-item .avatar.bot.amber:not(:has(img)) { border-radius: 50% 50% 25% 25%; }
+.layout .nav-item .avatar.bot.sky:not(:has(img)) { border-radius: 25% 50% 50%; }
+.layout .nav-item .avatar.bot.rose:not(:has(img)) { border-radius: 50% 30%; }

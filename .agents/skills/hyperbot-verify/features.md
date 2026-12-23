@@ -12,6 +12,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Sidebar previews | `HYPERBOT_BROWSER_CASE=93- node --test apps/chat/test/scenarios.test.mjs` | Check draft priority, latest reply after reload and truncation in groups. |
 | Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check pinned order, section persistence, restoring hidden items via search and unavailable storage. |
 | Compact header | `HYPERBOT_BROWSER_CASE="07-|09-|47-|71-|95-" node --test apps/chat/test/scenarios.test.mjs` | Check search focus, creation with omitted groups and mobile navigation. |
+| Group sidebar avatars | `HYPERBOT_BROWSER_CASE="48-|49-|96-" node --test apps/chat/test/scenarios.test.mjs` | Check member faces, theme stability and fallback after removals. |
 | Permission providers | `node --test tests/{mcp,mcp-lifecycle,approval-review,run-hooks}.test.mjs` | Check scope, mounted providers and omission of private details. |
 | Standing permissions | `node --test tests/permissions.test.mjs` | Owner, scope, redaction and revocation. |
 | Local project key | `node --test tests/full-local.test.mjs` and Chat cases 52 and 88 | Check session and scope, owner-only permissions, validation, immediate activation, failed rotation, persistence and no key in responses. |
