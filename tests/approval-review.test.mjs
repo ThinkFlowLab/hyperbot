@@ -1,3 +1,4 @@
+import { approvalPlans } from "../packages/core/dist/index.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -32,7 +33,7 @@ async function setup(t, enabled = true) {
     const id = store.tools.calls(store.tools.pause(run.id))[0].id;
     return () => store.actions.get(id);
   }
-  return { store, entries, inputs, model, park, host };
+  return { store, entries, inputs, model, park, host, scope: { botId: bot.id, userId: localAdmin.userId, appId: null } };
 }
 
 for (const [name, params, enabled, expected] of [["unit", {}, false, "pending"], ["unit", {}, true, "approved"],
@@ -60,7 +61,7 @@ test("a late allow loses to the human denial exactly once", async t => {
   gate.resolve("allow");
   await setImmediate();
   assert.equal(action().status, "denied");
-  assert.deepEqual(entries, [{ actionId: action().id, outcome: "superseded" }]);
+  assert.deepEqual(entries, [{ actionId: action().id, outcome: "superseded", source: "superseded" }]);
   assert.equal(store.actions.events(localAdmin.userId, cursor, () => true).events.length, 1);
 });
 
@@ -70,5 +71,46 @@ test("disposal cancels pending review without affecting manual approval", async 
   const action = park("unit");
   await host.close();
   assert.equal(action().status, "pending");
-  assert.deepEqual(entries, [{ actionId: action().id, outcome: "cancelled" }]);
+  assert.deepEqual(entries, [{ actionId: action().id, outcome: "cancelled", source: "manual" }]);
+});
+
+for (const variant of ["allow", "ask", "revoke", "changed", "critical", "in-flight"]) {
+  test("scoped owner review: " + variant, async t => {
+    const { store, entries, inputs, park, host, scope } = await setup(t);
+    const policy = store.approvalRules;
+    policy.setMode(scope, "manual");
+    const first = park("unit");
+    assert.equal(first().status, "pending");
+    const plans = host.require(approvalPlans);
+    const descriptor = plans.match(first().id);
+    assert.deepEqual(Object.keys(descriptor).sort(), ["fingerprint", "operation", "risk", "tool"]);
+    assert.equal(entries[0].source, "manual");
+    const allow = policy.add(scope, { ...descriptor, effect: "never_ask" });
+    if (variant === "ask") {
+      policy.setMode(scope, "auto_review");
+      policy.add(scope, { ...descriptor, effect: "ask_first" });
+    }
+    if (variant === "revoke") {
+      policy.setMode(scope, "auto_review");
+      assert(policy.remove(scope, allow.id));
+    }
+    const second = park(variant === "critical" ? "danger" : "unit", variant === "changed" ? { flag: true } : {});
+    if (variant === "in-flight") assert(policy.remove(scope, allow.id));
+    await setImmediate();
+    assert.equal(inputs.length, 0);
+    assert.equal(second().status, variant === "allow" ? "approved" : variant === "critical" ? "denied" : "pending");
+    assert.equal(entries[1].source, variant === "allow" ? "rule:never_ask" : variant === "critical" ? "deny" : "manual");
+    if (variant === "in-flight") assert.equal(entries[1].outcome, "stale-context");
+    if (variant !== "ask" && variant !== "revoke" && variant !== "in-flight") assert.equal(plans.match(second().id), undefined);
+  });
+}
+
+test("switching to manual invalidates an in-flight model verdict", async t => {
+  const { store, entries, inputs, park, scope } = await setup(t);
+  const action = park("unit");
+  store.approvalRules.setMode(scope, "manual");
+  await setImmediate();
+  assert.equal(action().status, "pending");
+  assert.equal(inputs.length, 1);
+  assert.equal(entries[0].outcome, "stale-context");
 });

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { approvalPlans } from "@hyperbot/core";
 import { isDeepStrictEqual } from "node:util";
 import type { ActionRequest } from "@hyperbot/contracts";
 import { persistenceServices } from "@hyperbot/persistence/ports";
@@ -7,15 +9,16 @@ import { reviewLocal, type LocalReview, type ReviewModel, type ReviewOutcome } f
 type Rule = { tool: string } & ({ risk: "critical" | "high" } | (LocalReview & {
   botId: string; version: string; binding?: string; parameters: Record<string, unknown>;
 }));
+type Source = "manual" | "rule:never_ask" | "auto_review" | "deny" | "superseded";
 type Options = {
   rules: readonly Rule[];
   current: () => ReviewModel;
-  audit: (entry: { actionId: string; outcome: ReviewOutcome | "superseded" }) => void;
+  audit: (entry: { actionId: string; source: Source; outcome: ReviewOutcome | "superseded" }) => void;
 };
 
 export function approvalReviewer(options: Options): HyperbotPlugin {
   const rules = structuredClone(options.rules);
-  return { id: "approval-review", version: "1", requires: [persistenceServices.store], activate(host) {
+  return { id: "approval-review", version: "1", requires: [persistenceServices.store], provides: [approvalPlans], activate(host) {
     const store = host.require(persistenceServices.store);
     const control = new AbortController();
     const tasks = new Set<Promise<void>>();
@@ -27,37 +30,55 @@ export function approvalReviewer(options: Options): HyperbotPlugin {
     });
     host.onDispose(async () => { unsubscribe(); control.abort(); await Promise.all(tasks); });
 
+    function plan(action: ActionRequest) {
+      const scope = store.toolScope(action.runId);
+      if (!scope || scope.groupId || scope.triggerSource || scope.hostExecution || scope.appId
+        || !store.access.isHuman(scope.userId) || !store.ownsBot(scope.botId, scope.userId)
+        || action.connectionId || action.inputArtifact || action.kind !== "approval" || action.botId !== scope.botId
+        || store.specialist(action.runId) || store.isTeamDraft(action.runId)) return;
+      const matching = rules.filter(rule => rule.tool === action.toolName);
+      const rule = matching[0];
+      if (matching.length !== 1 || !("operation" in rule) || !["low", "medium"].includes(rule.risk)) return;
+      const pause = store.tools.pause(action.runId);
+      const call = pause && store.tools.calls(pause).find(item => item.id === action.id);
+      if (call?.effect !== "write" || call.hostApproval || rule.botId !== scope.botId || call.version !== rule.version
+        || (call.binding ?? undefined) !== rule.binding || !isDeepStrictEqual(action.parameters, rule.parameters)) return;
+      const fingerprint = createHash("sha256").update(JSON.stringify(rule)).digest("hex");
+      const { tool, operation, risk } = rule;
+      const { mode, rules: saved } = store.approvalRules.read({ botId: scope.botId, userId: scope.userId, appId: null });
+      const matches = saved.filter(item => item.tool === tool && item.fingerprint === fingerprint);
+      const allow = matches.find(item => item.effect === "never_ask");
+      const source = matches.some(item => item.effect === "ask_first") ? "manual" : allow ? "rule:never_ask"
+        : mode === "manual" ? "manual" : "auto_review";
+      return { rule, source, grant: allow?.id, descriptor: { tool, operation, risk, fingerprint } } as const;
+    }
+    host.provide(approvalPlans, { match(id) {
+      const action = store.actions.get(id);
+      if (action?.status === "pending" && Date.parse(action.expiresAt) > Date.now() && store.canExecute(action.runId)) {
+        return plan(action)?.descriptor;
+      }
+    } });
+
     async function review(action: ActionRequest) {
       let outcome: ReviewOutcome | "superseded" = "manual";
+      let source: Source = "manual";
       try {
-        const eligible = () => {
-          const scope = store.toolScope(action.runId);
-          return scope && !scope.groupId && !scope.triggerSource && !scope.hostExecution && !scope.appId
-            && store.access.isHuman(scope.userId) && store.ownsBot(scope.botId, scope.userId)
-            && !action.connectionId && !store.specialist(action.runId) && !store.isTeamDraft(action.runId);
-        };
-        const matching = rules.filter(rule => rule.tool === action.toolName);
-        if (matching.some(rule => rule.risk === "critical")) outcome = "deny";
-        else if (matching.length === 1 && eligible()) {
-          const rule = matching[0];
-          const pause = store.tools.pause(action.runId);
-          const call = pause && store.tools.calls(pause).find(item => item.id === action.id);
-          if ("operation" in rule && call?.effect === "write" && !call.hostApproval && rule.botId === action.botId && call?.version === rule.version
-            && (call.binding ?? undefined) === rule.binding && isDeepStrictEqual(action.parameters, rule.parameters)) {
-            outcome = await reviewLocal(rule, options.current, control.signal);
-          }
+        const critical = rules.some(rule => rule.tool === action.toolName && rule.risk === "critical");
+        const selected = critical ? undefined : plan(action);
+        if (critical) outcome = "deny";
+        else if (selected && selected.source !== "manual") {
+          source = selected.source;
+          const grant: ReviewModel = { revision: selected.grant ?? "", evaluate: async () => "allow" };
+          outcome = await reviewLocal(selected.rule, selected.grant ? () => grant : options.current, control.signal);
         }
-        const current = store.actions.get(action.id);
-        if (control.signal.aborted || !current || current.status === "expired") outcome = "cancelled";
-        else if (current.status !== "pending") outcome = "superseded";
-        else if (Date.parse(current.expiresAt) <= Date.now() || !store.canExecute(action.runId)) outcome = "cancelled";
-        else if (outcome === "approve" && !eligible()) outcome = "stale-context";
+        if (control.signal.aborted) outcome = "cancelled";
         else if (outcome === "approve" || outcome === "deny") {
-          const result = store.resolveAction(current, { decision: outcome });
-          if (result.resolvedBy || result.resolution?.decision !== outcome) outcome = "superseded";
+          outcome = store.settleReview(action, outcome, () => critical || isDeepStrictEqual(selected, plan(action)));
         }
       } catch { outcome = "manual"; }
-      try { options.audit({ actionId: action.id, outcome }); } catch { /* The audit sink cannot change a settlement. */ }
+      if (outcome === "superseded" || outcome === "deny") source = outcome;
+      else if (outcome !== "approve") source = "manual";
+      try { options.audit({ actionId: action.id, outcome, source }); } catch { /* The audit sink cannot change a settlement. */ }
     }
   } };
 }
