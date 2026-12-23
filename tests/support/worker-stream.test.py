@@ -162,6 +162,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         import memory_extraction as capture
 
         model = AsyncMock()
+        model.failure_reported = True
         connection = SimpleNamespace(baseUrl="https://api-4-agent-ci-infra.llmbots.co/v1", apiKey="fixture")
         request = SimpleNamespace(statements=["I prefer tea.", "I read French.", "I use metric units."],
                                   usageHost=SimpleNamespace(modelConnection=connection))
@@ -170,6 +171,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         async def helper(config, options, grant):
             self.assertIs(grant, request.usageHost)
             self.assertEqual(options.model_dump()["thinking"], {"type": "disabled"})
+            self.assertEqual(config.timeout, 12)
             yield model
 
         def reply(content, reason="stop"):
@@ -178,6 +180,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         ok = reply('{"user_profile":["[HX-1]", "[HX-2]", "[HX-3]"]}')
         truncated = reply('{"user_profile":["[HX-2]"]}', "length")
         for responses, expected in [
+            ([TimeoutError(), ok], [0, 1, 2]),
+            ([TimeoutError(), capture.HelperBudgetDenied()], []),
             ([reply('{"user_profile":["用户喜欢茶。"]}'), ok], [0, 1, 2]),
             ([reply('{"user_profile":["[HX-8]"]}'), ok], [0, 1, 2]),
             ([reply('{"user_profile":["[HX-1] [HX-2]"]}'), ok], [0, 1, 2]),
@@ -198,6 +202,25 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(indices, expected)
             self.assertEqual(model.invoke.await_count, len(responses))
 
+        for responses, failure in [
+            ([TimeoutError(), TimeoutError()], TimeoutError),
+            ([reply(""), TimeoutError()], TimeoutError),
+            ([RuntimeError("not a timeout")], RuntimeError),
+            ([asyncio.CancelledError()], asyncio.CancelledError),
+        ]:
+            model.invoke.reset_mock()
+            model.invoke.side_effect = responses
+            with patch.object(capture, "helper_model", helper), self.assertRaises(failure):
+                await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
+            self.assertEqual(model.invoke.await_count, len(responses))
+
+        model.failure_reported = False
+        model.invoke.reset_mock()
+        model.invoke.side_effect = [TimeoutError("host")]
+        with patch.object(capture, "helper_model", helper), self.assertRaises(TimeoutError):
+            await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
+        self.assertEqual(model.invoke.await_count, 1)
+
         for second, expected_tags in [
             (reply('{"user_profile":["[HX-2] ｜ language ｜ reading", "[HX-1] | drinks"]}'), ["language", "reading"]),
             (reply('{"user_profile":["[HX-1] | other"]}'), []),
@@ -211,6 +234,21 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result, ([1, 2], [[], expected_tags, []]))
             self.assertEqual(model.invoke.await_count, 2)
             self.assertIn("bare marker", model.invoke.call_args.kwargs["messages"][0]["content"])
+
+    async def test_helper_timeout_requires_a_confirmed_usage_receipt_before_retry(self):
+        from model_budget import MeteredModel
+        from unittest.mock import AsyncMock
+
+        budget = AsyncMock()
+        model = MeteredModel(ModelClientConfig(client_provider="OpenAI", api_key="fixture", api_base="https://model.invalid"),
+                             ModelRequestConfig(model_name="fixture"), budget)
+        with patch.object(Model, "invoke", side_effect=TimeoutError()):
+            for steps, confirmed in [([True, None], True), ([TimeoutError()], False),
+                                     ([True, TimeoutError()], False)]:
+                budget.call.side_effect = steps
+                with self.assertRaises(TimeoutError):
+                    await model.invoke(messages=[])
+                self.assertIs(model.failure_reported, confirmed)
 
     def test_profile_terms_accept_wide_pipes_without_weakening_marker_and_term_limits(self):
         from memory_extraction import profile_indices

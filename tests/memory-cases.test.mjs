@@ -189,3 +189,25 @@ test("an expired evaluation frees the only Worker slot for the next question", {
   const next = await client.sendMessage(chat.id, "Continue now", crypto.randomUUID());
   assert.equal((await awaitMemoryRun(client, next, deadlines, AbortSignal.timeout(12000))).state, "succeeded");
 });
+
+test("a stalled memory provider can recover within one Worker extraction deadline", { timeout: 60000 }, async t => {
+  const { spawnWorker } = await import("./support/process.mjs");
+  const { startFakeModel, modelReply } = await import("./support/openai.mjs");
+  const { WorkerRuntime } = await import("../packages/agent-core/dist/worker-runtime.js");
+  let calls = 0;
+  const closed = Promise.withResolvers();
+  const model = await startFakeModel(t, (body, response) => {
+    if (++calls === 1) {
+      response.once("close", closed.resolve);
+      return;
+    }
+    modelReply(response, body, { role: "assistant", content: '{"user_profile":["[HX-1] | drink | tea"]}' },
+      { id: "tea", model: "fixture" });
+  });
+  const token = crypto.randomUUID();
+  const worker = await spawnWorker(t, token, { name: "fixture", url: model.url, key: "fixture" });
+  const runtime = new WorkerRuntime(new URL(worker.address), token);
+  assert.deepEqual(await runtime.extractMemory(["I prefer tea."], AbortSignal.timeout(39000)), [0]);
+  await closed.promise;
+  assert.equal(calls, 2);
+});

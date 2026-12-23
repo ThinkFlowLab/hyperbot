@@ -19,10 +19,12 @@ class MeteredModel(Model):
         self.budget = budget
         self.denied = False
         self.failed = False
+        self.failure_reported = False
         self.summary_prefix = None
         self.admission_options = admission_options or {}
 
     async def invoke(self, *args, **kwargs):
+        self.failure_reported = False
         call_id = f"mc_{uuid4().hex}"
         if self.denied or not await self.budget.call("admit", modelCallId=call_id, **self.admission_options):
             self.denied = True
@@ -39,6 +41,7 @@ class MeteredModel(Model):
         except Exception:
             self.failed = True
             await self.report(call_id, ModelUsage(status="unknown", reason="model call failed"))
+            self.failure_reported = True
             raise
         metadata = response.usage_metadata
         if metadata is None or metadata.input_tokens is None or metadata.output_tokens is None:
