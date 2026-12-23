@@ -1,3 +1,4 @@
+import { bindImport, importForm } from "./memory-import.js";
 import { connectorActionName } from "@hyperbot/local-app/actions";
 import { locationForm, bindLocation } from "./location.js";
 import type { SavedLocation, OwnerMemory, AppConnection, Bot, BotModelCatalog, BotTool, ConnectionGrant, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, Group, LocalUser, Memory,
@@ -142,6 +143,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         <button type="button" data-memory-history="${h(item.id)}" aria-expanded="false"
           aria-controls="memory-history-${h(item.id)}">Revision history</button></div>
         <div id="memory-history-${h(item.id)}" data-memory-revisions hidden></div></li>`).join("")}</ul>` : `<p class="panel-empty">No saved memories yet.${capture ? `<span id="capture-hint" ${capture.enabled ? "hidden" : ""}> Automatic capture is off.</span>` : ""}</p>`}
+    ${importForm}
     <details id="memory-editor" ${editing ? "open" : ""}><summary>${editing ? "Edit note" : "+ Add memory"}</summary>
     <form id="memory-form">
       ${editing ? `<p class="muted">Current note · v${editing.version} ${h(describe(editing))}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
@@ -169,6 +171,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     </section>` : ""}</div>`);
   const view = $("[data-bot-settings]", dialog);
   bindPanelTabs(view, initialPanel);
+  if (memoryEnabled) bindImport(view, path, reopen);
   const editor = view.querySelector<HTMLDetailsElement>("#memory-editor");
   if (editor) editor.ontoggle = () => {
     if (editor.open && !editing) editor.scrollIntoView({ block: "start" });
