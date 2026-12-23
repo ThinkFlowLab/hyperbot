@@ -118,7 +118,10 @@ export class Link {
       }
       this.#abort.signal.throwIfAborted();
       this.#db.prepare("UPDATE incoming SET run=NULL WHERE id=?").run(id);
-    } catch (error) { failure ??= error; }
+    } catch (error) {
+      this.#abort.signal.throwIfAborted();
+      failure ??= error;
+    }
     if (failure) throw failure;
   }
 }
