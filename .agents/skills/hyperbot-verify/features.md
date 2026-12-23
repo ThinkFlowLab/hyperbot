@@ -31,6 +31,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Agent Core upgrades | In L3, set `HYPERBOT_PREVIOUS_PYTHON` to the base interpreter and `HYPERBOT_TEST_PYTHON` to the candidate for the handoff, approval and goal restart tests. | Resume previous checkpoints with current grants and reject changed publications. |
 | Check controls | `node --test apps/chat/test/schedule-checks.test.mjs` | On mobile, preview, confirm, save and remove a check without running the Bot. |
 | Schedule check API | `node --test tests/schedule-check-api.test.mjs` | Measure model calls and conversation history before and after a wake. |
+| Opening delivery | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test --test-name-pattern="an application group answers" apps/chat/test/chat.test.mjs` | Check bounded reasoning, a complete single-line preview and no duplicate call. |
 | Silent schedules | `node --test tests/{schedule-monitor,schedules,sqlite-baseline}.test.mjs` | Check atomic advancement, restart deduplication, failure pause and a single alert. |
 | Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |
 | CI levels | `python tests/support/redlines.py` and `python tests/support/ci-workloads.test.py` | L1 → L2 → L3 dependencies, no skipped red lines and an independent L4 schedule |
