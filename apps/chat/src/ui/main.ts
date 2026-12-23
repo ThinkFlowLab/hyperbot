@@ -32,6 +32,7 @@ type Thread = Selection & {
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
   messages: Map<string, Message | GroupMessage>; runs: Map<string, Run>; specialists?: Map<string, RunSummary["subagents"]>; source: Map<string, string>;
   artifacts: Map<string, Artifact[]>; pendingDeliveries: Map<string, PendingDelivery[]>; refreshingRuns: Set<string>; before: string | null;
+  invitations: Map<string, string>;
   retryableHandoffs: Set<string>;
   located?: GroupRunContext;
   references: Map<string, ArtifactReference>;
@@ -59,8 +60,8 @@ const pendingBotCreations = new PendingSubmissions("hyperbot.pending-bot-creatio
 const has = (feature: string) => overview.features.includes(feature);
 const canOpenApps = () => has("connection-settings") || has("app-connections");
 const ownedBots = () => overview.bots.filter(({ shared }) => !shared);
-const nameOf = (id: string) => thread?.members.find((member) => member.id === id)?.name
-  ?? overview.bots.find((bot) => bot.id === id)?.name ?? "Bot";
+const nameOf = (id: string, fallback = "Bot") => thread?.members.find((member) => member.id === id)?.name
+  ?? overview.bots.find((bot) => bot.id === id)?.name ?? fallback;
 const draftId = (current: Thread) => current.conversationId ?? current.id;
 const handoffEndedEarly = (run?: Run) => !!run?.parentRunId && (run.state === "failed" || run.state === "interrupted");
 const runAttempt = (run?: Pick<Run, "attempt">) => run?.attempt ?? 0;
@@ -77,6 +78,10 @@ function memberAvatarUrl(current: Thread, id: string) {
 
 function profileChanged(bot: Bot) {
   overview.bots = overview.bots.map((entry) => entry.id === bot.id ? bot : entry);
+  for (const members of groupFaces.values()) {
+    const member = members.find(entry => entry.kind === "bot" && entry.id === bot.id);
+    if (member) Object.assign(member, { name: bot.name, hasAvatar: bot.hasAvatar });
+  }
   drawNav();
   if (thread?.kind !== "bot" || thread.id !== bot.id) return;
   thread.name = bot.name;
@@ -613,7 +618,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
   if (!target) return emptyWorkspace();
   const current: Thread = {
     ...selection, name: target.name, conversations: [], members: [], mentions: new Set(), handoff: "", before: null,
-    messages: new Map(), runs: new Map(), source: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
+    messages: new Map(), runs: new Map(), source: new Map(), invitations: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
     refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     activeSteps: new Map(), liveStepFetching: new Set(),
@@ -1129,7 +1134,9 @@ function loadPage(current: Thread, page: GroupChatPage | ConversationPage, prepe
   const first = current.messages.keys().next().value;
   if (prepend) current.messages = new Map([...page.messages.map((message) => [message.id, message] as const), ...current.messages]);
   else for (const message of page.messages) current.messages.set(message.id, message);
-  for (const { sourceMessageId, run } of page.runs) {
+  for (const entry of page.runs) {
+    const { sourceMessageId, run } = entry;
+    if ("invitationMessageId" in entry && entry.invitationMessageId) current.invitations.set(run.id, entry.invitationMessageId);
     if (!current.runs.has(run.id)) current.runs.set(run.id, run);
     current.source.set(run.id, sourceMessageId);
   }
@@ -1194,6 +1201,7 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       pruneMentions(current);
       drawHeader(current);
       drawMentions(current);
+      drawLog(current);
     } catch { /* Reconnection or reopening the group can refresh the roster. */ }
   }
   function reload() {
@@ -1326,6 +1334,7 @@ function applyGroupEvent(current: Thread, event: Exclude<GroupEvent, { type: "gr
       ...(isDone(run.state) ? {} : { error: null }),
     });
     current.source.set(run.id, event.sourceMessageId);
+    if (event.invitationMessageId) current.invitations.set(run.id, event.invitationMessageId);
     if (isDone(run.state) || run.state === "waiting_user" || run.state === "waiting_child") {
       void refreshArtifacts(current, [run.id]);
       if (isDone(run.state) && run.state !== "succeeded") void refreshGroupRun(current, run.id);
@@ -1560,7 +1569,10 @@ function updateOutputPreview(current: Thread, run: Run) {
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   for (const preview of previews) {
     const text = preview.querySelector<HTMLElement>("[data-stream-output]");
-    if (text) text.innerHTML = renderMarkdown(run.outputPreview ?? "");
+    if (text) {
+      text.innerHTML = renderMarkdown(run.outputPreview ?? "");
+      if (current.kind === "group") highlightMentions(text, current.members);
+    }
     preview.hidden = !run.outputPreview;
   }
   if (nearBottom) log.scrollTop = log.scrollHeight;
@@ -1632,6 +1644,10 @@ function drawLog(current: Thread, forceScroll = false) {
     ${renderGroup(current, located)}</section>` : "";
   log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
     ${recent || conversationStarters(current)}</div>`;
+  if (current.kind === "group") {
+    placeGroupProgress(log, current);
+    highlightMentions(log, current.members);
+  }
   for (const node of log.querySelectorAll<HTMLDetailsElement>("details[data-sources]")) {
     if (expandedSources.has(node.dataset.sources)) node.open = true;
     if (focusedDetails && node.dataset.sources === focusedDetails) {
@@ -1770,6 +1786,49 @@ function renderPrivate(current: Thread) {
   }).join("");
 }
 
+// Move live cards only after rendering them with the original requester's controls.
+// Completed rounds keep their single, expandable Activity summary.
+function placeGroupProgress(log: HTMLElement, current: Thread) {
+  const replies = new Map<string, string>();
+  for (const message of current.messages.values()) {
+    if (message.authorKind === "bot" && message.runId) replies.set(message.runId, message.id);
+  }
+  for (const card of log.querySelectorAll<HTMLElement>(".message-content > .run-card[data-run-id]")) {
+    const id = card.dataset.runId!;
+    const parent = current.runs.get(id)?.parentRunId;
+    const invitation = current.invitations.get(id) ?? (parent && replies.get(parent));
+    const turn = invitation && messageElement(invitation)?.closest(".room-turn");
+    if (turn) turn.append(card);
+  }
+}
+
+function highlightMentions(root: HTMLElement, members: GroupMember[]) {
+  const names = members.filter(m => m.kind === "bot").map(m => m.name.trim()).filter(Boolean)
+    .sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!names.length) return;
+  const pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${names.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
+  const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");
+  for (const block of blocks) {
+    if (!/[@＠]/.test(block.textContent ?? "")) continue;
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) {
+      if (node.parentElement?.closest("a, code, pre, blockquote, .mentioned")) continue;
+      const parts: (string | HTMLElement)[] = [];
+      let start = 0;
+      for (const match of node.data.matchAll(pattern)) {
+        const tag = document.createElement("span");
+        tag.className = "mentioned";
+        tag.textContent = match[0];
+        parts.push(node.data.slice(start, match.index), tag);
+        start = match.index + match[0].length;
+      }
+      if (parts.length) node.replaceWith(...parts, node.data.slice(start));
+    }
+  }
+}
+
 function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage> = current.messages.values()) {
   const byMessage = new Map<string, Run[]>();
   for (const run of current.runs.values()) {
@@ -1792,9 +1851,10 @@ function renderGroup(current: Thread, messages: Iterable<Message | GroupMessage>
       && !current.artifacts.get(run.id)?.length && !current.pendingDeliveries.get(run.id)?.length
       && !run.teamProgress && !inbox.some(item => item.runId === run.id));
     const timestamp = `<time datetime="${h(message.at)}">${time(message.at)}</time>`;
+    const avatarName = message.authorKind === "bot" ? nameOf(message.authorId, message.authorName) : message.authorName;
     const route = runs.length > 1 ? runs.map(run => nameOf(run.botId)).join(" → ") : "";
     return `<article class="turn room-turn"><div class="line ${mine ? "own" : "answer"}">
-      ${mine ? "" : avatar(message.authorName, message.authorKind, memberAvatarUrl(current, message.authorId))}
+      ${mine ? "" : avatar(avatarName, message.authorKind, memberAvatarUrl(current, message.authorId))}
       <div ${messageAnchor(message)}>
         ${mine ? `<span class="sr-only">${h(message.authorName)}</span>` : `<div class="byline"><strong>${h(message.authorName)}</strong>
           ${message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}

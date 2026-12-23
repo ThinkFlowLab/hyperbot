@@ -16,6 +16,10 @@ const signIn = { signedOut: true };
 const narrow = { viewport: { width: 390, height: 844 } };
 const group = { group: true };
 const members = { ...group, members: true };
+function botAppearance(node) {
+  const style = getComputedStyle(node);
+  return [style.borderRadius, style.backgroundColor, getComputedStyle(node, "::before").transform];
+}
 const linked = { connector: true, linked: true };
 const png = { name: "chart.png", mimeType: "image/png", buffer: Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKz0AAAAASUVORK5CYII=", "base64") };
@@ -373,6 +377,8 @@ scenario("38-edit-profile", "Renaming a Bot updates the sheet and navigation", a
 });
 scenario("39-select-model", "A model choice persists on reopening settings", async (page, { sdk, atlas }) => {
   let settings = await setting(page);
+  assert.deepEqual(await settings.locator("[data-pick-avatar] .avatar").evaluate(botAppearance),
+    await button(page, "Atlas").locator(".avatar").evaluate(botAppearance));
   assert(await settings.getByLabel("Upload avatar").isHidden());
   const chooser = page.waitForEvent("filechooser");
   await button(settings, "Change avatar").press("Enter");
@@ -1453,6 +1459,8 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
   await select(page, "Editorial team");
   const panel = await sheet(page, /^Members/, "Group members");
   for (const name of ["Atlas", "Quill"]) {
+    const face = panel.locator(".member-list li").filter({ has: button(page, "Remove " + name) }).locator(".avatar");
+    assert.deepEqual(await face.evaluate(botAppearance), await button(page, name).locator(".avatar").evaluate(botAppearance));
     await button(panel, "Remove " + name).click();
     await panel.getByRole("option", { name }).waitFor({ state: "attached" });
   }

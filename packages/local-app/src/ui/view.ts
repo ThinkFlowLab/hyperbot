@@ -272,7 +272,7 @@ export function noticeError(error: unknown) {
   notice(errorMessage(error));
 }
 
-export function avatar(name: string, kind: "bot" | "user" | "group" = "bot", source?: string) {
+export function avatar(name: string, kind: "bot" | "user" | "group" | "app" = "bot", source?: string) {
   const colors = ["plum", "mint", "amber", "sky", "rose"];
   const index = Array.from(name).reduce((sum, char) => sum + char.codePointAt(0)!, 0) % colors.length;
   const glyph = kind === "group" ? "#" : Array.from(name.trim())[0]?.toUpperCase() ?? "?";
