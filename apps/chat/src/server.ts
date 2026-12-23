@@ -91,8 +91,11 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return { id: last?.id, conversationId: current?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
   });
   app.get<Id>("/api/sidebar/group/:id", async ({ params, localClient: client }) => {
-    const last = (await client.groupChat(params.id)).messages.at(-1);
-    return { id: last?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
+    const [page, members] = await Promise.all([
+      client.groupChat(params.id), client.listGroupMembers(params.id).catch(() => []),
+    ]);
+    const last = page.messages.at(-1);
+    return { id: last?.id, members: members.slice(0, 4), text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
   });
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);

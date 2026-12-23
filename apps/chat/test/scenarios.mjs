@@ -1350,3 +1350,29 @@ scenario("95-compact-navigation", "Search restores focus and Create respects omi
   await page.keyboard.press("Escape");
   assert(await button(page, "Create").evaluate(node => document.activeElement === node));
 }, { disable: "group-chat" });
+
+scenario("96-group-collage", "Visible rows use member faces and stable Bot shapes across color schemes", async page => {
+  const room = button(page, "Editorial team");
+  await room.locator(".collage > .user").waitFor();
+  assert.equal(await room.locator(".collage > .bot").count(), 2);
+  // Read the live nodes in one task. Inbox refresh can replace a locator's
+  // resolved handles between selection and style evaluation.
+  const shapes = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('#nav-items [data-kind="bot"] > .avatar'), node => getComputedStyle(node).borderRadius));
+  const light = await shapes();
+  assert.equal(new Set(light).size, 2);
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "light");
+  const settings = await sheet(page, "Chat settings", "Chat settings");
+  await settings.getByText("Dark", { exact: true }).click();
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "dark");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await shapes(), light);
+  await select(page, "Editorial team");
+  const panel = await sheet(page, /^Members/, "Group members");
+  for (const name of ["Atlas", "Quill"]) {
+    await button(panel, "Remove " + name).click();
+    await panel.getByRole("option", { name }).waitFor({ state: "attached" });
+  }
+  await room.locator(".avatar.group:not(.collage)").waitFor();
+  assert.equal(await room.locator(".avatar.group").innerText(), "#");
+}, members);
