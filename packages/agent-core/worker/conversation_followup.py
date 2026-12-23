@@ -31,20 +31,24 @@ _ACTION_OFFER = re.compile(
 _CONTINUE = re.compile(r"(?:[\s,，。.!！]+)(?:请)?(?:继续(?:吧)?|接着做|go ahead|continue)[\s.!！。]*$", re.I)
 
 
-def accepted_group_question(request, snapshot):
-    """Only ground a short reply in a question from this Bot to the same human."""
-    if (request.triggerSource or request.handoff or request.quotedMessage or request.inputArtifacts
-            or not _AFFIRMATIVE.fullmatch(_CONTINUE.sub("", request.input.strip()))):
+def confirms_offer(text, exchange):
+    # Only skip semantic classification for an explicit question and a bare yes.
+    return bool(exchange and re.search(r"[?？]", exchange["your_last_reply"][-600:])
+                and _AFFIRMATIVE.fullmatch(_CONTINUE.sub("", text.strip())))
+
+
+def adjacent_group_exchange(request, snapshot):
+    """Only the last exchange between this Bot and the same human can contain a pending offer."""
+    if request.triggerSource or request.handoff or request.quotedMessage or request.inputArtifacts:
         return None
     history = snapshot["messages"]
     if len(history) < 2:
         return None
-    previous, question = history[-2:]
-    if (question["authorKind"] != "bot" or question["authorId"] != request.bot.id
-            or previous["authorKind"] != "user" or previous["authorId"] != snapshot["source"]["authorId"]
-            or not re.search(r"[?？]", question["text"][-600:])):
+    previous, reply = history[-2:]
+    if (reply["authorKind"] != "bot" or reply["authorId"] != request.bot.id
+            or previous["authorKind"] != "user" or previous["authorId"] != snapshot["source"]["authorId"]):
         return None
-    return {"human_request": previous["text"][:3000], "your_last_question": question["text"][-900:]}
+    return {"human_request": previous["text"][:3000], "your_last_reply": reply["text"][-900:]}
 
 
 def accepts_last_offer(request):

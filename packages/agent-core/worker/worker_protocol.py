@@ -404,6 +404,14 @@ class WorkerAnswer(RunRequest):
     ))
 
 
+class WorkerRouted(RunRequest):
+    routed: Literal[True]
+
+
+class RoutedFrame(WorkerRouted):
+    type: Literal["result"]
+
+
 class WorkerPause(RunRequest):
     continuation: str = Field(pattern=r"^[a-f0-9]{32}$")
     tools: list[WorkerToolCall] = Field(min_length=1, max_length=16)
@@ -561,6 +569,11 @@ class HostReport(ProtocolModel):
     usage: HostMeasuredUsage | HostUnmeasuredUsage
 
 
+class HostSelectSpeakers(ProtocolModel):
+    operation: Literal["selectSpeakers"]
+    names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=7)
+
+
 class HostGroup(ProtocolModel):
     operation: Literal["group"]
 
@@ -628,7 +641,7 @@ class HostWindowWrite(ProtocolModel):
     expiresIn: HostExpirySeconds | None = None
 
 
-class HostRequest(RootModel[HostRecord | HostPause | HostRead | HostAdmit | HostReport | HostGroup | HostToolImage | HostToolSchemas | HostSteeringPull | HostSteeringMark | HostWindowLookup | HostWindowWrite]):
+class HostRequest(RootModel[HostRecord | HostPause | HostRead | HostAdmit | HostReport | HostSelectSpeakers | HostGroup | HostToolImage | HostToolSchemas | HostSteeringPull | HostSteeringMark | HostWindowLookup | HostWindowWrite]):
     pass
 
 
@@ -695,7 +708,7 @@ class HostError(ProtocolModel):
 
 HOST_REPLIES = {
     "record": HostCommitReply, "pause": HostCommitReply, "read": HostHistoryReply, "admit": HostBooleanReply, "report": HostCommitReply,
-    "group": HostGroupReply, "toolImage": HostToolImageReply, "steeringPull": HostSteeringReply, "steeringOffer": HostCommitReply, "steeringAck": HostCommitReply, "get": HostWindowReply, "scan": HostScanReply, "delete": HostDeleteReply,
+    "selectSpeakers": HostBooleanReply, "group": HostGroupReply, "toolImage": HostToolImageReply, "steeringPull": HostSteeringReply, "steeringOffer": HostCommitReply, "steeringAck": HostCommitReply, "get": HostWindowReply, "scan": HostScanReply, "delete": HostDeleteReply,
     "deletePrefix": HostDeleteReply, "put": HostBooleanReply, "reserve": HostBooleanReply, "toolSchemas": HostToolSchemasReply,
 }
 
@@ -706,7 +719,7 @@ WIRE_MODELS = {model.__name__: model for model in (
     SkillDiscoveryRequest, SkillDiscoveryReply, SkillLoadRequest, SkillLoadReply, AttachmentReadRequest, AttachmentReadReply, WebpageReadRequest, WebpageReadReply,
     McpDiscoverRequest, McpDiscoverReply, McpCallRequest, McpCallReply, McpResourceDiscoverRequest,
     McpResourceDiscoverReply, McpResourceReadRequest, WorkerAnswer,
-    WorkerPause, WorkerError, AnswerFrame, PauseFrame, OutputFrame, ErrorFrame,
+    WorkerRouted, RoutedFrame, WorkerPause, WorkerError, AnswerFrame, PauseFrame, OutputFrame, ErrorFrame,
     HostRequest, HostError, *dict.fromkeys(HOST_REPLIES.values()),
 )}
 

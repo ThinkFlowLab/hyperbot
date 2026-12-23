@@ -762,7 +762,7 @@ export interface NativeToolResume {
 export type ExecutionResult = {
   protocol: 1;
   runId: string;
-} & ({ output: string } | { continuation: string; tools: WorkerToolCall[]; durable?: true });
+} & ({ output: string } | { routed: true } | { continuation: string; tools: WorkerToolCall[]; durable?: true });
 
 export const isTerminal = (state: RunState): boolean =>
   state === "succeeded" || state === "failed" || state === "interrupted" || state === "cancelled";

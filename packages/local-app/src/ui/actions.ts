@@ -55,7 +55,10 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
     const { name, startAtLocal, timeZone, cadence, instruction } = action.parameters;
     details = `<p><strong>${h(name)}</strong></p><p>${h(String(startAtLocal).replace("T", " "))} · ${h(timeZone)} · ${h(cadence)}</p><pre>${h(instruction)}</pre>`;
   }
-  const plan = reviewRules && !action.connectionId && action.approvalPlan;
+  const login = action.toolName === "computer_browser_fill_secret";
+  if (login) details = `<p>Fill ${h(action.parameters.field)} for <strong>${h(action.parameters.label)}</strong></p>
+    <p>Website <bdi>${h(action.parameters.origin)}</bdi></p>`;
+  const plan = !login && reviewRules && !action.connectionId && action.approvalPlan;
   const save = plan && ["low", "medium"].includes(plan.risk) && plan.tool === action.toolName
     ? `<details class="scoped-rule"><summary>Save scoped rule</summary>
       <p>${h(botName)} · ${h(plan.tool)} · ${h(plan.operation)} · ${h(plan.risk)} risk</p>

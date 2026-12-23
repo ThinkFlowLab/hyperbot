@@ -522,14 +522,13 @@ scenario("49-remove-member", "Removing a Bot makes it eligible to add again", as
 scenario("50-mention-bot", "A selected group mention reaches the run dispatch", async (page, { sdk, group, atlas }) => {
   await select(page, "Editorial team");
   const field = message(page);
-  const trigger = page.locator("#mentions > summary");
-  const box = await trigger.boundingBox();
-  assert.equal(box.width, box.height);
-  assert(Math.abs(box.y - (await field.boundingBox()).y) <= 2);
+  assert.equal(await page.locator("#mentions").count(), 0);
   await button(page, "Mention a Bot").click();
-  await page.locator("#mentions[open] input").first().waitFor();
-  await page.keyboard.press("Escape");
   const list = page.getByRole("listbox", { name: "Mention a Bot" });
+  await list.waitFor();
+  assert(await field.evaluate(node => document.activeElement === node));
+  await field.press("Escape");
+  await field.fill("");
   await field.pressSequentially("foo@bar.com");
   assert.equal(await field.inputValue(), "foo@bar.com");
   assert.equal(await list.count(), 0);
@@ -560,13 +559,13 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   await field.pressSequentially("@at");
   await list.waitFor();
   await field.press("Enter");
-  await page.locator("#mentions > summary").click();
-  await page.getByLabel("Handoff Bot").waitFor();
-  await field.click();
-  assert.equal(await page.locator("#mentions[open]").count(), 0);
-  await trigger.click();
-  assert(await page.getByRole("checkbox", { name: "Atlas" }).isChecked());
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByLabel("Handoff Bot").selectOption({ label: "Quill" });
+  await field.pressSequentially("@qu");
+  await field.press("Enter");
+  await button(page, "Remove mention of Atlas").waitFor();
+  assert.equal(await page.getByLabel("Handoff Bot").count(), 0);
+  await button(page, "Remove mention of Quill").click();
+  assert.equal(await page.getByLabel("Handoff Bot").inputValue(), "");
   assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
   await text(page, "Completed: Review the draft").waitFor();
@@ -1373,3 +1372,29 @@ scenario("95-compact-navigation", "Search restores focus and Create respects omi
   await page.keyboard.press("Escape");
   assert(await button(page, "Create").evaluate(node => document.activeElement === node));
 }, { disable: "group-chat" });
+
+scenario("96-group-collage", "Visible rows use member faces and stable Bot shapes across color schemes", async page => {
+  const room = button(page, "Editorial team");
+  await room.locator(".collage > .user").waitFor();
+  assert.equal(await room.locator(".collage > .bot").count(), 2);
+  // Read the live nodes in one task. Inbox refresh can replace a locator's
+  // resolved handles between selection and style evaluation.
+  const shapes = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('#nav-items [data-kind="bot"] > .avatar'), node => getComputedStyle(node).borderRadius));
+  const light = await shapes();
+  assert.equal(new Set(light).size, 2);
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "light");
+  const settings = await sheet(page, "Chat settings", "Chat settings");
+  await settings.getByText("Dark", { exact: true }).click();
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "dark");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await shapes(), light);
+  await select(page, "Editorial team");
+  const panel = await sheet(page, /^Members/, "Group members");
+  for (const name of ["Atlas", "Quill"]) {
+    await button(panel, "Remove " + name).click();
+    await panel.getByRole("option", { name }).waitFor({ state: "attached" });
+  }
+  await room.locator(".avatar.group:not(.collage)").waitFor();
+  assert.equal(await room.locator(".avatar.group").innerText(), "#");
+}, members);

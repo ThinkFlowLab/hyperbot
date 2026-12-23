@@ -5,7 +5,7 @@ import test from "node:test";
 import { chromium } from "playwright";
 import { acceptanceModel } from "./gaia-100-fixture.mjs";
 import { renderMarkdown } from "../dist/ui/markdown.js";
-import { verifyOfficialReply } from "../../../tests/support/gaia-run-evidence.mjs";
+import { officialDelivery, verifyOfficialReply } from "../../../tests/support/gaia-run-evidence.mjs";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { browserGaia, startGaiaBrowser } from "../../../tests/support/gaia-browser.mjs";
 import { checkInvoice, documentation, python3Pathlib } from "../../../tests/support/gaia-fixtures.mjs";
@@ -30,8 +30,34 @@ test("official delivery checks visible paragraphs without accepting an incomplet
     <div class="message-text markdown">${renderMarkdown(run.output)}</div>
   </div></article>`);
   assert.equal(await verifyOfficialReply(page, run), true);
-  assert.equal(await verifyOfficialReply(page, { ...run, output: "North." }), false);
-  assert.equal(await verifyOfficialReply(page, { ...run, output: run.output.replace("42", "41") }), false);
+  assert.equal(await verifyOfficialReply(page, { ...run, output: "North." }, 200), false);
+  assert.equal(await verifyOfficialReply(page, { ...run, output: run.output.replace("42", "41") }, 200), false);
+});
+
+test("official delivery waits for the exact final render and excludes pending, deleted and hidden copies", async t => {
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const run = { id: "refresh", output: "Result 42" };
+  await page.setContent(`<article data-run-anchor="refresh"><div class="line answer">
+    <div class="message-text" hidden>Result 42</div>
+    <div class="message-text" data-pending-reply>Result 42</div>
+    <div class="message-text" data-deleted-reply>Result 42</div>
+    <div class="message-text" data-stream-output>Result 42</div>
+  </div></article>`);
+  assert.equal(await officialDelivery(page, run, 200), "missing");
+  const answer = page.locator(".line.answer");
+  await answer.evaluate(node => node.insertAdjacentHTML("beforeend", '<div class="message-text">Result 4</div>'));
+  assert.equal(await officialDelivery(page, run, 200), "mismatch");
+  await answer.evaluate(node => { setTimeout(() => {
+    node.lastElementChild.outerHTML = '<div class="message-text">Result 42</div>';
+  }, 250); });
+  assert.equal(await verifyOfficialReply(page, run), true);
+  await answer.evaluate(node => node.append(node.lastElementChild.cloneNode(true)));
+  assert.equal(await officialDelivery(page, run, 200), "ambiguous");
+  assert.equal(await officialDelivery(page, { ...run, output: " " }), "empty");
+  await page.close();
+  assert.equal(await officialDelivery(page, run), "unavailable");
 });
 
 async function openChat(t, { address, accessKey, directory }) {
