@@ -29,7 +29,8 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
                                 artifacts: ArtifactStore, wake: () => void,
                                 authorize: (request: FastifyRequest) => Principal | undefined,
                                 stop: (id: string, pause?: ToolPause) => void, connector?: ConnectorGateway,
-                                sources: readonly import("@hyperbot/core").PermissionSource[] = []) {
+                                sources: readonly import("@hyperbot/core").PermissionSource[] = [],
+                                plans?: import("./approval-api.js").ApprovalMatcher) {
   const { actions, tools } = store;
   const gmailInFlight = new Set<string>();
   const usable = (principal: Principal, runId: string) =>
@@ -100,7 +101,9 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
       const rules = sources.flatMap(source => source(subject)).filter(rule => !rule.groupId ||
         (principal.scopes.includes("groups") && store.groups.hasMember(rule.groupId, "user", principal.userId)
           && store.groups.hasMember(rule.groupId, "bot", botId)));
+      const policy = plans?.supports(botId, subject.appId) ? store.approvalRules.read(subject) : undefined;
       return {
+        ...(policy && { approvalSettings: { enabled: true, mode: policy.mode ?? "auto_review", rules: policy.rules } }),
         botId,
         ...(rules.length && { rules }),
         tools: definitions.filter(tool => enabled.has(tool.name)).map(({ name, effect }) => ({
@@ -132,6 +135,11 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
     if (!human(principal)) return [];
     return actions.pending(principal.userId, Date.now(),
       (id) => usable(principal, id) && store.canExecute(id), runId).map((action) => {
+      if (plans && principal.scopes.includes("bots") && store.ownsBot(action.botId, principal.userId)
+        && store.toolScope(action.runId)?.appId === principal.appId && plans.supports(action.botId, principal.appId)) {
+        const approvalPlan = plans.match(action.id);
+        if (approvalPlan) return { ...action, approvalPlan };
+      }
       if (action.toolName !== "computer_stage_artifact") return action;
       const artifact = store.authorizedInputArtifacts(action.runId).find(({ id }) => id === action.parameters.artifact_id);
       return artifact ? { ...action, inputArtifact: { id: artifact.id, name: artifact.name } } : action;

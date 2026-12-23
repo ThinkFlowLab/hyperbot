@@ -334,7 +334,7 @@ for await (const event of client.actionEvents(inbox.eventCursor, signal)) {
 
 ### Private approval rules
 
-A direct human owner with Bot access can call `GET /v1/bots/:id/approval-rules` (`approvalSettings`). Add `?actionId=...` to inspect a pending plan. Only an installed reviewer can return a candidate. App credentials cannot manage these host settings. Use `PUT` with `mode` set to `manual` or `auto_review` (`setApprovalMode`). An unavailable reviewer rejects auto-review with `409 review_unavailable`.
+A direct human owner with Bot access can call `GET /v1/bots/:id/approval-rules` (`approvalSettings`). Add `?actionId=...` to inspect a pending plan. Only an installed reviewer can return a candidate. A registered application needs an explicitly bound host plan and can only manage its own settings. The permissions snapshot includes `approvalSettings` for configured Bots. Pending actions include `approvalPlan` only for eligible calls in the same scope. Use `PUT` with `mode` set to `manual` or `auto_review` (`setApprovalMode`). An unavailable reviewer rejects auto-review with `409 review_unavailable`.
 
 Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `effect` of `ask_first` or `never_ask` (`saveApprovalRule`). The server recomputes the plan, rejects stale matches with `409 approval_plan_changed` and returns the existing rule on duplicate requests. A rule applies to future calls. Resolve the current action separately. Use `DELETE /v1/bots/:id/approval-rules/:rule` (`removeApprovalRule`) to revoke a rule. Removing a Never ask grant restores manual review for unmatched calls.
 

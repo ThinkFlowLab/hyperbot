@@ -526,6 +526,7 @@ export type PermissionRule = {
   | { provider: "review"; decision: "deny" | "manual" | "review"; risk: "low" | "medium" | "high" | "critical" }
 );
 export interface BotPermissions {
+  approvalSettings?: ApprovalSettings;
   rules?: PermissionRule[];
   botId: string;
   tools: Array<Pick<ToolDefinition, "name" | "effect"> & { approval: "write" | "question" | "provider" | "none" }>;
@@ -549,6 +550,7 @@ export interface ApprovalSettings {
 }
 
 export interface ActionRequest {
+  approvalPlan?: ApprovalSettings["candidate"];
   id: string;
   runId: string;
   botId: string;
