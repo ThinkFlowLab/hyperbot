@@ -75,7 +75,7 @@ export class ModelUsageStore {
   }
 
   admit(scope: ModelUsageScope, executionId: string, callId: string, now = Date.now(),
-        auxiliary = false, hostAttemptLimit?: number, privateCheckpoint = false): boolean {
+        auxiliary: boolean | "room_routing" = false, hostAttemptLimit?: number, privateCheckpoint = false): boolean {
     const identity = [scope.runId, executionId, callId] as const;
     const prior = this.db.get<{ denied: number }>(
       "SELECT denied FROM agent_model_calls WHERE run_id = ? AND execution_id = ? AND call_id = ?", ...identity);
@@ -92,17 +92,17 @@ export class ModelUsageStore {
     // A finite history scan can need more batches than an interactive step.
     // The host chooses this mode. Provider requests cannot opt themselves in.
     const batching = privateCheckpoint && scope.purpose === "context_compaction" && hostAttemptLimit === undefined;
-    const ceiling = batching ? 32 : auxiliary ? 11 : 12;
+    const ceiling = batching ? 32 : auxiliary === "room_routing" ? 10 : auxiliary ? 11 : 12;
     const denied = calls >= ceiling || configuredLimitReached
       || limits.some(limit => this.exceeded(scope, limit, now, auxiliary, batching));
     if (auxiliary && denied) return false;
     this.db.prepare(`INSERT INTO agent_model_calls
       (run_id, execution_id, call_id, attempt, purpose, model_id, started_at, denied)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...identity, scope.attempt, auxiliary ? "reply_opening" : scope.purpose, scope.modelId, now, Number(denied));
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...identity, scope.attempt, auxiliary === true ? "reply_opening" : scope.purpose, scope.modelId, now, Number(denied));
     return !denied;
   }
 
-  private exceeded(scope: ModelUsageScope, limit: ModelUsageLimit, now: number, auxiliary: boolean, batching = false): boolean {
+  private exceeded(scope: ModelUsageScope, limit: ModelUsageLimit, now: number, auxiliary: boolean | "room_routing", batching = false): boolean {
     if (auxiliary && limit.tokens !== undefined) return true;
     let counts: UsageCounts;
     if (limit.period === "attempt") {
@@ -124,9 +124,9 @@ export class ModelUsageStore {
         start, end, limit.scope === "bot" ? scope.botId : null, scope.botId, Number(limit.scope === "model"), scope.modelId,
         Number(limit.scope === "user"), scope.userId)!;
     }
-    // Keep one shared attempt call available to answer even on fallback.
-    const reserveReply = auxiliary || (batching && limit.period === "attempt");
-    return (limit.calls !== undefined && counts.calls + Number(reserveReply) >= limit.calls)
+    // A group still needs native participation and an answer after routing.
+    const reserveReply = auxiliary === "room_routing" ? 2 : Number(auxiliary || (batching && limit.period === "attempt"));
+    return (limit.calls !== undefined && counts.calls + reserveReply >= limit.calls)
       || (limit.tokens !== undefined && counts.inputTokens + counts.outputTokens >= limit.tokens);
   }
 

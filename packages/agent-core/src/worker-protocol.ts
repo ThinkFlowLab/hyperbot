@@ -37,7 +37,7 @@ export type AgentHostRequest =
   | { operation: "record"; event: AgentHostEvent }
   | { operation: "pause"; event: Extract<AgentHostEvent, { event_type: "execution.paused" }>; tools: WorkerToolCall[] }
   | { operation: "read"; executionId: string }
-  | { operation: "admit"; modelCallId: string; auxiliary?: "reply_opening" | null }
+  | { operation: "admit"; modelCallId: string; auxiliary?: "reply_opening" | "room_routing" | null }
   | { operation: "report"; modelCallId: string; usage:
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
@@ -120,7 +120,8 @@ export interface WorkerMessages {
   HostWindowReply: { value: AgentHostWindowData | null };
   HostScanReply: { value: Record<string, AgentHostWindowData> };
   HostHistoryReply: { value: AgentHostEvent[] };
-  HostGroupReply: { value: { groupId: string; name: string; source: GroupMessage; messages: GroupMessage[] } };
+  HostGroupReply: { value: { groupId: string; name: string; source: GroupMessage; messages: GroupMessage[];
+    openFloor?: { members: string[]; text: string } | null; speakerNames?: string[]; publicDraft?: string | null } };
   HostError: { error: "not_found" | "invalid_execution_grant" | "invalid_agent_state" | "agent_state_conflict" };
 }
 

@@ -48,6 +48,9 @@ test("host administration rotates and moves an exact grant with optimistic concu
   const principal = { userId: "owner", appId: null };
   const entry = { label: "service", kind: "authorization", origin: "https://api.example.test",
     value: "Bearer initial-value", capability: "mcp.service", botId: null };
+  const revoked = [];
+  vault.onRevoke(() => { throw new Error("listener failure"); });
+  const unsubscribe = vault.onRevoke(id => revoked.push(id));
   const ref = admin.create(principal, entry);
   const { origin, capability } = entry;
   const scope = { principal, origin, capability, botId: null, signal: new AbortController().signal };
@@ -60,13 +63,17 @@ test("host administration rotates and moves an exact grant with optimistic concu
   assert.equal((await vault.resolve(ref.id, scope)).value, "Bearer replacement-value");
   assert.throws(() => admin.rotate(principal, ref, "stale"));
   assert.throws(() => admin.bind(principal, ref, "bot"));
+  assert.deepEqual(revoked, []);
   const bound = admin.bind(principal, next, "bot");
+  assert.deepEqual(revoked, [ref.id]);
   await assert.rejects(vault.resolve(ref.id, scope));
   assert.equal((await vault.resolve(ref.id, { ...scope, botId: "bot" })).revision, bound.revision);
   assert.throws(() => admin.delete(principal, ref.id, next.revision));
   assert.doesNotMatch(JSON.stringify(await admin.listMetadata(principal)), /initial-value|replacement-value/);
   assert.doesNotMatch((await readFile(file)).toString(), /initial-value|replacement-value/);
   admin.delete(principal, bound.id, bound.revision);
+  assert.deepEqual(revoked, [ref.id, ref.id]);
+  unsubscribe();
   await assert.rejects(vault.resolve(ref.id, { ...scope, botId: "bot" }));
 });
 

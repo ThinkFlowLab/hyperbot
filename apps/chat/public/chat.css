@@ -211,6 +211,8 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
   content: ""; position: absolute; background: var(--user); width: 43%; height: 11px; top: 13px; right: 12%; border-radius: 9px;
 }
 .theme-options span::after { top: 30px; left: 12%; width: 55%; background: var(--scroll-thumb); }
+.permission-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.permission-item button { flex: none; }
 .preference-user { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
 @media (max-width: 550px) {
   .preferences { grid-template-columns: minmax(0, 1fr); }

@@ -35,6 +35,24 @@ test("private settings grant one saved location and isolate shared preferences",
   await page.getByLabel("Access key").fill(accessKey);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator('#connection-state[data-status="connected"]').waitFor();
+  await client.setBotTool(bot.id, "ask_user", true);
+  await client.setBotLocation(bot.id, { source: "manual", place: "private-place" });
+  await page.getByRole("button", { name: "Chat settings" }).click();
+  await page.getByRole("button", { name: "Permissions" }).click();
+  const panel = page.getByRole("dialog", { name: "Permissions" });
+  await panel.getByText("Saved location", { exact: true }).waitFor();
+  assert(!((await panel.innerText()).includes("private-place")));
+  const revoke = name => panel.getByRole("button", { name: "Revoke " + name, exact: true });
+  await revoke("ask_user").click();
+  assert((await client.listBotTools(bot.id)).find(tool => tool.name === "ask_user").enabled);
+  for (const name of ["ask_user", "Saved location"]) {
+    page.once("dialog", prompt => prompt.accept());
+    await revoke(name).click();
+    await revoke(name).waitFor({ state: "hidden" });
+  }
+  assert(!(await client.listBotTools(bot.id)).find(tool => tool.name === "ask_user").enabled);
+  assert.equal(await client.botLocation(bot.id), null);
+  await panel.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByText("Time zone · Not set").click();
   const zone = page.getByLabel("Default time zone");

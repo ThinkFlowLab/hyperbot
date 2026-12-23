@@ -87,6 +87,11 @@ export interface McpCatalogResource {
 export interface McpDiagnostics {
   read(userId: string, appId: string | null, afterId: number, visible: (runId: string) => boolean): import("@hyperbot/contracts").McpCalls;
 }
+export const approvalPlans = pluginService<{
+  supports(botId: string, appId: string | null): boolean;
+  match(actionId: string): { tool: string; fingerprint: string; risk: "low" | "medium"; operation: "build" | "test" } | undefined;
+}>("approval-plans");
+
 export const mcpDiagnostics = pluginService<McpDiagnostics>("mcp-diagnostics");
 
 export interface McpCallReply {

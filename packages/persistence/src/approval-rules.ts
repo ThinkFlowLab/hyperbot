@@ -41,7 +41,12 @@ export class ApprovalRules {
   }
 
   remove(scope: Subject, id: string) {
-    return this.db.prepare("DELETE FROM approval_rules WHERE id=? AND bot_id=? AND user_id=? AND app=?")
-      .run(id, ...this.key(scope)).changes === 1;
+    return this.db.transaction(() => {
+      const rule = this.read(scope).rules.find(item => item.id === id);
+      if (!rule) return false;
+      this.db.prepare("DELETE FROM approval_rules WHERE id=? AND bot_id=? AND user_id=? AND app=?").run(id, ...this.key(scope));
+      if (rule.effect === "never_ask") this.setMode(scope, "manual");
+      return true;
+    });
   }
 }
