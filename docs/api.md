@@ -332,6 +332,12 @@ for await (const event of client.actionEvents(inbox.eventCursor, signal)) {
 }
 ```
 
+### Private approval rules
+
+A direct human owner with Bot access can call `GET /v1/bots/:id/approval-rules` (`approvalSettings`). Add `?actionId=...` to inspect a pending plan. Only an installed reviewer can return a candidate. App credentials cannot manage these host settings. Use `PUT` with `mode` set to `manual` or `auto_review` (`setApprovalMode`). An unavailable reviewer rejects auto-review with `409 review_unavailable`.
+
+Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `effect` of `ask_first` or `never_ask` (`saveApprovalRule`). The server recomputes the plan, rejects stale matches with `409 approval_plan_changed` and returns the existing rule on duplicate requests. A rule applies to future calls. Resolve the current action separately. Use `DELETE /v1/bots/:id/approval-rules/:rule` (`removeApprovalRule`) to revoke a rule. Removing a Never ask grant restores manual review for unmatched calls.
+
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
 
 Files remain private to eligible callers until published to a group or explicitly shared with a scoped application and user. Use `previewArtifact` for supported text, `downloadArtifact` for full bytes, and `listInputArtifacts` to enumerate available inputs.

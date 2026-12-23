@@ -1,3 +1,4 @@
+import { registerApprovalApi, type ApprovalMatcher } from "./approval-api.js";
 import { registerLocationApi } from "./location-api.js";
 import { timingSafeEqual } from "node:crypto";
 import Fastify, { LogController, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
@@ -29,6 +30,7 @@ const runStates: readonly RunState[] =
 
 interface Options extends ExecutionSessionOptions {
   mcpCalls?: import("@hyperbot/core").McpDiagnostics;
+  reviewPlans?: ApprovalMatcher;
   closeStoreOnClose?: boolean;
   token: string;
   identity?: IdentityProvider;
@@ -278,6 +280,7 @@ export function createApi(options: Options) {
   }));
   app.get("/v1/me", async ({ principal }) => store.access.getUser(principal.userId)!);
   if (features.enabled("local-tools")) registerLocationApi(app, store);
+  registerApprovalApi(app, store, options.reviewPlans);
   registerBotApi(app, store, tools, (id, pause) => queue.cancel(id, pause), modelCatalog);
   function usableConversation(id: string, principal?: Principal) {
     if (!principal?.scopes.includes("bots")) return undefined;

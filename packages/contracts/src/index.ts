@@ -518,6 +518,19 @@ export interface ToolCatalogEntry extends Omit<ToolDefinition, "parameters" | "d
 }
 export interface BotTool extends ToolDefinition { enabled: boolean }
 
+export interface ApprovalRule {
+  id: string;
+  tool: string;
+  effect: "ask_first" | "never_ask";
+  fingerprint: string;
+}
+export interface ApprovalSettings {
+  enabled: boolean;
+  mode: "manual" | "auto_review";
+  rules: ApprovalRule[];
+  candidate?: { tool: string; operation: "test" | "build"; risk: "low" | "medium"; fingerprint: string };
+}
+
 export interface ActionRequest {
   id: string;
   runId: string;

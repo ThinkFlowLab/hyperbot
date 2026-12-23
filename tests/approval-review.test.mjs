@@ -114,3 +114,52 @@ test("switching to manual invalidates an in-flight model verdict", async t => {
   assert.equal(inputs.length, 1);
   assert.equal(entries[0].outcome, "stale-context");
 });
+
+for (const enabled of [true, false]) {
+  test("owner rules via the SDK, reviewer enabled=" + enabled, async t => {
+    const { KeywordMemories, RecentTurns } = await import("../packages/core/dist/index.js");
+    const { createApi } = await import("../packages/http/dist/api.js");
+    const { HyperbotClient } = await import("../packages/sdk/dist/index.js");
+    const { store, host, scope, park } = await setup(t, enabled);
+    const token = "fixture-review-host";
+    const app = createApi({ store, token, closeStoreOnClose: false, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+      reviewPlans: enabled ? host.require(approvalPlans) : undefined,
+      runtime: { workerId: async () => null, execute: () => assert.fail("unexpected execution") } });
+    t.after(() => app.close());
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const admin = new HyperbotClient(address, token);
+    const { botId } = scope;
+    const other = (await admin.createBot("Other", "Test")).id;
+    const client = await admin.createApplication("Limited", ["bots"]);
+    const limited = new HyperbotClient(address, await admin.issueAppCredential(client.id, localAdmin.userId));
+    await assert.rejects(limited.approvalSettings(botId), { status: 404 });
+    await assert.rejects(limited.setApprovalMode(botId, "manual"), { status: 404 });
+    await assert.rejects(admin.setApprovalMode(botId, "always"), { status: 400 });
+    const initial = await admin.approvalSettings(botId);
+    assert.deepEqual(initial, { enabled, mode: enabled ? "auto_review" : "manual", rules: [] });
+    await admin.setApprovalMode(botId, "manual");
+    const id = park("unit")().id;
+    const { candidate, mode } = await admin.approvalSettings(botId, id);
+    assert.equal(mode, "manual");
+    if (!enabled) {
+      assert.equal(candidate, undefined);
+      await assert.rejects(admin.setApprovalMode(botId, "auto_review"), { status: 409 });
+      await assert.rejects(admin.saveApprovalRule(botId, id, "a".repeat(64), "never_ask"), { status: 409 });
+      return;
+    }
+    assert.equal(candidate.tool, "unit");
+    const fp = candidate.fingerprint;
+    await assert.rejects(admin.saveApprovalRule(other, id, fp, "never_ask"), { status: 409 });
+    await assert.rejects(admin.saveApprovalRule(botId, id, "fake", "never_ask"), { status: 409 });
+    await assert.rejects(admin.saveApprovalRule(botId, id, fp, "allow all"), { status: 400 });
+    const rule = await admin.saveApprovalRule(botId, id, fp, "never_ask");
+    assert.deepEqual(await admin.saveApprovalRule(botId, id, fp, "never_ask"), rule);
+    assert.deepEqual((await admin.approvalSettings(botId)).rules, [rule]);
+    await assert.rejects(admin.removeApprovalRule(other, rule.id), { status: 404 });
+    await admin.removeApprovalRule(botId, rule.id);
+    assert.deepEqual((await admin.approvalSettings(botId)).rules, []);
+    assert.equal(store.actions.get(id).status, "pending");
+    store.resolveAction(store.actions.get(id), { decision: "deny" }, { id: scope.userId });
+    await assert.rejects(admin.saveApprovalRule(botId, id, fp, "ask_first"), { status: 409 });
+  });
+}
