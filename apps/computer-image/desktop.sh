@@ -2,6 +2,14 @@
 set -eu
 umask 077
 mkdir -p "$XDG_RUNTIME_DIR"
+if [ -f /run/hyperbot-ca.crt ]; then
+  export HYPERBOT_BROWSER_HOME="$XDG_RUNTIME_DIR/browser"
+  db="$HYPERBOT_BROWSER_HOME/.pki/nssdb"
+  mkdir -p "$db"
+  certutil -N --empty-password -d "sql:$db"
+  certutil -A -n hyperbot-root -t 'C,,' -i /run/hyperbot-ca.crt -d "sql:$db"
+  cat /etc/ssl/certs/ca-certificates.crt /run/hyperbot-ca.crt > "$CURL_CA_BUNDLE"
+fi
 dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile &
 bus_pid=$!
 

@@ -65,3 +65,7 @@ editing the paste and URL fields.
 Owners can preview, wake, or sleep their own desktops with `botComputer`, `computerFrame`, `wakeComputer`, and `sleepComputer`. Takeover blocks agent input on this desktop. If capacity is full or the desktop is occupied, pending tool calls enter `waiting_computer` and free their execution slot until they can continue. An operation already sent to the desktop with an unknown outcome may require operator verification.
 
 After a long absence, call `wakeComputer` and request a fresh takeover before sending input. Check the active site and account again. A saved browser profile cannot extend a provider session. The [two-desktop Linux test](../tests/live/desktops.test.mjs) advances the manager clock by three days with one lease outstanding. Both containers stop. After wake, the test checks the original computer IDs, rejects the expired token and verifies each profile's private file and login cookie on a local site. The browser and cookie clocks use real time.
+
+## Additional desktop CA
+
+A direct Docker backend can use an absolute, operator-private trust directory visible to the same Docker daemon. Each desktop accepts one current, self-signed PEM CA. Keep its private key outside Hyperbot. The backend mounts only the public certificate read-only. The managed browser uses a session NSS store and curl uses a temporary combined bundle. Removing the root replaces the container at the next start and preserves the home volume. Erasing a desktop also removes its stored root.

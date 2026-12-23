@@ -1,5 +1,5 @@
 import type { McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
-import type { OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
+import type { VaultInput, VaultMetadata, VaultRevision, OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
   type MemoryFact, type MemoryExportPage, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
@@ -371,6 +371,26 @@ export class HyperbotClient {
 
   getBot(botId: string): Promise<Bot> {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}`);
+  }
+
+  listVaultEntries(): Promise<VaultMetadata[]> {
+    return this.request("/v1/vault/entries");
+  }
+
+  createVaultEntry(entry: VaultInput): Promise<VaultRevision> {
+    return this.request("/v1/vault/entries", entry);
+  }
+
+  rotateVaultEntry({ id, revision }: VaultRevision, value: string): Promise<VaultRevision> {
+    return this.request("/v1/vault/entries/" + encodeURIComponent(id) + "/rotate", { revision, value });
+  }
+
+  bindVaultEntry({ id, revision }: VaultRevision, botId: string): Promise<VaultRevision> {
+    return this.request("/v1/vault/entries/" + encodeURIComponent(id) + "/bind", { revision, botId });
+  }
+
+  async deleteVaultEntry({ id, revision }: VaultRevision): Promise<void> {
+    await this.fetch("/v1/vault/entries/" + encodeURIComponent(id), { method: "DELETE", headers: { "x-vault-revision": revision } });
   }
 
   listModels(): Promise<BotModelCatalog> {

@@ -646,3 +646,12 @@ All active Bot notes count, including earlier entries in the same transaction.
 Each new note starts its own manual revision history. The SDK also accepts ordinary
 notes from `exportMemories` and transfers only their portable fields. Group-scoped,
 expiring and structured facts cannot be imported as permanent unscoped notes.
+
+## Optional host credential administration
+
+With the administration plugin installed, a direct human owner can use the following endpoints over a trusted connection. Application credentials receive `403 owner_required`. Without the plugin the routes are absent. Do not send values through prompts, client logs or query strings.
+
+- `POST /v1/vault/entries` (`createVaultEntry`) accepts a `VaultInput` and returns only an ID and revision. Use the exact HTTPS origin and an owned Bot. A null Bot is an explicit host mount for MCP authorization.
+- `GET /v1/vault/entries` (`listVaultEntries`) returns metadata. There is no secret read endpoint.
+- `POST /v1/vault/entries/:id/rotate` (`rotateVaultEntry`) takes the revision and replacement value. `POST /v1/vault/entries/:id/bind` (`bindVaultEntry`) takes the revision and new Bot ID. Both return the new revision.
+- `DELETE /v1/vault/entries/:id` (`deleteVaultEntry`) requires the current revision in `X-Vault-Revision`. An unavailable or stale revision returns `409 credential_unavailable`. Read metadata again before deciding whether to update.

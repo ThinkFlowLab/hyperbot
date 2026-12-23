@@ -44,6 +44,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Schedule check bounds | `node --test tests/schedule-checks.test.mjs` | Check silent returns, event cursors, scope, recursion, state size and sub-call limits. |
 | CI levels | `python tests/support/redlines.py` and `python tests/support/ci-workloads.test.py` | L1 → L2 → L3 dependencies, no skipped red lines and an independent L4 schedule |
 | CI preparation | `python tests/support/ci-workloads.test.py` | Both commands overlap after the frozen install. Either failure blocks testing. Only the desktop job adds the Office dependencies. |
+| Desktop CA | `node --test tests/desktop-trust.test.mjs` and Linux desktops | Verify invalid uploads, curl and Chromium before and after CA removal. |
 | Desktop recreation | `node --test tests/desktop-host.test.mjs` and Linux desktop system tests | Verify host capabilities, retained files and erased volume. |
 | CI latency and Docker | `python tests/support/ci-workloads.test.py` | Run latency once before the image build. Require its artifact. Collect both Docker reports even if the first test fails. |
 | CI job allocation | `python tests/support/ci-workloads.test.py` in the Worker environment | Confirm both jobs gate the same SHA, compare first-attempt timings and check JUnit and coverage uploads |
@@ -101,8 +102,8 @@ from the [quickstart](../../../docs/quickstart.md).
 | Tools | `node --test tests/read-program.test.mjs tests/tools.test.mjs` | Grant denial and safe replay with the original call ID |
 | MCP import | `node --test tests/mcp-import.test.mjs` | Confirm a clean preview, empty startup and explicit per-tool grants. |
 | MCP diagnostics | `node --test tests/mcp-log.test.mjs tests/mcp.test.mjs tests/profiles.test.mjs` | Check concurrent completions, scope, redaction, approval timing, restart and minimal omission. |
-| Optional credential vault | `node --test tests/{local-vault,credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, stale writes, rebinding, expiry and safe output across rotation. |
 | Login grant preview | `node --test tests/local-vault.test.mjs` | Check exact field, principal, grant and revision without updating usage during approval. |
+| Optional credential vault | `node --test tests/{vault-api,local-vault,credential-vault,credential-results,mcp-loopback,mcp-mounted-credentials,profiles}.test.mjs` | Check omission, scoped resolution, stale writes, rebinding, expiry and safe output across rotation. |
 | MCP credential mounts | `node --test tests/{mcp-mounted-credentials,mcp-lifecycle,mcp}.test.mjs` | Inspect Worker boundary, expiry, account replacement and shell isolation. |
 | MCP loopback | `node --test tests/mcp-loopback.test.mjs` | Check nonce isolation, redirect refusal, SSE routing, one refresh and upstream disconnect. |
 | Connector discovery failures | `node --test tests/{composio,credential-results,run-diagnostics,tools,sqlite-baseline}.test.mjs` | Check audited GitHub reads, explicit restrictions, safe HTTP and timeout diagnostics, and uncertain writes. |
