@@ -1,3 +1,4 @@
+import { memoryStep } from "../support/memory-report.mjs";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { appendFile, writeFile } from "node:fs/promises";
@@ -28,6 +29,8 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
   const captured = new Set();
   const emptyBatches = [];
   const recallMisses = {};
+  const step = (group, i, count, operation) => memoryStep(group, i + 1, count, operation,
+    { stats, failures, emptyBatches, recallMisses });
   function check(name, i, ok) {
     const row = stats[name] ??= { passed: 0, total: 0 };
     row.total++;
@@ -40,8 +43,8 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     for (let i = 0; i < inputs.length; i += 3) {
       const batch = inputs.slice(i, i + 3);
       const tags = new Map();
-      const selected = await capture.extract(eligibleStatements(batch.join("\n")).join("\n"), deadline(),
-        undefined, undefined, (text, terms) => tags.set(text, terms));
+      const selected = await step(name, i, batch.length, () => capture.extract(eligibleStatements(batch.join("\n")).join("\n"), deadline(),
+        undefined, undefined, (text, terms) => tags.set(text, terms)));
       if (!selected.length) emptyBatches.push(name + "-" + (i + 1));
       for (const [j, text] of batch.entries()) {
         check(name, i + j, selected.includes(text));
@@ -55,24 +58,24 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
   const ranker = new AgentCoreMemoryRecall(runtime);
   for (const [i, [text, query]] of topics.entries()) {
     const candidates = store.recallCandidates(bot, query, 100);
-    const hits = await recallMemories(ranker, query, candidates, deadline());
+    const hits = await step("paraphrase", i, 1, () => recallMemories(ranker, query, candidates, deadline()));
     const reason = recallMiss(text, captured, candidates, hits);
     if (reason) recallMisses["paraphrase-" + (i + 1)] = reason;
     check("paraphrase", i, hits.has(text));
   }
   for (const [i, query] of unrelated.entries()) {
-    const hits = await recallMemories(ranker, query, store.recallCandidates(bot, query, 100), deadline());
+    const hits = await step("unrelated", i, 1, () => recallMemories(ranker, query, store.recallCandidates(bot, query, 100), deadline()));
     check("unrelated", i, hits.size === 0);
   }
   for (const [i, [old, update]] of corrections.entries()) {
     const existing = ["I like tea.", "我常去图书馆。"];
     const at = i % 3;
     existing.splice(at, 0, old);
-    const result = await capture.review(update, existing, deadline());
+    const result = await step("correction", i, 1, () => capture.review(update, existing, deadline()));
     check("correction", i, result.kind === "replace" && result.index === at);
   }
   const total = Object.values(stats).reduce((n, row) => n + row.total, 0);
-  const report = { model, total, passed: total - failures.length, stats, failures, emptyBatches, recallMisses };
+  const report = { model, complete: total === 200, total, passed: total - failures.length, stats, failures, emptyBatches, recallMisses };
   console.log(JSON.stringify(report));
   if (process.env.MEMORY_REPORT) await writeFile(process.env.MEMORY_REPORT, JSON.stringify(report, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {

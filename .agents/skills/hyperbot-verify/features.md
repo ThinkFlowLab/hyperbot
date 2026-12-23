@@ -13,7 +13,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Composio tool catalog | `node --test tests/composio-catalog-metadata.test.mjs` | Check pagination, toolkit filtering, concurrent reads, expiry and authentication configuration isolation. |
 | New Bot tools | `node --test tests/full-local.test.mjs apps/chat/test/new-bot-tools.test.mjs` after building Chat | Check presets and selected counts, offered tools, opt-out, revocation after replay and launcher restart, and rejection of other grants. |
 | Private shell | `node --test tests/local-bash.test.mjs` | Check the advertised PATH, HOME and TMPDIR, credential guidance, sibling reads, network denial, run isolation, mode rejection and valid bounded JSON. |
-| Memory evidence | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/memory-cases.test.mjs` | Check invalid markers, no-retry selections, bounded judge output and aggregate capture versus recall misses. |
+| Memory evidence | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/memory-cases.test.mjs` | Check invalid markers, no-retry selections, bounded judge output and aggregate capture versus recall misses. Reject incomplete runs without assigning a score. |
 | Memory batch recovery | `.venv/bin/python tests/support/worker-stream.test.py` | Recover missing search terms only for selected records. Retry empty or truncated extraction once with the same grant, respect a valid empty selection and stop on denial. |
 | Idle memory provenance | `node --test tests/memory-idle.test.mjs` | Exclude the whole steered run, stale retries and quote replies. Capture the next eligible private owner request. |
 | Memory helper routing | `.venv/bin/python tests/support/worker-stream.test.py` | Check Flash thinking settings for both trusted endpoints, exact output and previous checkpoint formats. |
@@ -125,6 +125,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | GitHub preset grants | `node --test apps/chat/test/connected-apps-catalog.test.mjs` after building Chat | Check partial failure, retry, read and comment scope, fixed arguments and revocation. |
 | Connectors | `node --test tests/composio-read-acceptance.test.mjs` | Fixture scope and revocation, then separate trusted `pnpm test:composio` result |
 | Authorization controls | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check link and device-code copy, late callback rejection, owner scope and redacted errors. |
+| Desktop controls | `node --test apps/chat/test/desktop-keys.test.mjs` | Confirm maintenance actions and block erasure under a lease. |
 | Desktop maintenance | `node --test tests/computers.test.mjs` | Owner, busy, pending recreation and erase confirmation. |
 | Desktop keyboard | `node --test apps/chat/test/desktop-keys.test.mjs` after building Chat | Check watch mode, focused takeover, Alt exit, and form dialogs. |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |

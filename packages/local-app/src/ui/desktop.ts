@@ -1,7 +1,7 @@
 import type { BotComputer, ComputerInput, ComputerLease, ComputerTakeoverTarget } from "@hyperbot/contracts";
 import { $, api, ChatError, controls, errorMessage, h, noticeError, readJson, request, segment, submitted } from "./view.js";
 
-type Target = { botId: string; name: string } & ComputerTakeoverTarget;
+type Target = { botId: string; name: string; inspect?: () => void } & ComputerTakeoverTarget;
 type ActiveLease = ComputerLease & Pick<Target, "runId" | "actionId">;
 const statusLabels: Record<BotComputer["state"], string> = {
   disabled: "Desktop disabled", sleeping: "Sleeping", starting: "Starting", ready: "Ready",
@@ -22,6 +22,14 @@ export function openDesktop(target: Target, returned: () => void) {
   const dialog = controls(`${target.name}'s computer`, `<div class="desktop-body">
     <div class="desktop-bar"><span id="desktop-status" class="status" role="status">Checking status</span>
       <div class="actions"><button id="wake-desktop" type="button">Wake</button><button id="sleep-desktop" type="button">Sleep</button></div></div>
+    <details data-maintenance hidden><summary>Manage desktop</summary>
+      <p class="muted">Update keeps home files and browser logins. Erase deletes them permanently.</p>
+      <div class="actions">
+        <button type="button" data-inspect hidden>Ask Bot what could be removed</button>
+        <button type="button" data-update>Update now</button>
+        <button type="button" data-defer>Update after sleep</button>
+        <button type="button" data-erase>Erase desktop</button>
+      </div></details>
     <div class="desktop-screen"><img id="desktop-frame" alt="Bot computer screen" tabindex="0" hidden>
       <span id="desktop-empty">Waiting for the desktop</span></div>
     <div class="desktop-bar"><div id="desktop-owner" class="muted" aria-live="polite"></div>
@@ -37,6 +45,11 @@ export function openDesktop(target: Target, returned: () => void) {
   const state = $("#desktop-status", dialog);
   const empty = $("#desktop-empty", dialog);
   const owner = $("#desktop-owner", dialog);
+  const maintenance = $<HTMLDetailsElement>("[data-maintenance]", dialog);
+  const update = $<HTMLButtonElement>("[data-update]", dialog);
+  const defer = $<HTMLButtonElement>("[data-defer]", dialog);
+  const erase = $<HTMLButtonElement>("[data-erase]", dialog);
+  const inspect = $<HTMLButtonElement>("[data-inspect]", dialog);
   const wake = $<HTMLButtonElement>("#wake-desktop", dialog);
   const sleep = $<HTMLButtonElement>("#sleep-desktop", dialog);
   const take = $<HTMLButtonElement>("#take-desktop", dialog);
@@ -99,6 +112,13 @@ export function openDesktop(target: Target, returned: () => void) {
     const canWake = computer && ["sleeping", "fault"].includes(computer.state);
     wake.hidden = sleep.hidden = !!computer?.requiresLeaseForFrame;
     wake.disabled = busy || !online || !canWake;
+    maintenance.hidden = !!target.runId || !!computer?.requiresLeaseForFrame
+      || (computer?.updatePending === undefined && !computer?.canErase);
+    erase.hidden = !computer?.canErase;
+    update.hidden = defer.hidden = computer?.updatePending === undefined;
+    erase.disabled = update.disabled = busy || !online || !!held || !computer || !["ready", "sleeping", "fault"].includes(computer.state);
+    defer.disabled = busy || !online || !!computer?.updatePending;
+    defer.textContent = computer?.updatePending ? "Update pending" : "Update after sleep";
     sleep.disabled = busy || !online || computer?.state !== "ready";
     take.hidden = !!(active || pendingHandback);
     take.disabled = busy || !online || heldForAnotherTask || !computer || computer.state === "disabled" || computer.state === "starting";
@@ -178,6 +198,24 @@ export function openDesktop(target: Target, returned: () => void) {
     } finally { void poll(); }
   }
 
+  if (target.inspect && !target.runId) {
+    void api<{ name: string; enabled: boolean }[]>(`/api/bots/${segment(target.botId)}/tools`).then(tools => {
+      inspect.hidden = !tools.some(t => t.name === "computer_shell" && t.enabled);
+    }).catch(() => { inspect.hidden = true; });
+    inspect.onclick = () => { dialog.close(); target.inspect?.(); };
+  }
+  for (const button of [update, defer]) button.onclick = () => {
+    const later = button === defer;
+    if (confirm(`Recreate ${target.name}'s desktop ${later ? "after sleep" : "now"}? Open apps will close. Home files and browser logins will remain.`)) {
+      void command(async () => { computer = await api(`${path}/update`, { defer: later }); });
+    }
+  };
+  erase.onclick = () => {
+    const id = computer?.id;
+    if (id && confirm(`Permanently erase ${target.name}'s desktop, including all home files and browser logins? This cannot be undone.`)) {
+      void command(async () => { computer = await api(`${path}/erase`, { confirm: id }); });
+    }
+  };
   wake.onclick = () => void command(async () => { computer = await api(`${path}/wake`, {}); });
   sleep.onclick = () => void command(async () => { computer = await api(`${path}/sleep`, {}); });
   take.onclick = () => void command(async () => {

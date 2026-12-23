@@ -109,3 +109,25 @@ test("synthetic recall diagnostics distinguish capture from indexing and ranking
   assert.equal(recallMiss(text, captured, candidates, empty), "notRecalledWithTags");
   assert.equal(recallMiss(text, captured, candidates, new Map([[text, "id"]])), null);
 });
+
+test("an interrupted live batch retains safe progress, never a partial score or another attempt", async t => {
+  const { memoryStep } = await import("./support/memory-report.mjs");
+  const { WorkerInterrupted } = await import("../packages/core/dist/index.js");
+  const { testDirectory } = await import("./support/process.mjs");
+  const { readFile } = await import("node:fs/promises");
+  const dir = await testDirectory(t, "hb-memory-report-");
+  const env = { MEMORY_REPORT: dir + "/report", GITHUB_STEP_SUMMARY: dir + "/summary" };
+  const progress = { stats: { english: { passed: 29, total: 30 } }, failures: ["english-3"], emptyBatches: [], recallMisses: {} };
+  assert.deepEqual(await memoryStep("english", 1, 3, async () => [2], progress, env), [2]);
+  await assert.rejects(readFile(env.MEMORY_REPORT), { code: "ENOENT" });
+  for (const [error, reason] of [[new WorkerInterrupted("worker_timeout", new Error("private")), "worker_timeout"],
+    [new Error("private"), "execution_error"], [new DOMException("private", "TimeoutError"), "deadline"]]) {
+    let calls = 0;
+    await assert.rejects(memoryStep("chinese", 7, 3, async () => { calls++; throw error; }, progress, env), /No score/);
+    assert.equal(calls, 1);
+    const result = JSON.parse(await readFile(env.MEMORY_REPORT, "utf8"));
+    assert.deepEqual(result, { ...progress, complete: false, evaluated: 30, expected: 200,
+      interruption: { group: "chinese", first: 7, count: 3, reason } });
+    assert.doesNotMatch(await readFile(env.GITHUB_STEP_SUMMARY, "utf8"), /private/);
+  }
+});
