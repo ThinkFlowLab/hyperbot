@@ -1,3 +1,4 @@
+export { channelAdapters, type ChannelAdapter, type ChannelPairing } from "./channel.js";
 export { vaultServices, resolveCredential, type VaultAdministration, type CredentialVault, type CredentialScope, type CredentialResolution, type CredentialMetadata } from "./credential-vault.js";
 export { secretRedactor } from "./redact.js";
 import { createHash } from "node:crypto";

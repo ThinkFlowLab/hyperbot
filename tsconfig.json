@@ -47,6 +47,9 @@
       "path": "./packages/hooks"
     },
     {
+      "path": "./packages/channel-telegram"
+    },
+    {
       "path": "./packages/vault"
     },
     {
