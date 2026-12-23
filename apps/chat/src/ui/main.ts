@@ -1757,7 +1757,7 @@ async function perform(button: HTMLButtonElement) {
   if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
-    case "preferences": return preferences(overview.user);
+    case "preferences": return preferences(overview.user, has("workspace-admin"));
     case "navigation": {
       const open = !$(".layout").classList.contains("nav-open");
       setNavigationOpen(open, !open);

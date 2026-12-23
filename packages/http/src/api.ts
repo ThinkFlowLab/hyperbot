@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import Fastify, { LogController, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { nativeIdentity, type Principal } from "@hyperbot/persistence/access";
 import { registerAdminApi } from "./admin-api.js";
-import { registerWorkspaceApi } from "./workspace-api.js";
+import { administrativeWorkspace, registerWorkspaceApi } from "./workspace-api.js";
 import { registerBotApi } from "./bot-api.js";
 import { attachmentMessageInput, isConversationResourceId, readArtifactIds, registerGroupApi, submitGroupMessage } from "./group-api.js";
 import { registerUsageApi } from "./usage-api.js";
@@ -232,6 +232,7 @@ export function createApi(options: Options) {
     ...(principal.scopes.includes("bots") ? { botTools: tools.definitions().map(({ name }) => name) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
+      ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
       ...(hostExecutions?.canSubmit(principal) ? ["host-executions"] : []),
       ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage", "run-trajectory"] : []),
       ...(resumable && steeringPolicy && store.access.isHuman(principal.userId)

@@ -1,3 +1,4 @@
+import { workspacePanel } from "./workspace.js";
 import { $, avatar, controls, h } from "@hyperbot/local-app/view";
 import type { LocalUser } from "@hyperbot/contracts";
 
@@ -22,7 +23,7 @@ export function sendsMessage(event: KeyboardEvent) {
   return event.key === "Enter" && !event.shiftKey && (shortcut === "enter" || event.ctrlKey || event.metaKey);
 }
 
-export function preferences(user: LocalUser) {
+export function preferences(user: LocalUser, admin: boolean) {
   const dialog = controls("Chat settings", `<div class="preferences">
     <nav aria-label="Settings sections"><strong aria-current="page">General</strong></nav>
     <div class="sheet-body">
@@ -43,10 +44,11 @@ export function preferences(user: LocalUser) {
     const button = document.querySelector(`#nav-utilities [data-cmd="${command}"]`);
     if (button) links.append(button.cloneNode(true));
   }
+  if (admin) workspacePanel(dialog, links, user.id);
   const selected = () => $<HTMLInputElement>('[name="theme"]:checked', view);
   const send = $<HTMLSelectElement>('[name="shortcut"]', view);
   send.value = shortcut;
-  view.onchange = () => {
+  $(".sheet-body", view).onchange = () => {
     theme = selected().value;
     shortcut = send.value;
     applyTheme();

@@ -68,6 +68,8 @@ when identifiable. Other failures keep the existing operation-specific code.
 
 Providers can also declare `authMode` as `none`, `oauth`, `key` or `custom`. Key entries may include a public HTTPS `keyUrl` for obtaining a key. Never put credentials in this URL. A static OAuth policy without an `authConfigId` reports `authStatus: "needs-client"` and linking returns 409 until an operator configures the client. A static `none` entry uses the public account flow. Existing entries without these fields retain their original behavior.
 
+The `workspace-admin` capability enables Chat workspace controls for a human administrator with the `workspace` scope when group chat is enabled. Workspace endpoints independently recheck permissions on every request.
+
 Private conversations with a human Bot owner and connection access can use `list_connectors` to search slugs and read account status. The result contains up to 40 entries and a total. A `request_connector` call asks the user to open Connected apps. Only the human can authorize. Resolve the clarification with `decision: "answer"` and text `Connected` after linking or `Decline` to skip. The request creates no account or tool grants. Group and automated runs receive neither tool.
 
 With a discovered catalog and one active GitHub account, the account owner can ask their Bot in a private chat to look up a repository, get or list issues and pull requests, or list changed files. These six reads are available from the next message after linking. They create no persistent grants. A manual private grant or its revocation takes precedence for that operation. Groups, automation, hosted runs, static policies and multiple active GitHub accounts still require explicit grants.

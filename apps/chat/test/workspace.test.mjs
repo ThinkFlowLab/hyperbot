@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { chromium } from "playwright";
+import { createApi } from "../../../packages/http/dist/api.js";
+import { Store } from "../../../packages/persistence/dist/store.js";
+import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
+import { createChatApp } from "../dist/server.js";
+
+test("workspace invitations appear once and only admins see membership controls", async t => {
+  const store = new Store(":memory:");
+  const token = randomUUID();
+  const api = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    runtime: { async execute() { assert.fail(); } } });
+  t.after(() => api.close());
+  const baseUrl = await api.listen({ host: "127.0.0.1", port: 0 });
+  const owner = new HyperbotClient(baseUrl, token);
+  const app = await owner.createApplication("Shared chat for international customer support", ["bots", "groups", "workspace"]);
+  const member = await owner.createUser("Taylor");
+  const accounts = [token, await owner.issueAppCredential(app.id, member.id)].map(credential => ({ credential, accessKey: randomUUID() }));
+  const chat = createChatApp({ baseUrl, accounts });
+  t.after(() => chat.close());
+  const url = await chat.listen({ host: "127.0.0.1", port: 0 });
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(5000);
+  const button = name => page.getByRole("button", { name, exact: true });
+  for (const { accessKey } of accounts.slice().reverse()) {
+    await page.goto(url);
+    await page.getByLabel("Access key").fill(accessKey);
+    await button("Continue").click();
+    await button("Open navigation").click();
+    await button("Chat preferences").click();
+    if (accessKey === accounts[0].accessKey) break;
+    assert.equal(await button("Workspace").count(), 0);
+    await button("Close").click();
+    await button("Sign out").click();
+    await page.getByLabel("Access key").waitFor();
+  }
+  await button("Workspace").click();
+  await page.getByText("Invite a teammate").click();
+  await page.getByLabel("Teammate name").fill("Morgan");
+  await page.getByLabel("Application and access").selectOption(app.id);
+  await page.getByText("bots, groups, workspace").waitFor();
+  assert(await page.locator("dialog[open]").evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  await button("Create invitation").click();
+  const field = page.getByLabel("Invitation token");
+  assert((await field.inputValue()).startsWith("hbi_"));
+  await button("Done").click();
+  await button("Revoke").waitFor();
+  assert.equal(await field.count(), 0);
+  page.on("dialog", dialog => dialog.accept());
+  await button("Revoke").click();
+  await button("Revoke").waitFor({ state: "hidden" });
+  assert.equal((await owner.listWorkspaceInvitations())[0].status, "revoked");
+  await button("Remove").click();
+  await page.getByText("Members · 1").waitFor();
+  assert((await owner.listWorkspaceMembers()).find(m => m.id === member.id).removedAt);
+});

@@ -175,10 +175,12 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .profile .nav-item > span:last-child { display: flex; margin-left: auto; flex: none; color: var(--muted); }
 .preferences { display: grid; grid-template-columns: 180px minmax(0, 1fr); }
 .preferences nav { padding: 14px 10px; background: var(--nav); }
-.preferences nav strong { display: block; padding: 10px; background: var(--accent-light); border-radius: 9px; font-size: .88rem; }
+.preferences nav [aria-current="page"] { display: block; padding: 10px; background: var(--accent-light); border-radius: 9px; font-size: .88rem; }
 .preferences .sheet-body { gap: 20px; }
 .preferences label { display: grid; gap: 6px; font-weight: 600; }
 .preferences select { width: 100%; font-weight: 400; }
+.preferences .settings-section { overflow-wrap: anywhere; }
+.preferences form select { min-width: 0; text-overflow: ellipsis; }
 .theme-options { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .theme-options legend { padding: 0; margin-bottom: 9px; font-size: .87rem; font-weight: 600; }
 .theme-options label { position: relative; cursor: pointer; text-align: center; }
