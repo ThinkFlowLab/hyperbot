@@ -61,6 +61,8 @@ In **Chat settings → Permissions**, choose a Bot to inspect its tools and prov
 
 In **Chat settings**, **Model usage** shows calls, reported tokens and cached input. Choose the last seven days, this week or this month (UTC), then group by source, Bot, routine or model. The share bar and daily chart use reported tokens. A dash means cached input was unavailable. Quotas show only your visible contribution to a shared limit. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
 
+Use **+** beside the message to attach files. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
+
 In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select **Mention a Bot** in an empty group. Repeat to select up to eight Bots. With one Bot selected, use **Handoff Bot** beside its name when handoff is available. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
 
 In Chat, **Load earlier messages** keeps your current message in view as

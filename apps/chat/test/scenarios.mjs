@@ -1362,3 +1362,33 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
   await room.locator(".avatar.group:not(.collage)").waitFor();
   assert.equal(await room.locator(".avatar.group").innerText(), "#");
 }, members);
+
+scenario("97-composer-actions", "The mobile composer offers uploads and eligible handoffs above the plus button", async page => {
+  await button(page, "Open navigation").click();
+  await select(page, "Editorial team");
+  await message(page).fill("@Atl");
+  await page.getByRole("option", { name: "Atlas", exact: true }).click();
+  const plus = button(page, "Message actions");
+  const menu = page.getByRole("menu", { name: "Message actions" });
+  await plus.press("Enter");
+  const box = await menu.boundingBox();
+  assert(box.x >= 0 && box.x + box.width <= 320 && box.y + box.height <= (await plus.boundingBox()).y);
+  await page.keyboard.press("ArrowDown");
+  assert(await menu.getByRole("menuitem", { name: "Handoff Bot" }).evaluate(n => n === document.activeElement));
+  await page.keyboard.press("Escape");
+  assert(await plus.evaluate(n => n === document.activeElement));
+  await plus.click();
+  await message(page).click();
+  await menu.waitFor({ state: "detached" });
+  await plus.click();
+  await menu.getByRole("menuitem", { name: "Handoff Bot" }).click();
+  assert(await page.getByLabel("Handoff Bot").evaluate(n => n === document.activeElement));
+  await plus.click();
+  const chooser = page.waitForEvent("filechooser");
+  await menu.getByRole("menuitem", { name: "Attach files" }).click();
+  await (await chooser).setFiles([file("notes.txt", "Hello")]);
+  await button(page, "Remove reference notes.txt").waitFor();
+  await button(page, "Remove mention of Atlas").click();
+  await button(page, "Attach files").waitFor();
+  assert.equal(await plus.count(), 0);
+}, { ...members, viewport: { width: 320, height: 780 } });

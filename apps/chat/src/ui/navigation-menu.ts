@@ -1,7 +1,10 @@
 export type RowCommand = { label: string; run: () => void };
 let menu: HTMLElement | undefined;
+let trigger: HTMLButtonElement | undefined;
 
 export function dismissNavigationMenu() {
+  trigger?.removeAttribute("aria-expanded");
+  trigger = undefined;
   menu?.remove();
   menu = undefined;
 }
@@ -32,7 +35,10 @@ export function showNavigationMenu(source: HTMLButtonElement, commands: RowComma
   const panel = document.createElement("div");
   panel.className = "nav-menu";
   panel.setAttribute("role", "menu");
-  panel.setAttribute("aria-label", rowId ? "Conversation actions" : "Create");
+  const composer = source.id === "attach-files";
+  panel.setAttribute("aria-label", composer ? "Message actions" : rowId ? "Conversation actions" : "Create");
+  trigger = source;
+  source.setAttribute("aria-expanded", "true");
   menu = panel;
   function close() {
     dismissNavigationMenu();
@@ -65,6 +71,6 @@ export function showNavigationMenu(source: HTMLButtonElement, commands: RowComma
   document.body.append(panel);
   const rect = source.getBoundingClientRect();
   panel.style.left = Math.max(6, Math.min(pointer?.clientX ?? rect.left, innerWidth - panel.offsetWidth - 6)) + "px";
-  panel.style.top = Math.max(6, Math.min(pointer?.clientY ?? rect.bottom, innerHeight - panel.offsetHeight - 6)) + "px";
+  panel.style.top = Math.max(6, Math.min(pointer?.clientY ?? (composer ? rect.top - panel.offsetHeight - 6 : rect.bottom), innerHeight - panel.offsetHeight - 6)) + "px";
   items[0]?.focus({ preventScroll: true });
 }
