@@ -17,6 +17,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/preferences.js": [new URL("./ui/preferences.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/permissions.js": [new URL("./ui/permissions.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/panel-tabs.js": [new URL("./ui/panel-tabs.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/onboarding.js": [new URL("./ui/onboarding.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/markdown.js": [new URL("./ui/markdown.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/copy.js": [new URL("./ui/copy.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/steering.js": [new URL("./ui/steering.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -107,7 +108,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return { user, features, bots, groups, starterTools, preselectTools: options.preselectTools,
       projectKeySetup: saveKey && features.includes("connection-settings") ? { configured: features.includes("app-connections") } : undefined };
   });
-  app.post<{ Body: { name: string; instructions: string; key?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
+  app.post<{ Body: { name: string; instructions?: string; key?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
     const { enabledTools } = body;
     if (enabledTools !== undefined && (!Array.isArray(enabledTools) || enabledTools.length > starters.length

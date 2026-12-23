@@ -119,6 +119,7 @@ scenario("06-empty-workspace", "An empty workspace offers Bot creation", async (
 scenario("07-create-bot", "Create a Bot and open its conversation", async (page, { sdk }) => {
   const editor = await sheet(page, "New Bot");
   await editor.getByLabel("Name").fill("Research assistant");
+  await text(editor, "Customize instructions & tools").click();
   await editor.getByLabel("Bot instructions").fill("Check cited sources.");
   await button(editor, "Create and chat").click();
   await heading(page, "Research assistant").waitFor();
@@ -129,6 +130,7 @@ scenario("08-cancel-create", "Dismiss Bot creation without saving", async (page,
   await editor.getByLabel("Name").fill("Unsaved");
   const checked = () => editor.locator('[name="tool"]:checked').evaluateAll(nodes => nodes.map(n => n.value));
   const tools = await checked();
+  await text(editor, "Customize instructions & tools").click();
   await text(editor, "Start from a template").click();
   await button(editor, /Research partner/).click();
   await expectValue(editor.getByLabel("Name"), "Unsaved");

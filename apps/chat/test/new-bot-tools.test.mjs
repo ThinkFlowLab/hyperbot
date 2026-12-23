@@ -33,6 +33,7 @@ test("New Bot only grants selected tools and standalone Chat leaves them uncheck
     const form = page.getByRole("dialog", { name: "New Bot" });
     const name = preselectTools ? "Reader" : "Private";
     await form.getByLabel("Name").fill(name);
+    await form.getByText("Customize instructions & tools").click();
     await form.getByLabel("Bot instructions").fill("Help me.");
     assert.equal(await form.getByLabel("Search the web").isChecked(), preselectTools);
     assert.equal(await form.getByLabel("Read public webpages").isChecked(), preselectTools);

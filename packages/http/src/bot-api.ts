@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import type { BotModel, BotModelCatalog } from "@hyperbot/contracts";
+import { defaultBotInstructions, type BotModel, type BotModelCatalog } from "@hyperbot/contracts";
 import type { ModelCatalog } from "@hyperbot/core";
 import { withDeadline } from "@hyperbot/runtime";
 import { isWorkerMessage } from "@hyperbot/agent-core";
@@ -27,6 +27,13 @@ function validPngChunks(bytes: Buffer): boolean {
     start = end + 4;
   }
   return hasPixels && start === limit && bytes.subarray(limit).equals(pngEnd);
+}
+
+/** Creation accepts omitted, null or blank instructions and stores the canonical default instead. */
+function creationInstructions(body: unknown): string | undefined {
+  const raw = value(body, "instructions");
+  if (raw === undefined || raw === null || (typeof raw === "string" && !raw.trim())) return defaultBotInstructions;
+  return field(body, "instructions", 4_000);
 }
 
 function readAvatar(input: unknown): Uint8Array | null | undefined {
@@ -75,7 +82,7 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     const key = headers["idempotency-key"];
     if (key !== undefined && !requestKey(key)) return issue(reply, 400, "invalid_idempotency_key");
     const name = field(body, "name", 100);
-    const instructions = field(body, "instructions", 4_000);
+    const instructions = creationInstructions(body);
     const avatarInput = value(body, "avatar");
     const avatar = readAvatar(avatarInput);
     if (!name || !instructions || (avatarInput !== undefined && avatar === undefined)) return issue(reply, 400, "invalid_bot");
