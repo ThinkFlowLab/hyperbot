@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
+import { createApi } from "../packages/http/dist/api.js";
 import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/index.js";
 import { groupHits, resolveNote } from "../packages/execution/dist/group-memory.js";
 import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
@@ -265,4 +267,14 @@ test("late or unauthorized replacements cannot supersede a newer decision", t =>
   replace(run(b), 2);
   assert.equal(store.groupDecisions(room)[0].text, record.text);
   assert.deepEqual(store.groupDecisions(other), []);
+});
+
+test("embedded hosts without a memory adapter omit room decision routes", async t => {
+  const store = new Store(":memory:");
+  const app = createApi({ store, token: randomUUID(), runtime: {}, logger: false,
+    compressor: new RecentTurns(), retriever: new KeywordMemories() });
+  t.after(() => app.close());
+  await app.ready();
+  assert.equal(app.hasRoute({ method: "GET", url: "/v1/groups/:id/decisions" }), false);
+  assert.equal(app.hasRoute({ method: "DELETE", url: "/v1/groups/:id/decisions/:decisionId" }), false);
 });
