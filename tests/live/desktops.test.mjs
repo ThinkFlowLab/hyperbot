@@ -1309,3 +1309,60 @@ socketserver.ThreadingTCPServer(('127.0.0.1',9444),Fixture).serve_forever()`);
   await direct.start(id);
   await docker("exec", name, "sh", "-c", "test -z \"$HYPERBOT_DESKTOP_PROXY\" && test ! -S \"$XDG_RUNTIME_DIR/routed.sock\"");
 });
+
+test("host login checks the live HTTPS tab and field type and suppresses browser echoes", { timeout: 90000 }, async t => {
+  const { desktopAuthority } = await import("../support/desktop-ca.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "hb-desktop-login-"));
+  const id = randomUUID(), name = desktopContainerName(id);
+  const backend = new DockerComputerBackend(image, cli, dir);
+  t.after(async () => { await cleanDesktop(name); await rm(dir, { recursive: true, force: true }); });
+  assert(await backend.setTrustedRoot(id, desktopAuthority(dir)));
+  await backend.start(id);
+  for (const file of ["server.key", "server.pem"]) {
+    execFileSync(cli, ["exec", "-i", name, "sh", "-c", "umask 077; cat >/tmp/" + file],
+      { input: await readFile(join(dir, file)), timeout: 5000 });
+  }
+  await docker("exec", "-d", name, "python3", "-c", `
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ssl
+class Login(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"""<input aria-label="Account" type="text"><input aria-label="Key" type="password">
+        <textarea aria-label="Notes"></textarea><div aria-label="Body" contenteditable="true"></div>
+        <button onclick="location.href='/other'">Leave</button><p id="receipt"></p>
+        <script>document.oninput = e => document.getElementById('receipt').textContent =
+          'changed ' + e.target.type + ' ' + e.target.value</script>"""
+        self.send_response(200)
+        self.send_header("Content-Type","text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain('/tmp/server.pem', '/tmp/server.key')
+server = ThreadingHTTPServer(('127.0.0.1',9443), Login)
+server.socket = ctx.wrap_socket(server.socket,server_side=True)
+server.serve_forever()`);
+  await eventually("test login unavailable", () => docker("exec", name, "curl", "-fsS", "https://127.0.0.1:9443/").then(() => true, () => false));
+  const origin = "https://127.0.0.1:9443", url = origin + "/";
+  const { tab_id } = JSON.parse(await backend.browser(id, { operation: "open", url }));
+  assert(tab_id);
+  const value = randomUUID(), user = randomUUID();
+  const request = { tab_id, expected_url: url, origin, name: "Key", field: "password", value };
+  const fill = (changes = {}) => backend.fillLogin(id, { ...request, ...changes }, new AbortController().signal);
+  for (const name of ["Account", "Notes", "Body", "Missing"]) assert.equal(await fill({ name }), false);
+  assert.equal(await fill({ origin: "https://other.test" }), false);
+  assert.equal(await fill({ expected_url: url + "elsewhere" }), false);
+  assert.equal(await fill({ field: "username" }), false);
+  const inspect = () => backend.browser(id, { operation: "inspect", tab_id });
+  assert.doesNotMatch(await inspect(), /changed/);
+  assert(await fill({ field: "username", name: "Account", value: user }));
+  assert.match(await inspect(), /changed text \[redacted\]/);
+  assert(await fill());
+  const snapshot = await inspect();
+  assert.match(snapshot, /changed password \[redacted\]/);
+  assert(!snapshot.includes(value) && !snapshot.includes(user));
+  await backend.browser(id, { operation: "click", tab_id, expected_url: url, role: "button", name: "Leave" });
+  await eventually("test tab did not navigate", async () => (await inspect()).includes("/other"));
+  assert.equal(await fill(), false);
+  assert.doesNotMatch(await inspect(), /changed/);
+});
