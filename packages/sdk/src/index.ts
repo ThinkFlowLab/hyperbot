@@ -357,6 +357,7 @@ export class HyperbotClient {
     return this.request(`/v1/groups/${encodeURIComponent(groupId)}/runs/${encodeURIComponent(runId)}/context`);
   }
 
+  /** Invited runs may include an invitationMessageId alongside the original sourceMessageId. */
   groupChat(groupId: string, before?: string, options?: { includePendingDeliveries?: boolean }): Promise<GroupChatPage> {
     const query = new URLSearchParams();
     if (before) query.set("before", before);

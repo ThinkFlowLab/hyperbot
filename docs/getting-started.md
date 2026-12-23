@@ -59,7 +59,7 @@ With one active task, use the square stop button in the empty message box. Start
 
 Open **Task details** (•••) beside a task for its trajectory, computer, instructions and files when available. Group files stay private until you choose **Share with the group** under **File actions** (•••) or the Bot delivers them.
 
-In group chat, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
+In group chat, Chat highlights `@Name` for member Bots. When a Bot invites a teammate, the teammate’s progress appears below the inviting reply. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
 In **Chat settings → Permissions**, choose a Bot to inspect its tools and provider rules. Select **Revoke** and confirm to remove a tool, location or connection grant. Profile policies are read-only here.
 

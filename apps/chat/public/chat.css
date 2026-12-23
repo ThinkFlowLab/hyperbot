@@ -108,21 +108,19 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .avatar.sky { background: var(--sky); color: var(--sky-ink); }
 .avatar.rose { background: var(--rose); color: var(--rose-ink); }
 
-/* Keep custom profile images and app monograms intact. */
-:is(.layout, .bot-examples) .avatar.bot { border-radius: 50%; }
-:is(.layout, .bot-examples) .avatar.bot:not(:has(img)) {
-  background: var(--bot); font-size: 0; position: relative; overflow: hidden;
+.avatar.bot { border-radius: 50%; }
+.avatar.bot.mint { --bot: var(--bot-mint); --bot-shape: 30%; --bot-tilt: 18deg; }
+.avatar.bot.amber { --bot: var(--bot-amber); --bot-shape: 50% 50% 25% 25%; }
+.avatar.bot.sky { --bot: var(--bot-sky); --bot-shape: 25% 50% 50%; }
+.avatar.bot.rose { --bot: var(--bot-rose); --bot-shape: 50% 30%; --bot-tilt: 18deg; }
+.avatar.bot:not(:has(img, canvas)) {
+  background: var(--bot); border-radius: var(--bot-shape, 50%); font-size: 0; position: relative; overflow: hidden;
 }
-:is(.layout, .bot-examples) .bot.mint { --bot: var(--bot-mint); }
-:is(.layout, .bot-examples) .bot.amber { --bot: var(--bot-amber); }
-:is(.layout, .bot-examples) .bot.sky { --bot: var(--bot-sky); }
-:is(.layout, .bot-examples) .bot.rose { --bot: var(--bot-rose); }
-:is(.layout, .bot-examples) .avatar.bot:not(:has(img))::before, :is(.layout, .bot-examples) .avatar.bot:not(:has(img))::after {
+.avatar.bot:not(:has(img, canvas))::before, .avatar.bot:not(:has(img, canvas))::after {
   content: ""; position: absolute; width: 13%; height: 32%; top: 29%; left: 29%;
-  border-radius: 50% / 22%; background: var(--user-text); transform: rotate(-15deg);
+  border-radius: 50% / 22%; background: var(--user-text); transform: rotate(var(--bot-tilt, -15deg));
 }
-:is(.layout, .bot-examples) .avatar.bot:not(:has(img))::after { left: 58%; top: 24%; }
-:is(.layout, .bot-examples) .avatar.bot:is(.mint, .rose):not(:has(img))::before, :is(.layout, .bot-examples) .avatar.bot:is(.mint, .rose):not(:has(img))::after { transform: rotate(18deg); }
+.avatar.bot:not(:has(img, canvas))::after { left: 58%; top: 24%; }
 
 .layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden; }
 .navigation {
@@ -414,7 +412,7 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .welcome h3, .bot-templates summary { font-size: .86rem; font-weight: 580; }
 .bot-examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr)); gap: 8px; margin-top: 12px; }
 .bot-examples button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 13px; border-radius: 14px; }
-.bot-examples button .avatar { width: 34px; height: 34px; flex-basis: 34px; border-radius: 50%; }
+.bot-examples button .avatar { width: 34px; height: 34px; flex-basis: 34px; }
 .bot-examples small { display: block; margin-top: 3px; font-size: .8rem; color: var(--muted); line-height: 1.4; }
 .bot-templates > small { display: block; color: var(--muted); margin-top: 6px; }
 .bot-templates .bot-examples { grid-template-columns: 1fr; }
@@ -1016,7 +1014,12 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
   background: transparent; padding: 1px 0; border-radius: 0; line-height: 1.6;
 }
 .room-turn .line.own .message-text { background: var(--bubble); color: var(--ink); border-radius: 20px; }
-.room-turn .line.own .mentioned { color: var(--mention); font-weight: 600; }
+.room-turn .message-text .mentioned {
+  color: var(--mention); background: color-mix(in srgb, var(--mention) 12%, transparent);
+  font-weight: 600; border-radius: 5px; padding: 1px 4px; margin: 0;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.room-turn .message-text > .mentioned:first-child { margin-right: 4px; }
 .room-turn .line.own .message-content {
   display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
 }
@@ -1086,7 +1089,3 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .nav-item .collage > .avatar { width: 12px; height: 12px; grid-column: span 2; }
 .nav-item .collage > .avatar.user { font-size: .5rem; }
 .nav-item .collage > :first-child:nth-last-child(3) { grid-column: 2 / span 2; }
-.layout .nav-item .avatar.bot.mint:not(:has(img)) { border-radius: 30%; }
-.layout .nav-item .avatar.bot.amber:not(:has(img)) { border-radius: 50% 50% 25% 25%; }
-.layout .nav-item .avatar.bot.sky:not(:has(img)) { border-radius: 25% 50% 50%; }
-.layout .nav-item .avatar.bot.rose:not(:has(img)) { border-radius: 50% 30%; }

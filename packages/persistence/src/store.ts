@@ -91,6 +91,13 @@ const projectedState = `CASE WHEN state = 'interrupted' AND error = 'cancelled' 
   WHEN state = 'running' AND ${hasHandoffChild}
   THEN 'waiting_child' ELSE state END`;
 const childRunId = "(SELECT id FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
+// Only a published reply from this round can anchor a follow-up. Keep the
+// original human message as the source for permissions, history and replay.
+const invitationColumn = `CASE WHEN runs.group_id IS NOT NULL AND runs.request_key GLOB 'room-reply:*' THEN (
+  SELECT m.id FROM runs sender JOIN messages m ON m.run_id = sender.id AND m.conversation_id = sender.group_id
+  WHERE sender.group_id = runs.group_id AND sender.origin_message_id = runs.origin_message_id
+    AND runs.request_key = 'room-reply:' || sender.id || ':' || runs.bot_id
+) END AS invitationMessageId`;
 const runColumns = `id, bot_id AS botId, CASE WHEN group_id IS NULL THEN conversation_id END AS conversationId, group_id AS groupId,
   CASE WHEN group_id IS NOT NULL THEN parent_run_id END AS parentRunId, ${childRunId} AS childRunId,
   trigger_source AS triggerSource, trigger_name AS triggerName, bot_profile_version AS botProfileVersion,
@@ -511,11 +518,13 @@ export class Store implements MemoryStore {
   }
 
   private messageRuns(conversationId: string, ids: string[]) {
-    const linked = ids.length ? this.db.all<Run & { sourceMessageId: string }>(`
-      SELECT ${runColumns}, origin_message_id AS sourceMessageId FROM runs
+    const linked = ids.length ? this.db.all<Run & { sourceMessageId: string; invitationMessageId: string | null }>(`
+      SELECT ${runColumns}, origin_message_id AS sourceMessageId, ${invitationColumn} FROM runs
       WHERE conversation_id = ? AND origin_message_id IN (${ids.map(() => "?").join(", ")}) ORDER BY rowid
     `, conversationId, ...ids) : [];
-    return linked.map(({ sourceMessageId, ...run }) => ({ sourceMessageId, run: this.withTeamProgress(run) }));
+    return linked.map(({ sourceMessageId, invitationMessageId, ...run }) => ({
+      sourceMessageId, ...(invitationMessageId && { invitationMessageId }), run: this.withTeamProgress(run),
+    }));
   }
 
   private withTeamProgress(run: Run): Run {
@@ -3086,8 +3095,8 @@ export class Store implements MemoryStore {
 
   private addEvent(runId: string, state: RunState, keepQueueOrder = false, stage?: RunFailureStage): void {
     const at = new Date().toISOString();
-    const route = this.db.get<Pick<Run, "groupId" | "conversationId" | "attempt" | "error"> & { messageId: string }>(`
-      SELECT conversation_id AS conversationId, group_id AS groupId, origin_message_id AS messageId,
+    const route = this.db.get<Pick<Run, "groupId" | "conversationId" | "attempt" | "error"> & { messageId: string; invitationMessageId: string | null }>(`
+      SELECT conversation_id AS conversationId, group_id AS groupId, origin_message_id AS messageId, ${invitationColumn},
              execution_attempt AS attempt, error FROM runs WHERE id = ?
     `, runId);
     const attempt = route?.attempt;
@@ -3107,7 +3116,7 @@ export class Store implements MemoryStore {
       }
     }
     if (route?.groupId) {
-      this.addGroupRunEvent(route.groupId, route.messageId, this.withTeamProgress(this.getRun(runId)!), state, at);
+      this.addGroupRunEvent(route.groupId, route.messageId, this.withTeamProgress(this.getRun(runId)!), state, at, route.invitationMessageId);
     } else if (isTerminal(state)) {
       const coordinator = this.groupTeam.task(runId)?.coordinatorId;
       const root = coordinator && this.runRecord(coordinator);
@@ -3117,11 +3126,11 @@ export class Store implements MemoryStore {
     }
   }
 
-  private addGroupRunEvent(groupId: string, messageId: string, run: Run, state: RunState, at: string) {
+  private addGroupRunEvent(groupId: string, messageId: string, run: Run, state: RunState, at: string, invitationMessageId?: string | null) {
     const { id, botId, parentRunId, childRunId, attempt, teamProgress } = run;
     this.groups.addEvent(groupId, {
       type: "group.run.state_changed", run: { id, botId, parentRunId, childRunId, state, attempt,
-        ...(teamProgress && { teamProgress }) }, sourceMessageId: messageId,
+        ...(teamProgress && { teamProgress }) }, sourceMessageId: messageId, ...(invitationMessageId && { invitationMessageId }),
     }, at);
   }
 

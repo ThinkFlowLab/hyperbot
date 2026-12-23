@@ -27,7 +27,8 @@ test("explicit SDK recipients can run concurrently without consuming sibling rep
   store.postGroup(id, "Independent reviews", [a.id, b.id], null, "two", localAdmin);
   const first = store.claim(), second = store.claim();
   assert.deepEqual(new Set([first.botId, second.botId]), new Set([a.id, b.id]));
-  finish(first, "First response");
+  finish(first, "@Reviewer First response");
+  assert(store.groupChatPage(id).runs.every(entry => !entry.invitationMessageId));
   assert.deepEqual(store.historyBefore(second), []);
   finish(second, "Independent response");
 });
@@ -56,6 +57,12 @@ test("a public invitation relays the draft once, with a stable human dispatch an
   finish(root, "故园月明。\n@Reviewer 你怎么看？");
   const reviewer = store.claim();
   assert.equal(reviewer.botId, b.id);
+  const invitation = store.groups.replyForRun(id, root.id);
+  const receiver = store.groupChatPage(id).runs.find(entry => entry.run.id === reviewer.id);
+  assert.equal(receiver.sourceMessageId, start.message.id);
+  assert.equal(receiver.invitationMessageId, invitation.id);
+  const events = store.groups.eventsAfter(id, 0).filter(event => event.type === "group.run.state_changed" && event.run.id === reviewer.id);
+  assert(events.length && events.every(event => event.invitationMessageId === invitation.id));
   assert.deepEqual(post("@Atlas 写一首诗").runs.map(r => r.id), [root.id]);
   assert.deepEqual(store.handoffTargets(reviewer.id).bots.map(bot => bot.id), [c.id]);
   const later = post("@Atlas unrelated");
@@ -66,6 +73,8 @@ test("a public invitation relays the draft once, with a stable human dispatch an
   finish(other, "unrelated");
   const editor = store.claim();
   assert.equal(editor.botId, c.id);
+  assert.equal(store.groupChatPage(id).runs.find(entry => entry.run.id === editor.id).invitationMessageId,
+    store.groups.replyForRun(id, reviewer.id).id);
   assert.equal(store.historyBefore(editor).length, 2);
   finish(editor, "@Reviewer 谢谢\n@Atlas 好了");
   assert.equal(store.claim(), undefined);

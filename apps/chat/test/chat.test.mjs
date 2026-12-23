@@ -129,7 +129,7 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
     } else if (prompt === "＠Atlas invite a comment") {
       text = "Autumn sunset.\n@Quill Thoughts?";
     } else if (prompt?.includes('"invitation":')) {
-      text = "The autumn light works.\n@Atlas Thanks!";
+      text = "The autumn light works.\n@Atlas Thanks!\n\n`@Atlas` [@Quill](https://example.test/) x@Atlas.net @AtlasPlus @Outside";
     } else if (prompt === "Both bots please respond.") {
       assert(!body.tools?.some(({ function: tool }) => tool.name === "delegate"));
       text = "I have read the group message.";
@@ -273,7 +273,10 @@ test("an application group answers without a mention and hands off to a teammate
   const allowReview = Promise.withResolvers();
   t.after(() => allowReview.resolve());
   const review = "Review this poem: Moonlight crosses the quiet river.";
-  const model = await fixtureModel(t, (prompt) => prompt === review ? allowReview.promise : undefined);
+  const allowComment = Promise.withResolvers();
+  t.after(() => allowComment.resolve());
+  const model = await fixtureModel(t, (prompt) => prompt === review ? allowReview.promise
+    : prompt?.includes('"invitation":') ? allowComment.promise : undefined);
   const worker = await spawnWorker(t, workerToken, { name: "deepseek-v4-flash", url: model.base, key: "local-fixture" });
   const server = await spawnApi(t, worker, { api: adminToken, worker: workerToken }, ":memory:", { HYPERBOT_PROFILE: "application" });
   const client = new HyperbotClient(server.address, adminToken);
@@ -366,7 +369,34 @@ test("an application group answers without a mention and hands off to a teammate
     && typeof content === "string" && content.includes('"published_draft": "Moonlight crosses the quiet river."'))));
 
   await message(page, "＠Atlas invite a comment");
-  await publishedText.filter({ hasText: "The autumn light works." }).waitFor();
+  try {
+    const invitation = publishedText.filter({ hasText: "Autumn sunset." });
+    await invitation.waitFor();
+    const active = await client.groupChat(groupId);
+    const draft = active.messages.find(m => m.text.startsWith("Autumn sunset."));
+    const invited = active.runs.find(r => r.invitationMessageId === draft.id);
+    assert.equal(invited.run.botId, second.id);
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 780 });
+      if (width === 320) await page.reload();
+      // SSE replaces the timeline during a run. Resolve and measure both nodes
+      // in one frame so the check never holds a detached card across redraws.
+      const bounds = await page.waitForFunction(({ messageId, runId }) => {
+        const card = document.querySelector(`[data-run-id="${runId}"]:has([data-state=running])`);
+        const reply = document.querySelector(`[data-message-id="${messageId}"] > .message-text`);
+        if (!card || !reply) return;
+        return { bottom: reply.getBoundingClientRect().bottom, top: card.getBoundingClientRect().top,
+          right: card.getBoundingClientRect().right, sameTurn: card.closest(".room-turn") === reply.closest(".room-turn") };
+      }, { messageId: draft.id, runId: invited.run.id }, { timeout: 8000 });
+      const position = await bounds.jsonValue();
+      assert(position.sameTurn && position.top >= position.bottom && position.right <= width, JSON.stringify(position));
+      assert.equal(await invitation.locator(".mentioned").innerText(), "@Quill");
+      assert.equal(await publishedText.filter({ hasText: "invite a comment" }).locator(".mentioned").innerText(), "＠Atlas");
+    }
+  } finally { allowComment.resolve(); }
+  const comment = publishedText.filter({ hasText: "The autumn light works." });
+  await comment.waitFor();
+  assert.deepEqual(await comment.locator(".mentioned").allTextContents(), ["@Atlas"]);
   const turn = JSON.parse(model.modes.find(({ prompt }) => prompt?.includes('"invitation":'))?.prompt);
   assert.equal(turn.current_speaker, "Quill");
   assert.equal(turn.invited_by, "Atlas");
@@ -395,6 +425,19 @@ test("an application group answers without a mention and hands off to a teammate
   await activity.locator(":scope > summary").click();
   assert.equal(await activity.locator(".run-card:visible").count(), 2);
   assert.equal(await activity.locator(".run-card > .avatar.bot:visible").count(), 2);
+  for (const { run } of speakers) {
+    const reply = after.messages.find(m => m.runId === run.id);
+    const faces = await page.evaluate(({ bot, run, message }) => {
+      return [document.querySelector(`#nav-items [data-id="${bot}"] > .avatar`),
+        document.querySelector(`[data-run-id="${run}"] > .avatar`),
+        document.querySelector(`[data-message-id="${message}"]`).previousElementSibling].map(node => {
+          const style = getComputedStyle(node);
+          return [style.borderRadius, style.backgroundColor, getComputedStyle(node, "::before").transform];
+        });
+    }, { bot: run.botId, run: run.id, message: reply.id });
+    assert.deepEqual(faces[1], faces[0]);
+    assert.deepEqual(faces[2], faces[0]);
+  }
 
   // Neither the human nor the first public response names a teammate.
   await message(page, "Cast your votes.");

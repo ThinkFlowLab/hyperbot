@@ -358,7 +358,7 @@ export interface GroupMessageInput {
 }
 export interface GroupChatPage {
   messages: GroupMessage[];
-  runs: { sourceMessageId: string; run: Run }[];
+  runs: { sourceMessageId: string; invitationMessageId?: string; run: Run }[];
   pendingDeliveries?: ResultDelivery[];
   eventCursor: number;
   before: string | null;
@@ -370,7 +370,7 @@ export interface GroupRunContext {
 }
 export type GroupEvent = { id: number; groupId: string; at: string } & (
   | { type: "group.message.created"; message: GroupMessage }
-  | { type: "group.run.state_changed"; run: Pick<Run, "id" | "botId" | "parentRunId" | "childRunId" | "state" | "attempt" | "teamProgress">; sourceMessageId: string }
+  | { type: "group.run.state_changed"; run: Pick<Run, "id" | "botId" | "parentRunId" | "childRunId" | "state" | "attempt" | "teamProgress">; sourceMessageId: string; invitationMessageId?: string }
   | { type: "group.run.output_changed"; runId: string; attempt?: number; change: RunOutputChange }
   | { type: "group.artifact.published"; artifact: Artifact }
 );
