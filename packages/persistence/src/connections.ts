@@ -144,6 +144,17 @@ export class ConnectionStore {
     `, connectionId, botId).map(row => row.tool));
   }
 
+  privateToolGrants(connectionId: string, botId: string): (ConnectionGrant & { enabled: boolean })[] {
+    // Includes removed grants, which remain private opt-outs for automatic access.
+    return this.db.all<GrantRow & { enabled: number }>(`
+      SELECT ${grantColumns}, g.enabled FROM connector_grants g
+      WHERE g.connection_id = ? AND g.bot_id = ? AND g.group_id IS NULL ORDER BY g.rowid
+    `, connectionId, botId).map((row) => {
+      const { definition: _definition, ...grant } = this.decode(row);
+      return { ...grant, enabled: row.enabled === 1 };
+    });
+  }
+
   grants(connectionId: string): ConnectionGrant[] {
     return this.db.all<GrantRow>(`
       SELECT ${grantColumns} FROM connector_grants g WHERE g.connection_id = ? AND g.enabled = 1 ORDER BY g.rowid
