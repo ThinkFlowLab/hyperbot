@@ -46,6 +46,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | CI preparation | `python tests/support/ci-workloads.test.py` | Both commands overlap after the frozen install. Either failure blocks testing. Only the desktop job adds the Office dependencies. |
 | Desktop CA | `node --test tests/desktop-trust.test.mjs` and Linux desktops | Verify invalid uploads, curl and Chromium before and after CA removal. |
 | Desktop CA ownership | `node --test tests/computers.test.mjs` | Verify direct owner access, invalid requests and deferred replacement under a lease. |
+| Desktop proxy policy | `node --test tests/desktop-proxy.test.mjs` | Exercise loopback CONNECT fixtures, private and mixed DNS, header isolation and counters. |
 | Desktop recreation | `node --test tests/desktop-host.test.mjs` and Linux desktop system tests | Verify host capabilities, retained files and erased volume. |
 | CI latency and Docker | `python tests/support/ci-workloads.test.py` | Run latency once before the image build. Require its artifact. Collect both Docker reports even if the first test fails. |
 | CI job allocation | `python tests/support/ci-workloads.test.py` in the Worker environment | Confirm both jobs gate the same SHA, compare first-attempt timings and check JUnit and coverage uploads |
