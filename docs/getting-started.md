@@ -150,3 +150,7 @@ With `DEEPSEEK_API_KEY` set, the Worker defaults to `https://api.deepseek.com` a
 When the host registers a review plan for your Bot and Chat application, an eligible build or test request offers **Save scoped rule**. Choose **Ask first** to require approval for matching calls, or confirm **Never ask** to allow that exact plan in future private runs. Decide the current request separately. Ask first takes priority if both rules exist.
 
 In **Chat settings → Permissions**, select the Bot to change the review mode or remove individual rules. Removing a Never ask rule switches unmatched calls to manual review. Other explicit rules still apply. The default installation keeps approvals manual.
+
+### Delete a private chat or Bot
+
+On a host with private archives, use the sidebar actions for an owned Bot. **Delete conversation** archives the open private conversation. **Delete Bot** archives the Bot and its private conversations. Both actions ask for confirmation. Stored runs, files and saved memories remain. You cannot restore the chat in the app. Use **Hide from sidebar** for a reversible change on this browser.

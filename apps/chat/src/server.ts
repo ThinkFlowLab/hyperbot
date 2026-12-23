@@ -114,6 +114,8 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       idempotencyKey: body.key, personalCapture: body.personalCapture, enabledTools,
     });
   });
+  app.delete<Id>("/api/bots/:id", ({ params, localClient }) => localClient.deleteBot(params.id));
+  app.delete<Id>("/api/conversations/:id", ({ params, localClient }) => localClient.deleteConversation(params.id));
   app.get<Id>("/api/bots/:id", ({ params, localClient: client }) => client.getBot(params.id));
   app.get("/api/models", ({ localClient: client }) => client.listModels());
   app.patch<WithBody<BotEdit>>("/api/bots/:id", { bodyLimit: 90_000 }, ({ params, body, localClient: client }) => client.updateBot(params.id, body));
