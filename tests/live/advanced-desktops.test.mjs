@@ -545,7 +545,7 @@ test("HX-24 a real desktop export, Chat reconnect and Host/Worker restart preser
     assert.match(byId.get("confirm-login"), /Authenticated risk register/);
     if (!byId.has("download-risk")) return browser("download-risk", "open", { url: site + "/risk-export" });
     if (!byId.has("export-risk")) {
-      assert.equal(JSON.parse(byId.get("download-risk")).suggested_filename, "risk-source.csv");
+      assert.equal(JSON.parse(unwrapUseOutput(byId.get("download-risk"))).suggested_filename, "risk-source.csv");
       return call("export-risk", "computer_export_file", { path: "Downloads/risk-source.csv" });
     }
     if (!byId.has("read-risk"))
