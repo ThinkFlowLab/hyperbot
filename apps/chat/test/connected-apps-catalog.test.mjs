@@ -101,6 +101,7 @@ async function signIn(page, address) {
 
 const dialog = (page) => page.getByRole("dialog", { name: "Connected apps" });
 const openDialog = async (page) => {
+  await page.getByRole("button", { name: "Chat settings" }).click();
   await page.getByRole("button", { name: "Connected apps" }).click();
   return dialog(page);
 };

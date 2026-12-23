@@ -36,6 +36,7 @@ async function attach(page, files) {
   await (await chooser).setFiles(files);
 }
 async function sheet(page, entry, title = entry) {
+  if (entry === "Connected apps") await button(page, "Chat settings").click();
   await button(page, entry).click();
   const opened = dialog(page, title);
   await opened.waitFor();
@@ -1121,7 +1122,7 @@ scenario("88-project-key", "Local setup verifies the project key and opens apps 
   await appRow(panel, "github").waitFor();
   assert(!await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes("synthetic-key-for-this-test")));
   await button(panel, "Close").click();
-  await button(page, "Connected apps").click();
+  await sheet(page, "Connected apps");
   await appRow(panel, "github").waitFor();
 }, { ...narrow, saveProjectKey: async key => key === "synthetic-invalid" ? "rejected" : assert.equal(key, "synthetic-key-for-this-test") });
 
@@ -1146,7 +1147,7 @@ scenario("89-handoff-error", "A receiver failure is reported once and both file 
 scenario("90-chat-settings", "Appearance and the send shortcut persist without disturbing a draft", async page => {
   await page.emulateMedia({ colorScheme: "light" });
   await message(page).fill("Keep this draft");
-  const panel = await sheet(page, "Chat preferences", "Chat settings");
+  const panel = await sheet(page, "Chat settings", "Chat settings");
   const sections = panel.getByRole("navigation", { name: "Settings sections" });
   const positions = () => sections.locator("button").evaluateAll(items => items.map(button => {
     const icon = button.querySelector("svg");
@@ -1181,7 +1182,7 @@ scenario("90-chat-settings", "Appearance and the send shortcut persist without d
 });
 scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app settings", async page => {
   await button(page, "Open navigation").click();
-  const panel = await sheet(page, "Chat preferences", "Chat settings");
+  const panel = await sheet(page, "Chat settings", "Chat settings");
   assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
   const icons = panel.locator("nav svg");
   assert.equal(await icons.count(), 3);

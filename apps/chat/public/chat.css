@@ -163,9 +163,6 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .nav-no-match { color: var(--muted); padding: 12px 5px; font-size: .82rem; }
 .nav-utilities { border-top: 1px solid var(--border); padding: 7px 3px 0; flex: none; }
 .nav-utilities .nav-item { min-height: 35px; }
-.nav-diagnostics { display: flex; flex-wrap: wrap; gap: 2px; }
-.nav-diagnostics .nav-item { flex: 1 0 auto; width: auto; font-size: .79rem; padding-inline: 5px; gap: 4px; }
-.nav-diagnostics .nav-item.utility > span:first-child { width: 18px; }
 .badge { margin-left: auto; border-radius: 20px; color: var(--user-text); background: var(--user); padding: 2px 7px; font-size: .76rem; font-weight: 700; }
 .profile {
   border-top: 1px solid var(--border); display: flex; align-items: center;

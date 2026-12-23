@@ -5,7 +5,7 @@ import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
-import { navIcon, navigationLinks } from "./navigation.js";
+import { navIcon } from "./navigation.js";
 import { preferences, sendsMessage } from "./preferences.js";
 import { showModelUsage } from "./usage.js";
 import { reviewGmail } from "./gmail.js";
@@ -135,7 +135,7 @@ async function start() {
       <div class="nav-body" id="nav-items"></div>
       <div class="nav-utilities" id="nav-utilities"></div>
       <div class="profile"><button type="button" class="nav-item" data-cmd="preferences" aria-haspopup="dialog"
-        aria-label="Chat preferences" title="Chat settings">${avatar(overview.user.name, "user")}<span>${h(overview.user.name)}</span>
+        aria-label="Chat settings" title="${h(overview.user.name)}">${avatar(overview.user.name, "user")}<span>Chat settings</span>
         ${navIcon('M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M10 3h4l.7 2.4 2 .9 2.3-1.1 2 3.5-2 1.8v3l2 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 2-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z')}</button>
         <button class="icon-button" type="button" aria-label="Sign out" data-cmd="sign-out">${navIcon('M10 4H4v16h6 M9 12h12m-5-5 5 5-5 5')}</button></div>
     </aside>
@@ -297,7 +297,6 @@ function drawNav() {
     <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
-      ${navigationLinks(enabledLinks(), "sidebar")}
     `;
   paintActivity();
   filterNavigation();
