@@ -127,6 +127,7 @@ async function start() {
     root.setAttribute("aria-busy", "false");
     return;
   }
+  loadRowPreferences();
   if (has("app-connections")) void loadConnectorCatalog().catch(() => {});
   root.innerHTML = `<div class="layout">
     <aside class="navigation" id="navigation" aria-label="Workspace navigation">
@@ -172,6 +173,71 @@ function selectionFromHash(): Selection | undefined {
   if (list.some((item) => item.id === id)) return { kind, id, conversationId: route.conversationId, messageId: route.messageId };
 }
 
+type RowPreference = { pinned?: boolean; hidden?: boolean; section?: string };
+const rowPreferences = new Map<string, RowPreference>();
+const preferenceKey = () => "hyperbot.chat.sidebar." + overview.user.id;
+
+function loadRowPreferences() {
+  rowPreferences.clear();
+  try {
+    const saved = JSON.parse(localStorage.getItem(preferenceKey()) ?? "{}");
+    for (const [id, raw] of Object.entries(saved)) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as RowPreference;
+      rowPreferences.set(id, { pinned: item.pinned === true, hidden: item.hidden === true,
+        section: typeof item.section === "string" ? item.section.trim().slice(0, 40) : "" });
+    }
+  } catch { /* Storage is optional. */ }
+}
+
+function updateRow(id: string, patch: RowPreference) {
+  rowPreferences.set(id, { ...rowPreferences.get(id), ...patch });
+  try { localStorage.setItem(preferenceKey(), JSON.stringify(Object.fromEntries(rowPreferences))); }
+  catch { notice("Sidebar changes are available in this tab only."); }
+  const more = document.activeElement?.classList.contains("nav-more");
+  drawNav();
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#nav-items .nav-row:not([hidden]) [data-cmd="select"]')];
+  const row = buttons.find(button => button.dataset.id === id);
+  const target = more ? row?.closest(".nav-row")?.querySelector<HTMLButtonElement>(".nav-more") : row;
+  (target ?? buttons[0] ?? $("#navigation-search")).focus();
+}
+
+function moveRow(id: string) {
+  const names = new Set([...rowPreferences.values()].map(item => item.section).filter(Boolean));
+  const dialog = controls("Move to section", `<form class="sheet-body" id="move-row">
+    <label>Section name<input name="section" list="section-names" required maxlength="40" autocomplete="off"></label>
+    <datalist id="section-names">${[...names].map(name => `<option value="${h(name!)}"></option>`).join("")}</datalist>
+    <button class="primary" type="submit">Move</button></form>`);
+  const form = $<HTMLFormElement>("#move-row", dialog);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const section = formValues(form)("section").trim();
+    if (!section) return;
+    dialog.close();
+    updateRow(id, { section, pinned: false, hidden: false });
+  };
+}
+
+function organizeRows() {
+  const nav = $("#nav-items");
+  const groups = new Map<string, HTMLElement>();
+  for (const button of nav.querySelectorAll<HTMLButtonElement>('[data-cmd="select"]')) {
+    const item = rowPreferences.get(button.dataset.id!);
+    if (!item?.pinned && !item?.section) continue;
+    const key = item.pinned ? "" : item.section!;
+    let section = groups.get(key);
+    if (!section) {
+      section = document.createElement("section");
+      section.dataset.custom = "true";
+      section.innerHTML = `<div class="nav-title"><h2>${h(key || "Pinned")}</h2></div>`;
+      groups.set(key, section);
+      if (item.pinned) nav.prepend(section);
+      else nav.insertBefore(section, $("#navigation-no-match"));
+    }
+    section.append(button.closest(".nav-row")!);
+  }
+}
+
 function filterNavigation() {
   const query = $<HTMLInputElement>("#navigation-search").value.trim().toLocaleLowerCase();
   const sections = document.querySelectorAll<HTMLElement>("#nav-items section");
@@ -180,11 +246,11 @@ function filterNavigation() {
     let count = 0;
     for (const button of section.querySelectorAll<HTMLButtonElement>('button[data-cmd="select"]')) {
       const name = button.querySelector("[title]")?.getAttribute("title") ?? "";
-      button.hidden = !!query && !name.toLocaleLowerCase().includes(query);
+      button.hidden = query ? !name.toLocaleLowerCase().includes(query) : !!rowPreferences.get(button.dataset.id!)?.hidden;
       button.closest<HTMLElement>(".nav-row")!.hidden = button.hidden;
       if (!button.hidden) count++;
     }
-    section.hidden = !!query && count === 0;
+    section.hidden = (!!query || !!section.dataset.custom) && count === 0;
     matches += count;
   }
   $("#navigation-no-match").hidden = !query || matches > 0;
@@ -218,6 +284,7 @@ navigationMenu(row => {
     if (!target) return notice("This Bot has no conversation yet.");
     notice(await copyText(target) === "copied" ? "Conversation ID copied." : "Clipboard access denied.");
   }
+  const pref = rowPreferences.get(id);
   const read = unread.has(id);
   return [
     { label: read ? "Mark as read" : "Mark as unread", run() {
@@ -225,6 +292,10 @@ navigationMenu(row => {
       else { marked.add(id); unread.set(id, "unread"); }
       paintActivity();
     } },
+    { label: pref?.pinned ? "Unpin" : "Pin", run: () => updateRow(id, { pinned: !pref?.pinned, hidden: false }) },
+    { label: pref?.hidden ? "Show in sidebar" : "Hide from sidebar", run: () => updateRow(id, { hidden: !pref?.hidden }) },
+    { label: "Move to new section", run: () => moveRow(id) },
+    ...(pref?.section ? [{ label: "Remove from section", run: () => updateRow(id, { section: "" }) }] : []),
     { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
     { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
   ];
@@ -369,7 +440,8 @@ function refreshSnippets() {
 
 function drawNav() {
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
-    ? { ...document.activeElement.dataset } : undefined;
+    ? document.activeElement.dataset : undefined;
+  const focusedMore = document.activeElement?.classList.contains("nav-more");
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
     <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
         aria-current="${thread?.id === item.id ? "page" : "false"}">${avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
@@ -386,10 +458,13 @@ function drawNav() {
       ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
       ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
     `;
+  organizeRows();
   refreshSnippets();
   paintActivity();
   filterNavigation();
-  if (focused?.cmd) {
+  if (focusedMore && focused?.id) {
+    document.querySelector<HTMLElement>(`#nav-items .nav-row:not([hidden]) .nav-more[data-id="${CSS.escape(focused.id)}"]`)?.focus({ preventScroll: true });
+  } else if (focused?.cmd) {
     const replacement = [...document.querySelectorAll<HTMLButtonElement>("#navigation button[data-cmd]")]
       .find((button) => !button.hidden && button.dataset.cmd === focused.cmd && button.dataset.id === focused.id
         && button.dataset.kind === focused.kind);

@@ -124,6 +124,10 @@ The selected Bot uses the active conversation. Other Bots use their default
 conversation. A manual unread mark stays in the title until you open that
 thread or mark it read. Use the arrow keys to navigate and Escape to return.
 
+Pin a row to keep it at the top. Choose **Move to new section** and enter a
+new or existing section name. To restore a hidden row, search for its name
+and choose **Show in sidebar**. These settings are local to this user and browser.
+
 ### Multiple users
 
 The reference apps default to a single access key. To allow multiple users, issue each user an application credential and generate an independent access key. Put the entries below in a server-side JSON file and set its absolute path as `HYPERBOT_CHAT_ACCOUNTS_FILE` or `HYPERBOT_TASK_ACCOUNTS_FILE`.
