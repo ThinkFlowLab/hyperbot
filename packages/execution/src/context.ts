@@ -54,8 +54,8 @@ export class ContextBuilder {
 
   get nativeGroupHistory() { return this.compressor.nativeGroupHistory === true; }
 
-  recentGroup(sources: ContextSource[]) {
-    // The group port can only read source IDs frozen in this snapshot.
+  recentTurns(sources: ContextSource[]) {
+    // Select recent sources without asking a model to summarize them.
     return this.select(sources, fallback.compact(sources, this.tokenBudget), { id: fallback.id, version: fallback.version });
   }
 

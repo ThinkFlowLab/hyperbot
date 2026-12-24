@@ -93,6 +93,26 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 
 `POST /v1/bots` requires `name`. `instructions` is optional: when it is omitted, `null`, empty or blank, the Bot stores the default instructions `Help the user with their requests. Ask a short question when an important detail is missing.` (`defaultBotInstructions` in `@hyperbot/contracts`). The default is applied before idempotency hashing, so retrying one `Idempotency-Key` with omitted, blank or explicitly default instructions returns the same Bot. Supplied instructions are trimmed and stored as before, and non-string or over-long values still return `400 invalid_bot`. In the SDK, `client.createBot(name)` omits `instructions`. Creating a Bot does not call a model. Chat uses this to let **New Bot** take only a name; a new private chat with a Bot that still has the default instructions then shows a local onboarding greeting with suggested starting points. Choosing one sends it as the first user message and does not change the Bot profile.
 
+### Local agent harnesses
+
+For an authorized local operator, `GET /v1/capabilities` and `client.capabilities()` include
+`localHarnesses`, an array of `{ id, name, available }`. An empty list means no adapter was found.
+Other clients can omit the picker when the field is absent. See [local setup](getting-started.md#local-agent-harnesses).
+
+Pass an available ID in `POST /v1/bots` as `harnessId`. The ID is immutable, appears in Bot responses
+and participates in creation idempotency. Omit it for the built-in runtime. A malformed ID, enabled
+Hyperbot tools or `personalCapture: true` together with a harness return `400 invalid_bot_harness`.
+A missing or unauthorized adapter returns `409 local_harness_unavailable`. Replaying an accepted
+creation with the same key and payload still returns the Bot after its adapter disappears.
+
+Local harnesses receive recent chat history only. When the memory APIs are available,
+`memoryUse` and `memoryCapture` report `enabled: false` for these Bots. Enabling either
+returns `409 local_harness_memory_unavailable`. See [memory scope](getting-started.md#what-a-local-bot-remembers).
+
+Local runs use the normal run, event and message APIs. A failed run can report
+`local_harness_unavailable`, `local_harness_failed`, `local_harness_timeout` or
+`local_harness_text_only`. The server never retries through the built-in runtime.
+
 ### Bot models
 
 `client.listModels()` returns the deployment default and selectable model IDs with their image capability. Model choices come from the configured worker provider and can be curated by a server extension. Providers without a working `/models` listing still offer the configured default. Discovered alternatives use text capabilities until the catalog explicitly declares image support.

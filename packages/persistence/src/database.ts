@@ -256,3 +256,12 @@ export function migrateChatArchives(db: Sqlite): void {
     db.exec("PRAGMA user_version = 84");
   });
 }
+
+export function migrateLocalHarnesses(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'harness_id'")) {
+      db.exec("ALTER TABLE bots ADD COLUMN harness_id TEXT");
+    }
+    db.exec("PRAGMA user_version = 85");
+  });
+}

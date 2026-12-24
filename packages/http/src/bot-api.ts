@@ -1,3 +1,4 @@
+import type { LocalHarnesses } from "@hyperbot/execution";
 import { crc32 } from "node:zlib";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { defaultBotInstructions, type BotModel, type BotModelCatalog } from "@hyperbot/contracts";
@@ -66,7 +67,7 @@ async function availableModels(catalog?: ModelCatalog): Promise<BotModelCatalog 
 }
 
 export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools: ToolRegistry, stop: (id: string, pause?: ToolPause) => void,
-                               modelCatalog?: ModelCatalog) {
+                               modelCatalog?: ModelCatalog, localHarnesses?: LocalHarnesses) {
   type BotParams = { Params: { id: string } };
 
   app.get("/v1/bots", async ({ principal }, reply) => principal.scopes.includes("bots")
@@ -95,15 +96,22 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     if (!Array.isArray(enabledTools) || !enabledTools.every((tool) => typeof tool === "string")) {
       return issue(reply, 400, "invalid_bot_tools");
     }
+    const harnessId = value(body, "harnessId");
+    if (harnessId !== undefined && (typeof harnessId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(harnessId)
+      || enabledTools.length || personalCapture === true)) return issue(reply, 400, "invalid_bot_harness");
+    const harnessAvailable = harnessId === undefined
+      || !!localHarnesses?.list(principal)?.some(entry => entry.id === harnessId && entry.available);
     const toolsAvailable = enabledTools.every((tool) => tools.has(tool));
     if (key !== undefined) {
-      const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable, personalCapture);
+      const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable, personalCapture, harnessId, harnessAvailable);
       if (accepted === "conflict") return issue(reply, 409, "idempotency_conflict");
+      if (accepted === "local_harness_unavailable") return issue(reply, 409, accepted);
       if (accepted === "invalid_bot_tools") return issue(reply, 400, accepted);
       return reply.code(accepted.created ? 201 : 200).send(accepted.bot);
     }
+    if (!harnessAvailable) return issue(reply, 409, "local_harness_unavailable");
     if (!toolsAvailable) return issue(reply, 400, "invalid_bot_tools");
-    return reply.code(201).send(store.createBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture));
+    return reply.code(201).send(store.createBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture, harnessId));
   });
   app.get<BotParams>("/v1/bots/:id", async ({ principal, params }, reply) => {
     return store.visibleBot(params.id, principal) ?? issue(reply, 404, "bot_not_found");
@@ -126,6 +134,7 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
       || (Object.hasOwn(body, "instructions") && !instructions) || (Object.hasOwn(body, "avatar") && avatar === undefined)
       || (version !== undefined && expectedVersion === undefined)) return issue(reply, 400, "invalid_bot");
 
+    if (modelId !== undefined && store.botHarness(params.id)) return issue(reply, 400, "invalid_bot_model");
     let model: BotModel | null | undefined;
     if (modelId === null) model = null;
     else if (modelId !== undefined) {
