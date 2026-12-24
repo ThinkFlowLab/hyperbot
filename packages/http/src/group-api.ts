@@ -46,9 +46,12 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     return canRead(id, request) && groups.get(id)?.ownerId === request.principal.userId;
   }
 
-  app.get("/v1/groups", async (request, reply) => {
-    if (!request.principal.scopes.includes("groups")) return issue(reply, 403, "scope_required");
-    return groups.list(request.principal.userId);
+  app.get<{ Querystring: { botId?: string } }>("/v1/groups", async ({ principal, query }, reply) => {
+    if (!principal.scopes.includes("groups")) return issue(reply, 403, "scope_required");
+    const { botId } = query;
+    if (botId !== undefined && (!isConversationResourceId(botId) || !principal.scopes.includes("bots")
+      || !store.ownsBot(botId, principal.userId))) return issue(reply, 404, "bot_not_found");
+    return groups.list(principal.userId, botId);
   });
   app.post("/v1/groups", async (request, reply) => {
     if (!request.principal.scopes.includes("groups")) return issue(reply, 403, "scope_required");
