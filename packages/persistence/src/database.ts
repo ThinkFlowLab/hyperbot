@@ -265,3 +265,12 @@ export function migrateLocalHarnesses(db: Sqlite): void {
     db.exec("PRAGMA user_version = 85");
   });
 }
+
+export function migrateHarnessSessions(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS harness_sessions (
+      scope TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, data TEXT NOT NULL
+    );
+    PRAGMA user_version = 86;
+  `));
+}

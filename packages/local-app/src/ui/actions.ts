@@ -194,6 +194,7 @@ export async function openArtifactPreview(id: string) {
 
 const runFailures: Record<string, string> = {
   local_harness_unavailable: "Local harness unavailable. Check the server’s CLI path and access settings, then retry.",
+  local_harness_attachment_unsupported: "This harness cannot process that file. Try a smaller text or Markdown file.",
   local_harness_text_only: "Local harnesses accept text only. Send a message without attachments.",
   local_harness_failed: "The agent could not return a reply. Check its local sign-in and CLI configuration before retrying.",
   local_harness_timeout: "The agent timed out. Check its status before retrying.",
