@@ -153,6 +153,9 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   assert.deepEqual(await page.locator("#nav-utilities button").evaluateAll(items => items.map(b => b.dataset.cmd)),
     ["inbox", "automations"]);
   await page.setViewportSize({ width: 667, height: 320 });
+  // Bot details opened by default on the desktop viewport now covers phone widths; close it to reach the menu.
+  const details = page.locator("#bot-inspector");
+  if (await details.isVisible()) await details.getByRole("button", { name: "Close Bot details" }).click();
   await page.getByRole("button", { name: "Open navigation" }).click();
   const usage = nav.getByRole("button", { name: "Model usage" });
   const trajectory = nav.getByRole("button", { name: "Trajectory", exact: true });

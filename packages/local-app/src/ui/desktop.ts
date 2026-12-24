@@ -159,6 +159,8 @@ export function openDesktop(target: Target, returned: () => void) {
     release.disabled = busy || !online;
     paste.hidden = openUrl.hidden = !interactive;
     screen.classList.toggle("interactive", interactive);
+    // Only the controlled screen is a Tab stop; otherwise it is just a picture.
+    screen.tabIndex = interactive ? 0 : -1;
     const inputStatus = pendingHandback ? "Return status could not be confirmed. You can retry."
       : interactive ? "You have control. Click the screen to send Esc and Tab to the computer. Double-tap Option/Alt to return to controls."
       : active ? "Controls will be available when the screen returns."
@@ -255,12 +257,24 @@ export function openDesktop(target: Target, returned: () => void) {
   };
   wake.onclick = () => void command(async () => { computer = await api(`${path}/wake`, {}); });
   sleep.onclick = () => void command(async () => { computer = await api(`${path}/sleep`, {}); });
-  take.onclick = () => void command(async () => {
+  // Busy disables the pressed button, which drops keyboard focus to the page; put it back afterwards.
+  function keepFocus(button: HTMLButtonElement, next: () => Promise<unknown>) {
+    return async () => {
+      const keyboard = button.matches(":focus-visible") || document.activeElement === button;
+      await command(next);
+      if (!keyboard || !dialog.open || controller.signal.aborted) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && dialog.contains(active)) return;
+      const candidates = localLease() && !screen.hidden ? [screen, release, take] : [release, take];
+      candidates.find(el => !el.hidden && !(el instanceof HTMLButtonElement && el.disabled))?.focus();
+    };
+  }
+  take.onclick = keepFocus(take, async () => {
     const { runId, actionId, expectedAttempt } = target;
     const lease = await api<ComputerLease>(`${path}/lease`, { runId, actionId, expectedAttempt });
     leases.set(target.botId, { ...lease, runId, actionId, runAttempt: lease.runAttempt ?? expectedAttempt });
   });
-  release.onclick = () => void command(async () => {
+  release.onclick = keepFocus(release, async () => {
     const lease = pendingHandback ?? localLease();
     if (!lease) return;
     pendingHandback = lease;
