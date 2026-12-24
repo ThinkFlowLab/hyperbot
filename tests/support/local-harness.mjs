@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
-import { spawnApi, spawnWorker, testDirectory } from "./process.mjs";
+import { spawnApi, testDirectory } from "./process.mjs";
 
 // Real acpx process and ACP transport, no model account or user configuration.
 export async function installAdapters(dir) {
@@ -22,11 +22,12 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
   if (method === "session/new" && "${adapter}" === "claude-agent-acp" && process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1") process.exit(6);
   if (method === "session/new") return send({ id, result: { sessionId: "isolated" } });
   if (method !== "session/prompt") return;
-  const { bot, input, history, groupHistory, memories } = JSON.parse(params.prompt[0].text.split("\\n").at(-1));
+  if (params.prompt[0].text.includes("Private preference")) process.exit(7);
+  const { bot, input, history, groupHistory } = JSON.parse(params.prompt[0].text.split("\\n").at(-1));
   if (process.env.HYPERBOT_API_TOKEN || process.env.HYPERBOT_WORKER_TOKEN) process.exit(3);
   if (input === "fail") { console.error("PRIVATE-DIAGNOSTIC"); process.exit(1); }
   if (input === "wait") { require("node:fs").writeFileSync(process.env.HOME + "/started", String(process.pid)); return; }
-  const text = input.startsWith("probe ") ? JSON.stringify(memories) : input === "large" ? "x".repeat(300000) : ["${adapter}", bot.name, bot.instructions, input, history.map(t => t.input), (groupHistory ?? []).map(m => m.text)].join("|");
+  const text = input === "large" ? "x".repeat(300000) : ["${adapter}", bot.name, bot.instructions, input, history.map(t => t.input), (groupHistory ?? []).map(m => m.text)].join("|");
   send({ method: "session/update", params: { sessionId: "isolated",
     update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
   send({ id, result: { stopReason: "end_turn" } });
@@ -34,13 +35,12 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 `, { mode: 0o700 });
 }
 
-export async function harnessHost(t, model) {
+export async function harnessHost(t) {
   const dir = await testDirectory(t, "hyperbot-acpx-");
   const tokens = { api: randomUUID(), worker: randomUUID() };
   await installAdapters(dir);
-  const worker = model ? await spawnWorker(t, tokens.worker, model) : { address: "http://127.0.0.1:1" };
   async function start(selection = "codex,claude") {
-    const server = await spawnApi(t, worker, tokens, join(dir, "state.sqlite"), {
+    const server = await spawnApi(t, { address: "http://127.0.0.1:1" }, tokens, join(dir, "state.sqlite"), {
       HYPERBOT_PROFILE: "application", HOME: dir, PATH: dir + ":" + dirname(process.execPath), HYPERBOT_LOCAL_HARNESSES: selection,
       HYPERBOT_DOCKER_COMMAND: "no-docker", HYPERBOT_LOG_LEVEL: "warn",
     });

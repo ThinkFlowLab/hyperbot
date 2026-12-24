@@ -26,16 +26,10 @@ The Codex ACP adapter can create a second thread to generate a title without the
 session configuration. Pass its ephemeral flag on `session/new` to skip this step,
 and disable memory generation and recall for the main thread. Disable auto memory
 for Claude Code. Other adapters and global configuration can still share local state.
-
-Use the existing Hyperbot retriever and owner controls for cross-chat memory.
-Resolve the audience before ranking, then recheck the selected notes before
-sending the prompt and before delivering the reply. The adapter receives only
-the selected text as reference material. Hyperbot handles explicit memory
-commands and edits. Require per-Bot opt-in before the separate memory model
-can extract preferences from private messages. Exclude local group turns.
+Keep long-term Hyperbot memory out of the prompt until an operator can explicitly
+control which facts a local adapter may receive.
 
 ## Evidence
 
-See the [SDK tests](../../tests/local-harness.test.mjs),
-[memory isolation tests](../../tests/local-harness-memory.test.mjs) and
+See the [SDK tests](../../tests/local-harness.test.mjs) and
 [Chat journey](../../apps/chat/test/local-harness.test.mjs).

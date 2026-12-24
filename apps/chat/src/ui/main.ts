@@ -2095,7 +2095,7 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
         ${harnesses.map(({ id, name, available }) => `<option value="${h(id)}" ${available ? "" : "disabled"}>${h(name)}${available ? "" : " (unavailable)"}</option>`).join("")}
       </select></label>
       <small>${harnesses.some(item => item.available)
-        ? `acpx sends messages, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It runs with the server user’s permissions. Hyperbot tools are off.`
+        ? "acpx sends text and recent chat history to this agent. It runs with the server user’s permissions. Hyperbot tools and memory are off."
         : "No local harness is available. Install an ACP adapter such as codex-acp on the server, sign in and refresh Chat."}</small>
     </div>` : ""}
     ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>
@@ -2501,7 +2501,7 @@ async function perform(button: HTMLButtonElement) {
       }
       break;
     case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user,
-      profileChanged, overview.bots, canOpenApps(), overview.groups); break;
+      profileChanged, overview.bots, canOpenApps()); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
     case "copy-code": {

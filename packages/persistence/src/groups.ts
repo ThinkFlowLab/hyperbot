@@ -24,8 +24,8 @@ export class GroupStore {
     return this.conversations.createGroup(name, ownerId);
   }
 
-  list(userId: string, botId?: string): Group[] {
-    return this.conversations.listGroups(userId, botId);
+  list(userId: string): Group[] {
+    return this.conversations.listGroups(userId);
   }
 
   get(id: string): Group | undefined {

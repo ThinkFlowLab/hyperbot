@@ -192,8 +192,8 @@ data to their providers. Each turn starts a fresh acpx session in a temporary di
 passes Bot instructions, the current text and recent history from the same chat. It disables ACP
 filesystem and terminal capabilities and denies permission requests. The adapter itself is **not
 sandboxed**. Review the adapter's own permissions and global configuration before using it.
-The integration supports operator-initiated text turns. Attachments, scheduled runs, Hyperbot tools
-and model selection are unavailable for these Bots.
+The integration supports operator-initiated text turns. Attachments, scheduled runs, Hyperbot tools,
+automatic memory capture and model selection are unavailable for these Bots.
 If an adapter disappears, restore it on the server and retry the failed run.
 
 ### What a local Bot remembers
@@ -201,29 +201,9 @@ If an adapter disappears, restore it on the server and retry the failed run.
 Hyperbot stores messages in SQLite. With context history enabled, a new turn receives up to
 32 recent turns from that private conversation or 8 recent messages from that group, within
 the context budget. Restarting Hyperbot preserves that history. Opening a new private chat
-starts a separate history. Bot instructions apply in groups too, so keep private details out of them.
-
-With Bot memory enabled, Hyperbot sends up to five relevant saved notes to the local agent
-and its provider. This can include your shared preference when the Bot is private and in its
-selected audience. To try it, send `remember: I prefer mint tea.` in a private chat, open a
-new private chat with that Bot and ask which tea you prefer. You can also use `记住：我喜欢薄荷茶`.
-
-Open **Settings → Memory** to view, add, edit, pin or delete notes. Use **Visibility** when
-adding a note to choose its audience.
-
-- **Private to me** keeps a note in your private chats with that Bot.
-- **Only group** limits a note to the selected group. Bots there can recall relevant group
-  notes. They stay out of private chats and other groups.
-- **Private chat and all Bot groups** explicitly shares the note across that Bot’s chats.
-
-Use `forget: I prefer mint tea.` or `忘掉：我喜欢薄荷茶` with the exact saved text in private chat.
-Turning off **Use saved memories** pauses recall and learning. Editing or deleting a note
-affects future retrieval. It cannot erase past messages or retract content already sent.
-
-Automatic capture starts off for local Bots. If your deployment provides a memory extractor,
-enable **Learn preferences from my private chats** to send eligible private messages to
-Hyperbot’s memory model. Group messages are excluded. Explicit commands and manual notes
-work without a running memory model.
+starts a separate history. Hyperbot does not send its saved memories or owner preferences
+to the adapter. Put standing rules in **Bot instructions**. They apply in groups too, so keep
+private information out of those instructions.
 
 Hyperbot requests ephemeral Codex threads and disables Codex memory use and generation
 for the session. It sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` for Claude Code. These

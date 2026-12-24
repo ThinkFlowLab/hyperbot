@@ -100,27 +100,14 @@ For an authorized local operator, `GET /v1/capabilities` and `client.capabilitie
 Other clients can omit the picker when the field is absent. See [local setup](getting-started.md#local-agent-harnesses).
 
 Pass an available ID in `POST /v1/bots` as `harnessId`. The ID is immutable, appears in Bot responses
-and participates in creation idempotency. Omit it for the built-in runtime. A malformed ID or a
-harness with enabled Hyperbot tools returns `400 invalid_bot_harness`.
+and participates in creation idempotency. Omit it for the built-in runtime. A malformed ID, enabled
+Hyperbot tools or `personalCapture: true` together with a harness return `400 invalid_bot_harness`.
 A missing or unauthorized adapter returns `409 local_harness_unavailable`. Replaying an accepted
 creation with the same key and payload still returns the Bot after its adapter disappears.
 
-When Bot memory is available, a local turn receives up to five relevant note texts
-under the same audience checks as the built-in runtime. The Bot owner can manage
-notes with the existing [memory APIs](#owner-memory). Turning off `memoryUse` pauses
-recall and capture. If access to a selected note is withdrawn before the reply is
-delivered, the run can be interrupted with `memory_context_unavailable`.
-
-Local Bots require a separate opt-in for automatic capture. With capture installed,
-use `personalCapture: true` at creation for a private Bot or enable `memoryCapture`
-in settings. The owner opt-out always wins. The extractor runs on eligible private
-messages only. See [memory scope](getting-started.md#what-a-local-bot-remembers).
-
-To list valid group audiences, send `GET /v1/groups?botId=<id>` or call
-`client.listGroups({ botId })`. The filtered request requires the groups and bots
-scopes and an owned Bot. It returns only groups that both the caller and Bot currently
-belong to. Omit the filter to list all groups the caller belongs to. Creating a note
-with `groupId` checks both memberships again and fixes the audience to that group.
+Local harnesses receive recent chat history only. When the memory APIs are available,
+`memoryUse` and `memoryCapture` report `enabled: false` for these Bots. Enabling either
+returns `409 local_harness_memory_unavailable`. See [memory scope](getting-started.md#what-a-local-bot-remembers).
 
 Local runs use the normal run, event and message APIs. A failed run can report
 `local_harness_unavailable`, `local_harness_failed`, `local_harness_timeout` or
@@ -651,7 +638,7 @@ Human owners with the Bots scope can read `GET /v1/me/memory` with
 `client.ownerMemory()` and patch it with `client.updateOwnerMemory({ capture: true, preference: "Use metric units" })`.
 Each field is optional in PATCH. A null capture setting on read preserves legacy
 per-Bot opt-in. False pauses capture and cancels pending jobs. True applies to
-private built-in Bots and retains individual exclusions. Local harnesses require per-Bot opt-in. Capture never promotes a note
+private Bots and retains individual exclusions. Capture never promotes a note
 into owner memory. Only the manually saved preference (up to 1,000 characters)
 crosses Bots. Clear it with an empty string. Shared Bots, group members,
 other applications, automation and hosted executions cannot retrieve this
@@ -662,7 +649,7 @@ owned private Bots. Omission retains the current list, `[]` disables sharing
 and `null` resets the audience to all eligible Bots. A duplicate, unknown or
 foreign ID, or more than 100 IDs, returns `invalid_owner_memory`.
 
-New built-in Chat Bots use `personalCapture: true` when the owner leaves learning
+New Chat Bots use `personalCapture: true` when the owner leaves learning
 checked. Omit the field for SDK inheritance or pass false to opt out. Owner
 opt-out always wins. The choice participates in creation idempotency.
 

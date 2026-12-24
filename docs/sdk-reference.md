@@ -84,7 +84,7 @@ runScheduleNow(id: string, key: string): Promise<ScheduleOccurrence>;
 ## Groups, members and handoff
 
 ```ts
-listGroups(options?: { botId?: string; }): Promise<Group[]>;
+listGroups(): Promise<Group[]>;
 createGroup(name: string): Promise<Group>;
 listGroupMembers(groupId: string): Promise<GroupMember[]>;
 addGroupMember(groupId: string, kind: MemberKind, memberId: string): Promise<void>;

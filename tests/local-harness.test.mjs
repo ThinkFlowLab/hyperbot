@@ -23,8 +23,10 @@ test("acpx routes each Bot and restores scoped history with the native Worker of
   assert.equal((await client.createBot("A", "Brief", options)).id, a.id);
   await assert.rejects(client.createBot("A", "Brief", { ...options, harnessId: "claude" }), { code: "idempotency_conflict" });
   await client.updateOwnerMemory({ capture: true, preference: "Private preference" });
-  assert.deepEqual(await client.memoryUse(a.id), { enabled: true });
+  assert.deepEqual(await client.memoryUse(a.id), { enabled: false });
   assert.deepEqual(await client.memoryCapture(a.id), { enabled: false });
+  await assert.rejects(client.setMemoryUse(a.id, true), { code: "local_harness_memory_unavailable" });
+  await assert.rejects(client.setMemoryCapture(a.id, true), { code: "local_harness_memory_unavailable" });
   const conversation = await client.createConversation(a.id);
   const events = [];
   const key = randomUUID();

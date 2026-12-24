@@ -212,11 +212,10 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     reply.header("Cache-Control", "no-store").send(await client.exportMemories(params.id)));
   app.post<WithBody<{ notes: (MemorySettings & { text: string })[] }>>("/api/bots/:id/memories/import",
     ({ params, body, localClient: client }) => client.importMemories(params.id, body?.notes));
-  app.get<Id>("/api/bots/:id/memory-groups", ({ params, localClient: client }) => client.listGroups({ botId: params.id }));
   app.get<Id>("/api/bots/:id/memories", ({ params, localClient: client }) => client.listMemories(params.id));
   app.get<{ Params: { id: string; memoryId: string } }>("/api/bots/:id/memories/:memoryId/history",
     ({ params, localClient: client }) => client.memoryHistory(params.id, params.memoryId));
-  app.post<WithBody<MemorySettings & { text: string; groupId?: string }>>("/api/bots/:id/memories", ({ params, body, localClient: client }) =>
+  app.post<WithBody<MemorySettings & { text: string }>>("/api/bots/:id/memories", ({ params, body, localClient: client }) =>
     client.addMemory(params.id, body.text, body));
   app.patch<{ Params: { id: string; memoryId: string }; Body: MemoryEdit }>("/api/bots/:id/memories/:memoryId",
     ({ params, body, localClient: client }) => client.updateMemory(params.id, params.memoryId, body));

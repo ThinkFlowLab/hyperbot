@@ -81,7 +81,7 @@ const errors: Record<string, string> = {
   bot_not_found: "This Bot is unavailable to your account. Refresh the Bot list or check access.",
   bot_avatar_not_found: "This Bot’s avatar is unavailable. Try refreshing the Bot list.",
   bot_not_in_group: "The Bot is no longer in the group. Choose another.",
-  invalid_bot_harness: "Select a local harness without Hyperbot tools.",
+  invalid_bot_harness: "Select a local harness without Hyperbot tools or memory capture.",
   local_harness_unavailable: "This harness is unavailable. Check the adapter installation and refresh Chat.",
   invalid_bot: "Check the name, instructions, and avatar. Use a PNG up to 40 KB and 256 × 256 pixels.",
   invalid_bot_model: "That model is unavailable for this Bot. Choose a model from the current list.",
