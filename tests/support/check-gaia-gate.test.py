@@ -312,6 +312,84 @@ class GaiaComparisonTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare((summary, metadata), self.pair())
 
+    def test_llmbots_gateway_matches_only_the_pinned_direct_route(self):
+        summary, direct = self.pair(143)
+        old = dict(direct, model_url="https://api.deepseek.com/", agent_core_version="0.1.21",
+                   profile_sha256="1249bead038f309add945061a5c9fc1b57f8bb9b1cac8a35ad62154385a91360")
+        baseline = comparison["pin"](summary, old)
+        gateway = dict(direct, model_url="https://api-4-agent-ci-infra.llmbots.co/v1", agent_core_version="0.1.23",
+                       profile_sha256="90dfcdadc3dc461c5b09e1f17c5099c027c2b41194e833984d6aafc3c2c2b31b")
+        gate = comparison["regression_check"]
+        self.assertTrue(comparison["settings_match"](baseline, gateway))
+        self.assertEqual(gate(baseline, summary, gateway), (False, False))
+        self.assertEqual(gate(baseline, self.pair(142)[0], gateway), (True, False))
+        self.assertEqual(gate(baseline, self.pair(143, 101)[0], gateway), (False, True))
+        for change in (dict(model_url="https://other.example/v1"), dict(model_url="https://api.deepseek.com"),
+                       dict(model="other"), dict(concurrency=3), dict(agent_core_version="0.1.24"),
+                       dict(profile_sha256="other")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Unmatched settings"):
+                gate(baseline, summary, dict(gateway, **change))
+        # Pairwise comparisons and savings claims still require identical settings.
+        with self.assertRaisesRegex(ValueError, "model_url"):
+            compare((summary, old), (summary, gateway))
+
+    def test_sparse_usage_gap_uses_the_measured_lower_bound(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, baseline, scores = root / "summary.json", root / "baseline.json", root / "scores.csv"
+            summary, provenance = self.pair(147, 100)
+            gateway = dict(provenance, model_url="https://api-4-agent-ci-infra.llmbots.co/v1",
+                           agent_core_version="0.1.23",
+                           profile_sha256="90dfcdadc3dc461c5b09e1f17c5099c027c2b41194e833984d6aafc3c2c2b31b")
+            pinned, _ = self.pair(143)
+            old = dict(provenance, model_url="https://api.deepseek.com/", agent_core_version="0.1.21",
+                       profile_sha256="1249bead038f309add945061a5c9fc1b57f8bb9b1cac8a35ad62154385a91360")
+            baseline.write_text(json.dumps(comparison["pin"](pinned, old)))
+            (root / "provenance.json").write_text(json.dumps(gateway))
+
+            def write(measured_each, gaps=1, score=147, drop_scores=False):
+                current = json.loads(json.dumps(summary))
+                current.update(correct=score)
+                current["efficiency"].update(accepted=score, incomplete_usage=gaps, weighted_tokens=None,
+                                             weighted_tokens_per_accepted=None)
+                source.write_text(json.dumps(current))
+                rows = ["task_id,state,correct,browser_verified,weighted_tokens,usage_gap"]
+                for i in range(165):
+                    missing = i < gaps
+                    # The first task carries the usage gap and is counted as accepted.
+                    correct = i < score
+                    rows.append(f"private-{i},succeeded,{correct},True,{'' if missing else measured_each},"
+                                f"{'unknown' if missing else ''}")
+                scores.write_text("\n".join(rows) + "\n")
+                if drop_scores:
+                    scores.unlink()
+
+            def gate(expected, message):
+                run = subprocess.run([sys.executable, tool.with_name("check-gaia-gate.py"), source, baseline],
+                                     env={**os.environ, "HYPERBOT_GAIA_MIN_CORRECT": "137"},
+                                     text=True, capture_output=True)
+                self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
+                self.assertIn(message, run.stdout + run.stderr)
+                self.assertNotIn("private-", run.stdout + run.stderr)
+                self.assertNotIn("llmbots", run.stdout + run.stderr)
+
+            # 164 measured tasks at 89.0 sum to 14,596, below 100 per accepted task.
+            write(89.0)
+            gate(0, "measured lower bound of 99.29 weighted tokens")
+            self.assertEqual(comparison["measured_lower_bound"](json.loads(source.read_text()), scores), (145960, 147))
+            # A blowup on the measured tasks is still proven by the lower bound.
+            write(89.8)
+            gate(1, "Higher weighted cost per accepted task: True")
+            write(89.0, gaps=2)
+            gate(1, "Comparison unavailable")
+            write(89.0, drop_scores=True)
+            gate(1, "Comparison unavailable")
+            write(89.0)
+            scores.write_text(scores.read_text().replace("private-5,", "private-4,"))
+            gate(1, "Comparison unavailable")
+            write(89.0, score=136)
+            gate(1, "configured minimum of 137")
+
 
 class OfficialGaiaGateTest(unittest.TestCase):
     def setUp(self):

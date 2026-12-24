@@ -318,7 +318,9 @@ python3 tests/support/check-gaia-gate.py candidate/summary.json proposed.json
 When the baseline is unpinned, or a complete first pass clears the score
 floor with different settings, Nightly also prints the candidate in its log
 and job summary. A settings mismatch still fails the gate. Changing the
-inference endpoint requires a new reviewed measurement. The score summary
+inference endpoint requires a new reviewed measurement, except
+that Nightly accepts the LLMBots gateway route from `#607` against the
+pinned direct DeepSeek route for the same `deepseek-flash` model. The score summary
 reports mismatches even when usage is incomplete, alongside counts of
 failed runs ending with HTTP 524, model timeouts or transport errors. If you cannot download the
 artifact, copy the JSON block under **Baseline candidate for review**.
@@ -340,8 +342,20 @@ gate alone does not establish either roadmap target.
 
 For the 0.1.21 to 0.1.23 Agent Core upgrade, Nightly also accepts the
 0.1.21 baseline, including the exact profile revision in `b6dac42` that
-made the previous unlimited tool budget explicit. Other settings, measured
-score and cost stay pinned. Savings claims require identical settings.
+made the previous unlimited tool budget explicit. It also accepts the
+LLMBots gateway `https://api-4-agent-ci-infra.llmbots.co/v1` in place of the
+pinned `https://api.deepseek.com/`. Other settings, measured score and cost
+stay pinned. Savings claims require identical settings.
+
+When exactly one scored task has incomplete usage, Nightly reads the
+per-task costs in `scores.csv` beside `summary.json`. The measured tasks
+give a lower bound of the run's weighted cost, because the unmeasured task
+cannot have used negative tokens. If that lower bound already exceeds the
+baseline cost per accepted answer, the cost gate fails. Otherwise the run
+passes the cost comparison and the summary reports the lower bound. Two or
+more gaps, a missing or inconsistent `scores.csv`, or any other failed
+check still leave the comparison unavailable. Pinning a baseline still
+requires complete usage.
 
 ## Read the release evidence
 
