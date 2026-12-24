@@ -144,7 +144,7 @@ async function start() {
         <label class="nav-search" hidden><span class="sr-only">Find a Bot or group</span>
         <input id="navigation-search" type="search" placeholder="Find a Bot or group" autocomplete="off"></label>
         <button class="icon-button" id="toggle-search" type="button" aria-expanded="false" aria-controls="navigation-search"
-          aria-label="Search conversations">${navIcon("M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0")}</button>
+          aria-label="Search conversations" title="Search conversations (${/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl+K"})">${navIcon("M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0")}</button>
         ${has("direct-runs") || has("group-chat") ? '<button id="nav-create" class="icon-button" type="button" aria-label="Create" aria-haspopup="menu">+</button>' : ""}
         <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
       <div class="nav-body" id="nav-items"></div>
@@ -169,26 +169,45 @@ async function start() {
   function expand(open: boolean) {
     wrapper.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
-    if (open) search.focus();
-    else {
+    if (open) {
+      search.focus();
+      search.select();
+    } else {
       search.value = "";
       filterNavigation();
     }
   }
+  openQuickSearch = () => {
+    if (matchMedia("(max-width: 730px)").matches && !root.querySelector(".layout.nav-open")) setNavigationOpen(true);
+    expand(true);
+  };
   toggle.onclick = () => expand(wrapper.hidden);
   search.onblur = e => { if (!search.value.trim() && e.relatedTarget !== toggle) expand(false); };
   search.oninput = filterNavigation;
   search.onkeydown = (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       expand(false);
       toggle.focus();
       return;
     }
-    if (event.key !== "Enter") return;
-    const matches = document.querySelectorAll<HTMLButtonElement>('#nav-items button[data-cmd="select"]:not([hidden])');
-    if (matches.length === 1) matches[0].click();
+    const matches = [...document.querySelectorAll<HTMLButtonElement>('#nav-items button[data-cmd="select"]:not([hidden])')];
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!matches.length) return;
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next = searchHighlight < 0
+        ? (step > 0 ? 0 : matches.length - 1)
+        : (searchHighlight + step + matches.length) % matches.length;
+      setSearchHighlight(matches, next);
+      return;
+    }
+    if (event.key !== "Enter" || !matches.length) return;
+    event.preventDefault();
+    const chosen = (searchHighlight >= 0 && matches[searchHighlight]) ? matches[searchHighlight] : matches[0];
+    if (!search.value.trim()) expand(false);
+    chosen.click();
   };
   drawNav();
   const initial = selectionFromHash() ?? defaultSelection();
@@ -275,22 +294,37 @@ function organizeRows() {
   }
 }
 
+let openQuickSearch: (() => void) | undefined;
+let searchHighlight = -1;
+
+function setSearchHighlight(matches: HTMLButtonElement[], index: number) {
+  for (const item of document.querySelectorAll<HTMLElement>("#nav-items .nav-search-active")) {
+    item.classList.remove("nav-search-active");
+  }
+  searchHighlight = index >= 0 && index < matches.length ? index : -1;
+  if (searchHighlight >= 0) {
+    const active = matches[searchHighlight];
+    active.classList.add("nav-search-active");
+    active.scrollIntoView({ block: "nearest" });
+  }
+}
+
 function filterNavigation() {
   const query = $<HTMLInputElement>("#navigation-search").value.trim().toLocaleLowerCase();
   const sections = document.querySelectorAll<HTMLElement>("#nav-items section");
-  let matches = 0;
+  const visible: HTMLButtonElement[] = [];
   for (const section of sections) {
     let count = 0;
     for (const button of section.querySelectorAll<HTMLButtonElement>('button[data-cmd="select"]')) {
       const name = button.querySelector("[title]")?.getAttribute("title") ?? "";
       button.hidden = query ? !name.toLocaleLowerCase().includes(query) : !!rowPreferences.get(button.dataset.id!)?.hidden;
       button.closest<HTMLElement>(".nav-row")!.hidden = button.hidden;
-      if (!button.hidden) count++;
+      if (!button.hidden) { count++; visible.push(button); }
     }
     section.hidden = count === 0;
-    matches += count;
   }
-  $("#navigation-no-match").hidden = !query || matches > 0;
+  $("#navigation-no-match").hidden = !query || visible.length > 0;
+  setSearchHighlight(visible, query && visible.length ? 0 : -1);
 }
 
 function setNavigationOpen(open: boolean, returnFocus = false) {
@@ -671,7 +705,8 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
       subscribe(current, `${path}/events`, page.eventCursor);
     }
     if (thread === current) {
-      $<HTMLTextAreaElement>("#message-text").disabled = false;
+      const field = $<HTMLTextAreaElement>("#message-text");
+      field.disabled = false;
       updateSendButton(current);
       const attach = document.querySelector<HTMLButtonElement>("#attach-files");
       if (attach) attach.disabled = false;
@@ -679,6 +714,13 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
         const linkedId = current.pendingLinkedMessageId;
         current.pendingLinkedMessageId = undefined;
         await openLinkedMessage(current, linkedId);
+      } else if (!mobileSelection
+        && !matchMedia("(pointer: coarse)").matches && !matchMedia("(max-width: 730px)").matches
+        && !document.querySelector("dialog[open], .nav-menu")) {
+        const active = document.activeElement;
+        if (!active || active === document.body || active.closest("#workspace") || active.matches('#nav-items button[data-cmd="select"]')) {
+          field.focus({ preventScroll: true });
+        }
       }
     }
   } catch (error) {
@@ -705,7 +747,11 @@ function drawWorkspace(current: Thread) {
     <button class="icon-button mobile-nav" type="button" data-cmd="navigation" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false">☰</button>
     ${threadAvatar(current)}<div class="workspace-title"><h1 title="${h(current.name)}">${h(current.name)}</h1><span id="connection-state" class="muted" data-status="reconnecting">Connecting</span></div></div>
     <div id="workspace-controls" class="actions"></div></header>
-    <div id="chat-log" class="chat-log" aria-label="Chat history"></div>
+    <div class="chat-stage">
+      <div id="chat-log" class="chat-log" aria-label="Chat history"></div>
+      <button type="button" id="jump-to-bottom" class="jump-to-bottom" aria-label="Scroll to bottom" title="Scroll to bottom" hidden><span aria-hidden="true">↓</span></button>
+      <div id="workspace-drop-overlay" class="workspace-drop-overlay" aria-hidden="true" hidden><span>Drop files to attach</span></div>
+    </div>
     <footer class="composer-wrap"><form id="composer" class="composer">
       <div id="composer-quote" class="composer-quote" hidden></div>
       <textarea name="input" id="message-text" rows="1" disabled maxlength="${hostExecutionInputLimit}" aria-label="Message" placeholder="${current.kind === "bot" ? "Message " + h(current.name) : "Message the group"}"></textarea>
@@ -796,10 +842,33 @@ function drawWorkspace(current: Thread) {
       picker.value = "";
       addFiles(files);
     };
-    composer.ondragover = (event) => {
-      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    const workspace = $("#workspace");
+    const dropOverlay = document.querySelector<HTMLElement>("#workspace-drop-overlay");
+    let dragDepth = 0;
+    const setDropActive = (active: boolean) => {
+      workspace.classList.toggle("drop-active", active);
+      if (dropOverlay) dropOverlay.hidden = !active;
     };
-    composer.ondrop = (event) => {
+    const clearDrop = () => { dragDepth = 0; setDropActive(false); };
+    workspace.ondragenter = (event) => {
+      if (button.disabled || !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      dragDepth++;
+      setDropActive(true);
+    };
+    workspace.ondragover = (event) => {
+      if (button.disabled || !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    workspace.ondragleave = (event) => {
+      if (!dragDepth) return;
+      if (event.relatedTarget instanceof Node && workspace.contains(event.relatedTarget)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) setDropActive(false);
+    };
+    workspace.ondrop = (event) => {
+      clearDrop();
       const files = Array.from(event.dataTransfer?.files ?? []);
       if (!files.length) return;
       event.preventDefault();
@@ -807,9 +876,19 @@ function drawWorkspace(current: Thread) {
     };
     input.onpaste = (event) => addFiles(Array.from(event.clipboardData?.files ?? []));
   }
+  const chatLog = $("#chat-log");
+  const jumpButton = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
+  chatLog.addEventListener("scroll", updateJumpToBottom, { passive: true });
+  if (jumpButton) {
+    jumpButton.onclick = () => {
+      chatLog.scrollTo({ top: chatLog.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      jumpButton.hidden = true;
+      if (!matchMedia("(pointer: coarse)").matches && !input.disabled) input.focus({ preventScroll: true });
+    };
+  }
   const suggest = current.kind === "group" ? mentionPicker(current, input) : undefined;
   input.onkeydown = (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing || event.keyCode === 229) return;
     if (suggest?.(event.key)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1587,6 +1666,16 @@ function updateOutputPreview(current: Thread, run: Run) {
     preview.hidden = !run.outputPreview;
   }
   if (nearBottom) log.scrollTop = log.scrollHeight;
+  updateJumpToBottom();
+}
+
+function updateJumpToBottom() {
+  const log = document.querySelector<HTMLElement>("#chat-log");
+  const button = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
+  if (!log || !button) return;
+  const distance = log.scrollHeight - log.scrollTop - log.clientHeight;
+  if (distance > 180) button.hidden = false;
+  else if (distance < 90) button.hidden = true;
 }
 
 /** Drops registry entries whose Copy buttons are no longer rendered. */
@@ -1723,6 +1812,7 @@ function drawLog(current: Thread, forceScroll = false) {
     const restored = anchor && messageElement(anchor.dataset.messageId!);
     if (restored) log.scrollTop += restored.getBoundingClientRect().top - offset;
   }
+  updateJumpToBottom();
   for (const input of answers()) input.value = drafts.get(input.form?.dataset.id) ?? "";
   if (openMenuState) restoreOpenMessageMenu(openMenuState);
   else if (focusKey?.cmd) [...log.querySelectorAll<HTMLButtonElement>("button[data-cmd]")]
@@ -3037,10 +3127,34 @@ matchMedia("(max-width: 730px)").addEventListener("change", ({ matches }) => {
   if (!matches && root.querySelector(".layout.nav-open")) setNavigationOpen(false);
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
-  if (!root.querySelector(".layout.nav-open")) return;
-  event.preventDefault();
-  setNavigationOpen(false, true);
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector("dialog[open]")) return;
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+    if (!openQuickSearch) return;
+    event.preventDefault();
+    openQuickSearch();
+    return;
+  }
+  if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    if (!openQuickSearch) return;
+    event.preventDefault();
+    openQuickSearch();
+    return;
+  }
+  if (event.key !== "Escape") return;
+  if (root.querySelector(".layout.nav-open")) {
+    event.preventDefault();
+    setNavigationOpen(false, true);
+    return;
+  }
+  if (thread?.quote && !document.querySelector(".nav-menu")) {
+    event.preventDefault();
+    thread.quote = undefined;
+    drawReferences(thread);
+    const field = document.querySelector<HTMLTextAreaElement>("#message-text");
+    if (field && !field.disabled) field.focus({ preventScroll: true });
+  }
 });
 document.addEventListener("input", (event) => {
   if (event.target instanceof HTMLInputElement && event.target.name === "other" && event.target.form?.matches("[data-onboarding-other]") && thread) {
