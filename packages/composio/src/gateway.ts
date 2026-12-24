@@ -8,6 +8,7 @@ import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, 
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
 import { actionTools, matchTools } from "./actions.js";
 import { githubLookups, listRepositories, repositoryPage } from "./github.js";
+import { safeUpstreamReason, thrownErrorDetail } from "./upstream-error.js";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
 
 // Exact operations only. GET_OR_CREATE and other unknown slugs still require approval.
@@ -432,8 +433,10 @@ export class ComposioProvider implements ConnectorGateway {
       args[3].throwIfAborted();
       const info = isObject(error) ? error : {};
       const response = isObject(info.response) ? info.response : {};
-      throw new ConnectorFailure(info.status ?? info.statusCode ?? response.status,
-        info.name === "TimeoutError" || info.name === "APIConnectionTimeoutError" || info.code === "ETIMEDOUT");
+      const detail = thrownErrorDetail(error);
+      throw new ConnectorFailure(detail.status ?? info.status ?? info.statusCode ?? response.status,
+        info.name === "TimeoutError" || info.name === "APIConnectionTimeoutError" || info.code === "ETIMEDOUT",
+        safeUpstreamReason(detail.reason, this.transport.redact));
     }
   }
 

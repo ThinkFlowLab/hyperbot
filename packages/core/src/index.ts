@@ -293,16 +293,36 @@ export class ToolReadFailed extends Error {
   }
 }
 
+const httpStatusText: Readonly<Record<number, string>> = {
+  400: "Bad Request", 401: "Unauthorized", 402: "Payment Required", 403: "Forbidden", 404: "Not Found",
+  405: "Method Not Allowed", 408: "Request Timeout", 409: "Conflict", 410: "Gone", 422: "Unprocessable Entity",
+  429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable",
+  504: "Gateway Timeout",
+};
+
 /** Only fixed categories and numeric HTTP statuses may reach run diagnostics. */
 export class ConnectorFailure extends ToolReadFailed {
   readonly diagnostic: string;
-  constructor(status: unknown, timeout: boolean) {
+  /** `reason` must already be a short, redacted upstream message; it is only shown to the model. */
+  constructor(status: unknown, timeout: boolean, reason?: string) {
     const http = typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599;
     const code = http ? String(status) : timeout ? "timeout" : "upstream_failure";
-    super(http ? `Connector returned HTTP ${code}.` : timeout ? "Connector timed out." : "Connector failed.", code);
+    const detail = typeof reason === "string" ? reason.trim() : "";
+    super(connectorReason(http ? Number(status) : undefined, timeout, detail), code);
     this.message = "Connector tool failed";
     this.diagnostic = http ? `connector_http_${code}` : `connector_${code}`;
   }
+}
+
+function connectorReason(status: number | undefined, timeout: boolean, detail: string): string {
+  const text = status === undefined ? undefined : httpStatusText[status];
+  if (status === undefined) return detail || (timeout ? "Connector timed out." : "Connector failed.");
+  const label = text ? `${status} ${text}` : `HTTP ${status}`;
+  if (!detail) return text ? `${label}.` : `Connector returned HTTP ${status}.`;
+  // Drop a status or phrase the upstream message already repeats.
+  let rest = detail.replace(new RegExp(`^${status}\\b[\\s:.,-]*`), "");
+  if (text) rest = rest.replace(new RegExp(`^${text}\\b[\\s:.,\\u2013\\u2014-]*`, "i"), "");
+  return rest ? `${label}: ${rest}` : `${label}.`;
 }
 
 export type DeferredHostTool =
