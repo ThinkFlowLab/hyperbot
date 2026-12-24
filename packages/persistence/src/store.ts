@@ -2323,7 +2323,7 @@ export class Store implements MemoryStore {
 
   memoryEnabled(botId: string): boolean {
     return !!this.db.get(`SELECT 1 FROM bots b LEFT JOIN bot_memory_policy p ON p.bot_id = b.id
-      WHERE b.id = ? AND b.harness_id IS NULL AND COALESCE(p.paused, 0) = 0`, botId);
+      WHERE b.id = ? AND COALESCE(p.paused, 0) = 0`, botId);
   }
 
   setMemoryEnabled(botId: string, enabled: boolean) {
@@ -2344,12 +2344,14 @@ export class Store implements MemoryStore {
   }
 
   memoryCaptureEnabled(botId: string, appId: string | null = null, explicitOnly = false): boolean {
-    const user = this.db.get<{ id: string }>("SELECT owner_id AS id FROM bots WHERE id = ?", botId);
-    if (!user || !this.memoryEnabled(botId)) return false;
+    const user = this.db.get<{ id: string; harnessId: string | null }>(
+      "SELECT owner_id AS id, harness_id AS harnessId FROM bots WHERE id = ?", botId);
+    // Local adapters opt into extraction separately. Never extract their group or hosted turns.
+    if (!user || (user.harnessId && explicitOnly) || !this.memoryEnabled(botId)) return false;
     const { capture } = this.ownerMemory(user.id, appId);
     if (capture === false || this.db.get("SELECT 1 FROM bot_capture_exclusions WHERE bot_id = ?", botId)) return false;
     return !!this.db.get("SELECT 1 FROM bot_memory_capture WHERE bot_id = ?", botId)
-      || (!explicitOnly && (capture === true || !!this.db.get(
+      || (!explicitOnly && ((!user.harnessId && capture === true) || !!this.db.get(
         "SELECT 1 FROM bot_memory_policy WHERE bot_id = ? AND personal = 1", botId)) && this.personalBot(botId, user.id));
   }
 

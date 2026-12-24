@@ -61,10 +61,9 @@ function bindAvatar(profile: HTMLFormElement, bot: Bot) {
   return () => draft ? draft.toDataURL("image/png").split(",")[1] : draft;
 }
 
-export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], canConnect: boolean, editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
+export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], canConnect: boolean, groups: Group[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
   const path = `/api/bots/${segment(botId)}`;
   const local = bots.find(item => item.id === botId)?.harnessId;
-  if (local) memoryEnabled = captureAvailable = false;
   const availableModels = local ? undefined : api<BotModelCatalog>("/api/models").catch(() => undefined);
   const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
     api<Bot>(path), api<BotTool[]>(`${path}/tools`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
@@ -79,7 +78,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       return undefined;
     }),
   ]);
-  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, canConnect, memoryId, view.dataset.activePanel, previous);
+  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, canConnect, groups, memoryId, view.dataset.activePanel, previous);
   const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
   const factOf = (item: Memory) => item.updatedFrom?.fact ?? item.createdFrom?.fact;
@@ -87,7 +86,12 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     const fact = factOf(item);
     return fact ? [fact.key, fact.state, fact.effectiveAt].filter(Boolean).join(" · ") : "";
   }
-  const visibility = (item: Memory) => item.createdFrom?.groupId ? `Only group ${item.createdFrom.groupId}` : item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
+  function groupLabel(id: string) {
+    const name = groups.find(group => group.id === id)?.name;
+    const duplicate = name && groups.some(group => group.id !== id && group.name === name);
+    return `Only group ${name ?? id}${duplicate ? " (" + id.slice(0, 8) + ")" : ""}`;
+  }
+  const visibility = (item: Memory) => item.createdFrom?.groupId ? groupLabel(item.createdFrom.groupId) : item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
   const dialog = controls(`${bot.name} settings`, `<div class="sheet-body" data-bot-settings>
     ${panelTabBar("Bot settings", [
       { id: "bot-profile-panel", label: "Profile" }, ...(local ? [] : [{ id: "bot-tools-panel", label: "Tools" }]),
@@ -130,9 +134,11 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     <ul class="settings-list">${tools.map((tool) => `<li><label><input type="checkbox" data-tool="${h(tool.name)}" ${tool.enabled ? "checked" : ""}>
       <span><strong>${h(toolTitle(tool.name))}</strong><small title="${h(toolHint(tool))}">${h(toolHint(tool))}</small></span></label></li>`).join("")}</ul></section>
     ${memoryEnabled ? `<section class="settings-section" id="bot-memory-panel" hidden><div class="settings-section panel-section"><h3>Bot Memory</h3>
-      <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use saved memories and search past chats</label>
+      <label class="inline-form"><input type="checkbox" id="memory-use" ${memoryUse?.enabled ? "checked" : ""}>Use saved memories${local ? "" : " and search past chats"}</label>
+      ${local ? `<p class="muted">The local agent receives relevant notes with each message. Private notes stay out of groups. Use “remember: …” or “forget: …” in a private chat.</p>` : ""}
       <p class="muted">Switch off to pause recall and learning. Saved notes and the current conversation remain available to you.</p>
       ${capture ? `<label class="inline-form"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}> Learn preferences from my private chats</label>` : ""}
+      ${local && capture ? '<p class="muted">Learning sends eligible private messages to Hyperbot’s memory model. It is off by default for local agents.</p>' : ""}
       ${undo && memories.some(m => m.id === undo.before.id && m.version === undo.version) ?
         '<button type="button" id="undo-memory">Undo last edit</button>' : ""}
       <details id="memory-recent"><summary>Recent work and unfinished tasks</summary><div role="status"></div></details>
@@ -152,7 +158,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       ${editing ? `<p class="muted">Current note · v${editing.version} ${h(describe(editing))}</p><blockquote>${h(editing.text)}</blockquote>` : ""}
       <label>${editing ? "Edit memory" : "New memory"}<textarea name="text" rows="2" required maxlength="1000">${h(editing?.text)}</textarea></label>
       <div class="form-row"><label>Visibility<select name="visibility">${editing?.createdFrom?.groupId ? "" : '<option value="private">Private to me</option>'}
-        <option value="shared" ${editing?.visibility === "shared" ? "selected" : ""}>${editing?.createdFrom?.groupId ? h(visibility(editing)) : "Bot groups"}</option></select></label>
+        <option value="shared" ${editing?.visibility === "shared" ? "selected" : ""}>${editing?.createdFrom?.groupId ? h(visibility(editing)) : "Private chat and all Bot groups"}</option></select></label>
       <label>Tags (comma-separated)<input name="tags" value="${h(editing?.tags.join(", "))}" maxlength="334"></label></div>
       <label class="inline-form"><input name="pinned" type="checkbox" ${editing?.pinned ? "checked" : ""}>Pin as a preference</label>
       <div class="panel-actions"><button class="primary" type="submit">${editing ? "Save changes" : "Save memory"}</button>
@@ -176,8 +182,20 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   bindPanelTabs(view, initialPanel);
   if (memoryEnabled) bindImport(view, path, reopen);
   const editor = view.querySelector<HTMLDetailsElement>("#memory-editor");
-  if (editor) editor.ontoggle = () => {
-    if (editor.open && !editing) editor.scrollIntoView({ block: "start" });
+  if (editor) editor.ontoggle = async () => {
+    if (!editor.open || editing) return;
+    editor.scrollIntoView({ block: "start" });
+    if (!groups.length || editor.dataset.loaded) return;
+    // Load only common memberships, and let the API recheck them on save.
+    editor.dataset.loaded = "true";
+    try {
+      const sharedGroups = await api<Group[]>(path + "/memory-groups");
+      const picker = $<HTMLSelectElement>('select[name="visibility"]', editor);
+      for (const group of sharedGroups) picker.add(new Option(groupLabel(group.id), "group:" + group.id));
+    } catch (error) {
+      delete editor.dataset.loaded;
+      if (dialog.open) noticeError(error);
+    }
   };
   if (editing) $<HTMLTextAreaElement>('#memory-form textarea', view).focus();
   const search = $<HTMLInputElement>("[data-settings-tool-search]", view);
@@ -332,8 +350,10 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     event.preventDefault();
     void submitted(form, async () => {
       const field = formValues(form);
+      const visibility = field("visibility");
       const data = {
-        text: field("text"), visibility: field("visibility"), pinned: new FormData(form).has("pinned"),
+        text: field("text"), pinned: new FormData(form).has("pinned"),
+        ...(visibility.startsWith("group:") ? { visibility: "shared", groupId: visibility.slice(6) } : { visibility }),
         tags: field("tags").split(/[,\uff0c]/).map((tag) => tag.trim()).filter(Boolean),
       };
       if (editing) {
