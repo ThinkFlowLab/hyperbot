@@ -443,15 +443,68 @@ dialog::backdrop { background: var(--scrim); }
 #connect-toolkit select, form[data-grant] select { width: 100%; text-overflow: ellipsis; }
 #artifact-preview h2, #artifact-preview pre { overflow-wrap: anywhere; }
 #artifact-preview pre { white-space: pre-wrap; margin: 0; line-height: 1.6; }
-.desktop-body { gap: 10px; }
-.desktop-screen {
-  display: grid; place-items: center; aspect-ratio: 4 / 3; width: min(100%, 690px); margin: 0 auto; border-radius: 9px;
-  overflow: hidden; background: var(--code-bg); color: var(--code-text); font-size: .92rem;
+.desktop-body { gap: 12px; }
+/* Computer dialog: one toolbar, a framed screen, and a quiet footer. */
+.desktop-toolbar {
+  padding: 6px 6px 6px 8px; border: 1px solid color-mix(in srgb, var(--bot) 12%, var(--border)); border-radius: 13px; background: linear-gradient(180deg, color-mix(in srgb, var(--bot) 4%, var(--paper)), color-mix(in srgb, var(--bot) 7%, var(--paper)));
 }
-.desktop-screen img { display: block; width: 100%; height: 100%; object-fit: fill; }
+.desktop-toolbar .actions { margin-left: auto; gap: 6px; }
+.desktop-toolbar button { min-height: 30px; padding: 4px 11px; border-radius: 8px; font-size: .8rem; }
+#desktop-status { gap: 6px; background: var(--paper); border: 1px solid var(--border); color: var(--nav-text); }
+#desktop-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+#desktop-status[data-state="ready"]::before, #desktop-status[data-state="agent"]::before { background: var(--status-online); }
+#desktop-status[data-state="takeover"]::before { background: var(--user); }
+#desktop-status[data-state="starting"]::before { background: var(--status-working); }
+#desktop-status[data-state="fault"]::before, #desktop-status[data-state="offline"]::before { background: var(--status-offline); }
+#desktop-status[data-state="agent"] { color: var(--ok-ink); }
+#desktop-status[data-state="takeover"] { color: var(--sky-ink); }
+details[data-maintenance] { position: relative; flex: none; }
+details[data-maintenance] > summary {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 11px; list-style: none;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--paper); color: var(--nav-text); font-size: .8rem;
+}
+details[data-maintenance] > summary::-webkit-details-marker { display: none; }
+details[data-maintenance] > summary::after {
+  content: ""; width: 6px; height: 6px; margin-top: -3px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg); transition: transform .15s ease;
+}
+details[data-maintenance][open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
+details[data-maintenance] > summary:hover, details[data-maintenance][open] > summary { background: var(--accent-light); border-color: var(--line-strong); }
+.desktop-maintenance {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: var(--z-popover); width: min(360px, calc(100vw - 64px));
+  display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--paper);
+  box-shadow: 0 10px 30px var(--picker-shadow);
+}
+.desktop-maintenance p { margin: 0; line-height: 1.45; }
+.desktop-maintenance button { min-height: 32px; }
+.desktop-screen {
+  position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; width: min(100%, calc((min(88dvh, 900px) - 215px) * 4 / 3)); margin: 0 auto; padding: 5px;
+  border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--bot) 8%, var(--paper)), color-mix(in srgb, var(--bot) 12%, var(--paper)) 55%, color-mix(in srgb, var(--bot-sky) 10%, var(--paper))); box-shadow: 0 1px 2px var(--card-shadow), 0 10px 26px color-mix(in srgb, var(--bot) 9%, transparent);
+  color: var(--muted); font-size: .92rem;
+}
+.desktop-screen:has(> img:not([hidden])) { border-color: color-mix(in srgb, var(--bot) 14%, var(--border)); }
+/* Leave room for the paste and URL rows that appear while the user has control. */
+.desktop-body:has(> .inline-form:not([hidden])) .desktop-screen {
+  width: min(100%, calc((min(88dvh, 900px) - 315px) * 4 / 3));
+}
+.desktop-screen img { display: block; width: 100%; height: 100%; object-fit: fill; border-radius: 9px; }
 .desktop-screen img.interactive { cursor: crosshair; }
-.desktop-screen img:focus-visible { outline-offset: -4px; }
-#desktop-owner { flex: 1; }
+.desktop-screen img:focus-visible { outline-offset: -3px; }
+#desktop-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 36ch; padding: 0 16px;
+  text-align: center; line-height: 1.5;
+}
+#desktop-empty::before {
+  content: ""; width: 42px; height: 30px; border: 2px solid color-mix(in srgb, var(--bot) 22%, var(--line-strong)); border-radius: 6px; background: var(--paper);
+  box-shadow: 0 9px 0 -6px color-mix(in srgb, var(--bot) 22%, var(--line-strong)), 0 12px 0 -10px color-mix(in srgb, var(--bot) 14%, var(--border));
+}
+.desktop-footer { min-height: 37px; padding: 0 2px 0 4px; }
+.desktop-footer .actions { margin-left: auto; }
+.desktop-footer button { min-height: 34px; padding: 6px 14px; border-radius: 9px; }
+#desktop-owner { flex: 1; min-width: 0; line-height: 1.45; }
+#desktop-paste, #desktop-url { margin: 0; }
+#desktop-paste button, #desktop-url button { align-self: stretch; }
 dialog form:not(.inline-form), .sign-in form { display: grid; gap: 12px; }
 dialog form > button, .sign-in form > button { justify-self: start; }
 dialog label:not(.inline-form), .sign-in label { display: grid; gap: 4px; font-size: .87rem; }
@@ -497,6 +550,7 @@ dialog #notice { position: static; max-width: none; margin: 0 20px 18px; overflo
   .form-row { grid-template-columns: 1fr; }
   #connect-toolkit { display: grid; align-items: stretch; }
   .sheet-body, .desktop-body { padding: 13px; }
+  .desktop-maintenance { width: min(320px, calc(100vw - 52px)); }
   .composer textarea, dialog input:not([type="checkbox"]), dialog textarea, .sign-in input { font-size: 1rem; }
 }
 @media (max-width: 540px) {
@@ -1121,7 +1175,12 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .inspector-card { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; font-size: .86rem; }
 .inspector-card p { margin: 2px 0 6px; }
 .inspector-computer { display: grid; gap: 6px; width: 100%; padding: 6px; text-align: left; }
-.inspector-computer img, .inspector-asleep { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; background: var(--soft); }
+.inspector-computer { border-radius: 12px; }
+.inspector-computer img, .inspector-asleep {
+  width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border: 1px solid var(--border); border-radius: 9px; background: var(--soft);
+  box-shadow: 0 1px 2px var(--card-shadow);
+}
+.inspector-computer > span:last-child { padding: 0 2px 1px; color: var(--muted); font-size: .78rem; }
 .inspector-asleep { display: grid; place-items: center; font-size: 1.6rem; color: var(--muted); }
 .inspector-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); }
 .inspector-tabs button { border: 0; border-radius: 0; background: transparent; }

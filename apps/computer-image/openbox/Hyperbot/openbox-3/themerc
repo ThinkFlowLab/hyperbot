@@ -1,0 +1,77 @@
+# Hyperbot desktop theme: flat, light title bars that match the wallpaper.
+
+border.width: 1
+padding.width: 7
+padding.height: 6
+window.client.padding.width: 0
+window.handle.width: 0
+
+window.active.border.color: #c9cee3
+window.inactive.border.color: #d8dbe8
+
+*.title.bg: Flat Solid
+window.active.title.bg.color: #f8f8fd
+window.inactive.title.bg.color: #f1f2f8
+window.active.title.separator.color: #e4e6f1
+window.inactive.title.separator.color: #e8eaf2
+
+window.active.label.bg: Parentrelative
+window.inactive.label.bg: Parentrelative
+window.active.label.text.color: #2c3142
+window.inactive.label.text.color: #8a8fa3
+window.label.text.justify: center
+
+window.active.button.*.bg: Parentrelative
+window.inactive.button.*.bg: Parentrelative
+window.active.button.*.image.color: #6d7390
+window.inactive.button.*.image.color: #a7abbd
+
+window.active.button.*.hover.bg: Flat Solid
+window.active.button.*.hover.bg.color: #e7e8f4
+window.active.button.*.hover.image.color: #2c3142
+window.inactive.button.*.hover.bg: Flat Solid
+window.inactive.button.*.hover.bg.color: #e7e8f4
+window.inactive.button.*.hover.image.color: #4d536a
+window.active.button.close.hover.bg.color: #f7d9e1
+window.active.button.close.hover.image.color: #a8324f
+window.inactive.button.close.hover.bg.color: #f7d9e1
+window.inactive.button.close.hover.image.color: #a8324f
+window.active.button.*.pressed.bg: Flat Solid
+window.active.button.*.pressed.bg.color: #dcddee
+window.inactive.button.*.pressed.bg: Flat Solid
+window.inactive.button.*.pressed.bg.color: #dcddee
+
+window.active.handle.bg: Flat Solid
+window.active.handle.bg.color: #f8f8fd
+window.inactive.handle.bg: Flat Solid
+window.inactive.handle.bg.color: #f1f2f8
+window.active.grip.bg: Parentrelative
+window.inactive.grip.bg: Parentrelative
+
+menu.border.width: 1
+menu.border.color: #d6d9e6
+menu.overlap: 0
+menu.title.bg: Flat Solid
+menu.title.bg.color: #f8f8fd
+menu.title.text.color: #2c3142
+menu.items.bg: Flat Solid
+menu.items.bg.color: #ffffff
+menu.items.text.color: #2c3142
+menu.items.disabled.text.color: #a7abbd
+menu.items.active.bg: Flat Solid
+menu.items.active.bg.color: #ecebfa
+menu.items.active.text.color: #2c3142
+menu.separator.color: #e6e7ea
+
+osd.border.width: 1
+osd.border.color: #d6d9e6
+osd.bg: Flat Solid
+osd.bg.color: #ffffff
+osd.label.bg: Parentrelative
+osd.active.label.bg: Parentrelative
+osd.active.label.text.color: #2c3142
+osd.inactive.label.text.color: #8a8fa3
+osd.hilight.bg: Flat Solid
+osd.hilight.bg.color: #6f7fd6
+osd.unhilight.bg: Flat Solid
+osd.unhilight.bg.color: #e6e7ea

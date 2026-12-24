@@ -20,19 +20,20 @@ function leaseUnavailable(error: unknown): boolean {
 export function openDesktop(target: Target, returned: () => void) {
   closePrevious?.();
   const dialog = controls(`${target.name}'s computer`, `<div class="desktop-body">
-    <div class="desktop-bar"><span id="desktop-status" class="status" role="status">Checking status</span>
-      <div class="actions"><button id="wake-desktop" type="button">Wake</button><button id="sleep-desktop" type="button">Sleep</button></div></div>
-    <details data-maintenance hidden><summary>Manage desktop</summary>
-      <p class="muted">Update keeps home files and browser logins. Erase deletes them permanently.</p>
-      <div class="actions">
-        <button type="button" data-inspect hidden>Ask Bot what could be removed</button>
-        <button type="button" data-update>Update now</button>
-        <button type="button" data-defer>Update after sleep</button>
-        <button type="button" data-erase>Erase desktop</button>
-      </div></details>
+    <div class="desktop-bar desktop-toolbar"><span id="desktop-status" class="status" role="status">Checking status</span>
+      <div class="actions"><button id="wake-desktop" type="button">Wake</button><button id="sleep-desktop" type="button">Sleep</button></div>
+      <details data-maintenance hidden><summary>Manage desktop</summary>
+        <div class="desktop-maintenance">
+          <p class="muted">Update keeps home files and browser logins. Erase deletes them permanently.</p>
+          <div class="actions">
+            <button type="button" data-inspect hidden>Ask Bot what could be removed</button>
+            <button type="button" data-update>Update now</button>
+            <button type="button" data-defer>Update after sleep</button>
+            <button type="button" data-erase class="danger">Erase desktop</button>
+          </div></div></details></div>
     <div class="desktop-screen"><img id="desktop-frame" alt="Bot computer screen" tabindex="0" hidden>
       <span id="desktop-empty">Waiting for the desktop</span></div>
-    <div class="desktop-bar"><div id="desktop-owner" class="muted" aria-live="polite"></div>
+    <div class="desktop-bar desktop-footer"><div id="desktop-owner" class="muted" aria-live="polite"></div>
       <div class="actions"><button id="take-desktop" type="button" class="primary">Take over</button>
       <button id="return-desktop" type="button" class="primary" hidden>Return computer</button></div></div>
     <form id="desktop-paste" class="inline-form" hidden><input name="text" aria-label="Send text to computer" autocomplete="off" maxlength="4000"
@@ -131,6 +132,8 @@ export function openDesktop(target: Target, returned: () => void) {
     const online = navigator.onLine;
     const label = !online ? "Disconnected" : computer ? statusLabels[computer.state] : "Checking status";
     if (state.textContent !== label) state.textContent = label;
+    const tone = !online ? "offline" : computer?.state ?? "checking";
+    if (state.dataset.state !== tone) state.dataset.state = tone;
     if (!online) {
       hideFrame("The desktop view will reload when the connection returns.");
     } else if (computer?.requiresLeaseForFrame && !active) {

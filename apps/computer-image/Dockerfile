@@ -36,6 +36,9 @@ COPY --chmod=0755 desktop.sh /usr/local/bin/hyperbot-desktop
 COPY --chmod=0755 control.py /usr/local/bin/hyperbot-desktop-control
 COPY --chmod=0644 browser.py /usr/local/bin/hyperbot_browser.py
 COPY --chmod=0644 desktop_proxy.py /usr/local/bin/hyperbot_desktop_proxy.py
+COPY --chmod=0755 wallpaper.py /usr/local/bin/hyperbot-wallpaper
+COPY --chmod=0644 openbox/rc.xml /usr/local/share/hyperbot/openbox-rc.xml
+COPY openbox/Hyperbot /usr/share/themes/Hyperbot
 RUN printf '%s\n' \
   'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage --force-renderer-accessibility=complete"' \
   > /etc/chromium.d/hyperbot-container
