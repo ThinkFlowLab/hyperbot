@@ -164,14 +164,18 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   const signIn = await chat("sign-in", { key: session.chatAccessKey });
   assert.ok(signIn.ok);
   headers.cookie = signIn.headers.get("set-cookie").split(";")[0];
-  const { starterTools, localHarnesses } = await (await chat("overview")).json();
+  const { starterTools, preselectTools, localHarnesses } = await (await chat("overview")).json();
   assert.deepEqual(localHarnesses.map(item => item.id), ["codex", "claude"]);
   const local = await (await chat("bots", { name: "Local", instructions: "Brief", harnessId: "claude" })).json();
   const { credential } = JSON.parse(await readFile(join(directory, "chat-access.json"), "utf8"));
   const operator = new HyperbotClient(launcher.address, credential);
   const localRun = await operator.createRun(local.id, "hello", randomUUID());
   assert.equal((await operator.waitForRun(localRun.id, undefined, t.signal)).output, "claude|Local|Brief|hello||");
-  assert.deepEqual(starterTools, ["web_search", "fetch_webpage", "ask_user", "save_text_artifact"]);
+  assert.equal(preselectTools, true);
+  assert.deepEqual([...starterTools].sort(), [...(await client.capabilities()).botTools].sort());
+  assert.ok(starterTools.includes("web_search"));
+  assert.ok(starterTools.includes("generate_pptx"));
+  assert.ok(starterTools.includes("get_utc_time"));
   const create = { name: "Reader", instructions: "Read.", key: randomUUID(), enabledTools: starterTools };
   const reader = await (await chat("bots", create)).json();
   const grants = async id => (await (await chat("bots/" + id + "/tools")).json())

@@ -1,9 +1,10 @@
 import { personalBotInstructions } from "./personal-profile.mjs";
 
-/** Tools the one-click launcher enables when the profile offers them. */
+/** Core tools the one-click launcher expects when the profile offers them; all available botTools are enabled by default. */
 export const fullLocalTools = [
   "ask_user",
   "save_text_artifact",
+  "get_utc_time",
   "web_search",
   "fetch_webpage",
   "generate_pptx",
@@ -23,9 +24,7 @@ export async function openFullLocalBot(client, botId) {
   if (bots.length > 1) throw new Error("More than one Bot. Set HYPERBOT_BOT_ID to select one.");
 
   const { botTools, features } = await client.capabilities();
-  const enabledTools = botTools
-    ? fullLocalTools.filter((name) => botTools.includes(name))
-    : [];
+  const enabledTools = botTools ? [...new Set(botTools)] : [];
   if (botTools) {
     return client.createBot("Assistant", personalBotInstructions, {
       enabledTools,
@@ -42,8 +41,8 @@ export async function openFullLocalBot(client, botId) {
 export async function enableFullLocalTools(client, botId) {
   const { botTools } = await client.capabilities();
   const tools = botTools
-    ? fullLocalTools.filter((name) => botTools.includes(name))
-    : (await client.listBotTools(botId)).map(({ name }) => name).filter((name) => fullLocalTools.includes(name));
+    ? [...new Set(botTools)]
+    : (await client.listBotTools(botId)).map(({ name }) => name);
   for (const name of tools) await client.setBotTool(botId, name, true);
   return tools;
 }
