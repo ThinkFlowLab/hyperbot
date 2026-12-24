@@ -60,6 +60,22 @@ const reviewer = await client.createBot("Reviewer", "Review text for clarity.", 
 });
 ```
 
+Reuse the same conversation to resume the local session. To [exchange files](getting-started.md#sending-and-receiving-files)
+with the Bot, use the standard message and artifact methods.
+
+```ts
+const chat = await client.createConversation(reviewer.id);
+const brief = await client.uploadArtifact("brief.txt", new Blob(["Offer mint tea."]), crypto.randomUUID());
+const { runs } = await client.postMessage(chat.id, {
+  input: "Edit the brief and return a downloadable report.md", artifactIds: [brief.id],
+}, crypto.randomUUID());
+const result = await client.waitForRun(runs[0].id);
+for (const file of await client.listArtifacts(result.id)) {
+  const blob = await (await client.downloadArtifact(file.id)).blob();
+  console.log(file.name, blob.size);
+}
+```
+
 Local Bots use Hyperbot’s [saved notes](getting-started.md#what-a-local-bot-remembers).
 Call `client.listGroups({ botId: reviewer.id })` for eligible group audiences.
 Automatic capture requires per-Bot opt-in and only processes private messages.

@@ -1,6 +1,8 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { runChildProcess, runningProcesses } from "@paperclipai/adapter-utils/server-utils";
 
+let sessionId: string | null = null;
+
 async function reply(id: string, stdout: string) {
   if (id === "copilot") return stdout.trim();
   // Some CLIs exit successfully even on a failed turn with partial output.
@@ -16,7 +18,8 @@ async function reply(id: string, stdout: string) {
   }
   if (id === "claude") {
     const { parseClaudeStreamJson } = await import("@paperclipai/adapter-claude-local/server");
-    const { resultJson, summary } = parseClaudeStreamJson(stdout);
+    const { resultJson, summary, sessionId: returned } = parseClaudeStreamJson(stdout);
+    sessionId = returned;
     return resultJson?.subtype === "success" ? summary : undefined;
   }
   if (id === "pi") {
@@ -31,10 +34,11 @@ async function reply(id: string, stdout: string) {
     opencode: async () => (await import("@paperclipai/adapter-opencode-local/server")).parseOpenCodeJsonl(stdout),
   };
   const result = await parse[id as keyof typeof parse]();
+  sessionId = result.sessionId;
   if (!result.errorMessage) return deltas.length ? deltas.join("").trim() : result.summary;
 }
 
-// One isolated worker and process group per turn. Never forward diagnostics or session IDs.
+// One isolated worker and process group per turn. Keep diagnostics inside the worker.
 const port = parentPort!;
 const { id, cli, args, cwd } = workerData;
 port.once("message", async (stdin: string | null) => {
@@ -64,7 +68,7 @@ port.once("message", async (stdin: string | null) => {
       async onLog(_, chunk) { if ((bytes += Buffer.byteLength(chunk)) > 256 * 1024) stop(); },
     });
     const output = !stopped && !result.timedOut && result.exitCode === 0 && await reply(id, result.stdout);
-    port.postMessage({ output, timedOut: result.timedOut });
+    port.postMessage({ output, sessionId, timedOut: result.timedOut });
   } finally { port.close(); }
 });
 port.postMessage("ready");

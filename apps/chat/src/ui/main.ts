@@ -758,7 +758,7 @@ function drawWorkspace(current: Thread) {
       <textarea name="input" id="message-text" rows="1" disabled maxlength="${hostExecutionInputLimit}" aria-label="Message" placeholder="${current.kind === "bot" ? "Message " + h(current.name) : "Message the group"}"></textarea>
       <div id="composer-files" class="actions" hidden></div>
       <div class="composer-actions"><div class="actions">
-        ${has("artifact-uploads") && !(current.kind === "bot" && harnessOf(current.id)) ? '<input id="attachment-picker" type="file" multiple hidden>' : ""}
+        ${has("artifact-uploads") ? '<input id="attachment-picker" type="file" multiple hidden>' : ""}
         <button id="attach-files" type="button" hidden disabled><span aria-hidden="true">+</span></button>
         <div id="mention-controls"></div></div>
         <div class="actions">
@@ -2095,7 +2095,7 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
         ${harnesses.map(({ id, name, available }) => `<option value="${h(id)}" ${available ? "" : "disabled"}>${h(name)}${available ? "" : " (unavailable)"}</option>`).join("")}
       </select></label>
       <small>${harnesses.some(item => item.available)
-        ? `Hyperbot sends messages, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It runs with the server user’s permissions. Hyperbot tools are off.`
+        ? `Hyperbot sends messages, attachments, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It may save sessions and runs with the server user’s permissions. Hyperbot tools are off.`
         : "No local harness is available. Put codex, claude, cursor-agent, gemini, opencode, pi or copilot on the server’s PATH, sign in and refresh Chat."}</small>
     </div>` : ""}
     ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>

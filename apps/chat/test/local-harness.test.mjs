@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { unlink } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
@@ -46,7 +46,7 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   const [bot] = await client.listBots();
   assert.equal(bot.harnessId, "claude");
   assert.ok(!(await client.listBotTools(bot.id)).some(tool => tool.enabled));
-  assert.ok(await page.locator("#attach-files").isHidden());
+  assert.ok(await page.locator("#attach-files").isVisible());
   await page.setViewportSize({ width: 1024, height: 760 });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Writer settings" });
@@ -74,6 +74,18 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   await page.getByText("claude|Writer|Short|Hello||", { exact: true }).first().waitFor();
   await send("probe Orchid");
   await page.getByText('["Orchid tea"]', { exact: true }).first().waitFor();
+  await page.locator("#attachment-picker").setInputFiles({
+    name: "brief.txt", mimeType: "text/plain", buffer: Buffer.from("Mint tea file"),
+  });
+  await page.getByRole("button", { name: "Remove reference brief.txt" }).waitFor();
+  await send("export");
+  const link = page.getByRole("link", { name: "Report.md", exact: true }).first();
+  await link.waitFor();
+  const download = page.waitForEvent("download");
+  await link.click();
+  const saved = await download;
+  assert.equal(saved.suggestedFilename(), "Report.md");
+  assert.equal(await readFile(await saved.path(), "utf8"), "Mint tea file");
   const group = await client.createGroup("Design");
   await client.addGroupMember(group.id, "bot", bot.id);
   await client.createGroup("Other");

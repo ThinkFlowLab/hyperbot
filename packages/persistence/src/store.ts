@@ -7,7 +7,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -221,7 +221,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -382,8 +382,10 @@ export class Store implements MemoryStore {
       if (bound("runs", "state IN ('queued','running')")
         || ["webhooks", "schedules", "connector_triggers"].some(table => bound(table, "enabled = 1"))
         || (bot && !this.personalBot(id, principal.userId))) return "in_use" as const;
-      this.db.prepare(`DELETE FROM memory_capture_jobs WHERE run_id IN
-        (SELECT id FROM runs WHERE ${bot ? "bot_id" : "conversation_id"} = ?)`).run(id);
+      for (const table of ["memory_capture_jobs", "harness_sessions"]) {
+        this.db.prepare(`DELETE FROM ${table} WHERE run_id IN
+          (SELECT id FROM runs WHERE ${bot ? "bot_id" : "conversation_id"} = ?)`).run(id);
+      }
       const at = new Date().toISOString();
       if (bot) this.db.prepare("UPDATE bots SET archived_at = ? WHERE id = ?").run(at, id);
       this.db.prepare(`UPDATE conversations SET archived_at = ? WHERE ${bot ? "bot_id" : "id"} = ? AND archived_at IS NULL`).run(at, id);
@@ -2155,8 +2157,15 @@ export class Store implements MemoryStore {
     return quotedMessage ? { ...inputs, quotedMessage } : inputs;
   }
 
+  // A native CLI may write to its session before it fails. Never reuse an
+  // interrupted turn. Only successful settlement can restore the binding.
+  takeHarnessSession(key: string) {
+    return this.db.get<{ data: string }>("DELETE FROM harness_sessions WHERE scope = ? RETURNING data", key)?.data;
+  }
+
   finish(id: string, state: "succeeded" | "failed" | "interrupted", output: string | null, error: string | null,
-         options?: { memoryCommand?: boolean; failureStage?: RunFailureStage; releaseLeaseId?: string }): void {
+         options?: { memoryCommand?: boolean; failureStage?: RunFailureStage; releaseLeaseId?: string;
+           harness?: { key: string; data: string }; attachments?: SavedArtifact[] }): void {
     this.db.transaction(() => {
       const run = this.runRecord(id);
       if (run?.state !== "running" && run?.state !== "waiting_user" && run?.state !== "waiting_computer") return;
@@ -2167,7 +2176,14 @@ export class Store implements MemoryStore {
         return;
       }
       if (options?.memoryCommand) this.db.prepare("UPDATE runs SET memory_command = 1 WHERE id = ?").run(id);
+      if (state === "succeeded") {
+        for (const file of options?.attachments ?? []) this.tools.registerArtifact(file, file.sha256);
+      }
       this.conclude(run, state, output, error, options?.failureStage);
+      if (options?.harness && this.getRun(id)?.state === "succeeded") {
+        this.db.prepare("INSERT OR REPLACE INTO harness_sessions VALUES (?, ?, ?)")
+          .run(options.harness.key, id, options.harness.data);
+      }
     });
   }
 

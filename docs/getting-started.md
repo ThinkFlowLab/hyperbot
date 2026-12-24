@@ -188,16 +188,36 @@ Only enable agents you trust. They run as the server user and can use local sign
 data to their providers. Each turn uses a fresh directory and receives instructions, history,
 notes and input over stdin. Gemini requires temporary workspace trust and an admin policy
 denying tool calls. Hyperbot does not sandbox CLIs. Review their plugins and global settings.
-Only operator-initiated text turns are supported. Attachments, scheduled runs, Hyperbot tools
-and model selection are unavailable. Missing or unsupported CLIs leave existing Bots and
-notes intact. Restore the CLI to retry or create a new Bot to change runtimes.
+Only the operator can start a local turn. Scheduled runs, Computer, Hyperbot tools and
+model selection are unavailable. Restore a missing CLI to retry or create a new Bot to change runtimes.
+
+### Sending and receiving files
+
+Attach a text file and ask “Summarize this as a downloadable report.md”. Click the returned
+filename to download it. In a group, publish the result to let other members download it.
+Hyperbot checks file access when sending and resuming a chat.
+
+- Text and extracted documents share a 100,000-byte UTF-8 input budget per message. The
+  document reader requires the Worker for formats such as PDF, DOCX, XLSX and PPTX.
+- Codex, Claude Code, OpenCode, Pi and Copilot can receive PNG, JPEG and WebP images
+  with a compatible model (8 MiB total). Gemini and Cursor accept text input only here.
+- The Bot can return up to four UTF-8 files (TXT, Markdown, CSV, TSV, JSON, YAML, XML or
+  LOG), each up to 100,000 bytes. Keep them small enough for the CLI’s 256 KiB output
+  limit. The model must follow the requested file format. Hyperbot never imports a local
+  path printed by the CLI.
 
 ### What a local Bot remembers
 
-Hyperbot stores messages in SQLite. With context history enabled, a new turn receives up to
-32 recent turns from that private conversation or 8 recent messages from that group, within
-the context budget. Restarting Hyperbot preserves that history. Opening a new private chat
-starts a separate history. Keep private details out of Bot instructions because groups see them too.
+With context history enabled, Hyperbot binds a native session to the operator, application,
+Bot and private chat or group. A restart keeps this binding. A new private chat starts a
+separate session. When starting fresh, Hyperbot supplies up to 32 recent private turns from
+SQLite within the context budget. Groups receive up to eight recent messages so the Bot
+sees activity between mentions. The CLI controls how much earlier session context it keeps.
+
+Hyperbot drops the binding after a failed or cancelled CLI turn. If the CLI has lost a session,
+retry the failed message to start fresh. Changes to the Bot profile, group membership,
+previously supplied note content or access to a referenced file can also start a new session.
+Keep private details out of Bot instructions because groups see them too.
 
 Hyperbot sends up to five relevant notes, including eligible owner preferences, to the CLI and
 its provider. In private chat, send `记住：我喜欢薄荷茶` or `remember: I prefer mint tea.` and ask
@@ -211,9 +231,10 @@ groups** shares it across the Bot’s chats. Deletion stops retrieval. Prior mes
 memory model on eligible private messages only. Manual notes and commands work without
 that model. Turning off **Use saved memories** pauses recall and learning.
 
-Hyperbot requests ephemeral Codex threads and disables Codex memory use and generation
+Hyperbot disables Codex memory use and generation
 for the session. It sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` for Claude Code. These
 settings apply only to the launched processes. Support depends on the CLI version.
 Global instructions such as `~/.codex/AGENTS.md`, login state and CLI configuration may
-still be shared. Other CLIs may keep their own history or memories.
+still be shared. Deleting a note or archiving a chat does not erase transcripts already
+stored by a CLI or provider. Other CLIs may keep their own memories.
 Use a dedicated operating system account for work that needs separate credentials or data.

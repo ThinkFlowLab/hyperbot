@@ -1,6 +1,9 @@
-import { HarnessFailure, type LocalHarnesses } from "./local-harness.js";
+import { harnessOutput, readHarnessFiles } from "./harness-files.js";
+import { openHarnessSession } from "./harness-session.js";
+import { HarnessFailure } from "./harness-types.js";
+import type { LocalHarnesses } from "./local-harness.js";
 import { groupHits, resolveNote } from "./group-memory.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ExecutionRequest, type ExecutionResult,
   type HostToolCatalogReference, type HyperbotHealth,
   type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
@@ -322,29 +325,44 @@ export class Queue {
         const bot = this.store.runBot(run.id);
         if (!bot || !scope || !this.localHarnesses) throw new HarnessFailure("local_harness_unavailable");
         const { delegatedInput, inputArtifacts, missingInputArtifacts, ...context } = this.store.executionContext(run.id);
-        if (missingInputArtifacts || inputArtifacts?.length) throw new HarnessFailure("local_harness_text_only");
+        if (missingInputArtifacts) throw new InputArtifactContextUnavailable();
+        const fileIds = (inputArtifacts ?? []).map(file => file.id);
+        const files = await readHarnessFiles(this.registry, scope, inputArtifacts ?? [], signal);
         const input = delegatedInput ?? run.input;
         const specialist = !run.conversationId && !!this.store.specialist(run.id);
         const { notes, memoryRecall } = await this.recall(run, scope, input, signal, specialist);
         const memories = [...notes.keys()];
         const ids = [...notes.values()];
+        const binding = openHarnessSession(this.store, run, scope, harnessId, notes, fileIds, id => {
+          if (!this.memories || !this.store.memoryEnabled(scope.botId)) return;
+          if (id === "owner-preference") return this.store.ownerPreference(scope) ?? undefined;
+          const shared = memoryVisibility(this.store, scope) === "shared";
+          const note = resolveNote(this.store, this.memories, this.retriever, scope, id).find(n =>
+            n.id === id && inAudience(n, scope.groupId) && (!shared || n.visibility === "shared"));
+          return note && memoryText(note.text);
+        });
         // A note can change during ranking, CLI startup or inference.
-        const checkMemory = () => {
-          if (!this.memoryContextAvailable(run, memories, ids)) throw new MemoryContextUnavailable();
+        const checkContext = () => {
+          if (!(binding?.filesAvailable() ?? this.store.inputArtifactContextAvailable(run.id, fileIds))) throw new InputArtifactContextUnavailable();
+          if (binding?.notesAvailable() === false || !this.memoryContextAvailable(run, memories, ids)) throw new MemoryContextUnavailable();
         };
-        checkMemory();
-        const history = this.store.features.enabled("context-history") ? this.store.historyBefore(run) : [];
+        checkContext();
+        // Native sessions already contain earlier private turns. Groups still
+        // need the room history to see messages sent between mentions.
+        const history = binding && (!binding.session.id || run.groupId) ? this.store.historyBefore(run) : [];
         const { modelHistory, snapshot } = this.contexts.recentTurns(history);
         if (memoryRecall) snapshot.memoryRecall = memoryRecall;
         if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
         this.store.beginRunDispatch(run);
         enterExecution();
-        const output = await this.localHarnesses.run(scope, harnessId, {
-          bot, input, ...context, ...modelHistory, memories,
-        }, signal, checkMemory);
+        const reply = await this.localHarnesses.run(scope, harnessId, {
+          bot, input, ...context, ...modelHistory, memories, files,
+        }, signal, checkContext, binding?.session);
         signal.throwIfAborted();
-        checkMemory();
-        this.store.finish(run.id, "succeeded", output, null);
+        checkContext();
+        const result = harnessOutput(reply);
+        const attachments = result.files.map(file => this.saveArtifact(run, randomUUID(), file));
+        this.store.finish(run.id, "succeeded", result.output, null, { harness: binding?.commit(), attachments });
         return;
       }
       let result: ExecutionResult | undefined;
