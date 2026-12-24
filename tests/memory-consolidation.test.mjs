@@ -42,3 +42,41 @@ test("default private chat keeps session search without a separate synthesis too
   assert.ok(!tools.includes("search_bot_memory"));
   assert.ok(!tools.includes("read_bot_memory"));
 });
+
+test("a private chat with no saved notes is told so, before and after a note is deleted", { timeout: 60_000 }, async t => {
+  const seen = [];
+  const { client } = await nativeProduct(t, body => {
+    seen.push({ tools: body.tools.map(tool => tool.function.name),
+      system: body.messages.filter(message => message.role === "system").map(message => message.content).join("\n") });
+    return answer("NONE");
+  });
+  const bot = await client.createBot("Warehouse", "Assist.");
+  const chat = await client.createConversation(bot.id);
+  const ask = async () => {
+    const run = await client.sendMessage(chat.id, "What money-format preference is saved? If none, reply NONE.", randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+    return seen.at(-1);
+  };
+  const none = "Current Bot memory has no saved notes.";
+
+  // No note was ever saved: lookup stays hidden (no schema cost) and the prompt says nothing is saved.
+  let call = await ask();
+  assert.ok(call.tools.includes("search_sessions"));
+  assert.ok(!call.tools.includes("search_bot_memory") && !call.tools.includes("read_bot_memory"));
+  assert.ok(call.system.includes(none));
+  assert.ok(call.system.includes("Do not search past sessions to find or reconstruct saved or deleted notes."));
+
+  // A live note offers lookup, and the prompt no longer claims that nothing is saved.
+  const note = await client.addMemory(bot.id, "I always prefer whole numbers for warehouse amounts.");
+  call = await ask();
+  assert.ok(call.tools.includes("search_bot_memory"));
+  assert.ok(!call.system.includes(none));
+
+  // After deletion the audience has no live note again: lookup is hidden and the prompt says so.
+  await client.deleteMemory(bot.id, note.id, note.version);
+  assert.deepEqual(await client.listMemories(bot.id), []);
+  call = await ask();
+  assert.ok(call.tools.includes("search_sessions"));
+  assert.ok(!call.tools.includes("search_bot_memory") && !call.tools.includes("read_bot_memory"));
+  assert.ok(call.system.includes(none));
+});

@@ -465,7 +465,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         sections = [request.bot.instructions, (
@@ -492,6 +492,15 @@ class JiuwenRuntime:
                               " when the current request or context suffices. For questions about what is currently"
                               " saved, check current Bot memory only. Never reconstruct deleted notes from chats."
                               " Search past conversations only for questions about past events or exchanges.")
+            names = {tool.name for tool in request.tools or []}
+            if (not prior_empty and "search_bot_memory" not in names and "read_bot_memory" not in names
+                    and not any(note.strip() for note in request.memories or [])):
+                # Note lookup is offered only while this audience has a live note, so its absence
+                # means nothing is currently saved. Say so, instead of leaving "check current Bot
+                # memory" to be answered from earlier chats that may still quote a deleted note.
+                policy.append("Current Bot memory has no saved notes. If asked what is currently saved,"
+                              " answer that nothing is saved. Do not search past sessions to find or"
+                              " reconstruct saved or deleted notes.")
             policy.append("Check original evidence across sessions. Anchor relative dates to the turn timestamp."
                           " Order by event time, separate plans from completed events, merge only retellings,"
                           " verify totals and flag conflicts or incomplete evidence.")
@@ -701,6 +710,11 @@ class JiuwenRuntime:
             yield self.native_spec(native.request, system, native.agentHost)
         system = self._legacy_system(native.request, bool(native.agentHost.groupId))
         yield self.native_spec(native.request, system, native.agentHost)
+        # Prompt before note lookup absence was stated explicitly (HX-62). Only runs that
+        # received the new sentence differ, so other checkpoints keep their earlier candidates.
+        system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_empty=True)
+        if system != self.agent_inputs(native.request, bool(native.agentHost.groupId))[0]:
+            yield self.native_spec(native.request, system, native.agentHost)
 
     async def resume(self, request: ResumeRequest, progress: StepOutput | None, control: PersistentControl) -> dict:
         native = request.persistent
