@@ -2,7 +2,7 @@ import { agentPlugins, nativeAttachmentReaderPlugin, nativeReplyPacingPlugin, re
 import { accessServices, agentServices, automationServices, groupServices, hostExecutionProfiles, platformServices,
   permissionSources, steeringServices, storageServices, toolServices } from "@hyperbot/core";
 import { localEventTransportPlugin } from "@hyperbot/events";
-import { localHarnessPlugin, localHarnessService, agentStateChannelPlugin, builtinToolPlugins, createExecutionSession, executionPlugin, executionServices,
+import { agentStateChannelPlugin, builtinToolPlugins, createExecutionSession, executionPlugin, executionServices,
   executionToolServices, memoryCaptureRunnerPlugin, runHooksFromPlugins, toolsFromPlugins,
   type ExecutionReports, type ExecutionSessionOptions } from "@hyperbot/execution";
 import { computerManagerPlugin, computerServices } from "@hyperbot/execution/computers";
@@ -64,9 +64,6 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
     if (!workerUrl || workerUrl.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(workerUrl.hostname)
       || workerUrl.username || workerUrl.password) throw new Error("HYPERBOT_WORKER_URL must be a loopback HTTP URL without credentials");
     builtins.push(...agentPlugins(() => new WorkerRuntime(workerUrl, run.worker.token)));
-    if (env.HYPERBOT_LOCAL_HARNESSES) {
-      replaceable.push(localHarnessPlugin(env.HYPERBOT_LOCAL_HARNESSES, env.HYPERBOT_LOCAL_OPERATOR_FILE));
-    }
     replaceable.push(nativeReplyPacingPlugin);
     if (features.enabled("context-history")) replaceable.push(nativeWindowPlugin("auto"));
     if (features.enabled("local-tools")) {
@@ -179,7 +176,6 @@ export async function activateHyperbotProfile(options: HyperbotProfileOptions) {
     const window = host.get(nativeWindowTokens);
     const execution = {
       store, memories, artifacts, runtime: host.require(agentServices.runtime),
-      localHarnesses: host.get(localHarnessService),
       queueFactory: host.require(executionServices.queue),
       replyPacing: host.get(replyPacing),
       nativeWindowTokens: window === "off" ? undefined : window,

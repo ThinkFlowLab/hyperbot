@@ -1,4 +1,3 @@
-export { localHarnessPlugin, localHarnessService, type LocalHarnesses } from "./local-harness.js";
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import { createQueue, type QueueFactory } from "./session.js";

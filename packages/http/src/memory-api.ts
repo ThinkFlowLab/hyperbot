@@ -61,7 +61,6 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     if (!store.access.isHuman(request.principal.userId)) return issue(reply, 403, "human_required");
     const enabled = value(request.body, "enabled");
     if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_memory_setting");
-    if (enabled && store.botHarness(request.params.id)) return issue(reply, 409, "local_harness_memory_unavailable");
     store.setMemoryEnabled(request.params.id, enabled);
     return { enabled };
   });
@@ -74,7 +73,6 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
       if (!store.access.isHuman(request.principal.userId)) return issue(reply, 403, "human_required");
       const enabled = value(request.body, "enabled");
       if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_memory_capture_setting");
-      if (enabled && store.botHarness(request.params.id)) return issue(reply, 409, "local_harness_memory_unavailable");
       store.setMemoryCapture(request.params.id, enabled);
       return { enabled: store.memoryCaptureEnabled(request.params.id, request.principal.appId) };
     });

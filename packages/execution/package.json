@@ -21,8 +21,5 @@
     "@hyperbot/runtime": "workspace:*",
     "ajv": "8.20.0",
     "@hyperbot/memory": "workspace:*"
-  },
-  "optionalDependencies": {
-    "acpx": "0.27.2"
   }
 }

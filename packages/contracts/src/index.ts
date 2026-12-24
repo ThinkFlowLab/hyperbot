@@ -1,7 +1,4 @@
-export interface LocalHarness { id: string; name: string; available: boolean }
-
 export interface Bot {
-  harnessId?: string;
   id: string;
   name: string;
   instructions: string;
@@ -18,7 +15,6 @@ export interface BotShare {
   id: string; botId: string; applicationId: string; userId: string; grantedAt: string;
 }
 export interface BotCreateOptions {
-  harnessId?: string;
   personalCapture?: boolean;
   avatar?: string | null;
   enabledTools?: readonly string[];

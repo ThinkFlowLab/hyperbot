@@ -1,4 +1,3 @@
-import { HarnessFailure, type LocalHarnesses } from "./local-harness.js";
 import { groupHits, resolveNote } from "./group-memory.js";
 import { createHash } from "node:crypto";
 import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ExecutionRequest, type ExecutionResult,
@@ -78,7 +77,6 @@ export class Queue {
     private nativeWindowTokens?: ExecutionRequest["nativeWindowTokens"],
     private nativeFinalization?: "final_answer",
     private nativeToolIterations?: number,
-    private localHarnesses?: LocalHarnesses,
   ) {
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) {
       throw new Error("HYPERBOT_MAX_ACTIVE_RUNS must be an integer from 1 to 16");
@@ -167,7 +165,7 @@ export class Queue {
     const cancelExecution = this.runtime.cancelExecution?.bind(this.runtime);
     for (const active of this.active.values()) {
       if (active.control.signal.aborted) continue;
-      if (cancelExecution && !this.store.botHarness(active.run.botId)) {
+      if (cancelExecution) {
         const { run } = active;
         active.workerStop = this.stopWorker(run.id, () => cancelExecution(run.id, run.leaseId, run.workerId));
       }
@@ -191,11 +189,6 @@ export class Queue {
     // Revoked work may be retried with the same run ID after authorization is restored.
     const cancelExecution = this.runtime.cancelExecution?.bind(this.runtime);
     const cancel = this.runtime.cancel?.bind(this.runtime);
-    if (active && this.store.botHarness(active.run.botId)) {
-      active.control.abort();
-      this.wake();
-      return;
-    }
     if (executionId && cancelExecution) {
       const stop = active?.workerStop ?? this.stopWorker(runId, () => cancelExecution(runId, executionId, workerId));
       if (active) active.workerStop = stop;
@@ -228,17 +221,20 @@ export class Queue {
       this.offered.delete(pause.runId);
       this.trackControl(pause.runId, this.discard(pause.runId, pause.continuation, pause.workerId ?? undefined));
     }
-    if (this.active.size >= this.concurrency) return;
-    const workerId = this.workerRetry ? null : this.runtime.workerId ? await this.runtime.workerId() : undefined;
-    if (this.stopping) return;
-    if (workerId === null) this.scheduleWorkerRetry();
+    if (this.workerRetry || this.active.size >= this.concurrency) return;
+    const workerId = this.runtime.workerId ? await this.runtime.workerId() : undefined;
+    if (this.stopping || this.workerRetry) return;
+    if (workerId === null) {
+      this.scheduleWorkerRetry();
+      return;
+    }
     if (workerId) {
       for (const runId of this.store.interruptLostContinuations(workerId)) this.offered.delete(runId);
     }
     while (this.active.size < this.concurrency) {
-      const run = this.store.claim(workerId ?? undefined, workerId === null);
+      const run = this.store.claim(workerId);
       if (!run) {
-        if (workerId !== null) this.scheduleComputerRetry();
+        this.scheduleComputerRetry();
         return;
       }
       const control = new AbortController();
@@ -306,24 +302,6 @@ export class Queue {
         return;
       }
       const scope = this.store.toolScope(run.id);
-      const harnessId = this.store.botHarness(run.botId);
-      if (harnessId) {
-        const bot = this.store.runBot(run.id);
-        if (!bot || !scope || !this.store.ownsBot(bot.id, scope.userId) || scope.hostExecution || scope.triggerSource
-          || pause || !this.localHarnesses) throw new HarnessFailure("local_harness_unavailable");
-        const { delegatedInput, inputArtifacts, missingInputArtifacts, ...context } = this.store.executionContext(run.id);
-        if (missingInputArtifacts || inputArtifacts?.length) throw new HarnessFailure("local_harness_text_only");
-        const history = this.store.features.enabled("context-history") ? this.store.historyBefore(run) : [];
-        const { modelHistory, snapshot } = this.contexts.recentTurns(history);
-        if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
-        this.store.beginRunDispatch(run);
-        enterExecution();
-        const output = await this.localHarnesses.run(scope, harnessId, {
-          bot, input: delegatedInput ?? run.input, ...context, ...modelHistory,
-        }, signal);
-        if (!signal.aborted) this.store.finish(run.id, "succeeded", output, null);
-        return;
-      }
       const answer = !pause && scope && !this.store.specialist(run.id) && !this.store.isTeamDraft(run.id) && !this.store.hostExecutionRequest?.(run.id)
         ? runMemoryCommand(this.store.memoryEnabled(scope.botId) ? this.memories : undefined, scope, run.input, this.store.ownsBot(scope.botId, scope.userId),
           () => this.store.beginRunDispatch(run)) : undefined;
@@ -375,12 +353,6 @@ export class Queue {
       }
     } catch (error) {
       if (signal.aborted || this.store.tools.pause(run.id)?.nativeExecutionId === run.leaseId) return;
-      if (error instanceof HarnessFailure) {
-        this.store.finish(run.id, "failed", null, error.code, {
-          failureStage: error.code === "local_harness_unavailable" ? "configuration" : stage,
-        });
-        return;
-      }
       if (error instanceof WaitingForComputer) {
         this.store.waitForComputer(run, Date.now() + 750);
         return;
@@ -587,7 +559,7 @@ export class Queue {
         .finally(() => budget?.close())
       : hosted ? contexts.supplied(history, hosted.context.revision) : undefined;
     const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
-      : nativeGroup ? contexts.recentTurns(history)
+      : nativeGroup ? contexts.recentGroup(history)
       : await contexts.build(history, signal,
         (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
         .finally(() => budget?.close());
@@ -736,7 +708,6 @@ export class Queue {
   }
 
   canSteerConversation(run: Run): boolean {
-    if (this.store.botHarness(run.botId)) return false;
     const snapshot = this.store.nativeAgentSnapshot(run);
     if (!snapshot) return !!steeringRevision(this.steeringPolicy, this.store.toolScope(run.id, true));
     const revision = snapshot.request.steeringRevision;

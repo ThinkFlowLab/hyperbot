@@ -95,13 +95,10 @@ async function serve() {
     }
     const serverFile = "apps/server/dist/main.js";
     // Only the generated local operator may configure a project. Managed deployments keep their own credentials.
-    const localOperator = !process.env.HYPERBOT_CHAT_ACCOUNTS_FILE && !process.env.HYPERBOT_CHAT_CREDENTIAL
-      && resolve(process.env.HYPERBOT_PROFILE) === defaultProfile;
-    const localKeyPath = localOperator && !process.env.HYPERBOT_COMPOSIO_API_KEY && !process.env.HYPERBOT_COMPOSIO_TOOLKITS
-      ? join(directory, "composio.key") : "";
+    const localKeyPath = !process.env.HYPERBOT_COMPOSIO_API_KEY && !process.env.HYPERBOT_COMPOSIO_TOOLKITS
+      && !process.env.HYPERBOT_CHAT_ACCOUNTS_FILE && !process.env.HYPERBOT_CHAT_CREDENTIAL
+      && resolve(process.env.HYPERBOT_PROFILE) === defaultProfile ? join(directory, "composio.key") : "";
     const serverEnv = {
-      HYPERBOT_LOCAL_HARNESSES: process.env.HYPERBOT_LOCAL_HARNESSES ?? (localOperator ? "*" : ""),
-      HYPERBOT_LOCAL_OPERATOR_FILE: localOperator ? join(directory, "chat-access.json") : undefined,
       HYPERBOT_VAULT_KEY: process.env.HYPERBOT_VAULT_KEY,
       HYPERBOT_PORT: process.env.HYPERBOT_PORT || "0",
       HYPERBOT_DB: join(directory, "hyperbot.sqlite"),

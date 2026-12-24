@@ -63,9 +63,7 @@ function bindAvatar(profile: HTMLFormElement, bot: Bot) {
 
 export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], canConnect: boolean, editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
   const path = `/api/bots/${segment(botId)}`;
-  const local = bots.find(item => item.id === botId)?.harnessId;
-  if (local) memoryEnabled = captureAvailable = false;
-  const availableModels = local ? undefined : api<BotModelCatalog>("/api/models").catch(() => undefined);
+  const availableModels = api<BotModelCatalog>("/api/models").catch(() => undefined);
   const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
     api<Bot>(path), api<BotTool[]>(`${path}/tools`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
     captureAvailable ? api<{ enabled: boolean }>(`${path}/memory-capture`) : undefined,
@@ -90,7 +88,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   const visibility = (item: Memory) => item.createdFrom?.groupId ? `Only group ${item.createdFrom.groupId}` : item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
   const dialog = controls(`${bot.name} settings`, `<div class="sheet-body" data-bot-settings>
     ${panelTabBar("Bot settings", [
-      { id: "bot-profile-panel", label: "Profile" }, ...(local ? [] : [{ id: "bot-tools-panel", label: "Tools" }]),
+      { id: "bot-profile-panel", label: "Profile" }, { id: "bot-tools-panel", label: "Tools" },
       ...(memoryEnabled ? [{ id: "bot-memory-panel", label: "Memory" }] : []),
     ])}
     <section class="settings-section" id="bot-profile-panel"><form class="panel-section" id="bot-profile">
@@ -102,8 +100,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       </div>
       <label>Display name<input name="name" required maxlength="100" value="${h(bot.name)}"></label>
       <label>Bot instructions<textarea name="instructions" rows="3" required maxlength="4000">${h(bot.instructions)}</textarea></label>
-      <label>${local ? "Local harness" : "Model"}<select name="modelId" aria-label="${local ? "Local harness" : "Model"}" disabled>
-        <option>${local ? h(local) + " (acpx)" : "Loading models…"}</option></select></label>
+      <label>Model<select name="modelId" aria-label="Model" disabled><option>Loading models…</option></select></label>
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
     </form>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden>
@@ -212,7 +209,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   filterTools();
   const profile = $<HTMLFormElement>("#bot-profile", dialog);
   const model = $<HTMLSelectElement>('select[name="modelId"]', profile);
-  void availableModels?.then((catalog) => {
+  void availableModels.then((catalog) => {
     if (!dialog.open || !model.isConnected) return;
     const models = catalog?.models ?? [];
     const currentMissing = bot.modelId && !models.some(({ id }) => id === bot.modelId);

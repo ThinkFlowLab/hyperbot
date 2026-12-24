@@ -1,4 +1,4 @@
-import type { LocalHarness, ChatArchive, McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
+import type { ChatArchive, McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { VaultInput, VaultMetadata, VaultRevision, OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
   type MemoryFact, type MemoryExportPage, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
@@ -59,7 +59,7 @@ export class HyperbotClient {
     this.requestTimeoutMs = timeout;
   }
 
-  async capabilities(): Promise<{ apiVersion: number; execution: string; features: string[]; botTools?: string[]; localHarnesses?: LocalHarness[] }> {
+  async capabilities(): Promise<{ apiVersion: number; execution: string; features: string[]; botTools?: string[] }> {
     return this.request("/v1/capabilities");
   }
 

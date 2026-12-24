@@ -10,4 +10,3 @@ intact. A replacement links to the record it supersedes.
 - [D-004 • Keep connector credentials on the host](D-004-connector-credentials.md)
 - [D-005 • Resolve scoped credential references on the host](D-005-credential-vault.md)
 - [D-006 • Keep adopted decisions with their group](D-006-group-decisions.md)
-- [D-007 • Bind a local Bot to an acpx agent](D-007-local-harnesses.md)

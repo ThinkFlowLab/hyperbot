@@ -7,7 +7,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -178,10 +178,10 @@ type AutomationRoute = Partial<Pick<AutomationTarget, "conversationId" | "groupI
 
 type BotRow = Omit<Bot, "profileVersion" | "hasAvatar"> & { profileVersion: number; hasAvatar: number };
 type StoredBotEdit = Omit<BotEdit, "avatar" | "modelId"> & { avatar?: Uint8Array | null; model?: BotModel | null };
-const botColumns = "id, harness_id AS harnessId, name, instructions, profile_version AS profileVersion, avatar IS NOT NULL AS hasAvatar, json_extract(model, '$.id') AS modelId";
+const botColumns = "id, name, instructions, profile_version AS profileVersion, avatar IS NOT NULL AS hasAvatar, json_extract(model, '$.id') AS modelId";
 
-function botView({ hasAvatar, modelId, harnessId, ...bot }: BotRow): Bot {
-  return { ...bot, ...(harnessId && { harnessId }), hasAvatar: hasAvatar === 1, ...(modelId ? { modelId } : {}) };
+function botView({ hasAvatar, modelId, ...bot }: BotRow): Bot {
+  return { ...bot, hasAvatar: hasAvatar === 1, ...(modelId ? { modelId } : {}) };
 }
 
 function artifactReference({ id, name, size, mediaType }: Artifact): ArtifactReference {
@@ -221,7 +221,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -258,35 +258,33 @@ export class Store implements MemoryStore {
   get eventUpdates() { return this.db.eventUpdates; }
 
   createBot(name: string, instructions: string, ownerId = localOwnerId, avatar: Uint8Array | null = null,
-            enabledTools: readonly string[] = [], personalCapture?: boolean, harnessId?: string): Bot {
-    return this.db.transaction(() => this.insertBot(name, instructions, ownerId, avatar, enabledTools, personalCapture, harnessId));
+            enabledTools: readonly string[] = [], personalCapture?: boolean): Bot {
+    return this.db.transaction(() => this.insertBot(name, instructions, ownerId, avatar, enabledTools, personalCapture));
   }
 
   createBotOnce(name: string, instructions: string, principal: Principal, avatar: Uint8Array | null,
-                enabledTools: readonly string[], key: string, toolsAvailable: boolean, personalCapture?: boolean, harnessId?: string, harnessAvailable = true) {
+                enabledTools: readonly string[], key: string, toolsAvailable: boolean, personalCapture?: boolean) {
     const scope = principal.appId ?? "";
     const requestHash = createHash("sha256").update(JSON.stringify([name, instructions,
-      avatar && Buffer.from(avatar).toString("base64"), [...new Set(enabledTools)].sort(), ...(personalCapture === undefined ? [] : [personalCapture]),
-      ...(harnessId ? [harnessId] : [])])).digest("hex");
+      avatar && Buffer.from(avatar).toString("base64"), [...new Set(enabledTools)].sort(), ...(personalCapture === undefined ? [] : [personalCapture])])).digest("hex");
     return this.db.transaction(() => {
       const receipt = this.db.get<{ botId: string; requestHash: string }>(`
         SELECT bot_id AS botId, request_hash AS requestHash FROM bot_creation_requests
         WHERE owner_id = ? AND application_scope = ? AND request_key = ?
       `, principal.userId, scope, key);
       if (receipt) return receipt.requestHash === requestHash && this.ownsBot(receipt.botId, principal.userId) ? { bot: this.getBot(receipt.botId)!, created: false } : "conflict";
-      if (!harnessAvailable) return "local_harness_unavailable";
       if (!toolsAvailable) return "invalid_bot_tools";
-      const bot = this.insertBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture, harnessId);
+      const bot = this.insertBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture);
       this.db.prepare(`INSERT INTO bot_creation_requests (owner_id, application_scope, request_key, request_hash, bot_id)
         VALUES (?, ?, ?, ?, ?)`).run(principal.userId, scope, key, requestHash, bot.id);
       return { bot, created: true };
     });
   }
 
-  private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[], personalCapture?: boolean, harnessId?: string): Bot {
+  private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[], personalCapture?: boolean): Bot {
     const id = randomUUID();
-    this.db.prepare("INSERT INTO bots (id, name, instructions, owner_id, avatar, harness_id) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(id, name, instructions, ownerId, avatar, harnessId ?? null);
+    this.db.prepare("INSERT INTO bots (id, name, instructions, owner_id, avatar) VALUES (?, ?, ?, ?, ?)")
+      .run(id, name, instructions, ownerId, avatar);
     if (personalCapture === true) this.db.prepare("INSERT INTO bot_memory_policy (bot_id, personal) VALUES (?, 1)").run(id);
     if (personalCapture === false) this.db.prepare("INSERT INTO bot_capture_exclusions VALUES (?)").run(id);
     this.saveBotRevision(id);
@@ -439,10 +437,6 @@ export class Store implements MemoryStore {
 
   botAvatar(id: string): Uint8Array | undefined {
     return this.db.get<{ avatar: Uint8Array }>("SELECT avatar FROM bots WHERE id = ? AND avatar IS NOT NULL", id)?.avatar;
-  }
-
-  botHarness(id: string): string | undefined {
-    return this.db.get<{ harnessId: string | null }>("SELECT harness_id AS harnessId FROM bots WHERE id = ?", id)?.harnessId ?? undefined;
   }
 
   runBot(runId: string): ExecutionRequest["bot"] | undefined {
@@ -1367,10 +1361,10 @@ export class Store implements MemoryStore {
       ...(waitingComputer ? { waitingComputer } : {}) };
   }
 
-  claim(workerId?: string, localOnly = false): ClaimedRun | undefined {
+  claim(workerId?: string): ClaimedRun | undefined {
     return this.db.transaction(() => {
       this.collectHostChildren();
-      const resumable = localOnly ? undefined : this.db.get<Run>(`
+      const resumable = this.db.get<Run>(`
         SELECT ${runColumns} FROM runs WHERE state = 'running'
         AND EXISTS (SELECT 1 FROM tool_pauses p WHERE p.run_id = runs.id AND (p.desktop_retry_at IS NULL OR p.desktop_retry_at <= ?))
         AND NOT ${pendingUserAction} AND NOT ${pendingSpecialist} AND NOT EXISTS (SELECT 1 FROM host_tool_waits w WHERE ${pendingHostWait}) AND NOT ${isLeased}
@@ -1378,7 +1372,6 @@ export class Store implements MemoryStore {
       `, Date.now());
       const run = resumable ?? this.db.get<Run>(`
         SELECT ${runColumns} FROM runs WHERE state = 'queued' AND NOT ${awaitingTeam} AND NOT ${isLeased}
-        ${localOnly ? "AND bot_id IN (SELECT id FROM bots WHERE harness_id IS NOT NULL)" : ""}
         AND (group_id IS NULL OR parent_run_id IS NOT NULL OR
           (runs.request_key GLOB 'group:*' AND EXISTS (
             SELECT 1 FROM messages origin WHERE origin.id = runs.origin_message_id AND origin.group_route IS NULL
@@ -1395,7 +1388,6 @@ export class Store implements MemoryStore {
         ) ORDER BY queue_order, rowid LIMIT 1
       `);
       if (!run) return undefined;
-      if (workerId && this.botHarness(run.botId)) workerId = undefined;
       const leaseId = randomUUID();
       this.db.prepare("INSERT INTO run_leases (run_id, id, acquired_at, worker_id) VALUES (?, ?, ?, ?)")
         .run(run.id, leaseId, new Date().toISOString(), workerId ?? null);
@@ -2322,8 +2314,7 @@ export class Store implements MemoryStore {
   }
 
   memoryEnabled(botId: string): boolean {
-    return !!this.db.get(`SELECT 1 FROM bots b LEFT JOIN bot_memory_policy p ON p.bot_id = b.id
-      WHERE b.id = ? AND b.harness_id IS NULL AND COALESCE(p.paused, 0) = 0`, botId);
+    return !this.db.get("SELECT 1 FROM bot_memory_policy WHERE bot_id = ? AND paused = 1", botId);
   }
 
   setMemoryEnabled(botId: string, enabled: boolean) {

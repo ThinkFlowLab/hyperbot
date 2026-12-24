@@ -48,18 +48,6 @@ await client.updateBot(bot.id, {
 const chat = await client.createConversation(bot.id);
 ```
 
-To use a [local harness](api.md#local-agent-harnesses), select its ID before creating the Bot.
-Check availability so a missing selection cannot create a built-in Bot by accident.
-
-```ts
-const { localHarnesses } = await client.capabilities();
-const codex = localHarnesses?.find(item => item.id === "codex" && item.available);
-if (!codex) throw new Error("Install codex-acp on the Hyperbot server");
-const reviewer = await client.createBot("Reviewer", "Review text for clarity.", {
-  harnessId: codex.id, idempotencyKey: crypto.randomUUID(),
-});
-```
-
 Bot instructions customize behavior. Agent Core and the runtime supply context, tool descriptions and access checks. Use `listModels()` to find available IDs. Pass `modelId` to `updateBot` to select one or `null` to inherit the deployment default. After a version conflict, read the current profile and reconcile edits before writing. Inspect the model bound to a particular execution through its run context.
 
 ### Route work by complexity
