@@ -31,12 +31,16 @@ else {
     console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }));
   else if (["claude", "cursor-agent"].includes(cli) && args.includes("stream-json"))
     console.log(JSON.stringify({ type: "result", subtype: "success", result: text }));
-  else if (cli === "gemini" && args.includes("-p")) console.log(JSON.stringify({ response: text, stats: "hidden" }));
+  else if (cli === "gemini" && args.includes("stream-json"))
+    for (const content of [text.slice(0, 3), text.slice(3)])
+      console.log(JSON.stringify({ type: "message", role: "assistant", delta: true, content }));
+  else if (cli === "pi" && args.includes("json"))
+    console.log(JSON.stringify({ type: "agent_end", messages: [{ role: "assistant", content: [{ type: "text", text }] }] }));
   else if (cli === "opencode" && args[0] === "run") {
     console.log(JSON.stringify({ type: "reasoning", part: { text: "hidden" } }));
     console.log(JSON.stringify({ type: "text", part: { text } }));
-    if (input === "broken") console.log(JSON.stringify({ type: "error" }));
   } else console.log(text);
+  if (input === "broken") console.log(JSON.stringify({ type: "error" }));
 }
 `, { mode: 0o700 });
 }

@@ -39,12 +39,15 @@ export function localHarnessPlugin(selection: string, operatorFile?: string): Hy
           return !!operator && operator !== "origin_not_allowed" && operator.appId === appId && operator.userId === userId;
         } catch { return false; }
       }
-      const providers: string[] = await import("@agentex/agent").then(api => api.listProviders()).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
-        return [];
-      });
       const names = new Set(selection.split(",").map(name => name.trim()).filter(Boolean));
-      const profiles = cliProfiles.filter(p => providers.includes(p.provider ?? p.id) && (names.has("*") || names.has(p.id)));
+      const profiles = cliProfiles.filter(({ id }) => {
+        if (!names.has("*") && !names.has(id)) return false;
+        try {
+          import.meta.resolve("@paperclipai/adapter-utils/server-utils");
+          if (id !== "copilot") import.meta.resolve(`@paperclipai/adapter-${id}-local/server`);
+          return true;
+        } catch { return false; } // Minimal installations omit optional adapters.
+      });
       host.provide(localHarnessService, {
         list(subject) {
           if (!allowed(subject)) return;
@@ -65,18 +68,18 @@ export function localHarnessPlugin(selection: string, operatorFile?: string): Hy
 }
 
 // Only these commands and flags can be launched. Send all conversation data over stdin.
-const cliProfiles: { id: string; name: string; command?: string; provider?: string; args: string[] }[] = [
-  { id: "codex", name: "Codex", args: ["--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+const cliProfiles: { id: string; name: string; command?: string; args: string[] }[] = [
+  { id: "codex", name: "Codex", args: ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
     "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
-    "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false"] },
-  { id: "claude", name: "Claude Code", args: ["--no-session-persistence", "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", ""] },
-  { id: "cursor", name: "Cursor Agent", command: "cursor-agent", args: ["--mode", "ask"] },
-  { id: "opencode", name: "OpenCode", args: ["--pure"] },
-  // Use Agentex's stdin provider where a built-in passes prompts in argv, persists a session or requires ACP.
-  { id: "gemini", name: "Gemini CLI", provider: "process", args: ["--approval-mode", "plan", "--output-format", "json", "-p", "Answer the request above."] },
-  { id: "pi", name: "Pi", provider: "process", args: ["--print", "--no-session", "--no-tools", "--no-extensions"] },
+    "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-"] },
+  { id: "claude", name: "Claude Code", args: ["--print", "--verbose", "--output-format", "stream-json",
+    "--no-session-persistence", "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", ""] },
+  { id: "cursor", name: "Cursor Agent", command: "cursor-agent", args: ["--print", "--output-format", "stream-json", "--mode", "ask"] },
+  { id: "opencode", name: "OpenCode", args: ["run", "--format", "json", "--pure"] },
+  { id: "gemini", name: "Gemini CLI", args: ["--approval-mode", "plan", "--output-format", "stream-json", "-p", "Answer the request above."] },
+  { id: "pi", name: "Pi", args: ["--mode", "json", "--no-session", "--no-tools", "--no-extensions"] },
   // Copilot ignores piped input when given a fixed -p prompt.
-  { id: "copilot", name: "GitHub Copilot", provider: "process", args: ["--silent", "--stream", "off", "--no-auto-update", "--no-ask-user",
+  { id: "copilot", name: "GitHub Copilot", args: ["--silent", "--stream", "off", "--no-auto-update", "--no-ask-user",
     "--disable-builtin-mcps", "--available-tools"] },
 ];
 
@@ -124,10 +127,10 @@ async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Tu
       if (profile.id === "opencode") {
         env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ permission: { "*": "deny" }, autoupdate: false });
       }
-      // Agentex reads process.env for provider credentials. Keep the server environment
-      // out of its reach, including credentials for providers unrelated to this turn.
-      const worker = new Worker(new URL("./agentex-turn.js", import.meta.url), {
-        execArgv: [], env, workerData: { provider: profile.provider ?? profile.id, id: profile.id, cli, args, cwd, env },
+      // Paperclip merges process.env into the CLI environment. Isolate it from server credentials.
+      for (const key in env) if (env[key] === undefined) delete env[key];
+      const worker = new Worker(new URL("./paperclip-turn.js", import.meta.url), {
+        execArgv: [], env, workerData: { id: profile.id, cli, args, cwd },
       });
       const stop = () => worker.postMessage(null);
       signal.addEventListener("abort", stop, { once: true });
@@ -143,8 +146,7 @@ async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Tu
           try { checkMemory(); worker.postMessage(prompt); }
           catch (error) { stop(); reject(error); }
         } else if (result.output) resolve(result.output);
-        else if (result.status === "timeout") reject(new HarnessFailure("local_harness_timeout"));
-        else if (result.error === "binary_not_found") reject(new HarnessFailure("local_harness_unavailable"));
+        else if (result.timedOut) reject(new HarnessFailure("local_harness_timeout"));
         else fail();
       });
     });

@@ -105,21 +105,13 @@ harness with enabled Hyperbot tools returns `400 invalid_bot_harness`.
 A missing or unauthorized CLI returns `409 local_harness_unavailable`. Replaying an accepted
 creation with the same key and payload still returns the Bot after its CLI disappears.
 
-When Bot memory is available, a local turn receives up to five relevant note texts
-under the same audience checks as the built-in runtime. The Bot owner can manage
-notes with the existing [memory APIs](#owner-memory). Turning off `memoryUse` pauses
-recall and capture. If access to a selected note is withdrawn before the reply is
-delivered, the run can be interrupted with `memory_context_unavailable`.
+Local turns receive up to five authorized [notes](#owner-memory). Revocation during a turn can
+interrupt it with `memory_context_unavailable`. Turning off `memoryUse` pauses recall and capture.
+Private-chat learning requires per-Bot opt-in via `personalCapture: true` or `memoryCapture`.
+The owner opt-out always wins. See [memory scope](getting-started.md#what-a-local-bot-remembers).
 
-Local Bots require a separate opt-in for automatic capture. With capture installed,
-use `personalCapture: true` at creation for a private Bot or enable `memoryCapture`
-in settings. The owner opt-out always wins. The extractor runs on eligible private
-messages only. See [memory scope](getting-started.md#what-a-local-bot-remembers).
-
-To list valid group audiences, send `GET /v1/groups?botId=<id>` or call
-`client.listGroups({ botId })`. The filtered request requires the groups and bots
-scopes and an owned Bot. It returns only groups that both the caller and Bot currently
-belong to. Omit the filter to list all groups the caller belongs to. Creating a note
+`GET /v1/groups?botId=<id>` or `client.listGroups({ botId })` requires groups and bots scopes.
+It lists groups shared by the caller and their Bot. Creating a note
 with `groupId` checks both memberships again and fixes the audience to that group.
 
 Local runs use the normal run, event and message APIs. A failed run can report

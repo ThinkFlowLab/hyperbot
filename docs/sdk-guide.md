@@ -60,23 +60,9 @@ const reviewer = await client.createBot("Reviewer", "Review text for clarity.", 
 });
 ```
 
-The local Bot uses the same [saved notes](getting-started.md#what-a-local-bot-remembers)
-as other Bots. Inspect the available audiences before selecting a group. Use the group’s
-ID to limit the note to that group. Omitting both `groupId` and `visibility` creates a private note.
-
-```ts
-const audiences = await client.listGroups({ botId: reviewer.id });
-const note = await client.addMemory(reviewer.id, "Use metric units.", { pinned: true });
-const updated = await client.updateMemory(reviewer.id, note.id, {
-  text: "Use metres for distances.", expectedVersion: note.version,
-});
-const saved = await client.listMemories(reviewer.id);
-await client.deleteMemory(reviewer.id, note.id, updated.version);
-```
-
-Local agents receive relevant notes automatically. Automatic extraction through Hyperbot's
-memory model requires per-Bot opt-in and applies only to eligible private messages.
-Use `setMemoryUse(reviewer.id, false)` to pause both recall and capture.
+Local Bots use Hyperbot’s [saved notes](getting-started.md#what-a-local-bot-remembers).
+Call `client.listGroups({ botId: reviewer.id })` for eligible group audiences.
+Automatic capture requires per-Bot opt-in and only processes private messages.
 
 Bot instructions customize behavior. Agent Core and the runtime supply context, tool descriptions and access checks. Use `listModels()` to find available IDs. Pass `modelId` to `updateBot` to select one or `null` to inherit the deployment default. After a version conflict, read the current profile and reconcile edits before writing. Inspect the model bound to a particular execution through its run context.
 

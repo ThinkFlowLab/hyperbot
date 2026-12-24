@@ -101,6 +101,11 @@ test("native execution validates the caller and selection, redacts failures and 
   assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
 });
 
+test("installing the native runner does not pull in ACP bridges", async () => {
+  const lock = await readFile(new URL("../pnpm-lock.yaml", import.meta.url), "utf8");
+  assert.doesNotMatch(lock, /^  ['"]?(?:acpx@|@agentclientprotocol\/|codex-acp@|claude-agent-acp@)/m);
+});
+
 test("native discovery ignores bridges, non-executables and unknown commands and refreshes without restart", async t => {
   const { dir, start } = await harnessHost(t);
   await unlink(join(dir, "codex"));
@@ -118,7 +123,7 @@ test("native discovery ignores bridges, non-executables and unknown commands and
     const run = text => client.createRun(bot.id, text, randomUUID()).then(created => wait(client, created));
     const input = '--help; $(echo ignored) "quote" 中文';
     assert.equal((await run(input)).output, [harnessId === "cursor" ? "cursor-agent" : harnessId, "Test", "Brief", input, "", ""].join("|"));
-    if (!["copilot", "pi"].includes(harnessId)) assert.equal((await run("malformed")).error, "local_harness_failed");
-    if (harnessId === "opencode") assert.equal((await run("broken")).error, "local_harness_failed");
+    if (harnessId !== "copilot") assert.equal((await run("malformed")).error, "local_harness_failed");
+    if (harnessId !== "copilot") assert.equal((await run("broken")).error, "local_harness_failed");
   }
 });
