@@ -86,7 +86,20 @@ if __name__ == "__main__":
                 label += "Settings do not match the pinned first pass. Do not compare costs across routes.\n"
                 if result["correct"] >= floor:
                     label += candidate_report(Path(sys.argv[1]), result)
-            quality_down, cost_up = comparison["regression_check"](baseline, result, provenance)
+            try:
+                quality_down, cost_up = comparison["regression_check"](baseline, result, provenance)
+            except ValueError:
+                # A single unknown-usage task hides the exact cost. Its measured tasks still
+                # bound the cost from below, which can prove a cost regression.
+                sparse = comparison["sparse_regression_check"](
+                    baseline, result, provenance, Path(sys.argv[1]).with_name("scores.csv"))
+                if sparse is None:
+                    raise
+                quality_down, cost_up = sparse
+                bound = comparison["measured_lower_bound"](result, Path(sys.argv[1]).with_name("scores.csv"))
+                label += (f'{result["efficiency"]["incomplete_usage"]} task has incomplete usage. '
+                          f'Cost is compared by its measured lower bound of '
+                          f'{bound[0] / 10 / bound[1]:,.2f} weighted tokens per accepted task.\n')
             failed = cost_up
             if provenance["agent_core_version"] == "0.1.23":
                 label += "Agent Core 0.1.23. The gate accepts the 0.1.21 reference with the equivalent unlimited tool budget.\n"
