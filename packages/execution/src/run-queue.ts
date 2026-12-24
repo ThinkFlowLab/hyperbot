@@ -307,28 +307,44 @@ export class Queue {
       }
       const scope = this.store.toolScope(run.id);
       const harnessId = this.store.botHarness(run.botId);
-      if (harnessId) {
-        const bot = this.store.runBot(run.id);
-        if (!bot || !scope || !this.store.ownsBot(bot.id, scope.userId) || scope.hostExecution || scope.triggerSource
-          || pause || !this.localHarnesses) throw new HarnessFailure("local_harness_unavailable");
-        const { delegatedInput, inputArtifacts, missingInputArtifacts, ...context } = this.store.executionContext(run.id);
-        if (missingInputArtifacts || inputArtifacts?.length) throw new HarnessFailure("local_harness_text_only");
-        const history = this.store.features.enabled("context-history") ? this.store.historyBefore(run) : [];
-        const { modelHistory, snapshot } = this.contexts.recentTurns(history);
-        if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
-        this.store.beginRunDispatch(run);
-        enterExecution();
-        const output = await this.localHarnesses.run(scope, harnessId, {
-          bot, input: delegatedInput ?? run.input, ...context, ...modelHistory,
-        }, signal);
-        if (!signal.aborted) this.store.finish(run.id, "succeeded", output, null);
-        return;
+      if (harnessId && (!scope || !this.store.ownsBot(run.botId, scope.userId) || scope.hostExecution || scope.triggerSource
+        || pause || !this.localHarnesses?.list(scope)?.some(h => h.id === harnessId && h.available))) {
+        throw new HarnessFailure("local_harness_unavailable");
       }
       const answer = !pause && scope && !this.store.specialist(run.id) && !this.store.isTeamDraft(run.id) && !this.store.hostExecutionRequest?.(run.id)
         ? runMemoryCommand(this.store.memoryEnabled(scope.botId) ? this.memories : undefined, scope, run.input, this.store.ownsBot(scope.botId, scope.userId),
           () => this.store.beginRunDispatch(run)) : undefined;
       if (answer !== undefined) {
         this.store.finish(run.id, "succeeded", answer, null, { memoryCommand: true });
+        return;
+      }
+      if (harnessId) {
+        const bot = this.store.runBot(run.id);
+        if (!bot || !scope || !this.localHarnesses) throw new HarnessFailure("local_harness_unavailable");
+        const { delegatedInput, inputArtifacts, missingInputArtifacts, ...context } = this.store.executionContext(run.id);
+        if (missingInputArtifacts || inputArtifacts?.length) throw new HarnessFailure("local_harness_text_only");
+        const input = delegatedInput ?? run.input;
+        const specialist = !run.conversationId && !!this.store.specialist(run.id);
+        const { notes, memoryRecall } = await this.recall(run, scope, input, signal, specialist);
+        const memories = [...notes.keys()];
+        const ids = [...notes.values()];
+        // A note can change during ranking, CLI startup or inference.
+        const checkMemory = () => {
+          if (!this.memoryContextAvailable(run, memories, ids)) throw new MemoryContextUnavailable();
+        };
+        checkMemory();
+        const history = this.store.features.enabled("context-history") ? this.store.historyBefore(run) : [];
+        const { modelHistory, snapshot } = this.contexts.recentTurns(history);
+        if (memoryRecall) snapshot.memoryRecall = memoryRecall;
+        if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
+        this.store.beginRunDispatch(run);
+        enterExecution();
+        const output = await this.localHarnesses.run(scope, harnessId, {
+          bot, input, ...context, ...modelHistory, memories,
+        }, signal, checkMemory);
+        signal.throwIfAborted();
+        checkMemory();
+        this.store.finish(run.id, "succeeded", output, null);
         return;
       }
       let result: ExecutionResult | undefined;
@@ -468,6 +484,50 @@ export class Queue {
     });
   }
 
+  private async recall(run: ClaimedRun, scope: ToolScope, input: string, signal: AbortSignal, specialist: boolean) {
+    let memoryRecall: MemoryRecall | undefined;
+    const visibility = memoryVisibility(this.store, scope);
+    const memoryOn = this.store.memoryEnabled(scope.botId);
+    const candidates = !memoryOn || specialist ? [] : (this.memories?.recallCandidates?.(scope.botId, input, 100, visibility, scope.groupId)
+      ?? this.memories?.listMemories(scope.botId, 100, visibility) ?? [])
+      .filter((memory) => inAudience(memory, scope.groupId) && memory.botId === scope.botId && (!visibility || memory.visibility === visibility));
+    let notes = new Map<string, string>();
+    const semantic = memoryOn && !specialist && this.memories
+      ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
+    if (memoryOn && !specialist && this.memories && scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
+      semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, input, signal));
+    }
+    if (candidates.length || semantic.length) {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+      try {
+        notes = await withDeadline(recallMemories(this.retriever, input, candidates, deadline, semantic), deadline);
+        memoryRecall = { strategy: this.memoryStrategy, selectedCount: notes.size };
+      } catch (error) {
+        signal.throwIfAborted();
+        this.report(error, run.id, "memory_retriever_fallback");
+        notes = await recallMemories(fallbackMemories, input, candidates, signal, semantic);
+        memoryRecall = { strategy: fallbackMemories.implementation, selectedCount: notes.size,
+          fallback: { from: this.memoryStrategy } };
+      }
+    }
+    signal.throwIfAborted();
+    if (semantic.length && this.memories) {
+      for (const [text, id] of notes) {
+        const version = [...candidates, ...semantic].find(m => m.id === id)?.version;
+        if (!resolveNote(this.store, this.memories, this.retriever, scope, id).some(m => inAudience(m, scope.groupId) && m.id === id && m.version === version
+          && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
+      }
+    }
+    if (!this.store.memoryEnabled(scope.botId)) notes.clear();
+    const preference = this.memories && !specialist && this.store.ownerPreference(scope);
+    if (preference && !notes.has(preference)) {
+      // Preserve the five-note Worker contract and prefer Bot-specific pinned notes.
+      if (notes.size >= 5) notes.delete([...notes.keys()].at(-1)!);
+      notes.set(preference, "owner-preference");
+    }
+    return { notes, memoryRecall };
+  }
+
   private async prepareRequest(run: ClaimedRun, signal: AbortSignal): Promise<{ request: ExecutionRequest; principalId: string }> {
     const bot = this.store.runBot(run.id);
     const scope = this.store.toolScope(run.id);
@@ -488,47 +548,8 @@ export class Queue {
     const hostWindow = hosted?.context.windowTokens;
     // A hosted caller owns the choice to import history into a native window.
     const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
-    let memoryRecall: MemoryRecall | undefined;
     const teamDraft = this.store.isTeamDraft(run.id);
-    const visibility = memoryVisibility(this.store, scope);
-    const memoryOn = this.store.memoryEnabled(bot.id);
-    const candidates = !memoryOn || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility, scope.groupId)
-      ?? this.memories?.listMemories(bot.id, 100, visibility) ?? [])
-      .filter((memory) => inAudience(memory, scope?.groupId) && memory.botId === bot.id && (!visibility || memory.visibility === visibility));
-    let notes = new Map<string, string>();
-    const semantic = memoryOn && !specialist && this.memories && scope
-      ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
-    if (memoryOn && !specialist && this.memories && scope?.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
-      semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, input, signal));
-    }
-    if (candidates.length || semantic.length) {
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
-      try {
-        notes = await withDeadline(recallMemories(this.retriever, input, candidates, deadline, semantic), deadline);
-        memoryRecall = { strategy: this.memoryStrategy, selectedCount: notes.size };
-      } catch (error) {
-        signal.throwIfAborted();
-        this.report(error, run.id, "memory_retriever_fallback");
-        notes = await recallMemories(fallbackMemories, input, candidates, signal, semantic);
-        memoryRecall = { strategy: fallbackMemories.implementation, selectedCount: notes.size,
-          fallback: { from: this.memoryStrategy } };
-      }
-    }
-    signal.throwIfAborted();
-    if (semantic.length && this.memories) {
-      for (const [text, id] of notes) {
-        const version = [...candidates, ...semantic].find(m => m.id === id)?.version;
-        if (!resolveNote(this.store, this.memories, this.retriever, scope, id).some(m => inAudience(m, scope?.groupId) && m.id === id && m.version === version
-          && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
-      }
-    }
-    if (!this.store.memoryEnabled(bot.id)) notes.clear();
-    const preference = this.memories && scope && !specialist && this.store.ownerPreference(scope);
-    if (preference && !notes.has(preference)) {
-      // Preserve the five-note Worker contract and prefer Bot-specific pinned notes.
-      if (notes.size >= 5) notes.delete([...notes.keys()].at(-1)!);
-      notes.set(preference, "owner-preference");
-    }
+    const { notes, memoryRecall } = await this.recall(run, scope, input, signal, !!specialist);
     const offers = this.runtime.resume ? this.currentTools(run)
       .filter(({ definition }) => !teamDraft || this.store.teamDraftToolAllowed(run.id, definition.name, definition.effect)) : [];
     const tools = offers.map(({ definition }) => definition);

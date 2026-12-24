@@ -54,11 +54,15 @@ Check availability so a missing selection cannot create a built-in Bot by accide
 ```ts
 const { localHarnesses } = await client.capabilities();
 const codex = localHarnesses?.find(item => item.id === "codex" && item.available);
-if (!codex) throw new Error("Install codex-acp on the Hyperbot server");
+if (!codex) throw new Error("Put codex on the Hyperbot server PATH");
 const reviewer = await client.createBot("Reviewer", "Review text for clarity.", {
   harnessId: codex.id, idempotencyKey: crypto.randomUUID(),
 });
 ```
+
+Local Bots use Hyperbot’s [saved notes](getting-started.md#what-a-local-bot-remembers).
+Call `client.listGroups({ botId: reviewer.id })` for eligible group audiences.
+Automatic capture requires per-Bot opt-in and only processes private messages.
 
 Bot instructions customize behavior. Agent Core and the runtime supply context, tool descriptions and access checks. Use `listModels()` to find available IDs. Pass `modelId` to `updateBot` to select one or `null` to inherit the deployment default. After a version conflict, read the current profile and reconcile edits before writing. Inspect the model bound to a particular execution through its run context.
 
@@ -280,7 +284,7 @@ const notes = await client.exportMemories(bot.id);
 await writeFile("notes.json", JSON.stringify(notes, null, 2), { mode: 0o600, flag: "wx" });
 ```
 
-Chat checks **Learn preferences** for new private Bots when capture is installed. Existing Bots retain their policy. In the SDK use `createBot(name, instructions, { personalCapture: true })` for the same behavior. The personal default stops on group membership, sharing or global opt-out. Passing false explicitly excludes a Bot. Omitting it inherits the owner setting. Keep this field stable on idempotent retries.
+Chat checks **Learn preferences** for new private built-in Bots when capture is installed. Existing Bots retain their policy. In the SDK use `createBot(name, instructions, { personalCapture: true })` for the same behavior. The personal default stops on group membership, sharing or global opt-out. Passing false explicitly excludes a Bot. Omitting it inherits the owner setting. Keep this field stable on idempotent retries.
 
 Use `setMemoryUse(bot.id, false)` to pause Bot recall, history search and capture without discarding notes. Check `memoryUse(bot.id)` before resuming. Direct owner management and current conversation context remain available. This cannot retract context already sent to a model.
 

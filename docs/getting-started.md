@@ -168,46 +168,52 @@ On a host with private archives, use the sidebar actions for an owned Bot. **Del
 ## Local agent harnesses
 
 The default `pnpm full` launcher lets its local Chat operator use agents installed on the
-Hyperbot server. The server includes [acpx](https://github.com/openclaw/acpx) as an optional dependency.
-Install and sign in to the agents you want to use under the account running Hyperbot. For example,
-install the Codex and Claude Code ACP adapters with the following command and check that
-`codex-acp` and `claude-agent-acp` are on the server's `PATH`.
-
-```sh
-npm install -g @agentclientprotocol/codex-acp @agentclientprotocol/claude-agent-acp
-```
+Hyperbot server. Sign in to the native CLI as the user running Hyperbot. Hyperbot bundles
+Paperclip’s native runner. No ACP bridge or Paperclip server is required. The picker recognizes Codex (`codex`), Claude Code (`claude`),
+Cursor Agent (`cursor-agent`, ID `cursor`), Gemini CLI (`gemini`), OpenCode (`opencode`),
+Pi (`pi`) and GitHub Copilot (`copilot`).
 
 1. Refresh Chat. Open **Create → New Bot**, enter a name, and choose **Runtime → Local harness**.
 2. Select an installed agent and choose **Create and chat**. Send a text message to verify sign-in.
 3. Create another Bot with a different agent. Add both Bots to a group and mention them by name.
 
-The picker uses the acpx registry to check local executables, including Gemini CLI, Cursor,
-GitHub Copilot, OpenCode, Qwen Code and Kimi Code. Discovery does not test provider credentials.
+Hyperbot checks absolute `PATH` entries, common user install directories and macOS Homebrew
+paths without running commands or checking credentials. Refresh after installing a CLI.
+
 Set `HYPERBOT_LOCAL_HARNESSES=codex,claude` to allow only those IDs. Use `*` for installed agents
 or an empty value to disable the feature. Restart after changing that setting. Outside the default
 launcher, enable it explicitly for the local administrator. Other app credentials have no access.
 
 Only enable agents you trust. They run as the server user and can use local sign-in state or send
-data to their providers. Each turn starts a fresh acpx session in a temporary directory. Hyperbot
-passes Bot instructions, the current text and recent history from the same chat. It disables ACP
-filesystem and terminal capabilities and denies permission requests. The adapter itself is **not
-sandboxed**. Review the adapter's own permissions and global configuration before using it.
-The integration supports operator-initiated text turns. Attachments, scheduled runs, Hyperbot tools,
-automatic memory capture and model selection are unavailable for these Bots.
-If an adapter disappears, restore it on the server and retry the failed run.
+data to their providers. Each turn uses a fresh directory and receives instructions, history,
+notes and input over stdin. Gemini requires temporary workspace trust and an admin policy
+denying tool calls. Hyperbot does not sandbox CLIs. Review their plugins and global settings.
+Only operator-initiated text turns are supported. Attachments, scheduled runs, Hyperbot tools
+and model selection are unavailable. Missing or unsupported CLIs leave existing Bots and
+notes intact. Restore the CLI to retry or create a new Bot to change runtimes.
 
 ### What a local Bot remembers
 
 Hyperbot stores messages in SQLite. With context history enabled, a new turn receives up to
 32 recent turns from that private conversation or 8 recent messages from that group, within
 the context budget. Restarting Hyperbot preserves that history. Opening a new private chat
-starts a separate history. Hyperbot does not send its saved memories or owner preferences
-to the adapter. Put standing rules in **Bot instructions**. They apply in groups too, so keep
-private information out of those instructions.
+starts a separate history. Keep private details out of Bot instructions because groups see them too.
+
+Hyperbot sends up to five relevant notes, including eligible owner preferences, to the CLI and
+its provider. In private chat, send `记住：我喜欢薄荷茶` or `remember: I prefer mint tea.` and ask
+in a new chat. Use `忘掉：我喜欢薄荷茶` or `forget: I prefer mint tea.` with the exact saved text.
+
+Open **Settings → Memory** to view, add, edit, pin or delete notes and see revision history.
+Notes default to private. **Only group** limits a note to one group. **Private chat and all Bot
+groups** shares it across the Bot’s chats. Deletion stops retrieval. Prior messages remain.
+
+**Learn preferences from my private chats** defaults off for local Bots. It uses Hyperbot’s
+memory model on eligible private messages only. Manual notes and commands work without
+that model. Turning off **Use saved memories** pauses recall and learning.
 
 Hyperbot requests ephemeral Codex threads and disables Codex memory use and generation
 for the session. It sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` for Claude Code. These
-settings apply only to the launched processes. Support depends on the adapter version.
+settings apply only to the launched processes. Support depends on the CLI version.
 Global instructions such as `~/.codex/AGENTS.md`, login state and CLI configuration may
-still be shared. Other adapters can keep their own history or memories even with `acpx exec`.
+still be shared. Other CLIs may keep their own history or memories.
 Use a dedicated operating system account for work that needs separate credentials or data.

@@ -317,8 +317,9 @@ export class HyperbotClient {
     return await this.readJson<ScheduleOccurrence>(response);
   }
 
-  listGroups(): Promise<Group[]> {
-    return this.request("/v1/groups");
+  listGroups(options: { botId?: string } = {}): Promise<Group[]> {
+    const filter = options.botId === undefined ? "" : "?botId=" + encodeURIComponent(options.botId);
+    return this.request("/v1/groups" + filter);
   }
 
   createGroup(name: string): Promise<Group> {

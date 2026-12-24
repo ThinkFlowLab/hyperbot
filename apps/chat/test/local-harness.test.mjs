@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { harnessHost } from "../../../tests/support/local-harness.mjs";
 import { createChatApp } from "../dist/server.js";
 
-test("New Bot selects an acpx harness, sends text and names a missing adapter", { timeout: 60000 }, async t => {
+test("New Bot selects a native CLI, sends text and names a missing CLI", { timeout: 60000 }, async t => {
   const { dir, start, credential } = await harnessHost(t);
   const { address, client } = await start("*");
   const accessKey = randomUUID();
@@ -52,17 +52,50 @@ test("New Bot selects an acpx harness, sends text and names a missing adapter", 
   const settings = page.getByRole("dialog", { name: "Writer settings" });
   assert.ok(await settings.getByLabel("Local harness", { exact: true }).isDisabled());
   assert.equal(await settings.getByRole("tab", { name: "Tools" }).count(), 0);
+  await settings.getByRole("tab", { name: "Memory" }).click();
+  assert.ok(await settings.getByLabel("Use saved memories").isChecked());
+  assert.equal(await settings.getByLabel("Learn preferences from my private chats").isChecked(), false);
+  await settings.getByText("+ Add memory").click();
+  await settings.getByLabel("New memory").fill("Orchid notes");
+  await settings.getByLabel("Pin as a preference").check();
+  await settings.getByRole("button", { name: "Save memory" }).click();
+  await settings.getByText("Orchid notes", { exact: true }).waitFor();
+  await settings.getByRole("button", { name: "Edit", exact: true }).click();
+  await settings.getByLabel("Edit memory").fill("Orchid tea");
+  await settings.getByRole("button", { name: "Save changes" }).click();
+  await settings.getByText("Orchid tea", { exact: true }).waitFor();
+  assert.equal((await client.listMemories(bot.id))[0].visibility, "private");
   await settings.getByRole("button", { name: "Close" }).click();
   async function send(text) {
     await page.locator("#message-text").fill(text);
     await page.getByRole("button", { name: "Send", exact: false }).click();
   }
   await send("Hello");
-  await page.getByText("claude-agent-acp|Writer|Short|Hello||", { exact: true }).first().waitFor();
-  await unlink(join(dir, "claude-agent-acp"));
+  await page.getByText("claude|Writer|Short|Hello||", { exact: true }).first().waitFor();
+  await send("probe Orchid");
+  await page.getByText('["Orchid tea"]', { exact: true }).first().waitFor();
+  const group = await client.createGroup("Design");
+  await client.addGroupMember(group.id, "bot", bot.id);
+  await client.createGroup("Other");
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("tab", { name: "Memory" }).click();
+  await settings.getByRole("button", { name: "Delete", exact: true }).click();
+  await settings.getByText("No saved memories yet.").waitFor();
+  assert.deepEqual(await client.listMemories(bot.id), []);
+  await settings.getByText("+ Add memory").click();
+  await settings.getByLabel("New memory").fill("Design brief");
+  const visibility = settings.getByLabel("Visibility");
+  await visibility.selectOption({ label: "Only group Design" });
+  assert.doesNotMatch(await visibility.textContent(), /Only group Other/);
+  await settings.getByRole("button", { name: "Save memory" }).click();
+  await settings.getByText("Design brief", { exact: true }).waitFor();
+  assert.equal((await client.listMemories(bot.id))[0].createdFrom.groupId, group.id);
+  await settings.getByRole("button", { name: "Close" }).click();
+  await unlink(join(dir, "claude"));
   await send("Second");
   await page.getByText(/Claude Code · Local harness unavailable/).first().waitFor();
-  await unlink(join(dir, "codex-acp"));
+  await unlink(join(dir, "codex"));
   await page.reload();
   await create();
   await runtime.selectOption("local");

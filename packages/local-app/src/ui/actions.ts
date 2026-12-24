@@ -193,9 +193,9 @@ export async function openArtifactPreview(id: string) {
 }
 
 const runFailures: Record<string, string> = {
-  local_harness_unavailable: "Local harness unavailable. Check the server’s acpx adapter installation and access settings, then retry.",
+  local_harness_unavailable: "Local harness unavailable. Check the server’s CLI path and access settings, then retry.",
   local_harness_text_only: "Local harnesses accept text only. Send a message without attachments.",
-  local_harness_failed: "The agent could not return a reply. Check its local sign-in and acpx configuration before retrying.",
+  local_harness_failed: "The agent could not return a reply. Check its local sign-in and CLI configuration before retrying.",
   local_harness_timeout: "The agent timed out. Check its status before retrying.",
   agent_context_unfit: "The current context is too large for this model. Start a new task with less history or fewer attachments.",
   agent_iteration_limit: "The Bot reached its execution limit. Check partial results and split the remaining work into smaller tasks.",

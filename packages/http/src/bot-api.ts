@@ -98,7 +98,7 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     }
     const harnessId = value(body, "harnessId");
     if (harnessId !== undefined && (typeof harnessId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(harnessId)
-      || enabledTools.length || personalCapture === true)) return issue(reply, 400, "invalid_bot_harness");
+      || enabledTools.length)) return issue(reply, 400, "invalid_bot_harness");
     const harnessAvailable = harnessId === undefined
       || !!localHarnesses?.list(principal)?.some(entry => entry.id === harnessId && entry.available);
     const toolsAvailable = enabledTools.every((tool) => tools.has(tool));
