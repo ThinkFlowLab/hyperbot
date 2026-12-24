@@ -1,3 +1,4 @@
+import type { LocalHarnesses } from "./local-harness.js";
 import type { AgentRuntime, ArtifactStore, ContextCompressor, MemoryCapture, MemoryRetriever, MemoryStore,
   ResolveRunHooks, SchedulePoller, ScheduleRunner, SteeringPolicy } from "@hyperbot/core";
 import type { RunFailureStage } from "@hyperbot/contracts";
@@ -18,6 +19,7 @@ export type QueueFactory = (...args: ConstructorParameters<typeof Queue>) => Pic
 export const createQueue: QueueFactory = (...args) => new Queue(...args);
 
 export interface ExecutionSessionOptions extends RunToolOptions {
+  localHarnesses?: LocalHarnesses;
   queueFactory?: QueueFactory;
   agentStateChannel?: AgentStateChannelFactory;
   permissionSources?: readonly import("@hyperbot/core").PermissionSource[];
@@ -51,7 +53,7 @@ export interface ExecutionReports {
   memoryError?(runId?: string): void;
 }
 
-export function createExecutionSession({ store, queueFactory = createQueue, agentStateChannel, runtime, compressor, memories, retriever,
+export function createExecutionSession({ store, localHarnesses, queueFactory = createQueue, agentStateChannel, runtime, compressor, memories, retriever,
   memoryCapture, memoryCaptureRunner, resolveRunHooks, steeringPolicy, replyPacing, nativeWindowTokens, nativeFinalization, nativeToolIterations, clock = Date.now, schedulePollMs, scheduleSource, scheduleRunner,
   shutdownDrainMs = 5_000, maxActiveRuns, connector, computers: installedComputers, artifacts = new MemoryArtifactStore(),
   ...toolOptions }: ExecutionSessionOptions, reports: ExecutionReports = {}) {
@@ -76,7 +78,7 @@ export function createExecutionSession({ store, queueFactory = createQueue, agen
       else reports.queueError?.(error, code, stage);
     }, tools, artifacts, maxActiveRuns, agentState, desktopTools, resolveRunHooks, agentState ? steeringPolicy : undefined,
     agentState && replyPacing === "adaptive-v1" ? replyPacing : undefined, agentState ? nativeWindowTokens : undefined,
-    agentState ? nativeFinalization : undefined, agentState ? nativeToolIterations : undefined);
+    agentState ? nativeFinalization : undefined, agentState ? nativeToolIterations : undefined, localHarnesses);
 
   let schedules: BackgroundRunner | undefined;
   let preparation: Promise<void> | undefined;

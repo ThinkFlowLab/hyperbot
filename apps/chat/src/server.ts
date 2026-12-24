@@ -100,16 +100,16 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return { id: last?.id, members: members.slice(0, 4), text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
   });
   app.get("/api/overview", async ({ localClient: client }) => {
-    const [user, { features, botTools }] = await Promise.all([client.currentUser(), client.capabilities()]);
+    const [user, { features, botTools, localHarnesses }] = await Promise.all([client.currentUser(), client.capabilities()]);
     const [bots, groups] = await Promise.all([
       features.includes("direct-runs") ? client.listBots() : [],
       features.includes("group-chat") ? client.listGroups() : [],
     ]);
     const starterTools = starters.filter(name => botTools?.includes(name));
-    return { user, features, bots, groups, starterTools, preselectTools: options.preselectTools,
+    return { user, features, bots, groups, starterTools, localHarnesses, preselectTools: options.preselectTools,
       projectKeySetup: saveKey && features.includes("connection-settings") ? { configured: features.includes("app-connections") } : undefined };
   });
-  app.post<{ Body: { name: string; instructions?: string; key?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
+  app.post<{ Body: { name: string; instructions?: string; key?: string; harnessId?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
     const { enabledTools } = body;
     if (enabledTools !== undefined && (!Array.isArray(enabledTools) || enabledTools.length > starters.length
@@ -117,7 +117,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       return reply.code(400).send({ error: "invalid_tools" });
     }
     return client.createBot(body.name, body.instructions, {
-      idempotencyKey: body.key, personalCapture: body.personalCapture, enabledTools,
+      idempotencyKey: body.key, harnessId: body.harnessId, personalCapture: body.personalCapture, enabledTools,
     });
   });
   app.delete<Id>("/api/bots/:id", ({ params, localClient }) => localClient.deleteBot(params.id));
@@ -212,10 +212,11 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     reply.header("Cache-Control", "no-store").send(await client.exportMemories(params.id)));
   app.post<WithBody<{ notes: (MemorySettings & { text: string })[] }>>("/api/bots/:id/memories/import",
     ({ params, body, localClient: client }) => client.importMemories(params.id, body?.notes));
+  app.get<Id>("/api/bots/:id/memory-groups", ({ params, localClient: client }) => client.listGroups({ botId: params.id }));
   app.get<Id>("/api/bots/:id/memories", ({ params, localClient: client }) => client.listMemories(params.id));
   app.get<{ Params: { id: string; memoryId: string } }>("/api/bots/:id/memories/:memoryId/history",
     ({ params, localClient: client }) => client.memoryHistory(params.id, params.memoryId));
-  app.post<WithBody<MemorySettings & { text: string }>>("/api/bots/:id/memories", ({ params, body, localClient: client }) =>
+  app.post<WithBody<MemorySettings & { text: string; groupId?: string }>>("/api/bots/:id/memories", ({ params, body, localClient: client }) =>
     client.addMemory(params.id, body.text, body));
   app.patch<{ Params: { id: string; memoryId: string }; Body: MemoryEdit }>("/api/bots/:id/memories/:memoryId",
     ({ params, body, localClient: client }) => client.updateMemory(params.id, params.memoryId, body));

@@ -234,7 +234,8 @@ export function createApi(options: Options) {
     };
   });
   app.get("/v1/capabilities", async ({ principal }) => ({
-    ...(principal.scopes.includes("bots") ? { botTools: tools.definitions().map(({ name }) => name) } : {}),
+    ...(principal.scopes.includes("bots") ? { botTools: tools.definitions().map(({ name }) => name),
+      localHarnesses: options.localHarnesses?.list(principal) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
       ...(store.archiveChat && store.canArchiveChat?.(principal) ? ["private-chat-archive"] : []),
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
@@ -287,7 +288,7 @@ export function createApi(options: Options) {
   app.get("/v1/me", async ({ principal }) => store.access.getUser(principal.userId)!);
   if (features.enabled("local-tools")) registerLocationApi(app, store);
   registerApprovalApi(app, store, options.reviewPlans);
-  registerBotApi(app, store, tools, (id, pause) => queue.cancel(id, pause), modelCatalog);
+  registerBotApi(app, store, tools, (id, pause) => queue.cancel(id, pause), modelCatalog, options.localHarnesses);
   for (const kind of ["bot", "conversation"] as const) {
     app.delete<{ Params: { id: string } }>(`/v1/${kind}s/:id`, async ({ params, principal }, reply) => {
       if (!store.archiveChat || !store.canArchiveChat) return issue(reply, 503, "capability_unavailable");

@@ -164,3 +164,72 @@ In **Chat settings → Permissions**, select the Bot to change the review mode o
 ### Delete a private chat or Bot
 
 On a host with private archives, use the sidebar actions for an owned Bot. **Delete conversation** archives the open private conversation. **Delete Bot** archives the Bot and its private conversations. Both actions ask for confirmation. Stored runs, files and saved memories remain. You cannot restore the chat in the app. Use **Hide from sidebar** for a reversible change on this browser.
+
+## Local agent harnesses
+
+The default `pnpm full` launcher lets its local Chat operator use agents installed on the
+Hyperbot server. Sign in to the native CLI as the user running Hyperbot. No separate
+bridge or SDK is needed. The picker recognizes Codex (`codex`), Claude Code (`claude`),
+Gemini CLI (`gemini`), OpenCode (`opencode`) and GitHub Copilot (`copilot`).
+
+1. Refresh Chat. Open **Create → New Bot**, enter a name, and choose **Runtime → Local harness**.
+2. Select an installed agent and choose **Create and chat**. Send a text message to verify sign-in.
+3. Create another Bot with a different agent. Add both Bots to a group and mention them by name.
+
+Hyperbot checks executable files on the server’s absolute `PATH` entries, then common
+user install directories such as `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`,
+`~/.volta/bin` and `~/.opencode/bin`. On macOS it also checks Homebrew locations.
+Discovery never starts a CLI or tests credentials. Refresh after installing a CLI.
+Restart the server if you changed its environment.
+Set `HYPERBOT_LOCAL_HARNESSES=codex,claude` to allow only those IDs. Use `*` for installed agents
+or an empty value to disable the feature. Restart after changing that setting. Outside the default
+launcher, enable it explicitly for the local administrator. Other app credentials have no access.
+
+Only enable agents you trust. They run as the server user and can use local sign-in state or send
+data to their providers. Each turn starts a fresh CLI process in a temporary directory.
+Hyperbot sends the prompt, Bot instructions, relevant notes and recent history over
+standard input. Gemini CLI requires support for session-only workspace trust and an
+admin policy. Hyperbot trusts its new temporary directory for that invocation and
+supplies a policy denying tool calls. Hyperbot does not sandbox third-party CLIs. Review their permissions,
+plugins and global settings before use.
+The integration supports operator-initiated text turns. Attachments, scheduled runs, Hyperbot tools
+and model selection are unavailable for these Bots.
+If a CLI disappears, restore it on the server and retry. Existing Bot IDs and saved
+notes are preserved. A Bot whose harness ID has no native command stays unavailable.
+Create a new Bot to choose another runtime.
+
+### What a local Bot remembers
+
+Hyperbot stores messages in SQLite. With context history enabled, a new turn receives up to
+32 recent turns from that private conversation or 8 recent messages from that group, within
+the context budget. Restarting Hyperbot preserves that history. Opening a new private chat
+starts a separate history. Bot instructions apply in groups too, so keep private details out of them.
+
+With Bot memory enabled, Hyperbot sends up to five relevant saved notes to the local agent
+and its provider. This can include your shared preference when the Bot is private and in its
+selected audience. To try it, send `remember: I prefer mint tea.` in a private chat, open a
+new private chat with that Bot and ask which tea you prefer. You can also use `记住：我喜欢薄荷茶`.
+
+Open **Settings → Memory** to view, add, edit, pin or delete notes. Use **Visibility** when
+adding a note to choose its audience.
+
+- **Private to me** keeps a note in your private chats with that Bot.
+- **Only group** limits a note to the selected group. Bots there can recall relevant group
+  notes. They stay out of private chats and other groups.
+- **Private chat and all Bot groups** explicitly shares the note across that Bot’s chats.
+
+Use `forget: I prefer mint tea.` or `忘掉：我喜欢薄荷茶` with the exact saved text in private chat.
+Turning off **Use saved memories** pauses recall and learning. Editing or deleting a note
+affects future retrieval. It cannot erase past messages or retract content already sent.
+
+Automatic capture starts off for local Bots. If your deployment provides a memory extractor,
+enable **Learn preferences from my private chats** to send eligible private messages to
+Hyperbot’s memory model. Group messages are excluded. Explicit commands and manual notes
+work without a running memory model.
+
+Hyperbot requests ephemeral Codex threads and disables Codex memory use and generation
+for the session. It sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` for Claude Code. These
+settings apply only to the launched processes. Support depends on the CLI version.
+Global instructions such as `~/.codex/AGENTS.md`, login state and CLI configuration may
+still be shared. Other CLIs may keep their own history or memories.
+Use a dedicated operating system account for work that needs separate credentials or data.

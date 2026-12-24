@@ -1,3 +1,4 @@
+import { HarnessFailure, type LocalHarnesses } from "./local-harness.js";
 import { groupHits, resolveNote } from "./group-memory.js";
 import { createHash } from "node:crypto";
 import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ExecutionRequest, type ExecutionResult,
@@ -77,6 +78,7 @@ export class Queue {
     private nativeWindowTokens?: ExecutionRequest["nativeWindowTokens"],
     private nativeFinalization?: "final_answer",
     private nativeToolIterations?: number,
+    private localHarnesses?: LocalHarnesses,
   ) {
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) {
       throw new Error("HYPERBOT_MAX_ACTIVE_RUNS must be an integer from 1 to 16");
@@ -165,7 +167,7 @@ export class Queue {
     const cancelExecution = this.runtime.cancelExecution?.bind(this.runtime);
     for (const active of this.active.values()) {
       if (active.control.signal.aborted) continue;
-      if (cancelExecution) {
+      if (cancelExecution && !this.store.botHarness(active.run.botId)) {
         const { run } = active;
         active.workerStop = this.stopWorker(run.id, () => cancelExecution(run.id, run.leaseId, run.workerId));
       }
@@ -189,6 +191,11 @@ export class Queue {
     // Revoked work may be retried with the same run ID after authorization is restored.
     const cancelExecution = this.runtime.cancelExecution?.bind(this.runtime);
     const cancel = this.runtime.cancel?.bind(this.runtime);
+    if (active && this.store.botHarness(active.run.botId)) {
+      active.control.abort();
+      this.wake();
+      return;
+    }
     if (executionId && cancelExecution) {
       const stop = active?.workerStop ?? this.stopWorker(runId, () => cancelExecution(runId, executionId, workerId));
       if (active) active.workerStop = stop;
@@ -221,20 +228,17 @@ export class Queue {
       this.offered.delete(pause.runId);
       this.trackControl(pause.runId, this.discard(pause.runId, pause.continuation, pause.workerId ?? undefined));
     }
-    if (this.workerRetry || this.active.size >= this.concurrency) return;
-    const workerId = this.runtime.workerId ? await this.runtime.workerId() : undefined;
-    if (this.stopping || this.workerRetry) return;
-    if (workerId === null) {
-      this.scheduleWorkerRetry();
-      return;
-    }
+    if (this.active.size >= this.concurrency) return;
+    const workerId = this.workerRetry ? null : this.runtime.workerId ? await this.runtime.workerId() : undefined;
+    if (this.stopping) return;
+    if (workerId === null) this.scheduleWorkerRetry();
     if (workerId) {
       for (const runId of this.store.interruptLostContinuations(workerId)) this.offered.delete(runId);
     }
     while (this.active.size < this.concurrency) {
-      const run = this.store.claim(workerId);
+      const run = this.store.claim(workerId ?? undefined, workerId === null);
       if (!run) {
-        this.scheduleComputerRetry();
+        if (workerId !== null) this.scheduleComputerRetry();
         return;
       }
       const control = new AbortController();
@@ -302,11 +306,45 @@ export class Queue {
         return;
       }
       const scope = this.store.toolScope(run.id);
+      const harnessId = this.store.botHarness(run.botId);
+      if (harnessId && (!scope || !this.store.ownsBot(run.botId, scope.userId) || scope.hostExecution || scope.triggerSource
+        || pause || !this.localHarnesses?.list(scope)?.some(h => h.id === harnessId && h.available))) {
+        throw new HarnessFailure("local_harness_unavailable");
+      }
       const answer = !pause && scope && !this.store.specialist(run.id) && !this.store.isTeamDraft(run.id) && !this.store.hostExecutionRequest?.(run.id)
         ? runMemoryCommand(this.store.memoryEnabled(scope.botId) ? this.memories : undefined, scope, run.input, this.store.ownsBot(scope.botId, scope.userId),
           () => this.store.beginRunDispatch(run)) : undefined;
       if (answer !== undefined) {
         this.store.finish(run.id, "succeeded", answer, null, { memoryCommand: true });
+        return;
+      }
+      if (harnessId) {
+        const bot = this.store.runBot(run.id);
+        if (!bot || !scope || !this.localHarnesses) throw new HarnessFailure("local_harness_unavailable");
+        const { delegatedInput, inputArtifacts, missingInputArtifacts, ...context } = this.store.executionContext(run.id);
+        if (missingInputArtifacts || inputArtifacts?.length) throw new HarnessFailure("local_harness_text_only");
+        const input = delegatedInput ?? run.input;
+        const specialist = !run.conversationId && !!this.store.specialist(run.id);
+        const { notes, memoryRecall } = await this.recall(run, scope, input, signal, specialist);
+        const memories = [...notes.keys()];
+        const ids = [...notes.values()];
+        // A note can change during ranking, CLI startup or inference.
+        const checkMemory = () => {
+          if (!this.memoryContextAvailable(run, memories, ids)) throw new MemoryContextUnavailable();
+        };
+        checkMemory();
+        const history = this.store.features.enabled("context-history") ? this.store.historyBefore(run) : [];
+        const { modelHistory, snapshot } = this.contexts.recentTurns(history);
+        if (memoryRecall) snapshot.memoryRecall = memoryRecall;
+        if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
+        this.store.beginRunDispatch(run);
+        enterExecution();
+        const output = await this.localHarnesses.run(scope, harnessId, {
+          bot, input, ...context, ...modelHistory, memories,
+        }, signal, checkMemory);
+        signal.throwIfAborted();
+        checkMemory();
+        this.store.finish(run.id, "succeeded", output, null);
         return;
       }
       let result: ExecutionResult | undefined;
@@ -353,6 +391,12 @@ export class Queue {
       }
     } catch (error) {
       if (signal.aborted || this.store.tools.pause(run.id)?.nativeExecutionId === run.leaseId) return;
+      if (error instanceof HarnessFailure) {
+        this.store.finish(run.id, "failed", null, error.code, {
+          failureStage: error.code === "local_harness_unavailable" ? "configuration" : stage,
+        });
+        return;
+      }
       if (error instanceof WaitingForComputer) {
         this.store.waitForComputer(run, Date.now() + 750);
         return;
@@ -440,6 +484,50 @@ export class Queue {
     });
   }
 
+  private async recall(run: ClaimedRun, scope: ToolScope, input: string, signal: AbortSignal, specialist: boolean) {
+    let memoryRecall: MemoryRecall | undefined;
+    const visibility = memoryVisibility(this.store, scope);
+    const memoryOn = this.store.memoryEnabled(scope.botId);
+    const candidates = !memoryOn || specialist ? [] : (this.memories?.recallCandidates?.(scope.botId, input, 100, visibility, scope.groupId)
+      ?? this.memories?.listMemories(scope.botId, 100, visibility) ?? [])
+      .filter((memory) => inAudience(memory, scope.groupId) && memory.botId === scope.botId && (!visibility || memory.visibility === visibility));
+    let notes = new Map<string, string>();
+    const semantic = memoryOn && !specialist && this.memories
+      ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
+    if (memoryOn && !specialist && this.memories && scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
+      semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, input, signal));
+    }
+    if (candidates.length || semantic.length) {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+      try {
+        notes = await withDeadline(recallMemories(this.retriever, input, candidates, deadline, semantic), deadline);
+        memoryRecall = { strategy: this.memoryStrategy, selectedCount: notes.size };
+      } catch (error) {
+        signal.throwIfAborted();
+        this.report(error, run.id, "memory_retriever_fallback");
+        notes = await recallMemories(fallbackMemories, input, candidates, signal, semantic);
+        memoryRecall = { strategy: fallbackMemories.implementation, selectedCount: notes.size,
+          fallback: { from: this.memoryStrategy } };
+      }
+    }
+    signal.throwIfAborted();
+    if (semantic.length && this.memories) {
+      for (const [text, id] of notes) {
+        const version = [...candidates, ...semantic].find(m => m.id === id)?.version;
+        if (!resolveNote(this.store, this.memories, this.retriever, scope, id).some(m => inAudience(m, scope.groupId) && m.id === id && m.version === version
+          && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
+      }
+    }
+    if (!this.store.memoryEnabled(scope.botId)) notes.clear();
+    const preference = this.memories && !specialist && this.store.ownerPreference(scope);
+    if (preference && !notes.has(preference)) {
+      // Preserve the five-note Worker contract and prefer Bot-specific pinned notes.
+      if (notes.size >= 5) notes.delete([...notes.keys()].at(-1)!);
+      notes.set(preference, "owner-preference");
+    }
+    return { notes, memoryRecall };
+  }
+
   private async prepareRequest(run: ClaimedRun, signal: AbortSignal): Promise<{ request: ExecutionRequest; principalId: string }> {
     const bot = this.store.runBot(run.id);
     const scope = this.store.toolScope(run.id);
@@ -460,47 +548,8 @@ export class Queue {
     const hostWindow = hosted?.context.windowTokens;
     // A hosted caller owns the choice to import history into a native window.
     const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
-    let memoryRecall: MemoryRecall | undefined;
     const teamDraft = this.store.isTeamDraft(run.id);
-    const visibility = memoryVisibility(this.store, scope);
-    const memoryOn = this.store.memoryEnabled(bot.id);
-    const candidates = !memoryOn || specialist ? [] : (this.memories?.recallCandidates?.(bot.id, input, 100, visibility, scope.groupId)
-      ?? this.memories?.listMemories(bot.id, 100, visibility) ?? [])
-      .filter((memory) => inAudience(memory, scope?.groupId) && memory.botId === bot.id && (!visibility || memory.visibility === visibility));
-    let notes = new Map<string, string>();
-    const semantic = memoryOn && !specialist && this.memories && scope
-      ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
-    if (memoryOn && !specialist && this.memories && scope?.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
-      semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, input, signal));
-    }
-    if (candidates.length || semantic.length) {
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
-      try {
-        notes = await withDeadline(recallMemories(this.retriever, input, candidates, deadline, semantic), deadline);
-        memoryRecall = { strategy: this.memoryStrategy, selectedCount: notes.size };
-      } catch (error) {
-        signal.throwIfAborted();
-        this.report(error, run.id, "memory_retriever_fallback");
-        notes = await recallMemories(fallbackMemories, input, candidates, signal, semantic);
-        memoryRecall = { strategy: fallbackMemories.implementation, selectedCount: notes.size,
-          fallback: { from: this.memoryStrategy } };
-      }
-    }
-    signal.throwIfAborted();
-    if (semantic.length && this.memories) {
-      for (const [text, id] of notes) {
-        const version = [...candidates, ...semantic].find(m => m.id === id)?.version;
-        if (!resolveNote(this.store, this.memories, this.retriever, scope, id).some(m => inAudience(m, scope?.groupId) && m.id === id && m.version === version
-          && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
-      }
-    }
-    if (!this.store.memoryEnabled(bot.id)) notes.clear();
-    const preference = this.memories && scope && !specialist && this.store.ownerPreference(scope);
-    if (preference && !notes.has(preference)) {
-      // Preserve the five-note Worker contract and prefer Bot-specific pinned notes.
-      if (notes.size >= 5) notes.delete([...notes.keys()].at(-1)!);
-      notes.set(preference, "owner-preference");
-    }
+    const { notes, memoryRecall } = await this.recall(run, scope, input, signal, !!specialist);
     const offers = this.runtime.resume ? this.currentTools(run)
       .filter(({ definition }) => !teamDraft || this.store.teamDraftToolAllowed(run.id, definition.name, definition.effect)) : [];
     const tools = offers.map(({ definition }) => definition);
@@ -559,7 +608,7 @@ export class Queue {
         .finally(() => budget?.close())
       : hosted ? contexts.supplied(history, hosted.context.revision) : undefined;
     const builtContext = hosted && hostedContext ? { ...hostedContext, snapshot: { ...hostedContext.snapshot, sourceRevision: hosted.context.revision } }
-      : nativeGroup ? contexts.recentGroup(history)
+      : nativeGroup ? contexts.recentTurns(history)
       : await contexts.build(history, signal,
         (error) => this.report(error, run.id, "context_compressor_fallback"), previous, model, budget?.grant)
         .finally(() => budget?.close());
@@ -708,6 +757,7 @@ export class Queue {
   }
 
   canSteerConversation(run: Run): boolean {
+    if (this.store.botHarness(run.botId)) return false;
     const snapshot = this.store.nativeAgentSnapshot(run);
     if (!snapshot) return !!steeringRevision(this.steeringPolicy, this.store.toolScope(run.id, true));
     const revision = snapshot.request.steeringRevision;

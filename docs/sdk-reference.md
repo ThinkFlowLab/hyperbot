@@ -6,7 +6,7 @@ These public signatures are generated from the built SDK declarations and preser
 
 ```ts
 constructor(baseUrl: string, token: string, options?: { origin?: string; fetch?: typeof fetch; requestTimeoutMs?: number; });
-capabilities(): Promise<{ apiVersion: number; execution: string; features: string[]; botTools?: string[]; }>;
+capabilities(): Promise<{ apiVersion: number; execution: string; features: string[]; botTools?: string[]; localHarnesses?: LocalHarness[]; }>;
 health(): Promise<HyperbotHealth>;
 currentUser(signal?: AbortSignal): Promise<LocalUser>;
 ```
@@ -84,7 +84,7 @@ runScheduleNow(id: string, key: string): Promise<ScheduleOccurrence>;
 ## Groups, members and handoff
 
 ```ts
-listGroups(): Promise<Group[]>;
+listGroups(options?: { botId?: string; }): Promise<Group[]>;
 createGroup(name: string): Promise<Group>;
 listGroupMembers(groupId: string): Promise<GroupMember[]>;
 addGroupMember(groupId: string, kind: MemberKind, memberId: string): Promise<void>;
