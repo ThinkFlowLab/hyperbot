@@ -6,7 +6,7 @@ These public signatures are generated from the built SDK declarations and preser
 
 ```ts
 constructor(baseUrl: string, token: string, options?: { origin?: string; fetch?: typeof fetch; requestTimeoutMs?: number; });
-capabilities(): Promise<{ apiVersion: number; execution: string; features: string[]; botTools?: string[]; }>;
+capabilities(): Promise<{ apiVersion: number; execution: string; features: string[]; botTools?: string[]; localHarnesses?: LocalHarness[]; }>;
 health(): Promise<HyperbotHealth>;
 currentUser(signal?: AbortSignal): Promise<LocalUser>;
 ```

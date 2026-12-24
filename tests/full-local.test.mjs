@@ -11,6 +11,7 @@ import { toolServices } from "../packages/core/dist/index.js";
 import { activateHyperbotProfile } from "../packages/platform/dist/index.js";
 import { loadProfile } from "../packages/platform/dist/profile.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
+import { installAdapters } from "./support/local-harness.mjs";
 import { fullLocalTools, openFullLocalBot } from "../examples/full-local-profile.mjs";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { testDirectory, spawnApi, start, stop } from "./support/process.mjs";
@@ -111,7 +112,10 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
       return Response.json({ items: [{ slug: key === "replacement-key" ? "gmail" : "github", name: "Fixture" }] });
     };
   `);
+  await installAdapters(directory);
   const env = {
+    HOME: directory, PATH: directory + ":" + process.env.PATH,
+    HYPERBOT_LOCAL_HARNESSES: "codex,claude",
     NODE_OPTIONS: "--import=" + pathToFileURL(mock).href,
     HYPERBOT_FULL_DIR: directory,
     HYPERBOT_PERSONAL_DIR: directory,
@@ -160,7 +164,13 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   const signIn = await chat("sign-in", { key: session.chatAccessKey });
   assert.ok(signIn.ok);
   headers.cookie = signIn.headers.get("set-cookie").split(";")[0];
-  const { starterTools } = await (await chat("overview")).json();
+  const { starterTools, localHarnesses } = await (await chat("overview")).json();
+  assert.deepEqual(localHarnesses.map(item => item.id), ["codex", "claude"]);
+  const local = await (await chat("bots", { name: "Local", instructions: "Brief", harnessId: "claude" })).json();
+  const { credential } = JSON.parse(await readFile(join(directory, "chat-access.json"), "utf8"));
+  const operator = new HyperbotClient(launcher.address, credential);
+  const localRun = await operator.createRun(local.id, "hello", randomUUID());
+  assert.equal((await operator.waitForRun(localRun.id, undefined, t.signal)).output, "claude-agent-acp|Local|Brief|hello||");
   assert.deepEqual(starterTools, ["web_search", "fetch_webpage", "ask_user", "save_text_artifact"]);
   const create = { name: "Reader", instructions: "Read.", key: randomUUID(), enabledTools: starterTools };
   const reader = await (await chat("bots", create)).json();

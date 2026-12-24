@@ -1,6 +1,6 @@
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
-  GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
+  GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
@@ -25,7 +25,7 @@ import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOp
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
 
-type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
+type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; localHarnesses?: LocalHarness[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
 type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
@@ -62,6 +62,7 @@ const pendingBotCreations = new PendingSubmissions("hyperbot.pending-bot-creatio
 const has = (feature: string) => overview.features.includes(feature);
 const canOpenApps = () => has("connection-settings") || has("app-connections");
 const ownedBots = () => overview.bots.filter(({ shared }) => !shared);
+const harnessOf = (id: string) => overview.bots.find(bot => bot.id === id)?.harnessId;
 const nameOf = (id: string, fallback = "Bot") => thread?.members.find((member) => member.id === id)?.name
   ?? overview.bots.find((bot) => bot.id === id)?.name ?? fallback;
 const draftId = (current: Thread) => current.conversationId ?? current.id;
@@ -757,7 +758,7 @@ function drawWorkspace(current: Thread) {
       <textarea name="input" id="message-text" rows="1" disabled maxlength="${hostExecutionInputLimit}" aria-label="Message" placeholder="${current.kind === "bot" ? "Message " + h(current.name) : "Message the group"}"></textarea>
       <div id="composer-files" class="actions" hidden></div>
       <div class="composer-actions"><div class="actions">
-        ${has("artifact-uploads") ? '<input id="attachment-picker" type="file" multiple hidden>' : ""}
+        ${has("artifact-uploads") && !(current.kind === "bot" && harnessOf(current.id)) ? '<input id="attachment-picker" type="file" multiple hidden>' : ""}
         <button id="attach-files" type="button" hidden disabled><span aria-hidden="true">+</span></button>
         <div id="mention-controls"></div></div>
         <div class="actions">
@@ -1014,7 +1015,7 @@ function syncComposerActions() {
   const button = $<HTMLButtonElement>("#attach-files");
   const handoff = !!document.querySelector("#handoff");
   if (button.hasAttribute("aria-expanded")) dismissNavigationMenu();
-  button.hidden = !handoff && !has("artifact-uploads");
+  button.hidden = !handoff && !document.querySelector("#attachment-picker");
   if (handoff) button.setAttribute("aria-haspopup", "menu");
   else button.removeAttribute("aria-haspopup");
   button.title = handoff ? "Message actions" : "Attach files";
@@ -1082,8 +1083,9 @@ function updateSendButton(current: Thread) {
   const field = $<HTMLTextAreaElement>("#message-text", composer);
   const send = $<HTMLButtonElement>("#send-message", composer);
   const steer = $<HTMLButtonElement>("#steer-message", composer);
-  const active = [...current.runs.values()].some(run => !isDone(run.state) && !run.triggerSource
+  const targets = [...current.runs.values()].filter(run => !isDone(run.state) && !run.triggerSource
     && (!current.mentions.size || current.mentions.has(run.botId)));
+  const active = targets.length > 0;
   const label = $("span", send);
   const stop = $<HTMLButtonElement>("#stop-message", composer);
   const empty = !field.value.trim() && !current.references.size && !current.quote && !current.handoff;
@@ -1099,7 +1101,7 @@ function updateSendButton(current: Thread) {
   send.title = active ? "Send follow-up" : "Send";
   const action = active ? "Send follow-up" : "Send";
   if (label.textContent !== action) label.textContent = action;
-  steer.hidden = !active || !has("run-steering") || !has("message-quotes") || !!current.quote
+  steer.hidden = !active || targets.some(run => harnessOf(run.botId)) || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
   const placeholder = steer.hidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
     : singleGroupSpeaker(current) ? "Enter to steer · @ another Bot to switch" : "Steer this task or send a follow-up";
@@ -1605,7 +1607,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
       ${has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
       ${current.kind === "group" && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
         ? desktopButton(run.botId, nameOf(run.botId), run.id, undefined, runAttempt(run)) : ""}
-      ${owned && has("run-steering") && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
+      ${owned && has("run-steering") && !harnessOf(run.botId) && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
         ? `<button type="button" data-cmd="steer" data-id="${h(run.id)}">Add instruction</button>` : ""}
       ${owned && canStop(run) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop this task</button>` : ""}
       ${current.kind === "group" ? `<button type="button" data-cmd="artifacts" data-id="${h(run.id)}">Files</button>` : ""}`;
@@ -1639,7 +1641,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
         <button type="button" data-cmd="retry-delivery" data-id="${h(id)}" data-run="${h(run.id)}"
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
-    ${!transferred && run.error && run.state !== "cancelled" ? `<p class="muted">${h(failure(run.error, run.lastModelFailure))}</p>` : ""}
+    ${!transferred && run.error && run.state !== "cancelled" ? `<p class="muted">${h(runFailure(run))}</p>` : ""}
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
@@ -2072,10 +2074,30 @@ async function showGroupFiles(current: Thread) {
   };
 }
 
+function runFailure(run: Run) {
+  const id = harnessOf(run.botId);
+  const name = overview.localHarnesses?.find(entry => entry.id === id)?.name ?? id;
+  const prefix = name && run.error?.startsWith("local_harness_") ? name + " · " : "";
+  return prefix + failure(run.error!, run.lastModelFailure);
+}
+
 function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
   const bot = kind === "bot";
+  const harnesses = bot && overview.localHarnesses;
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
     <label>Name<input name="name" required maxlength="100" autocomplete="off" placeholder="${bot ? "Research assistant" : "Project team"}"></label>
+    ${harnesses ? `<label>Runtime<select name="runtime" aria-label="Runtime">
+      <option value="builtin">Built-in</option><option value="local">Local harness</option>
+    </select></label>
+    <div data-local-harness hidden>
+      <label>Harness<select name="harnessId" aria-label="Harness" disabled required>
+        <option value="">Choose a harness</option>
+        ${harnesses.map(({ id, name, available }) => `<option value="${h(id)}" ${available ? "" : "disabled"}>${h(name)}${available ? "" : " (unavailable)"}</option>`).join("")}
+      </select></label>
+      <small>${harnesses.some(item => item.available)
+        ? "acpx sends text and recent chat history to this agent. It runs with the server user’s permissions. Hyperbot tools and memory are off."
+        : "No local harness is available. Install an ACP adapter such as codex-acp on the server, sign in and refresh Chat."}</small>
+    </div>` : ""}
     ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>
     <details class="bot-templates"><summary>Start from a template</summary>
       ${exampleCards()}<small role="status" hidden>Clear your instructions to use a template.</small></details>
@@ -2124,6 +2146,19 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
     apply(example);
   }
   const starters = form.querySelector<HTMLElement>(".starter-tools");
+  if (harnesses) {
+    const runtime = $<HTMLSelectElement>("[name=runtime]", form);
+    const picker = $<HTMLSelectElement>("[name=harnessId]", form);
+    const capture = form.querySelector<HTMLInputElement>("[name=personalCapture]");
+    runtime.onchange = () => {
+      const local = runtime.value === "local";
+      $("[data-local-harness]", form).hidden = !local;
+      picker.disabled = !local;
+      if (starters) starters.hidden = local;
+      if (capture) capture.closest("label")!.hidden = local;
+      $(".bot-customize > summary", form).textContent = local ? "Customize instructions" : "Customize instructions & tools";
+    };
+  }
   if (starters) {
     const boxes = [...starters.querySelectorAll<HTMLInputElement>("input")];
     const presets = [...starters.querySelectorAll<HTMLButtonElement>("[data-preset]")];
@@ -2148,11 +2183,12 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
       if (bot) {
         const name = get("name");
         const instructions = get("instructions") || undefined;
-        const personalCapture = form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
-        const enabledTools = [...form.querySelectorAll<HTMLInputElement>("[name=tool]:checked")].map(input => input.value);
+        const harnessId = get("harnessId") || undefined;
+        const personalCapture = harnessId ? undefined : form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
+        const enabledTools = harnessId ? [] : [...form.querySelectorAll<HTMLInputElement>("[name=tool]:checked")].map(input => input.value);
         const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare(
-          [overview.user.id, name, instructions ?? "", String(personalCapture), ...enabledTools]) : undefined;
-        const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, personalCapture, enabledTools });
+          [overview.user.id, name, instructions ?? "", String(personalCapture), ...(harnessId ? ["harness", harnessId] : []), ...enabledTools]) : undefined;
+        const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, harnessId, personalCapture, enabledTools });
         if (pending) pendingBotCreations.complete(pending);
         const index = overview.bots.findIndex(({ id }) => id === entry.id);
         if (index === -1) overview.bots.push(entry);
@@ -2273,7 +2309,7 @@ async function openAction(id: string) {
       <div class="panel-heading"><h3>Request</h3><span class="status" data-state="${h(current.state)}">${h(labels[current.state])}</span></div>
       <p class="panel-text">${h(current.input)}</p>
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
-      ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(failure(current.error, current.lastModelFailure))}</p>` : ""}
+      ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(runFailure(current))}</p>` : ""}
       </section>
       ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}
