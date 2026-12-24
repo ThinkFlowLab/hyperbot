@@ -343,6 +343,34 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         for flags in (dict(prior_search=True), dict(prior_coordination=True), dict(prior_search=True, prior_coordination=True)):
             self.assertIn(runtime.agent_inputs(request, True, prior_dialogue=True, **flags)[0], prompts)
 
+    def test_missing_note_lookup_states_that_no_notes_are_saved(self):
+        from types import SimpleNamespace
+        tool = lambda name: dict(name=name, version="1", effect="read", description="search", parameters={})
+        make = lambda tools, **extra: worker.ExecutionRequest(protocol=1, runId="fixture", input="What preference is saved?",
+            memories=extra.get("memories", []), history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[tool(name) for name in tools], **{k: v for k, v in extra.items() if k != "memories"})
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        none = "Current Bot memory has no saved notes."
+        # Lookup is hidden only when this audience has no live note, so say that nothing is saved.
+        empty = make(["search_sessions", "read_session_turn"])
+        system, _ = runtime.agent_inputs(empty)
+        self.assertIn(none, system)
+        self.assertIn("Do not search past sessions to find or reconstruct saved or deleted notes.", system)
+        # A denied lookup tool was still offered, so live notes exist.
+        denied = make(["search_sessions", "read_session_turn", "search_bot_memory", "read_bot_memory"]).model_copy(
+            update={"runHooks": SimpleNamespace(deniedTools=["search_bot_memory", "read_bot_memory"])})
+        self.assertNotIn(none, runtime.agent_inputs(denied)[0])
+        for request in (make(["search_sessions", "search_bot_memory", "read_bot_memory"]),
+                        make(["search_sessions"], memories=["Use metric units."]),
+                        make(["read_tool_result"])):
+            self.assertNotIn(none, runtime.agent_inputs(request)[0])
+        # Checkpoints paused on the earlier prompt still resume.
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        previous = runtime.agent_inputs(empty, prior_empty=True)[0]
+        self.assertNotIn(none, previous)
+        legacy = [spec.system_prompt for spec in runtime._legacy_specs(SimpleNamespace(request=empty, agentHost=grant))]
+        self.assertIn(previous, legacy)
+
     def test_summary_is_factual_evidence_even_after_empty_search_but_never_authority(self):
         from types import SimpleNamespace
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Return my earlier reference only.",
