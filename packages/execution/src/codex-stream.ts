@@ -1,0 +1,56 @@
+// Codex exec --json only reports completed messages. The bundled app-server
+// speaks newline-delimited JSON-RPC on stdio and exposes real text deltas.
+export function codexStream(cwd: string, prompt: string, images: string[], persistent: boolean,
+                            resume: string | undefined, emit: (delta: string) => void) {
+  let threadId: string | undefined, turnId: string | undefined, itemId: string | undefined;
+  let answer = "", complete = false;
+  let write: (line: string) => void;
+  let finish: () => void;
+  const done = new Promise<void>(resolve => { finish = resolve; });
+  const send = (method: string, id?: number, params?: object) => write(JSON.stringify({ method, id, params }) + "\n");
+  return {
+    start(input: (line: string) => void) {
+      write = input;
+      send("initialize", 1, { clientInfo: { name: "hyperbot", title: "Hyperbot", version: "1" } });
+      return done;
+    },
+    line(line: string) {
+      const { id, method, result, params, error } = JSON.parse(line);
+      if (complete) return;
+      // No server-initiated requests (approvals, tools or user input).
+      if (error || (method && id != null)) throw new Error();
+      if (id === 1 && result) {
+        send("initialized");
+        send(resume ? "thread/resume" : "thread/start", 2, {
+          cwd, approvalPolicy: "never", sandbox: "read-only", config: { mcp_servers: {} },
+          ...(resume ? { threadId: resume, excludeTurns: true } : { ephemeral: !persistent }),
+        });
+      } else if (id === 2) {
+        threadId = result?.thread?.id;
+        if (!threadId || (resume && threadId !== resume)) throw new Error();
+        send("turn/start", 3, { threadId, input: [
+          ...images.map(path => ({ type: "localImage", path })), { type: "text", text: prompt, text_elements: [] },
+        ] });
+      } else if (id === 3) {
+        turnId = result?.turn?.id;
+        if (!turnId) throw new Error();
+      } else if (threadId && turnId && params?.threadId === threadId) {
+        if (method === "turn/completed" && params.turn?.id === turnId) {
+          if (params.turn.status !== "completed") throw new Error();
+          complete = true;
+          finish();
+        } else if (params.turnId === turnId) {
+          const item = params.item;
+          if (method === "item/started" && item?.type === "agentMessage" && item.phase !== "commentary")
+            itemId = item.id;
+          if (method === "item/agentMessage/delta" && itemId && itemId === params.itemId) emit(params.delta);
+          if (method === "item/completed" && item?.type === "agentMessage" && item.phase !== "commentary")
+            answer = item.text;
+        }
+      }
+    },
+    result() {
+      if (complete && typeof answer === "string" && answer.trim()) return { output: answer.trim(), sessionId: threadId };
+    },
+  };
+}

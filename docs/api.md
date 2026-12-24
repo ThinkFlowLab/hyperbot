@@ -114,7 +114,11 @@ The owner opt-out always wins. See [memory scope](getting-started.md#what-a-loca
 It lists groups shared by the caller and their Bot. Creating a note
 with `groupId` checks both memberships again and fixes the audience to that group.
 
-Local runs use the normal run, event and message APIs. Use the same conversation ID to
+Local runs use the normal run, event and message APIs. Read `outputPreview` from the
+run snapshot and follow `run.output_changed` or `group.run.output_changed`. Apply each
+revision once and clear the preview on a null delta. Treat only the successful terminal
+output as the delivered answer. Some CLIs send whole messages. Potential download
+envelopes do not stream. Use the same conversation ID to
 resume the native session. Clients cannot supply a native session ID. Pass `artifactIds` with
 a message and use the run’s artifacts to [download results](getting-started.md#sending-and-receiving-files).
 Group results require publication before other members can download them. A failed run can report

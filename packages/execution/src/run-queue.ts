@@ -357,7 +357,7 @@ export class Queue {
         enterExecution();
         const reply = await this.localHarnesses.run(scope, harnessId, {
           bot, input, ...context, ...modelHistory, memories, files,
-        }, signal, checkContext, binding?.session);
+        }, signal, checkContext, binding?.session, target.onOutput);
         signal.throwIfAborted();
         checkContext();
         const result = harnessOutput(reply);

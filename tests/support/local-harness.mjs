@@ -11,6 +11,10 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const cli = "${command}";
 if (process.env.AWS_SECRET_ACCESS_KEY || process.env.HYPERBOT_API_TOKEN || process.env.HYPERBOT_WORKER_TOKEN || process.env.NODE_OPTIONS) process.exit(3);
+if (cli === "codex" && args[0] === "app-server") {
+  console.error("unrecognized subcommand 'app-server'");
+  process.exit(2);
+}
 if (cli === "codex" && !["exec", "--skip-git-repo-check", "read-only", "memories.use_memories=false",
     "memories.generate_memories=false", "-"].every(flag => args.includes(flag))) process.exit(4);
 if (cli === "claude" && (!args.includes("--print") || !["--no-session-persistence", "--resume", "--session-id"].some(flag => args.includes(flag)) ||
@@ -54,7 +58,8 @@ else {
   else if (cli === "opencode" && args[0] === "run") {
     console.log(JSON.stringify({ type: "reasoning", part: { text: "hidden" } }));
     console.log(JSON.stringify({ type: "text", part: { text } }));
-  } else console.log(text);
+  } else if (cli === "copilot") console.log(JSON.stringify({ type: "assistant.message", data: { content: text } }));
+  else console.log(text);
   if (input === "broken") console.log(JSON.stringify({ type: "error" }));
 }
 `, { mode: 0o700 });

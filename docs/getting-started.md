@@ -186,10 +186,29 @@ launcher, enable it explicitly for the local administrator. Other app credential
 
 Only enable agents you trust. They run as the server user and can use local sign-in state or send
 data to their providers. Each turn uses a fresh directory and receives instructions, history,
-notes and input over stdin. Gemini requires temporary workspace trust and an admin policy
+notes and input over stdin or an authenticated loopback connection. Gemini requires temporary workspace trust and an admin policy
 denying tool calls. Hyperbot does not sandbox CLIs. Review their plugins and global settings.
 Only the operator can start a local turn. Scheduled runs, Computer, Hyperbot tools and
 model selection are unavailable. Restore a missing CLI to retry or create a new Bot to change runtimes.
+
+### Streaming replies
+
+Chat previews the answer as the CLI sends text. Reloading Chat restores the preview.
+The final message appears after the CLI succeeds and Hyperbot verifies access again.
+Cancellation or a failure clears the preview. Text already displayed may have been seen
+by members of the conversation. Replies that start with JSON or a code fence wait for
+completion to keep inline downloads out of the preview.
+
+Codex uses its bundled app-server over stdio. Hyperbot disables Codex analytics for
+the child process. Older Codex versions that reject the app-server command can only
+preview completed messages. Gemini starts a new process per turn and resumes the saved
+session. No ACP bridge is required.
+
+For chats with history enabled, Hyperbot starts OpenCode’s built-in server on
+`127.0.0.1` with a random password per process. Each chat has a separate process.
+Hyperbot keeps up to two idle servers for 60 seconds to speed up follow-ups.
+A restart or idle timeout preserves the native session. If the CLI exits before
+announcing a server, Hyperbot uses `opencode run` with the available text events.
 
 ### Sending and receiving files
 
