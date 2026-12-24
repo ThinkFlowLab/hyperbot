@@ -4,6 +4,7 @@ import { secretRedactor, type ConnectorAccount, type ConnectorTransport } from "
 import { publicConnectorAuthConfigId } from "@hyperbot/persistence/connector-gateway";
 
 import { catalogMetadata, toolkitCatalogFile, type CatalogToolkit } from "./catalog-cache.js";
+import { ComposioExecutionError, executionResultDetail } from "./upstream-error.js";
 
 export class ComposioSdkTransport implements ConnectorTransport {
   readonly triggerUpsertBinding = "composio-trigger-upsert-v1";
@@ -181,7 +182,7 @@ export class ComposioSdkTransport implements ConnectorTransport {
       const result = await sessions.execute(session.sessionId, {
         tool_slug: tool, arguments: input,
       }, { signal, maxRetries: 0 });
-      if (result.result_type !== "completed") throw new Error("Composio tool did not complete");
+      if (result.result_type !== "completed") throw new ComposioExecutionError(executionResultDetail(result));
       return result.data;
     } finally {
       void sessions.delete(session.sessionId, { signal: AbortSignal.timeout(3_000), maxRetries: 0 }).catch(() => {});
