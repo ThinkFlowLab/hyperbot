@@ -111,14 +111,14 @@ test("native discovery ignores bridges, non-executables and unknown commands and
   assert.deepEqual(await ids(), ["claude"]);
   const bin = join(dir, ".local", "bin");
   await mkdir(bin, { recursive: true });
-  await installClis(bin, ["gemini", "opencode", "copilot"]);
-  assert.deepEqual(await ids(), ["claude", "gemini", "opencode", "copilot"]);
-  for (const harnessId of ["gemini", "opencode", "copilot"]) {
+  await installClis(bin, ["cursor-agent", "gemini", "opencode", "pi", "copilot"]);
+  assert.deepEqual(await ids(), ["claude", "cursor", "opencode", "gemini", "pi", "copilot"]);
+  for (const harnessId of ["cursor", "gemini", "opencode", "pi", "copilot"]) {
     const bot = await client.createBot("Test", "Brief", { harnessId });
     const run = text => client.createRun(bot.id, text, randomUUID()).then(created => wait(client, created));
     const input = '--help; $(echo ignored) "quote" 中文';
-    assert.equal((await run(input)).output, [harnessId, "Test", "Brief", input, "", ""].join("|"));
-    if (harnessId !== "copilot") assert.equal((await run("malformed")).error, "local_harness_failed");
+    assert.equal((await run(input)).output, [harnessId === "cursor" ? "cursor-agent" : harnessId, "Test", "Brief", input, "", ""].join("|"));
+    if (!["copilot", "pi"].includes(harnessId)) assert.equal((await run("malformed")).error, "local_harness_failed");
     if (harnessId === "opencode") assert.equal((await run("broken")).error, "local_harness_failed");
   }
 });

@@ -14,7 +14,11 @@ list of native CLIs. Check access and availability again at dispatch. Pass each 
 on stdin with fixed arguments and a fresh working directory. Never run discovery
 commands, install packages, accept executable paths from clients or invoke a shell.
 Use the final text or parse the CLI’s structured result without forwarding diagnostics.
-Hyperbot owns message delivery, cancellation and history.
+Use [Agentex](https://www.npmjs.com/package/@agentex/agent/v/0.0.17) for execution,
+cancellation and result handling. Pin the last published version before ACP support.
+Use its native Codex, Claude, Cursor and OpenCode providers. Use its process provider
+for Gemini, Pi and Copilot to keep prompts on stdin and avoid resuming sessions.
+A worker thread limits which environment variables the SDK can forward to a CLI.
 
 ## Consequences
 

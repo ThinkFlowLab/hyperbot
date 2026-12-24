@@ -168,9 +168,10 @@ On a host with private archives, use the sidebar actions for an owned Bot. **Del
 ## Local agent harnesses
 
 The default `pnpm full` launcher lets its local Chat operator use agents installed on the
-Hyperbot server. Sign in to the native CLI as the user running Hyperbot. No separate
-bridge or SDK is needed. The picker recognizes Codex (`codex`), Claude Code (`claude`),
-Gemini CLI (`gemini`), OpenCode (`opencode`) and GitHub Copilot (`copilot`).
+Hyperbot server. Sign in to the native CLI as the user running Hyperbot. Hyperbot includes
+Agentex. No separate adapter installation is needed. The picker recognizes Codex (`codex`), Claude Code (`claude`),
+Cursor Agent (`cursor-agent`, ID `cursor`), Gemini CLI (`gemini`), OpenCode (`opencode`),
+Pi (`pi`) and GitHub Copilot (`copilot`).
 
 1. Refresh Chat. Open **Create → New Bot**, enter a name, and choose **Runtime → Local harness**.
 2. Select an installed agent and choose **Create and chat**. Send a text message to verify sign-in.

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { Worker } from "node:worker_threads";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,19 +39,23 @@ export function localHarnessPlugin(selection: string, operatorFile?: string): Hy
           return !!operator && operator !== "origin_not_allowed" && operator.appId === appId && operator.userId === userId;
         } catch { return false; }
       }
+      const providers: string[] = await import("@agentex/agent").then(api => api.listProviders()).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+        return [];
+      });
       const names = new Set(selection.split(",").map(name => name.trim()).filter(Boolean));
-      const profiles = cliProfiles.filter(profile => names.has("*") || names.has(profile.id));
+      const profiles = cliProfiles.filter(p => providers.includes(p.provider ?? p.id) && (names.has("*") || names.has(p.id)));
       host.provide(localHarnessService, {
         list(subject) {
           if (!allowed(subject)) return;
-          return profiles.flatMap(({ id, name }) => {
-            const available = !!executable(id);
+          return profiles.flatMap(({ id, name, command }) => {
+            const available = !!executable(command ?? id);
             return available || names.has(id) ? [{ id, name, available }] : [];
           });
         },
         async run(subject, id, turn, signal, checkMemory) {
           const profile = allowed(subject) && profiles.find(item => item.id === id);
-          const cli = profile && executable(profile.id);
+          const cli = profile && executable(profile.command ?? profile.id);
           if (!profile || !cli) throw new HarnessFailure("local_harness_unavailable");
           return runCli(cli, profile, turn, signal, checkMemory);
         },
@@ -61,16 +65,19 @@ export function localHarnessPlugin(selection: string, operatorFile?: string): Hy
 }
 
 // Only these commands and flags can be launched. Send all conversation data over stdin.
-const cliProfiles = [
-  { id: "codex", name: "Codex", args: ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-    "--color", "never", "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
-    "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-"] },
-  { id: "claude", name: "Claude Code", args: ["--print", "--output-format", "text", "--no-session-persistence",
-    "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", ""] },
-  { id: "gemini", name: "Gemini CLI", args: ["--approval-mode", "plan", "--output-format", "json", "-p", "Answer the request above."] },
-  { id: "opencode", name: "OpenCode", args: ["run", "--format", "json", "--pure"] },
-  { id: "copilot", name: "GitHub Copilot", args: ["--silent", "--stream", "off", "--no-auto-update", "--no-ask-user",
-    "--disable-builtin-mcps", "--available-tools", "-p", "Answer the request on stdin."] },
+const cliProfiles: { id: string; name: string; command?: string; provider?: string; args: string[] }[] = [
+  { id: "codex", name: "Codex", args: ["--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+    "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
+    "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false"] },
+  { id: "claude", name: "Claude Code", args: ["--no-session-persistence", "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", ""] },
+  { id: "cursor", name: "Cursor Agent", command: "cursor-agent", args: ["--mode", "ask"] },
+  { id: "opencode", name: "OpenCode", args: ["--pure"] },
+  // Use Agentex's stdin provider where a built-in passes prompts in argv, persists a session or requires ACP.
+  { id: "gemini", name: "Gemini CLI", provider: "process", args: ["--approval-mode", "plan", "--output-format", "json", "-p", "Answer the request above."] },
+  { id: "pi", name: "Pi", provider: "process", args: ["--print", "--no-session", "--no-tools", "--no-extensions"] },
+  // Copilot ignores piped input when given a fixed -p prompt.
+  { id: "copilot", name: "GitHub Copilot", provider: "process", args: ["--silent", "--stream", "off", "--no-auto-update", "--no-ask-user",
+    "--disable-builtin-mcps", "--available-tools"] },
 ];
 
 function executable(id: string) {
@@ -88,25 +95,6 @@ function executable(id: string) {
       return path;
     } catch { /* Missing or inaccessible. Continue to the next directory. */ }
   }
-}
-
-function reply(id: string, stdout: string): string {
-  try {
-    if (id === "gemini") {
-      const result = JSON.parse(stdout);
-      return !result.error && typeof result.response === "string" ? result.response.trim() : "";
-    }
-    if (id === "opencode") {
-      const parts: string[] = [];
-      for (const line of stdout.split("\n")) {
-        const event = JSON.parse(line);
-        if (event.type === "error") return "";
-        if (event.type === "text" && typeof event.part?.text === "string") parts.push(event.part.text);
-      }
-      return parts.join("\n").trim();
-    }
-    return stdout;
-  } catch { return ""; }
 }
 
 async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Turn, signal: AbortSignal, checkMemory: () => void): Promise<string> {
@@ -132,52 +120,33 @@ async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Tu
         env.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
         env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
       }
+      if (profile.id === "copilot") env.COPILOT_ALLOW_PROCESS_SPAWN = "0";
       if (profile.id === "opencode") {
         env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ permission: { "*": "deny" }, autoupdate: false });
       }
-      const child = spawn(cli, args, {
-        cwd, env, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "ignore"],
+      // Agentex reads process.env for provider credentials. Keep the server environment
+      // out of its reach, including credentials for providers unrelated to this turn.
+      const worker = new Worker(new URL("./agentex-turn.js", import.meta.url), {
+        execArgv: [], env, workerData: { provider: profile.provider ?? profile.id, id: profile.id, cli, args, cwd, env },
       });
-      let failed: HarnessFailure | undefined;
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      let force: NodeJS.Timeout | undefined;
-      function terminate(kind: NodeJS.Signals) {
-        try {
-          if (child.pid && process.platform !== "win32") process.kill(-child.pid, kind);
-          else child.kill(kind);
-        } catch { /* Already exited. */ }
-      }
-      function stop() {
-        if (force) return;
-        terminate("SIGTERM");
-        force = setTimeout(() => terminate("SIGKILL"), 3000);
-      }
-      const timer = setTimeout(() => {
-        failed = new HarnessFailure("local_harness_timeout");
-        stop();
-      }, 120_000);
+      const stop = () => worker.postMessage(null);
       signal.addEventListener("abort", stop, { once: true });
-      child.stdout.on("data", (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes <= 256 * 1024) chunks.push(chunk);
-        else {
-          failed = new HarnessFailure("local_harness_failed");
-          stop();
-        }
-      });
-      child.on("error", () => { failed = new HarnessFailure("local_harness_unavailable"); });
-      child.stdin.on("error", () => { failed = new HarnessFailure("local_harness_failed"); });
-      child.on("close", code => {
-        clearTimeout(timer);
-        clearTimeout(force);
+      const fail = () => reject(new HarnessFailure("local_harness_failed"));
+      worker.on("error", fail);
+      worker.on("exit", () => {
         signal.removeEventListener("abort", stop);
-        const output = reply(profile.id, Buffer.concat(chunks).toString("utf8").trim());
-        if (signal.aborted) reject(signal.reason);
-        else if (failed || code !== 0 || !output) reject(failed ?? new HarnessFailure("local_harness_failed"));
-        else resolve(output);
+        fail();
       });
-      child.stdin.end(prompt);
+      worker.on("message", result => {
+        if (signal.aborted) return reject(signal.reason);
+        if (result === "ready") {
+          try { checkMemory(); worker.postMessage(prompt); }
+          catch (error) { stop(); reject(error); }
+        } else if (result.output) resolve(result.output);
+        else if (result.status === "timeout") reject(new HarnessFailure("local_harness_timeout"));
+        else if (result.error === "binary_not_found") reject(new HarnessFailure("local_harness_unavailable"));
+        else fail();
+      });
     });
   } finally {
     await rm(cwd, { force: true, recursive: true });

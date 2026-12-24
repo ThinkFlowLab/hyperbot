@@ -2096,7 +2096,7 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
       </select></label>
       <small>${harnesses.some(item => item.available)
         ? `Hyperbot sends messages, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It runs with the server user’s permissions. Hyperbot tools are off.`
-        : "No local harness is available. Put codex, claude, gemini, opencode or copilot on the server’s PATH, sign in and refresh Chat."}</small>
+        : "No local harness is available. Put codex, claude, cursor-agent, gemini, opencode, pi or copilot on the server’s PATH, sign in and refresh Chat."}</small>
     </div>` : ""}
     ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>
     <details class="bot-templates"><summary>Start from a template</summary>
