@@ -413,8 +413,20 @@ scenario("38-edit-profile", "Renaming a Bot updates the sheet and navigation", a
 });
 scenario("39-select-model", "A model choice persists on reopening settings", async (page, { sdk, atlas }) => {
   let settings = await setting(page);
-  assert.deepEqual(await settings.locator("[data-pick-avatar] .avatar").evaluate(botAppearance),
-    await button(page, "Atlas").locator(".avatar").evaluate(botAppearance));
+  // Read the live nodes in one task. A navigation refresh rebuilds #nav-items, and a
+  // locator handle resolved before that refresh is detached by the time its style is
+  // read, which yields empty computed styles.
+  const [settingsAppearance, sidebarAppearance] = await page.evaluate(() => {
+    const appearance = (node) => {
+      const style = getComputedStyle(node);
+      return [style.borderRadius, style.backgroundColor, getComputedStyle(node, "::before").transform];
+    };
+    const settingsAvatar = document.querySelector("[data-pick-avatar] .avatar");
+    const sidebarAvatar = document.querySelector('#nav-items [data-cmd="select"][data-kind="bot"][aria-label="Atlas"] > .avatar');
+    if (!settingsAvatar?.isConnected || !sidebarAvatar?.isConnected) throw new Error("Settings or sidebar Atlas avatar is missing");
+    return [appearance(settingsAvatar), appearance(sidebarAvatar)];
+  });
+  assert.deepEqual(settingsAppearance, sidebarAppearance);
   assert(await settings.getByLabel("Upload avatar").isHidden());
   const chooser = page.waitForEvent("filechooser");
   await button(settings, "Change avatar").press("Enter");
