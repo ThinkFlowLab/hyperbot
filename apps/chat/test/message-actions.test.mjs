@@ -356,3 +356,42 @@ test("Message actions are keyboard operable and usable at mobile widths, includi
   assert.ok(overflow <= 1, "no horizontal overflow on mobile: " + overflow);
   assert.deepEqual(errors, []);
 });
+
+test("Each message action bar has exactly one Copy button in private and group chats", { timeout: 90_000 }, async (t) => {
+  const { page, website, bot, conversation, client, errors } = await setup(t, "Single Copy");
+  await signIn(page, website + "/#bot/" + bot.id + "/" + conversation.id);
+  await send(page, "Count the **copy** buttons");
+  await bubble(page, "Ack: Count the").waitFor();
+
+  // Every visible control that copies the message: the toolbar icon (#370) and the text "Copy" button (#367).
+  const copyControls = (bar) => bar.locator(':scope > button[data-cmd="copy-message"], :scope > button.copy-action');
+  const assertSingleCopy = async (scope, label) => {
+    const bars = page.locator(scope + " .message-content[data-message-id] > .message-actions");
+    const count = await bars.count();
+    assert.ok(count >= 2, label + ": expected action bars for the user and Bot messages, got " + count);
+    for (let index = 0; index < count; index++) {
+      const bar = bars.nth(index);
+      assert.equal(await copyControls(bar).count(), 1, label + ": action bar " + index + " should have one Copy button");
+      assert.equal(await bar.locator(":scope > .copy-action").count(), 0, label + ": no duplicate text Copy button");
+    }
+  };
+  await assertSingleCopy("#chat-log", "private chat");
+
+  // The remaining Copy button still copies the raw Markdown source of a Bot reply.
+  const reply = bubble(page, "Ack: Count the");
+  await reply.hover();
+  await reply.locator(':scope > .message-actions > button[data-cmd="copy-message"]').click();
+  await page.locator("#notice").filter({ hasText: "Copied message text." }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Ack: Count the **copy** buttons");
+
+  const group = await client.createGroup("Single Copy Group");
+  await client.addGroupMember(group.id, "bot", bot.id);
+  await page.goto(website + "/#group/" + group.id);
+  await page.locator('#connection-state[data-status="connected"]').waitFor();
+  await page.getByPlaceholder("Message the group").waitFor();
+  await send(page, "@Single Copy group **question**");
+  await page.locator(".room-turn .message-text.markdown").filter({ hasText: "group question" }).last().waitFor();
+  await page.waitForFunction(() => document.querySelectorAll("#chat-log .room-turn .message-content[data-message-id] > .message-actions").length >= 2);
+  await assertSingleCopy("#chat-log", "group chat");
+  assert.deepEqual(errors, []);
+});

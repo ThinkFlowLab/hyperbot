@@ -2368,8 +2368,11 @@ function quoteAction(message: Message | GroupMessage | undefined, own: boolean, 
   // Without message quotes the #370 toolbar is not offered, but the #367 Copy button still is.
   if (!has("message-quotes")) return copy ? `<div class="message-actions">${copy}</div>` : "";
   const state = messageState();
+  // With the #370 toolbar the icon Copy button is the only Copy control: the #367 text "Copy" button is not
+  // added beside it (that duplicate showed two Copy buttons). Its raw-text key moves onto the toolbar instead.
+  const copyKey = copy ? / data-copy-key="([^"]*)"/.exec(copy)?.[1] ?? "" : "";
   return messageFlags(message) + messageActions({ id: message.id, own, pinned: state.pinned.has(message.id),
-    edited: state.edited.has(message.id), hasRequestId: !!message.runId || message.authorKind === "user" }, copy);
+    edited: state.edited.has(message.id), hasRequestId: !!message.runId || message.authorKind === "user" }, copyKey);
 }
 
 // Copy buttons (issue #367). The raw message text is kept in a registry keyed by the rendered button
@@ -2567,7 +2570,7 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
-        ${quoteAction(message, mine, has("message-quotes") ? "" : copyAction(`message:${message.id}`, shownText(message, message.text)))}
+        ${quoteAction(message, mine, copyAction(`message:${message.id}`, shownText(message, message.text)))}
         ${compact ? `<details class="room-activity" data-sources="activity-${h(message.id)}">
           <summary title="${h(route || "Activity")}">
             ${navIcon("M2 12h5l3-8 4 16 3-8h5")}
@@ -3422,14 +3425,17 @@ function messageLink(current: Thread, id: string) {
   return url.href;
 }
 
+/** Raw message text (#367) registered for the toolbar that holds this Copy control, if any. */
+function rawCopyText(element: Element) {
+  const holder = element.closest<HTMLElement>("[data-copy-key]") ?? element.querySelector<HTMLElement>("[data-copy-key]");
+  const key = holder?.dataset.copyKey;
+  return key ? copyTexts.get(key) : undefined;
+}
+
 async function copyTextWithNotice(text: string, done: string) {
-  try {
-    if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
-    await navigator.clipboard.writeText(text);
-    notice(done);
-  } catch {
-    notice("Could not copy automatically. Select the text and copy it manually.");
-  }
+  // Same Clipboard API + legacy fallback as the #367 Copy buttons, so plain-http pages still copy.
+  if (await copyText(text) === "copied") notice(done);
+  else notice("Could not copy automatically. Select the text and copy it manually.");
 }
 
 type OpenMessageMenu = { id: string; submenu: boolean; cmd?: string; inSubmenu: boolean };
@@ -3664,7 +3670,7 @@ async function messageAction(cmd: string, current: Thread, id: string, button: H
       return;
     }
     case "quote-message": case "reply-message": closeMessageMenus(); startQuote(current, id); return;
-    case "copy-message": closeMessageMenus(true); await copyTextWithNotice(text, "Copied message text."); return;
+    case "copy-message": closeMessageMenus(true); await copyTextWithNotice(rawCopyText(button) ?? text, "Copied message text."); return;
     case "copy-request-id": closeMessageMenus(true); await copyTextWithNotice(requestIdFor(current, message), "Copied request ID."); return;
     case "copy-message-link": closeMessageMenus(true); await copyTextWithNotice(messageLink(current, id), "Copied link to message."); return;
     case "read-aloud": {
@@ -3771,7 +3777,7 @@ document.addEventListener("keydown", (event) => {
     startQuote(thread, content.dataset.messageId!);
   } else if ((event.key === "c" || event.key === "C") && !event.ctrlKey && !event.metaKey && !event.altKey && !getSelection()?.toString()) {
     event.preventDefault();
-    void copyTextWithNotice(displayedMessageText(thread, content.dataset.messageId!), "Copied message text.");
+    void copyTextWithNotice(rawCopyText(content) ?? displayedMessageText(thread, content.dataset.messageId!), "Copied message text.");
   }
 }, true);
 

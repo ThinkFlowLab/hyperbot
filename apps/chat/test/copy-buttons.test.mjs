@@ -54,6 +54,9 @@ async function setup(t, browserOptions = {}) {
 
 const clipboard = (page) => page.evaluate(() => navigator.clipboard.readText());
 
+// The toolbar's icon Copy button confirms through the polite status notice.
+const expectCopiedNotice = (page) => page.locator("#notice").filter({ hasText: "Copied message text." }).waitFor();
+
 async function expectFeedback(button) {
   await button.filter({ hasText: /^Copied$/ }).waitFor();
   assert.equal(await button.getAttribute("aria-label"), "Copied");
@@ -74,17 +77,16 @@ test("Chat copies raw message text and exact fenced code with visible Copied fee
   assert.equal((await answer.textContent()).split("Copy").length - 1, 1, "only the code block's own Copy label is inside the rendered reply");
 
   // Assistant message: copies the raw Markdown source, not the rendered text or UI labels.
-  const answerCopy = page.locator(".line.answer .message-content > .message-actions > .copy-action").last();
-  assert.equal(await answerCopy.getAttribute("aria-label"), "Copy message");
+  const answerCopy = page.locator(".line.answer .message-content > .message-actions > .message-action[data-cmd='copy-message']").last();
+  assert.equal(await answerCopy.getAttribute("aria-label"), "Copy text");
   await answerCopy.click();
-  await expectFeedback(answerCopy);
+  await expectCopiedNotice(page);
   assert.equal(await clipboard(page), reply);
-  assert.equal(await answerCopy.getAttribute("aria-label"), "Copy message");
 
   // User message: copies the original multi-line text.
-  const ownCopy = page.locator(".line.own .message-content > .message-actions > .copy-action").last();
+  const ownCopy = page.locator(".line.own .message-content > .message-actions > .message-action[data-cmd='copy-message']").last();
   await ownCopy.click();
-  await expectFeedback(ownCopy);
+  await expectCopiedNotice(page);
   assert.equal(await clipboard(page), userText);
 
   // Fenced code block: copies exactly the code, without fences, language, header label or the extra trailing newline.
@@ -98,12 +100,13 @@ test("Chat copies raw message text and exact fenced code with visible Copied fee
   // Keyboard activation works too.
   await answerCopy.focus();
   await page.keyboard.press("Enter");
-  await answerCopy.filter({ hasText: /^Copied$/ }).waitFor();
+  await expectCopiedNotice(page);
 
   // Buttons survive a reload with the persisted conversation.
   await page.reload();
   await page.locator(".md-code-block > .md-code-header > .copy-code").last().waitFor();
-  assert.equal(await page.locator(".copy-action").count(), 2);
+  assert.equal(await page.locator(".message-content > .message-actions > .message-action[data-cmd='copy-message']").count(), 2);
+  assert.equal(await page.locator(".copy-action").count(), 0, "the #370 toolbar does not also render the #367 text Copy button");
   assert.deepEqual(pageErrors, []);
 });
 
@@ -126,20 +129,19 @@ test("Chat Copy buttons fall back to the legacy copy command and report failures
   const codeCopy = answer.locator(".md-code-block > .md-code-header > .copy-code");
   await codeCopy.click();
   await codeCopy.filter({ hasText: /^Copied$/ }).waitFor();
-  const ownCopy = page.locator(".line.own .message-content > .message-actions > .copy-action").last();
+  const ownCopy = page.locator(".line.own .message-content > .message-actions > .message-action[data-cmd='copy-message']").last();
   await ownCopy.click();
-  await ownCopy.filter({ hasText: /^Copied$/ }).waitFor();
+  await expectCopiedNotice(page);
   assert.deepEqual(await page.evaluate(() => window.legacyCopies), [code, userText]);
   assert.equal(await page.locator("textarea[aria-hidden=true]").count(), 0, "temporary textarea is cleaned up");
 
   // When copying is impossible, the button says so and a non-blocking status message explains why.
   await page.evaluate(() => { window.legacyResult = false; });
-  const answerCopy = page.locator(".line.answer .message-content > .message-actions > .copy-action").last();
+  const answerCopy = page.locator(".line.answer .message-content > .message-actions > .message-action[data-cmd='copy-message']").last();
   await answerCopy.click();
-  await answerCopy.filter({ hasText: /^Copy failed$/ }).waitFor();
   const notice = page.locator("#notice");
-  await notice.filter({ hasText: /Could not copy the message/ }).waitFor();
+  await notice.filter({ hasText: /Could not copy automatically/ }).waitFor();
   assert.equal(await notice.getAttribute("role"), "status");
-  await answerCopy.filter({ hasText: /^Copy$/ }).waitFor({ timeout: 5_000 });
+  assert.equal(await answerCopy.locator("svg").count(), 1, "the icon Copy button keeps its icon");
   assert.deepEqual(pageErrors, []);
 });
