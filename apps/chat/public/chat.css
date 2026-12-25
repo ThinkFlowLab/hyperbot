@@ -263,7 +263,9 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .mobile-nav, .nav-backdrop { display: none; }
 .chat-log { flex: 1; min-height: 0; padding: 24px 24px 16px; overflow: auto; scrollbar-width: thin; contain: layout style; }
 .log-inner { max-width: var(--lane); min-height: 100%; margin: 0 auto; }
-.turn { display: flow-root; margin: 0 0 12px; contain: style; }
+.turn { display: flow-root; margin: 0 0 12px; contain: style; content-visibility: auto; contain-intrinsic-size: auto 180px; }
+.turn:nth-last-child(-n+4), .chat-log.history-loaded .turn { content-visibility: visible; }
+.turn.menu-open { content-visibility: visible; contain: none; position: relative; z-index: var(--z-menu); }
 .line { display: flex; align-items: flex-start; gap: 12px; margin: 10px 0; min-width: 0; }
 .line > .avatar { width: 30px; height: 30px; flex-basis: 30px; margin-top: 2px; }
 .line.own { justify-content: flex-end; }

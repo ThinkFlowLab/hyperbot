@@ -32,6 +32,14 @@ let open = false;
 let tab: "activity" | "library" = "activity";
 let shownBot = "";
 let version = 0;
+const INSPECTOR_CACHE_TTL_MS = 15_000;
+const computerCache = new Map<string, { at: number; value: BotComputer }>();
+const recentWorkCache = new Map<string, { at: number; value: { id: string; state: string; title: string; open: boolean }[] }>();
+
+export function clearInspectorCaches() {
+  computerCache.clear();
+  recentWorkCache.clear();
+}
 
 export const inspectorWanted = () => { const saved = read(key); return typeof saved === "boolean" ? saved : !narrow(); };
 
@@ -109,11 +117,15 @@ function drawSuggested(panel: HTMLElement, bot: Bot) {
     <button type="button" data-suggest-hide="${id}" aria-label="Hide ${title}">Hide</button></div></div>`).join("")}` : "";
 }
 
-async function loadComputer(panel: HTMLElement, bot: Bot, current: number) {
+async function loadComputer(panel: HTMLElement, bot: Bot, current: number, force = false) {
   const box = panel.querySelector<HTMLElement>("[data-computer]");
   if (!box) return;
   try {
-    const computer = await api<BotComputer>(`/api/bots/${segment(bot.id)}/computer`);
+    const cached = !force ? computerCache.get(bot.id) : undefined;
+    const computer = cached && performance.now() - cached.at < INSPECTOR_CACHE_TTL_MS
+      ? cached.value
+      : await api<BotComputer>(`/api/bots/${segment(bot.id)}/computer`);
+    computerCache.set(bot.id, { at: performance.now(), value: computer });
     if (current !== version || !box.isConnected) return;
     const live = ["ready", "agent", "takeover"].includes(computer.state) && !computer.requiresLeaseForFrame;
     box.innerHTML = `<h3>Computer</h3><button type="button" class="inspector-computer" data-cmd="desktop" data-id="${h(bot.id)}" data-name="${h(bot.name)}">
@@ -128,6 +140,7 @@ async function loadComputer(panel: HTMLElement, bot: Bot, current: number) {
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 export function refreshInspectorActivity(botId: string) {
+  recentWorkCache.delete(botId);
   if (!open || tab !== "activity") return;
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
@@ -146,7 +159,11 @@ async function loadTab(panel: HTMLElement, bot: Bot, current: number, refresh = 
   if (!refresh) body.innerHTML = '<p class="muted">Loading…</p>';
   try {
     if (tab === "activity") {
-      const tasks = await api<{ id: string; state: string; title: string; open: boolean }[]>(`/api/bots/${segment(bot.id)}/recent-work`);
+      const cached = !refresh ? recentWorkCache.get(bot.id) : undefined;
+      const tasks = cached && performance.now() - cached.at < INSPECTOR_CACHE_TTL_MS
+        ? cached.value
+        : await api<{ id: string; state: string; title: string; open: boolean }[]>(`/api/bots/${segment(bot.id)}/recent-work`);
+      recentWorkCache.set(bot.id, { at: performance.now(), value: tasks });
       if (request !== tabRequest || current !== version || !body.isConnected) return;
       body.innerHTML = tasks.length ? `<ul class="inspector-list">${tasks.map((task) => `<li><button type="button" data-cmd="open-action" data-id="${h(task.id)}">
         <span class="status">${task.open ? task.state === "waiting_user" ? "Needs you" : "Unfinished" : h(task.state)}</span> ${h(task.title)}</button></li>`).join("")}</ul>`
