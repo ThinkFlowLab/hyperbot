@@ -9,7 +9,6 @@ export interface MemoryDatabase extends Pick<DatabaseSync, "prepare" | "exec"> {
   transaction<T>(action: () => T): T;
   get<T>(sql: string, ...values: (string | number | null)[]): T | undefined;
   all<T>(sql: string, ...values: (string | number | null)[]): T[];
-  cached?: DatabaseSync["prepare"];
 }
 
 
@@ -27,15 +26,9 @@ const select = `SELECT m.expires_at AS expiresAt, m.id, m.bot_id AS botId, m.tex
   FROM memories m JOIN memory_revisions first ON first.memory_id = m.id AND first.version = 1
   JOIN memory_revisions last ON last.memory_id = m.id AND last.version = m.version`;
 
-function cloneMemorySource(source: MemorySource): MemorySource {
-  return source.fact ? { ...source, fact: { ...source.fact } } : { ...source };
-}
-
 function decode({ tags, pinned, expiresAt, createdFrom, updatedFrom, ...row }: MemoryRow): Memory {
-  const parsedCreated = JSON.parse(createdFrom) as MemorySource;
-  const parsedUpdated = updatedFrom === createdFrom ? cloneMemorySource(parsedCreated) : JSON.parse(updatedFrom) as MemorySource;
   return { ...row, ...(expiresAt === null ? {} : { expiresAt }), tags: tags === "[]" ? [] : JSON.parse(tags) as string[], pinned: pinned === 1,
-    createdFrom: parsedCreated, updatedFrom: parsedUpdated };
+    createdFrom: JSON.parse(createdFrom) as MemorySource, updatedFrom: JSON.parse(updatedFrom) as MemorySource };
 }
 
 function captureDigest(text: string): string {
@@ -83,7 +76,8 @@ export class SqliteMemories implements PortableMemoryStore {
   private memoryRows(botId: string, visibility?: MemoryVisibility) {
     const sql = `${select} WHERE m.bot_id = ? AND ${active}
       ${visibility ? "AND m.visibility = ?" : ""} ORDER BY m.pinned DESC, m.rowid DESC`;
-    return (this.db.cached ? this.db.cached(sql) : this.db.prepare(sql))
+    // iterate() is driven by the caller and may stop early or re-enter, so never hand it a shared cached statement.
+    return this.db.prepare(sql)
       .iterate(botId, new Date().toISOString(), ...(visibility ? [visibility] : [])) as Iterable<MemoryRow>;
   }
 
