@@ -22,9 +22,10 @@ type MemoryRow = Omit<Memory, "tags" | "pinned" | "createdFrom" | "updatedFrom" 
 const manual: MemorySource = { kind: "manual", userId: null, runId: null, actionId: null };
 const active = "m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)";
 const select = `SELECT m.expires_at AS expiresAt, m.id, m.bot_id AS botId, m.text, m.tags, m.visibility, m.pinned, m.version,
-  first.at AS createdAt, first.source AS createdFrom, last.at AS updatedAt, last.source AS updatedFrom
+  first.at AS createdAt, first.source AS createdFrom,
+  COALESCE(last.at, first.at) AS updatedAt, COALESCE(last.source, first.source) AS updatedFrom
   FROM memories m JOIN memory_revisions first ON first.memory_id = m.id AND first.version = 1
-  JOIN memory_revisions last ON last.memory_id = m.id AND last.version = m.version`;
+  LEFT JOIN memory_revisions last ON m.version > 1 AND last.memory_id = m.id AND last.version = m.version`;
 
 function decode({ tags, pinned, expiresAt, createdFrom, updatedFrom, ...row }: MemoryRow): Memory {
   return { ...row, ...(expiresAt === null ? {} : { expiresAt }), tags: tags === "[]" ? [] : JSON.parse(tags) as string[], pinned: pinned === 1,
@@ -85,21 +86,31 @@ export class SqliteMemories implements PortableMemoryStore {
     return this.db.get<{ revision: number }>("SELECT COALESCE(max(rowid), 0) AS revision FROM memory_revisions")!.revision;
   }
 
-  searchMemories(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
+  private searchMemoryRows(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): MemoryRow[] | undefined {
     if (groupId) visibility = "shared";
     const terms = indexTerms(query).slice(0, 128);
-    if (!terms.length) return [...this.iterateMemories(botId, visibility)].filter(note => inAudience(note, groupId));
+    if (!terms.length) return undefined;
     const expression = terms.map(term => `"${term}"*`).join(" OR ");
     try {
       return this.db.all<MemoryRow>(`${select} JOIN memory_fts ON memory_fts.rowid = m.rowid
         WHERE memory_fts MATCH ? AND m.bot_id = ? AND ${active} ${visibility ? "AND m.visibility = ?" : ""}
-        AND (json_extract(first.source, '$.groupId') IS NULL OR (m.visibility = 'shared' AND json_extract(first.source, '$.groupId') IS ?))
-        AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current'
-        ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, new Date().toISOString(), ...(visibility ? [visibility] : []), groupId ?? null).map(decode);
+        AND (instr(first.source, '"groupId"') = 0 OR json_extract(first.source, '$.groupId') IS NULL OR (m.visibility = 'shared' AND json_extract(first.source, '$.groupId') IS ?))
+        AND (
+          (m.version = 1 AND (instr(first.source, '"fact"') = 0 OR coalesce(json_extract(first.source, '$.fact.state'), 'current') = 'current'))
+          OR (m.version > 1 AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current')
+        )
+        ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, new Date().toISOString(), ...(visibility ? [visibility] : []), groupId ?? null);
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("memory_fts")) throw error;
-      return [...this.iterateMemories(botId, visibility)].filter(note => inAudience(note, groupId));
+      return undefined;
     }
+  }
+
+  searchMemories(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
+    if (groupId) visibility = "shared";
+    const rows = this.searchMemoryRows(botId, query, visibility, groupId);
+    if (!rows) return [...this.iterateMemories(botId, visibility)].filter(note => inAudience(note, groupId));
+    return rows.map(decode);
   }
 
   private roomSearch(expression: string, read: (fts: string) => Memory[]) {
@@ -148,11 +159,24 @@ export class SqliteMemories implements PortableMemoryStore {
     if (candidates.length < recentLimit) return candidates;
     const matches = memoryKeywordMatcher(input);
     const seen = new Set(candidates.filter(matches).map(entry => entry.text));
-    for (const entry of this.searchMemories(botId, input, visibility, groupId)) {
-      if (seen.has(entry.text) || !matches(entry)) continue;
-      seen.add(entry.text);
-      candidates.push(entry);
-      if (candidates.length >= recentLimit + 5) break;
+    const rows = this.searchMemoryRows(botId, input, visibility, groupId);
+    if (rows) {
+      // Lazily decode only matching rows instead of JSON-parsing up to 256 candidates eagerly.
+      for (const row of rows) {
+        if (seen.has(row.text)) continue;
+        const tags = row.tags === "[]" ? [] : JSON.parse(row.tags) as string[];
+        if (!matches({ text: row.text, tags })) continue;
+        seen.add(row.text);
+        candidates.push(decode(row));
+        if (candidates.length >= recentLimit + 5) break;
+      }
+    } else {
+      for (const entry of this.iterateMemories(botId, groupId ? "shared" : visibility)) {
+        if (!inAudience(entry, groupId) || seen.has(entry.text) || !matches(entry)) continue;
+        seen.add(entry.text);
+        candidates.push(entry);
+        if (candidates.length >= recentLimit + 5) break;
+      }
     }
     return candidates;
   }

@@ -87,11 +87,12 @@ export class WorkspaceStore {
   removeMember(workspaceId: string, userId: string): boolean {
     if (userId === localOwnerId) return false;
     const at = new Date().toISOString();
-    const updated = this.db.prepare(`UPDATE users SET workspace_removed_at = COALESCE(workspace_removed_at, ?)
+    const updated = this.db.cached(`UPDATE users SET workspace_removed_at = COALESCE(workspace_removed_at, ?)
       WHERE id = ? AND workspace_id = ?`).run(at, userId, workspaceId);
     if (!updated.changes) return false;
-    this.db.prepare("UPDATE workspace_invitations SET revoked_at = ? WHERE issued_by = ? AND accepted_by IS NULL AND revoked_at IS NULL")
+    this.db.cached("UPDATE workspace_invitations SET revoked_at = ? WHERE issued_by = ? AND accepted_by IS NULL AND revoked_at IS NULL")
       .run(at, userId);
+    this.db.eventChanged("access");
     return true;
   }
 
@@ -140,8 +141,10 @@ export class WorkspaceStore {
   }
 
   revokeBotShare(botId: string, id: string): BotShare | undefined {
-    return this.db.get(`UPDATE bot_shares SET revoked_at = COALESCE(revoked_at, ?)
+    const revoked = this.db.get<BotShare>(`UPDATE bot_shares SET revoked_at = COALESCE(revoked_at, ?)
       WHERE id = ? AND bot_id = ? RETURNING ${botShareColumns}`, new Date().toISOString(), id, botId);
+    if (revoked) this.db.eventChanged("access");
+    return revoked;
   }
 
   canUseSharedBot(botId: string, applicationId: string, userId: string): boolean {
