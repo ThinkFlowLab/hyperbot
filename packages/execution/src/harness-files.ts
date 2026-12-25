@@ -43,20 +43,32 @@ export async function readHarnessFiles(registry: ToolRegistry, scope: ToolScope,
   return files;
 }
 
+export function claudeMessage(prompt: string, images: HarnessFile[]) {
+  const content = images.map(f => ({ type: "image", source: {
+    type: "base64", media_type: f.mediaType, data: Buffer.from(f.image!).toString("base64"),
+  } }));
+  return JSON.stringify({ type: "user", message: { role: "user", content: [...content, { type: "text", text: prompt }] } }) + "\n";
+}
+
+export async function stageImages(cwd: string, images: HarnessFile[]) {
+  const paths: string[] = [];
+  for (const [i, file] of images.entries()) {
+    const path = join(cwd, "image-" + i + "." + file.mediaType.split("/")[1]);
+    await writeFile(path, file.image!, { mode: 0o600, flag: "wx" });
+    paths.push(path);
+  }
+  return paths;
+}
+
 // Only server-generated paths ever reach argv. No user-supplied path is opened.
 export async function attachImages(cli: string, cwd: string, args: string[], files: HarnessFile[], prompt: string) {
   const images = files.filter(f => f.image);
   if (!images.length) return prompt;
   if (cli === "claude") {
     args.push("--input-format", "stream-json");
-    const content = images.map(f => ({ type: "image", source: {
-      type: "base64", media_type: f.mediaType, data: Buffer.from(f.image!).toString("base64"),
-    } }));
-    return JSON.stringify({ type: "user", message: { role: "user", content: [...content, { type: "text", text: prompt }] } }) + "\n";
+    return claudeMessage(prompt, images);
   }
-  for (const [i, file] of images.entries()) {
-    const path = join(cwd, "image-" + i + "." + file.mediaType.split("/")[1]);
-    await writeFile(path, file.image!, { mode: 0o600, flag: "wx" });
+  for (const path of await stageImages(cwd, images)) {
     if (cli === "codex") args.splice(1, 0, "--image", path);
     else if (cli === "opencode") args.push("--file", path);
     else if (cli === "copilot") args.push("--attachment", path);

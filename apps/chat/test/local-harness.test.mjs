@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { installStream } from "../../../tests/support/harness-stream.mjs";
 import { harnessHost } from "../../../tests/support/local-harness.mjs";
 import { createChatApp } from "../dist/server.js";
 
@@ -104,6 +105,15 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   await settings.getByText("Design brief", { exact: true }).waitFor();
   assert.equal((await client.listMemories(bot.id))[0].createdFrom.groupId, group.id);
   await settings.getByRole("button", { name: "Close" }).click();
+  await installStream(dir, "claude");
+  await send("Stream please");
+  const preview = page.locator("[data-stream-output]").filter({ hasText: "早上好" });
+  await preview.waitFor();
+  await page.reload();
+  await preview.waitFor();
+  await writeFile(join(dir, "release"), "");
+  await page.getByText("早上好 🌲", { exact: true }).first().waitFor();
+  await preview.waitFor({ state: "hidden" });
   await unlink(join(dir, "claude"));
   await send("Second");
   await page.getByText(/Claude Code · Local harness unavailable/).first().waitFor();

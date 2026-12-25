@@ -21,14 +21,5 @@
     "@hyperbot/runtime": "workspace:*",
     "ajv": "8.20.0",
     "@hyperbot/memory": "workspace:*"
-  },
-  "optionalDependencies": {
-    "@paperclipai/adapter-claude-local": "2026.707.0",
-    "@paperclipai/adapter-codex-local": "2026.707.0",
-    "@paperclipai/adapter-cursor-local": "2026.707.0",
-    "@paperclipai/adapter-gemini-local": "2026.707.0",
-    "@paperclipai/adapter-opencode-local": "2026.707.0",
-    "@paperclipai/adapter-pi-local": "2026.707.0",
-    "@paperclipai/adapter-utils": "2026.707.0"
   }
 }
