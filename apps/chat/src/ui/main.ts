@@ -1,9 +1,9 @@
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
-import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
+import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
-import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
+import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { navIcon } from "./navigation.js";
 import { preferences, sendsMessage } from "./preferences.js";
@@ -44,6 +44,8 @@ type Thread = Selection & {
   artifacts: Map<string, Artifact[]>; pendingDeliveries: Map<string, PendingDelivery[]>; refreshingRuns: Set<string>; before: string | null;
   invitations: Map<string, string>;
   retryableHandoffs: Set<string>;
+  expiredApprovals: Map<string, ExpiredApprovalSummary>;
+  fetchingExpiredApprovals: Set<string>;
   located?: GroupRunContext;
   references: Map<string, ArtifactReference>;
   upload?: AbortController;
@@ -892,7 +894,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
   const current: Thread = {
     ...selection, name: target.name, conversations: [], members: [], mentions: new Set(), handoff: "", before: null,
     messages: new Map(), runs: new Map(), source: new Map(), invitations: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
-    refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
+    refreshingRuns: new Set(), retryableHandoffs: new Set(), expiredApprovals: new Map(), fetchingExpiredApprovals: new Set(), references: new Map(),
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     steps: new Map(), expandedSteps: new Set(), liveStepFetching: new Set(),
     pendingOutput: new Map(), pendingPreviewRuns: new Set(), lastPreviewFlush: 0, lastRenderedPreview: new Map(), renderedTurns: new Map(),
@@ -1617,6 +1619,9 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
   if (!includeEventCursor && runs.some(run => existing.get(run.id)?.state !== run.state)) refreshInspectorActivity(current.id);
   current.runs = new Map(runs.map((run) => [run.id, drainPendingOutput(current, mergeRunPreview(run, existing.get(run.id)))]));
   for (const [id, run] of existing) if (!current.runs.has(id)) current.runs.set(id, run);
+  for (const [id, run] of current.runs) {
+    if (run.state !== "interrupted" || run.error !== "action_expired") current.expiredApprovals.delete(id);
+  }
   if (messages) loadPage(current, messages);
   for (const run of runs.filter(r => r.state === "waiting_child")) {
     void api<RunSummary>(`/api/runs/${segment(run.id)}/summary`).then(summary => {
@@ -1732,6 +1737,23 @@ function subscribe(current: Thread, path: string, cursor = 0) {
   });
 }
 
+async function fetchExpiredApproval(current: Thread, id: string) {
+  if (current.expiredApprovals.has(id) || current.fetchingExpiredApprovals.has(id)) return;
+  current.fetchingExpiredApprovals.add(id);
+  try {
+    const summary = await api<ExpiredApprovalSummary>(`/api/runs/${segment(id)}/expired-approval`);
+    if (thread !== current) return;
+    const latest = current.runs.get(id);
+    if (latest?.state === "interrupted" && latest.error === "action_expired") {
+      current.expiredApprovals.set(id, summary);
+      drawLog(current);
+    }
+  } catch { /* Unavailable or not owned; next refresh can retry. */ }
+  finally {
+    current.fetchingExpiredApprovals.delete(id);
+  }
+}
+
 async function refreshGroupRun(current: Thread, id: string) {
   if (current.refreshingRuns.has(id)) return;
   current.refreshingRuns.add(id);
@@ -1781,7 +1803,10 @@ function applyGroupEvent(current: Thread, event: Exclude<GroupEvent, { type: "gr
     const attempt = run.attempt ?? runAttempt(old);
     if (attempt < runAttempt(old)) return;
     const restarting = attempt > runAttempt(old);
-    if (old?.state !== run.state || restarting) current.retryableHandoffs.delete(run.id);
+    if (old?.state !== run.state || restarting) {
+      current.retryableHandoffs.delete(run.id);
+      if (run.state !== "interrupted") current.expiredApprovals.delete(run.id);
+    }
     current.runs.set(run.id, {
       conversationId: null, groupId: current.id, input: current.messages.get(event.sourceMessageId)?.text ?? "",
       output: null, error: null, ...old, ...run, attempt,
@@ -2075,9 +2100,24 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
     ${!transferred && run.error && run.state !== "cancelled" ? `<p class="muted">${h(runFailure(run))}</p>` : ""}
-    ${current.kind === "bot" && !run.triggerSource && run.input && ["failed", "cancelled", "interrupted"].includes(run.state)
-      && !isHidden(threadMessage(current, current.source.get(run.id) ?? ""))
-      ? `<button type="button" class="step-toggle" data-cmd="reuse-prompt" data-id="${h(run.id)}">Edit and retry</button>` : ""}
+    ${(() => {
+      const expired = owned && run.state === "interrupted" && run.error === "action_expired"
+        ? current.expiredApprovals.get(run.id) : undefined;
+      if (owned && run.state === "interrupted" && run.error === "action_expired" && !expired) {
+        void fetchExpiredApproval(current, run.id);
+      }
+      const canRequestApproval = !!expired?.canRequestApproval;
+      const canReusePrompt = current.kind === "bot" && !run.triggerSource && !!run.input
+        && ["failed", "cancelled", "interrupted"].includes(run.state)
+        && !isHidden(threadMessage(current, current.source.get(run.id) ?? ""));
+      const preview = expired?.actions.length
+        ? expiredApprovalCard(expired, nameOf(run.botId), (key, text) => { copyTexts.set(key, text); return key; }) : "";
+      const buttons = canRequestApproval || canReusePrompt ? `<div class="actions">
+        ${canRequestApproval ? `<button type="button" class="primary" data-cmd="request-approval" data-id="${h(run.id)}">Request approval again</button>` : ""}
+        ${canReusePrompt ? `<button type="button" class="step-toggle" data-cmd="reuse-prompt" data-id="${h(run.id)}">Edit and retry</button>` : ""}
+      </div>` : "";
+      return preview + buttons;
+    })()}
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
@@ -3365,6 +3405,22 @@ async function perform(button: HTMLButtonElement) {
       return;
     }
     case "resolve": return resolveAction(id, button.dataset.decision ?? "", button.dataset.answer);
+    case "copy-expired-approval":
+      return copyFromButton(button, copyTexts.get(button.dataset.copyKey ?? ""), "Saved payload");
+    case "request-approval": {
+      if (!current) return;
+      const reopened = await api<Run>(`/api/runs/${segment(id)}/request-approval`, undefined, "POST");
+      current.expiredApprovals.delete(id);
+      if (thread === current) {
+        current.runs.set(reopened.id, reopened);
+        await refreshActions();
+        if (current.kind === "group") {
+          await refreshGroupRun(current, reopened.id);
+          drawLog(current);
+        }
+      }
+      return;
+    }
     case "steer": return (await loadSteeringModule()).addRunInstruction(id, overview.user.id);
     case "edit-queued":
     case "remove-queued":

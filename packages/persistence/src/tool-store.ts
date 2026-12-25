@@ -37,6 +37,7 @@ const artifactSelect = `SELECT a.id, a.run_id AS runId, a.name, a.media_type AS 
 const pauseSelect = `SELECT run_id AS runId, continuation, expires_at AS expiresAt, worker_id AS workerId,
   native_execution_id AS nativeExecutionId FROM tool_pauses`;
 const noLease = "NOT EXISTS (SELECT 1 FROM run_leases WHERE run_leases.run_id = tool_pauses.run_id)";
+const runningPause = "AND EXISTS (SELECT 1 FROM runs WHERE runs.id = tool_pauses.run_id AND runs.state = 'running')";
 
 export class ToolStore {
   constructor(private db: Sqlite) {}
@@ -94,15 +95,16 @@ export class ToolStore {
   }
 
   expired(now: number): ToolPause[] {
-    return this.db.all(`${pauseSelect} WHERE expires_at <= ? AND ${noLease}`, now);
+    // A preserved pause of an interrupted action_expired run is kept for re-approval and must not expire again.
+    return this.db.all(`${pauseSelect} WHERE expires_at <= ? AND ${noLease} ${runningPause}`, now);
   }
 
   lostContinuations(workerId: string): ToolPause[] {
-    return this.db.all(`${pauseSelect} WHERE worker_id IS NOT NULL AND worker_id <> ? AND ${noLease}`, workerId);
+    return this.db.all(`${pauseSelect} WHERE worker_id IS NOT NULL AND worker_id <> ? AND ${noLease} ${runningPause}`, workerId);
   }
 
   hasPauses(): boolean {
-    return !!this.db.get("SELECT 1 FROM tool_pauses LIMIT 1");
+    return !!this.db.get(`SELECT 1 FROM tool_pauses WHERE 1 ${runningPause} LIMIT 1`);
   }
 
   calls(pause: ToolPause): ToolCallRecord[] {

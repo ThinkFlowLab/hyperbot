@@ -1,4 +1,4 @@
-import { gmailSearchTool, requestConnectorTool, type ConnectorUse, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
+import { gmailSearchTool, requestConnectorTool, type ConnectorUse, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type ExpiredApprovalSummary, type Run, type RunFailureStage } from "@hyperbot/contracts";
 import { $, ChatError, controls, errorMessage, h, readJson, request, segment, UserInputError } from "./view.js";
 
 export function connectorTitle({ source, toolkit, accountLabel, revoked }: ConnectorUse) {
@@ -29,6 +29,53 @@ function connectorReview(action: ActionRequest) {
     ? `<p>${h(owner)}/${h(repo)}${Number.isSafeInteger(number) ? " #" + h(number) : ""}</p>` : "";
   return `<p class="tool-name">${h(github ? "GitHub" : toolkit)} · ${h(connectorActionName(toolkit, slug))}</p>
     ${target}<small>${h(slug)}</small><pre>${h(JSON.stringify(args, null, 2))}</pre>`;
+}
+
+function approvalDetails(action: ActionRequest, botName: string) {
+  const schedule = action.kind === "approval" && action.toolName === "schedule_follow_up";
+  let details = `<div class="tool-name">${h(action.toolName)}</div><pre>${h(JSON.stringify(action.parameters, null, 2))}</pre>`;
+  if (action.kind === "approval" && action.connectionId) details = connectorReview(action) ?? details;
+  if (action.toolName === "save_text_artifact") details = `<p class="tool-name">Write file · ${h(action.parameters.name)}</p><pre>${h(action.parameters.text)}</pre>`;
+  if (action.toolName === "computer_export_file") details = `<p class="tool-name">From ${h(botName)} 's computer as a private artifact</p><pre>${h(action.parameters.path)}</pre>`;
+  if (action.toolName === "computer_stage_artifact") details = `<p class="tool-name">Copy attachment to ${h(botName)} 's computer</p>
+    <p>${h(action.inputArtifact?.name ?? "task attachment")}</p>`;
+  if (schedule) {
+    const { name, startAtLocal, timeZone, cadence, instruction } = action.parameters;
+    details = `<p><strong>${h(name)}</strong></p><p>${h(String(startAtLocal).replace("T", " "))} · ${h(timeZone)} · ${h(cadence)}</p><pre>${h(instruction)}</pre>`;
+  }
+  if (action.toolName === "computer_browser_fill_secret") {
+    details = `<p>Fill ${h(action.parameters.field)} for <strong>${h(action.parameters.label)}</strong></p>
+    <p>Website <bdi>${h(action.parameters.origin)}</bdi></p>`;
+  }
+  return details;
+}
+
+export function actionCopyPayload(action: ActionRequest): string {
+  if (action.toolName === "save_text_artifact" && typeof action.parameters.text === "string") return action.parameters.text;
+  if (action.toolName === "schedule_follow_up" && typeof action.parameters.instruction === "string") return action.parameters.instruction;
+  if (action.toolName === "computer_export_file" && typeof action.parameters.path === "string") return action.parameters.path;
+  const match = /^use_([a-z0-9][a-z0-9_-]*)_tool$/.exec(action.toolName);
+  const args = match ? action.parameters.arguments : action.parameters;
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    const body = (args as Record<string, unknown>).body;
+    if (typeof body === "string" && body.trim()) return body;
+    return JSON.stringify(args, null, 2);
+  }
+  return JSON.stringify(action.parameters, null, 2);
+}
+
+export function expiredApprovalCard(summary: ExpiredApprovalSummary, botName: string, registerCopy: (key: string, text: string) => string) {
+  if (!summary.actions.length) return "";
+  const items = summary.actions.map((action) => {
+    let details = approvalDetails(action, botName);
+    if (action.connector) details = `<p class="tool-name">${h(connectorTitle(action.connector))}</p>` + details;
+    const copyKey = registerCopy(`expired:${action.id}`, actionCopyPayload(action));
+    return `<div class="expired-approval-item" data-expired-action-id="${h(action.id)}">${details}
+      <div class="actions"><button type="button" data-cmd="copy-expired-approval" data-copy-key="${h(copyKey)}"
+        aria-label="Copy saved payload">Copy</button></div></div>`;
+  }).join("");
+  return `<section class="action-card expired-approval-card" data-expired-approval="${h(summary.runId)}"
+    aria-label="Expired approval"><h3>Expired approval · saved payload</h3>${items}</section>`;
 }
 
 const choiceLetter = (index: number) => String.fromCharCode(65 + index);
@@ -62,19 +109,8 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
   const schedule = action.kind === "approval" && action.toolName === "schedule_follow_up";
   const title = schedule ? "Schedule follow-up" : action.kind === "approval" ? "Approval required"
     : action.kind === "takeover" ? "Computer takeover needed" : "Your answer is needed";
-  let details = `<div class="tool-name">${h(action.toolName)}</div><pre>${h(JSON.stringify(action.parameters, null, 2))}</pre>`;
-  if (action.kind === "approval" && action.connectionId) details = connectorReview(action) ?? details;
-  if (action.toolName === "save_text_artifact") details = `<p class="tool-name">Write file · ${h(action.parameters.name)}</p><pre>${h(action.parameters.text)}</pre>`;
-  if (action.toolName === "computer_export_file") details = `<p class="tool-name">From ${h(botName)} 's computer as a private artifact</p><pre>${h(action.parameters.path)}</pre>`;
-  if (action.toolName === "computer_stage_artifact") details = `<p class="tool-name">Copy attachment to ${h(botName)} 's computer</p>
-    <p>${h(action.inputArtifact?.name ?? "task attachment")}</p>`;
-  if (schedule) {
-    const { name, startAtLocal, timeZone, cadence, instruction } = action.parameters;
-    details = `<p><strong>${h(name)}</strong></p><p>${h(String(startAtLocal).replace("T", " "))} · ${h(timeZone)} · ${h(cadence)}</p><pre>${h(instruction)}</pre>`;
-  }
   const login = action.toolName === "computer_browser_fill_secret";
-  if (login) details = `<p>Fill ${h(action.parameters.field)} for <strong>${h(action.parameters.label)}</strong></p>
-    <p>Website <bdi>${h(action.parameters.origin)}</bdi></p>`;
+  let details = approvalDetails(action, botName);
   const plan = !login && reviewRules && !action.connectionId && action.approvalPlan;
   const save = plan && ["low", "medium"].includes(plan.risk) && plan.tool === action.toolName
     ? `<details class="scoped-rule"><summary>Save scoped rule</summary>
