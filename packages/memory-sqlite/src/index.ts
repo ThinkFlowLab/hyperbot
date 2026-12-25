@@ -21,6 +21,12 @@ type MemoryRow = Omit<Memory, "tags" | "pinned" | "createdFrom" | "updatedFrom" 
 };
 const manual: MemorySource = { kind: "manual", userId: null, runId: null, actionId: null };
 const active = "m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)";
+const audienceFilter = `
+  AND (instr(first.source, '"groupId"') = 0 OR json_extract(first.source, '$.groupId') IS NULL OR (m.visibility = 'shared' AND json_extract(first.source, '$.groupId') IS ?))
+  AND (
+    (m.version = 1 AND (instr(first.source, '"fact"') = 0 OR coalesce(json_extract(first.source, '$.fact.state'), 'current') = 'current'))
+    OR (m.version > 1 AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current')
+  )`;
 const select = `SELECT m.expires_at AS expiresAt, m.id, m.bot_id AS botId, m.text, m.tags, m.visibility, m.pinned, m.version,
   first.at AS createdAt, first.source AS createdFrom,
   COALESCE(last.at, first.at) AS updatedAt, COALESCE(last.source, first.source) AS updatedFrom
@@ -70,6 +76,16 @@ export class SqliteMemories implements PortableMemoryStore {
     });
   }
 
+  hasMemories(botId: string, visibility?: MemoryVisibility, groupId?: string | null): boolean {
+    if (groupId) visibility = "shared";
+    return !!this.db.get(`SELECT 1 FROM memories m
+      JOIN memory_revisions first ON first.memory_id = m.id AND first.version = 1
+      LEFT JOIN memory_revisions last ON m.version > 1 AND last.memory_id = m.id AND last.version = m.version
+      WHERE m.bot_id = ? AND ${active} ${visibility ? "AND m.visibility = ?" : ""}
+      ${audienceFilter}
+      LIMIT 1`, botId, new Date().toISOString(), ...(visibility ? [visibility] : []), groupId ?? null);
+  }
+
   *iterateMemories(botId: string, visibility?: MemoryVisibility): Iterable<Memory> {
     for (const row of this.memoryRows(botId, visibility)) yield decode(row);
   }
@@ -94,11 +110,7 @@ export class SqliteMemories implements PortableMemoryStore {
     try {
       return this.db.all<MemoryRow>(`${select} JOIN memory_fts ON memory_fts.rowid = m.rowid
         WHERE memory_fts MATCH ? AND m.bot_id = ? AND ${active} ${visibility ? "AND m.visibility = ?" : ""}
-        AND (instr(first.source, '"groupId"') = 0 OR json_extract(first.source, '$.groupId') IS NULL OR (m.visibility = 'shared' AND json_extract(first.source, '$.groupId') IS ?))
-        AND (
-          (m.version = 1 AND (instr(first.source, '"fact"') = 0 OR coalesce(json_extract(first.source, '$.fact.state'), 'current') = 'current'))
-          OR (m.version > 1 AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current')
-        )
+        ${audienceFilter}
         ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, new Date().toISOString(), ...(visibility ? [visibility] : []), groupId ?? null);
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("memory_fts")) throw error;
@@ -151,11 +163,13 @@ export class SqliteMemories implements PortableMemoryStore {
   }
 
   recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
-    const candidates: Memory[] = [];
-    for (const note of this.iterateMemories(botId, visibility)) {
-      if (inAudience(note, groupId)) candidates.push(note);
-      if (candidates.length >= recentLimit) break;
-    }
+    if (recentLimit <= 0) return [];
+    const vis = groupId ? "shared" : visibility;
+    const candidates = this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND ${active}
+      ${vis ? "AND m.visibility = ?" : ""}
+      ${audienceFilter}
+      ORDER BY m.pinned DESC, m.rowid DESC LIMIT ?`,
+      botId, new Date().toISOString(), ...(vis ? [vis] : []), groupId ?? null, recentLimit).map(decode);
     if (candidates.length < recentLimit) return candidates;
     const matches = memoryKeywordMatcher(input);
     const seen = new Set(candidates.filter(matches).map(entry => entry.text));

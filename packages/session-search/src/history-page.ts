@@ -30,17 +30,20 @@ function recencyBonus(at: string | undefined, asOfMs: number | null): number {
   return 0.002 / (1 + ageDays / 30);
 }
 
+const hanRunsRe = /\p{Script=Han}+/gu;
+const wordTokensRe = /[\p{L}\p{N}]+/gu;
+
 function queryUnits(input: string): string[][] {
   const text = input.normalize("NFKC").toLowerCase();
   const units: string[][] = [];
   const seen = new Set<string>();
-  const words = text.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = text.replace(hanRunsRe, " ").match(wordTokensRe) ?? [];
   for (const word of words) {
     if (seen.has(word)) continue;
     seen.add(word);
     units.push([word]);
   }
-  const hanRuns = text.match(/\p{Script=Han}+/gu) ?? [];
+  const hanRuns = text.match(hanRunsRe) ?? [];
   for (const run of hanRuns) {
     if (seen.has(run)) continue;
     seen.add(run);
@@ -80,24 +83,67 @@ function rankFallback<T extends HistoryTurn>(turns: T[], queries: readonly strin
   })).sort((a, b) => b.matched - a.matched || b.score - a.score || a.index - b.index).map(({ turn }) => turn);
 }
 
+type RankDb = {
+  db: DatabaseSync;
+  add: ReturnType<DatabaseSync["prepare"]>;
+  clear: ReturnType<DatabaseSync["prepare"]>;
+  phraseStmt: ReturnType<DatabaseSync["prepare"]>;
+  tokenStmt: ReturnType<DatabaseSync["prepare"]>;
+};
+
+let sharedRankDb: RankDb | undefined;
+let sharedRankDbInUse = false;
+
+function openRankDb(): RankDb {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE VIRTUAL TABLE hits USING fts5(body, terms, tokenize='unicode61')");
+    const add = db.prepare("INSERT INTO hits(rowid,body,terms) VALUES (?,?,?)");
+    const clear = db.prepare("DELETE FROM hits");
+    const phraseStmt = db.prepare(`SELECT rowid, length(highlight(hits,0,'[',']'))-length(body) AS spans
+      FROM hits WHERE hits MATCH ? ORDER BY spans DESC, length(body), rowid`);
+    const tokenStmt = db.prepare(`SELECT rowid, bm25(hits) AS rank
+      FROM hits WHERE hits MATCH ? ORDER BY rank, length(body), rowid`);
+    return { db, add, clear, phraseStmt, tokenStmt };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
 function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asOfMs: number | null): T[] {
   if (!queries.length) {
     if (asOfMs === null) return turns;
     return turns.map((turn, index) => ({ turn, index, bonus: recencyBonus(turnAt(turn), asOfMs) }))
       .sort((a, b) => b.bonus - a.bonus || a.index - b.index).map(({ turn }) => turn);
   }
-  const db = new DatabaseSync(":memory:");
+  const useShared = !sharedRankDbInUse;
+  let handle: RankDb | undefined;
+  let failed = false;
   try {
-    db.exec("CREATE VIRTUAL TABLE hits USING fts5(body, terms, tokenize='unicode61')");
-    const add = db.prepare("INSERT INTO hits(rowid,body,terms) VALUES (?,?,?)");
+    if (useShared) {
+      sharedRankDbInUse = true;
+      handle = sharedRankDb ??= openRankDb();
+    } else {
+      handle = openRankDb();
+    }
+    const { db, add, phraseStmt, tokenStmt } = handle;
     const bodies = turns.map(t => turnBody(t));
-    const termSets = bodies.map(b => new Set(memoryIndexTerms(b)));
-    bodies.forEach((body, i) => add.run(i, body, [...termSets[i]].join(" ")));
+    const termSets: Set<string>[] = new Array(bodies.length);
+    // Batch all FTS5 inserts in one transaction to avoid per-row segment flushes.
+    db.exec("BEGIN");
+    try {
+      for (let i = 0; i < bodies.length; i++) {
+        const terms = memoryIndexTerms(bodies[i]!);
+        termSets[i] = new Set(terms);
+        add.run(i, bodies[i]!, terms.join(" "));
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+      throw error;
+    }
     const rrf = new Map<number, number>();
-    const phraseStmt = db.prepare(`SELECT rowid, length(highlight(hits,0,'[',']'))-length(body) AS spans
-      FROM hits WHERE hits MATCH ? ORDER BY spans DESC, length(body), rowid`);
-    const tokenStmt = db.prepare(`SELECT rowid, bm25(hits) AS rank
-      FROM hits WHERE hits MATCH ? ORDER BY rank, length(body), rowid`);
     for (const q of queries) {
       const literalRows = phraseStmt.all('body:"' + q.replaceAll('"', '""') + '"') as { rowid: number }[];
       const qTerms = memoryIndexTerms(q).slice(0, 32);
@@ -123,9 +169,28 @@ function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asO
       score: (rrf.get(index) ?? 0) + recencyBonus(turnAt(turn), asOfMs),
     })).sort((a, b) => b.matched - a.matched || b.score - a.score || a.index - b.index).map(({ turn }) => turn);
   } catch (error) {
+    failed = true;
     if (error instanceof Error && error.message.includes("no such module: fts5")) return rankFallback(turns, queries, asOfMs);
     throw error;
-  } finally { db.close(); }
+  } finally {
+    if (useShared) {
+      if (handle) {
+        if (failed) {
+          sharedRankDb = undefined;
+          try { handle.db.close(); } catch { /* ignore */ }
+        } else {
+          try { handle.clear.run(); }
+          catch {
+            sharedRankDb = undefined;
+            try { handle.db.close(); } catch { /* ignore */ }
+          }
+        }
+      }
+      sharedRankDbInUse = false;
+    } else if (handle) {
+      handle.db.close();
+    }
+  }
 }
 
 export function historyPage<T extends HistoryTurn>(matches: T[], query: string | undefined, offset: number, scoped: boolean, limit: number,

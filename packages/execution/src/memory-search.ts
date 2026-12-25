@@ -50,6 +50,9 @@ export class BotMemorySearch implements ScopedToolProvider {
     if (!this.eligible(scope)) return [];
     if (scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) return this.offers(scope);
     const visibility = memoryVisibility(this.store, scope);
+    if (this.memories.hasMemories) {
+      return this.memories.hasMemories(scope.botId, visibility, scope.groupId) ? this.offers(scope) : [];
+    }
     const notes = this.memories.iterateMemories?.(scope.botId, visibility)
       ?? this.memories.listMemories(scope.botId, Number.MAX_SAFE_INTEGER, visibility);
     for (const note of notes) {
