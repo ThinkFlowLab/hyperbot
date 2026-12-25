@@ -202,8 +202,35 @@ Only enable agents you trust. They run as the server user and can use local sign
 data to their providers. Each session uses a private directory and receives instructions, history,
 notes and input over stdin or an authenticated loopback connection. Gemini requires temporary workspace trust and an admin policy
 denying tool calls. Hyperbot does not sandbox CLIs. Review their plugins and global settings.
-Only the operator can start a local turn. Scheduled runs, Computer, Hyperbot tools and
+Only the operator can start a local turn. Scheduled runs, Computer, shell tools and
 model selection are unavailable. Restore a missing CLI to retry or create a new Bot to change runtimes.
+
+### Local tool access
+
+For Codex, Claude Code and Pi, expand **Hyperbot tools & connected apps** in New Bot.
+Select **Ask for clarification**, **Connected apps and MCP tools**, or both. All Bots start with
+these switches off unless you select them. Change them in **Bot settings → Tools**.
+**Test reply** stays tool-free. The CLI handles general tasks. Hyperbot does not add
+clock, web search, page fetch, file generation or PowerPoint tools. Some CLI modes
+restrict their own tools, so these tasks may be unavailable. Attachments still work.
+
+- A private Bot can use the owner's [connected apps](api.md#connected-app-catalog) under
+  the same account and grant rules as a built-in Bot. Tool results go to the CLI and its model.
+- In groups, share a read with the specific Bot and group under **Manage apps**. Private
+  grants, grants for other groups and connector writes are excluded. MCP grants follow
+  the same audience checks.
+- Hyperbot handles write approvals and clarification questions in Chat. Respond before
+  the CLI's tool timeout or the two-minute turn deadline. A restart interrupts pending
+  local actions. Check the target service before retrying an uncertain write.
+- Changes to the authorized tools or their bindings start a fresh CLI session on the
+  next message. The CLI or its provider may retain previously delivered information.
+
+Hyperbot opens an authenticated MCP endpoint on loopback only when tools are offered.
+It accepts requests during the active turn from the session's CLI, with at most 32 calls
+per turn. The server keeps connector credentials and checks tool arguments and grants.
+Codex uses app-server thread configuration, Claude Code uses a private launch config
+and Pi loads a temporary extension. Nothing is installed in your CLI's global settings.
+Use a recent CLI version supporting the corresponding native interface.
 
 ### Streaming replies
 

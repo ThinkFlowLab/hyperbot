@@ -1203,6 +1203,9 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 
 [data-local-harness] { display: grid; min-width: 0; gap: 10px; }
 [data-local-harness] small { font-size: .79rem; line-height: 1.45; color: var(--muted); }
+[data-local-tools] { font-size: .87rem; }
+[data-local-tools] > summary { cursor: pointer; font-weight: 580; }
+[data-local-tools] .starter-grid { margin: 8px 0; }
 [data-harness-check] { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
 .harness-check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .83rem; }
 .harness-check-row button { min-height: 30px; min-width: 85px; margin-left: auto; padding: 4px 9px; font-size: .79rem; }

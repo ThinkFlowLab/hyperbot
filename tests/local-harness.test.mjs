@@ -14,7 +14,9 @@ test("native execution routes each Bot and restores scoped history with the nati
   const { dir, start } = await harnessHost(t);
   const first = await start();
   const client = first.client;
-  assert.deepEqual((await client.capabilities()).localHarnesses, [
+  const listings = (await client.capabilities()).localHarnesses;
+  assert.ok(listings.every(h => h.tools.includes("harness_connectors") && !h.tools.includes("computer_use")));
+  assert.deepEqual(listings.map(({ tools, ...cli }) => cli), [
     { id: "codex", name: "Codex", available: true }, { id: "claude", name: "Claude Code", available: true },
   ]);
   const options = { harnessId: "codex", idempotencyKey: randomUUID() };
@@ -76,10 +78,13 @@ test("native execution validates the caller and selection, redacts failures and 
   }
   await assert.rejects(client.createBot("Denied", "", { harnessId: "claude" }), { code: "local_harness_unavailable" });
   const bot = await client.createBot("Local", "Go", { harnessId: "codex" });
+  const sameOwner = new HyperbotClient(address, await client.issueAppCredential(app.id, "local-owner"));
+  assert.deepEqual(await sameOwner.listBotTools(bot.id), []);
+  await assert.rejects(sameOwner.setBotTool(bot.id, "harness_connectors", true), { code: "tool_not_found" });
   const failed = await wait(client, await client.createRun(bot.id, "fail", randomUUID()));
   assert.equal(failed.error, "local_harness_failed");
   assert.doesNotMatch(JSON.stringify(failed) + diagnostics(), /PRIVATE-DIAGNOSTIC/);
-  await assert.rejects(client.createBot("Tools", "", { harnessId: "codex", enabledTools: ["ask_user"] }), { code: "invalid_bot_harness" });
+  await assert.rejects(client.createBot("Tools", "", { harnessId: "codex", enabledTools: ["computer_use"] }), { code: "invalid_bot_harness" });
   await assert.rejects(client.updateBot(bot.id, { modelId: "other" }), { code: "invalid_bot_model" });
   const large = await wait(client, await client.createRun(bot.id, "large", randomUUID()));
   assert.equal(large.error, "local_harness_failed");

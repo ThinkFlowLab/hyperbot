@@ -94,7 +94,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   const visibility = (item: Memory) => item.createdFrom?.groupId ? groupLabel(item.createdFrom.groupId) : item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
   const dialog = controls(`${bot.name} settings`, `<div class="sheet-body" data-bot-settings>
     ${panelTabBar("Bot settings", [
-      { id: "bot-profile-panel", label: "Profile" }, ...(local ? [] : [{ id: "bot-tools-panel", label: "Tools" }]),
+      { id: "bot-profile-panel", label: "Profile" }, ...(local && !tools.length ? [] : [{ id: "bot-tools-panel", label: "Tools" }]),
       ...(memoryEnabled ? [{ id: "bot-memory-panel", label: "Memory" }] : []),
     ])}
     <section class="settings-section" id="bot-profile-panel"><form class="panel-section" id="bot-profile">
@@ -112,7 +112,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     </form>${position ? locationForm(position.location) : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden>
     <div class="panel-heading"><h3>Tools</h3><small class="muted">Changes save automatically</small></div>
-    ${!tools.some(t => t.name === "computer_use") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
+    ${local ? '<p class="muted">Tool results go to this CLI and its model. Connected apps follow your existing permissions. Groups only receive explicitly shared reads. Writes require approval.</p>' : !tools.some(t => t.name === "computer_use") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
     ${tools.some(t => t.name === "sandbox_python_file") && !tools.some(t => t.name === "sandbox_python")
       ? '<p class="muted">Sandbox calculations are built in. Generate files with Python controls file creation separately.</p>' : ""}
     <div class="tools-search">
@@ -415,7 +415,7 @@ export function toolTitle(tool: string) {
     computer_use: "Use the Bot computer", computer_use_reset: "Reset computer session", computer_request_takeover: "Request human takeover",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
     computer_read_task_file: "Read files from the Bot computer", computer_browser_fill_secret: "Fill saved logins in the browser",
-    ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
+    harness_connectors: "Connected apps and MCP tools", ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
     web_search: "Search the web", fetch_webpage: "Read public webpages", schedule_follow_up: "Schedule a follow-up",
     generate_pptx: "Create a PowerPoint file", sandbox_python_file: "Generate files with Python",
     sandbox_python: "Run sandboxed Python", sandbox_bash: "Run sandboxed Bash", computer_shell: "Run commands on the Bot computer",
@@ -425,6 +425,7 @@ export function toolTitle(tool: string) {
 
 function toolHint(tool: BotTool) {
   switch (tool.name) {
+    case "harness_connectors": return "Use authorized connections and granted MCP tools";
     case "ask_user": return "Pause to ask a question";
     case "get_utc_time": return "Check the current date and time";
     case "save_text_artifact": return "Attach a downloadable file";
@@ -1063,6 +1064,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
           ? "Read-only access in your own Bots’ private chats. Ask your Bot to check repository metadata or read a file. Disconnecting leaves the GitHub credential intact."
           : "All tools are available in your own Bots’ private chats, subject to your restrictions. Verified reads run directly. Writes, deletions and unclassified actions need approval.")
         + (account.toolkit === "github" ? " Ask your Bot to list your repositories." : "")
+        + (bots.some(bot => bot.harnessId) ? " Local agents need Connected apps and MCP tools enabled in Bot settings → Tools." : "")
         + " Group chats and automations need separate access.</p>" : "")
       + (bots.length ? '<details><summary>' + (account.automaticTools ? "Manage group access and restrictions" : "Grant Bot tool access")
         + '</summary><form data-grant="' + h(account.id) + '">'

@@ -14,12 +14,12 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 
 // Keep only references and digests, never extra copies of memory or file contents.
 export function openHarnessSession(store: RuntimeStore, run: Run, scope: ToolScope, harnessId: string,
-                                   notes: Map<string, string>, files: string[], readNote: (id: string) => string | undefined) {
+                                   notes: Map<string, string>, files: string[], readNote: (id: string) => string | undefined, toolRevision?: string) {
   if (!run.conversationId && !run.groupId) return;
   const key = digest(JSON.stringify([scope.appId, scope.userId, run.botId, run.conversationId, run.groupId, harnessId]));
   const saved = store.takeHarnessSession(key);
   if (!store.features.enabled("context-history")) return;
-  const audience = () => digest(JSON.stringify([store.runBot(run.id), run.groupId && store.groups.members(run.groupId)]));
+  const audience = () => digest(JSON.stringify([store.runBot(run.id), run.groupId && store.groups.members(run.groupId), ...(toolRevision ? [toolRevision] : [])]));
   const filesAvailable = (binding: Binding) => binding.files.every(([origin, ids]) => store.inputArtifactContextAvailable(origin, ids));
   const notesAvailable = (binding: Binding) => {
     if (binding.audience !== audience()) return false;

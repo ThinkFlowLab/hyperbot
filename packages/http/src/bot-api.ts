@@ -1,3 +1,4 @@
+import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
 import type { LocalHarnesses } from "@hyperbot/execution";
 import { crc32 } from "node:zlib";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -107,11 +108,14 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
       return issue(reply, 400, "invalid_bot_tools");
     }
     const harnessId = value(body, "harnessId");
-    if (harnessId !== undefined && (typeof harnessId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(harnessId)
-      || enabledTools.length)) return issue(reply, 400, "invalid_bot_harness");
+    if (harnessId !== undefined) {
+      if (typeof harnessId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(harnessId)) return issue(reply, 400, "invalid_bot_harness");
+      const allowed = new Set(harnessDefinitions(harnessId, tools).map(t => t.name));
+      if (!enabledTools.every(name => allowed.has(name))) return issue(reply, 400, "invalid_bot_harness");
+    }
     const harnessAvailable = harnessId === undefined
       || !!localHarnesses?.list(principal)?.some(entry => entry.id === harnessId && entry.available);
-    const toolsAvailable = enabledTools.every((tool) => tools.has(tool));
+    const toolsAvailable = harnessId !== undefined || enabledTools.every((tool) => tools.has(tool));
     if (key !== undefined) {
       const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable, personalCapture, harnessId, harnessAvailable);
       if (accepted === "conflict") return issue(reply, 409, "idempotency_conflict");

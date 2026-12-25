@@ -1,3 +1,4 @@
+import type { HarnessTools } from "./harness-tools.js";
 import { checkLogin, checkReply } from "./harness-check.js";
 import { NativeStdioSessions } from "./native-stdio.js";
 import { OpenCodeServers } from "./opencode-stream.js";
@@ -20,7 +21,7 @@ export interface LocalHarnesses {
   list(subject: ApplicationSubject): LocalHarness[] | undefined;
   check?(subject: ApplicationSubject, id: string, kind: LocalHarnessCheck["kind"]): Promise<LocalHarnessCheck | undefined>;
   run(subject: ApplicationSubject, id: string, turn: Turn, signal: AbortSignal,
-      checkContext: () => void, session?: HarnessSession, onOutput?: (delta: string) => void): Promise<string>;
+      checkContext: () => void, session?: HarnessSession, onOutput?: (delta: string) => void, tools?: HarnessTools): Promise<string>;
 }
 
 export const localHarnessService = pluginService<LocalHarnesses>("local-harnesses");
@@ -85,11 +86,11 @@ export function localHarnessPlugin(selection: string, operatorFile?: string): Hy
           const result = await pending;
           return allowed(subject) ? result : undefined;
         },
-        async run(subject, id, turn, signal, checkContext, session, onOutput) {
+        async run(subject, id, turn, signal, checkContext, session, onOutput, tools) {
           const profile = allowed(subject) && profiles.find(item => item.id === id);
           const cli = profile && executable(profile.command ?? profile.id);
           if (!profile || !cli) throw new HarnessFailure("local_harness_unavailable");
-          return runCli(cli, profile, turn, signal, checkContext, opencode, stdio, session, onOutput);
+          return runCli(cli, profile, turn, signal, checkContext, opencode, stdio, session, onOutput, tools);
         },
       });
     },
@@ -170,7 +171,7 @@ function cliEnvironment(id: string) {
 
 async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Turn | string, signal: AbortSignal,
                       checkContext: () => void, opencode: OpenCodeServers, stdio: NativeStdioSessions, session?: HarnessSession,
-                      onOutput?: (delta: string) => void): Promise<string> {
+                      onOutput?: (delta: string) => void, tools?: HarnessTools): Promise<string> {
   if (session && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(session.workspace)) {
     throw new HarnessFailure("local_harness_failed");
   }
@@ -187,10 +188,11 @@ async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Tu
     + fileInstructions + "\n" + JSON.stringify({ ...turn, files });
   const env = cliEnvironment(profile.id);
   const request = { id: profile.id, cli, args, env, cwd, session, prompt: instructions,
-    files: inputs, signal, check: checkContext, emit: onOutput };
-  if (profile.id === "codex" || ((session || typeof turn === "string") && ["claude", "pi"].includes(profile.id))) {
+    files: inputs, tools, signal, check: checkContext, emit: onOutput };
+  if (profile.id === "codex" || ((tools || session || typeof turn === "string") && ["claude", "pi"].includes(profile.id))) {
     const output = await stdio.run(request);
     if (output) return output;
+    if (tools) throw new HarnessFailure("local_harness_unavailable");
   }
   await mkdir(cwd, { mode: 0o700 });
   try {

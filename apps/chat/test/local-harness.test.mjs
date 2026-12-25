@@ -40,6 +40,9 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   await picker.selectOption({ label: "Claude Code" });
   await form.getByText("Signed in", { exact: true }).waitFor();
   await form.getByText("Not tested", { exact: true }).waitFor();
+  await form.getByText("Hyperbot tools & connected apps").click();
+  await form.getByLabel("Connected apps and MCP tools").check();
+  assert.equal(await form.locator("[name=localTool][value=computer_use]").count(), 0);
   await form.getByRole("button", { name: "Recheck" }).click();
   await form.getByText("Signed in", { exact: true }).waitFor();
   await assert.rejects(readFile(join(dir, "checks")), { code: "ENOENT" });
@@ -81,7 +84,14 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Writer settings" });
   assert.ok(await settings.getByLabel("Local harness", { exact: true }).isDisabled());
-  assert.equal(await settings.getByRole("tab", { name: "Tools" }).count(), 0);
+  await settings.getByRole("tab", { name: "Tools" }).click();
+  const connections = settings.locator("[data-tool=harness_connectors]");
+  assert.equal(await connections.isChecked(), false);
+  const savedTools = page.waitForResponse(r => r.url().endsWith("/tools") && r.request().method() === "PUT");
+  await connections.check();
+  assert.ok((await savedTools).ok());
+  assert.ok((await client.listBotTools(bot.id)).find(t => t.name === "harness_connectors").enabled);
+  await connections.uncheck();
   await settings.getByRole("tab", { name: "Memory" }).click();
   assert.ok(await settings.getByLabel("Use saved memories").isChecked());
   assert.equal(await settings.getByLabel("Learn preferences from my private chats").isChecked(), false);

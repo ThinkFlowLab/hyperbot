@@ -1,3 +1,4 @@
+import { harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
 import { openHarnessSession } from "./harness-session.js";
 import { HarnessFailure } from "./harness-types.js";
@@ -58,6 +59,7 @@ export class Queue {
   private draining?: Promise<void>;
   private workerRetry?: ReturnType<typeof setTimeout>;
   private computerRetry?: ReturnType<typeof setTimeout>;
+  private readonly harnessWaits = new Set<() => void>();
   private readonly offered = new Map<string, PreparedContext>();
   private readonly active = new Map<string, { control: AbortController; done: Promise<void>; run: ClaimedRun; workerStop?: Promise<void> }>();
   private readonly controls = new Set<Promise<void>>();
@@ -137,6 +139,7 @@ export class Queue {
 
   wake(): void {
     if (this.stopping) return;
+    for (const ready of [...this.harnessWaits]) ready();
     if (this.scheduled) {
       this.wakeRequested = true;
       return;
@@ -231,14 +234,17 @@ export class Queue {
       this.offered.delete(pause.runId);
       this.trackControl(pause.runId, this.discard(pause.runId, pause.continuation, pause.workerId ?? undefined));
     }
-    if (this.active.size >= this.concurrency) return;
+    // A CLI waiting for a human retains its lease and MCP request. Allow
+    // other chats to run, with bounded headroom for parked processes.
+    const full = () => this.active.size >= this.concurrency + Math.min(this.harnessWaits.size, 8);
+    if (full()) return;
     const workerId = this.workerRetry ? null : this.runtime.workerId ? await this.runtime.workerId() : undefined;
     if (this.stopping) return;
     if (workerId === null) this.scheduleWorkerRetry();
     if (workerId) {
       for (const runId of this.store.interruptLostContinuations(workerId)) this.offered.delete(runId);
     }
-    while (this.active.size < this.concurrency) {
+    while (!full()) {
       const run = this.store.claim(workerId ?? undefined, workerId === null);
       if (!run) {
         if (workerId !== null) this.scheduleComputerRetry();
@@ -333,6 +339,12 @@ export class Queue {
         const { notes, memoryRecall } = await this.recall(run, scope, input, signal, specialist);
         const memories = [...notes.keys()];
         const ids = [...notes.values()];
+        const offers = () => supportsTools(harnessId)
+          ? harnessOffers(this.registry, scope, this.store.tools.enabled(run.botId)) : [];
+        const original = offers();
+        const hooks = original.length ? this.resolveRunHooks?.(scope, original.map(t => t.definition.name)) : undefined;
+        const allowed = original.filter(t => !hooks?.deniedTools.includes(t.definition.name));
+        const revision = allowed.length ? toolRevision(allowed) + (hooks?.revision ?? "") : undefined;
         const binding = openHarnessSession(this.store, run, scope, harnessId, notes, fileIds, id => {
           if (!this.memories || !this.store.memoryEnabled(scope.botId)) return;
           if (id === "owner-preference") return this.store.ownerPreference(scope) ?? undefined;
@@ -340,11 +352,18 @@ export class Queue {
           const note = resolveNote(this.store, this.memories, this.retriever, scope, id).find(n =>
             n.id === id && inAudience(n, scope.groupId) && (!shared || n.visibility === "shared"));
           return note && memoryText(note.text);
-        });
+        }, revision);
         // A note can change during ranking, CLI startup or inference.
         const checkContext = () => {
           if (!(binding?.filesAvailable() ?? this.store.inputArtifactContextAvailable(run.id, fileIds))) throw new InputArtifactContextUnavailable();
           if (binding?.notesAvailable() === false || !this.memoryContextAvailable(run, memories, ids)) throw new MemoryContextUnavailable();
+        };
+        const checkTools = () => {
+          if (!allowed.length) return;
+          const current = offers().filter(t => !hooks?.deniedTools.includes(t.definition.name));
+          if (!this.store.canExecute(run.id) || !this.runHooksAvailable(run, hooks)
+            || !this.localHarnesses?.list(scope)?.some(h => h.id === harnessId && h.available)
+            || toolRevision(current) + (hooks?.revision ?? "") !== revision) throw new ContinuationUnavailable();
         };
         checkContext();
         // Native sessions already contain earlier private turns. Groups still
@@ -355,9 +374,20 @@ export class Queue {
         if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
         this.store.beginRunDispatch(run);
         enterExecution();
-        const reply = await this.localHarnesses.run(scope, harnessId, {
-          bot, input, ...context, ...modelHistory, memories, files,
-        }, signal, checkContext, binding?.session, target.onOutput);
+        let reply: string;
+        const verify = () => { checkContext(); checkTools(); };
+        try {
+          let tools: HarnessTools | undefined;
+          if (allowed.length) {
+            this.offered.set(run.id, { tools: new Map(original.map(t => [t.definition.name, t])), hooks,
+              memoryTexts: memories, memoryIds: ids, inputArtifactIds: fileIds });
+            tools = this.harnessCalls(run, allowed, signal, verify);
+          }
+          reply = await this.localHarnesses.run(scope, harnessId, {
+            bot, input, ...context, ...modelHistory, memories, files,
+          }, signal, verify, binding?.session, target.onOutput, tools);
+          checkTools();
+        } finally { this.offered.delete(run.id); }
         signal.throwIfAborted();
         checkContext();
         const result = harnessOutput(reply);
@@ -461,6 +491,53 @@ export class Queue {
       this.store.finish(run.id, interrupted ? "interrupted" : "failed", null, code, { failureStage: stage });
       await this.discard(run.id, continuation, pause?.workerId ?? run.workerId);
     }
+  }
+
+  private harnessCalls(run: ClaimedRun, offers: ToolOffer[], outer: AbortSignal, check: () => void): HarnessTools {
+    const definitions = offers.map(t => t.definition);
+    let remaining = 32;
+    // The host's persisted pause is per run. Serialize parallel MCP requests
+    // and never let a second request replace an outstanding approval.
+    let previous: Promise<unknown> = Promise.resolve();
+    return { definitions, call: async (name, parameters, turn) => {
+      if (--remaining < 0 || !definitions.some(t => t.name === name))
+        return { ok: false, content: "Tool unavailable or call limit reached." };
+      const signal = AbortSignal.any([outer, turn]);
+      const next = previous.then(async () => {
+        signal.throwIfAborted();
+        check();
+        const id = randomUUID();
+        const calls = this.prepareToolCalls(run, [{ name, parameters, callId: id, interruptId: id }]);
+        this.store.startToolPause(run.id, id, calls, Date.now() + 120_000);
+        const pause = this.store.tools.pause(run.id)!;
+        const read = () => this.store.tools.calls(pause)[0];
+        let call = read();
+        if (call.status === "pending") {
+          const pending = Promise.withResolvers<void>();
+          const ready = () => {
+            try { if (read()?.status !== "pending") pending.resolve(); }
+            catch (error) { pending.reject(error); }
+          };
+          this.harnessWaits.add(ready);
+          this.wake();
+          try { await withDeadline(pending.promise, signal); }
+          finally { this.harnessWaits.delete(ready); }
+          signal.throwIfAborted();
+          check();
+          call = read();
+        }
+        if (call.status === "ready") {
+          if (await this.executeTool(run, call, signal) !== "complete") throw new ContinuationUnavailable();
+          call = read();
+        }
+        signal.throwIfAborted();
+        check();
+        this.store.tools.clearPause(run.id);
+        return { ok: call.status === "complete", content: toolReply(call, definitions.some(t => t.name === "read_tool_result")) };
+      });
+      previous = next;
+      return next;
+    } };
   }
 
   private prepareToolCalls(run: ClaimedRun, calls: WorkerToolCall[]) {
