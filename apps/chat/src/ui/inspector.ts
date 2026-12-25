@@ -1,7 +1,10 @@
 import type { ApplicationRegistration, Artifact, Bot, BotComputer, BotShare, Group, WorkspaceMember } from "@hyperbot/contracts";
 import { $, api, avatar, controls, errorMessage, h, noticeError, segment, time } from "@hyperbot/local-app/view";
-import { automations } from "./automation-settings.js";
-import { botAvatarUrl, connections } from "./settings.js";
+import type { automations } from "./automation-settings.js";
+
+function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersion">) {
+  return bot?.hasAvatar ? `/api/bots/${segment(bot.id)}/avatar?v=${bot.profileVersion ?? 1}` : undefined;
+}
 
 export interface InspectorHost {
   bot(): Bot | undefined;
@@ -205,8 +208,8 @@ async function onClick(event: Event) {
     return drawSuggested(panel, bot);
   }
   const suggest = target.dataset.suggestOpen;
-  if (suggest === "routine") return void automations(host.bots(), host.groups(), host.features, host.automationActions(), undefined, undefined, bot.id);
-  if (suggest === "connect") return connections(host.bots(), host.groups(), bot.id, host.canConnect());
+  if (suggest === "routine") return void import("./automation-settings.js").then(({ automations }) => automations(host.bots(), host.groups(), host.features, host.automationActions(), undefined, undefined, bot.id));
+  if (suggest === "connect") return void import("./settings.js").then(({ connections }) => connections(host.bots(), host.groups(), bot.id, host.canConnect()));
   const reference = target.dataset.cmd === "reference-artifact" ? target.dataset.id : undefined;
   if (reference) {
     const files = JSON.parse($("[data-tab-body]", panel).dataset.files ?? "[]") as Artifact[];

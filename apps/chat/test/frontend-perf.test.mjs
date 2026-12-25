@@ -188,3 +188,123 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
   assert.equal(alphaArtifactRefetches.length, 0,
     `expected completed 1:1 run artifacts to be served from cache on switch back, saw ${alphaArtifactRefetches.length}`);
 });
+
+test("initial load defers modal/sheet JS modules until opened and thread switches/updates preserve DOM nodes", { timeout: 45_000 }, async (t) => {
+  const token = "perf-r2-token";
+  const accessKey = "perf-r2-key";
+  const store = new Store(":memory:");
+
+  const base = createApi({
+    store,
+    token,
+    memories: store,
+    retriever: new KeywordMemories(),
+    compressor: new RecentTurns(),
+    logger: false,
+    runtime: {
+      async execute(request, target) {
+        if (request.input === "Second turn") {
+          target?.onOutput?.("Streaming second turn...");
+          await new Promise((r) => setTimeout(r, 20));
+          return { protocol: 1, runId: request.runId, output: "Completed second turn." };
+        }
+        return { protocol: 1, runId: request.runId, output: "Completed first turn." };
+      },
+    },
+  });
+  t.after(() => base.close());
+  const baseUrl = await base.listen({ port: 0, host: "127.0.0.1" });
+  const sdk = new HyperbotClient(baseUrl, token);
+  const botA = await sdk.createBot("Alpha", "Be helpful.");
+  const botB = await sdk.createBot("Beta", "Be helpful.");
+  const convA = await sdk.createConversation(botA.id);
+  const firstRun = await sdk.sendMessage(convA.id, "First turn", "r2-seed-1");
+  while (!["succeeded", "failed"].includes((await sdk.getRun(firstRun.id)).state)) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  t.after(() => chat.close());
+  const website = await chat.listen({ port: 0, host: "127.0.0.1" });
+
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, locale: "en-US" });
+  page.setDefaultTimeout(10_000);
+
+  const loadedJs = new Set();
+  page.on("request", (req) => {
+    const pathname = new URL(req.url()).pathname;
+    if (pathname.endsWith(".js")) loadedJs.add(pathname);
+  });
+
+  await page.goto(website);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#chat-log .turn").first().waitFor();
+  await page.waitForTimeout(100);
+
+  // Deferred modal/sheet modules must not be eagerly loaded on startup
+  const deferred = [
+    "/settings.js",
+    "/automation-settings.js",
+    "/permissions.js",
+    "/usage.js",
+    "/vault.js",
+    "/gmail.js",
+    "/harness-check.js",
+    "/workspace.js",
+    "/memory-import.js",
+    "/location.js",
+    "/steering.js",
+  ];
+  for (const mod of deferred) {
+    assert.equal(loadedJs.has(mod), false, `expected ${mod} to be lazy-loaded, not fetched on initial load`);
+  }
+
+  // Tag first turn DOM node and verify incremental drawLog preserves it when a second turn streams & completes
+  await page.evaluate((runId) => {
+    const el = document.querySelector(`#chat-log article.turn[data-run-anchor="${runId}"]`);
+    if (!el) throw new Error("missing first turn");
+    window.__firstTurnEl = el;
+  }, firstRun.id);
+
+  await page.locator("#message-text").fill("Second turn");
+  await page.locator("#send-message").click();
+  await page.locator("#chat-log .turn").nth(1).locator(".message-text.markdown").filter({ hasText: "Completed second turn." }).waitFor();
+  await page.waitForTimeout(100);
+
+  const firstTurnPreserved = await page.evaluate((runId) => {
+    const current = document.querySelector(`#chat-log article.turn[data-run-anchor="${runId}"]`);
+    return current !== null && current === window.__firstTurnEl;
+  }, firstRun.id);
+  assert.equal(firstTurnPreserved, true, "expected existing unchanged .turn DOM node to be preserved across new turn updates");
+
+  // Tag sidebar nav button and verify thread switch updates aria-current in place without rebuilding #nav-items
+  await page.evaluate((botId) => {
+    const btn = document.querySelector(`#nav-items [data-cmd="select"][data-id="${botId}"]`);
+    if (!btn) throw new Error("missing nav button");
+    window.__alphaNavBtn = btn;
+  }, botA.id);
+
+  await page.locator("#nav-items button", { hasText: "Beta" }).first().click();
+  await page.getByRole("heading", { name: "Beta", exact: true, level: 1 }).waitFor();
+
+  const navState = await page.evaluate(({ aId, bId }) => {
+    const aBtn = document.querySelector(`#nav-items [data-cmd="select"][data-id="${aId}"]`);
+    const bBtn = document.querySelector(`#nav-items [data-cmd="select"][data-id="${bId}"]`);
+    return {
+      sameNode: aBtn === window.__alphaNavBtn,
+      aCurrent: aBtn?.getAttribute("aria-current"),
+      bCurrent: bBtn?.getAttribute("aria-current"),
+    };
+  }, { aId: botA.id, bId: botB.id });
+  assert.equal(navState.sameNode, true, "expected #nav-items button DOM node to be preserved across thread switch");
+  assert.equal(navState.aCurrent, "false");
+  assert.equal(navState.bCurrent, "page");
+
+  // Opening Bot settings loads settings.js on demand and opens the dialog cleanly
+  await page.locator('button[data-cmd="bot-settings"]').first().click();
+  await page.locator("#sheet[open]").waitFor();
+  assert.equal(loadedJs.has("/settings.js"), true, "expected /settings.js to load on demand when opening Bot settings");
+});
