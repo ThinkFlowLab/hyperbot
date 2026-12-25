@@ -807,7 +807,7 @@ scenario("67-accounts-before-catalog", "Slow app catalog never blocks connected 
   let panel;
   try {
     panel = await sheet(page, "Connected apps");
-    await text(panel, "Loading the Composio app catalog…").waitFor();
+    await text(panel, "Loading the app catalog…").waitFor();
     await connectedAccounts(panel);
     await button(panel, "Disconnect account").waitFor();
     await button(panel, "Back to apps").click();

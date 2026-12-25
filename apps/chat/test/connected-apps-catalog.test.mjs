@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright";
+import { NativeGitHub } from "../../../packages/composio/dist/native-github.js";
 import { ComposioProvider, readConnectorPolicy } from "../../../packages/composio/dist/gateway.js";
 import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
 import { createApi } from "../../../packages/http/dist/api.js";
@@ -24,7 +25,7 @@ const discovered = [
   { slug: "slack", name: "Slack", noAuth: false, description: "Team messaging channels", categories: ["Productivity"] },
 ];
 
-async function fixture(t, { discovery = true, agent = runtime } = {}) {
+async function fixture(t, { discovery = true, agent = runtime, native } = {}) {
   const store = new Store(":memory:");
   let callback;
   let counter = 0;
@@ -60,7 +61,7 @@ async function fixture(t, { discovery = true, agent = runtime } = {}) {
           "GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_DELETE_A_REPOSITORY", "GITHUB_LIST_PULL_REQUESTS_FILES",
           "GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST", "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST"] : [toolkit.toUpperCase() + "_LOOKUP"];
       },
-    }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true);
+    }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true, native);
   } else {
     connector = new ComposioProvider(store, remote, readConnectorPolicy(JSON.stringify({
       gmail: { authConfigId: "fixture-gmail", tools: { GMAIL_FETCH_EMAILS: "read", GMAIL_LIST_THREADS: "read", GMAIL_SEND_EMAIL: "write" } },
@@ -386,7 +387,7 @@ test("Connected apps catalog: progressive loading, retry, fresh refresh keeps se
   await page.locator("#workspace").waitFor();
   await page.getByRole("button", { name: "Open navigation" }).click();
   let panel = await openDialog(page);
-  await panel.getByText("Could not load the Composio app catalog.", { exact: true }).waitFor();
+  await panel.getByText("Could not load the app catalog.", { exact: true }).waitFor();
   await panel.locator("[data-show-accounts]").click();
   await panel.getByText("No connected accounts yet.", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "Back to apps", exact: true }).click();
@@ -436,7 +437,7 @@ test("Connected apps catalog: slow catalog never blocks accounts and ?fresh=1 ke
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator("#workspace").waitFor();
   const panel = await openDialog(page);
-  await panel.getByText("Loading the Composio app catalog…", { exact: true }).waitFor();
+  await panel.getByText("Loading the app catalog…", { exact: true }).waitFor();
   await panel.locator("[data-show-accounts]").click();
   await panel.getByText("No connected accounts yet.", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "Back to apps", exact: true }).click();
@@ -608,5 +609,26 @@ test("private connector requests need a human and an active connection before re
   await page.getByRole("textbox", { name: "Message" }).fill("List connected apps");
   await page.getByRole("button", { name: "Send" }).click();
   await page.getByText('Connection result {"items":[{"slug":"github","status":"connected","findTools":"find_github_tools"}],"total":1}', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("Connected apps links native GitHub alongside OAuth without an authorization redirect", async t => {
+  const account = new NativeGitHub("work", { userId: "local-owner", repositories: ["acme/docs"], login: "octo", tokenFile: "/unused" });
+  const slug = account.catalog.slug;
+  const state = await fixture(t, { native: new Map([[slug, account]]) });
+  const { page, errors } = await openBrowser(t);
+  await signIn(page, state.address);
+  const panel = await openDialog(page);
+  await catalogReady(panel);
+  await panel.getByLabel("Find an app").fill("github");
+  assert.deepEqual((await shown(panel)).sort(), ["github", slug]);
+  await row(panel, slug).getByRole("button").click();
+  await row(panel, slug).getByRole("button", { name: /Manage/ }).click();
+  const section = panel.locator('[data-toolkit="' + slug + '"]');
+  await section.getByText(/Read-only access/).waitFor();
+  assert.equal((await state.sdk.listConnections())[0].automaticTools, true);
+  await section.getByRole("button", { name: "Disconnect account" }).click();
+  await panel.getByText(/The GitHub credential remains active/).waitFor();
+  assert.equal((await state.sdk.listConnections())[0].status, "revoked");
   assert.deepEqual(errors, []);
 });

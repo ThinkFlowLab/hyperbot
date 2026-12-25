@@ -756,7 +756,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     + '<section class="apps-browse" data-apps-browse aria-label="App catalog">'
     + '<label class="apps-search">Find an app<input type="search" id="filter-toolkit" autocomplete="off" placeholder="Search apps"></label>'
     + '<div class="apps-categories" data-app-categories role="group" aria-label="Filter apps by category" hidden></div>'
-    + '<p role="status" class="muted" data-catalog-status>Loading the Composio app catalog…</p>'
+    + '<p role="status" class="muted" data-catalog-status>Loading the app catalog…</p>'
     + '<button type="button" data-catalog-retry hidden>Retry loading apps</button>'
     + '<ul class="apps-grid" data-app-grid></ul>'
     + '</section>'
@@ -946,7 +946,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
   async function showCatalog() {
     catalogStatus.hidden = false;
     catalogStatus.dataset.state = "";
-    catalogStatus.textContent = "Loading the Composio app catalog…";
+    catalogStatus.textContent = "Loading the app catalog…";
     retryCatalog.hidden = true;
     try {
       const toolkits = await loadConnectorCatalog();
@@ -958,7 +958,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     } catch (error) {
       if (!isOpen()) return;
       catalogStatus.textContent = error instanceof ChatError && error.code !== "connector_catalog_unavailable"
-        ? errorMessage(error) : "Could not load the Composio app catalog.";
+        ? errorMessage(error) : "Could not load the app catalog.";
       retryCatalog.hidden = false;
     }
   }
@@ -1059,7 +1059,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       + '<div class="desktop-bar"><h3>' + h(account.toolkit) + '</h3>'
       + '<button type="button" data-disconnect="' + h(account.id) + '">Disconnect account</button></div>'
       + (account.automaticTools ? '<p class="muted" data-automatic-tools>'
-        + "All tools are available in your own Bots’ private chats, subject to your restrictions. Verified reads run directly. Writes, deletions and unclassified actions need approval."
+        + (account.toolkit.startsWith("github_native_")
+          ? "Read-only access in your own Bots’ private chats. Ask your Bot to check repository metadata or read a file. Disconnecting leaves the GitHub credential intact."
+          : "All tools are available in your own Bots’ private chats, subject to your restrictions. Verified reads run directly. Writes, deletions and unclassified actions need approval.")
         + (account.toolkit === "github" ? " Ask your Bot to list your repositories." : "")
         + " Group chats and automations need separate access.</p>" : "")
       + (bots.length ? '<details><summary>' + (account.automaticTools ? "Manage group access and restrictions" : "Grant Bot tool access")
@@ -1184,6 +1186,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     for (const button of accounts.querySelectorAll<HTMLButtonElement>("[data-disconnect]")) button.onclick = async () => {
       button.disabled = true;
       try {
+        const nativeGitHub = button.closest<HTMLElement>("[data-toolkit]")?.dataset.toolkit?.startsWith("github_native_");
         let unconfirmed = false;
         try { await api("/api/connections/" + segment(button.dataset.disconnect!), undefined, "DELETE"); }
         catch (error) {
@@ -1193,6 +1196,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         if (!isOpen()) return;
         await showAccounts();
         if (isOpen()) notice(unconfirmed ? "Local access was revoked. Check Composio to confirm the remote account was disconnected."
+          : nativeGitHub ? "Disconnected from Hyperbot. The GitHub credential remains active."
           : "Account disconnected. Remote revocation confirmed.");
       } catch (error) { if (isOpen()) noticeError(error); }
       finally { button.disabled = false; }
