@@ -5,25 +5,52 @@
 <p align="center"><strong>A lightweight, plugin-based platform for building bot applications.</strong></p>
 
 <p align="center">
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#plugins">Plugins</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
-  <a href="docs/README.md">Docs</a>
+  <a href="docs/README.md">Docs</a> ·
+  <a href="https://thinkflowlab.github.io/hyperbot/">Live dashboard</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/hyperbot/actions/workflows/ci.yml"><img src="https://github.com/ThinkFlowLab/hyperbot/actions/workflows/ci.yml/badge.svg?branch=main" alt="Hyperbot CI"></a>
+  <a href="#benchmarks"><img src="https://img.shields.io/badge/GAIA%202023%20Validation-89.1%25%20(147%2F165)-2ea44f" alt="GAIA 2023 Validation: 89.1% (147/165)"></a>
+  <a href="https://thinkflowlab.github.io/hyperbot/#bench"><img src="https://img.shields.io/badge/Nightly%20Bench-live%20dashboard-6c50eb" alt="Nightly Bench live dashboard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
 </p>
 
-Each Bot has its own instructions, memory, tools, and Computer. In chat it can search its saved preferences and agreements across conversations. Build on the TypeScript SDK, HTTP API, or resumable SSE. The headless runtime uses openJiuwen Agent Core’s `PersistentAgent` and ships with optional Chat and Task Workbench apps.
+Each Bot has its own instructions, memory, tools, and Computer. In chat it can search its saved preferences and agreements across conversations. Build on the TypeScript SDK, HTTP API, or resumable SSE. The headless runtime uses openJiuwen Agent Core's `PersistentAgent` and ships with optional Chat and Task Workbench apps.
 
 <p align="center">
-  <a href="docs/assets/demo.mp4?raw=true"><img src="docs/assets/demo.gif" width="760" alt="Hyperbot Chat asks for input and delivers a file"></a>
-  <br>
-  <a href="docs/assets/demo.mp4?raw=true">Watch the Chat demo</a>
+  <img src="docs/assets/chat-conversation.png" width="960" alt="Hyperbot Chat: a multi-turn conversation where Atlas drafts a launch plan, saves it as a Markdown checklist after approval, and answers a follow-up from the earlier turns">
 </p>
 
-[Run your first Bot](docs/quickstart.md) · [Build your first SDK app](docs/sdk-first-app.md) · [Install v0.0.3](docs/releases/v0.0.3.md)
+[Run your first Bot](docs/quickstart.md) · [Build your first SDK app](docs/sdk-first-app.md) · [Install v0.0.3](docs/releases/v0.0.3.md) · [Watch the Chat demo](docs/assets/demo.mp4?raw=true)
+
+## Highlights
+
+- **Strong results on public benchmarks.** 89.1% on GAIA 2023 Validation with `deepseek-flash`. See [Benchmarks](#benchmarks).
+- **Persistent Bots with memory.** Each Bot keeps its own instructions, versioned memory and scoped retrieval, with Chinese-aware full-text search across conversations. This works out of the box with no BGE or other external or local embedding model required.
+- **Tools, files and approvals.** Web search, webpage fetch, local PDF, Word and Excel reading, editable PowerPoint generation, and file delivery in chat. Write and desktop actions ask for approval.
+- **Local sandbox and Computers.** `local_bash` runs under DeepSeek Harness OS confinement (bubblewrap/Seatbelt) without Docker. Docker sandbox tools and persistent per-Bot desktops are optional.
+- **Local agent harnesses.** A Bot can run an installed CLI such as Codex, Claude Code, Cursor Agent, Gemini CLI, OpenCode, Pi or GitHub Copilot through the bundled native runner, with Hyperbot-owned sessions and scoped memory.
+- **Plugin architecture.** `@hyperbot/runtime` manages plugin lifecycle, and profiles assemble the packages an application needs. TypeScript SDK, HTTP API and resumable SSE.
+- **Transparent nightly evaluation.** GAIA runs on a schedule, and the [dashboard](https://thinkflowlab.github.io/hyperbot/#bench) publishes accuracy trends, level breakdowns, latency, token cache rates and tool diagnostics.
+
+## Benchmarks
+
+Hyperbot's peak scheduled nightly run with `deepseek-flash` scored **147/165 = 89.1%** on GAIA 2023 Validation (Level 1 94.3%, Level 2 89.5%, Level 3 76.9%), [run 51402111213](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51402111213).
+
+<p align="center"><img src="docs/assets/gaia-benchmark.png" width="900" alt="GAIA 2023 Validation benchmark comparison: Hyperbot 89.1% vs recent frontier models on Princeton HAL harnesses"></p>
+
+<p align="center"><sub>Compared with recent frontier models on Princeton HAL harnesses, on the same 165-question GAIA 2023 validation split: Gemini 3.5 Flash, Gemini 3.1 Pro, Claude Opus 4.7, Claude Opus 4.5 and GPT-5.5 from the <a href="https://hal.cs.princeton.edu/reliability/benchmark/gaia/">HAL reliability dashboard</a> (<a href="https://arxiv.org/abs/2602.16666">paper</a>), and Claude Sonnet 4.5 from the <a href="https://hal.cs.princeton.edu/gaia">HAL GAIA leaderboard</a>. See the <a href="https://thinkflowlab.github.io/hyperbot/#bench">live Nightly Bench dashboard</a> and <a href="docs/benchmarks/gaia-2023/README.md">GAIA evaluation notes</a>.</sub></p>
+
+On the full 500-question LongMemEval_S, Hyperbot scored **431/500 = 86.2%** with **94.7% evidence recall**, using native SQLite FTS5 cross-conversation search with no BGE, embedding model or vector database. All 500 questions completed on the first pass, with no timeouts or reruns.
+
+<p align="center"><img src="docs/assets/longmemeval-benchmark.png" width="900" alt="LongMemEval_S full 500-question benchmark comparison: Hyperbot 86.2% with SQLite FTS5 and no BGE vs Hindsight, Mem0, Honcho, Zep, Mastra, Supermemory and full-context Claude Haiku 4.5"></p>
+
+<p align="center"><sub>Published full 500-question LongMemEval_S results with recent models: <a href="https://arxiv.org/abs/2512.12818">Hindsight</a> + Gemini 3 Pro, <a href="https://github.com/mem0ai/memory-benchmarks">Mem0 OSS</a> + GPT-5, <a href="https://plasticlabs.ai/blog/research/Benchmarking-Honcho">Honcho</a> + Claude Haiku 4.5 (also the full-context Claude Haiku 4.5 baseline), <a href="https://www.getzep.com/research/memory-benchmarks/">Zep</a> + GPT-5.4, <a href="https://mastra.ai/research/observational-memory">Mastra</a> + Gemini 3 Flash, and <a href="https://supermemory.ai/research/longmembench/">supermemory</a> + Gemini 3 Pro. See <a href="docs/memory-evaluation.md">memory evaluation notes</a>.</sub></p>
 
 ## Quickstart
 
@@ -59,11 +86,25 @@ Open the printed Chat URL and sign in with the printed access key. The launcher 
 
 In **New Bot**, choose **Runtime → Local harness** to run an [installed CLI](docs/getting-started.md#local-agent-harnesses). The built-in runtime remains the default.
 
-In **New Bot**, the bundled full-local Chat preselects `web_search`, `fetch_webpage`, `ask_user` and `save_text_artifact` when available. Clear any unwanted tools before creating the Bot, or change them in **Settings → Tools** later. Restarting keeps existing grants and revocations. Other Chat profiles leave the choices unchecked. The personal launcher grants its new Assistant question, file and scheduling tools when available. The full-local `local_bash` tool stays offline even when Docker networking is enabled. If a proxy maps public domains to non-public IPs, `fetch_webpage` reports `non_public_resolution`. Check the host’s DNS configuration or [configure a trusted proxy](docs/extensions.md#native-web-research) before retrying.
+In **New Bot**, the bundled full-local Chat preselects `web_search`, `fetch_webpage`, `ask_user` and `save_text_artifact` when available. Clear any unwanted tools before creating the Bot, or change them in **Settings → Tools** later. Restarting keeps existing grants and revocations. Other Chat profiles leave the choices unchecked. The personal launcher grants its new Assistant question, file and scheduling tools when available. The full-local `local_bash` tool stays offline even when Docker networking is enabled. If a proxy maps public domains to non-public IPs, `fetch_webpage` reports `non_public_resolution`. Check the host's DNS configuration or [configure a trusted proxy](docs/extensions.md#native-web-research) before retrying.
 
 Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. To allow downloads from a trusted deployment, [enable Docker sandbox networking](docs/sandbox.md#enable-networking-on-a-trusted-deployment). Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
 
 Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The plugin requires Linux bubblewrap or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Clients["Chat · Task Workbench · CLI · SDK apps"] <-->|"HTTP + resumable SSE"| API["Hyperbot API"]
+  API --> Runtime["Plugin runtime + execution queue"]
+  Runtime <--> DB[("SQLite state, memory, approvals")]
+  Runtime --> Worker["Python Worker · openJiuwen Agent Core"]
+  Worker --> Model["OpenAI-compatible model"]
+  Runtime --> Tools["Tools · sandbox · Computers · MCP · Composio"]
+```
+
+A TypeScript host manages identity, conversations, files and delivery. The Python Worker runs openJiuwen Agent Core. Profiles choose which plugins are active. [Architecture and embedding](docs/architecture.md)
 
 ## Plugins
 
@@ -87,7 +128,7 @@ Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The
 
 | Package | Plugin | Responsibility |
 | --- | --- | --- |
-| `@hyperbot/computer-shell` | `computerShellPlugin` | Discover an authorized command shell on the Bot’s persistent Computer. [Setup](docs/computers.md#optional-computer-shell) |
+| `@hyperbot/computer-shell` | `computerShellPlugin` | Discover an authorized command shell on the Bot's persistent Computer. [Setup](docs/computers.md#optional-computer-shell) |
 | `@hyperbot/pptx` | `pptxPlugin` | Agent Core presentation Skill, editable PowerPoint generation, optional render validation, and Chat downloads. [Setup](docs/extensions.md#powerpoint-file-generation) |
 | `@hyperbot/mcp` | `mcpPlugin` | Tools and resources from configured MCP servers |
 | `@hyperbot/subagents` | `subagentsPlugin` | Private research and review tasks with resumable waits. [SDK](docs/sdk-guide.md#private-specialists) |
@@ -114,4 +155,8 @@ List trusted extension modules in a JSON profile and point `HYPERBOT_PROFILE` to
 
 ## Documentation
 
-[Documentation home](docs/README.md) · [SDK guide](docs/sdk-guide.md) · [Method reference](docs/sdk-reference.md) · [Plugin development](docs/extensions.md) · [Operations](docs/operations.md)
+[Documentation home](docs/README.md) · [SDK guide](docs/sdk-guide.md) · [Method reference](docs/sdk-reference.md) · [Plugin development](docs/extensions.md) · [Operations](docs/operations.md) · [GAIA evaluation](docs/benchmarks/gaia-2023/README.md) · [Memory evaluation](docs/memory-evaluation.md) · [Nightly Bench dashboard](https://thinkflowlab.github.io/hyperbot/#bench)
+
+## License
+
+[Apache-2.0](LICENSE)
