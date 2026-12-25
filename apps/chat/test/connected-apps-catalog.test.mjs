@@ -646,6 +646,7 @@ test("GitHub CLI offers a manual link when popups are blocked and ignores late a
   const state = await fixture(t, { device: githubDevice(grant) });
   const { page, errors } = await openBrowser(t);
   await page.addInitScript(() => { window.open = () => null; });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, state.address);
   const panel = await openDialog(page);
   await catalogReady(panel);
@@ -653,7 +654,23 @@ test("GitHub CLI offers a manual link when popups are blocked and ignores late a
   await panel.getByRole("button", { name: "Connect GitHub CLI", exact: true }).click();
   const card = panel.locator("[data-authorization]");
   await card.getByText("TEST-CODE").waitFor();
-  assert.equal(await card.getByRole("link", { name: "Open authorization page" }).getAttribute("href"), "https://github.com/login/device");
+  const openGitHub = card.getByRole("link", { name: "Open GitHub" });
+  assert.equal(await openGitHub.getAttribute("href"), "https://github.com/login/device");
+  assert.equal(await openGitHub.getAttribute("target"), "_blank");
+  assert.match(await openGitHub.getAttribute("rel"), /noopener/);
+  // The one-time code is the prominent element, with copy, step guidance and a live waiting state.
+  const code = card.locator("[data-device-code]");
+  assert.equal((await code.innerText()).trim(), "TEST-CODE");
+  const codeStyle = await code.evaluate(node => { const s = getComputedStyle(node); return { size: parseFloat(s.fontSize), family: s.fontFamily, select: s.userSelect }; });
+  assert.ok(codeStyle.size >= 24, "device code font size " + codeStyle.size);
+  assert.match(codeStyle.family, /mono/i);
+  assert.equal(codeStyle.select, "all");
+  await card.getByText("Copy your one-time code").waitFor();
+  await card.getByText("Open GitHub and enter it to authorize").waitFor();
+  await card.getByText(/Waiting for GitHub authorization/).waitFor();
+  await card.getByRole("button", { name: "Copy code" }).click();
+  await card.getByRole("button", { name: "Copied" }).waitFor();
+  assert.equal(await card.evaluate(() => navigator.clipboard.readText()), "TEST-CODE");
   await card.getByRole("button", { name: "Cancel" }).click();
   await card.waitFor({ state: "hidden" });
   grant.resolve("sealed");
@@ -678,7 +695,8 @@ test("GitHub CLI device login activates in the open dialog without manual refres
   assert.equal(await popup.evaluate(() => window.opener), null);
   await panel.getByText("TEST-CODE").waitFor();
   await panel.getByText(/including private ones/).waitFor();
-  assert.equal(await panel.getByRole("link", { name: "Open authorization page" }).getAttribute("href"), "https://github.com/login/device");
+  assert.equal(await panel.getByRole("link", { name: "Open GitHub" }).getAttribute("href"), "https://github.com/login/device");
+  await panel.getByText(/Waiting for GitHub authorization/).waitFor();
   await noOverflow(panel);
   grant.resolve("sealed");
   await panel.getByRole("heading", { name: "GitHub CLI" }).waitFor();
