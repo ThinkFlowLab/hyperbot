@@ -1,3 +1,4 @@
+import { apiBindHost, databasePath } from "./server-config.js";
 import { httpPlugin, httpServices, type createApi } from "@hyperbot/http";
 import { activateHyperbotProfile, migrateHyperbotProfile } from "@hyperbot/platform";
 
@@ -12,8 +13,9 @@ function secret(name: string): string {
 const apiToken = secret("HYPERBOT_API_TOKEN");
 const workerToken = secret("HYPERBOT_WORKER_TOKEN");
 if (apiToken === workerToken) throw new Error("Public API and worker credentials must differ");
+const host = apiBindHost();
 const options = {
-  database: process.env.HYPERBOT_DB ?? "data/hyperbot.sqlite",
+  database: databasePath(),
   env: process.env,
 };
 if (process.argv.includes("--migrate-only")) {
@@ -59,7 +61,7 @@ const stop = () => {
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 try {
-  const address = await app.listen({ host: "127.0.0.1", port: Number(process.env.HYPERBOT_PORT ?? 8701) });
+  const address = await app.listen({ host, port: Number(process.env.HYPERBOT_PORT ?? 8701) });
   if (watchParent) process.stdin.once("end", stop).resume();
   for (const [id, version] of profile.modules) console.log(`Hyperbot server extension ${id} ${version}`);
   console.log(`Hyperbot API listening at ${address}`);

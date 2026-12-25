@@ -1139,7 +1139,8 @@ def model_settings(env):
     model_url = urlparse(api_base)
     if model_url.scheme not in {"https", "http"} or not model_url.hostname:
         raise SystemExit("Set a valid HYPERBOT_MODEL_URL")
-    if model_url.scheme == "http" and model_url.hostname not in {"127.0.0.1", "::1", "localhost"}:
+    allow_insecure = env.get("HYPERBOT_ALLOW_INSECURE_MODEL_HTTP", "").strip().lower() in {"1", "true"}
+    if model_url.scheme == "http" and not allow_insecure and model_url.hostname not in {"127.0.0.1", "::1", "localhost"}:
         raise SystemExit("HYPERBOT_MODEL_URL must use HTTPS for remote models")
     official = is_official_deepseek(api_base)
     model_name = env.get("HYPERBOT_MODEL", "").strip()

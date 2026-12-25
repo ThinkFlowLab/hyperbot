@@ -1,3 +1,4 @@
+import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
 import type { SavedLocation } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
@@ -3692,6 +3693,7 @@ export class Store implements MemoryStore {
   }
 
   close(): void {
+    checkpointWalTruncate(this.db);
     this.db.close();
   }
 }

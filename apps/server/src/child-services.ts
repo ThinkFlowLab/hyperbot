@@ -24,7 +24,9 @@ export async function ready({ child, exited }: ReturnType<typeof launch>, label:
     const prefix = `${label} listening at `;
     if (!line.startsWith(prefix)) return;
     const address = line.slice(prefix.length);
-    if (/^http:\/\/127\.0\.0\.1:[1-9]\d*$/.test(address)) result.resolve(address);
+    // The API may bind another host through HYPERBOT_HOST; callers reach it over loopback.
+    const match = /^http:\/\/(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):([1-9]\d*)$/.exec(address);
+    if (match) result.resolve(label === "Hyperbot worker" ? address : `http://127.0.0.1:${match[2]}`);
   });
   void exited.then((status) => result.reject(new Error(`${label} exited during startup (${status}).`)));
   signal.addEventListener("abort", abort, { once: true });
