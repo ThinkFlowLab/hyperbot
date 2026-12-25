@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { get as httpGet } from "node:http";
+import { gunzipSync } from "node:zlib";
+
+function rawGet(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    httpGet(url, { headers }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    }).on("error", reject);
+  });
+}
+import { chromium } from "playwright";
+import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
+import { createApi } from "../../../packages/http/dist/api.js";
+import { Store } from "../../../packages/persistence/dist/store.js";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
+import { createChatApp } from "../dist/server.js";
+import { renderMarkdown, renderMarkdownUncached } from "../dist/ui/markdown.js";
+
+test("renderMarkdown LRU cache matches renderMarkdownUncached across rich and large inputs", () => {
+  const sample = [
+    "# Heading",
+    "",
+    "Paragraph with **bold**, _italic_, `code`, and [link](https://example.com/a?x=1&y=2).",
+    "",
+    "- Item 1",
+    "- Item 2",
+    "",
+    "| Col A | Col B |",
+    "| --- | ---: |",
+    "| <script>alert(1)</script> | 42 |",
+    "",
+    "```js",
+    "const x = 1 + 2;",
+    "```",
+  ].join("\n");
+
+  const uncached = renderMarkdownUncached(sample);
+  const first = renderMarkdown(sample);
+  const second = renderMarkdown(sample);
+  assert.equal(first, uncached);
+  assert.equal(second, uncached);
+
+  // Inputs larger than the cache threshold (>64 KiB) still render identically.
+  const huge = "line **bold**\n".repeat(6000);
+  assert.equal(renderMarkdown(huge), renderMarkdownUncached(huge));
+});
+
+test("mountAssets serves ETag, 304 Not Modified, and gzip for compressible chat assets", async (t) => {
+  const store = new Store(":memory:");
+  const base = createApi({
+    store,
+    token: "asset-perf-token",
+    memories: store,
+    retriever: new KeywordMemories(),
+    compressor: new RecentTurns(),
+    logger: false,
+    runtime: { async execute({ runId }) { return { protocol: 1, runId, output: "ok" }; } },
+  });
+  t.after(() => base.close());
+  const baseUrl = await base.listen({ port: 0, host: "127.0.0.1" });
+  const chat = createChatApp({ baseUrl, credential: "asset-perf-token", accessKey: "asset-perf-key" });
+  t.after(() => chat.close());
+  const website = await chat.listen({ port: 0, host: "127.0.0.1" });
+
+  const plain = await rawGet(website + "/main.js", { "accept-encoding": "identity" });
+  assert.equal(plain.statusCode, 200);
+  assert.equal(plain.headers["cache-control"], "no-cache");
+  assert.ok(typeof plain.headers.etag === "string" && plain.headers.etag.length > 4);
+  assert.match(String(plain.headers.vary ?? ""), /accept-encoding/i);
+  assert.equal(plain.headers["content-encoding"], undefined);
+
+  const notModified = await rawGet(website + "/main.js", { "if-none-match": String(plain.headers.etag) });
+  assert.equal(notModified.statusCode, 304);
+  assert.equal(notModified.body.byteLength, 0);
+
+  const gzipped = await rawGet(website + "/main.js", { "accept-encoding": "gzip, deflate" });
+  assert.equal(gzipped.statusCode, 200);
+  assert.equal(gzipped.headers["content-encoding"], "gzip");
+  assert.ok(gzipped.body.byteLength < plain.body.byteLength);
+  assert.equal(gunzipSync(gzipped.body).toString("utf8"), plain.body.toString("utf8"));
+});
+
+test("streaming deltas avoid full #chat-log reload storms and thread switches coalesce SSE reconnects", { timeout: 45_000 }, async (t) => {
+  const token = "perf-stream-token";
+  const accessKey = "perf-stream-key";
+  const store = new Store(":memory:");
+  const chunks = Array.from({ length: 40 }, (_, i) => `Chunk ${i + 1} with **bold** text. `);
+  const fullReply = chunks.join("");
+
+  const base = createApi({
+    store,
+    token,
+    memories: store,
+    retriever: new KeywordMemories(),
+    compressor: new RecentTurns(),
+    logger: false,
+    runtime: {
+      async execute(request, target) {
+        if (request.input === "Stream test") {
+          let acc = "";
+          for (const chunk of chunks) {
+            acc += chunk;
+            target?.onOutput?.(acc);
+            await new Promise((r) => setTimeout(r, 8));
+          }
+          return { protocol: 1, runId: request.runId, output: fullReply };
+        }
+        return { protocol: 1, runId: request.runId, output: "Seeded reply" };
+      },
+    },
+  });
+  t.after(() => base.close());
+  const baseUrl = await base.listen({ port: 0, host: "127.0.0.1" });
+  const sdk = new HyperbotClient(baseUrl, token);
+  const botA = await sdk.createBot("Alpha", "Be helpful.");
+  const botB = await sdk.createBot("Beta", "Be helpful.");
+  const convA = await sdk.createConversation(botA.id);
+  const seedRun = await sdk.sendMessage(convA.id, "Hello", "seed-a-1");
+  while (!["succeeded", "failed"].includes((await sdk.getRun(seedRun.id)).state)) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const group = await sdk.createGroup("Room One");
+  await sdk.addGroupMember(group.id, "bot", botA.id);
+
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  t.after(() => chat.close());
+  const website = await chat.listen({ port: 0, host: "127.0.0.1" });
+
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 }, locale: "en-US" });
+  page.setDefaultTimeout(10_000);
+
+  await page.addInitScript(() => {
+    window.__perfCounters = { chatLogInnerHtmlSets: 0, streamOutputInnerHtmlSets: 0 };
+    const orig = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+    Object.defineProperty(Element.prototype, "innerHTML", {
+      get() { return orig.get.call(this); },
+      set(val) {
+        if (this.id === "chat-log") window.__perfCounters.chatLogInnerHtmlSets++;
+        else if (this.hasAttribute && this.hasAttribute("data-stream-output")) window.__perfCounters.streamOutputInnerHtmlSets++;
+        return orig.set.call(this, val);
+      },
+      configurable: true,
+    });
+  });
+
+  await page.goto(website);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#chat-log .turn").first().waitFor();
+  await page.waitForTimeout(150);
+
+  // Measure streaming in 1:1 chat
+  await page.evaluate(() => { window.__perfCounters = { chatLogInnerHtmlSets: 0, streamOutputInnerHtmlSets: 0 }; });
+  await page.locator("#message-text").fill("Stream test");
+  await page.locator("#send-message").click();
+  await page.locator("#chat-log .turn").nth(1).locator(".message-text.markdown").filter({ hasText: "Chunk 40 with bold text." }).waitFor();
+  await page.waitForTimeout(150);
+  const streamCounts = await page.evaluate(() => window.__perfCounters);
+  assert.ok(streamCounts.chatLogInnerHtmlSets <= 5,
+    `expected <= 5 full #chat-log rebuilds during 40-chunk stream, got ${streamCounts.chatLogInnerHtmlSets}`);
+  assert.ok(streamCounts.streamOutputInnerHtmlSets >= 1,
+    `expected incremental [data-stream-output] updates, got ${streamCounts.streamOutputInnerHtmlSets}`);
+
+  // Switch away and back to Alpha: completed run artifacts should be cached and SSE should not open an actions-only intermediate stream
+  const requests = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.pathname.startsWith("/api/")) requests.push(url.pathname + url.search);
+  });
+
+  await page.locator("#nav-items button", { hasText: "Room One" }).click();
+  await page.locator("#chat-log").waitFor();
+  await page.waitForTimeout(150);
+  await page.locator("#nav-items button", { hasText: "Alpha" }).first().click();
+  await page.locator("#chat-log .turn").nth(1).waitFor();
+  await page.waitForTimeout(150);
+
+  const intermediateActionsOnlySse = requests.filter((p) => p === "/api/events/stream?sub=%2Fapi%2Factions%2Fevents%7C0");
+  assert.equal(intermediateActionsOnlySse.length, 0,
+    `expected no intermediate actions-only SSE reconnect on switch, saw ${intermediateActionsOnlySse.length}`);
+  const alphaArtifactRefetches = requests.filter((p) => p === `/api/runs/${seedRun.id}/artifacts`);
+  assert.equal(alphaArtifactRefetches.length, 0,
+    `expected completed 1:1 run artifacts to be served from cache on switch back, saw ${alphaArtifactRefetches.length}`);
+});

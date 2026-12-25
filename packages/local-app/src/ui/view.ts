@@ -5,7 +5,8 @@ export const $ = <E extends HTMLElement = HTMLElement>(selector: string, root: P
 
 const encoded = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const h = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (char) => encoded[char as keyof typeof encoded]);
-export const time = (value: string) => new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+const timeFormatter = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" });
+export const time = (value: string) => timeFormatter.format(new Date(value));
 export const segment = (value: string) => encodeURIComponent(value);
 export const isDone = (state: RunState) => ["succeeded", "failed", "interrupted", "cancelled"].includes(state);
 export const labels: Record<RunState, string> = {

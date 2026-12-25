@@ -24,7 +24,7 @@ import { formatActiveStepBadge, formatActiveStepMeta, showTrajectory } from "./t
 import { inspectorButton, mountInspector, shareBot, toggleInspector } from "./inspector.js";
 import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOptions, configureEventStream, controls, errorMessage, formValues, h, isDone, labels, mergeRunPreview, notice, noticeError, observeEvents,
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
-import type { RunEvent } from "@hyperbot/contracts";
+import type { RunEvent, RunOutputChange } from "@hyperbot/contracts";
 
 type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; localHarnesses?: LocalHarness[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
@@ -44,6 +44,9 @@ type Thread = Selection & {
   pendingLinkedMessageId?: string;
   events?: EventFeed; reload?: ReturnType<typeof setTimeout>; privateRefresh: number;
   activeSteps: Map<string, TrajectoryActiveStep>; liveStepTimer?: ReturnType<typeof setTimeout>; liveStepFetching: Set<string>;
+  pendingOutput: Map<string, Map<number, RunOutputChange>>;
+  pendingPreviewRuns: Set<string>;
+  previewFrame?: number;
 };
 
 const root = $("#app");
@@ -54,6 +57,11 @@ let inbox: ActionRequest[] = [];
 configureEventStream("/api/events/stream");
 let inboxFeed: EventFeed | undefined;
 let inboxRefresh: ReturnType<typeof setTimeout> | undefined;
+let inboxFingerprint = "";
+const PRIVATE_ARTIFACTS_CACHE_LIMIT = 256;
+const privateArtifactsCache = new Map<string, Artifact[]>();
+let mentionRegexCache: { key: string; pattern: RegExp } | undefined;
+let pendingOldEvents: EventFeed | undefined;
 let inboxVersion = 0;
 let generation = 0;
 const drafts = new Map<string, Draft>();
@@ -96,6 +104,10 @@ function profileChanged(bot: Bot) {
 }
 
 function signIn() {
+  privateArtifactsCache.clear();
+  inboxFingerprint = "";
+  pendingOldEvents?.close();
+  pendingOldEvents = undefined;
   resetConnectorCatalog();
   root.innerHTML = `<main class="sign-in"><section>${brand}
     <h1>Sign in to chat</h1>
@@ -635,16 +647,31 @@ function emptyWorkspace() {
 
 async function select(selection: Selection, history: "push" | "replace" = "replace") {
   const epoch = ++generation;
+  let previousEvents = pendingOldEvents;
+  pendingOldEvents = undefined;
   if (thread) {
     thread.upload?.abort();
-    thread.events?.close();
+    if (thread.events) {
+      previousEvents?.close();
+      previousEvents = thread.events;
+      thread.events = undefined;
+    }
     clearTimeout(thread.reload);
+    thread.reload = undefined;
+    clearTimeout(thread.liveStepTimer);
+    thread.liveStepTimer = undefined;
+    if (thread.previewFrame !== undefined) {
+      cancelAnimationFrame(thread.previewFrame);
+      thread.previewFrame = undefined;
+    }
+    thread.pendingPreviewRuns.clear();
     const field = document.querySelector<HTMLTextAreaElement>("#message-text");
     if (field && !field.disabled) {
       if (field.value || thread.references.size || thread.quote) saveDraft(thread, field.value);
       else drafts.delete(draftId(thread));
     }
   }
+  pendingOldEvents = previousEvents;
   let target = (selection.kind === "bot" ? overview.bots : overview.groups).find(({ id }) => id === selection.id);
   if (!target) {
     try {
@@ -653,13 +680,18 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     if (epoch !== generation) return;
     target = (selection.kind === "bot" ? overview.bots : overview.groups).find(({ id }) => id === selection.id);
   }
-  if (!target) return emptyWorkspace();
+  if (!target) {
+    pendingOldEvents?.close();
+    pendingOldEvents = undefined;
+    return emptyWorkspace();
+  }
   const current: Thread = {
     ...selection, name: target.name, conversations: [], members: [], mentions: new Set(), handoff: "", before: null,
     messages: new Map(), runs: new Map(), source: new Map(), invitations: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
     refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     activeSteps: new Map(), liveStepFetching: new Set(),
+    pendingOutput: new Map(), pendingPreviewRuns: new Set(),
   };
   marked.delete(current.id);
   thread = current;
@@ -688,8 +720,10 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
       if (thread === current) subscribe(current, `/api/conversations/${segment(conversation.id)}/events`, cursor);
     } else {
       const path = `/api/groups/${segment(current.id)}`;
-      const page = await api<GroupChatPage>(`${path}/chat`);
-      const members = await api<GroupMember[]>(`${path}/members`);
+      const [page, members] = await Promise.all([
+        api<GroupChatPage>(`${path}/chat`),
+        api<GroupMember[]>(`${path}/members`),
+      ]);
       if (epoch !== generation) return;
       current.members = members;
       loadPage(current, page);
@@ -727,7 +761,11 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     }
   } catch (error) {
     if (thread === current) {
-      $("#chat-log").innerHTML = `<div class="empty"><p>${h(errorMessage(error))}</p>
+      if (thread === current) {
+      pendingOldEvents?.close();
+      pendingOldEvents = undefined;
+    }
+    $("#chat-log").innerHTML = `<div class="empty"><p>${h(errorMessage(error))}</p>
         <button data-cmd="refresh-thread" type="button">Retry</button></div>`;
     }
   }
@@ -1214,11 +1252,52 @@ async function send(current: Thread, steerIfActive: boolean) {
   }
 }
 
+function bufferPendingOutput(current: Thread, runId: string, change: RunOutputChange) {
+  let queue = current.pendingOutput.get(runId);
+  if (!queue) {
+    queue = new Map();
+    current.pendingOutput.set(runId, queue);
+  }
+  if (change.replace || change.delta === null) {
+    for (const rev of queue.keys()) if (rev < change.revision) queue.delete(rev);
+  }
+  queue.set(change.revision, change);
+  if (queue.size > 512) {
+    const oldest = queue.keys().next().value;
+    if (oldest !== undefined) queue.delete(oldest);
+  }
+}
+
+function drainPendingOutput(current: Thread, run: Run): Run {
+  const queue = current.pendingOutput.get(run.id);
+  if (!queue?.size) return run;
+  if (isDone(run.state)) {
+    current.pendingOutput.delete(run.id);
+    return run;
+  }
+  let next = run;
+  const revisions = [...queue.keys()].sort((a, b) => a - b);
+  for (const rev of revisions) {
+    const change = queue.get(rev)!;
+    const currentRev = next.outputRevision ?? 0;
+    if (rev <= currentRev) {
+      queue.delete(rev);
+      continue;
+    }
+    const applied = applyOutputChange(next, change);
+    if (!applied) break;
+    next = applied;
+    queue.delete(rev);
+  }
+  if (!queue.size) current.pendingOutput.delete(run.id);
+  return next;
+}
+
 function loadDispatch(current: Thread, message: Message | GroupMessage, runs: Run[]) {
   current.messages.set(message.id, message);
   for (const run of runs) {
     trackRun(run);
-    if (!current.runs.has(run.id)) current.runs.set(run.id, run);
+    if (!current.runs.has(run.id)) current.runs.set(run.id, drainPendingOutput(current, run));
     current.source.set(run.id, message.id);
   }
 }
@@ -1230,7 +1309,7 @@ function loadPage(current: Thread, page: GroupChatPage | ConversationPage, prepe
   for (const entry of page.runs) {
     const { sourceMessageId, run } = entry;
     if ("invitationMessageId" in entry && entry.invitationMessageId) current.invitations.set(run.id, entry.invitationMessageId);
-    if (!current.runs.has(run.id)) current.runs.set(run.id, run);
+    if (!current.runs.has(run.id)) current.runs.set(run.id, drainPendingOutput(current, run));
     current.source.set(run.id, sourceMessageId);
   }
   if ("pendingDeliveries" in page && page.pendingDeliveries?.length) {
@@ -1259,7 +1338,7 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
   ]);
   if (thread !== current || request !== current.privateRefresh) return;
   const existing = current.runs;
-  current.runs = new Map(runs.map((run) => [run.id, mergeRunPreview(run, existing.get(run.id))]));
+  current.runs = new Map(runs.map((run) => [run.id, drainPendingOutput(current, mergeRunPreview(run, existing.get(run.id)))]));
   for (const [id, run] of existing) if (!current.runs.has(id)) current.runs.set(id, run);
   if (messages) loadPage(current, messages);
   for (const run of runs.filter(r => r.state === "waiting_child")) {
@@ -1309,6 +1388,8 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       if (!inboxFeed) void refreshInbox();
     }, 55);
   }
+  pendingOldEvents?.close();
+  pendingOldEvents = undefined;
   current.events?.close();
   current.events = undefined;
   current.events = observeEvents<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent | RunEvent>(path, cursor, (event) => {
@@ -1337,12 +1418,14 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       if (event.type === "group.run.output_changed" && event.attempt !== undefined && event.attempt < runAttempt(run)) return;
       const next = run && applyOutputChange(run, event.change);
       if (next) {
-        if (next !== run) {
-          current.runs.set(next.id, next);
-          updateOutputPreview(current, next);
+        const drained = drainPendingOutput(current, next);
+        if (drained !== run) {
+          current.runs.set(drained.id, drained);
+          updateOutputPreview(current, drained);
         }
         return;
       }
+      bufferPendingOutput(current, event.runId, event.change);
       if (event.type === "group.run.output_changed") {
         if (run) void refreshGroupRun(current, run.id);
         return;
@@ -1389,7 +1472,7 @@ async function refreshGroupRun(current: Thread, id: string) {
     if (summary && (summary.canRetryHandoff ?? (snapshot.state === "failed" && summary.canManage && !summary.delegated))) {
       current.retryableHandoffs.add(id);
     } else current.retryableHandoffs.delete(id);
-    current.runs.set(id, mergeRunPreview(snapshot, latest));
+    current.runs.set(id, drainPendingOutput(current, mergeRunPreview(snapshot, latest)));
     drawLog(current);
   } catch { /* A later event or reopening the group can refresh the snapshot. */ }
   finally {
@@ -1452,10 +1535,31 @@ function removePendingDelivery(current: Thread, runId: string, artifactId: strin
   else current.pendingDeliveries.delete(runId);
 }
 
+function artifactsSignature(items: readonly Artifact[] | undefined): string {
+  if (!items?.length) return "";
+  return items.map((file) => `${file.id}:${file.published ? 1 : 0}`).join("|");
+}
+
+function deliveriesSignature(items: readonly PendingDelivery[] | undefined): string {
+  if (!items?.length) return "";
+  return items.map((delivery) => `${delivery.id}:${delivery.artifactId ?? ""}`).join("|");
+}
+
 async function refreshArtifacts(current: Thread, ids: string[], { requireFiles = false } = {}) {
+  if (!ids.length) return;
+  let changed = false;
   await Promise.all(ids.map(async (id) => {
     const path = `/api/runs/${segment(id)}`;
     const run = current.runs.get(id);
+    const cacheKey = current.kind === "bot" && run && isDone(run.state) && !requireFiles
+      ? `${id}:${runAttempt(run)}:${run.state}` : undefined;
+    if (cacheKey && privateArtifactsCache.has(cacheKey)) {
+      const cached = privateArtifactsCache.get(cacheKey)!;
+      const prevSig = artifactsSignature(current.artifacts.get(id));
+      current.artifacts.set(id, cached);
+      if (artifactsSignature(cached) !== prevSig) changed = true;
+      return;
+    }
     const source = threadMessage(current, current.source.get(id) ?? "");
     const previousDeliveries = current.pendingDeliveries.get(id);
     const canReadReceipts = current.kind === "group" && has("result-delivery")
@@ -1474,23 +1578,40 @@ async function refreshArtifacts(current: Thread, ids: string[], { requireFiles =
       current.kind === "group" && handoffEndedEarly(run) ? refreshGroupRun(current, id) : undefined,
     ]);
     if (artifacts) {
+      const prevSig = artifactsSignature(current.artifacts.get(id));
       const published = new Set(current.artifacts.get(id)?.filter((file) => file.published).map((file) => file.id));
-      current.artifacts.set(id, artifacts.map((file) => published.has(file.id) ? { ...file, published: true } : file));
+      const next = artifacts.map((file) => published.has(file.id) ? { ...file, published: true } : file);
+      current.artifacts.set(id, next);
+      if (cacheKey) {
+        if (privateArtifactsCache.size >= PRIVATE_ARTIFACTS_CACHE_LIMIT) {
+          const oldest = privateArtifactsCache.keys().next().value;
+          if (oldest !== undefined) privateArtifactsCache.delete(oldest);
+        }
+        privateArtifactsCache.set(cacheKey, next);
+      }
+      if (artifactsSignature(next) !== prevSig) changed = true;
     }
     if (deliveries && current.pendingDeliveries.get(id) === previousDeliveries) {
+      const prevDelSig = deliveriesSignature(previousDeliveries);
       const pending = deliveries.filter(({ artifactId, status }) => status === "pending" && !hasPublishedDelivery(current, id, artifactId));
       if (pending.length) current.pendingDeliveries.set(id, pending);
       else current.pendingDeliveries.delete(id);
+      if (deliveriesSignature(pending) !== prevDelSig) changed = true;
       if (!current.runs.get(id)?.output && pending.some(({ artifactId }) => artifactId === null)) void refreshGroupRun(current, id);
     }
   }));
-  if (thread === current) drawLog(current);
+  if (changed && thread === current) drawLog(current);
 }
 
 function updateInbox(items: ActionRequest[]) {
+  const nextFingerprint = JSON.stringify(items);
+  const unchanged = nextFingerprint === inboxFingerprint && inbox.length === items.length;
   inbox = items;
+  inboxFingerprint = nextFingerprint;
   locateActions(items);
-  if (!document.querySelector("#nav-items")) return;
+  const openInbox = document.querySelector<HTMLElement>("#sheet[open] #inbox-items");
+  if (openInbox) drawInbox(openInbox);
+  if (unchanged || !document.querySelector("#nav-items")) return;
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>("#nav-items button") : null;
   const cmd = focused?.dataset.cmd;
   const id = focused?.dataset.id;
@@ -1498,8 +1619,6 @@ function updateInbox(items: ActionRequest[]) {
   if (cmd) [...document.querySelectorAll<HTMLElement>("#nav-items button")].find((button) =>
     button.dataset.cmd === cmd && button.dataset.id === id)?.focus({ preventScroll: true });
   if (thread) drawLog(thread);
-  const openInbox = document.querySelector<HTMLElement>("#sheet[open] #inbox-items");
-  if (openInbox) drawInbox(openInbox);
 }
 
 async function refreshInbox({ requireSnapshot = false } = {}) {
@@ -1655,21 +1774,60 @@ function outputPreview(run: Run, botName?: string) {
     <div class="message-text markdown" data-stream-output>${renderMarkdown(run.outputPreview ?? "")}</div></div>`;
 }
 
+function flushOutputPreviews(current: Thread) {
+  if (current.previewFrame !== undefined) {
+    cancelAnimationFrame(current.previewFrame);
+    current.previewFrame = undefined;
+  }
+  if (thread !== current || !current.pendingPreviewRuns.size) return;
+  const ids = [...current.pendingPreviewRuns];
+  current.pendingPreviewRuns.clear();
+  const log = document.querySelector<HTMLElement>("#chat-log");
+  if (!log) return;
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+  let updated = false;
+  for (const id of ids) {
+    const run = current.runs.get(id);
+    if (!run) continue;
+    const previews = log.querySelectorAll<HTMLElement>(`[data-stream-preview="${CSS.escape(id)}"]`);
+    if (!previews.length) {
+      drawLog(current);
+      return;
+    }
+    for (const preview of previews) {
+      const text = preview.querySelector<HTMLElement>("[data-stream-output]");
+      if (text) {
+        text.innerHTML = renderMarkdown(run.outputPreview ?? "");
+        if (current.kind === "group") highlightMentions(text, current.members);
+      }
+      preview.hidden = !run.outputPreview;
+    }
+    updated = true;
+  }
+  if (!updated) return;
+  if (nearBottom) {
+    log.scrollTop = log.scrollHeight;
+    const button = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
+    if (button) button.hidden = true;
+  } else {
+    updateJumpToBottom();
+  }
+}
+
 function updateOutputPreview(current: Thread, run: Run) {
   const log = $("#chat-log");
-  const previews = log.querySelectorAll<HTMLElement>(`[data-stream-preview="${CSS.escape(run.id)}"]`);
-  if (!previews.length) return drawLog(current);
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
-  for (const preview of previews) {
-    const text = preview.querySelector<HTMLElement>("[data-stream-output]");
-    if (text) {
-      text.innerHTML = renderMarkdown(run.outputPreview ?? "");
-      if (current.kind === "group") highlightMentions(text, current.members);
-    }
-    preview.hidden = !run.outputPreview;
+  if (!log.querySelector(`[data-stream-preview="${CSS.escape(run.id)}"]`)) return drawLog(current);
+  current.pendingPreviewRuns.add(run.id);
+  if (typeof requestAnimationFrame !== "function") {
+    flushOutputPreviews(current);
+    return;
   }
-  if (nearBottom) log.scrollTop = log.scrollHeight;
-  updateJumpToBottom();
+  if (current.previewFrame === undefined) {
+    current.previewFrame = requestAnimationFrame(() => {
+      current.previewFrame = undefined;
+      flushOutputPreviews(current);
+    });
+  }
 }
 
 function updateJumpToBottom() {
@@ -1760,6 +1918,11 @@ function conversationStarters(current: Thread) {
 
 function drawLog(current: Thread, forceScroll = false) {
   if (thread !== current) return;
+  if (current.previewFrame !== undefined) {
+    cancelAnimationFrame(current.previewFrame);
+    current.previewFrame = undefined;
+  }
+  current.pendingPreviewRuns.clear();
   updateSendButton(current);
   previewThread(current);
   for (const run of current.runs.values()) trackRun(run);
@@ -1960,9 +2123,17 @@ function placeGroupProgress(log: HTMLElement, current: Thread) {
 
 function highlightMentions(root: HTMLElement, members: GroupMember[]) {
   const names = members.filter(m => m.kind === "bot").map(m => m.name.trim()).filter(Boolean)
-    .sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    .sort((a, b) => b.length - a.length);
   if (!names.length) return;
-  const pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${names.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
+  const key = names.join("\0");
+  let pattern: RegExp;
+  if (mentionRegexCache?.key === key) {
+    pattern = mentionRegexCache.pattern;
+  } else {
+    const escaped = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
+    mentionRegexCache = { key, pattern };
+  }
   const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");
   for (const block of blocks) {
     if (!/[@＠]/.test(block.textContent ?? "")) continue;
