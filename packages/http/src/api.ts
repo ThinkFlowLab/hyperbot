@@ -1,3 +1,4 @@
+import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
 import { registerVaultApi } from "./vault-api.js";
 import { registerApprovalApi, type ApprovalMatcher } from "./approval-api.js";
 import { registerLocationApi } from "./location-api.js";
@@ -153,12 +154,11 @@ export function createApi(options: Options) {
   const canSteerConversation = steeringPolicy && resumable ? queue.canSteerConversation.bind(queue) : undefined;
   if (features.enabled("group-chat")) registerGroupApi(app, store, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), canSteerConversation);
   else registerUnavailable(app, "group-chat", "/v1/groups");
-  registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector, options.permissionSources, options.reviewPlans);
+  registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector,
+    options.permissionSources, options.reviewPlans, options.localHarnesses);
   if (hostExecutions) registerHostExecutionApi(app, hostExecutions, store, authorize);
-  if (resumable) {
-    registerUsageApi(app, store);
-    registerTrajectoryApi(app, store);
-  }
+  if (resumable) registerUsageApi(app, store);
+  if (resumable || options.localHarnesses) registerTrajectoryApi(app, store);
   if (steeringPolicy && resumable) registerSteeringApi(app, store, (run) => queue.canSteer(run));
   registerComputerApi(app, store, computers, () => queue.wake());
   if (memoryEnabled) registerMemoryApi(app, store, memories, capturesMemory);
@@ -235,14 +235,18 @@ export function createApi(options: Options) {
   });
   app.get("/v1/capabilities", async ({ principal }) => ({
     ...(principal.scopes.includes("bots") ? { botTools: tools.definitions().map(({ name }) => name),
-      localHarnesses: options.localHarnesses?.list(principal) } : {}),
+      localHarnesses: options.localHarnesses?.list(principal)?.map(cli => {
+        const names = harnessDefinitions(cli.id, tools).map(t => t.name);
+        return names.length ? { ...cli, tools: names } : cli;
+      }) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
       ...(store.archiveChat && store.canArchiveChat?.(principal) ? ["private-chat-archive"] : []),
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
       ...(hostExecutions?.canSubmit(principal) ? ["host-executions"] : []),
-      ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage", "run-trajectory"] : []),
+      ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage"] : []),
+      ...((resumable || options.localHarnesses) && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["run-trajectory"] : []),
       ...(resumable && steeringPolicy && store.access.isHuman(principal.userId)
         && (principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))) ? ["run-steering"] : []),
       ...(principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat")) ? ["run-event-feed"] : []),

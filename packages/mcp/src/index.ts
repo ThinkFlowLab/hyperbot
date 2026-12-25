@@ -276,6 +276,7 @@ export function mcpPlugin(servers: readonly McpServerProfile[], waitMs = 1500, v
       await reconcile(servers, {}, true);
       const active = () => [...mounts.values()].flatMap(mount => mount.tools);
       const provider: ScopedToolProvider = {
+        harnessMcp: true,
         definitions(scope) {
           return active().filter((tool) => tool.grants.some((grant) => allows(grant, scope))).map(({ offer }) => offer);
         },

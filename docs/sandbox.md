@@ -1,33 +1,35 @@
 # Isolated task calculations and file delivery
 
-When local tools are enabled and the installed Docker image `hyperbot-sandbox:python3.12` is available, the platform enables the offline calculation tools by default. The [Python sandbox extension](../examples/python-sandbox-plugin.mjs) also supports explicit per-Bot grants.
+When local tools are enabled and the installed Docker image `hyperbot-sandbox:python3.12` is available, the platform enables the calculation tools by default. The [Python sandbox extension](../examples/python-sandbox-plugin.mjs) also supports explicit per-Bot grants.
 
 - Use `sandbox_python` for calculations over explicitly attached files. Results include bounded stdout, stderr, an exit code, and the staged filenames.
 - Use `sandbox_bash` for command-line processing over the same scoped inputs. The default image includes curl. For example, `curl --silent --show-error "file://$PWD/inputs/1-values.csv"` reads a staged file. Use `set -o pipefail` when a pipeline must report a curl error. When offline, use a web tool or an authorized Bot computer shell for public URLs.
 - Use `sandbox_python_file` to deliver one generated file after approval. The resulting file appears in the original run.
 
-## Enable networking on a trusted deployment
+## Docker sandbox networking
 
-The Docker task sandbox defaults to `HYPERBOT_SANDBOX_NETWORK=none`. To allow
-downloads and API requests, set the following on the API server (or in the
-local launcher's `.env`), restart it and start a fresh task.
-
-```dotenv
-HYPERBOT_SANDBOX_NETWORK=bridge
-```
-
+Docker tasks use `bridge` networking by default for downloads and API requests.
 This applies to all Bots using the built-in Docker runner or the example
-Python extension. Embedded hosts can use `dockerPythonSandboxPlugin({ network: "bridge" })`.
-Only `none` and `bridge` are accepted. A tool call cannot change the mode.
-The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` and points `HOME` and `TMPDIR` at the private workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
-To verify HTTPS, run `curl -fsS --max-time 8 https://example.com/` in
-`sandbox_bash`. Restore `none` and restart to disable task networking.
+Python extension. Only the server can select `bridge` or `none`. Tool calls
+cannot change the mode.
+
+To keep tasks offline, set `HYPERBOT_SANDBOX_NETWORK=none` on the API server
+or in the local launcher's `.env`. Embedded hosts can use
+`dockerPythonSandboxPlugin({ network: "none" })`.
+
+Existing settings still apply after an upgrade. If your configuration sets
+`none`, remove that setting or change it to `HYPERBOT_SANDBOX_NETWORK=bridge`
+to enable networking. Restart the server and start a fresh task after changing
+the configuration. To verify HTTPS, run
+`curl -fsS --max-time 8 https://example.com/` in `sandbox_bash`.
 
 Bridge networking can reach internal services and send staged files off the
 host. Enforce destination restrictions outside the container. Docker client
 HTTP(S) proxy and no-proxy settings are visible to networked scripts, so use
 a proxy without embedded secrets. The runner does not forward server API
 keys. The 32 MiB workspace and 14-second script timeout still apply.
+
+The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` and points `HOME` and `TMPDIR` at the private workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
 
 ## Reading attached files
 

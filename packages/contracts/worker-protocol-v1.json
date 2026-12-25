@@ -686,6 +686,14 @@
           "title": "Inputartifacts",
           "type": "array"
         },
+        "conversationArtifacts": {
+          "items": {
+            "$ref": "#/$defs/ArtifactReference"
+          },
+          "maxItems": 8,
+          "title": "Conversationartifacts",
+          "type": "array"
+        },
         "quotedMessage": {
           "anyOf": [
             {

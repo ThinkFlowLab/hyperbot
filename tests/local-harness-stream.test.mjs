@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { assistantDelta, harnessPreview } from "../packages/execution/dist/harness-stream.js";
+import { assistantDelta, assistantPhase, harnessPreview } from "../packages/execution/dist/harness-stream.js";
 import { harnessHost, installClis } from "./support/local-harness.mjs";
 import { installStream } from "./support/harness-stream.mjs";
 
@@ -36,10 +36,18 @@ test("Codex streams only the current answer to the room, replays from a cursor a
   const run = await send();
   const cursor = await first(c, run);
   assert.equal((await c.groupChat(group.id)).runs[0].run.outputPreview, "早上好");
+  const live = await c.runTrajectory(run.id);
+  assert.equal(live.activeStep.category, "writing");
+  assert.equal(live.modelCalls, 0);
+  assert.equal(live.spans.filter(s => s.category === "thinking").length, 1);
+  assert.doesNotMatch(JSON.stringify(live), /hidden|command|wrong/);
   await release();
   const events = await Array.fromAsync(c.events(run.id, cursor, AbortSignal.timeout(12000)));
   assert.deepEqual(events.filter(e => e.type === "run.output_changed").map(e => e.change.delta), [" 🌲", null]);
   assert.equal((await c.getRun(run.id)).output, "早上好 🌲");
+  const execution = await Array.fromAsync(c.executionEvents(run.id));
+  assert.doesNotMatch(JSON.stringify(execution), /hidden|command|wrong|早上好/);
+  assert.equal((await c.runTrajectory(run.id)).activeStep, null);
   assert.deepEqual((await c.listGroupMessages(group.id)).filter(m => m.authorKind === "bot").map(m => m.text), ["早上好 🌲"]);
   assert.equal((await c.waitForRun((await send()).id)).state, "succeeded");
   assert.match(await readFile(join(dir, "starts"), "utf8"), /^\d+\n$/);
@@ -60,6 +68,10 @@ for (const action of ["cancel", "revoke", "interrupt"]) {
     const done = await c.getRun(run.id);
     assert.equal(done.output, null);
     assert.equal(done.outputPreview, null);
+    const trace = await c.runTrajectory(run.id);
+    assert.equal(trace.activeStep, null);
+    assert.equal(trace.spans.find(s => s.category === "writing").status, done.state);
+    assert.doesNotMatch(JSON.stringify(trace), /hidden|diagnostics|Secret/);
     if (action === "cancel") assert.equal(done.state, "cancelled");
     else assert.equal(done.error, action === "revoke" ? "memory_context_unavailable" : "local_harness_failed");
   });
@@ -154,3 +166,33 @@ for (const id of ["pi", "claude"]) {
     assert.notEqual(JSON.parse(await send(a, "inspect-thread")).sessionId, original.sessionId);
   });
 }
+
+test("assistant message boundaries replace tool preambles and guard the next file envelope", async t => {
+  const { c, bot, release } = await setup(t, "claude");
+  const chat = await c.createConversation(bot.id);
+  const run = await c.sendMessage(chat.id, "new message", randomUUID());
+  await release();
+  const events = await Array.fromAsync(c.events(run.id, 0, AbortSignal.timeout(10000)));
+  const changes = events.filter(e => e.type === "run.output_changed").map(e => e.change);
+  assert.equal(changes[0].delta, "Checking…");
+  assert.equal(changes[1].replace, true);
+  assert.equal(changes[1].delta, "早上好");
+  assert.equal((await c.getRun(run.id)).output, "早上好 🌲");
+  const visible = [];
+  const preview = harnessPreview(text => visible.push(text));
+  preview.add("One moment");
+  preview.next();
+  for (const token of '```json\n{"hyperbotFiles":[{"text":"private"}]}') preview.add(token);
+  preview.end(true);
+  assert.deepEqual(visible, ["One moment"]);
+});
+
+test("phase mapping ignores replayed, nested and untyped activity", () => {
+  const event = { type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "private" } };
+  assert.equal(assistantPhase("pi", event), "thinking");
+  assert.equal(assistantPhase("pi", { ...event, isReplay: true }), undefined);
+  assert.equal(assistantPhase("claude", { type: "system", subtype: "api_retry", error: "private" }), "retrying");
+  assert.equal(assistantPhase("pi", { type: "auto_retry_start" }), "retrying");
+  assert.equal(assistantPhase("copilot", { type: "assistant.reasoning_delta", data: { parentToolCallId: "other" } }), undefined);
+  assert.equal(assistantPhase("gemini", { type: "thinking" }), undefined);
+});

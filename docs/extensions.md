@@ -359,9 +359,11 @@ To use a different backend, supply a plugin that provides `webSearchService`. Ke
 
 ## Task sandbox
 
-When the optional `@hyperbot/sandbox` package, Docker and the local `hyperbot-sandbox:python3.12` image are available, the default profile offers `sandbox_python` and `sandbox_bash` to each Bot. Tasks run in disposable containers without host filesystem access. [Sandbox networking](sandbox.md#enable-networking-on-a-trusted-deployment) is off by default. Explicit artifact IDs stage files granted to the current task. Applications can replace the sandbox runner with a plugin. To add the local image, run `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image`. Minimal deployments built with `--no-optional` can run Agent Core and built-in local tools without the sandbox package.
+When the optional `@hyperbot/sandbox` package, Docker and the local `hyperbot-sandbox:python3.12` image are available, the default profile offers `sandbox_python` and `sandbox_bash` to each Bot. Tasks run in disposable containers without host filesystem access. [Sandbox networking](sandbox.md#docker-sandbox-networking) defaults to Docker bridge mode. Explicit artifact IDs stage files granted to the current task. Applications can replace the sandbox runner with a plugin. To add the local image, run `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image`. Minimal deployments built with `--no-optional` can run Agent Core and built-in local tools without the sandbox package.
 
 In private conversations, files delivered in the Bot's immediately preceding reply or quoted Bot reply are in scope for the follow-up. Jiuwen Agent Core reads PDFs up to 32 MiB in that path.
+
+With context history enabled, the built-in attachment reader also receives up to eight distinct earlier uploads from the same user, application, Bot and private chat. Quoting an upload gives it priority over newer files. The model sees file references and can call `read_artifact` to inspect the original on demand. These references do not stage files in the sandbox or on the Bot computer. Attach a file explicitly to use it as a new task input. Group and automated runs do not inherit private uploads.
 
 ## Capability packs
 

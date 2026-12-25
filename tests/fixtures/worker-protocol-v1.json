@@ -216,6 +216,14 @@
           "mediaType": "application/octet-stream",
           "size": 97.0
         }
+      ],
+      "conversationArtifacts": [
+        {
+          "id": "bbbbbbbb-bbbb-4ccc-addd-eeeeeeeeeeee",
+          "name": "earlier.pdf",
+          "mediaType": "application/octet-stream",
+          "size": 128
+        }
       ]
     },
     "valid": true

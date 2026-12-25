@@ -566,7 +566,7 @@
       ],
       "source": "tests/sandbox.test.mjs",
       "report": "sandbox-results.xml",
-      "test": "default sandbox tools run Bash with a scoped file and no desktop or network"
+      "test": "sandbox tools run Bash with a scoped file and no desktop in explicit offline mode"
     },
     {
       "id": "GC-47",
@@ -577,7 +577,7 @@
       ],
       "source": "tests/sandbox.test.mjs",
       "report": "sandbox-results.xml",
-      "test": "the default offline Bash image provides curl for staged files and reports network failures"
+      "test": "the Bash image provides curl for staged files and reports network failures in offline mode"
     },
     {
       "id": "GC-48",

@@ -8,12 +8,15 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
+import { AttachmentTools } from "../packages/execution/dist/task-materials.js";
+import { MemoryArtifactStore } from "../packages/persistence/dist/artifacts.js";
+import { FeatureSwitches } from "../packages/persistence/dist/features.js";
 import { Store } from "../packages/persistence/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { pdfWithText } from "./support/attachment-reader.mjs";
-import { modelReply } from "./support/openai.mjs";
+import { modelReply, startFakeModel } from "./support/openai.mjs";
 import { rgbPng } from "./support/png.mjs";
-import { spawnWorker, testDirectory, spawnApi } from "./support/process.mjs";
+import { launchStack, spawnWorker, testDirectory, spawnApi } from "./support/process.mjs";
 
 function toolPage(content) {
   try {
@@ -43,6 +46,93 @@ test("private follow-ups can read the prior Bot attachment without attaching it 
   const other = store.createConversation(bot.id, "local-owner");
   const unrelated = store.enqueue(bot.id, other.id, "Summarize it.", randomUUID()).run;
   assert.equal(store.executionContext(unrelated.id).inputArtifacts, undefined);
+});
+
+test("reader history is bounded to earlier personal uploads in the same conversation", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const bot = store.createBot("Reader", "Read documents.");
+  const chat = () => store.createConversation(bot.id, "local-owner").id;
+  const conversation = chat();
+  const upload = () => store.saveUpload({ put() {} }, { userId: "local-owner", appId: null },
+    randomUUID(), null, "same-name.pdf", Buffer.from(randomUUID())).file.id;
+  const send = (files, replyToMessageId, thread = conversation) =>
+    store.enqueue(bot.id, thread, "Follow up", randomUUID(), undefined, { artifactIds: files, replyToMessageId }).run.id;
+  const ids = run => store.authorizedConversationUploads(run).map(file => file.id);
+  const first = upload();
+  const source = send([first]);
+  const followup = send([]);
+  assert.deepEqual(ids(followup), [first]);
+  assert.deepEqual(store.authorizedInputArtifacts(followup), []);
+  assert.deepEqual(ids(send([], undefined, chat())), []);
+  assert.deepEqual(ids(send([first])), []);
+  const recent = Array.from({ length: 8 }, upload);
+  for (const id of recent) send([id]);
+  assert.deepEqual(ids(followup), [first], "later messages must not alter a pending run's scope");
+  assert.deepEqual(ids(send([])), recent.toReversed());
+  const quoted = send([], store.messageForRun(conversation, source).id);
+  assert.deepEqual(ids(quoted), [first, ...recent.toReversed().slice(0, 7)]);
+});
+
+test("restarting restores image reads only with history enabled and in the original chat", async t => {
+  const path = join(await testDirectory(t, "hyperbot-history-reader-"), "state.sqlite");
+  const files = new MemoryArtifactStore();
+  const first = new Store(path);
+  const bot = first.createBot("Reader", "Read documents.");
+  const conversation = first.createConversation(bot.id, "local-owner");
+  const bytes = rgbPng(1, 1, Buffer.from([255, 0, 0]));
+  const upload = first.saveUpload(files, { userId: "local-owner", appId: null }, randomUUID(), null, "chart.png", bytes).file;
+  first.enqueue(bot.id, conversation.id, "A plot.", randomUUID(), undefined, { artifactIds: [upload.id] });
+  first.close();
+
+  for (const disabled of ["context-history", ""]) {
+    const store = new Store(path, new FeatureSwitches(disabled));
+    try {
+      const reader = new AttachmentTools(store, files);
+      const read = thread => {
+        const run = store.enqueue(bot.id, thread, "Which color?", randomUUID()).run;
+        return reader.execute({}, { artifact_id: upload.id }, { runId: run.id, signal: AbortSignal.timeout(2000) });
+      };
+      await assert.rejects(read(store.createConversation(bot.id, "local-owner").id), /unavailable to this task/);
+      if (disabled) await assert.rejects(read(conversation.id), /unavailable to this task/);
+      else assert.deepEqual(Buffer.from((await read(conversation.id)).image), Buffer.from(bytes));
+    } finally {
+      store.close();
+    }
+  }
+});
+
+test("a private follow-up can reopen an earlier PDF on demand after a topic change", { timeout: 45_000 }, async t => {
+  const { url, requests } = await startFakeModel(t, (body, response) => {
+    const content = body.messages.findLast(message => message.role === "user").content;
+    const context = content.startsWith("{") ? JSON.parse(content) : { current_request: content };
+    const result = body.messages.findLast(message => message.role === "tool");
+    const file = context.conversation_uploads?.[0];
+    const read = context.current_request === "Verify the sample." && file && !result;
+    const message = read ? { role: "assistant", content: null, tool_calls: [{
+      id: randomUUID(), type: "function", function: { name: "read_artifact", arguments: JSON.stringify({ artifact_id: file.id }) },
+    }] } : { role: "assistant", content: result?.content ?? "Received." };
+    modelReply(response, body, message, { id: randomUUID(), model: "reopen-fixture" });
+  });
+  const { client } = await launchStack(t, { model: { name: "reopen-fixture", url }, database: ":memory:", profile: "personal" });
+  const bot = await client.createBot("Reader", "Read the authorized attachment.");
+  const chat = await client.createConversation(bot.id);
+  const pdf = await client.uploadArtifact("notes.pdf", new Blob([pdfWithText("SAMPLE-3071")]), randomUUID());
+  const send = async (input, artifactIds) => {
+    const { runs: [run] } = await client.postMessage(chat.id, { input, artifactIds }, randomUUID());
+    const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(12_000));
+    assert.equal(result.state, "succeeded", result.error);
+    return result.output;
+  };
+  await send("Keep this for later.", [pdf.id]);
+  await send("Change the subject.");
+  assert.equal(JSON.stringify(requests).includes("SAMPLE-3071"), false);
+  assert.match(await send("Verify the sample."), /SAMPLE-3071/);
+  const beforeRead = requests.at(-2);
+  assert(beforeRead.tools.some(tool => tool.function.name === "read_artifact"));
+  const context = JSON.parse(beforeRead.messages.findLast(message => message.role === "user").content);
+  assert.equal(context.input_artifacts, undefined);
+  assert.deepEqual(context.conversation_uploads, [{ id: pdf.id, name: pdf.name, mediaType: pdf.mediaType, size: pdf.size }]);
 });
 
 test("the default profile reads authorized documents and reports images to a text-only model", { timeout: 115_000 }, async (t) => {

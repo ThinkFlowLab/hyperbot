@@ -98,7 +98,7 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 ### Local agent harnesses
 
 For an authorized local operator, `GET /v1/capabilities` and `client.capabilities()` include
-`localHarnesses`, an array of `{ id, name, available }`. An empty list means no supported CLI was found.
+`localHarnesses`, an array of `{ id, name, available, tools? }`. An empty list means no supported CLI was found.
 Other clients can omit the picker when the field is absent. See [local setup](getting-started.md#local-agent-harnesses).
 
 Use `POST /v1/local-harnesses/check` with exactly `{ id, kind }` or
@@ -117,7 +117,24 @@ conversation is created. See [check limitations](getting-started.md#local-agent-
 
 Pass an available ID in `POST /v1/bots` as `harnessId`. The ID is immutable, appears in Bot responses
 and participates in creation idempotency. Omit it for the built-in runtime. A malformed ID or a
-harness with enabled Hyperbot tools returns `400 invalid_bot_harness`.
+tool outside the harness's advertised `tools` array returns `400 invalid_bot_harness`.
+A missing `tools` array means this CLI does not support Hyperbot tools. All start disabled.
+
+```ts
+const bot = await client.createBot("Reader", "Use the connected repo.", {
+  harnessId: "codex", enabledTools: ["harness_connectors", "ask_user"],
+});
+await client.setBotTool(bot.id, "harness_connectors", false);
+```
+
+Only the local operator can list or change the harness switches using
+`client.listBotTools(bot.id)` and `client.setBotTool(bot.id, name, enabled)`.
+`ask_user` lets the CLI suspend its turn for an answer in Chat.
+`harness_connectors` opts into existing app and MCP grants, including automatic private
+account access. It cannot grant an account or expand an existing grant. In groups only
+explicitly shared reads are exposed. A tool update outside the list returns `404 tool_not_found`.
+Tool calls use the existing action, result and artifact APIs. See [local tool access](getting-started.md#local-tool-access).
+
 A missing or unauthorized CLI returns `409 local_harness_unavailable`. Replaying an accepted
 creation with the same key and payload still returns the Bot after its CLI disappears.
 
@@ -398,6 +415,10 @@ A `tool.state_changed` event with status `skipped` means the call was ready
 but the run ended before dispatch. An approved action keeps its approval.
 An in-flight write without a receipt still has status `unknown`.
 It records state transitions, model admission and reported usage, and tool status under stable call IDs.
+Local CLI runs also emit `harness.phase` with a fixed `phase` name. Only the run owner in
+the originating application can read that stream. Repeated signals for the same phase
+are coalesced and each turn records at most 160 phase changes. Tool receipts remain
+independent of this limit. A `tool` boundary hands off timing to the tool receipt.
 These events omit model inputs, tool arguments, tool results, and credentials. Existing runs retain
 their state history after upgrading. Model and tool metadata is recorded for operations committed after the upgrade.
 
@@ -501,6 +522,12 @@ single run. Omit `attempt` to select the current attempt. Pass a specific
 attempt to inspect its model and tool calls. The endpoint returns 404
 for a missing or inaccessible run. Treat diagnostic summaries as private
 even when recognized credentials are masked.
+
+Local CLI sessions add `harness` spans for observed phases. The timeline does not
+count these spans as billed model calls or tokens. The available phases depend
+on the CLI and its event protocol. Connector calls appear once as ordinary tool
+spans. The `run-trajectory` capability is also available on hosts that enable
+local harnesses without a persistent Worker.
 
 Private specialists expose the coordinator as `parentRunId`. The coordinator trajectory includes specialists from the selected attempt in `childRunIds`. A `wait_agent` span identifies the child through `childRunId` during the wait and after the result returns. SQLite records the coordinator in `runs.parent_run_id` and the assignment attempt in `subagent_tasks.attempt`. The latest `wait_agent` call remains in `subagent_tasks.wait_call` after completion. Join to `tool_calls.id` and check for status `executing` to identify a live wait. Earlier waits retain the child ID in their receipts.
 

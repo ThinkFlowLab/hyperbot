@@ -35,7 +35,7 @@ import { TrajectoryStore } from "./trajectory.js";
 import { WorkspaceStore } from "./workspaces.js";
 import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResolution, type Artifact, type ArtifactReference, type AutomationLatestResult, type AutomationSource,
   type AutomationDelivery, type Bot, type BotEdit, type ContextSource, type ContextStrategy, type Conversation, type ConversationPage, type ConversationRunSnapshot,
-  type BotModel, type Delegation, type ExecutionEvent, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
+  type BotModel, type Delegation, type ExecutionEvent, type HarnessPhase, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
   type HostToolResolution, type HostToolWait,
   type GroupChatPage, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type MemorySource, type MemoryVisibility,
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
@@ -1598,6 +1598,16 @@ export class Store implements MemoryStore {
     });
   }
 
+  recordHarnessPhase(run: ClaimedRun, phase: HarnessPhase): void {
+    this.db.transaction(() => {
+      const row = this.db.cached(`INSERT INTO run_execution_events(run_id, attempt, at, detail)
+        SELECT r.id, r.execution_attempt, ?, ? FROM runs r JOIN run_leases l ON l.run_id = r.id
+        WHERE r.id = ? AND r.state = 'running' AND r.execution_attempt = ? AND l.id = ?`)
+        .run(new Date().toISOString(), JSON.stringify({ type: "harness.phase", phase }), run.id, run.attempt ?? 0, run.leaseId);
+      if (row.changes) this.db.eventChanged(`run:${run.id}`);
+    });
+  }
+
   recordWorkerReconnect(runId: string, executionId: string, start: number, end: number): void {
     this.db.cached("INSERT OR IGNORE INTO step_timing VALUES (?, 'worker_reconnect', ?, ?, ?)").run(runId, executionId, start, end);
   }
@@ -1792,9 +1802,9 @@ export class Store implements MemoryStore {
         SELECT ${runColumns} FROM runs WHERE bot_id = ? AND state = 'running' AND NOT ${hasHandoffChild}
         AND EXISTS (
           SELECT 1 FROM tool_calls c WHERE c.run_id = runs.id AND c.attempt = runs.execution_attempt
-            AND c.name = ? AND c.status IN ('pending', 'ready', 'executing')
+            AND (c.name = ? OR (? AND c.binding IS NOT NULL)) AND c.status IN ('pending', 'ready', 'executing')
         ) ORDER BY rowid
-      `, botId, name);
+      `, botId, name, Number(name === "harness_connectors" && !!this.botHarness(botId)));
       return this.settleRevokedRuns(jobs);
     });
   }
@@ -1875,6 +1885,32 @@ export class Store implements MemoryStore {
   authorizedInputArtifacts(id: string): Artifact[] {
     const run = this.runRecord(id);
     return run ? this.filterInputArtifacts(run, this.tools.inputArtifacts(id)) : [];
+  }
+
+  // Reader-only history. Never stage previous uploads as new task inputs for other tools.
+  authorizedConversationUploads(id: string): Artifact[] {
+    if (!this.features.enabled("context-history")) return [];
+    const run = this.runRecord(id);
+    if (!run?.conversationId || run.groupId || run.triggerSource || run.parentRunId || !run.originMessageId
+        || this.hostExecutionRequest(id)) return [];
+    const uploads = this.db.all<{ id: string }>(`
+      SELECT u.artifact_id AS id
+      FROM runs current JOIN messages source ON source.id = current.origin_message_id
+      JOIN runs prior ON prior.conversation_id = current.conversation_id AND prior.bot_id = current.bot_id
+        AND prior.owner_id = current.owner_id AND prior.application_id IS current.application_id
+      JOIN messages request ON request.id = prior.origin_message_id AND request.conversation_id = current.conversation_id
+      JOIN run_artifact_inputs i ON i.run_id = prior.id
+      JOIN artifact_uploads u ON u.artifact_id = i.artifact_id AND u.owner_id = current.owner_id
+        AND u.application_id = COALESCE(current.application_id, '') AND u.group_id IS NULL
+      WHERE current.id = ? AND source.source = 'chat' AND source.author_kind = 'user' AND source.author_id = current.owner_id
+        AND request.source = 'chat' AND request.author_kind = 'user' AND request.author_id = current.owner_id
+        AND request.sequence < source.sequence AND prior.trigger_source IS NULL AND prior.group_id IS NULL
+        AND EXISTS (SELECT 1 FROM json_each(request.attachments) WHERE json_extract(value, '$.id') = u.artifact_id)
+        AND NOT EXISTS (SELECT 1 FROM run_artifact_inputs active WHERE active.run_id = current.id AND active.artifact_id = u.artifact_id)
+      GROUP BY u.artifact_id
+      ORDER BY MAX(request.id IS source.reply_to_id) DESC, MAX(request.sequence) DESC, u.artifact_id LIMIT 8
+    `, id);
+    return this.filterInputArtifacts(run, uploads.flatMap(({ id }) => this.tools.artifact(id) ?? []));
   }
 
   private filterInputArtifacts(run: RunRecord, files: Artifact[]): Artifact[] {
@@ -3326,7 +3362,10 @@ export class Store implements MemoryStore {
   }
 
   canReadExecutionEvents(runId: string, principal: Principal): boolean {
-    return this.deliveryOwner(runId, principal) && this.canReadRunEvent(runId, principal);
+    if (!this.deliveryOwner(runId, principal) || !this.canReadRunEvent(runId, principal)) return false;
+    // The operator's local session belongs to the application that started it.
+    return !this.db.get(`SELECT 1 FROM runs r JOIN bots b ON b.id = r.bot_id
+      WHERE r.id = ? AND b.harness_id IS NOT NULL AND r.application_id IS NOT ?`, runId, principal.appId);
   }
 
   executionEventPage(runId: string, cursor: number, principal: Principal) {

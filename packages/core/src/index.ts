@@ -382,6 +382,8 @@ export function toolSchemaDigest(schema: ToolDefinition["parameters"]): string {
 }
 
 export interface ScopedToolProvider {
+  /** Explicitly scoped MCP grants eligible for the local harness bridge. */
+  readonly harnessMcp?: boolean;
   /** Synchronous, side-effect-free check before a write approval is recorded. Revalidate at dispatch. */
   validateWrite?(tool: BoundTool, parameters: Readonly<Record<string, unknown>>, scope: ToolScope): boolean;
   timeoutMs?(name: string, parameters: Readonly<Record<string, unknown>>, runId: string): number | undefined;

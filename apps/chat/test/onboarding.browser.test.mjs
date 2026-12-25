@@ -65,7 +65,11 @@ test("a Bot created with only a name greets the owner and starts from an onboard
   assert(letters.length >= 3 && letters.length <= 4, "expected 3–4 options, got " + letters.length);
   assert.deepEqual(letters, ["A", "B", "C", "D"].slice(0, letters.length));
   assert.equal(await card.locator(".onboarding-option").first().innerText().then((text) => text.includes("Research a topic")), true);
-  assert.equal(await card.locator(".onboarding-letter").last().innerText(), "E");
+  // The custom "something else" row continues the lettering: D after three suggestions, E after four.
+  const badges = await card.locator(".onboarding-letter").allInnerTexts();
+  assert.deepEqual(badges, ["A", "B", "C", "D", "E"].slice(0, letters.length + 1));
+  assert.equal(badges.at(-1), String.fromCharCode("A".charCodeAt(0) + letters.length));
+  assert.equal(await card.locator(".onboarding-other input").getAttribute("placeholder"), "Something else · Describe how you'd like me to help");
   assert.equal(await card.getByRole("textbox", { name: "Something else" }).count(), 1);
   assert.equal(await page.locator(".draft-starters [data-cmd=start-draft]").count(), 0);
   await page.waitForTimeout(500);
