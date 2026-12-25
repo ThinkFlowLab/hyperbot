@@ -37,7 +37,7 @@ import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResol
   type AutomationDelivery, type Bot, type BotEdit, type ContextSource, type ContextStrategy, type Conversation, type ConversationPage, type ConversationRunSnapshot,
   type BotModel, type Delegation, type ExecutionEvent, type HarnessPhase, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
   type HostToolResolution, type HostToolWait,
-  type GroupChatPage, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type MemorySource, type MemoryVisibility,
+  type Group, GroupChatPage, GroupMember, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type MemorySource, type MemoryVisibility,
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
   type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
@@ -161,6 +161,19 @@ const executionColumns = `request_key GLOB 'room-reply:*' AS roomReply,
   origin_connection_id AS originConnectionId,
   handoff_bot_id AS handoffBotId, handoff_text AS handoffText, handoff_instruction AS handoffInstruction,
   desktop_input_started AS desktopInputStarted`;
+const executionCheckColumns = `id, bot_id AS botId,
+  CASE WHEN group_id IS NULL THEN conversation_id END AS conversationId, group_id AS groupId,
+  state, parent_run_id AS parentRunId, execution_attempt AS attempt,
+  request_key GLOB 'room-reply:*' AS roomReply, request_key GLOB 'room-reply:*:selected:*' AS roomSelected,
+  owner_id AS ownerId, application_id AS appId, origin_message_id AS originMessageId,
+  origin_connection_id AS originConnectionId, handoff_bot_id AS handoffBotId`;
+type ExecutionCheckRecord = {
+  id: string; botId: string; conversationId: string | null; groupId: string | null;
+  state: RunState; parentRunId: string | null; attempt?: number;
+  roomReply: 0 | 1; roomSelected: 0 | 1;
+  ownerId: string; appId: string | null; originMessageId: string | null;
+  originConnectionId: string | null; handoffBotId: string | null;
+};
 type RunRecord = Run & {
   roomReply: 0 | 1;
   roomSelected: 0 | 1;
@@ -548,8 +561,13 @@ export class Store implements MemoryStore {
   }
 
   listRuns(conversationId: string, principal?: Principal): Run[] {
-    return this.db.all<Run>(`SELECT ${runColumns} FROM runs WHERE conversation_id = ? ORDER BY rowid`, conversationId)
-      .map(run => this.modelUsage.withFailure(run, principal));
+    const runs = this.db.all<Run>(`SELECT ${runColumns} FROM runs WHERE conversation_id = ? ORDER BY rowid`, conversationId);
+    const failures = this.modelUsage.withFailuresBatch(runs, principal);
+    if (!failures.size) return runs;
+    return runs.map((run) => {
+      const failure = failures.get(run.id);
+      return failure ? { ...run, lastModelFailure: failure } : run;
+    });
   }
 
   conversationRunSnapshot(conversationId: string, principal?: Principal): ConversationRunSnapshot {
@@ -623,6 +641,10 @@ export class Store implements MemoryStore {
     return parent ? { ...run, parentRunId: parent.rootId } : run;
   }
 
+  isRunVisible(id: string, principal: Principal): boolean {
+    return !!this.db.get(`SELECT 1 FROM runs WHERE id = ? AND ${visibleRunFilter}`, id, ...visibility(principal));
+  }
+
   visibleRun(id: string, principal: Principal): Run | undefined {
     const run = this.db.get<Run>(`SELECT ${runColumns} FROM runs WHERE id = ? AND ${visibleRunFilter}`, id, ...visibility(principal));
     return run && this.presentedRun(this.modelUsage.withFailure(this.withTeamProgress(run), principal));
@@ -675,7 +697,9 @@ export class Store implements MemoryStore {
     const pageRows = rows.slice(0, limit);
     const subagentCandidates = pageRows.filter((row) => row.ownerId === principal.userId && row.conversationId && !row.groupId);
     const subagentsByRoot = subagentCandidates.length ? this.subagentsBatch(subagentCandidates) : undefined;
-    const items = pageRows.map((row) => this.summarizeRun(row, principal, subagentsByRoot));
+    const failureReasons = this.modelUsage.withFailuresBatch(pageRows, principal);
+    const failureStages = this.latestFailureStagesBatch(pageRows);
+    const items = pageRows.map((row) => this.summarizeRun(row, principal, subagentsByRoot, failureReasons, failureStages));
     return { items, before: rows.length > limit ? items.at(-1)!.run.id : null,
       ...(eventCursor !== undefined ? { eventCursor } : {}) };
   }
@@ -702,17 +726,41 @@ export class Store implements MemoryStore {
     return byRoot;
   }
 
-  private summarizeRun(row: SummaryRow, principal: Principal, subagentsByRoot?: Map<string, Subagent[]>): RunSummary {
+  private summarizeRun(row: SummaryRow, principal: Principal, subagentsByRoot?: Map<string, Subagent[]>,
+                       failureReasons?: Map<string, NonNullable<Run["lastModelFailure"]>>,
+                       failureStages?: Map<string, RunFailureStage>): RunSummary {
     const summary = runSummary(row, principal.userId);
-    summary.run = this.presentedRun(this.modelUsage.withFailure(summary.run, principal));
+    const runWithFailure = failureReasons
+      ? (failureReasons.has(summary.run.id) ? { ...summary.run, lastModelFailure: failureReasons.get(summary.run.id) } : summary.run)
+      : this.modelUsage.withFailure(summary.run, principal);
+    summary.run = this.presentedRun(runWithFailure);
     if (row.ownerId === principal.userId && row.conversationId && !row.groupId) {
       const tasks = subagentsByRoot ? subagentsByRoot.get(`${row.id}\0${row.attempt ?? 0}`) : this.subagents(row);
       if (tasks?.length) summary.subagents = tasks;
     }
-    const stage = this.latestFailureStage(row.id, row.state, row.error);
+    const stage = failureStages ? failureStages.get(row.id) : this.latestFailureStage(row.id, row.state, row.error);
     return { ...summary, ...(stage ? { failureStage: stage } : {}),
       ...(row.parentRunId ? { canRetryHandoff: this.mayRetryHandoff(row, principal) } : {}),
       ...(this.mayRetryAutomation(summary.run, principal) ? { canRetryAutomation: true } : {}) };
+  }
+
+  private latestFailureStagesBatch(rows: readonly Pick<SummaryRow, "id" | "state" | "error">[]): Map<string, RunFailureStage> {
+    const result = new Map<string, RunFailureStage>();
+    const eligible = rows.filter((row) => row.error && (row.state === "failed" || row.state === "interrupted"));
+    if (!eligible.length) return result;
+    const found = this.db.all<{ id: string; stage: RunFailureStage | null }>(`
+      SELECT json_extract(j.value, '$.id') AS id,
+        (SELECT json_extract(e.payload, '$.failureStage') FROM events e
+          WHERE e.run_id = json_extract(j.value, '$.id') AND e.state = json_extract(j.value, '$.state')
+          ORDER BY e.id DESC LIMIT 1) AS stage
+      FROM json_each(?) j
+    `, JSON.stringify(eligible.map(({ id, state }) => ({ id, state }))));
+    const byId = new Map(found.map((row) => [row.id, row.stage]));
+    for (const row of eligible) {
+      const stage = byId.get(row.id) ?? failureStage(row.error!);
+      if (stage) result.set(row.id, stage);
+    }
+    return result;
   }
 
   private latestFailureStage(id: string, state: RunState, error: string | null): RunFailureStage | undefined {
@@ -1113,6 +1161,21 @@ export class Store implements MemoryStore {
     } catch {
       return false;
     }
+  }
+
+  automationDestinationGroups(principal: Pick<Principal, "userId" | "appId">, botId: string): (Group & { handoffBots: GroupMember[] })[] {
+    if (!this.features.enabled("group-chat") || !this.access.canUse(principal, "bots")
+      || !this.ownsBot(botId, principal.userId) || !this.access.canUse(principal, "groups")) return [];
+    const groups = this.groups.list(principal.userId, botId);
+    if (!groups.length || !this.features.enabled("bot-handoff")) {
+      return groups.map((group) => ({ ...group, handoffBots: [] }));
+    }
+    const membersByGroup = this.groups.botMembersBatch(groups.map(({ id }) => id));
+    return groups.map((group) => ({
+      ...group,
+      handoffBots: (membersByGroup.get(group.id) ?? []).filter(({ id: memberId }) =>
+        memberId !== botId && this.handoffAllowed(principal, group.id, botId, memberId)),
+    }));
   }
 
   canConfigureAutomation(principal: Pick<Principal, "userId" | "appId">, botId: string, target: AutomationRoute): boolean {
@@ -1814,16 +1877,16 @@ export class Store implements MemoryStore {
   }
 
   canExecute(id: string): boolean {
-    const run = this.runRecord(id);
+    const run = this.executionRecord(id);
     return !!run && !isTerminal(run.state) && !this.blockedExecution(run) && this.authorized(run);
   }
 
   disabledRunFeature(id: string) {
-    const run = this.runRecord(id);
+    const run = this.executionRecord(id);
     return run && this.blockedExecution(run);
   }
 
-  private blockedExecution(run: RunRecord) {
+  private blockedExecution(run: ExecutionCheckRecord) {
     if (!run.conversationId && this.specialist(run.id) && (!this.features.enabled("subagents") || !this.features.enabled("local-tools"))) return "subagents";
     if (run.originConnectionId && !this.features.enabled("app-connections")) return "app-connections";
     return this.features.destination(run.groupId, run.handoffBotId ?? (run.parentRunId || run.roomReply ? run.botId : null));
@@ -2050,7 +2113,7 @@ export class Store implements MemoryStore {
     });
   }
 
-  private invitation(run: RunRecord) {
+  private invitation(run: ExecutionCheckRecord) {
     if (!run.roomReply || run.roomSelected || !run.groupId) return undefined;
     const inviter = this.db.get<{ id: string }>(`
       SELECT id FROM runs WHERE group_id = ? AND origin_message_id = ?
@@ -2121,7 +2184,7 @@ export class Store implements MemoryStore {
     return true;
   }
 
-  private selectionSender(run: RunRecord): string | undefined {
+  private selectionSender(run: ExecutionCheckRecord): string | undefined {
     return this.db.get<{ bot: string }>(`
       SELECT bot_id AS bot FROM runs WHERE group_id = ? AND origin_message_id = ? AND state = 'succeeded'
       AND 'room-reply:' || id || ':selected:' || ? = (SELECT request_key FROM runs WHERE id = ?)
@@ -2682,10 +2745,14 @@ export class Store implements MemoryStore {
     return this.db.get(`SELECT ${runColumns}, ${executionColumns} FROM runs WHERE id = ?`, id);
   }
 
-  private authorized(run: RunRecord): boolean {
+  private executionRecord(id: string): ExecutionCheckRecord | undefined {
+    return this.db.get(`SELECT ${executionCheckColumns} FROM runs WHERE id = ?`, id);
+  }
+
+  private authorized(run: ExecutionCheckRecord): boolean {
     const specialist = !run.conversationId && this.specialist(run.id);
     if (specialist) {
-      const root = this.runRecord(specialist.rootId);
+      const root = this.executionRecord(specialist.rootId);
       if (!root || root.ownerId !== run.ownerId || root.appId !== run.appId || root.botId !== run.botId
         || (root.attempt ?? 0) !== specialist.attempt || (!isTerminal(run.state) && isTerminal(root.state))
         || !this.authorized(root)) return false;
@@ -2714,7 +2781,7 @@ export class Store implements MemoryStore {
           SELECT run_id AS runId, expires_at AS expiresAt, cancelled FROM host_tool_waits WHERE child_run_id = ?
         `, run.id);
         if (upstream) {
-          const parent = this.runRecord(upstream.runId);
+          const parent = this.executionRecord(upstream.runId);
           if (!parent || isTerminal(parent.state) || upstream.cancelled || upstream.expiresAt <= Date.now() || !this.authorized(parent)) return false;
         }
       }
@@ -2723,7 +2790,7 @@ export class Store implements MemoryStore {
       || !this.access.canUse(subject, "connections"))) return false;
     const draft = !run.groupId ? this.groupTeam.task(run.id) : undefined;
     if (draft) {
-      const root = this.runRecord(draft.coordinatorId);
+      const root = this.executionRecord(draft.coordinatorId);
       const planner = this.policies.teamPlanner;
       if (!root?.groupId || planner?.id !== draft.policyId || planner.version !== draft.policyVersion
         || !this.authorized(root) || !this.groups.hasMember(root.groupId, "bot", run.botId)

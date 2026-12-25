@@ -66,6 +66,10 @@ export class GroupStore {
     `, groupId)?.id;
   }
 
+  botMembersBatch(groupIds: readonly string[]): Map<string, GroupMember[]> {
+    return this.conversations.botMembersBatch(groupIds);
+  }
+
   members(groupId: string): GroupMember[] {
     return this.conversations.members(groupId).map(({ role: _role, joinedAt: _joinedAt, ...member }) => member);
   }

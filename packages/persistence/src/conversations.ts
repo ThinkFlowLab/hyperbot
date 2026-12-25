@@ -145,6 +145,25 @@ export class ConversationStore {
       WHERE conversation_id = ? AND kind = 'bot' AND left_at IS NULL ORDER BY joined_at, rowid`, conversationId).map(({ id }) => id);
   }
 
+  botMembersBatch(conversationIds: readonly string[]): Map<string, Omit<ConversationMember, "role" | "joinedAt">[]> {
+    const byConversation = new Map<string, Omit<ConversationMember, "role" | "joinedAt">[]>();
+    if (!conversationIds.length) return byConversation;
+    const rows = this.db.all<{ conversationId: string; kind: "bot"; id: string; name: string; hasAvatar: number }>(`
+      SELECT m.conversation_id AS conversationId, m.kind, m.member_id AS id, b.name, b.avatar IS NOT NULL AS hasAvatar
+      FROM conversation_members m
+      LEFT JOIN bots b ON b.id = m.member_id
+      WHERE m.conversation_id IN (SELECT value FROM json_each(?)) AND m.kind = 'bot' AND m.left_at IS NULL
+      ORDER BY m.joined_at, m.rowid
+    `, JSON.stringify(conversationIds));
+    for (const { conversationId, hasAvatar, ...member } of rows) {
+      const entry = { ...member, ...(hasAvatar ? { hasAvatar: true } : {}) };
+      const list = byConversation.get(conversationId);
+      if (list) list.push(entry);
+      else byConversation.set(conversationId, [entry]);
+    }
+    return byConversation;
+  }
+
   members(conversationId: string): ConversationMember[] {
     return this.db.all<Omit<ConversationMember, "hasAvatar"> & { hasAvatar: number; isService: number | null }>(`
       SELECT m.kind, m.member_id AS id, COALESCE(u.name, b.name) AS name, b.avatar IS NOT NULL AS hasAvatar,

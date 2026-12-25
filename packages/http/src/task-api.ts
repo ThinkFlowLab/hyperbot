@@ -37,7 +37,7 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
   const { actions, tools } = store;
   const gmailInFlight = new Set<string>();
   const usable = (principal: Principal, runId: string) =>
-    !!store.visibleRun(runId, principal) && store.canManageRun(runId, principal.userId);
+    store.isRunVisible(runId, principal) && store.canManageRun(runId, principal.userId);
   const human = (principal: Principal | undefined): principal is Principal =>
     !!principal && store.access.isHuman(principal.userId);
   const sharedApp = ({ principal }: FastifyRequest) => principal.appId
@@ -142,8 +142,16 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
 
   function pending(principal: Principal, runId?: string): ActionRequest[] {
     if (!human(principal)) return [];
-    return actions.pending(principal.userId, Date.now(),
-      (id) => usable(principal, id) && store.canExecute(id), runId).map((action) => {
+    const allowedRuns = new Map<string, boolean>();
+    const canActOnRun = (id: string) => {
+      let ok = allowedRuns.get(id);
+      if (ok === undefined) {
+        ok = usable(principal, id) && store.canExecute(id);
+        allowedRuns.set(id, ok);
+      }
+      return ok;
+    };
+    return actions.pending(principal.userId, Date.now(), canActOnRun, runId).map((action) => {
       if (plans && principal.scopes.includes("bots") && store.ownsBot(action.botId, principal.userId)
         && store.toolScope(action.runId)?.appId === principal.appId && plans.supports(action.botId, principal.appId)) {
         const approvalPlan = plans.match(action.id);

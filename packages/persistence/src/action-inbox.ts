@@ -38,7 +38,7 @@ export class ActionInbox {
   };
 
   open({ id, kind }: PendingAction, expiresAt: number): void {
-    this.db.prepare("INSERT INTO action_requests (id, kind, status, expires_at) VALUES (?, ?, 'pending', ?)")
+    this.db.cached("INSERT INTO action_requests (id, kind, status, expires_at) VALUES (?, ?, 'pending', ?)")
       .run(id, kind, expiresAt);
     if (kind === "approval" && this.reviewer) this.db.afterCommit(() => {
       const action = this.get(id);
@@ -52,7 +52,7 @@ export class ActionInbox {
   }
 
   pending(userId: string, now: number, allowed: (runId: string) => boolean, runId?: string): ActionRequest[] {
-    const rows = this.db.prepare(`
+    const rows = this.db.cached(`
       ${actionSelect} WHERE ${subjectManages("r.owner_id")} AND a.status = 'pending' AND a.expires_at > ?
       AND (? IS NULL OR r.id = ?) ORDER BY a.rowid
     `).iterate(userId, userId, now, runId ?? null, runId ?? null) as Iterable<ActionRow>;
@@ -66,7 +66,7 @@ export class ActionInbox {
 
   resolve(id: string, resolution: ActionResolution, actorId?: string): boolean {
     const status = resolution.decision === "approve" ? "approved" : resolution.decision === "deny" ? "denied" : "answered";
-    return this.db.prepare(`UPDATE action_requests SET status = ?, resolution = ?, resolved_by = ?, resolved_at = ?
+    return this.db.cached(`UPDATE action_requests SET status = ?, resolution = ?, resolved_by = ?, resolved_at = ?
       WHERE id = ? AND status = 'pending'`)
       .run(status, JSON.stringify(resolution), actorId ?? null, new Date().toISOString(), id).changes === 1;
   }
@@ -83,7 +83,7 @@ export class ActionInbox {
   }
 
   events(userId: string, cursor: number, allowed: (runId: string) => boolean): { events: ActionInboxEvent[]; scanned: number } {
-    const rows = this.db.prepare(`
+    const rows = this.db.cached(`
       SELECT e.id, e.kind AS type, e.run_id AS runId, e.reference_id AS actionId, e.at
       FROM events e JOIN runs r ON r.id = e.run_id
       WHERE ${actionEventKinds} AND e.id > ? AND ${subjectManages("r.owner_id")}
