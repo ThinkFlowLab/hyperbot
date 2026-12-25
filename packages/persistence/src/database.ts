@@ -308,3 +308,13 @@ export function migrateHarnessSessions(db: Sqlite): void {
     PRAGMA user_version = 86;
   `));
 }
+
+export function migrateConnectorCredentials(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS connector_credentials (
+      connection_id TEXT PRIMARY KEY NOT NULL REFERENCES connector_accounts(id) ON DELETE CASCADE,
+      sealed TEXT NOT NULL
+    ) STRICT;
+    PRAGMA user_version = 87;
+  `));
+}

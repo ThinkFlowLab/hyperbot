@@ -162,6 +162,8 @@ const errors: Record<string, string> = {
   connection_grant_unavailable: "This grant cannot be created. Check the Bot, tool, group, and account authorization.",
   connection_revoked_locally: "Local access was revoked. Check Composio to confirm the remote account was disconnected.",
   connector_account_not_active: "This connected account is inactive. Reauthorize it before trying again.",
+  github_sign_in_unavailable: "Could not start GitHub sign-in. Install GitHub CLI (gh) on the API host or configure a GitHub OAuth client with device flow enabled.",
+  github_sign_in_pending: "GitHub is already connected or waiting for sign-in. Finish or cancel the current sign-in first.",
   connector_account_unavailable: "Composio could not verify this account. Check the connection and try again.",
   connector_auth_config_required: "Composio has no enabled authorization configuration for this app. Ask an administrator to enable one.",
   connector_catalog_unavailable: "Could not load connected apps. Check the Composio configuration and try again.",

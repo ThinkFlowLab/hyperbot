@@ -5,7 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
-| Native GitHub | `node --test tests/native-github.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check local linking, private and group reads, credential isolation, App token renewal, redirects, provider diagnostics, restart and revocation with fixtures. |
+| Native GitHub | `node --test tests/native-github.test.mjs tests/github-device.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check device login, write approvals, local linking, private and group reads, credential isolation, App token renewal, redirects, provider diagnostics, restart and revocation with fixtures. |
 | Private connector requests | `node --test tests/composio.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Verify filtered app search, matching-account confirmation, private approval, scope loss, automation and group rejection. |
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |

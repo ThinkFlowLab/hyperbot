@@ -35,7 +35,7 @@ async function serve() {
   try {
     worker = launch(python, fileURLToPath(workerFile), {
       HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_WORKER_PORT: process.env.HYPERBOT_WORKER_PORT ?? "0",
-      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined, HYPERBOT_API_TOKEN: undefined,
+      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined, HYPERBOT_GITHUB_KEY_FILE: undefined, HYPERBOT_API_TOKEN: undefined,
     });
     const workerUrl = await ready(worker, "Hyperbot worker", shutdown.signal);
     shutdown.signal.throwIfAborted();

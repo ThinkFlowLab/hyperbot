@@ -73,23 +73,33 @@ export class ConnectionStore {
       .run(id, principal.userId, principal.appId).changes === 1;
   }
 
-  activateLink(link: LinkRecord): boolean {
+  activateLink(link: LinkRecord, sealed?: string): boolean {
     return this.db.transaction(() => {
       const current = this.db.get<{ completedAt: string | null }>(
         "SELECT completed_at AS completedAt FROM connector_links WHERE id = ? AND expires_at > ?", link.id, Date.now(),
       );
       if (!current) return false;
-      if (current.completedAt) return true;
+      if (current.completedAt) return sealed === undefined;
+      if (sealed !== undefined && this.db.get(
+        "SELECT 1 FROM connector_accounts WHERE owner_id = ? AND toolkit = ? AND status = 'active'", link.userId, link.toolkit,
+      )) return false;
       const prior = this.db.get<AccountRecord>(`SELECT ${accountColumns} FROM connector_accounts WHERE remote_account_id = ?`, link.remoteId);
       if (prior && (prior.status === "revoked" || prior.userId !== link.userId || prior.toolkit !== link.toolkit
         || prior.authConfigId !== link.authConfigId)) return false;
       const at = new Date().toISOString();
+      if (sealed !== undefined && prior) return false;
+      const accountId = randomUUID();
       if (!prior) this.db.prepare(`
         INSERT INTO connector_accounts VALUES (?, ?, ?, ?, ?, 'active', ?)
-      `).run(randomUUID(), link.userId, link.toolkit, link.authConfigId, link.remoteId, at);
+      `).run(accountId, link.userId, link.toolkit, link.authConfigId, link.remoteId, at);
+      if (sealed !== undefined) this.db.run("INSERT INTO connector_credentials VALUES (?, ?)", accountId, sealed);
       this.db.prepare("UPDATE connector_links SET completed_at = ? WHERE id = ?").run(at, link.id);
       return true;
     });
+  }
+
+  credential(id: string) {
+    return this.db.get<{ sealed: string }>("SELECT sealed FROM connector_credentials WHERE connection_id = ?", id)?.sealed;
   }
 
   account(id: string): AccountRecord | undefined {
@@ -106,6 +116,7 @@ export class ConnectionStore {
   }
 
   revoke(id: string): void {
+    this.db.run("DELETE FROM connector_credentials WHERE connection_id = ?", id);
     // The Store commits these changes together with affected runs and pending actions.
     this.db.prepare("UPDATE connector_accounts SET status = 'revoked' WHERE id = ?").run(id);
     this.db.prepare("UPDATE connector_grants SET enabled = 0 WHERE connection_id = ?").run(id);

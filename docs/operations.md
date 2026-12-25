@@ -28,6 +28,18 @@ The execution plugin opens its own ephemeral loopback listener for Agent Core ca
 
 ## Native GitHub
 
+### Sign in with a device code
+
+With `pnpm full` and the default local operator, install the [GitHub CLI](https://cli.github.com/) on the API host. No Composio key, GitHub App registration, PAT or callback URL is required. In **Connected apps**, select **GitHub CLI → Connect**. Enter the code from Hyperbot on `https://github.com/login/device` and review the requested access. Use **Open authorization page** if the popup is blocked. Keep the dialog open until it shows your account. Closing it cancels a pending login.
+
+The CLI requests account access that can include private repositories. Sign in only on a trusted host. Ask a private Bot to list your repositories, then check the exact `owner/repo` and read a file. The connector uses `gh api` with a separate CLI profile for each connection. It ignores the host's default CLI session and token environment variables. Repository and organization permissions, SSO and branch protections still apply. GitHub [lists the CLI as a privileged OAuth app](https://docs.github.com/en/apps/oauth-apps/using-oauth-apps/privileged-oauth-apps). Follow your organization's rules for sharing private data with Bots.
+
+For other API deployments, set `HYPERBOT_GITHUB_KEY_FILE` to a private, persistent path in an existing server-only directory to enable device login. The server creates the 32-byte encryption key on first use. A publisher can instead supply its own GitHub OAuth App client ID in `HYPERBOT_GITHUB_OAUTH_CLIENT_ID` alongside the key file. Enable device flow for that app. This option requests `repo` and `read:org`, uses GitHub REST directly and may need organization approval. Keep the same configuration across restarts. Disconnect before switching clients or rotating the key.
+
+The API encrypts each session in SQLite. Protect the key separately from database backups and exclude it from Bot workspaces. The full-local launcher stores it at `github.key` in its data directory. During CLI login and API calls, the CLI profile exists in plaintext in a private temporary directory. Hyperbot removes this directory after the command. Disconnecting removes the local session and grants. To revoke upstream access, review [authorized OAuth apps](https://github.com/settings/applications). Revoking GitHub CLI there can affect your other CLI sessions.
+
+### Read only selected repositories
+
 Use the native connector for read-only access to selected repositories on GitHub.com. The API server talks directly to GitHub. It works independently of Composio and can appear alongside the Composio GitHub app in **Connected apps**. It requires the `app-connections` feature and the user's `connections` scope.
 
 1. Find the intended Hyperbot user's ID with `client.currentUser()` or `GET /v1/me` using that user's session. In a signed-in local Chat browser, open `/api/overview` on the same origin and copy `user.id`. The generated local Chat operator has a different ID from the API administrator (`local-owner`).
