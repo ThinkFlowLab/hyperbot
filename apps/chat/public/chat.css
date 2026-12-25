@@ -1121,8 +1121,9 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .room-turn .byline strong { font-size: .88rem; }
 .room-turn .byline > span { font-size: .68rem; padding: 1px 5px; background: var(--soft); border-radius: 5px; }
 .room-turn .line.answer .message-text.markdown {
-  background: transparent; padding: 1px 0; border-radius: 0; line-height: 1.6;
+  background: transparent; padding: 1px 0; border-color: transparent; border-radius: 0; line-height: 1.6;
 }
+.room-turn .line.answer .message-content.reported > .message-text.markdown { border-color: currentColor; }
 .room-turn .line.own .message-text { background: var(--bubble); color: var(--ink); border-radius: 20px; }
 .room-turn .message-text .mentioned {
   color: var(--mention); background: color-mix(in srgb, var(--mention) 12%, transparent);
