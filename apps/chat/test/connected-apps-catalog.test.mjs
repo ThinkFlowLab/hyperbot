@@ -25,7 +25,7 @@ const discovered = [
   { slug: "slack", name: "Slack", noAuth: false, description: "Team messaging channels", categories: ["Productivity"] },
 ];
 
-async function fixture(t, { discovery = true, agent = runtime, native } = {}) {
+async function fixture(t, { discovery = true, agent = runtime, native, device } = {}) {
   const store = new Store(":memory:");
   let callback;
   let counter = 0;
@@ -61,7 +61,7 @@ async function fixture(t, { discovery = true, agent = runtime, native } = {}) {
           "GITHUB_CREATE_AN_ISSUE_COMMENT", "GITHUB_DELETE_A_REPOSITORY", "GITHUB_LIST_PULL_REQUESTS_FILES",
           "GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST", "GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST"] : [toolkit.toUpperCase() + "_LOOKUP"];
       },
-    }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true, native);
+    }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true, native, device);
   } else {
     connector = new ComposioProvider(store, remote, readConnectorPolicy(JSON.stringify({
       gmail: { authConfigId: "fixture-gmail", tools: { GMAIL_FETCH_EMAILS: "read", GMAIL_LIST_THREADS: "read", GMAIL_SEND_EMAIL: "write" } },
@@ -630,5 +630,59 @@ test("Connected apps links native GitHub alongside OAuth without an authorizatio
   await section.getByRole("button", { name: "Disconnect account" }).click();
   await panel.getByText(/The GitHub credential remains active/).waitFor();
   assert.equal((await state.sdk.listConnections())[0].status, "revoked");
+  assert.deepEqual(errors, []);
+});
+
+function githubDevice(grant) {
+  return {
+    catalog: { slug: "github_native", name: "GitHub CLI", authMode: "oauth", tools: [], triggers: [] },
+    authConfigId: "local:github:" + "1".repeat(64), definitions: [], ownedBy: () => true,
+    async begin() { return { deviceCode: "TEST-CODE", url: "https://github.com/login/device", result: grant.promise }; },
+  };
+}
+
+test("GitHub CLI offers a manual link when popups are blocked and ignores late authorization after cancel", async t => {
+  const grant = Promise.withResolvers();
+  const state = await fixture(t, { device: githubDevice(grant) });
+  const { page, errors } = await openBrowser(t);
+  await page.addInitScript(() => { window.open = () => null; });
+  await signIn(page, state.address);
+  const panel = await openDialog(page);
+  await catalogReady(panel);
+  await panel.getByLabel("Find an app").fill("github");
+  await panel.getByRole("button", { name: "Connect GitHub CLI", exact: true }).click();
+  const card = panel.locator("[data-authorization]");
+  await card.getByText("TEST-CODE").waitFor();
+  assert.equal(await card.getByRole("link", { name: "Open authorization page" }).getAttribute("href"), "https://github.com/login/device");
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await card.waitFor({ state: "hidden" });
+  grant.resolve("sealed");
+  assert.deepEqual(await state.sdk.listConnections(), []);
+  assert.deepEqual(errors, []);
+});
+
+test("GitHub CLI device login activates in the open dialog without manual refresh", async t => {
+  const grant = Promise.withResolvers();
+  const state = await fixture(t, { device: githubDevice(grant) });
+  const { page, errors } = await openBrowser(t, { width: 390, height: 780 });
+  await signIn(page, state.address);
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  const panel = await openDialog(page);
+  await catalogReady(panel);
+  await panel.getByLabel("Find an app").fill("github");
+  await page.context().route("https://github.com/login/device", route => route.fulfill({ contentType: "text/html", body: "GitHub fixture" }));
+  const opened = page.context().waitForEvent("page");
+  await panel.getByRole("button", { name: "Connect GitHub CLI", exact: true }).click();
+  const popup = await opened;
+  await popup.waitForURL("https://github.com/login/device", { timeout: 5000 });
+  assert.equal(await popup.evaluate(() => window.opener), null);
+  await panel.getByText("TEST-CODE").waitFor();
+  await panel.getByText(/including private ones/).waitFor();
+  assert.equal(await panel.getByRole("link", { name: "Open authorization page" }).getAttribute("href"), "https://github.com/login/device");
+  await noOverflow(panel);
+  grant.resolve("sealed");
+  await panel.getByRole("heading", { name: "GitHub CLI" }).waitFor();
+  await panel.getByText(/Ask your Bot to list your repositories/).waitFor();
+  await noOverflow(panel);
   assert.deepEqual(errors, []);
 });

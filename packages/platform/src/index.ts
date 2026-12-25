@@ -95,10 +95,11 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
     }
     const localKey = !env.HYPERBOT_COMPOSIO_API_KEY && !env.HYPERBOT_COMPOSIO_TOOLKITS && env.HYPERBOT_LOCAL_COMPOSIO_FILE;
     if (features.enabled("app-connections") && !provides(connectorGateway)
-      && (env.HYPERBOT_GITHUB_ACCOUNTS_FILE || localKey || env.HYPERBOT_COMPOSIO_TOOLKITS || env.HYPERBOT_COMPOSIO_API_KEY || provides(platformServices.connectorTransport))) {
+      && (env.HYPERBOT_GITHUB_KEY_FILE || env.HYPERBOT_GITHUB_ACCOUNTS_FILE || localKey || env.HYPERBOT_COMPOSIO_TOOLKITS || env.HYPERBOT_COMPOSIO_API_KEY || provides(platformServices.connectorTransport))) {
       const { composioGatewayPlugin } = await import("@hyperbot/composio/gateway");
       replaceable.push(composioGatewayPlugin({ policy: env.HYPERBOT_COMPOSIO_TOOLKITS,
         localKey: localKey || undefined, githubFile: env.HYPERBOT_GITHUB_ACCOUNTS_FILE,
+        githubKey: env.HYPERBOT_GITHUB_KEY_FILE, githubClientId: env.HYPERBOT_GITHUB_OAUTH_CLIENT_ID,
         publicUrl: env.HYPERBOT_PUBLIC_URL || `http://127.0.0.1:${env.HYPERBOT_PORT || 8701}`,
         webhookSecret: env.HYPERBOT_COMPOSIO_WEBHOOK_SECRET, configured: !!env.HYPERBOT_COMPOSIO_API_KEY, external }));
     }

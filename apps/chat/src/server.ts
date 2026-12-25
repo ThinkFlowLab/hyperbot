@@ -16,7 +16,7 @@ function availableStarterTools(botTools: readonly string[] | undefined): string[
     (order.get(a) ?? starterOrder.length) - (order.get(b) ?? starterOrder.length));
 }
 
-export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; saveProjectKey?: (key: string) => Promise<void | "rejected" | "unavailable"> }): LocalApp {
+export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; hasProjectKey?: () => boolean; saveProjectKey?: (key: string) => Promise<void | "rejected" | "unavailable"> }): LocalApp {
   const preselectTools = options.preselectTools ?? true;
   const { app } = openLocalApp(options, "hyperbot_chat_session");
   mountAssets(app, {
@@ -126,7 +126,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     ]);
     const starterTools = availableStarterTools(botTools);
     return { user, features, bots, groups, starterTools, localHarnesses, preselectTools,
-      projectKeySetup: saveKey && features.includes("connection-settings") ? { configured: features.includes("app-connections") } : undefined };
+      projectKeySetup: saveKey && features.includes("connection-settings") ? { configured: options.hasProjectKey?.() ?? features.includes("app-connections") } : undefined };
   });
   app.post<{ Body: { name: string; instructions?: string; key?: string; harnessId?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });

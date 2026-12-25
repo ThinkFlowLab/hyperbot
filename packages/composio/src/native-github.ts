@@ -8,9 +8,9 @@ import type { AccountRecord } from "@hyperbot/persistence/connections";
 type Config = { userId: string; repositories: string[] } & (
   { tokenFile: string; login: string } | { privateKeyFile: string; appId: string; installationId: string }
 );
-const component = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$|^\.[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,98}$/;
-const operations = ["metadata", "contents", "issues", "issue", "comments", "pull_requests", "pull_request", "pull_files"];
-type Args = { repository: string; operation: string; number?: number; path?: string; ref?: string; page?: number; offset?: number };
+export const component = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$|^\.[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,98}$/;
+export const operations = ["metadata", "contents", "issues", "issue", "comments", "pull_requests", "pull_request", "pull_files"];
+export type Args = { repository: string; operation: string; number?: number; path?: string; ref?: string; page?: number; offset?: number };
 
 function valid(c: Config) {
   if (!c || typeof c.userId !== "string" || !c.userId.trim() || !Array.isArray(c.repositories)
@@ -42,7 +42,7 @@ export function githubAccounts(file?: string) {
   }
 }
 
-class Failure extends Error {
+export class Failure extends Error {
   constructor(message: string, readonly status?: number) { super(message); }
 }
 
@@ -59,13 +59,13 @@ function diagnosis({ status, headers }: Response) {
 }
 
 // Do not pass through arbitrary response headers, remote error text or download URLs.
-async function request(path: string, token: string, signal: AbortSignal, allowed: () => boolean, body?: object) {
+export async function request(path: string, token: string, signal: AbortSignal, allowed: () => boolean, body?: object, method = "POST") {
   signal.throwIfAborted();
   if (!allowed()) throw new Failure("Connection revoked.");
   const response = await fetch("https://api.github.com" + path, {
     signal, redirect: "manual", headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json",
       "user-agent": "Hyperbot", "content-type": "application/json" },
-    ...(body && { method: "POST", body: JSON.stringify(body) }),
+    ...(body && { method, body: JSON.stringify(body) }),
   });
   if (!response.ok || !response.body) {
     await response.body?.cancel();
@@ -81,7 +81,7 @@ async function request(path: string, token: string, signal: AbortSignal, allowed
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function endpoint({ repository, operation, number, path, ref, page = 1 }: Args) {
+export function endpoint({ repository, operation, number, path, ref, page = 1 }: Args) {
   if (["issue", "comments", "pull_request", "pull_files"].includes(operation) && (!number || !Number.isSafeInteger(number))) {
     throw new Failure("Provide a positive issue or pull request number.");
   }
@@ -110,10 +110,10 @@ type GitHubRow = {
   path?: string; type?: string; size?: number; encoding?: string; content?: string; sha?: string;
   number?: number; title?: string; state?: string; user?: { login?: string }; filename?: string;
   status?: string; additions?: number; deletions?: number; merged?: boolean;
-  head?: { ref?: string }; base?: { ref?: string }; body?: string;
+  head?: { ref?: string; sha?: string }; base?: { ref?: string }; body?: string;
 };
 
-function project(data: GitHubRow | GitHubRow[], { operation, offset = 0 }: Args) {
+export function project(data: GitHubRow | GitHubRow[], { operation, offset = 0 }: Args) {
   if (operation === "metadata" && !Array.isArray(data)) {
     const { full_name, private: privateRepo, description, default_branch, permissions, archived, html_url } = data;
     return { full_name, private: privateRepo, description, default_branch, permissions, archived, html_url };
@@ -131,7 +131,7 @@ function project(data: GitHubRow | GitHubRow[], { operation, offset = 0 }: Args)
   }
   const summary = (row: GitHubRow) => ({ number: row.number, title: row.title, state: row.state, author: row.user?.login,
     html_url: row.html_url, filename: row.filename, status: row.status, additions: row.additions, deletions: row.deletions,
-    merged: row.merged, head: row.head?.ref, base: row.base?.ref, body: row.body?.slice(0, Array.isArray(data) ? 240 : 4000) });
+    merged: row.merged, head: row.head?.ref, head_sha: row.head?.sha, base: row.base?.ref, body: row.body?.slice(0, Array.isArray(data) ? 240 : 4000) });
   return Array.isArray(data) ? data.map(summary) : summary(data);
 }
 
@@ -160,6 +160,8 @@ export class NativeGitHub {
       description: "Read-only via " + ("login" in config ? "PAT for " + config.login : "GitHub App " + config.appId)
         + " · " + config.repositories.join(", "), tools: [this.definition.name], triggers: [] };
   }
+
+  get definitions() { return [this.definition]; }
 
   ownedBy(userId?: string) { return this.config.userId === userId; }
 
@@ -194,7 +196,7 @@ export class NativeGitHub {
     return result.token;
   }
 
-  async read(account: AccountRecord, tool: string, input: Record<string, unknown>, signal: AbortSignal, allowed: () => boolean) {
+  async execute(account: AccountRecord, tool: string, input: Record<string, unknown>, signal: AbortSignal, allowed: () => boolean) {
     const args = input as Args;
     const c = this.config;
     if (!this.ownedBy(account.userId) || account.authConfigId !== this.authConfigId || account.toolkit !== this.catalog.slug

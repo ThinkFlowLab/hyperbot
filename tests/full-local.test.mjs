@@ -193,7 +193,9 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   const path = join(directory, "composio.key");
   assert.equal((await chat("local/composio-key", { key: "invalid key" })).status, 400);
   assert(!existsSync(path));
-  assert(!(await client.capabilities()).features.includes("app-connections"));
+  assert((await client.capabilities()).features.includes("app-connections"));
+  assert.deepEqual((await client.connectorToolkits()).map(t => t.slug), ["github_native"]);
+  assert.equal((await (await chat("overview")).json()).projectKeySetup.configured, false);
   assert.equal((await chat("local/composio-key", { key: "invalid-project-key" })).status, 400);
   assert(!existsSync(path));
   const key = "fixture-" + randomUUID();
@@ -203,12 +205,12 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   assert(!(await (await chat("overview")).text()).includes(key));
   assert(!launcher.diagnostics().includes(key));
   assert((await client.capabilities()).features.includes("app-connections"));
-  assert.equal((await client.connectorToolkits())[0].slug, "github");
+  assert.deepEqual((await client.connectorToolkits()).map(t => t.slug), ["github_native", "github"]);
   assert.equal((await chat("local/composio-key", { key: "network-error-key" })).status, 502);
   assert.equal(await readFile(path, "utf8"), key);
-  assert.equal((await client.connectorToolkits())[0].slug, "github");
+  assert.deepEqual((await client.connectorToolkits()).map(t => t.slug), ["github_native", "github"]);
   assert.ok((await chat("local/composio-key", { key: "replacement-key" })).ok);
-  assert.equal((await client.connectorToolkits())[0].slug, "gmail");
+  assert.deepEqual((await client.connectorToolkits()).map(t => t.slug), ["github_native", "gmail"]);
   await stop(launcher.child);
   const restarted = await start(t, process.execPath, "examples/full-local-server.mjs", env, "Hyperbot full local ready at ");
   const next = JSON.parse(await readFile(join(directory, "session.json"), "utf8"));

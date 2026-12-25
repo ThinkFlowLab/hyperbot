@@ -32,6 +32,11 @@ export function canGrant(store: RuntimeStore, request: FastifyRequest, botId: st
 export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore, connector: ConnectorGateway,
                                       stop: (runId: string, pause?: ToolPause) => void) {
   const { connections } = store;
+  const devices = new Map<string, { owner: string; abort: AbortController }>();
+  app.addHook("onClose", async () => {
+    for (const device of devices.values()) device.abort.abort();
+    devices.clear();
+  });
   const remoteRevocations = new Map<string, Promise<void>>();
   const canAccess = (request: FastifyRequest) => request.principal.scopes.includes("connections");
   function owned(request: FastifyRequest, id: string) {
@@ -73,6 +78,8 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
   app.delete<{ Params: { id: string } }>("/v1/connections/link/:id", async (request, reply) => {
     if (!canAccess(request)) return issue(reply, 403, "scope_required");
     if (!connections.cancelLink(request.params.id, request.principal)) return issue(reply, 404, "connection_not_found");
+    devices.get(request.params.id)?.abort.abort();
+    devices.delete(request.params.id);
     return reply.code(204).send();
   });
 
@@ -93,6 +100,44 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
       if (!authConfigId) return issue(reply, 409, "connector_auth_config_required");
       const expiry = Date.now() + 15 * 60_000;
       if (!store.access.canUsePrincipal(request.principal, "connections")) return issue(reply, 403, "scope_revoked");
+      if (toolkit === "github_native") {
+        const login = connector.deviceLogin;
+        const principal = request.principal;
+        const owner = principal.userId;
+        if (!login || login.authConfigId !== authConfigId) return issue(reply, 409, "connector_auth_config_required");
+        if (devices.size >= 32 || [...devices.values()].some(d => d.owner === owner)
+          || connections.list(owner).some(a => a.toolkit === toolkit && a.status === "active")) {
+          return issue(reply, 409, "github_sign_in_pending");
+        }
+        const abort = new AbortController();
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(expiry - Date.now())]);
+        devices.set(id, { owner, abort });
+        try {
+          const remoteId = "local-" + id;
+          const loginRequest = await login.begin(owner, remoteId, signal);
+          void loginRequest.result.then(sealed => {
+            if (signal.aborted) return;
+            const link = connections.link(state);
+            if (!link || !store.access.canUsePrincipal(link, "connections") || !connections.activateLink(link, sealed)) {
+              connections.cancelLink(id, principal);
+            }
+          }).catch(() => {
+            if (!abort.signal.aborted) connections.cancelLink(id, principal);
+          }).finally(() => devices.delete(id));
+          if (!store.access.canUsePrincipal(principal, "connections") || signal.aborted) {
+            abort.abort();
+            return issue(reply, 403, "scope_revoked");
+          }
+          connections.saveLink(id, state, principal, toolkit, authConfigId, remoteId, expiry);
+          return reply.header("Cache-Control", "no-store").code(201).send({
+            id, url: loginRequest.url, deviceCode: loginRequest.deviceCode, expiresAt: new Date(expiry).toISOString(),
+          });
+        } catch {
+          abort.abort();
+          devices.delete(id);
+          return issue(reply, 502, "github_sign_in_unavailable");
+        }
+      }
       if (isLocalConnectorAuth(authConfigId)) {
         const active = connections.list(request.principal.userId).find((account) => account.toolkit === toolkit && account.status === "active");
         const linked = active && connections.account(active.id);

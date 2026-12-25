@@ -751,7 +751,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     return;
   }
   const dialog = controls("Connected apps", '<div class="sheet-body apps-sheet" data-connection-view>'
-    + (setup ? `<details><summary>Composio project key</summary>${projectSetup(true, true)}</details>` : "")
+    + (setup ? `<details><summary>Composio project key</summary>${projectSetup(true, setup.configured)}</details>` : "")
     + '<div data-authorization hidden></div>'
     + (request ? '<div data-return-to-chat hidden></div>' : "")
     + '<section class="apps-browse" data-apps-browse aria-label="App catalog">'
@@ -787,6 +787,13 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
   const catalogStatus = $("[data-catalog-status]", view);
   const retryCatalog = $<HTMLButtonElement>("[data-catalog-retry]", view);
   let pending: ConnectionLink | undefined;
+  let deviceTimer: number | undefined;
+  dialog.addEventListener("close", () => {
+    window.clearInterval(deviceTimer);
+    if (deviceTimer !== undefined && pending) {
+      void api("/api/connections/link/" + segment(pending.id), undefined, "DELETE").catch(() => {});
+    }
+  }, { once: true });
   let accountRevision = 0;
   let catalog: CatalogApp[] | undefined;
   let connectedToolkits = new Set<string>();
@@ -915,11 +922,24 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       }
       return;
     }
+    // Reserve a window during the click. Only navigate to GitHub's fixed device URL.
+    let popup: Window | null = null;
+    if (slug === "github_native") {
+      popup = window.open("about:blank", "_blank", "popup,width=560,height=680");
+      if (popup) {
+        popup.opener = null;
+        popup.document.title = "GitHub sign-in";
+        popup.document.body.textContent = "Starting GitHub sign-in… Your device code will appear in Hyperbot.";
+      }
+    }
     connecting = slug;
     for (const other of grid.querySelectorAll<HTMLButtonElement>("[data-connect-app]")) other.disabled = true;
     try {
       const link = await api<ConnectionLink>("/api/connections", { toolkit: slug });
-      if (!isOpen()) return;
+      if (!isOpen()) {
+        if (slug === "github_native") await api("/api/connections/link/" + segment(link.id), undefined, "DELETE");
+        return;
+      }
       if (!link.url) {
         // A finished OAuth banner from an earlier app would duplicate this confirmation.
         if (!authorization.hidden && pending === undefined) {
@@ -931,6 +951,20 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         return;
       }
       showAuthorization(link, "pending");
+      if (slug === "github_native" && link.deviceCode) {
+        const warning = document.createElement("p");
+        warning.textContent = "Enter this code on GitHub to authorize access to your repositories, including private ones. Keep this dialog open and don’t share the code.";
+        authorization.querySelector("h3")?.after(warning);
+        if (popup && !popup.closed && link.url === "https://github.com/login/device") {
+          popup.location.replace(link.url);
+          popup = null;
+        }
+        window.clearInterval(deviceTimer);
+        deviceTimer = window.setInterval(() => {
+          if (!isOpen() || pending !== link) window.clearInterval(deviceTimer);
+          else checkOnReturn();
+        }, 2000);
+      }
       authorization.querySelector<HTMLElement>("a")?.focus();
     } catch (error) {
       if (isOpen()) {
@@ -939,6 +973,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
         authorization.innerHTML = `<p role="alert"><strong>${h(app ? appName(app) : slug)}</strong> · ${h(errorMessage(error))}</p>`;
       }
     } finally {
+      popup?.close();
       connecting = undefined;
       if (isOpen() && catalog) renderCatalog(catalog);
     }
@@ -992,6 +1027,8 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       try {
         await api("/api/connections/link/" + segment(link.id), undefined, "DELETE");
         if (!isOpen() || pending !== link) return;
+        window.clearInterval(deviceTimer);
+        deviceTimer = undefined;
         pending = undefined;
         authorization.replaceChildren();
         authorization.hidden = true;
@@ -1005,6 +1042,9 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       try {
         const next = await api<ConnectionLinkStatus>("/api/connections/link/" + segment(link.id));
         if (!isOpen() || pending !== link) return;
+        if (next.status === "pending" && deviceTimer !== undefined) return;
+        window.clearInterval(deviceTimer);
+        deviceTimer = undefined;
         if (next.status === "active") showView("accounts");
         showAuthorization(link, next.status);
         if (next.status === "active") await showAccounts(next.connectionId);
@@ -1057,13 +1097,13 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     updateConnectedToggle();
     if (catalog) renderCatalog(catalog);
     accounts.innerHTML = (active.length ? active.map((account) => '<section class="settings-section" data-account="' + h(account.id) + '" data-toolkit="' + h(account.toolkit) + '">'
-      + '<div class="desktop-bar"><h3>' + h(account.toolkit) + '</h3>'
+      + '<div class="desktop-bar"><h3>' + h(account.toolkit === "github_native" ? "GitHub CLI" : account.toolkit) + '</h3>'
       + '<button type="button" data-disconnect="' + h(account.id) + '">Disconnect account</button></div>'
       + (account.automaticTools ? '<p class="muted" data-automatic-tools>'
         + (account.toolkit.startsWith("github_native_")
           ? "Read-only access in your own Bots’ private chats. Ask your Bot to check repository metadata or read a file. Disconnecting leaves the GitHub credential intact."
           : "All tools are available in your own Bots’ private chats, subject to your restrictions. Verified reads run directly. Writes, deletions and unclassified actions need approval.")
-        + (account.toolkit === "github" ? " Ask your Bot to list your repositories." : "")
+        + (["github", "github_native"].includes(account.toolkit) ? " Ask your Bot to list your repositories." : "")
         + (bots.some(bot => bot.harnessId) ? " Local agents need Connected apps and MCP tools enabled in Bot settings → Tools." : "")
         + " Group chats and automations need separate access.</p>" : "")
       + (bots.length ? '<details><summary>' + (account.automaticTools ? "Manage group access and restrictions" : "Grant Bot tool access")
@@ -1188,7 +1228,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     for (const button of accounts.querySelectorAll<HTMLButtonElement>("[data-disconnect]")) button.onclick = async () => {
       button.disabled = true;
       try {
-        const nativeGitHub = button.closest<HTMLElement>("[data-toolkit]")?.dataset.toolkit?.startsWith("github_native_");
+        const nativeGitHub = button.closest<HTMLElement>("[data-toolkit]")?.dataset.toolkit?.startsWith("github_native");
         let unconfirmed = false;
         try { await api("/api/connections/" + segment(button.dataset.disconnect!), undefined, "DELETE"); }
         catch (error) {

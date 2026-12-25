@@ -70,7 +70,7 @@ async function serve() {
       : randomBytes(32).toString("hex");
     const python = process.env.HYPERBOT_PYTHON || (existsSync(".venv/bin/python") ? ".venv/bin/python" : "python3.12");
     const startWorker = (port) => launch(python, "packages/agent-core/worker/worker.py", {
-      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined,
+      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined, HYPERBOT_GITHUB_KEY_FILE: undefined,
       HYPERBOT_WORKER_PORT: port, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_API_TOKEN: "", HYPERBOT_COMPOSIO_API_KEY: "",
     });
     let recoveries = 0;
@@ -118,7 +118,8 @@ async function serve() {
     if (migrationStatus !== 0) throw new Error(`Hyperbot database migration failed (${migrationStatus}).`);
     const workerUrl = await startReadyWorker("0", shutdown.signal);
     server = launch(process.execPath, serverFile, { ...serverEnv, HYPERBOT_WORKER_URL: workerUrl,
-      HYPERBOT_LOCAL_COMPOSIO_FILE: localKeyPath });
+      HYPERBOT_LOCAL_COMPOSIO_FILE: localKeyPath,
+      HYPERBOT_GITHUB_KEY_FILE: process.env.HYPERBOT_GITHUB_KEY_FILE || (localOperator ? join(directory, "github.key") : undefined) });
     const baseUrl = await ready(server, "Hyperbot API", shutdown.signal);
     const client = new HyperbotClient(baseUrl, token);
     // Initialize only fresh local installations. Never change an existing owner's choice.
@@ -141,7 +142,7 @@ async function serve() {
     chat = launch(process.execPath, chatMain, {
       HYPERBOT_API_URL: baseUrl,
       HYPERBOT_CHAT_TOOL_PRESET: resolve(process.env.HYPERBOT_PROFILE) === defaultProfile ? "full-local" : "",
-      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined,
+      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined, HYPERBOT_GITHUB_KEY_FILE: undefined,
       HYPERBOT_CHAT_CREDENTIAL: chatCreds.credential,
       HYPERBOT_CHAT_LOCAL_KEY_PATH: localKeyPath,
       HYPERBOT_COMPOSIO_API_KEY: "",
@@ -165,6 +166,7 @@ async function serve() {
     console.log("Plugins: web search + webpage fetch, PowerPoint; Computer Shell when a desktop is configured.");
     console.log("Sandbox: local_bash (OS-confined host commands) is on; Docker sandbox tools also load when image hyperbot-sandbox:python3.12 is present.");
     console.log("Desktop: set HYPERBOT_DESKTOP_IMAGE for persistent Bot computers (enables computer_shell).");
+    if (localOperator || process.env.HYPERBOT_GITHUB_KEY_FILE) console.log("Connected apps: choose GitHub CLI to sign in with GitHub.");
     if (process.env.HYPERBOT_GITHUB_ACCOUNTS_FILE) console.log("Connected apps: find your native GitHub account in Chat.");
     else if (!existsSync(localKeyPath) && !process.env.HYPERBOT_COMPOSIO_API_KEY) console.log(localKeyPath
       ? "Connected apps: add a Composio project key in Chat."

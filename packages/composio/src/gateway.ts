@@ -7,19 +7,23 @@ import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
 import { actionTools, matchTools } from "./actions.js";
+import { GitHubDevice } from "./github-device.js";
+import { validGitHubInput } from "./github-operations.js";
 import { githubAccounts, type NativeGitHub } from "./native-github.js";
 import { githubLookups, listRepositories, repositoryPage } from "./github.js";
 import { safeUpstreamReason, thrownErrorDetail } from "./upstream-error.js";
 import type { AccountRecord, GrantRecord } from "@hyperbot/persistence/connections";
 
 // Exact operations only. GET_OR_CREATE and other unknown slugs still require approval.
+const nativeName = /^github_native(?:_|$)/;
 const githubReads = new Set(githubLookups.map(tool => tool.name));
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, configured, external, localKey, githubFile }: {
+export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, configured, external, localKey, githubFile, githubKey, githubClientId }: {
+  githubKey?: string; githubClientId?: string;
   githubFile?: string; localKey?: string; policy?: string; publicUrl?: string; webhookSecret?: string; configured: boolean; external: ReadonlySet<string>;
 }): HyperbotPlugin {
   const { gateway } = connectorServices;
@@ -29,7 +33,8 @@ export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, config
     const transport = host.get(connectorTransport);
     const native = githubAccounts(githubFile);
     const remote = !!(transport || policy || configured || localKey);
-    if (!remote && !native.size) return host.provide(gateway, null);
+    const device = githubKey ? new GitHubDevice(host.require(store), githubKey, githubClientId) : undefined;
+    if (!remote && !native.size && !device) return host.provide(gateway, null);
     if (!publicUrl || (remote && !localKey && (!transport || (!policy && !transport.listToolkits)))) {
       throw new Error("Configure the Hyperbot public URL and a Composio credential or connector transport with a toolkit policy");
     }
@@ -56,12 +61,12 @@ export function composioGatewayPlugin({ policy, publicUrl, webhookSecret, config
       const resolve = () => {
         try { return load(); } catch { return current = undefined; }
       };
-      return host.provide(gateway, new ComposioProvider(host.require(store), resolve, new Map(), url, webhookSecret, undefined, true, native));
+      return host.provide(gateway, new ComposioProvider(host.require(store), resolve, new Map(), url, webhookSecret, undefined, true, native, device));
     }
     const owner = host.provider(connectorTransport);
     const revision = owner && external.has(owner.id) ? [owner.id, owner.version] : undefined;
     host.provide(gateway, new ComposioProvider(host.require(store), transport ?? (() => undefined), policy ? readConnectorPolicy(policy) : new Map(),
-      url, webhookSecret, revision, !policy, native));
+      url, webhookSecret, revision, !policy, native, device));
   } };
 }
 
@@ -131,12 +136,16 @@ export function readConnectorPolicy(input: string): ConnectorPolicy {
 }
 
 export class ComposioProvider implements ConnectorGateway {
+  private readonly native: ReadonlyMap<string, NativeGitHub | GitHubDevice>;
   private readonly transportIdentity: readonly string[] | undefined;
 
   constructor(private store: RuntimeStore, private source: ConnectorTransport | (() => ConnectorTransport | undefined), readonly policy: ConnectorPolicy,
               readonly publicUrl: URL, readonly webhookSecret?: string, pluginIdentity?: readonly string[], private readonly discovery = false,
-              private readonly native: ReadonlyMap<string, NativeGitHub> = new Map()) {
-    if ([...policy.keys()].some(slug => slug.startsWith("github_native_"))) throw Error("Reserved native GitHub toolkit name");
+              native: ReadonlyMap<string, NativeGitHub> = new Map(), readonly deviceLogin?: GitHubDevice) {
+    const apps = new Map<string, NativeGitHub | GitHubDevice>(native);
+    if (deviceLogin) apps.set(deviceLogin.catalog.slug, deviceLogin);
+    this.native = apps;
+    if ([...policy.keys()].some(slug => nativeName.test(slug))) throw Error("Reserved native GitHub toolkit name");
     const transport = source;
     const identity = [...pluginIdentity ?? []];
     if ("id" in transport && typeof transport.id === "string" && "version" in transport && typeof transport.version === "string") {
@@ -165,7 +174,7 @@ export class ComposioProvider implements ConnectorGateway {
     if (!this.remoteConfigured) return local;
     try {
       const remote = await this.remoteToolkits({ fresh: options?.fresh });
-      return [...local, ...remote.filter(item => !item.slug.startsWith("github_native_"))];
+      return [...local, ...remote.filter(item => !nativeName.test(item.slug))];
     } catch (error) {
       if (!local.length) throw error;
       return local;
@@ -194,7 +203,7 @@ export class ComposioProvider implements ConnectorGateway {
   async toolkitTools(account: AccountRecord): Promise<string[]> {
     if (!this.acceptsToolkitAuth(account.toolkit, account.authConfigId)) return [];
     const app = this.native.get(account.toolkit);
-    if (app) return app.ownedBy(account.userId) ? [app.definition.name] : [];
+    if (app) return app.ownedBy(account.userId) ? app.definitions.map(d => d.name) : [];
     const explicit = this.policy.get(account.toolkit);
     if (explicit) return Object.keys(explicit.tools);
     return this.discovery ? await this.transport.listToolkitTools?.(account.toolkit, account.authConfigId) ?? [] : [];
@@ -202,13 +211,13 @@ export class ComposioProvider implements ConnectorGateway {
 
   async resolveToolkitAuth(toolkit: string, userId?: string): Promise<string | undefined> {
     const app = this.native.get(toolkit);
-    if (toolkit.startsWith("github_native_")) return app?.ownedBy(userId) ? app.authConfigId : undefined;
+    if (nativeName.test(toolkit)) return app?.ownedBy(userId) ? app.authConfigId : undefined;
     if (!this.remoteConfigured) return;
     return this.policy.get(toolkit)?.authConfigId ?? (this.discovery ? this.transport.resolveToolkitAuth?.(toolkit) : undefined);
   }
 
   acceptsToolkitAuth(toolkit: string, authConfigId: string): boolean {
-    if (toolkit.startsWith("github_native_")) return this.native.get(toolkit)?.authConfigId === authConfigId;
+    if (nativeName.test(toolkit)) return this.native.get(toolkit)?.authConfigId === authConfigId;
     if (!this.remoteConfigured || authConfigId.startsWith("local:github:")) return false;
     const explicit = this.policy.get(toolkit);
     return explicit ? explicit.authConfigId === authConfigId : this.discovery;
@@ -216,14 +225,17 @@ export class ComposioProvider implements ConnectorGateway {
 
   readTools(toolkit: string): string[] {
     const app = this.native.get(toolkit);
-    if (app) return [app.definition.name];
+    if (app) return app.definitions.filter(d => d.effect === "read").map(d => d.name);
     const policy = this.policy.get(toolkit);
     const candidates = policy ? Object.keys(policy.tools) : toolkit === "github" ? [...githubReads] : [];
     return candidates.filter(tool => this.effect(toolkit, tool) === "read");
   }
 
   private effect(toolkit: string, tool: string): "read" | "write" | undefined {
-    if (toolkit.startsWith("github_native_")) return this.native.get(toolkit)?.definition.name === tool ? "read" : undefined;
+    if (nativeName.test(toolkit)) {
+      const effect = this.native.get(toolkit)?.definitions.find(d => d.name === tool)?.effect;
+      return effect === "read" || effect === "write" ? effect : undefined;
+    }
     if (!this.remoteConfigured) return;
     const explicit = this.policy.get(toolkit);
     if (explicit) return Object.hasOwn(explicit.tools, tool) ? explicit.tools[tool] : undefined;
@@ -248,7 +260,7 @@ export class ComposioProvider implements ConnectorGateway {
       const link = this.connected(scope, toolkit, active);
       if (!link) continue;
       const app = this.native.get(toolkit);
-      const offers = app ? [app.definition].filter(d => !link.manual.has(d.name)) : actionTools(toolkit);
+      const offers = app ? app.definitions.filter(d => !link.manual.has(d.name)) : actionTools(toolkit);
       if (toolkit === "github") offers.push(...githubLookups.filter(tool => !link.manual.has(tool.name)
         || link.superseded.has(tool.name)));
       for (const definition of offers) tools.push({ binding: link.binding,
@@ -301,7 +313,7 @@ export class ComposioProvider implements ConnectorGateway {
     if (this.discovery && !(await this.toolkitTools(account)).includes(slug)) return undefined;
     const app = this.native.get(account.toolkit);
     if (app && !app.ownedBy(account.userId)) return;
-    const tool = app ? { ...app.definition, toolkit: app.catalog.slug } : await this.transport.loadTool(slug);
+    const tool = app ? { ...app.definitions.find(d => d.name === slug)!, toolkit: app.catalog.slug } : await this.transport.loadTool(slug);
     if (tool.toolkit !== account.toolkit || tool.parameters.type !== "object") return undefined;
     const schema = structuredClone(tool.parameters);
     const properties = isObject(schema.properties) ? schema.properties : {};
@@ -363,6 +375,12 @@ export class ComposioProvider implements ConnectorGateway {
   validateWrite(tool: BoundTool, input: Readonly<Record<string, unknown>>, scope: ToolScope) {
     if (!tool.binding.startsWith("connected:")) return true;
     const toolkit = this.store.connections.account(tool.binding.slice("connected:".length))?.toolkit;
+    if (toolkit === "github_native") {
+      const link = this.connected(scope, toolkit);
+      const name = tool.definition.name;
+      return link?.binding === tool.binding && !link.manual.has(name) && this.effect(toolkit, name) === "write"
+        && validGitHubInput(name, input);
+    }
     const slug = input.slug;
     if (!toolkit || typeof slug !== "string" || !slug.startsWith(toolkit.toUpperCase() + "_")
       || tool.definition.name !== "use_" + toolkit + "_tool" || !isObject(input.arguments)) return false;
@@ -388,7 +406,7 @@ export class ComposioProvider implements ConnectorGateway {
     if (!toolkit) throw new Error("Connected account unavailable");
     const [find, use, read] = actionTools(toolkit);
     const app = this.native.get(toolkit);
-    const direct = app?.definition ?? (toolkit === "github" ? githubLookups.find(d => d.name === tool.definition.name) : undefined);
+    const direct = app?.definitions.find(d => d.name === tool.definition.name) ?? (toolkit === "github" ? githubLookups.find(d => d.name === tool.definition.name) : undefined);
     const definition = direct ?? [find, use, read].find(d => d.name === tool.definition.name);
     const slug = direct?.name ?? String(input.slug ?? "");
     const load = () => {
@@ -404,7 +422,8 @@ export class ComposioProvider implements ConnectorGateway {
       || this.executionVersion(definition.version) !== tool.definition.version
       || !new Ajv({ strict: false }).validate(definition.parameters, input)) throw new Error("Connected tool unavailable");
     const { account, manual } = link;
-    if (app) return async () => ({ content: await app.read(account, slug, input, context.signal, () => !!load()) });
+    if (app && !direct) throw new Error("Connected tool unavailable");
+    if (app) return async () => ({ content: await app.execute(account, slug, input, context.signal, () => !!load()) });
     const transport = this.transport;
     const allowed = () => !!load() && this.transport === transport;
     if (!direct) {
@@ -459,7 +478,7 @@ export class ComposioProvider implements ConnectorGateway {
 
   private async resultText(...args: Parameters<ConnectorTransport["execute"]>) {
     const app = this.native.get(args[0].toolkit);
-    if (app) return app.read(...args);
+    if (app) return app.execute(...args);
     try {
       const transport = this.transport;
       const data = await transport.execute(args[0], args[1], args[2], args[3],

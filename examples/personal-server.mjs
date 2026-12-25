@@ -29,7 +29,7 @@ async function serve() {
     const workerToken = randomBytes(32).toString("hex");
     const python = process.env.HYPERBOT_PYTHON || (existsSync(".venv/bin/python") ? ".venv/bin/python" : "python3.12");
     const startWorker = (port) => launch(python, "packages/agent-core/worker/worker.py", {
-      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined,
+      HYPERBOT_GITHUB_ACCOUNTS_FILE: undefined, HYPERBOT_GITHUB_KEY_FILE: undefined,
       HYPERBOT_WORKER_PORT: port, HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_API_TOKEN: "",
     });
     let recoveries = 0;

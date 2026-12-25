@@ -125,7 +125,7 @@ test("App signs a repository-scoped read, refreshes tokens and never follows red
     assert.equal(url, "https://api.github.com/repos/acme/private/contents/docs/a%20b.md?ref=dev%2Ftest");
     return Response.json(status === 200 ? [{ path: "README.md", type: "file", download_url: "secret" }] : { message: "secret" }, { status, headers });
   });
-  const read = (input = parameters) => app.read(account, name, input, new AbortController().signal, () => allowed);
+  const read = (input = parameters) => app.execute(account, name, input, new AbortController().signal, () => allowed);
   await assert.rejects(read({ ...parameters, repository: "acme/no" }));
   for (const path of ["../admin", "%2e%2e/foo", "/absolute", "a\\b"]) assert.match(await read({ ...parameters, path }), /Invalid relative/);
   assert.equal(calls, 0);
@@ -196,7 +196,7 @@ test("native routing uses fixed GitHub read endpoints and does not fall back to 
     path = url;
     return Response.json({ private: true, number: 7, title: "title", permissions: { pull: true } });
   });
-  const read = operation => app.read(account, name, { repository, operation, number: 7, page: 2 },
+  const read = operation => app.execute(account, name, { repository, operation, number: 7, page: 2 },
     new AbortController().signal, () => allowed);
   for (const [operation, route] of Object.entries({ metadata: "", issue: "/issues/7", issues: "/issues?per_page=10&page=2&state=all",
     comments: "/issues/7/comments?per_page=10&page=2", pull_request: "/pulls/7", pull_files: "/pulls/7/files?per_page=10&page=2",
