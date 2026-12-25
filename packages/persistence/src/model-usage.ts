@@ -44,6 +44,37 @@ function capWindow(period: "day" | "week" | "month", now: number) {
   return { start, end: start + (period === "week" ? 7 : 1) * 86_400_000 };
 }
 
+function emptyCounts(): UsageCounts {
+  return { calls: 0, measuredCalls: 0, unknownCalls: 0, unreportedCalls: 0, deniedCalls: 0, cachedInputTokens: 0, inputTokens: 0, outputTokens: 0 };
+}
+
+function addCounts(target: UsageCounts, src: UsageCounts): void {
+  target.calls += src.calls;
+  target.measuredCalls += src.measuredCalls;
+  target.unknownCalls += src.unknownCalls;
+  target.unreportedCalls += src.unreportedCalls;
+  target.deniedCalls += src.deniedCalls;
+  target.cachedInputTokens = target.cachedInputTokens == null || src.cachedInputTokens == null
+    ? null : target.cachedInputTokens + src.cachedInputTokens;
+  target.inputTokens += src.inputTokens;
+  target.outputTokens += src.outputTokens;
+}
+
+function compareKeys(a: string | null, b: string | null): number {
+  return a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1;
+}
+
+function classifyModelFailure(call: { denied: number; status: string | null; reason: string | null } | undefined): Run["lastModelFailure"] | undefined {
+  if (!call || call.denied || typeof call.reason !== "string") return undefined;
+  if (call.reason === "output_truncated" && (call.status === "known" || call.status === "unknown")) return call.reason;
+  if (call.status !== "unknown") return undefined;
+  switch (call.reason) {
+    case "model_http_401": case "model_http_402": case "model_http_403": case "model_http_429":
+    case "model_context_overflow": case "model_timeout": case "model_transport": return call.reason;
+    default: return /^model_http_5[0-9]{2}$/.test(call.reason) ? "model_http_5xx" : undefined;
+  }
+}
+
 function validModelUsageLimit(limit: ModelUsageLimit): boolean {
   return !!limit && ["server", "bot", "model", "user"].includes(limit.scope) && ["attempt", "task", "day", "week", "month"].includes(limit.period)
     && (limit.calls !== undefined || limit.tokens !== undefined) && positive(limit.calls) && positive(limit.tokens);
@@ -62,16 +93,35 @@ export class ModelUsageStore {
       FROM agent_model_calls c JOIN runs r ON r.id = c.run_id AND c.attempt = r.execution_attempt
       WHERE c.run_id = ? AND c.attempt = ? AND c.purpose = 'agent' AND r.owner_id = ? AND r.application_id IS ?
       ORDER BY c.rowid DESC LIMIT 1`, run.id, run.attempt ?? 0, principal.userId, principal.appId);
-    if (!call || call.denied || typeof call.reason !== "string") return run;
-    if (call.reason === "output_truncated" && (call.status === "known" || call.status === "unknown")) {
-      return { ...run, lastModelFailure: call.reason };
+    const failure = classifyModelFailure(call);
+    return failure ? { ...run, lastModelFailure: failure } : run;
+  }
+
+  withFailuresBatch(runs: readonly Pick<Run, "id" | "state" | "error" | "attempt">[], principal?: Principal): Map<string, NonNullable<Run["lastModelFailure"]>> {
+    const result = new Map<string, NonNullable<Run["lastModelFailure"]>>();
+    if (!principal) return result;
+    const eligible = runs.filter((run) => run.state === "failed" && run.error === "execution_failed");
+    if (!eligible.length) return result;
+    const rows = this.db.all<{ runId: string; call: string | null }>(`
+      SELECT r.id AS runId,
+        (SELECT json_object(
+          'denied', c.denied,
+          'status', CASE WHEN json_valid(c.usage) THEN json_extract(c.usage, '$.status') END,
+          'reason', CASE WHEN json_valid(c.usage) THEN json_extract(c.usage, '$.reason') END
+        ) FROM agent_model_calls c
+          WHERE c.run_id = r.id AND c.attempt = r.execution_attempt AND c.purpose = 'agent'
+          ORDER BY c.rowid DESC LIMIT 1) AS call
+      FROM json_each(?) j
+      CROSS JOIN runs r ON r.id = json_extract(j.value, '$.id')
+        AND r.execution_attempt = json_extract(j.value, '$.attempt')
+        AND r.owner_id = ? AND r.application_id IS ?
+    `, JSON.stringify(eligible.map(({ id, attempt }) => ({ id, attempt: attempt ?? 0 }))), principal.userId, principal.appId);
+    for (const row of rows) {
+      if (!row.call) continue;
+      const failure = classifyModelFailure(JSON.parse(row.call) as { denied: number; status: string | null; reason: string | null });
+      if (failure) result.set(row.runId, failure);
     }
-    if (call.status !== "unknown") return run;
-    switch (call.reason) {
-      case "model_http_401": case "model_http_402": case "model_http_403": case "model_http_429":
-      case "model_context_overflow": case "model_timeout": case "model_transport": return { ...run, lastModelFailure: call.reason };
-      default: return /^model_http_5[0-9]{2}$/.test(call.reason) ? { ...run, lastModelFailure: "model_http_5xx" } : run;
-    }
+    return result;
   }
 
   admit(scope: ModelUsageScope, executionId: string, callId: string, now = Date.now(),
@@ -222,13 +272,31 @@ export class ModelUsageStore {
   }
 
   private summarize(sql: string, params: (string | number | null)[], groupBy?: UsageDimension, series?: "day"): UsageReport {
+    if (series) {
+      const daily = this.db.all<NonNullable<UsageReport["series"]>[number]>(
+        `SELECT ${dimensions.day} AS day, ${groupBy ? dimensions[groupBy] : "NULL"} AS key, ${counters}
+         ${sql} GROUP BY day, key ORDER BY day, key`, ...params);
+      const totals = emptyCounts();
+      const byKey = groupBy ? new Map<string | null, UsageReport["buckets"][number]>() : undefined;
+      for (const row of daily) {
+        addCounts(totals, row);
+        if (byKey) {
+          let bucket = byKey.get(row.key);
+          if (!bucket) { bucket = { key: row.key, ...emptyCounts() }; byKey.set(row.key, bucket); }
+          addCounts(bucket, row);
+        }
+      }
+      const buckets = byKey ? [...byKey.values()].sort((a, b) => compareKeys(a.key, b.key)) : [];
+      return { totals, buckets, series: daily };
+    }
+    if (groupBy) {
+      const buckets = this.db.all<UsageReport["buckets"][number]>(`SELECT ${dimensions[groupBy]} AS key, ${counters}
+        ${sql} GROUP BY key ORDER BY key`, ...params);
+      const totals = emptyCounts();
+      for (const bucket of buckets) addCounts(totals, bucket);
+      return { totals, buckets };
+    }
     const totals = this.db.get<UsageCounts>(`SELECT ${counters} ${sql}`, ...params)!;
-    const buckets = groupBy ? this.db.all<UsageReport["buckets"][number]>(`SELECT ${dimensions[groupBy]} AS key, ${counters}
-      ${sql} GROUP BY key ORDER BY key`, ...params) : [];
-    if (!series) return { totals, buckets };
-    const daily = this.db.all<NonNullable<UsageReport["series"]>[number]>(
-      `SELECT ${dimensions.day} AS day, ${groupBy ? dimensions[groupBy] : "NULL"} AS key, ${counters}
-       ${sql} GROUP BY day, key ORDER BY day, key`, ...params);
-    return { totals, buckets, series: daily };
+    return { totals, buckets: [] };
   }
 }

@@ -207,15 +207,8 @@ export function createApi(options: Options) {
     if (!principal.scopes.includes("bots") || !store.ownsBot(id, principal.userId)) return issue(reply, 404, "bot_not_found");
     const conversations = store.listConversations(id, principal.userId, principal.appId);
     const previews = store.conversations.privatePreviews(conversations.map(({ id }) => id), principal.userId, principal.appId);
-    const groups: AutomationDestinations["groups"] = [];
-    if (principal.scopes.includes("groups") && features.enabled("group-chat")) {
-      for (const group of store.groups.list(principal.userId)) {
-        if (!store.canConfigureAutomation(principal, id, { groupId: group.id })) continue;
-        const handoffBots = features.enabled("bot-handoff") ? store.groups.members(group.id).filter(({ kind, id: memberId }) =>
-          kind === "bot" && memberId !== id && store.canConfigureAutomation(principal, id, { groupId: group.id, handoffBotId: memberId })) : [];
-        groups.push({ ...group, handoffBots });
-      }
-    }
+    const groups: AutomationDestinations["groups"] = principal.scopes.includes("groups")
+      ? store.automationDestinationGroups(principal, id) : [];
     return { conversations: conversations.map((conversation) => ({ ...conversation, preview: previews.get(conversation.id) ?? null })), groups };
   });
   app.get("/v1/health", async ({ principal }, reply) =>
