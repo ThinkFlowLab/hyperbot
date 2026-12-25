@@ -1716,22 +1716,23 @@ function botOnboarding(current: Thread) {
   const locale = navigator.languages?.[0] ?? navigator.language;
   const copy = onboardingCopy(locale);
   const owner = overview.user.kind === "service" ? "" : overview.user.name;
-  const letters = ["A", "B", "C", "D"];
-  const options = onboardingOptions(current.name, connectedApps, locale).map(({ label }, index) =>
+  const letters = ["A", "B", "C", "D", "E"];
+  const suggestions = onboardingOptions(current.name, connectedApps, locale);
+  const options = suggestions.map(({ label }, index) =>
     '<button type="button" class="onboarding-option" data-cmd="onboarding-choice" data-id="' + index + '">'
     + '<span class="onboarding-letter" aria-hidden="true">' + letters[index] + '</span><span>' + h(label) + '</span></button>').join("");
   return '<div class="onboarding" data-onboarding="' + h(current.id) + '">'
     + '<div class="line answer">' + threadAvatar(current) + '<div>'
     + '<div class="byline"><strong>' + h(current.name) + '</strong></div>'
     + '<div class="message-text" data-onboarding-greeting>' + h(copy.greeting(owner, current.name)) + '</div></div></div>'
-    + '<section class="onboarding-card draft-starters" aria-label="' + h(copy.prompt) + '">'
+    + '<section class="onboarding-card" aria-label="' + h(copy.prompt) + '">'
     + '<p class="onboarding-prompt">' + h(copy.prompt) + '</p>'
     + options
     + '<form class="onboarding-other" data-onboarding-other>'
-    + '<span class="onboarding-letter" aria-hidden="true">E</span>'
+    + '<span class="onboarding-letter" aria-hidden="true">' + letters[suggestions.length] + '</span>'
     + '<input name="other" maxlength="' + hostExecutionInputLimit + '" autocomplete="off" aria-label="' + h(copy.somethingElse) + '"'
     + ' placeholder="' + h(copy.somethingElse + " · " + copy.placeholder) + '" value="' + h(onboardingDrafts.get(current.id) ?? "") + '">'
-    + '<button type="submit">' + h(copy.send) + '</button>'
+    + '<button type="submit" class="onboarding-send"' + ((onboardingDrafts.get(current.id) ?? "").trim() ? "" : " disabled") + '>' + h(copy.send) + '</button>'
     + '</form></section></div>';
 }
 
@@ -3222,6 +3223,8 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("input", (event) => {
   if (event.target instanceof HTMLInputElement && event.target.name === "other" && event.target.form?.matches("[data-onboarding-other]") && thread) {
     onboardingDrafts.set(thread.id, event.target.value);
+    const send = event.target.form?.querySelector<HTMLButtonElement>("button[type=submit]");
+    if (send) send.disabled = !event.target.value.trim();
   }
 });
 document.addEventListener("submit", (event) => {
