@@ -308,3 +308,105 @@ test("initial load defers modal/sheet JS modules until opened and thread switche
   await page.locator("#sheet[open]").waitFor();
   assert.equal(loadedJs.has("/settings.js"), true, "expected /settings.js to load on demand when opening Bot settings");
 });
+
+test("group chat incrementally patches .room-turn nodes, highlights new mentions, and caches completed group artifacts & inspector data", { timeout: 45_000 }, async (t) => {
+  const token = "perf-r3-token";
+  const accessKey = "perf-r3-key";
+  const store = new Store(":memory:");
+
+  const base = createApi({
+    store,
+    token,
+    memories: store,
+    retriever: new KeywordMemories(),
+    compressor: new RecentTurns(),
+    logger: false,
+    runtime: {
+      async execute(request, target) {
+        if (request.input.includes("Second group")) {
+          target?.onOutput?.("Working with @Beta...");
+          await new Promise((r) => setTimeout(r, 20));
+          return { protocol: 1, runId: request.runId, output: "Done coordinating with @Beta." };
+        }
+        return { protocol: 1, runId: request.runId, output: "Initial group reply for @Beta." };
+      },
+    },
+  });
+  t.after(() => base.close());
+  const baseUrl = await base.listen({ port: 0, host: "127.0.0.1" });
+  const sdk = new HyperbotClient(baseUrl, token);
+  const botA = await sdk.createBot("Alpha", "Be helpful.");
+  const botB = await sdk.createBot("Beta", "Be helpful.");
+  const group = await sdk.createGroup("Group R3");
+  await sdk.addGroupMember(group.id, "bot", botA.id);
+  await sdk.addGroupMember(group.id, "bot", botB.id);
+  const seeded = await sdk.postGroupMessage(group.id, { input: "@Alpha First group turn", mentionedBotIds: [botA.id] }, "r3-g-1");
+  const seededRunId = seeded.runs[0].id;
+  while (!["succeeded", "failed"].includes((await sdk.getRun(seededRunId)).state)) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  t.after(() => chat.close());
+  const website = await chat.listen({ port: 0, host: "127.0.0.1" });
+
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, locale: "en-US" });
+  page.setDefaultTimeout(10_000);
+
+  await page.goto(website);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#nav-items button", { hasText: "Group R3" }).click();
+  await page.locator("#chat-log article.room-turn[data-room-turn]").nth(1).waitFor();
+  await page.waitForTimeout(150);
+
+  // Tag first .room-turn DOM node and verify incremental patching preserves it across a new streamed group turn
+  await page.evaluate(() => {
+    const first = document.querySelector("#chat-log article.room-turn[data-room-turn]");
+    if (!first) throw new Error("missing first room-turn");
+    window.__firstRoomTurnEl = first;
+    window.__firstRoomTurnId = first.dataset.roomTurn;
+  });
+
+  await sdk.postGroupMessage(group.id, { input: "@Alpha Second group turn", mentionedBotIds: [botA.id] }, "r3-g-2");
+  await page.locator("#chat-log article.room-turn").last().locator(".message-text.markdown").filter({ hasText: "Done coordinating with @Beta." }).waitFor();
+  await page.waitForTimeout(150);
+
+  const groupCheck = await page.evaluate(() => {
+    const first = document.querySelector(`#chat-log article.room-turn[data-room-turn="${window.__firstRoomTurnId}"]`);
+    const last = document.querySelector("#chat-log article.room-turn:last-of-type");
+    const mentionSpan = last?.querySelector(".message-text.markdown .mentioned");
+    return {
+      preserved: first !== null && first === window.__firstRoomTurnEl,
+      mentionText: mentionSpan?.textContent ?? null,
+    };
+  });
+  assert.equal(groupCheck.preserved, true, "expected unchanged .room-turn DOM node to be preserved during group streaming/updates");
+  assert.equal(groupCheck.mentionText, "@Beta", "expected @Beta mention to be highlighted in newly added group reply");
+
+  // Switch away to Alpha (primes inspector cache) -> Group R3 -> Alpha and verify cached group artifacts & inspector endpoints are not refetched
+  await page.locator("#nav-items button", { hasText: "Alpha" }).first().click();
+  await page.getByRole("heading", { name: "Alpha", exact: true, level: 1 }).waitFor();
+  await page.waitForTimeout(150);
+
+  const requests = [];
+  page.on("request", (req) => {
+    const u = new URL(req.url());
+    if (u.pathname.startsWith("/api/")) requests.push(u.pathname);
+  });
+
+  await page.locator("#nav-items button", { hasText: "Group R3" }).click();
+  await page.locator("#chat-log article.room-turn").nth(3).waitFor();
+  await page.waitForTimeout(150);
+
+  await page.locator("#nav-items button", { hasText: "Alpha" }).first().click();
+  await page.getByRole("heading", { name: "Alpha", exact: true, level: 1 }).waitFor();
+  await page.waitForTimeout(150);
+
+  assert.equal(requests.filter((p) => p === `/api/runs/${seededRunId}/artifacts`).length, 0,
+    "expected completed group run artifacts to be served from cache on switch back");
+  assert.equal(requests.filter((p) => p === `/api/bots/${botA.id}/recent-work`).length, 0,
+    "expected inspector recent-work to be served from short-TTL cache on switch back");
+});
