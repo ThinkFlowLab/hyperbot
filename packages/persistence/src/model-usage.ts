@@ -96,7 +96,7 @@ export class ModelUsageStore {
     const denied = calls >= ceiling || configuredLimitReached
       || limits.some(limit => this.exceeded(scope, limit, now, auxiliary, batching));
     if (auxiliary && denied) return false;
-    this.db.prepare(`INSERT INTO agent_model_calls
+    this.db.cached(`INSERT INTO agent_model_calls
       (run_id, execution_id, call_id, attempt, purpose, model_id, started_at, denied)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...identity, scope.attempt, auxiliary === true ? "reply_opening" : scope.purpose, scope.modelId, now, Number(denied));
     return !denied;
@@ -138,9 +138,9 @@ export class ModelUsageStore {
     const prior = this.db.get<{ usage: string | null }>(`SELECT usage FROM agent_model_calls
       WHERE run_id = ? AND execution_id = ? AND call_id = ? AND denied = 0`, ...identity);
     if (!prior || (prior.usage !== null && !isDeepStrictEqual(JSON.parse(prior.usage), usage))) throw new AgentStateConflict();
-    if (prior.usage === null) this.db.prepare(`UPDATE agent_model_calls SET usage = ?
+    if (prior.usage === null) this.db.cached(`UPDATE agent_model_calls SET usage = ?
       WHERE run_id = ? AND execution_id = ? AND call_id = ?`).run(JSON.stringify(usage), ...identity);
-    if (prior.usage === null) this.db.prepare(`INSERT OR IGNORE INTO step_timing
+    if (prior.usage === null) this.db.cached(`INSERT OR IGNORE INTO step_timing
       SELECT run_id, 'model', execution_id || '/' || call_id, started_at, ? FROM agent_model_calls
       WHERE run_id = ? AND execution_id = ? AND call_id = ?`).run(Date.now(), ...identity);
     return null;

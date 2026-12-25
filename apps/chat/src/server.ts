@@ -101,7 +101,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   // includePreview is a first-prompt label. Sidebar snippets use the latest
   // visible message instead and never forward the rest of the page.
   app.get<Id>("/api/sidebar/bot/:id", async ({ params, localClient: client }) => {
-    const [current] = await client.listConversations(params.id, { includePreview: true });
+    const [current] = await client.listConversations(params.id);
     const last = current && (await client.conversationChat(current.id)).messages.at(-1);
     return { id: last?.id, conversationId: current?.id, text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
   });

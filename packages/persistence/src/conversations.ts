@@ -52,14 +52,14 @@ export class ConversationStore {
         ? this.db.get<Conversation>(`${privateConversations} LIMIT 1`, botId, ownerId, applicationId) : undefined;
       const id = existing?.id ?? randomUUID();
       if (!existing) {
-        this.db.prepare(`INSERT INTO conversations (id, kind, bot_id, owner_id, application_id, workspace_id)
+        this.db.cached(`INSERT INTO conversations (id, kind, bot_id, owner_id, application_id, workspace_id)
           VALUES (?, 'private', ?, ?, ?, (SELECT workspace_id FROM users WHERE id = ?))`)
           .run(id, botId, ownerId, applicationId, ownerId);
         this.addMember(id, "user", ownerId, "owner");
         this.addMember(id, "bot", botId);
       }
       if (key !== undefined) {
-        this.db.prepare(`INSERT INTO conversation_creation_requests (owner_id, bot_id, application_scope, request_key, conversation_id)
+        this.db.cached(`INSERT INTO conversation_creation_requests (owner_id, bot_id, application_scope, request_key, conversation_id)
           VALUES (?, ?, ?, ?, ?)`).run(ownerId, botId, scope, key, id);
       }
       return { id, botId };
@@ -69,10 +69,10 @@ export class ConversationStore {
   createGroup(name: string, ownerId: string): Group {
     return this.db.transaction(() => {
       const id = randomUUID();
-      this.db.prepare(`INSERT INTO conversations (id, kind, name, owner_id, workspace_id)
+      this.db.cached(`INSERT INTO conversations (id, kind, name, owner_id, workspace_id)
         VALUES (?, 'group', ?, ?, (SELECT workspace_id FROM users WHERE id = ?))`).run(id, name, ownerId, ownerId);
       // Established automation and delivery foreign keys still use the group ID.
-      this.db.prepare("INSERT INTO groups (id) VALUES (?)").run(id);
+      this.db.cached("INSERT INTO groups (id) VALUES (?)").run(id);
       this.addMember(id, "user", ownerId, "owner");
       return { id, name, ownerId };
     });
@@ -121,14 +121,14 @@ export class ConversationStore {
   }
 
   addMember(conversationId: string, kind: MemberKind, id: string, role: ConversationMember["role"] = "member"): boolean {
-    return this.db.prepare(`INSERT INTO conversation_members (conversation_id, kind, member_id, role, joined_at)
+    return this.db.cached(`INSERT INTO conversation_members (conversation_id, kind, member_id, role, joined_at)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT (conversation_id, kind, member_id) DO UPDATE SET
       joined_at = excluded.joined_at, left_at = NULL WHERE conversation_members.left_at IS NOT NULL`)
       .run(conversationId, kind, id, role, new Date().toISOString()).changes === 1;
   }
 
   removeMember(conversationId: string, kind: MemberKind, id: string): boolean {
-    return this.db.prepare(`UPDATE conversation_members SET left_at = ?
+    return this.db.cached(`UPDATE conversation_members SET left_at = ?
       WHERE conversation_id = ? AND kind = ? AND member_id = ? AND left_at IS NULL`)
       .run(new Date().toISOString(), conversationId, kind, id).changes === 1;
   }

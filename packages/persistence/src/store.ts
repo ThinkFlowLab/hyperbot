@@ -528,11 +528,17 @@ export class Store implements MemoryStore {
   private messageRuns(conversationId: string, ids: string[]) {
     const linked = ids.length ? this.db.all<Run & { sourceMessageId: string; invitationMessageId: string | null }>(`
       SELECT ${runColumns}, origin_message_id AS sourceMessageId, ${invitationColumn} FROM runs
-      WHERE conversation_id = ? AND origin_message_id IN (${ids.map(() => "?").join(", ")}) ORDER BY rowid
-    `, conversationId, ...ids) : [];
-    return linked.map(({ sourceMessageId, invitationMessageId, ...run }) => ({
-      sourceMessageId, ...(invitationMessageId && { invitationMessageId }), run: this.withTeamProgress(run),
-    }));
+      WHERE conversation_id = ? AND origin_message_id IN (SELECT value FROM json_each(?)) ORDER BY rowid
+    `, conversationId, JSON.stringify(ids)) : [];
+    const groupRunIds = linked.flatMap((run) => run.groupId ? [run.id] : []);
+    const teamProgressByRun = groupRunIds.length ? this.groupTeam.progressBatch(groupRunIds) : undefined;
+    return linked.map(({ sourceMessageId, invitationMessageId, ...run }) => {
+      const teamProgress = teamProgressByRun?.get(run.id);
+      return {
+        sourceMessageId, ...(invitationMessageId && { invitationMessageId }),
+        run: teamProgress ? { ...run, teamProgress } : run,
+      };
+    });
   }
 
   private withTeamProgress(run: Run): Run {
@@ -588,8 +594,8 @@ export class Store implements MemoryStore {
     const ids = roots.map(({ id }) => id);
     const rows = this.db.all<Pick<Subagent, "id" | "name" | "role" | "mode"> & { rootId: string; attempt: number }>(
       `SELECT root_id AS rootId, attempt, child_id AS id, name, role, mode FROM subagent_tasks
-        WHERE root_id IN (${ids.map(() => "?").join(", ")}) ORDER BY rowid`,
-      ...ids);
+        WHERE root_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`,
+      JSON.stringify(ids));
     if (!rows.length) return byRoot;
     const wanted = new Set(roots.map((r) => `${r.id}\0${r.attempt ?? 0}`));
     for (const { rootId, attempt, ...task } of rows) {
@@ -1120,8 +1126,8 @@ export class Store implements MemoryStore {
     const outcomes = this.db.all<Pick<Run, "id" | "state" | "error" | "attempt"> & { replyDeliveryStatus: ReplyDeliveryStatus | null }>(`
       SELECT id, ${projectedState} AS state, error, execution_attempt AS attempt, ${automationReplyStatus} AS replyDeliveryStatus
       FROM runs
-      WHERE id IN (${runIds.map(() => "?").join(", ")}) AND ${visibleRunFilter}
-    `, ...runIds, ...visibility(principal));
+      WHERE id IN (SELECT value FROM json_each(?)) AND ${visibleRunFilter}
+    `, JSON.stringify(runIds), ...visibility(principal));
     const byId = new Map(outcomes.map((outcome) => [outcome.id, outcome]));
     return entries.map((entry) => {
       if (!entry.runId) return entry;
