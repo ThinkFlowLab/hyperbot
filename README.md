@@ -88,7 +88,7 @@ In **New Bot**, choose **Runtime → Local harness** to run an [installed CLI](d
 
 In **New Bot**, the bundled full-local Chat preselects `web_search`, `fetch_webpage`, `ask_user` and `save_text_artifact` when available. Clear any unwanted tools before creating the Bot, or change them in **Settings → Tools** later. Restarting keeps existing grants and revocations. Other Chat profiles leave the choices unchecked. The personal launcher grants its new Assistant question, file and scheduling tools when available. The full-local `local_bash` tool stays offline even when Docker networking is enabled. If a proxy maps public domains to non-public IPs, `fetch_webpage` reports `non_public_resolution`. Check the host's DNS configuration or [configure a trusted proxy](docs/extensions.md#native-web-research) before retrying.
 
-Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. To allow downloads from a trusted deployment, [enable Docker sandbox networking](docs/sandbox.md#enable-networking-on-a-trusted-deployment). Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
+Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. Docker tasks use [bridge networking](docs/sandbox.md#docker-sandbox-networking) by default. Set `HYPERBOT_SANDBOX_NETWORK=none` for offline tasks. Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
 
 Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The plugin requires Linux bubblewrap or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.
 

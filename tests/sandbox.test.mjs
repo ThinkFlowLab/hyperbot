@@ -69,7 +69,7 @@ printf '%s\n' 'sha256:${"a".repeat(64)}'
   }
 });
 
-test("only the server can enable Docker bridge networking for sandbox tools", async t => {
+test("Docker sandbox tools default to bridge and only the server can override networking", async t => {
   const dir = await testDirectory(t, "sandbox-network-");
   const cli = join(dir, "docker");
   await writeFile(cli, `#!/bin/sh
@@ -82,26 +82,27 @@ esac
   const options = { database: ":memory:", profile: "application", worker: { url: "http://127.0.0.1:1", token: "fixture" } };
   const open = network => activateHyperbotProfile({ ...options,
     env: { HYPERBOT_DOCKER_COMMAND: cli, HYPERBOT_SANDBOX_NETWORK: network } });
-  const bindings = new Set();
-  for (const network of [undefined, "none", "bridge"]) {
+  const bindings = new Map();
+  for (const [network, expected] of [[undefined, "bridge"], ["none", "none"], ["bridge", "bridge"]]) {
     const { host } = await open(network);
     try {
       const scoped = host.collect(toolServices.scoped).find(({ owner }) => owner.id === "task-sandbox-tools").value;
       const offers = scoped.definitions(scope);
-      bindings.add(offers[0].binding);
+      bindings.set(network, offers[0].binding);
       const file = host.collect(toolServices.registered).find(({ owner }) => owner.id === "task-sandbox-tools").value;
       for (const tool of [...offers.map(o => o.definition), ...file.definitions()]) {
-        assert.match(tool.description, network === "bridge" ? /Networking is enabled/ : /Networking is unavailable/);
+        assert.match(tool.description, expected === "bridge" ? /Networking is enabled/ : /Networking is unavailable/);
         assert.equal(tool.parameters.properties.network, undefined);
       }
       const result = await scoped.execute(offers[0], { code: "pass", network: "host" }, scope);
       assert.equal(JSON.parse(result.content).exitCode, 0);
       const args = (await readFile(join(dir, "args"), "utf8")).split("\n");
-      assert.deepEqual(args.filter(arg => arg.startsWith("--network")), ["--network=" + (network ?? "none")]);
+      assert.deepEqual(args.filter(arg => arg.startsWith("--network")), ["--network=" + expected]);
       for (const flag of ["--read-only", "--cap-drop=ALL", "--user=10001:10001"]) assert.ok(args.includes(flag));
     } finally { await host.close(); }
   }
-  assert.equal(bindings.size, 2);
+  assert.equal(bindings.get(undefined), bindings.get("bridge"));
+  assert.notEqual(bindings.get("none"), bindings.get("bridge"));
   await assert.rejects(open("host"), /HYPERBOT_SANDBOX_NETWORK/);
 });
 
@@ -226,7 +227,7 @@ test("a real isolated Python container calculates from an uploaded CSV and retur
   timeout: 55_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {
   const tools = await provider(t, dockerPythonSandboxPlugin({
-    cli: process.env.HYPERBOT_DOCKER_COMMAND,
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
   }));
   const result = await tools.execute("sandbox_python_file", { artifact_ids: [input], filename: "report.txt", code: [
     "from pathlib import Path",
@@ -263,11 +264,11 @@ test("a real isolated Python container calculates from an uploaded CSV and retur
   assert.notEqual(JSON.parse(noFile.content).status, "sandbox_unavailable");
 });
 
-test("default sandbox tools run Bash with a scoped file and no desktop or network", {
+test("sandbox tools run Bash with a scoped file and no desktop in explicit offline mode", {
   timeout: 45_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {
   const host = await activatePlugins([storage, dockerPythonSandboxPlugin({
-    cli: process.env.HYPERBOT_DOCKER_COMMAND,
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
   }), sandboxToolsPlugin({ defaultReadTools: true })]);
   t.after(() => host.close());
   const scoped = host.collect(toolServices.scoped)[0].value;
@@ -281,11 +282,11 @@ test("default sandbox tools run Bash with a scoped file and no desktop or networ
   assert.equal(JSON.parse(result.content).stdout.trim(), "10");
 });
 
-test("bridge mode adds a network interface while preserving sandbox isolation", {
+test("default bridge mode adds a network interface while preserving sandbox isolation", {
   timeout: 45_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {
   const tools = await provider(t, dockerPythonSandboxPlugin({
-    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "bridge",
+    cli: process.env.HYPERBOT_DOCKER_COMMAND,
   }));
   const result = await tools.execute("sandbox_python", { code: [
     "import os, socket",
@@ -298,10 +299,12 @@ test("bridge mode adds a network interface while preserving sandbox isolation", 
   assert.equal(JSON.parse(result.content).stdout.trim(), "connected", result.content);
 });
 
-test("the default offline Bash image provides curl for staged files and reports network failures", {
+test("the Bash image provides curl for staged files and reports network failures in offline mode", {
   timeout: 45_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {
-  const tools = await provider(t, dockerPythonSandboxPlugin({ cli: process.env.HYPERBOT_DOCKER_COMMAND }));
+  const tools = await provider(t, dockerPythonSandboxPlugin({
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
+  }));
   const execute = async code => JSON.parse((await tools.execute("sandbox_bash", {
     code, artifact_ids: [input],
   }, { ...scope, signal: AbortSignal.timeout(35_000) })).content);
@@ -382,7 +385,7 @@ test("the Bot can request Debian tools and Python wheels for offline calculation
   const receipts = new Map();
   const state = storageWithHistory(runId => receipts.get(runId) ?? []);
   const host = await activatePlugins([state, dockerPythonSandboxPlugin({
-    cli: process.env.HYPERBOT_DOCKER_COMMAND,
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
   }), sandboxToolsPlugin({ defaultReadTools: true })]);
   t.after(() => host.close());
   const scoped = host.collect(toolServices.scoped)[0].value;
