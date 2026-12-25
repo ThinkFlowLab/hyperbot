@@ -23,7 +23,16 @@ if (cli === "gemini" && (!args.includes("--skip-trust") ||
     !fs.readFileSync(args[args.indexOf("--admin-policy") + 1], "utf8").includes('decision = "deny"'))) process.exit(7);
 if (cli === "copilot" && (args.includes("-p") || args.includes("--prompt") || !args.includes("--silent") ||
     process.env.COPILOT_ALLOW_PROCESS_SPAWN !== "0")) process.exit(8);
-const { bot, input, history, groupHistory, memories, files } = JSON.parse(fs.readFileSync(0, "utf8").split("\\n").at(-1));
+const persistent = cli === "pi" && args.includes("rpc") || cli === "claude" && args.includes("--input-format");
+if (persistent) {
+  require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+    const event = JSON.parse(line);
+    if (cli === "pi") console.log(JSON.stringify({ type: "response", id: event.id, success: true }));
+    answer(cli === "pi" ? event.message : event.message.content.at(-1).text);
+  });
+} else answer(fs.readFileSync(0, "utf8"));
+function answer(prompt) {
+const { bot, input, history, groupHistory, memories, files } = JSON.parse(prompt.split("\\n").at(-1));
 if (args.some(arg => arg.includes(input))) process.exit(6);
 if (input === "fail") { console.error("PRIVATE-DIAGNOSTIC"); process.exit(1); }
 if (input === "wait") { fs.writeFileSync(process.env.HOME + "/started", String(process.pid)); setInterval(() => {}, 1000); }
@@ -40,7 +49,7 @@ else {
   const photo = args[args.indexOf("--image")+1];
   if (input === "inspect-photo" && (!args.includes("--image") || fs.readFileSync(photo)[0] !== 137 ||
       require("node:path").dirname(photo) !== process.cwd() || photo.includes("photo.png"))) process.exit(9);
-  const text = input === "inspect-photo" ? photo : input === "inspect-thread" ? JSON.stringify({ cwd: process.cwd(), sessionId: args.includes("--session-id")
+  const text = input === "inspect-process" ? String(process.pid) : input === "inspect-photo" ? photo : input === "inspect-thread" ? JSON.stringify({ cwd: process.cwd(), sessionId: args.includes("--session-id")
       ? args[args.indexOf("--session-id")+1] : sessionId, history: history.length })
     : input === "export" || input === "unsafe" ? JSON.stringify({ reply: "Saved report", hyperbotFiles: [
       { name: input === "unsafe" ? "../escape.md" : "Report.md", text: files?.map(f => f.text).join("|") ?? "generated" }] })
@@ -53,14 +62,17 @@ else {
   else if (cli === "gemini" && args.includes("stream-json"))
     for (const content of [text.slice(0, 3), text.slice(3)])
       console.log(JSON.stringify({ type: "message", role: "assistant", delta: true, content }));
-  else if (cli === "pi" && args.includes("json"))
-    console.log(JSON.stringify({ type: "agent_end", messages: [{ role: "assistant", content: [{ type: "text", text }] }] }));
+  else if (cli === "pi" && (persistent || args.includes("json"))) {
+    console.log(JSON.stringify({ type: "agent_end", willRetry: false, messages: [{ role: "assistant", content: [{ type: "text", text }] }] }));
+    if (persistent) console.log(JSON.stringify({ type: "agent_settled", aborted: false }));
+  }
   else if (cli === "opencode" && args[0] === "run") {
     console.log(JSON.stringify({ type: "reasoning", part: { text: "hidden" } }));
     console.log(JSON.stringify({ type: "text", part: { text } }));
   } else if (cli === "copilot") console.log(JSON.stringify({ type: "assistant.message", data: { content: text } }));
   else console.log(text);
   if (input === "broken") console.log(JSON.stringify({ type: "error" }));
+}
 }
 `, { mode: 0o700 });
 }

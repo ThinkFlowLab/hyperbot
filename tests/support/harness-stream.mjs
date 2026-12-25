@@ -29,7 +29,10 @@ async function fixture() {
       if (fs.existsSync(process.env.HOME + "/insecure")) return res.end("[]");
       if (req.headers.authorization !== "Basic " + Buffer.from("opencode:" + password).toString("base64"))
         return res.writeHead(401).end();
-      if (req.url === "/session") return res.end(JSON.stringify({ id }));
+      if (req.url === "/session") {
+        assert.equal(JSON.parse(Buffer.concat(await Array.fromAsync(req))).title, "Hyperbot");
+        return res.end(JSON.stringify({ id }));
+      }
       if (req.url === "/event") {
         feed = res;
         return res.writeHead(200, { "Content-Type": "text/event-stream" }).flushHeaders();
@@ -60,7 +63,10 @@ async function fixture() {
     const notify = (method, data) => event({ method, params: { threadId, turnId, ...data } });
     for await (const line of require("node:readline").createInterface({ input: process.stdin })) {
       const { id, method, params } = JSON.parse(line);
-      if (method === "initialize") event({ id, result: {} });
+      if (method === "initialize") {
+        fs.appendFileSync(process.env.HOME + "/starts", process.pid + "\n");
+        event({ id, result: {} });
+      }
       if (method === "thread/start" || method === "thread/resume") {
         assert.equal(params.approvalPolicy, "never");
         assert.equal(params.sandbox, "read-only");
@@ -81,7 +87,9 @@ async function fixture() {
     }
   } else {
     assert(args.includes("--include-partial-messages"));
-    const { input } = JSON.parse(fs.readFileSync(0, "utf8").split("\n").at(-1));
+    const lines = require("node:readline").createInterface({ input: process.stdin });
+    const first = await lines[Symbol.asyncIterator]().next();
+    const { input } = JSON.parse(JSON.parse(first.value).message.content.at(-1).text.split("\n").at(-1));
     const delta = (text, type = "text_delta") => JSON.stringify({
       type: "stream_event", event: { type: "content_block_delta", delta: { type, text } },
     }) + "\n";
@@ -92,9 +100,13 @@ async function fixture() {
     process.stdout.write(bytes.subarray(0, at));
     await new Promise(resolve => setTimeout(resolve, 10));
     process.stdout.write(bytes.subarray(at));
+    if (input === "progress") {
+      while (!fs.existsSync(process.env.HOME + "/middle")) await new Promise(resolve => setTimeout(resolve, 10));
+      process.stdout.write(delta(" 🌲"));
+    }
     await wait();
     if (input === "interrupt") process.exit(1);
-    process.stdout.write(delta(" 🌲"));
+    if (input !== "progress") process.stdout.write(delta(" 🌲"));
     event({ type: "result", subtype: "success", result: "早上好 🌲" });
   }
 }
