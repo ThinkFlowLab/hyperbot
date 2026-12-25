@@ -42,9 +42,15 @@ Each Bot has its own instructions, memory, tools, and Computer. In chat it can s
 
 Hyperbot's peak scheduled nightly run with `deepseek-flash` scored **147/165 = 89.1%** on GAIA 2023 Validation (Level 1 94.3%, Level 2 89.5%, Level 3 76.9%), [run 51402111213](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51402111213).
 
-<p align="center"><img src="docs/assets/gaia-benchmark.png" width="900" alt="GAIA 2023 Validation benchmark comparison: Hyperbot 89.1% vs agent harnesses and frontier models"></p>
+<p align="center"><img src="docs/assets/gaia-benchmark.png" width="900" alt="GAIA 2023 Validation benchmark comparison: Hyperbot 89.1% vs flagship agent products Alita, Skywork, AWorld, Manus, OpenAI Deep Research and h2oGPTe"></p>
 
-<p align="center"><sub>Agent harnesses: Skywork Super Agents v1.1 and AWorld from the <a href="https://huggingface.co/spaces/gaia-benchmark/leaderboard">official GAIA validation leaderboard</a>; OpenAI Deep Research from <a href="https://openai.com/index/introducing-deep-research/">OpenAI (2025)</a>. Frontier models are labeled with the Princeton HAL ReAct harness, from the <a href="https://hal.cs.princeton.edu/reliability/benchmark/gaia/">HAL reliability dashboard</a> (<a href="https://arxiv.org/abs/2602.16666">paper</a>). All scores are on the 165-question GAIA 2023 validation split. See the <a href="https://thinkflowlab.github.io/hyperbot/#bench">live Nightly Bench dashboard</a> and <a href="docs/benchmarks/gaia-2023/README.md">GAIA evaluation notes</a>.</sub></p>
+<p align="center"><sub>Compared with flagship agent products on the same 165-question GAIA 2023 validation split: Alita v2.1, Skywork Super Agents v1.1, AWorld and h2oGPTe Agent from the <a href="https://huggingface.co/spaces/gaia-benchmark/leaderboard">official GAIA leaderboard</a>; Manus from its <a href="https://x.com/ManusAI/status/1897332314306437134">official GAIA chart</a> (overall computed from its Level 1/2/3 pass@1 scores); OpenAI Deep Research from <a href="https://openai.com/index/introducing-deep-research/">OpenAI (2025)</a>. See the <a href="https://thinkflowlab.github.io/hyperbot/#bench">live Nightly Bench dashboard</a> and <a href="docs/benchmarks/gaia-2023/README.md">GAIA evaluation notes</a>.</sub></p>
+
+On the full 500-question LongMemEval_S, Hyperbot scored **431/500 = 86.2%** with **94.7% evidence recall**, using native SQLite FTS5 cross-conversation search with no BGE, embedding model or vector database. All 500 questions completed on the first pass, with no timeouts or reruns.
+
+<p align="center"><img src="docs/assets/longmemeval-benchmark.png" width="900" alt="LongMemEval_S full 500-question benchmark comparison: Hyperbot 86.2% with SQLite FTS5 and no BGE vs Hindsight, EmergenceMem, Supermemory, Mastra, EverMemOS, Zep and full-context GPT-4o"></p>
+
+<p align="center"><sub>Published full 500-question LongMemEval_S results: <a href="https://arxiv.org/abs/2512.12818">Hindsight</a>, <a href="https://www.emergence.ai/blog/sota-on-longmemeval-with-rag">Emergence AI</a>, <a href="https://supermemory.ai/research/longmembench/">supermemory</a>, <a href="https://mastra.ai/research/observational-memory">Mastra</a>, <a href="https://arxiv.org/abs/2601.02163">EverMemOS</a>, and <a href="https://arxiv.org/abs/2501.13956">Zep</a> (Zep + GPT-4o and full-context GPT-4o). See <a href="docs/memory-evaluation.md">memory evaluation notes</a>.</sub></p>
 
 ## Quickstart
 
