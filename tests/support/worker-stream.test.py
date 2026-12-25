@@ -3,6 +3,7 @@
 import asyncio
 from contextvars import ContextVar
 import gc
+import inspect
 import weakref
 from pathlib import Path
 import sys
@@ -938,6 +939,163 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 async for _ in model.stream(messages="fixture"):
                     pass
         self.assertGreaterEqual(chunks["n"], 8)
+
+
+    async def test_finished_steps_release_signature_caches_on_every_openjiuwen_release(self):
+        from functools import lru_cache
+        from types import SimpleNamespace
+
+        class Turn:
+            pass
+
+        def legacy_cache():
+            @lru_cache(maxsize=4096)
+            def cached(key):
+                return key
+            return cached
+
+        current = [(worker.callback_decorator, "_sig_param_info_cached"),
+                   (worker.callback_framework, "_signature_from_source"),
+                   (worker.callback_framework, "_signature_without_first")]
+        for module, name in current:
+            self.assertTrue(callable(getattr(getattr(module, name, None), "cache_clear", None)), name)
+
+        legacy_decorator, legacy_framework = SimpleNamespace(), SimpleNamespace()
+        legacy_decorator._sig_param_info = legacy_cache()
+        legacy_framework._get_signature = legacy_cache()
+        plain = SimpleNamespace(_sig_param_info=lambda func: func)
+
+        async def ok(request, output, control):
+            return {"output": "answer"}
+
+        async def fail(request, output, control):
+            raise ValueError("fixture error")
+
+        async def wait(request, output, control):
+            await asyncio.Event().wait()
+
+        releases = [
+            (worker.callback_decorator, worker.callback_framework, current),
+            (legacy_decorator, legacy_framework,
+             [(legacy_decorator, "_sig_param_info"), (legacy_framework, "_get_signature")]),
+        ]
+        for decorator, framework, caches in releases:
+            for outcome in ("success", "failure", "cancel"):
+                references = []
+                for module, name in caches:
+                    turn = Turn()
+                    references.append(weakref.ref(turn))
+                    getattr(module, name)(turn)
+                    self.assertEqual(getattr(module, name).cache_info().currsize, 1)
+                    del turn
+                with patch.object(worker, "callback_decorator", decorator), \
+                        patch.object(worker, "callback_framework", framework), \
+                        patch.object(worker, "AGENT_CORE_VERSION", "0.1.23"):
+                    runtime = worker.JiuwenRuntime("fixture", "", "")
+                    request = worker.RunRequest(protocol=1, runId="fixture")
+                    handler = {"success": ok, "failure": fail, "cancel": wait}[outcome]
+                    receipt = await runtime.begin_step(request, handler, outcome, b"body", outcome != "success")
+                    if outcome == "cancel":
+                        await receipt.cancel()
+                    with self.subTest(outcome=outcome):
+                        if outcome == "failure":
+                            with self.assertRaisesRegex(ValueError, "fixture error"):
+                                await receipt.result()
+                        elif outcome == "cancel":
+                            with self.assertRaises(asyncio.CancelledError):
+                                await receipt.result()
+                        else:
+                            self.assertEqual(await receipt.result(), {"output": "answer"})
+                    await asyncio.sleep(0)
+                    gc.collect()
+                    for (module, name), reference in zip(caches, references):
+                        self.assertEqual(getattr(module, name).cache_info().currsize, 0, (outcome, name))
+                        self.assertIsNone(reference(), (outcome, name))
+        # Plain functions without a cache (the 0.1.23 wrappers) are left alone.
+        with patch.object(worker, "callback_decorator", plain):
+            worker._clear_signature_caches()
+
+    async def test_stream_read_returns_when_the_step_ends_but_still_coalesces_running_output(self):
+        release = asyncio.Event()
+
+        async def handler(request, output, control):
+            output.append("first")
+            await release.wait()
+            output.append(" second")
+            await asyncio.sleep(0.005)
+            return {"output": "first second"}
+
+        runtime = worker.JiuwenRuntime("fixture", "", "")
+        receipt = await runtime.begin_step(worker.RunRequest(protocol=1, runId="fixture"), handler, "step", b"body", True)
+        offset, _, text, done = await receipt.read(0)
+        self.assertEqual((offset, text, done), (1, "first", False))
+
+        # Still running with unread output: the 45 ms coalescing window is kept.
+        receipt.output.append(" more")
+        started = asyncio.get_running_loop().time()
+        offset, _, text, done = await receipt.read(offset)
+        elapsed = asyncio.get_running_loop().time() - started
+        self.assertEqual((text, done), (" more", False))
+        self.assertGreaterEqual(elapsed, 0.04)
+
+        # Output arrives and the step ends inside the window: return at once.
+        reader = asyncio.create_task(receipt.read(offset))
+        await asyncio.sleep(0.005)
+        release.set()
+        self.assertEqual(await receipt.result(), {"output": "first second"})
+        finished = asyncio.get_running_loop().time()
+        offset, _, text, done = await reader
+        self.assertEqual((text, done), (" second", True))
+        self.assertLess(asyncio.get_running_loop().time() - finished, 0.03)
+
+    async def test_stream_read_propagates_reader_cancellation_during_coalescing(self):
+        async def handler(request, output, control):
+            output.append("first")
+            await asyncio.Event().wait()
+
+        runtime = worker.JiuwenRuntime("fixture", "", "")
+        receipt = await runtime.begin_step(worker.RunRequest(protocol=1, runId="fixture"), handler, "step", b"body", True)
+        offset, _, _, _ = await receipt.read(0)
+        receipt.output.append(" more")
+        reader = asyncio.create_task(receipt.read(offset))
+        await asyncio.sleep(0.005)
+        reader.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await reader
+        self.assertFalse(receipt.task.done())
+        await receipt.cancel()
+
+    async def test_host_client_skips_ca_loading_only_for_plaintext_loopback(self):
+        import ssl
+        import persistent
+        from worker_protocol import AgentHostGrant
+
+        def grant(url):
+            return AgentHostGrant(url=url, token="a" * 64, executionId="execution", principalId="principal",
+                                  principalName="Principal", receivedAt="2026-01-01T00:00:00Z")
+
+        loads = []
+        original = ssl.SSLContext.load_verify_locations
+
+        def spy(context, *args, **kwargs):
+            loads.append(True)
+            return original(context, *args, **kwargs)
+
+        with patch.object(ssl.SSLContext, "load_verify_locations", spy):
+            client = persistent.host_client(grant("http://127.0.0.1:9/internal/v1/agent-state"))
+        try:
+            self.assertEqual(loads, [])
+            self.assertFalse(client.follow_redirects)
+            self.assertEqual(client.headers["Authorization"], "Bearer " + "a" * 64)
+        finally:
+            await client.aclose()
+        for url in ("https://127.0.0.1:9/internal/v1/agent-state", "http://localhost:9/internal/v1/agent-state",
+                    "http://10.0.0.1:9/internal/v1/agent-state"):
+            with self.assertRaisesRegex(ValueError, "Invalid PersistentAgent host"):
+                persistent.host_client(grant(url))
+
+        # https is refused before a client exists, so verification can never be bypassed for TLS.
+        self.assertIn('verify=parsed.scheme != "http"', inspect.getsource(persistent.host_client))
 
 
 if __name__ == "__main__":

@@ -581,8 +581,11 @@ def host_client(grant):
             or parsed.path != "/internal/v1/agent-state" or parsed.params or parsed.query or parsed.fragment
             or parsed.username is not None or parsed.password is not None):
         raise ValueError("Invalid PersistentAgent host")
+    # The validated host is plaintext loopback HTTP and redirects are refused, so no TLS
+    # handshake can occur. Skipping the default SSL context avoids reloading the system
+    # CA bundle on every turn; any other scheme would keep certificate verification.
     return httpx.AsyncClient(headers={"Authorization": f"Bearer {grant.token}"}, timeout=4.0,
-                             follow_redirects=False, trust_env=False)
+                             follow_redirects=False, trust_env=False, verify=parsed.scheme != "http")
 
 
 def matches_agent_core_0_1_21(spec, fingerprint):
