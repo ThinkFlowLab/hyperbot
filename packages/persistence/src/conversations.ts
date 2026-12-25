@@ -128,9 +128,11 @@ export class ConversationStore {
   }
 
   removeMember(conversationId: string, kind: MemberKind, id: string): boolean {
-    return this.db.cached(`UPDATE conversation_members SET left_at = ?
+    const removed = this.db.cached(`UPDATE conversation_members SET left_at = ?
       WHERE conversation_id = ? AND kind = ? AND member_id = ? AND left_at IS NULL`)
       .run(new Date().toISOString(), conversationId, kind, id).changes === 1;
+    if (removed) this.db.eventChanged("access");
+    return removed;
   }
 
   hasMember(conversationId: string, kind: MemberKind, id: string): boolean {

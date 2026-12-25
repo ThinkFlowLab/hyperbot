@@ -7,7 +7,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex } from "./database.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -221,7 +221,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -389,6 +389,7 @@ export class Store implements MemoryStore {
       const at = new Date().toISOString();
       if (bot) this.db.cached("UPDATE bots SET archived_at = ? WHERE id = ?").run(at, id);
       this.db.cached(`UPDATE conversations SET archived_at = ? WHERE ${bot ? "bot_id" : "id"} = ? AND archived_at IS NULL`).run(at, id);
+      this.db.eventChanged("access");
       return { id, kind, archivedAt: at };
     });
   }
@@ -526,10 +527,13 @@ export class Store implements MemoryStore {
   }
 
   private messageRuns(conversationId: string, ids: string[]) {
-    const linked = ids.length ? this.db.all<Run & { sourceMessageId: string; invitationMessageId: string | null }>(`
-      SELECT ${runColumns}, origin_message_id AS sourceMessageId, ${invitationColumn} FROM runs
-      WHERE conversation_id = ? AND origin_message_id IN (SELECT value FROM json_each(?)) ORDER BY rowid
-    `, conversationId, JSON.stringify(ids)) : [];
+    const uniqueIds = ids.length > 1 ? [...new Set(ids)] : ids;
+    const linked = uniqueIds.length ? this.db.all<Run & { sourceMessageId: string; invitationMessageId: string | null }>(`
+      SELECT ${runColumns}, runs.origin_message_id AS sourceMessageId, ${invitationColumn}
+      FROM (SELECT value FROM json_each(?)) j CROSS JOIN runs
+        ON runs.conversation_id = ? AND runs.origin_message_id = j.value AND runs.origin_message_id IS NOT NULL
+      ORDER BY runs.rowid
+    `, JSON.stringify(uniqueIds), conversationId) : [];
     const groupRunIds = linked.flatMap((run) => run.groupId ? [run.id] : []);
     const teamProgressByRun = groupRunIds.length ? this.groupTeam.progressBatch(groupRunIds) : undefined;
     return linked.map(({ sourceMessageId, invitationMessageId, ...run }) => {
@@ -576,11 +580,32 @@ export class Store implements MemoryStore {
     const eventCursor = includeEventCursor ? this.db.get<{ id: number }>(`
       SELECT events.id FROM events JOIN runs ON runs.id = events.run_id WHERE ${visibleRunFeed} ORDER BY events.id DESC LIMIT 1
     `, ...this.runFeedVisibility(principal))?.id ?? 0 : undefined;
+    const filters: string[] = [];
+    const filterArgs: (string | number | null)[] = [];
+    if (cursor) {
+      filters.push("rowid < ?");
+      filterArgs.push(cursor.cursor);
+    }
+    if (state) {
+      // Narrow on stored runs.state first so SQLite uses runs_by_state instead of a full-table scan.
+      if (state === "succeeded" || state === "failed") {
+        filters.push("runs.state = ?");
+        filterArgs.push(state);
+      } else if (state === "waiting_child") {
+        filters.push(`runs.state IN ('running', 'queued') AND ${projectedState} = ?`);
+        filterArgs.push(state);
+      } else {
+        const storedState = state === "cancelled" ? "interrupted"
+          : state === "waiting_user" || state === "waiting_computer" ? "running" : state;
+        filters.push(`runs.state = ? AND ${projectedState} = ?`);
+        filterArgs.push(storedState, state);
+      }
+    }
+    const extraWhere = filters.length ? " AND " + filters.join(" AND ") : "";
     const rows = this.db.all<SummaryRow>(`
-      SELECT ${summaryColumns} FROM runs WHERE ${visibleRunFilter}
-      AND (? IS NULL OR rowid < ?) AND (? IS NULL OR ${projectedState} = ?)
+      SELECT ${summaryColumns} FROM runs WHERE ${visibleRunFilter}${extraWhere}
       ORDER BY rowid DESC LIMIT ?
-    `, principal.userId, principal.userId, ...allowed, cursor?.cursor ?? null, cursor?.cursor ?? null, state ?? null, state ?? null, limit + 1);
+    `, principal.userId, principal.userId, ...allowed, ...filterArgs, limit + 1);
     const pageRows = rows.slice(0, limit);
     const subagentCandidates = pageRows.filter((row) => row.ownerId === principal.userId && row.conversationId && !row.groupId);
     const subagentsByRoot = subagentCandidates.length ? this.subagentsBatch(subagentCandidates) : undefined;
@@ -3385,6 +3410,16 @@ export class Store implements MemoryStore {
   }
 
   conversationEventsAfter(conversationId: string, cursor: number): RunEvent[] {
+    const latest = this.db.get<{ id: number }>("SELECT COALESCE(MAX(id), 0) AS id FROM events")!.id;
+    if (cursor >= latest) return [];
+    // For small live deltas, drive from the events PK to avoid scanning all runs in the conversation.
+    if (latest - cursor <= 256) {
+      return this.db.all<RunEventRow>(`
+        SELECT ${eventColumns} FROM events CROSS JOIN runs ON runs.id = events.run_id
+        WHERE events.id > ? AND events.id <= ? AND runs.conversation_id = ? AND kind <> 'run.delivery_changed'
+        ORDER BY events.id LIMIT ?
+      `, cursor, latest, conversationId, eventPageSize).map(publicRunEvent);
+    }
     return this.readRunEvents("run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", conversationId, cursor, false, eventPageSize);
   }
 
@@ -3395,6 +3430,7 @@ export class Store implements MemoryStore {
   visibleRunEvents(principal: Principal, { runId, conversationId }: RunEventFilter, cursor: number) {
     // Even an empty page can advance past events outside this subscriber's scope.
     const latest = this.db.get<{ id: number }>("SELECT COALESCE(MAX(id), 0) AS id FROM events")!.id;
+    if (cursor >= latest) return { events: [], scanned: latest };
     const scope: string[] = [];
     const keys: string[] = [];
     if (runId) {
@@ -3405,8 +3441,10 @@ export class Store implements MemoryStore {
       scope.push("runs.conversation_id = ?");
       keys.push(conversationId);
     }
+    // For small live deltas on a conversation feed, drive from events PK rather than scanning all conversation runs.
+    const joinKind = conversationId && !runId && latest - cursor <= 256 ? "CROSS JOIN" : "JOIN";
     const rows = this.db.all<RunEventRow>(`
-      SELECT ${eventColumns} FROM events JOIN runs ON runs.id = events.run_id
+      SELECT ${eventColumns} FROM events ${joinKind} runs ON runs.id = events.run_id
       WHERE events.id > ? AND events.id <= ? AND ${visibleRunFeed}
       ${scope.length ? "AND " + scope.join(" AND ") : ""}
       ORDER BY events.id LIMIT ${eventPageSize}

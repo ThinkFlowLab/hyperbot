@@ -86,6 +86,7 @@ export class AccessStore {
     const row = this.db.get<ApplicationRow>(`
       UPDATE applications SET allowed_origins = ? WHERE id = ? RETURNING ${applicationColumns}
     `, JSON.stringify(origins), appId);
+    if (row) this.db.eventChanged("access");
     return row && applicationView(row);
   }
 
@@ -106,13 +107,17 @@ export class AccessStore {
   }
 
   revokeCredential(appId: string, credentialId: string): boolean {
-    return this.db.prepare(`
+    const revoked = this.db.cached(`
       UPDATE app_credentials SET revoked_at = COALESCE(revoked_at, ?) WHERE application_id = ? AND id = ?
     `).run(new Date().toISOString(), appId, credentialId).changes === 1;
+    if (revoked) this.db.eventChanged("access");
+    return revoked;
   }
 
   disableApplication(appId: string): boolean {
-    return this.db.prepare("UPDATE applications SET enabled = 0 WHERE id = ?").run(appId).changes === 1;
+    const disabled = this.db.cached("UPDATE applications SET enabled = 0 WHERE id = ?").run(appId).changes === 1;
+    if (disabled) this.db.eventChanged("access");
+    return disabled;
   }
 
   resolve(token: string, origin?: string): Principal | "origin_not_allowed" | undefined {
