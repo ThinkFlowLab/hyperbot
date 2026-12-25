@@ -9,6 +9,9 @@ export interface ConnectorToolkitPolicy extends Pick<ConnectorToolkit, "authMode
   triggers: string[];
 }
 export type ConnectorPolicy = ReadonlyMap<string, ConnectorToolkitPolicy>;
+export function isLocalConnectorAuth(id: string) {
+  return id === publicConnectorAuthConfigId || /^local:github:[a-f0-9]{64}$/.test(id);
+}
 export const publicConnectorAuthConfigId = "hyperbot-public-toolkit";
 
 /** Account linking and scoped tools exposed by a profile's connector gateway. */
@@ -19,11 +22,11 @@ export interface ConnectorGateway extends ScopedToolProvider {
   readonly publicUrl: URL;
   readonly webhookSecret?: string;
   readonly triggerUpsertBinding: string | null;
-  toolkits(options?: { fresh?: boolean }): ConnectorToolkit[] | Promise<ConnectorToolkit[]>;
+  toolkits(options?: { fresh?: boolean; userId?: string }): ConnectorToolkit[] | Promise<ConnectorToolkit[]>;
   automaticAccount?(toolkit: string, active: { toolkit: string; id: string }[]): string | undefined;
   readTools?(toolkit: string): string[];
   toolkitTools?(account: AccountRecord): Promise<string[]>;
-  resolveToolkitAuth?(toolkit: string): Promise<string | undefined>;
+  resolveToolkitAuth?(toolkit: string, userId?: string): Promise<string | undefined>;
   acceptsToolkitAuth?(toolkit: string, authConfigId: string): boolean;
   canRequestConnector?(scope: ToolScope): boolean;
   canSearchGmail?(scope: ToolScope): boolean;

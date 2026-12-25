@@ -26,6 +26,41 @@ Keep the worker on loopback. Stop the API before stopping the worker so active w
 
 The execution plugin opens its own ephemeral loopback listener for Agent Core callbacks. Keep the TypeScript runtime and Python worker in the same network namespace so the Worker can reach that listener.
 
+## Native GitHub
+
+Use the native connector for read-only access to selected repositories on GitHub.com. The API server talks directly to GitHub. It works independently of Composio and can appear alongside the Composio GitHub app in **Connected apps**. It requires the `app-connections` feature and the user's `connections` scope.
+
+1. Find the intended Hyperbot user's ID with `client.currentUser()` or `GET /v1/me` using that user's session. In a signed-in local Chat browser, open `/api/overview` on the same origin and copy `user.id`. The generated local Chat operator has a different ID from the API administrator (`local-owner`).
+2. Choose one credential per alias. For a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new), select the repository owner and specific repositories. Set `login` to the token owner's GitHub login. Use a separate token for each resource owner. For a [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app), install the App on the selected repositories, generate a PEM private key and record the numeric App and installation IDs. An organization may require an administrator to approve the token or installation.
+3. Grant only the reads you need. Metadata supports repository checks, Contents supports files and directories, Issues supports issues and conversation comments, and Pull requests supports PRs and changed files. Put the raw PAT or PEM in a private file on the API host. Keep it outside the repository, Bot workspaces and shared volumes. Restrict credential and configuration files to the server user (for example, mode `0600`).
+4. Set `HYPERBOT_GITHUB_ACCOUNTS_FILE` on the API server to the path of a JSON file like this. Remove any unused entries. Replace the sample IDs, paths, login and repositories.
+
+```json
+{
+  "work": {
+    "userId": "your-hyperbot-user-id",
+    "login": "your-github-login",
+    "tokenFile": "/run/secrets/work.pat",
+    "repositories": ["example/private-docs"]
+  },
+  "team": {
+    "userId": "your-hyperbot-user-id",
+    "appId": "12345",
+    "installationId": "67890",
+    "privateKeyFile": "/run/secrets/team.pem",
+    "repositories": ["example/service", "example/docs"]
+  }
+}
+```
+
+5. Restart the API. In **Chat settings → Connected apps**, search for GitHub and connect the desired native alias. Linking records consent locally. The first read verifies the PAT login or exchanges a signed App JWT for a short-lived installation token scoped to one repository and read permission. Ask your Bot in private chat to use `github_native_work` to check `example/private-docs` metadata and then read `README.md`. A successful metadata lookup alone does not establish access to file contents.
+
+Use a unique lowercase alias of up to 24 letters, digits or underscores starting with a letter. Specify 1–100 exact `owner/repo` names. Each installation belongs to one owner. For group access, manage the account, choose the Bot and group and grant the read tool. Set fixed arguments such as `{"repository":"example/service"}` to restrict the grant. An unrestricted grant shares every listed repository with that group through the Bot.
+
+A 401 indicates a credential problem. For a 403, check SSO and rate-limit hints, organization approval, repository selection and read permissions. A 404 can mean a missing resource or hidden private data. Neither status establishes organization membership. The connector does not follow redirects or forward upstream error bodies.
+
+Rotate the PAT in place for the same login. Disconnect before changing account settings, then restart and reconnect. Configuration changes invalidate old access. Disconnecting removes Hyperbot access and grants. Revoke the PAT or uninstall the App in GitHub to withdraw upstream access. Remove the configuration entry to prevent relinking.
+
 ## Installed headless server
 
 Use the [versioned release guide](releases/v0.0.3.md) to download and verify the checksums. Extract the archive with Node 24 and Python 3.12 available. Set `HYPERBOT_HOME` to the absolute extraction path and install the Worker requirements into the archive's virtual environment.

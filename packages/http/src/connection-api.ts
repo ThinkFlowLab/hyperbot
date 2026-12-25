@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ConnectorGateway, RuntimeStore } from "@hyperbot/persistence";
 import { field, isObject, issue, value } from "./http.js";
 import { featureUnavailable } from "./features.js";
-import { publicConnectorAuthConfigId } from "@hyperbot/persistence/connector-gateway";
+import { isLocalConnectorAuth, publicConnectorAuthConfigId } from "@hyperbot/persistence/connector-gateway";
 import type { ToolPause } from "@hyperbot/persistence/tool-store";
 
 declare module "fastify" {
@@ -40,7 +40,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
   }
   app.get<{ Querystring: { fresh?: string } }>("/v1/connectors", async (request, reply) => {
     if (!canAccess(request)) return issue(reply, 403, "scope_required");
-    try { return await connector.toolkits({ fresh: request.query.fresh === "1" }); }
+    try { return await connector.toolkits({ userId: request.principal.userId, fresh: request.query.fresh === "1" }); }
     catch (error) { return issue(reply, 502, connectorFailure(error, "connector_catalog_unavailable")); }
   });
 
@@ -89,14 +89,15 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     }
     callback.searchParams.set("hb_state", state);
     try {
-      const authConfigId = await (connector.resolveToolkitAuth?.(toolkit) ?? connector.policy.get(toolkit)?.authConfigId);
+      const authConfigId = await (connector.resolveToolkitAuth?.(toolkit, request.principal.userId) ?? connector.policy.get(toolkit)?.authConfigId);
       if (!authConfigId) return issue(reply, 409, "connector_auth_config_required");
       const expiry = Date.now() + 15 * 60_000;
       if (!store.access.canUsePrincipal(request.principal, "connections")) return issue(reply, 403, "scope_revoked");
-      if (authConfigId === publicConnectorAuthConfigId) {
+      if (isLocalConnectorAuth(authConfigId)) {
         const active = connections.list(request.principal.userId).find((account) => account.toolkit === toolkit && account.status === "active");
         const linked = active && connections.account(active.id);
-        const remoteId = linked?.authConfigId === publicConnectorAuthConfigId ? linked.remoteId : `public-${id}`;
+        if (linked && linked.authConfigId !== authConfigId) return issue(reply, 409, "connector_account_unavailable");
+        const remoteId = linked?.remoteId ?? (authConfigId === publicConnectorAuthConfigId ? `public-${id}` : `local-${id}`);
         connections.saveLink(id, state, request.principal, toolkit, authConfigId, remoteId, expiry);
         const pending = connections.link(state);
         if (!pending || !connections.activateLink(pending)) return issue(reply, 409, "connector_account_unavailable");
@@ -121,7 +122,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
       const { hb_state: state, status, connected_account_id: remoteId } = query;
       const link = typeof state === "string" && /^[A-Za-z0-9_-]{43}$/.test(state) ? connections.link(state) : undefined;
       if (status !== "success" || !link || link.expiresAt <= Date.now() || remoteId !== link.remoteId
-        || !store.access.canUsePrincipal(link, "connections") || link.authConfigId === publicConnectorAuthConfigId
+        || !store.access.canUsePrincipal(link, "connections") || isLocalConnectorAuth(link.authConfigId)
         || !(connector.acceptsToolkitAuth?.(link.toolkit, link.authConfigId) ?? (connector.policy.get(link.toolkit)?.authConfigId === link.authConfigId))) {
         return issue(reply, 400, "invalid_connection_callback");
       }
@@ -146,7 +147,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
       for (const { runId, pause } of store.revokeConnection(account.id)) stop(runId, pause);
     }
     if (connections.remoteRevocationConfirmed(account.id)) return reply.code(204).send();
-    if (account.authConfigId === publicConnectorAuthConfigId) {
+    if (isLocalConnectorAuth(account.authConfigId)) {
       connections.confirmRemoteRevocation(account.id);
       return reply.code(204).send();
     }
