@@ -1399,8 +1399,8 @@ button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :fo
 .step-panel { margin: 4px 0 10px; font-size: .79rem; color: var(--muted); line-height: 1.5; width: min(370px, 100%); }
 .step-panel ol { list-style: none; padding: 0; margin: 0; }
 .step-panel li { display: flex; position: relative; align-items: baseline; gap: 8px; padding: 4px 5px; overflow-wrap: anywhere; }
-.step-panel li::before { z-index: 1; background: var(--status-working); }
-.step-panel li:not(:last-child)::after { content: ""; position: absolute; top: 14px; bottom: -12px; left: 8px; border-left: 1px solid var(--border); }
+.step-panel li::before { background: var(--status-working); }
+.step-panel li:not(:last-child)::after { content: ""; position: absolute; top: 17px; bottom: -8px; left: 8px; border-left: 1px solid var(--border); }
 .step-panel li[data-step-state=live] { color: var(--ink); }
 .step-panel li[data-step-state=live]::before { background: var(--focus); }
 .step-panel li[data-step-state=done]::before { background: var(--status-online); }
