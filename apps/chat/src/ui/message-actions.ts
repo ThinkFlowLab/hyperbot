@@ -23,14 +23,16 @@ function actionIcon(path: string) {
     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span>`;
 }
 
-/** Hover/focus toolbar: Quote reply, Copy and the expanded ⋯ menu. `#367` can add its Copy button beside these. */
-export function messageActions(target: MessageActionTarget, copyButton = "") {
+/**
+ * Hover/focus toolbar: Quote reply, Copy and the expanded ⋯ menu. The toolbar's own Copy icon is the single
+ * Copy control; `copyKey` names the #367 raw-text registry entry it copies (no second Copy button is rendered).
+ */
+export function messageActions(target: MessageActionTarget, copyKey = "") {
   const id = escape(target.id);
   const menuId = `message-menu-${id}`;
-  return `<div class="message-actions" role="toolbar" aria-label="Message actions" data-actions-for="${id}">
+  return `<div class="message-actions" role="toolbar" aria-label="Message actions" data-actions-for="${id}"${copyKey ? ` data-copy-key="${escape(copyKey)}"` : ""}>
     <button class="message-action" type="button" data-cmd="quote-message" data-id="${id}" aria-label="Quote reply" title="Quote reply">${actionIcon("M10 5 3 11l7 6v-4c5 0 8 1 11 6 0-8-4-10-11-10z")}<span class="message-action-label">Quote reply</span></button>
     <button class="message-action" type="button" data-cmd="copy-message" data-id="${id}" aria-label="Copy text" title="Copy text">${actionIcon("M10 9h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M4 15a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2")}</button>
-    ${copyButton}
     <button class="message-action" type="button" data-cmd="message-menu" data-id="${id}" aria-label="More message actions" title="More actions"
       aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}">${actionIcon("M4 12h1m6.5 0h1m6.5 0h1")}</button>
     <div class="message-menu" id="${menuId}" role="menu" aria-label="Message actions" hidden>
