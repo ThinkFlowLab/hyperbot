@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { ActionSubmission, ComputerInput, ComputerTakeoverTarget, MemberKind } from "@hyperbot/contracts";
@@ -136,19 +137,44 @@ export function openLocalApp(options: LocalAppOptions, cookie: string) {
   return { app };
 }
 
+type CachedAsset = { mtimeMs: number; size: number; etag: string; raw: Buffer; gzipped?: Buffer };
+const compressibleAsset = /^(?:text\/|application\/(?:javascript|json)|image\/svg\+xml)/i;
+
+function mountCachedAsset(app: FastifyInstance, path: string, file: URL, type: string, transform?: (data: Buffer) => Buffer) {
+  let cached: CachedAsset | undefined;
+  app.get(path, async (request, reply) => {
+    const info = await stat(file);
+    if (!cached || cached.mtimeMs !== info.mtimeMs || cached.size !== info.size) {
+      const raw = transform ? transform(await readFile(file)) : await readFile(file);
+      const etag = `"${createHash("sha256").update(raw).digest("base64url").slice(0, 22)}"`;
+      const gzipped = compressibleAsset.test(type) && raw.byteLength > 512 ? gzipSync(raw, { level: 6 }) : undefined;
+      cached = { mtimeMs: info.mtimeMs, size: info.size, etag, raw, gzipped };
+    }
+    reply.header("Cache-Control", "no-cache").header("ETag", cached.etag);
+    if (cached.gzipped) reply.header("Vary", "Accept-Encoding");
+    const ifNoneMatch = request.headers["if-none-match"];
+    if (typeof ifNoneMatch === "string" && ifNoneMatch.split(",").some((tag) => tag.trim() === cached!.etag)) {
+      return reply.code(304).send();
+    }
+    if (cached.gzipped && /\bgzip\b/i.test(String(request.headers["accept-encoding"] ?? ""))) {
+      return reply.header("Content-Encoding", "gzip").type(type).send(cached.gzipped);
+    }
+    return reply.type(type).send(cached.raw);
+  });
+}
+
 export function mountAssets(app: FastifyInstance, assets: Record<string, [URL, string]>) {
   for (const [path, [file, type]] of Object.entries(assets)) {
-    app.get(path, async (_request, reply) => {
-      const data = await readFile(file);
-      return reply.type(type).send(type.startsWith("text/html") ? data.toString("utf8")
-        .replace("<!-- shared-imports -->", `<script type="importmap">${imports}</script>`) : data);
-    });
+    const transform = type.startsWith("text/html")
+      ? (data: Buffer) => Buffer.from(data.toString("utf8").replace("<!-- shared-imports -->", `<script type="importmap">${imports}</script>`), "utf8")
+      : undefined;
+    mountCachedAsset(app, path, file, type, transform);
   }
   const contracts = new URL(import.meta.resolve("@hyperbot/contracts"));
-  app.get("/shared/contracts.js", async (_request, reply) => reply.type("text/javascript; charset=utf-8").send(await readFile(contracts)));
+  mountCachedAsset(app, "/shared/contracts.js", contracts, "text/javascript; charset=utf-8");
   for (const name of ["view", "desktop", "actions"]) {
     const file = new URL(`./ui/${name}.js`, import.meta.url);
-    app.get(`/shared/${name}.js`, async (_request, reply) => reply.type("text/javascript; charset=utf-8").send(await readFile(file)));
+    mountCachedAsset(app, `/shared/${name}.js`, file, "text/javascript; charset=utf-8");
   }
 }
 

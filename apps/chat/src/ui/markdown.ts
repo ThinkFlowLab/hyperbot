@@ -368,8 +368,31 @@ function renderBlocks(lines: string[]): string {
   return out.join("");
 }
 
-/** Renders Markdown message text to safe HTML. Plain text keeps its line breaks. */
-export function renderMarkdown(source: string): string {
+const MARKDOWN_CACHE_LIMIT = 512;
+const MARKDOWN_CACHE_MAX_CHARS = 65_536;
+const markdownCache = new Map<string, string>();
+
+/** Renders Markdown message text to safe HTML without reading or updating the cache. */
+export function renderMarkdownUncached(source: string): string {
   const lines = source.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n");
   return '<div class="md">' + renderBlocks(lines).replace(/<\/(p|h[1-6]|ul|ol|li|blockquote|pre|table|div)>/g, "</$1>\n") .replace(/\n$/, "") + "</div>";
+}
+
+/** Renders Markdown message text to safe HTML. Plain text keeps its line breaks. */
+export function renderMarkdown(source: string): string {
+  if (source.length > MARKDOWN_CACHE_MAX_CHARS) return renderMarkdownUncached(source);
+  const cached = markdownCache.get(source);
+  if (cached !== undefined) {
+    // Refresh LRU order
+    markdownCache.delete(source);
+    markdownCache.set(source, cached);
+    return cached;
+  }
+  const rendered = renderMarkdownUncached(source);
+  if (markdownCache.size >= MARKDOWN_CACHE_LIMIT) {
+    const oldest = markdownCache.keys().next().value;
+    if (oldest !== undefined) markdownCache.delete(oldest);
+  }
+  markdownCache.set(source, rendered);
+  return rendered;
 }
