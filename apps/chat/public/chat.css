@@ -155,7 +155,7 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
   background: var(--muted); transform: rotate(45deg); pointer-events: none;
 }
 .nav-search input::placeholder { color: var(--muted); opacity: 1; }
-.nav-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; flex: 1; overflow: auto; scrollbar-width: thin; min-height: 0; padding: 10px 10px; }
+.nav-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; flex: 1; overflow: auto; scrollbar-width: thin; min-height: 0; padding: 10px 10px; contain: layout style; }
 .nav-title { display: flex; align-items: center; justify-content: space-between; margin: 2px 2px 4px 8px; }
 .nav-title h2 { font-size: .71rem; font-weight: 680; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .nav-title .icon-button { min-width: 28px; min-height: 28px; color: var(--muted); border-radius: 7px; }

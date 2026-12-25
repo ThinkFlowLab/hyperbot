@@ -1,5 +1,4 @@
 import { gmailSearchTool, requestConnectorTool, type ConnectorUse, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
-import { desktopButton } from "./desktop.js";
 import { $, ChatError, controls, errorMessage, h, readJson, request, segment, UserInputError } from "./view.js";
 
 export function connectorTitle({ source, toolkit, accountLabel, revoked }: ConnectorUse) {
@@ -262,3 +261,8 @@ export const failureStageName: Record<RunFailureStage, string> = {
   handoff: "Handoff task",
   worker: "Connect or resume Worker",
 };
+
+export function desktopButton(botId: string, name: string, runId?: string, actionId?: string, attempt?: number) {
+  return `<button type="button" data-cmd="desktop" data-id="${h(botId)}" data-name="${h(name)}"
+    data-run="${h(runId)}" data-action="${h(actionId)}" data-attempt="${h(runId ? attempt : undefined)}">${actionId ? "Open computer and take over" : "Computer"}</button>`;
+}

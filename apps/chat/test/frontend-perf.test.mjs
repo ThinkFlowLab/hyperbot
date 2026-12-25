@@ -410,3 +410,117 @@ test("group chat incrementally patches .room-turn nodes, highlights new mentions
   assert.equal(requests.filter((p) => p === `/api/bots/${botA.id}/recent-work`).length, 0,
     "expected inspector recent-work to be served from short-TTL cache on switch back");
 });
+
+test("initial load defers /shared/desktop.js, preloads critical modules, throttles sidebar snippets, and preserves #nav-items across inbox updates", { timeout: 45_000 }, async (t) => {
+  const token = "perf-r4-token";
+  const accessKey = "perf-r4-key";
+  const store = new Store(":memory:");
+
+  const base = createApi({
+    store,
+    token,
+    memories: store,
+    retriever: new KeywordMemories(),
+    compressor: new RecentTurns(),
+    logger: false,
+    runtime: { async execute({ runId }) { return { protocol: 1, runId, output: "Ready." }; } },
+  });
+  t.after(() => base.close());
+  const baseUrl = await base.listen({ port: 0, host: "127.0.0.1" });
+  const sdk = new HyperbotClient(baseUrl, token);
+  const bots = [];
+  for (let i = 0; i < 10; i++) {
+    bots.push(await sdk.createBot(`Sidebar Bot ${i + 1}`, "Be helpful."));
+  }
+  const conv0 = await sdk.createConversation(bots[0].id);
+  const seedRun = await sdk.sendMessage(conv0.id, "Hello", "r4-seed-1");
+  while (!["succeeded", "failed"].includes((await sdk.getRun(seedRun.id)).state)) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  t.after(() => chat.close());
+  const website = await chat.listen({ port: 0, host: "127.0.0.1" });
+
+  // Verify index.html preloads critical ES modules without preloading lazy modal/desktop modules
+  const htmlRes = await rawGet(website + "/", { "accept-encoding": "identity" });
+  const html = htmlRes.body.toString("utf8");
+  assert.match(html, /<link rel="modulepreload" href="\/main\.js">/);
+  assert.match(html, /<link rel="modulepreload" href="\/shared\/view\.js">/);
+  assert.match(html, /<link rel="modulepreload" href="\/shared\/actions\.js">/);
+  assert.doesNotMatch(html, /modulepreload[^>]*desktop\.js/);
+  assert.doesNotMatch(html, /modulepreload[^>]*settings\.js/);
+
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, locale: "en-US" });
+  page.setDefaultTimeout(10_000);
+
+  const loadedJs = new Set();
+  let inFlightSidebar = 0;
+  let maxConcurrentSidebar = 0;
+  page.on("request", (req) => {
+    const p = new URL(req.url()).pathname;
+    if (p.endsWith(".js")) loadedJs.add(p);
+    if (p.startsWith("/api/sidebar/")) {
+      inFlightSidebar++;
+      if (inFlightSidebar > maxConcurrentSidebar) maxConcurrentSidebar = inFlightSidebar;
+    }
+  });
+  page.on("requestfinished", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/sidebar/")) inFlightSidebar = Math.max(0, inFlightSidebar - 1);
+  });
+  page.on("requestfailed", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/sidebar/")) inFlightSidebar = Math.max(0, inFlightSidebar - 1);
+  });
+
+  await page.goto(website);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#chat-log .turn").first().waitFor();
+  await page.waitForSelector("#message-text:not([disabled])");
+  await page.waitForTimeout(250);
+
+  // /shared/desktop.js must NOT be loaded on initial boot
+  assert.equal(loadedJs.has("/shared/desktop.js"), false, "expected /shared/desktop.js to stay deferred on initial boot");
+  // Sidebar snippet fetches must be concurrency-bounded (<= 2 in flight)
+  assert.ok(maxConcurrentSidebar <= 2, `expected <= 2 concurrent /api/sidebar fetches, saw ${maxConcurrentSidebar}`);
+
+  // Tag a sidebar nav button and verify inbox badge updates preserve #nav-items DOM nodes
+  await page.evaluate(() => {
+    const btn = document.querySelector('#nav-items button[data-cmd="select"]');
+    if (!btn) throw new Error("missing sidebar button");
+    window.__sidebarBtnEl = btn;
+    window.__sidebarBtnId = btn.dataset.id;
+  });
+
+  await page.route("**/api/actions", async (route) => {
+    await route.fulfill({
+      status: 200,
+      json: [{
+        id: "r4-act-1",
+        botId: bots[0].id,
+        runId: seedRun.id,
+        kind: "question",
+        state: "pending",
+        toolName: "ask_user",
+        parameters: { question: "Proceed?" },
+        createdAt: new Date().toISOString(),
+      }],
+    });
+  });
+
+  await page.locator('button[data-cmd="inbox"]').click();
+  await page.locator("#sheet[open]").waitFor();
+  await page.keyboard.press("Escape");
+
+  const inboxCheck = await page.evaluate(() => {
+    const btn = document.querySelector(`#nav-items button[data-cmd="select"][data-id="${window.__sidebarBtnId}"]`);
+    const badge = document.querySelector('#nav-utilities button[data-cmd="inbox"] .badge')?.textContent?.trim() ?? null;
+    const cachedConv = Object.keys(sessionStorage).some((k) => k.startsWith("hyperbot.chat.last-conv."));
+    return { preserved: btn !== null && btn === window.__sidebarBtnEl, badge, cachedConv };
+  });
+  assert.equal(inboxCheck.preserved, true, "expected #nav-items DOM nodes to be preserved across inbox count updates");
+  assert.equal(inboxCheck.badge, "1", "expected #nav-utilities inbox badge to update to 1");
+  assert.equal(inboxCheck.cachedConv, true, "expected last conversation hint to be stored in sessionStorage");
+});

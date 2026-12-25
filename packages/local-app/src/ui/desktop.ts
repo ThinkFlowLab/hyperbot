@@ -1,5 +1,5 @@
 import type { BotComputer, ComputerInput, ComputerLease, ComputerTakeoverTarget } from "@hyperbot/contracts";
-import { $, api, ChatError, controls, errorMessage, h, noticeError, readJson, request, segment, submitted } from "./view.js";
+import { $, api, ChatError, controls, errorMessage, noticeError, readJson, request, segment, submitted } from "./view.js";
 
 type Target = { botId: string; name: string; inspect?: () => void } & ComputerTakeoverTarget;
 type ActiveLease = ComputerLease & Pick<Target, "runId" | "actionId">;
@@ -381,7 +381,4 @@ export function openDesktop(target: Target, returned: () => void) {
   void poll();
 }
 
-export function desktopButton(botId: string, name: string, runId?: string, actionId?: string, attempt?: number) {
-  return `<button type="button" data-cmd="desktop" data-id="${h(botId)}" data-name="${h(name)}"
-    data-run="${h(runId)}" data-action="${h(actionId)}" data-attempt="${h(runId ? attempt : undefined)}">${actionId ? "Open computer and take over" : "Computer"}</button>`;
-}
+export { desktopButton } from "./actions.js";

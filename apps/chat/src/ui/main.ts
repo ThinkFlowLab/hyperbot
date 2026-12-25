@@ -71,9 +71,35 @@ let inboxFeed: EventFeed | undefined;
 let inboxRefresh: ReturnType<typeof setTimeout> | undefined;
 let inboxFingerprint = "";
 let navStructureKey = "";
+let navUtilitiesKey = "";
 const RUN_ARTIFACTS_CACHE_LIMIT = 256;
 const runArtifactsCache = new Map<string, Artifact[]>();
 const botConversationsCache = new Map<string, Conversation[]>();
+const LAST_CONV_KEY_PREFIX = "hyperbot.chat.last-conv.";
+function getPredictedConversationId(botId: string): string | undefined {
+  const cached = botConversationsCache.get(botId)?.[0]?.id;
+  if (cached) return cached;
+  try {
+    const raw = sessionStorage.getItem(LAST_CONV_KEY_PREFIX + overview.user.id);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return typeof map[botId] === "string" ? map[botId] : undefined;
+  } catch { return undefined; }
+}
+function rememberConversationId(botId: string, conversationId: string | undefined) {
+  try {
+    const key = LAST_CONV_KEY_PREFIX + overview.user.id;
+    const map: Record<string, string> = JSON.parse(sessionStorage.getItem(key) ?? "{}");
+    if (conversationId) map[botId] = conversationId;
+    else delete map[botId];
+    const entries = Object.entries(map);
+    if (entries.length > 64) {
+      sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(entries.slice(-64))));
+    } else {
+      sessionStorage.setItem(key, JSON.stringify(map));
+    }
+  } catch { /* sessionStorage is optional. */ }
+}
 
 function invalidateRunArtifactsCache(runId: string) {
   for (const key of runArtifactsCache.keys()) {
@@ -129,6 +155,7 @@ function signIn() {
   clearInspectorCaches();
   inboxFingerprint = "";
   navStructureKey = "";
+  navUtilitiesKey = "";
   pendingOldEvents?.close();
   pendingOldEvents = undefined;
   settingsModule?.resetConnectorCatalog();
@@ -174,6 +201,7 @@ async function start() {
     return;
   }
   navStructureKey = "";
+  navUtilitiesKey = "";
   loadRowPreferences();
   if (has("app-connections")) void loadSettingsModule().then(m => m.loadConnectorCatalog()).catch(() => {});
   root.innerHTML = `<div class="layout">
@@ -247,10 +275,18 @@ async function start() {
     if (!search.value.trim()) expand(false);
     chosen.click();
   };
-  drawNav();
   const initial = selectionFromHash() ?? defaultSelection();
-  if (initial) await select(initial);
-  else emptyWorkspace();
+  if (initial) threadLoading++;
+  try {
+    drawNav();
+    if (initial) await select(initial);
+    else emptyWorkspace();
+  } finally {
+    if (initial) {
+      threadLoading = Math.max(0, threadLoading - 1);
+      drainSnippetQueue();
+    }
+  }
   void startInbox();
 }
 
@@ -336,14 +372,15 @@ let openQuickSearch: (() => void) | undefined;
 let searchHighlight = -1;
 
 function setSearchHighlight(matches: HTMLButtonElement[], index: number) {
-  for (const item of document.querySelectorAll<HTMLElement>("#nav-items .nav-search-active")) {
-    item.classList.remove("nav-search-active");
-  }
-  searchHighlight = index >= 0 && index < matches.length ? index : -1;
-  if (searchHighlight >= 0) {
-    const active = matches[searchHighlight];
-    active.classList.add("nav-search-active");
-    active.scrollIntoView({ block: "nearest" });
+  const nextIndex = index >= 0 && index < matches.length ? index : -1;
+  const nextActive = nextIndex >= 0 ? matches[nextIndex] : undefined;
+  const currentActive = document.querySelector<HTMLElement>("#nav-items .nav-search-active");
+  searchHighlight = nextIndex;
+  if (currentActive === nextActive) return;
+  if (currentActive) currentActive.classList.remove("nav-search-active");
+  if (nextActive) {
+    nextActive.classList.add("nav-search-active");
+    nextActive.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -354,14 +391,21 @@ function filterNavigation() {
   for (const section of sections) {
     let count = 0;
     for (const button of section.querySelectorAll<HTMLButtonElement>('button[data-cmd="select"]')) {
-      const name = button.querySelector("[title]")?.getAttribute("title") ?? "";
-      button.hidden = query ? !name.toLocaleLowerCase().includes(query) : !!rowPreferences.get(button.dataset.id!)?.hidden;
-      button.closest<HTMLElement>(".nav-row")!.hidden = button.hidden;
-      if (!button.hidden) { count++; visible.push(button); }
+      const name = button.dataset.searchName ?? (button.querySelector("[title]")?.getAttribute("title") ?? "").toLocaleLowerCase();
+      const hidden = query ? !name.includes(query) : !!rowPreferences.get(button.dataset.id!)?.hidden;
+      if (button.hidden !== hidden) button.hidden = hidden;
+      const row = button.parentElement?.classList.contains("nav-row")
+        ? button.parentElement
+        : button.closest<HTMLElement>(".nav-row");
+      if (row && row.hidden !== hidden) row.hidden = hidden;
+      if (!hidden) { count++; visible.push(button); }
     }
-    section.hidden = count === 0;
+    const hideSection = count === 0;
+    if (section.hidden !== hideSection) section.hidden = hideSection;
   }
-  $("#navigation-no-match").hidden = !query || visible.length > 0;
+  const noMatch = $("#navigation-no-match");
+  const hideNoMatch = !query || visible.length > 0;
+  if (noMatch.hidden !== hideNoMatch) noMatch.hidden = hideNoMatch;
   setSearchHighlight(visible, query && visible.length ? 0 : -1);
 }
 
@@ -511,21 +555,25 @@ function paintActivity() {
   if (visible && thread && !marked.has(thread.id) && !document.querySelector(".layout.nav-open")) unread.delete(thread.id);
   const total = inbox.length + unread.size;
   document.title = (!visible || marked.size) && total ? `(${total}) ${appTitle}` : appTitle;
-  const active = new Set([...working.values()].map(item => item.row));
-  const pending = new Set(pendingRows.values());
+  const active = working.size ? new Set([...working.values()].map(item => item.row)) : undefined;
+  const pending = pendingRows.size ? new Set(pendingRows.values()) : undefined;
   const descriptions = { pending: "Needs attention", failed: "Failed or interrupted", working: "Working", unread: "Unread reply" };
   for (const button of document.querySelectorAll<HTMLButtonElement>('#nav-items [data-cmd="select"]')) {
     const id = button.dataset.id!;
-    const state = pending.has(id) ? "pending" : unread.get(id) === "failed" ? "failed"
-      : active.has(id) ? "working" : unread.get(id);
+    const state = pending?.has(id) ? "pending" : unread.get(id) === "failed" ? "failed"
+      : active?.has(id) ? "working" : unread.get(id);
     if (state) {
-      button.dataset.activity = state;
-      button.setAttribute("aria-description", descriptions[state]);
+      if (button.dataset.activity !== state) button.dataset.activity = state;
+      const desc = descriptions[state];
+      if (button.getAttribute("aria-description") !== desc) button.setAttribute("aria-description", desc);
     } else {
-      delete button.dataset.activity;
+      if ("activity" in button.dataset) delete button.dataset.activity;
       const snippet = button.querySelector<HTMLElement>(".nav-label")?.dataset.preview;
-      if (snippet) button.setAttribute("aria-description", snippet);
-      else button.removeAttribute("aria-description");
+      if (snippet) {
+        if (button.getAttribute("aria-description") !== snippet) button.setAttribute("aria-description", snippet);
+      } else if (button.hasAttribute("aria-description")) {
+        button.removeAttribute("aria-description");
+      }
     }
   }
 }
@@ -648,22 +696,56 @@ function showSnippet(id: string, value?: Snippet) {
   }
 }
 
+let threadLoading = 0;
+const MAX_CONCURRENT_SNIPPETS = 2;
+let activeSnippetFetches = 0;
+const pendingSnippetQueue = new Map<string, { target: HTMLElement; kind: string }>();
+const pendingSnippetApplies = new Map<string, { target: HTMLElement; value: Snippet; members?: GroupMember[] }>();
+let snippetApplyFrame: number | undefined;
+
+function flushPendingSnippets() {
+  snippetApplyFrame = undefined;
+  for (const [id, { target, value, members }] of pendingSnippetApplies) {
+    if (!target.isConnected || snippets.has(id) || id === thread?.id) continue;
+    showSnippet(id, value);
+    if (members) updateFaces(id, members);
+  }
+  pendingSnippetApplies.clear();
+}
+
+function drainSnippetQueue() {
+  if (threadLoading > 0) return;
+  while (activeSnippetFetches < MAX_CONCURRENT_SNIPPETS && pendingSnippetQueue.size > 0) {
+    const first = pendingSnippetQueue.entries().next().value as [string, { target: HTMLElement; kind: string }];
+    pendingSnippetQueue.delete(first[0]);
+    const [id, { target, kind }] = first;
+    if (!target.isConnected || snippets.has(id) || id === thread?.id) continue;
+    activeSnippetFetches++;
+    void api<Snippet & { members?: GroupMember[] }>(`/api/sidebar/${kind}/${segment(id)}`).then(({ members, ...value }) => {
+      if (!target.isConnected || snippets.has(id) || id === thread?.id) return;
+      pendingSnippetApplies.set(id, { target, value, members });
+      if (snippetApplyFrame === undefined) snippetApplyFrame = requestAnimationFrame(flushPendingSnippets);
+    }).catch(() => { /* A missing preview must not block navigation. */ }).finally(() => {
+      activeSnippetFetches--;
+      drainSnippetQueue();
+    });
+  }
+}
+
 const visibleRows = new IntersectionObserver(entries => {
   for (const { target, isIntersecting } of entries) {
     if (!isIntersecting || !target.isConnected) continue;
     visibleRows.unobserve(target);
     const { id, kind } = (target as HTMLElement).dataset;
-    if (!id || id === thread?.id || snippets.has(id)) continue;
-    void api<Snippet & { members?: GroupMember[] }>(`/api/sidebar/${kind}/${segment(id)}`).then(({ members, ...value }) => {
-      if (!target.isConnected || snippets.has(id) || id === thread?.id) return;
-      showSnippet(id, value);
-      if (members) updateFaces(id, members);
-    }).catch(() => { /* A missing preview must not block navigation. */ });
+    if (!id || !kind || id === thread?.id || snippets.has(id)) continue;
+    pendingSnippetQueue.set(id, { target: target as HTMLElement, kind });
   }
+  drainSnippetQueue();
 });
 
 function refreshSnippets() {
   visibleRows.disconnect();
+  pendingSnippetQueue.clear();
   for (const row of document.querySelectorAll<HTMLElement>('#nav-items [data-cmd="select"]')) {
     showSnippet(row.dataset.id!);
     visibleRows.observe(row);
@@ -673,8 +755,22 @@ function refreshSnippets() {
 function computeNavStructureKey() {
   const bots = overview.bots.map(b => `${b.id}\0${b.name}\0${b.hasAvatar ? 1 : 0}\0${b.profileVersion ?? 0}`).join("\x1f");
   const groups = overview.groups.map(g => `${g.id}\0${g.name}`).join("\x1f");
-  const flags = `${has("direct-runs") ? 1 : 0}${has("group-chat") ? 1 : 0}${has("schedules") || has("webhooks") || has("connector-triggers") ? 1 : 0}:${inbox.length}`;
+  const flags = `${has("direct-runs") ? 1 : 0}${has("group-chat") ? 1 : 0}`;
   return `${flags}\x1e${bots}\x1e${groups}`;
+}
+
+function drawNavUtilities(force = false) {
+  const utilities = document.querySelector<HTMLElement>("#nav-utilities");
+  if (!utilities) return;
+  const showAutomations = has("schedules") || has("webhooks") || has("connector-triggers");
+  const nextKey = `${showAutomations ? 1 : 0}:${inbox.length}`;
+  if (!force && utilities.childElementCount > 0 && navUtilitiesKey === nextKey) return;
+  navUtilitiesKey = nextKey;
+  utilities.innerHTML = `
+    <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
+      ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
+      ${showAutomations ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
+    `;
 }
 
 function drawNav(force = true) {
@@ -686,6 +782,7 @@ function drawNav(force = true) {
       const next = button.dataset.id === selectedId ? "page" : "false";
       if (button.getAttribute("aria-current") !== next) button.setAttribute("aria-current", next);
     }
+    drawNavUtilities(false);
     paintActivity();
     return;
   }
@@ -695,6 +792,7 @@ function drawNav(force = true) {
   const focusedMore = document.activeElement?.classList.contains("nav-more");
   const collection = (items: Pick<Bot, "id" | "name" | "hasAvatar" | "profileVersion">[], kind: Selection["kind"]) => items.map((item) => `
     <div class="nav-row"><button class="nav-item" aria-label="${h(item.name)}" type="button" data-cmd="select" data-kind="${kind}" data-id="${h(item.id)}"
+        data-search-name="${h(item.name.toLocaleLowerCase())}"
         aria-current="${thread?.id === item.id ? "page" : "false"}">${kind === "group" ? groupIcon(item.id, item.name) : avatar(item.name, kind, botAvatarUrl(item))}<span class="nav-label" title="${h(item.name)}">${h(item.name)}</span></button>
     <button class="nav-more icon-button" data-id="${h(item.id)}" aria-haspopup="menu" aria-label="Actions for ${h(item.name)}" type="button">⋯</button></div>
   `).join("");
@@ -702,11 +800,7 @@ function drawNav(force = true) {
     ${has("direct-runs") ? `<section aria-label="Bot">${collection(overview.bots, "bot")}</section>` : ""}
     ${has("group-chat") ? `<section aria-label="Group chat">${collection(overview.groups, "group")}</section>` : ""}
     <p class="nav-no-match" id="navigation-no-match" role="status" hidden>No matching Bots or groups.</p>`;
-  $("#nav-utilities").innerHTML = `
-    <button class="nav-item utility" type="button" data-cmd="inbox">${navIcon('M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5')}<span>Needs attention</span>
-      ${inbox.length ? `<span class="badge">${inbox.length}</span>` : ""}</button>
-      ${has("schedules") || has("webhooks") || has("connector-triggers") ? `<button class="nav-item utility" data-cmd="automations" type="button">${navIcon('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2')}Automations</button>` : ""}
-    `;
+  drawNavUtilities(true);
   organizeRows();
   refreshSnippets();
   paintActivity();
@@ -811,11 +905,12 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
   drawWorkspace(current);
   if (mobileSelection) document.querySelector<HTMLButtonElement>(".mobile-nav")?.focus({ preventScroll: true });
   $("#chat-log").innerHTML = `<div class="empty">Loading conversation…</div>`;
+  threadLoading++;
   try {
     if (current.kind === "bot") {
       const path = `/api/bots/${segment(current.id)}/conversations`;
       const cachedConversations = botConversationsCache.get(current.id);
-      const predictedId = current.conversationId ?? cachedConversations?.[0]?.id;
+      const predictedId = current.conversationId ?? getPredictedConversationId(current.id);
       let cursor: number | undefined;
       if (predictedId) {
         current.conversationId = predictedId;
@@ -834,6 +929,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
         if (epoch !== generation) return;
         current.conversations = conversations;
         botConversationsCache.set(current.id, conversations);
+        rememberConversationId(current.id, conversations[0]?.id);
         const exact = conversations.find(({ id }) => id === selection.conversationId);
         if (selection.conversationId && !exact) throw new ChatError(404, "conversation_not_found");
         const existing = exact ?? conversations[0];
@@ -842,6 +938,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
         if (!existing) {
           current.conversations = [conversation];
           botConversationsCache.set(current.id, current.conversations);
+        rememberConversationId(current.id, current.conversations[0]?.id);
         }
         if (conversation.id !== predictedId || prefetchedCursor === undefined) {
           current.conversationId = conversation.id;
@@ -864,6 +961,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
         if (epoch !== generation) return;
         if (!existing) current.conversations = [conversation];
         botConversationsCache.set(current.id, current.conversations);
+        rememberConversationId(current.id, current.conversations[0]?.id);
         current.conversationId = conversation.id;
         applyHistory(current, history);
         $<HTMLTextAreaElement>("#message-text").value = draftText(current);
@@ -921,6 +1019,9 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     $("#chat-log").innerHTML = `<div class="empty"><p>${h(errorMessage(error))}</p>
         <button data-cmd="refresh-thread" type="button">Retry</button></div>`;
     }
+  } finally {
+    threadLoading = Math.max(0, threadLoading - 1);
+    drainSnippetQueue();
   }
 }
 
@@ -1791,12 +1892,8 @@ function updateInbox(items: ActionRequest[]) {
   const openInbox = document.querySelector<HTMLElement>("#sheet[open] #inbox-items");
   if (openInbox) drawInbox(openInbox);
   if (unchanged || !document.querySelector("#nav-items")) return;
-  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>("#nav-items button") : null;
-  const cmd = focused?.dataset.cmd;
-  const id = focused?.dataset.id;
-  drawNav();
-  if (cmd) [...document.querySelectorAll<HTMLElement>("#nav-items button")].find((button) =>
-    button.dataset.cmd === cmd && button.dataset.id === id)?.focus({ preventScroll: true });
+  drawNavUtilities();
+  paintActivity();
   if (thread) drawLog(thread);
 }
 
