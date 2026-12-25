@@ -42,9 +42,9 @@ Each Bot has its own instructions, memory, tools, and Computer. In chat it can s
 
 Hyperbot's peak scheduled nightly run with `deepseek-flash` scored **147/165 = 89.1%** on GAIA 2023 Validation (Level 1 94.3%, Level 2 89.5%, Level 3 76.9%), [run 51402111213](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51402111213).
 
-<p align="center"><img src="docs/assets/gaia-benchmark.png" width="900" alt="GAIA 2023 Validation benchmark comparison: Hyperbot 89.1% vs published public systems"></p>
+<p align="center"><img src="docs/assets/gaia-benchmark.png" width="900" alt="GAIA 2023 Validation benchmark comparison: Hyperbot 89.1% vs recent frontier models"></p>
 
-<p align="center"><sub>Compared with published GAIA 2023 validation scores for well-known systems. See the <a href="https://thinkflowlab.github.io/hyperbot/#bench">live Nightly Bench dashboard</a>, <a href="docs/benchmarks/gaia-2023/README.md">GAIA evaluation notes</a>, <a href="https://openai.com/index/introducing-deep-research/">OpenAI Deep Research</a>, the <a href="https://huggingface.co/spaces/gaia-benchmark/leaderboard">official GAIA leaderboard</a>, and the <a href="https://huggingface.co/blog/open-deep-research">Hugging Face blog</a>.</sub></p>
+<p align="center"><sub>Baseline models are Princeton HAL reliability results on the same 165-question GAIA validation split, using a ReAct scaffold with web browsing, code execution and file tools. See the <a href="https://thinkflowlab.github.io/hyperbot/#bench">live Nightly Bench dashboard</a>, <a href="docs/benchmarks/gaia-2023/README.md">GAIA evaluation notes</a>, the <a href="https://hal.cs.princeton.edu/reliability/benchmark/gaia/">HAL reliability dashboard</a>, and the <a href="https://arxiv.org/abs/2602.16666">reliability paper</a>.</sub></p>
 
 ## Quickstart
 
