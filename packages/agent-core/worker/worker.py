@@ -90,6 +90,21 @@ class StepOutput:
             self.updated.set()
 
 
+_SIGNATURE_CACHES = (
+    ("callback_decorator", ("_sig_param_info", "_sig_param_info_cached")),
+    ("callback_framework", ("_get_signature", "_signature_from_source", "_signature_without_first")),
+)
+
+
+def _clear_signature_caches() -> None:
+    for module_name, names in _SIGNATURE_CACHES:
+        module = globals()[module_name]
+        for name in names:
+            clear = getattr(getattr(module, name, None), "cache_clear", None)
+            if clear is not None:
+                clear()
+
+
 @dataclass
 class ExecutionReceipt:
     run_id: str
@@ -109,7 +124,8 @@ class ExecutionReceipt:
             except TimeoutError:
                 break
         if offset and not self.task.done():
-            await asyncio.sleep(0.045)
+            # Coalesce streamed output for up to 45 ms, but return as soon as the step ends.
+            await asyncio.wait({self.task}, timeout=0.045)
         parts = self.output.parts[offset:]
         opening = parts[0][0] if parts and parts[0][1] else None
         return offset + len(parts), opening, "".join(text for text, first in parts if not first), self.task.done()
@@ -322,11 +338,12 @@ class JiuwenRuntime:
                     if packed is not None:
                         self.packed[execution_id] = packed
                         del self.receipts[execution_id]
-            # openJiuwen 0.1.21 caches signatures by bound method, retaining
-            # whole Agents. Other steps can recompute this pure metadata.
-            if AGENT_CORE_VERSION == "0.1.21":
-                callback_decorator._sig_param_info.cache_clear()
-                callback_framework._get_signature.cache_clear()
+            # openJiuwen caches callback signatures. 0.1.21 keyed them by bound
+            # method, retaining whole Agents; 0.1.23 renamed the caches but a
+            # wrapper can still pin its instance through __wrapped__. Other
+            # steps can recompute this pure metadata, so clear whichever
+            # signature caches this release exposes once the step has ended.
+            _clear_signature_caches()
 
         task.add_done_callback(completed)
         return receipt
