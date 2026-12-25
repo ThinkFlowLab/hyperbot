@@ -79,3 +79,22 @@ test("v80 specialist upgrade links siblings, preserves live waits and attributes
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally { db.close(); }
 });
+
+test("replaying the v80 status upgrade preserves newer connector receipts", t => {
+  const path = join(directory(t), "connector-replay.sqlite");
+  seedReleaseDatabase(path);
+  new Store(path).close();
+  const prior = new DatabaseSync(path);
+  try {
+    prior.exec(`INSERT INTO tool_calls (id, run_id, continuation, interrupt_id, model_call_id,
+        name, version, parameters, status, attempt, connector_source)
+      VALUES ('receipt','legacy-run','p','1','1','read_gmail_tool','1','{}','complete',0,'hyperbot');
+      PRAGMA user_version = 79;`);
+  } finally { prior.close(); }
+  new Store(path).close();
+  const upgraded = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(upgraded.prepare("SELECT connector_source FROM tool_calls WHERE id = 'receipt'").get().connector_source, "hyperbot");
+    assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally { upgraded.close(); }
+});

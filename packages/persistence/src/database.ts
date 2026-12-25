@@ -212,6 +212,13 @@ export function migrateSkippedTools(db: Sqlite): void {
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.transaction(() => {
+      // A partial restore can leave this table ahead of user_version.
+      // Rebuilding it with the v80 layout would discard newer columns.
+      const table = db.get<{ sql: string }>("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'tool_calls'");
+      if (table?.sql.includes("'skipped'")) {
+        db.exec("PRAGMA user_version = 80");
+        return;
+      }
       const owned = db.all<{ sql: string }>(`SELECT sql FROM sqlite_schema WHERE tbl_name = 'tool_calls'
         AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY rowid`);
       db.exec(`CREATE TABLE updated_calls (
