@@ -99,11 +99,29 @@ export function fuseMemoryRankings(rankings: readonly (readonly (readonly [strin
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
 const candidateLimit = 128; // Agent Core's memory ranking request accepts up to 128 documents.
+const hanRunsRe = /\p{Script=Han}+/gu;
+const wordTokensRe = /[\p{L}\p{N}]+/gu;
+
+function addHanRunBigrams(run: string, target: Set<string>): void {
+  if (run.length < 2) return;
+  let prevStart = 0;
+  let prevEnd = run.codePointAt(0)! > 0xffff ? 2 : 1;
+  while (prevEnd < run.length) {
+    const nextEnd = prevEnd + (run.codePointAt(prevEnd)! > 0xffff ? 2 : 1);
+    target.add(run.slice(prevStart, nextEnd));
+    prevStart = prevEnd;
+    prevEnd = nextEnd;
+  }
+}
 
 function tokens(phrase: string) {
-  const words = phrase.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
-  const pairs = Array.from(phrase.matchAll(/(?=(\p{Script=Han}{2}))/gu), match => match[1]);
-  return new Set([...words, ...pairs]);
+  const words = phrase.replace(hanRunsRe, " ").match(wordTokensRe);
+  const result = new Set<string>(words ?? undefined);
+  const runs = phrase.match(hanRunsRe);
+  if (runs) {
+    for (let i = 0; i < runs.length; i++) addHanRunBigrams(runs[i]!, result);
+  }
+  return result;
 }
 
 // Group overlapping Han bigrams under their parent run so a single long Chinese
@@ -111,22 +129,20 @@ function tokens(phrase: string) {
 function queryUnits(phrase: string): string[][] {
   const units: string[][] = [];
   const seen = new Set<string>();
-  const words = phrase.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = phrase.replace(hanRunsRe, " ").match(wordTokensRe) ?? [];
   for (const word of words) {
     if (seen.has(word)) continue;
     seen.add(word);
     units.push([word]);
   }
-  const hanRuns = phrase.match(/\p{Script=Han}+/gu) ?? [];
+  const hanRuns = phrase.match(hanRunsRe) ?? [];
   for (const run of hanRuns) {
     if (seen.has(run)) continue;
     seen.add(run);
-    if (run.length >= 2) {
-      const pairs = [...new Set(Array.from(run.matchAll(/(?=(\p{Script=Han}{2}))/gu), match => match[1]))];
-      units.push(pairs);
-    } else {
-      units.push([run]);
-    }
+    const pairs = new Set<string>();
+    addHanRunBigrams(run, pairs);
+    if (pairs.size > 0) units.push([...pairs]);
+    else units.push([run]);
   }
   return units;
 }
@@ -166,13 +182,25 @@ export function searchCandidates(query: string, entries: Iterable<Memory>, botId
     best.sort((a, b) => b.bucket - a.bucket || b.score - a.score);
     if (best.length > candidateLimit) best.length = candidateLimit;
   }
+  const termCount = terms.length;
+  const unitCount = units.length;
   for (const entry of entries) {
     if (!inAudience(entry, groupId) || entry.botId !== botId || (sharedOnly && entry.visibility !== "shared")) continue;
-    const text = normalize([entry.text, ...entry.tags].join("\n"));
-    const score = (text.includes(phrase) ? terms.length + 1 : 0) + terms.filter(term => text.includes(term)).length;
+    const raw = entry.tags.length ? entry.text + "\n" + entry.tags.join("\n") : entry.text;
+    const text = normalize(raw);
+    let score = text.includes(phrase) ? termCount + 1 : 0;
+    for (let i = 0; i < termCount; i++) {
+      if (text.includes(terms[i]!)) score++;
+    }
     if (!score) continue;
-    const covered = units.filter(unit => unit.some(sub => text.includes(sub))).length;
-    const bucket = units.length ? Math.floor((covered / units.length) * 4) : 0;
+    let covered = 0;
+    for (let u = 0; u < unitCount; u++) {
+      const unit = units[u]!;
+      for (let s = 0; s < unit.length; s++) {
+        if (text.includes(unit[s]!)) { covered++; break; }
+      }
+    }
+    const bucket = unitCount ? Math.floor((covered / unitCount) * 4) : 0;
     best.push({ entry, bucket, score });
     if (best.length === candidateLimit * 2) trim();
   }

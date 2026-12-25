@@ -475,6 +475,8 @@ export interface MemoryStore {
   /** Room decisions plus active notes explicitly granted by the supplied publishers. */
   searchGroupMemories?(groupId: string, publishers: readonly string[], query: string): Memory[];
   searchMemories?(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): Memory[];
+  /** Fast existence check for at least one active memory in the given audience. */
+  hasMemories?(botId: string, visibility?: MemoryVisibility, groupId?: string | null): boolean;
   /** Stream the full visible corpus for an explicit Bot search. */
   iterateMemories?(botId: string, visibility?: MemoryVisibility): Iterable<Memory>;
   /** Include relevant older entries alongside the recent candidates for the same Bot and visibility. */
@@ -523,26 +525,49 @@ export interface MemoryRetriever {
   retrieveIds?(input: string, candidates: readonly Memory[], signal?: AbortSignal): readonly string[] | Promise<readonly string[]>;
 }
 
+const hanRunsRe = /\p{Script=Han}+/gu;
+const wordTokensRe = /[\p{L}\p{N}]+/gu;
+const keywordTokensRe = /[\p{L}\p{N}]{2,}/gu;
+
+function addHanBigrams(text: string, target: Set<string>, maxSize?: number): void {
+  const runs = text.match(hanRunsRe);
+  if (!runs) return;
+  for (let r = 0; r < runs.length; r++) {
+    const run = runs[r]!;
+    if (run.length < 2) continue;
+    let prevStart = 0;
+    let prevEnd = run.codePointAt(0)! > 0xffff ? 2 : 1;
+    while (prevEnd < run.length) {
+      if (maxSize !== undefined && target.size >= maxSize) return;
+      const nextEnd = prevEnd + (run.codePointAt(prevEnd)! > 0xffff ? 2 : 1);
+      target.add(run.slice(prevStart, nextEnd));
+      prevStart = prevEnd;
+      prevEnd = nextEnd;
+    }
+  }
+}
+
 export function memoryIndexTerms(input: string): string[] {
   const text = input.normalize("NFKC").toLowerCase();
-  const words = text.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
-  const pairs = Array.from(text.matchAll(/(?=(\p{Script=Han}{2}))/gu), m => m[1]);
-  return [...new Set([...words, ...pairs])];
+  const words = text.replace(hanRunsRe, " ").match(wordTokensRe);
+  const terms = new Set<string>(words ?? undefined);
+  addHanBigrams(text, terms);
+  return [...terms];
 }
 
 export function memoryKeywordMatcher(input: string): (entry: Pick<Memory, "text" | "tags">) => boolean {
   const normalizedInput = input.toLocaleLowerCase();
-  const words = normalizedInput.replace(/\p{Script=Han}+/gu, " ").match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-  const terms = new Set(words.slice(0, 128));
-  for (const [, pair] of normalizedInput.matchAll(/(?=(\p{Script=Han}{2}))/gu)) {
-    if (terms.size >= 128) break;
-    if (pair) terms.add(pair);
-  }
+  const words = normalizedInput.replace(hanRunsRe, " ").match(keywordTokensRe);
+  const terms = new Set<string>(words ? words.slice(0, 128) : undefined);
+  if (terms.size < 128) addHanBigrams(normalizedInput, terms, 128);
   const keywords = [...terms];
   return ({ text, tags }) => {
     const note = text.toLocaleLowerCase();
-    const haystack = [note, ...tags.map((tag) => tag.toLocaleLowerCase())].join(" ");
-    return keywords.some((term) => haystack.includes(term)) || (note.length >= 2 && normalizedInput.includes(note));
+    const haystack = tags.length ? note + " " + tags.map((tag) => tag.toLocaleLowerCase()).join(" ") : note;
+    for (let i = 0; i < keywords.length; i++) {
+      if (haystack.includes(keywords[i]!)) return true;
+    }
+    return note.length >= 2 && normalizedInput.includes(note);
   };
 }
 

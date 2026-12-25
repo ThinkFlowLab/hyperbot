@@ -20,13 +20,16 @@ export function sameToolContract(original: ToolDefinition | undefined, current: 
     && original.effect === current.effect && (original.discovery ?? "auto") === (current.discovery ?? "auto") && isDeepStrictEqual(original.parameters, current.parameters);
 }
 
+const validToolName = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
+
 export class ToolRegistry {
+  private readonly schemas = new Ajv({ strict: false });
   private readonly tools = new Map<string, RegisteredTool>();
   private readonly scopedValidators = new Map<string, ValidateFunction>();
 
   constructor(providers: readonly ToolProvider[], private scoped: readonly ScopedToolProvider[] = [],
               private bindings?: ReadonlyMap<ToolProvider | ScopedToolProvider, string>, readonly connector?: ScopedToolProvider) {
-    const schemas = new Ajv({ strict: false });
+    const schemas = this.schemas;
     for (const provider of providers) {
       for (const definition of provider.definitions()) {
         if (!isWorkerMessage("ToolDefinition", definition) || this.tools.has(definition.name)) {
@@ -61,7 +64,7 @@ export class ToolRegistry {
       const namespace = this.bindings?.get(provider);
       for (const offer of provider.definitions(scope)) {
         const name = offer.definition.name;
-        if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(name) || names.has(name)) throw new Error("Duplicate scoped tool");
+        if (!validToolName.test(name) || names.has(name)) throw new Error("Duplicate scoped tool");
         if (namespace && (!isWorkerMessage("ToolDefinition", offer.definition) || typeof offer.binding !== "string"
           || !offer.binding || offer.binding.length > 512)) throw new Error("Invalid scoped extension tool");
         names.add(name);
@@ -108,7 +111,10 @@ export class ToolRegistry {
     const key = JSON.stringify([offer.binding, offer.definition.name, offer.definition.version, offer.definition.parameters]);
     let validate = this.scopedValidators.get(key);
     if (!validate) {
-      validate = new Ajv({ strict: false }).compile(offer.definition.parameters);
+      const schema = offer.definition.parameters;
+      validate = typeof (schema as { $id?: unknown }).$id === "string"
+        ? new Ajv({ strict: false }).compile(schema)
+        : this.schemas.compile(schema);
       this.scopedValidators.set(key, validate);
       if (this.scopedValidators.size > 256) this.scopedValidators.delete(this.scopedValidators.keys().next().value!);
     }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { constants, closeSync, openSync, readSync, statSync, realpathSync } from "node:fs";
+import { constants, closeSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { open } from "node:fs/promises";
 import type { AutomationSource } from "@hyperbot/contracts";
@@ -90,11 +91,28 @@ export function nativeSkillsPlugin(documents: readonly SkillDocument[] | SkillSo
   };
 }
 
-function stamp(file: URL, max: number) {
+function verifyCanonicalDir(dir: string, verifiedDirs: Set<string>): void {
+  if (verifiedDirs.has(dir)) return;
+  const parent = dirname(dir);
+  if (parent !== dir && verifiedDirs.has(parent) && join(parent, basename(dir)) === dir) {
+    const info = lstatSync(dir);
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error("Indirect skill path");
+    verifiedDirs.add(dir);
+    return;
+  }
+  if (realpathSync(dir) !== dir) throw new Error("Indirect skill path");
+  verifiedDirs.add(dir);
+  if (parent !== dir && join(parent, basename(dir)) === dir) verifiedDirs.add(parent);
+}
+
+function stamp(file: URL, max: number, verifiedDirs: Set<string>) {
   const path = fileURLToPath(file);
-  if (realpathSync(path) !== path) throw new Error("Indirect skill path");
-  const info = statSync(path, { bigint: true });
-  if (!info.isFile() || info.size < 1 || info.size > max) throw new Error("Invalid skill file");
+  const dir = dirname(path);
+  verifyCanonicalDir(dir, verifiedDirs);
+  if (join(dir, basename(path)) !== path) throw new Error("Indirect skill path");
+  const info = lstatSync(path, { bigint: true });
+  if (info.isSymbolicLink()) throw new Error("Indirect skill path");
+  if (!info.isFile() || info.size < 1n || info.size > BigInt(max)) throw new Error("Invalid skill file");
   return [path, String(info.ino), String(info.ctimeNs), String(info.size)];
 }
 
@@ -133,6 +151,7 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
       function view(scope: ToolScope) {
         const seen = new Set<string>();
         const entries = [];
+        const verifiedDirs = new Set<string>();
         const documents = sources.flatMap(source => source(scope));
         const denied = new Set(documents.filter(entry => entry.denied?.some(g => allows(g, scope))).map(entry => entry.name));
         for (const entry of documents) {
@@ -143,8 +162,8 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
             if (files.length > skillResourceLimit || new Set(files.map(r => r.path.toLowerCase())).size !== files.length
               || files.some(r => !validResourcePath.test(r.path) || r.path.length > 88)) continue;
             const limits = readLimits(entry);
-            const mainStamp = stamp(entry.file, limits.documentBytes);
-            const resourceStamps = files.map(r => [r.path, stamp(r.file, limits.resourceBytes)] as const);
+            const mainStamp = stamp(entry.file, limits.documentBytes, verifiedDirs);
+            const resourceStamps = files.map(r => [r.path, stamp(r.file, limits.resourceBytes, verifiedDirs)] as const);
             if (Number(mainStamp[3]) + resourceStamps.reduce((size, [, info]) => size + Number(info[3]), 0)
               > skillReadCapabilities.maxBundleBytes) continue;
             const key = JSON.stringify([entry.name, mainStamp]);
