@@ -318,3 +318,11 @@ export function migrateConnectorCredentials(db: Sqlite): void {
     PRAGMA user_version = 87;
   `));
 }
+
+export function migrateRunOriginIndex(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE INDEX IF NOT EXISTS runs_by_conversation_origin
+      ON runs(conversation_id, origin_message_id) WHERE origin_message_id IS NOT NULL;
+    PRAGMA user_version = 88;
+  `));
+}

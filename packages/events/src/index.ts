@@ -1,6 +1,6 @@
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 
-export type EventTopic = "actions" | "runs" | "memory-capture" | `${"run" | "conversation" | "group" | "messages"}:${string}`;
+export type EventTopic = "access" | "actions" | "runs" | "memory-capture" | `${"run" | "conversation" | "group" | "messages"}:${string}`;
 
 export interface EventTransport {
   subscribe(topic: EventTopic, wake: () => void): () => void;
@@ -40,6 +40,7 @@ export class EventUpdates {
     if (signal.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       let unsubscribe: (() => void) | undefined;
+      let unsubscribeAccess: (() => void) | undefined;
       let done = false;
       const wake = () => {
         if (done) return;
@@ -47,6 +48,7 @@ export class EventUpdates {
         clearTimeout(timer);
         signal.removeEventListener("abort", wake);
         remove(unsubscribe);
+        remove(unsubscribeAccess);
         resolve();
       };
       const timer = setTimeout(wake, timeoutMs);
@@ -54,7 +56,11 @@ export class EventUpdates {
       signal.addEventListener("abort", wake, { once: true });
       try {
         unsubscribe = this.transport.subscribe(topic, wake);
-        if (done) remove(unsubscribe);
+        if (topic !== "access" && !done) unsubscribeAccess = this.transport.subscribe("access", wake);
+        if (done) {
+          remove(unsubscribe);
+          remove(unsubscribeAccess);
+        }
       } catch {
         // The durable log will be checked again on the normal polling deadline.
       }

@@ -26,9 +26,10 @@ async function* stream<T extends { id: number }>(
   const deadline = Date.now() + 25_000;
   yield ": connected\n\n";
   while (!signal.aborted && allowed()) {
-    const { events, scanned, done, drain, idlePollMs = 120 } = read(cursor);
-    for (const event of events) {
-      if (signal.aborted || !allowed()) return;
+    const { events, scanned, done, drain, idlePollMs = 1000 } = read(cursor);
+    for (let index = 0; index < events.length; index++) {
+      if (signal.aborted || (index > 0 && !allowed())) return;
+      const event = events[index]!;
       cursor = event.id;
       if (canEmit && !canEmit(event)) continue;
       yield `id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`;
