@@ -7,7 +7,7 @@ import { groupHits, resolveNote } from "./group-memory.js";
 import { createHash, randomUUID } from "node:crypto";
 import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ExecutionRequest, type ExecutionResult,
   type HostToolCatalogReference, type HyperbotHealth,
-  type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
+  type HarnessPhase, type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
 import type { AgentRuntime, ArtifactStore, BoundToolCatalogEntry, ExecutionTarget, MemoryRetriever, MemoryStore, ResolveRunHooks,
   SteeringPolicy, ToolResult, ToolScope } from "@hyperbot/core";
 import { conversationScheduleTool, ConnectorFailure, ContinuationUnavailable, KeywordMemories, maxDownloadedArtifactBytes, ToolNotDispatched, ToolReadFailed,
@@ -341,6 +341,14 @@ export class Queue {
         const { delegatedInput, inputArtifacts, missingInputArtifacts, ...context } = this.store.executionContext(run.id);
         if (missingInputArtifacts) throw new InputArtifactContextUnavailable();
         const fileIds = (inputArtifacts ?? []).map(file => file.id);
+        let last: HarnessPhase | undefined, changes = 0;
+        const activity = (phase: HarnessPhase) => {
+          if (phase === last || signal.aborted || changes >= 160) return;
+          last = phase;
+          changes++;
+          this.store.recordHarnessPhase(run, phase);
+        };
+        activity("context");
         const files = await readHarnessFiles(this.registry, scope, inputArtifacts ?? [], signal);
         const input = delegatedInput ?? run.input;
         const specialist = !run.conversationId && !!this.store.specialist(run.id);
@@ -389,16 +397,22 @@ export class Queue {
           if (allowed.length) {
             this.offered.set(run.id, { tools: new Map(original.map(t => [t.definition.name, t])), hooks,
               memoryTexts: memories, memoryIds: ids, inputArtifactIds: fileIds });
-            tools = this.harnessCalls(run, allowed, signal, verify);
+            tools = this.harnessCalls(run, allowed, signal, verify, activity);
           }
+          activity(binding?.session.id ? "resuming" : "starting");
           reply = await this.localHarnesses.run(scope, harnessId, {
             bot, input, ...context, ...modelHistory, memories, files,
-          }, signal, verify, binding?.session, target.onOutput, tools);
+          }, signal, verify, binding?.session, (delta, phase) => {
+            activity("writing");
+            replacePreview = phase === "replace";
+            target.onOutput?.(delta);
+          }, tools, activity);
           checkTools();
         } finally { this.offered.delete(run.id); }
         signal.throwIfAborted();
         checkContext();
         const result = harnessOutput(reply);
+        if (result.files.length) activity("files");
         const attachments = result.files.map(file => this.saveArtifact(run, randomUUID(), file));
         this.store.finish(run.id, "succeeded", result.output, null, { harness: binding?.commit(), attachments });
         return;
@@ -501,7 +515,8 @@ export class Queue {
     }
   }
 
-  private harnessCalls(run: ClaimedRun, offers: ToolOffer[], outer: AbortSignal, check: () => void): HarnessTools {
+  private harnessCalls(run: ClaimedRun, offers: ToolOffer[], outer: AbortSignal, check: () => void,
+                       activity: (phase: HarnessPhase) => void): HarnessTools {
     const definitions = offers.map(t => t.definition);
     let remaining = 32;
     // The host's persisted pause is per run. Serialize parallel MCP requests
@@ -516,6 +531,7 @@ export class Queue {
         check();
         const id = randomUUID();
         const calls = this.prepareToolCalls(run, [{ name, parameters, callId: id, interruptId: id }]);
+        activity("tool");
         this.store.startToolPause(run.id, id, calls, Date.now() + 120_000);
         const pause = this.store.tools.pause(run.id)!;
         const read = () => this.store.tools.calls(pause)[0];
@@ -541,6 +557,7 @@ export class Queue {
         signal.throwIfAborted();
         check();
         this.store.tools.clearPause(run.id);
+        activity("working");
         return { ok: call.status === "complete", content: toolReply(call, definitions.some(t => t.name === "read_tool_result")) };
       });
       previous = next;

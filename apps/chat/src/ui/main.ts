@@ -2,7 +2,7 @@ import { harnessChecks } from "./harness-check.js";
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
-  RunSummary, ScheduleOccurrence, TrajectoryActiveStep, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
+  RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
@@ -20,8 +20,8 @@ import { automations } from "./automation-settings.js";
 import { botAvatarUrl, botSettings, toolTitle, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
 import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
 import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
-import { formatActiveStepBadge, formatActiveStepMeta, showTrajectory } from "./trajectory.js";
-import { inspectorButton, mountInspector, shareBot, toggleInspector } from "./inspector.js";
+import { formatActiveStepBadge, formatActiveStepMeta, stepList, stepStats, showTrajectory } from "./trajectory.js";
+import { inspectorButton, mountInspector, refreshInspectorActivity, shareBot, toggleInspector } from "./inspector.js";
 import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOptions, configureEventStream, controls, errorMessage, formValues, h, isDone, labels, mergeRunPreview, notice, noticeError, observeEvents,
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent } from "@hyperbot/contracts";
@@ -43,7 +43,7 @@ type Thread = Selection & {
   quote?: MessageQuote;
   pendingLinkedMessageId?: string;
   events?: EventFeed; reload?: ReturnType<typeof setTimeout>; privateRefresh: number;
-  activeSteps: Map<string, TrajectoryActiveStep>; liveStepTimer?: ReturnType<typeof setTimeout>; liveStepFetching: Set<string>;
+  steps: Map<string, TrajectoryRun>; expandedSteps: Set<string>; liveStepTimer?: ReturnType<typeof setTimeout>; liveStepFetching: Set<string>;
 };
 
 const root = $("#app");
@@ -659,7 +659,7 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     messages: new Map(), runs: new Map(), source: new Map(), invitations: new Map(), artifacts: new Map(), pendingDeliveries: new Map(),
     refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
-    activeSteps: new Map(), liveStepFetching: new Set(),
+    steps: new Map(), expandedSteps: new Set(), liveStepFetching: new Set(),
   };
   marked.delete(current.id);
   thread = current;
@@ -922,7 +922,7 @@ function drawHeader(current: Thread) {
         <span>Members${memberCount}</span></button>`
     : `${history ? `<select id="conversation-picker" aria-label="Private chat history">${history}</select>` : ""}
       <button type="button" data-cmd="new-conversation"${current.conversationId ? "" : " disabled"}>New conversation</button>
-      ${!shared && has("bot-computer") ? desktopButton(current.id, current.name) : ""}
+      ${!shared && !harnessOf(current.id) && has("bot-computer") ? desktopButton(current.id, current.name) : ""}
       ${shared ? '<span class="status">Shared Bot</span>' : '<button type="button" data-cmd="bot-settings">Settings</button>'}
       ${!shared && has("workspace-admin") ? '<button type="button" data-share-bot>Share</button>' : ""}
       ${inspectorButton(!!shared)}`;
@@ -1216,6 +1216,7 @@ async function send(current: Thread, steerIfActive: boolean) {
 
 function loadDispatch(current: Thread, message: Message | GroupMessage, runs: Run[]) {
   current.messages.set(message.id, message);
+  if (current.kind === "bot") refreshInspectorActivity(current.id);
   for (const run of runs) {
     trackRun(run);
     if (!current.runs.has(run.id)) current.runs.set(run.id, run);
@@ -1259,6 +1260,7 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
   ]);
   if (thread !== current || request !== current.privateRefresh) return;
   const existing = current.runs;
+  if (!includeEventCursor && runs.some(run => existing.get(run.id)?.state !== run.state)) refreshInspectorActivity(current.id);
   current.runs = new Map(runs.map((run) => [run.id, mergeRunPreview(run, existing.get(run.id))]));
   for (const [id, run] of existing) if (!current.runs.has(id)) current.runs.set(id, run);
   if (messages) loadPage(current, messages);
@@ -1539,52 +1541,86 @@ async function startInbox() {
   });
 }
 
-function updateLiveStepDOM(current: Thread, runId: string) {
-  const step = current.activeSteps.get(runId);
-  const badge = document.querySelector<HTMLElement>(`[data-live-status="${CSS.escape(runId)}"]`);
+function currentSteps(current: Thread, run: Run) {
+  const snapshot = current.steps.get(run.id);
+  if (snapshot?.attempt === runAttempt(run) && snapshot.state === run.state) return snapshot;
+}
+
+function stepButton(current: Thread, run: Run, badge = "") {
+  const id = h(run.id);
+  const stats = stepStats(currentSteps(current, run));
+  return `<button type="button" class="step-toggle" data-cmd="steps" data-id="${id}" aria-controls="steps-${id}"
+    aria-expanded="${current.expandedSteps.has(run.id)}" title="Task steps">
+    ${badge || "Steps"}<span data-step-stats="${id}">${h(stats)}</span>${navIcon("m9 6 6 6-6 6")}</button>`;
+}
+
+function stepPanel(current: Thread, run: Run) {
+  const snapshot = currentSteps(current, run);
+  return `<div class="step-panel" id="steps-${h(run.id)}"${current.expandedSteps.has(run.id) ? "" : " hidden"}>
+    <div data-step-list>${snapshot && current.expandedSteps.has(run.id) ? stepList(snapshot) : "Loading steps…"}</div>
+    <button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Full trajectory</button></div>`;
+}
+
+function updateLiveStepDOM(current: Thread, run: Run) {
+  const id = CSS.escape(run.id);
+  const snapshot = currentSteps(current, run);
+  const step = snapshot?.activeStep ?? undefined;
+  const badge = document.querySelector<HTMLElement>(`[data-live-status="${id}"]`);
   if (badge) {
-    badge.textContent = formatActiveStepBadge(step);
+    const label = formatActiveStepBadge(step);
+    if (badge.textContent !== label) badge.textContent = label;
     if (step) badge.dataset.activeStep = step.category;
     else delete badge.dataset.activeStep;
   }
-  const metaEl = document.querySelector<HTMLElement>(`[data-live-meta="${CSS.escape(runId)}"]`);
+  const metaEl = document.querySelector<HTMLElement>(`[data-live-meta="${id}"]`);
   if (metaEl) {
     const meta = step ? formatActiveStepMeta(step) : "";
     metaEl.textContent = meta;
     metaEl.hidden = !meta;
   }
+  const stats = document.querySelector<HTMLElement>(`[data-step-stats="${id}"]`);
+  if (stats) stats.textContent = stepStats(snapshot);
+  const list = document.querySelector<HTMLElement>(`#steps-${id}:not([hidden]) [data-step-list]`);
+  if (list) list.innerHTML = snapshot ? stepList(snapshot) : "Steps unavailable.";
+}
+
+function fetchSteps(current: Thread, run: Run) {
+  const id = run.id;
+  const key = [id, runAttempt(run), run.state].join("/");
+  if (current.liveStepFetching.has(key)) return;
+  current.liveStepFetching.add(key);
+  const stale = () => thread !== current || current.runs.get(id)?.state !== run.state ||
+    runAttempt(current.runs.get(id)) !== runAttempt(run);
+  void api<TrajectoryRun>(`/api/runs/${segment(id)}/trajectory`)
+    .then(traj => {
+      if (stale() || traj.attempt !== runAttempt(run)) return;
+      // Waiting for a person, a desktop or a child is projected from a running lease.
+      if (traj.state !== run.state && !(traj.state === "running" && run.state.startsWith("waiting_"))) return;
+      current.steps.set(id, { ...traj, state: run.state });
+      updateLiveStepDOM(current, run);
+    })
+    .catch(() => {
+      if (stale()) return;
+      current.steps.delete(id);
+      updateLiveStepDOM(current, run);
+    })
+    .finally(() => { current.liveStepFetching.delete(key); });
 }
 
 function syncLiveSteps(current: Thread) {
   if (!has("run-trajectory") || thread !== current) return;
-  const active = [...current.runs.values()].filter((run) => run.state === "running");
-  const activeIds = new Set(active.map((r) => r.id));
-  for (const id of [...current.activeSteps.keys()]) {
-    if (!activeIds.has(id)) current.activeSteps.delete(id);
-  }
-  if (!active.length) {
-    clearTimeout(current.liveStepTimer);
-    current.liveStepTimer = undefined;
-    return;
-  }
-  for (const run of active) {
-    if (current.liveStepFetching.has(run.id)) continue;
-    current.liveStepFetching.add(run.id);
-    void api<TrajectoryRun>(`/api/runs/${segment(run.id)}/trajectory`)
-      .then((traj) => {
-        if (thread !== current || current.runs.get(run.id)?.state !== "running") return;
-        if (traj.activeStep) current.activeSteps.set(run.id, traj.activeStep);
-        else current.activeSteps.delete(run.id);
-        updateLiveStepDOM(current, run.id);
-      })
-      .catch(() => {})
-      .finally(() => { current.liveStepFetching.delete(run.id); });
+  let polling = false;
+  for (const run of current.runs.values()) {
+    if (!currentSteps(current, run)) current.steps.delete(run.id);
+    // Peers can see the group reply but cannot query its owner's trajectory.
+    if (current.kind === "group" && !document.getElementById("steps-" + run.id)) continue;
+    if (run.state === "running") {
+      fetchSteps(current, run);
+      polling = true;
+    } else if (current.expandedSteps.has(run.id) && !current.steps.has(run.id)) fetchSteps(current, run);
   }
   clearTimeout(current.liveStepTimer);
-  current.liveStepTimer = setTimeout(() => {
-    current.liveStepTimer = undefined;
-    syncLiveSteps(current);
-  }, 1000);
+  current.liveStepTimer = polling ? setTimeout(() => syncLiveSteps(current), 1000) : undefined;
 }
 
 function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly ArtifactReference[] = []) {
@@ -1600,13 +1636,15 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
   const artifacts = (current.artifacts.get(run.id) ?? []).filter((file) => !replyFiles.some(({ id }) => id === file.id));
   const pending = owned ? current.pendingDeliveries.get(run.id) ?? [] : [];
   if (current.kind === "bot" && run.state === "succeeded" && !artifacts.length) return "";
-  const liveStep = run.state === "running" ? current.activeSteps.get(run.id) : undefined;
+  const liveStep = run.state === "running" ? currentSteps(current, run)?.activeStep ?? undefined : undefined;
+  const displaySteps = owned && has("run-trajectory") && run.state !== "queued";
   const liveMeta = liveStep ? formatActiveStepMeta(liveStep) : "";
   const status = transferred ? "Handed off" : waiting ? "Waiting for specialist"
     : run.state === "running" ? formatActiveStepBadge(liveStep) : labels[run.state];
+  const badge = `<span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(status)}</span>`;
   const more = `
-      ${has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
-      ${current.kind === "group" && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
+      ${owned && has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
+      ${current.kind === "group" && !harnessOf(run.botId) && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
         ? desktopButton(run.botId, nameOf(run.botId), run.id, undefined, runAttempt(run)) : ""}
       ${owned && has("run-steering") && !harnessOf(run.botId) && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
         ? `<button type="button" data-cmd="steer" data-id="${h(run.id)}">Add instruction</button>` : ""}
@@ -1616,7 +1654,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     ${current.kind === "group" ? avatar(nameOf(run.botId), "bot", memberAvatarUrl(current, run.botId)) : ""}
     <div class="run-header">
     <span class="run-stage">${h(current.kind === "group" ? nameOf(run.botId) : progress ?? "")}${stage ? ` <span class="muted">· ${stage}</span>` : ""}</span>
-    <span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(status)}</span>
+    ${displaySteps ? stepButton(current, run, badge) : badge}
     <div class="actions">
       ${owned && run.state === "queued" && !run.triggerSource ? `
         <button type="button" data-cmd="edit-queued" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Edit queued message</button>
@@ -1631,6 +1669,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
       ${run.state === "running" && has("run-trajectory") ? `<p class="muted run-live-meta" data-live-meta="${h(run.id)}"${liveMeta ? "" : " hidden"}>${h(liveMeta)}</p>` : ""}
     </details>` : ""}
     </div>
+    ${displaySteps ? stepPanel(current, run) : ""}
     ${run.teamProgress ? `<p class="muted" data-team-progress>${run.teamProgress.completed} of ${run.teamProgress.total} drafts ready${run.teamProgress.unavailable ? ` · ${run.teamProgress.unavailable} unavailable` : ""}</p>` : ""}
     ${current.kind === "group" ? outputPreview(run) : ""}
     ${run.output && pending.some(({ artifactId }) => artifactId === null)
@@ -1643,6 +1682,9 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
           ${artifactId ? `aria-label="${h(`Retry delivery ${label}`)}"` : ""}>Retry delivery</button></div>`;
     }).join("")}
     ${!transferred && run.error && run.state !== "cancelled" ? `<p class="muted">${h(runFailure(run))}</p>` : ""}
+    ${current.kind === "bot" && !run.triggerSource && run.input && ["failed", "cancelled", "interrupted"].includes(run.state)
+      && !isHidden(threadMessage(current, current.source.get(run.id) ?? ""))
+      ? `<button type="button" class="step-toggle" data-cmd="reuse-prompt" data-id="${h(run.id)}">Edit and retry</button>` : ""}
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
@@ -1904,6 +1946,10 @@ function runAnchor(id: string) {
   return $("#chat-log").querySelector<HTMLElement>(`[data-run-anchor="${CSS.escape(id)}"]`);
 }
 
+function artifactsNeedCard(current: Thread, run: Run, files: readonly ArtifactReference[]) {
+  return current.artifacts.get(run.id)?.some(file => !files.some(f => f.id === file.id));
+}
+
 function renderPrivate(current: Thread) {
   const replies = new Map([...current.messages.values()].filter(({ runId }) => runId).map((message) => [message.runId, message]));
   const sources = new Set(current.source.values());
@@ -1922,6 +1968,7 @@ function renderPrivate(current: Thread) {
     const sources = replyFiles.filter(file => sourceIds.has(file.id));
     const instructions = (source && updates.get(source.id)) ?? [];
     const ownSource = !source || source.authorKind === "user";
+    const replySteps = has("run-trajectory") && run.state === "succeeded" && !artifactsNeedCard(current, run, replyFiles);
     return `<article class="turn" data-run-anchor="${h(run.id)}" tabindex="-1">
       ${isHidden(source) ? "" : `<div class="line own"><div ${messageAnchor(source)}>
         ${run.triggerSource ? `<div class="byline">${h(automationLabel(run))}</div>` : ""}
@@ -1933,7 +1980,10 @@ function renderPrivate(current: Thread) {
       <div class="line answer">${threadAvatar(current)}<div ${messageAnchor(reply)}>
         ${isHidden(reply) ? '<div class="message-text muted" data-deleted-reply>Message deleted</div>'
           : run.output ? `<div class="byline"><strong>${h(current.name)}</strong>
-            ${reply ? `<time datetime="${h(reply.at)}">${time(reply.at)}</time>` : ""}</div>${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
+            ${reply ? `<time datetime="${h(reply.at)}">${time(reply.at)}</time>` : ""}
+            ${replySteps ? stepButton(current, run) : ""}</div>
+            ${replySteps ? stepPanel(current, run) : ""}
+            ${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
           outputPreview(run, current.name)}
         ${files.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
         ${sources.length ? `<details data-sources="${h(run.id)}"><summary>Sources (${sources.length})</summary>
@@ -2577,6 +2627,38 @@ async function perform(button: HTMLButtonElement) {
       groupId: current?.kind === "group" ? current.id : undefined,
       botNameOf: nameOf,
     });
+    case "reuse-prompt": {
+      const run = current?.runs.get(id);
+      const field = $<HTMLTextAreaElement>("#message-text");
+      if (!current || !run || field.disabled || current.kind !== "bot") return;
+      const source = threadMessage(current, current.source.get(id) ?? "");
+      if (field.value || current.references.size || current.quote) {
+        field.focus();
+        notice("Save or clear your draft first.");
+        return;
+      }
+      field.value = shownText(source, run.input);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.focus();
+      if (source?.artifacts?.length || source?.replyTo) notice("Attach files or quote the message again before sending.");
+      break;
+    }
+    case "steps": {
+      const run = current?.runs.get(id);
+      const panel = document.getElementById("steps-" + id);
+      if (!current || !run || !panel) return;
+      panel.hidden = !panel.hidden;
+      button.setAttribute("aria-expanded", String(!panel.hidden));
+      if (panel.hidden) {
+        current.expandedSteps.delete(id);
+        if (isDone(run.state)) current.steps.delete(id);
+      } else {
+        current.expandedSteps.add(id);
+        if (currentSteps(current, run)) updateLiveStepDOM(current, run);
+        else fetchSteps(current, run);
+      }
+      break;
+    }
     case "run-trajectory": return showTrajectory({
       conversationId: current?.conversationId,
       groupId: current?.kind === "group" ? current.id : undefined,

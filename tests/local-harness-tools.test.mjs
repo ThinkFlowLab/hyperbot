@@ -59,11 +59,19 @@ test("concurrent questions serialize, answers resume and revocation stops a pend
   for (const text of ["blue", "green"]) {
     const action = await pending(c, run);
     assert.equal(action.toolName, "ask_user");
+    const live = await c.runTrajectory(run.id);
+    assert.equal(live.activeStep.category, "ask_user");
+    assert.equal(live.activeStep.status, "pending");
     assert.equal((await c.listActions(run.id)).length, 1);
     await c.resolveAction(action.id, { decision: "answer", text });
   }
   const { results } = await result(c, run);
   assert.deepEqual(results.map(r => r.content[0].text).sort(), ["blue", "green"]);
+  const done = await c.runTrajectory(run.id);
+  assert.equal(done.toolCalls, 2);
+  assert.equal(done.spans.filter(s => s.kind === "tool").length, 2);
+  assert.ok(!done.spans.some(s => s.kind === "harness" && s.category === "tool"));
+  assert.equal(done.activeStep, null);
   const cancelled = await send(question);
   const action = await pending(c, cancelled);
   await c.setBotTool(bot.id, "ask_user", false);

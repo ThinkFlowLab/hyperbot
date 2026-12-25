@@ -1,5 +1,6 @@
 import {
   isTerminal,
+  type HarnessPhase,
   type RunState,
   type TrajectoryActiveStep,
   type TrajectoryCategorySummary,
@@ -11,6 +12,13 @@ import {
   type TrajectoryTokens,
 } from "@hyperbot/contracts";
 import type { Sqlite } from "./database.js";
+
+const phaseLabels: Record<HarnessPhase, string> = {
+  context: "Preparing context", starting: "Starting session", resuming: "Resuming session",
+  working: "Waiting for response", thinking: "Thinking", planning: "Planning", searching: "Searching the web",
+  command: "Running a command", retrying: "Retrying", writing: "Writing reply", files: "Preparing files",
+  tool: "Using tool",
+};
 
 const SENSITIVE_KEY = /(?:secret|token|password|passphrase|passwd|api[_-]?key|access[_-]?key|auth|authorization|cookie|credential|private[_-]?key|bearer|session|signature|x-api-key)/i;
 const PEM_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
@@ -105,6 +113,7 @@ function parseTimeMs(iso: string | null | undefined): number | null {
 }
 
 type RunRow = {
+  harnessId: string | null;
   id: string;
   botId: string;
   botName: string | null;
@@ -177,7 +186,7 @@ export class TrajectoryStore {
 
   forRun(runId: string, attempt?: number, nowMs = Date.now()): TrajectoryRun | undefined {
     const run = this.db.get<RunRow>(`
-      SELECT r.id, r.bot_id AS botId, b.name AS botName, r.conversation_id AS conversationId,
+      SELECT r.id, r.bot_id AS botId, b.name AS botName, b.harness_id AS harnessId, r.conversation_id AS conversationId,
              r.group_id AS groupId, COALESCE(r.parent_run_id, (SELECT root_id FROM subagent_tasks WHERE child_id = r.id)) AS parentRunId, r.state,
              r.execution_attempt AS attempt, r.input
       FROM runs r
@@ -215,7 +224,7 @@ export class TrajectoryStore {
       bindings.push(query.botId);
     }
     const rows = this.db.all<RunRow>(`
-      SELECT runs.id, runs.bot_id AS botId, b.name AS botName, runs.conversation_id AS conversationId,
+      SELECT runs.id, runs.bot_id AS botId, b.name AS botName, b.harness_id AS harnessId, runs.conversation_id AS conversationId,
              runs.group_id AS groupId, COALESCE(runs.parent_run_id, (SELECT root_id FROM subagent_tasks WHERE child_id = runs.id)) AS parentRunId, runs.state,
              runs.execution_attempt AS attempt, runs.input
       FROM runs
@@ -244,6 +253,7 @@ export class TrajectoryStore {
     const terminalEvent = [...stateEvents].reverse().find((e) =>
       e.state === "succeeded" || e.state === "failed" || e.state === "interrupted" || e.state === "cancelled"
     );
+    if (run.state === "interrupted" && terminalEvent?.state === "cancelled") run.state = "cancelled";
     const firstOutput = events.find((e) => e.kind === "run.output_changed");
 
     const modelRows = this.db.all<ModelCallRow>(`
@@ -356,13 +366,40 @@ export class TrajectoryStore {
       });
     }
 
+    // A tool boundary ends the CLI interval. Its own receipt supplies the
+    // authoritative status, so an MCP call never appears twice.
+    const activity = !run.harnessId ? [] : this.db.all<{ id: number; at: string; phase: HarnessPhase | null; callId: string | null }>(`
+      SELECT id, at, json_extract(detail, '$.phase') AS phase, json_extract(detail, '$.callId') AS callId
+      FROM run_execution_events WHERE run_id = ? AND attempt = ?
+        AND json_extract(detail, '$.type') IN ('harness.phase', 'tool.state_changed')
+      ORDER BY id`, run.id, attempt);
+    const order = new Map<string, number>();
+    const offeredAt = new Map<string, number>();
+    for (const { id, callId, at } of activity) {
+      if (callId && !offeredAt.has(callId)) {
+        order.set("tool:" + callId, id);
+        offeredAt.set(callId, Date.parse(at));
+      }
+    }
+    const phases = activity.filter(row => row.phase !== null);
+    phases.forEach(({ id, at, phase }, index) => {
+      if (!phase || phase === "tool" || !Object.hasOwn(phaseLabels, phase)) return;
+      const next = phases[index + 1];
+      const start = Date.parse(at);
+      const status = next || run.state === "succeeded" ? "complete" : terminal ? run.state : "running";
+      order.set("harness:" + id, id);
+      spans.push({ id: `harness:${id}`, runId: run.id, kind: "harness", category: phase,
+        label: phaseLabels[phase], status, startOffsetMs: Math.max(0, start - baseMs),
+        durationMs: Math.max(0, (next ? Date.parse(next.at) : endMs) - start) });
+    });
+
     for (const t of toolRows) {
       // step_timing only records a tool once it moves ready -> executing. A tool that is still
       // queued (ready/pending) or finished without executing has no start, so it gets no duration
-      // instead of a fabricated baseMs -> now bar; while queued it is placed at the current frontier.
+      // instead of a fabricated duration. Use the offer time when available.
       const started = typeof t.timingStart === "number" && Number.isFinite(t.timingStart);
       const queued = !started && !terminal && (t.status === "ready" || t.status === "pending");
-      const startMs = started ? t.timingStart! : queued ? Math.max(baseMs, nowMs) : baseMs;
+      const startMs = started ? t.timingStart! : offeredAt.get(t.id) ?? (queued ? Math.max(baseMs, nowMs) : baseMs);
       const executing = started && t.timingEnd === null && t.status === "executing" && !terminal;
       const finishMs = !started ? startMs : t.timingEnd ?? (executing ? Math.max(startMs, nowMs) : startMs);
       const durationMs = Math.max(0, finishMs - startMs);
@@ -434,7 +471,9 @@ export class TrajectoryStore {
       });
     }
 
-    spans.sort((a, b) => a.startOffsetMs - b.startOffsetMs || b.durationMs - a.durationMs);
+    // A fast CLI can emit several phases within one millisecond.
+    spans.sort((a, b) => a.startOffsetMs - b.startOffsetMs || (phases.length
+      ? (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0) : b.durationMs - a.durationMs));
 
     const maxSpanEnd = spans.reduce((max, s) => Math.max(max, s.startOffsetMs + s.durationMs), 0);
     const durationMs = Math.max(0, endMs - baseMs, maxSpanEnd);
@@ -482,7 +521,7 @@ export class TrajectoryStore {
       s.kind === "subagent" && !isTerminal(s.status as RunState)
     );
     const activeModel = [...spans].reverse().find((s) =>
-      s.kind === "model" && s.status === "running"
+      (s.kind === "model" || s.kind === "harness") && s.status === "running"
     );
     const chosen = activeTool ?? activeSubagent ?? activeModel ?? spans.at(-1);
     if (!chosen) return null;

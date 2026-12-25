@@ -19,6 +19,10 @@ const key = "hyperbot.chat.bot-inspector";
 const read = (name: string) => { try { return JSON.parse(localStorage.getItem(name) ?? "null"); } catch { return null; } };
 const write = (name: string, value: unknown) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* Preferences are optional. */ } };
 const narrow = () => matchMedia("(max-width: 900px)").matches;
+if (typeof matchMedia !== "undefined") matchMedia("(max-width: 900px)").addEventListener("change", event => {
+  // A docked panel becomes a full-screen overlay at phone widths.
+  if (event.matches && open) setOpen(false, false);
+});
 const status = (error: unknown) => (error as { status?: number })?.status;
 let host: InspectorHost;
 let open = false;
@@ -80,12 +84,12 @@ async function load() {
     <section class="inspector-section"><h3>About</h3><p class="inspector-about" data-about>${h(bot.instructions) || '<span class="muted">No description yet.</span>'}</p>
       <button type="button" data-about-edit aria-label="Edit about">Edit</button></section>
     <section class="inspector-section" data-suggested></section>
-    ${host.features.includes("bot-computer") ? '<section class="inspector-section" data-computer><h3>Computer</h3><p class="muted">Checking status…</p></section>' : ""}
+    ${!bot.harnessId && host.features.includes("bot-computer") ? '<section class="inspector-section" data-computer><h3>Computer</h3><p class="muted">Checking status…</p></section>' : ""}
     <div class="inspector-tabs" role="tablist"><button type="button" role="tab" data-tab="activity">Activity</button>
       <button type="button" role="tab" data-tab="library">Library</button></div>
     <div class="inspector-tab" data-tab-body role="tabpanel"><p class="muted">Loading…</p></div>`;
   drawSuggested(panel, bot);
-  if (host.features.includes("bot-computer")) void loadComputer(panel, bot, current);
+  if (!bot.harnessId && host.features.includes("bot-computer")) void loadComputer(panel, bot, current);
   await loadTab(panel, bot, current);
 }
 
@@ -93,7 +97,7 @@ function drawSuggested(panel: HTMLElement, bot: Bot) {
   const box = $("[data-suggested]", panel);
   const hidden: string[] = read(`${key}.hidden.${bot.id}`) ?? [];
   const cards = [
-    ...(host.features.includes("schedules") || host.features.includes("webhooks") ? [["routine", "Create a routine", "Schedule recurring work for this Bot."]] : []),
+    ...(!bot.harnessId && (host.features.includes("schedules") || host.features.includes("webhooks")) ? [["routine", "Create a routine", "Schedule recurring work for this Bot."]] : []),
     ...(host.canConnect() ? [["connect", "Connect an app", "Let this Bot use your connected apps."]] : []),
   ].filter(([id]) => !hidden.includes(id!));
   box.hidden = !cards.length;
@@ -119,26 +123,40 @@ async function loadComputer(panel: HTMLElement, bot: Bot, current: number) {
   }
 }
 
-async function loadTab(panel: HTMLElement, bot: Bot, current: number) {
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+export function refreshInspectorActivity(botId: string) {
+  if (!open || tab !== "activity") return;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    const panel = document.querySelector<HTMLElement>("#bot-inspector");
+    const bot = host.bot();
+    if (panel && !panel.hidden && tab === "activity" && bot?.id === botId)
+      void loadTab(panel, bot, version, true);
+  }, 120);
+}
+
+let tabRequest = 0;
+async function loadTab(panel: HTMLElement, bot: Bot, current: number, refresh = false) {
+  const request = ++tabRequest;
   for (const button of panel.querySelectorAll<HTMLElement>("[data-tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === tab));
   const body = $("[data-tab-body]", panel);
-  body.innerHTML = '<p class="muted">Loading…</p>';
+  if (!refresh) body.innerHTML = '<p class="muted">Loading…</p>';
   try {
     if (tab === "activity") {
       const tasks = await api<{ id: string; state: string; title: string; open: boolean }[]>(`/api/bots/${segment(bot.id)}/recent-work`);
-      if (current !== version || !body.isConnected) return;
+      if (request !== tabRequest || current !== version || !body.isConnected) return;
       body.innerHTML = tasks.length ? `<ul class="inspector-list">${tasks.map((task) => `<li><button type="button" data-cmd="open-action" data-id="${h(task.id)}">
-        <span class="status">${task.open ? "Unfinished" : h(task.state)}</span> ${h(task.title)}</button></li>`).join("")}</ul>`
+        <span class="status">${task.open ? task.state === "waiting_user" ? "Needs you" : "Unfinished" : h(task.state)}</span> ${h(task.title)}</button></li>`).join("")}</ul>`
         : '<p class="panel-empty">No recent activity yet.</p>';
     } else {
       const files = await api<Artifact[]>(`/api/bots/${segment(bot.id)}/artifacts`);
-      if (current !== version || !body.isConnected) return;
+      if (request !== tabRequest || current !== version || !body.isConnected) return;
       body.innerHTML = files.length ? `<ul class="inspector-list">${files.map((file) => `<li>${host.fileLink(file)}
         <small class="muted">${h(time(file.createdAt))}</small></li>`).join("")}</ul>` : '<p class="panel-empty">No files in this Bot\'s private chats yet.</p>';
       body.dataset.files = JSON.stringify(files);
     }
   } catch (error) {
-    if (current === version && body.isConnected) body.innerHTML = `<p class="panel-empty">${h(errorMessage(error))}</p>`;
+    if (request === tabRequest && current === version && body.isConnected) body.innerHTML = `<p class="panel-empty">${h(errorMessage(error))}</p>`;
   }
 }
 

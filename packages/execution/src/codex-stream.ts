@@ -1,7 +1,10 @@
+import type { Activity } from "./harness-stream.js";
+
 // Codex exec --json only reports completed messages. The bundled app-server
 // speaks newline-delimited JSON-RPC on stdio and exposes real text deltas.
 export function codexStream(cwd: string, prompt: string, images: string[], persistent: boolean,
-                            resume: string | undefined, emit: (delta: string) => void, servers: object = {}) {
+                            resume: string | undefined, emit: (delta: string) => void, servers: object = {},
+                            activity?: Activity, next?: () => void) {
   let threadId: string | undefined, turnId: string | undefined, itemId: string | undefined;
   let answer = "", complete = false, awaiting = 1;
   let write: (line: string) => void;
@@ -44,6 +47,7 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
         awaiting = 0;
         turnId = result?.turn?.id;
         if (!turnId) throw new Error();
+        activity?.("working");
       } else if (threadId && turnId && params?.threadId === threadId) {
         if (method === "turn/completed" && params.turn?.id === turnId) {
           if (params.turn.status !== "completed") throw new Error();
@@ -51,8 +55,20 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
           finish();
         } else if (params.turnId === turnId) {
           const item = params.item;
-          if (method === "item/started" && item?.type === "agentMessage" && item.phase !== "commentary")
-            itemId = item.id;
+          if (method === "item/started") {
+            if (item?.type === "reasoning") activity?.("thinking");
+            if (item?.type === "plan") activity?.("planning");
+            if (item?.type === "webSearch") activity?.("searching");
+            if (item?.type === "commandExecution") activity?.("command");
+            if (item?.type === "agentMessage") {
+              next?.();
+              itemId = item.phase === "commentary" ? undefined : item.id;
+            }
+          }
+          if (method === "turn/plan/updated") activity?.("planning");
+          if (method === "error" && params.willRetry === true) activity?.("retrying");
+          if (method === "item/reasoning/textDelta" || method === "item/reasoning/summaryTextDelta") activity?.("thinking");
+          if (method === "item/completed" && ["webSearch", "commandExecution"].includes(item?.type)) activity?.("working");
           if (method === "item/agentMessage/delta" && itemId && itemId === params.itemId) emit(params.delta);
           if (method === "item/completed" && item?.type === "agentMessage" && item.phase !== "commentary")
             answer = item.text;

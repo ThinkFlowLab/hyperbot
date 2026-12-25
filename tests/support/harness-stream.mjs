@@ -77,7 +77,8 @@ async function fixture() {
       assert.equal(params.threadId, threadId);
       event({ id, result: { turn: { id: turnId } } });
       notify("item/started", { item: { type: "agentMessage", id: itemId } });
-      notify("item/reasoning/textDelta", { delta: "hidden" });
+      notify("item/started", { turnId: "another", item: { type: "commandExecution" } });
+      for (let i = 0; i < 50; i++) notify("item/reasoning/textDelta", { delta: "hidden" });
       notify("item/agentMessage/delta", { threadId: "another", itemId, delta: "wrong" });
       notify("item/agentMessage/delta", { itemId, delta: "早上好" });
       await wait();
@@ -94,6 +95,10 @@ async function fixture() {
       type: "stream_event", event: { type: "content_block_delta", delta: { type, text } },
     }) + "\n";
     process.stderr.write("hidden diagnostics");
+    if (input === "new message") {
+      process.stdout.write(delta("Checking…"));
+      event({ type: "stream_event", event: { type: "message_start" } });
+    }
     process.stdout.write(delta("hidden thinking", "thinking_delta"));
     const bytes = Buffer.from(delta("早上好"));
     const at = bytes.indexOf("早") + 1;

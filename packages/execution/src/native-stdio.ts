@@ -6,7 +6,7 @@ import { statSync } from "node:fs";
 import { mkdir, rm, rmdir } from "node:fs/promises";
 import { codexStream } from "./codex-stream.js";
 import { claudeMessage, stageImages } from "./harness-files.js";
-import { assistantDelta, harnessPreview } from "./harness-stream.js";
+import { assistantDelta, assistantPhase, harnessPreview, type Activity, type Preview } from "./harness-stream.js";
 import { HarnessFailure, type HarnessFile, type HarnessSession } from "./harness-types.js";
 
 const failure = () => new HarnessFailure("local_harness_failed");
@@ -91,7 +91,7 @@ type Connection = ReturnType<typeof launch>;
 type Request = {
   id: string; cli: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv;
   tools?: HarnessTools; session?: HarnessSession; prompt: string; files: HarnessFile[]; signal: AbortSignal;
-  check: () => void; emit?: (text: string) => void;
+  check: () => void; emit?: Preview; activity?: Activity;
 };
 
 function piAnswer(message: { role: string; stopReason: string; content: { type: string; text?: string }[] }) {
@@ -102,8 +102,8 @@ function piAnswer(message: { role: string; stopReason: string; content: { type: 
 async function dispatch(conn: Connection, request: Request, signal: AbortSignal) {
   const { id, cwd, prompt, session, files, check, emit } = request;
   const done = Promise.withResolvers<Result | undefined>();
-  const preview = harnessPreview(text => {
-    try { signal.throwIfAborted(); check(); emit?.(text); } catch (error) { done.reject(error); }
+  const preview = harnessPreview((text, phase) => {
+    try { signal.throwIfAborted(); check(); emit?.(text, phase); } catch (error) { done.reject(error); }
   });
   const write = (line: string) => {
     try { signal.throwIfAborted(); check(); conn.write(line); } catch (error) { done.reject(error); }
@@ -113,7 +113,7 @@ async function dispatch(conn: Connection, request: Request, signal: AbortSignal)
   const staged = id === "codex" && images.length ? await stageImages(cwd, images) : [];
   try {
     if (!conn.alive()) throw failure();
-    const rpc = id === "codex" ? codexStream(cwd, prompt, staged, !!session, session?.id, preview.add, conn.mcp?.config) : undefined;
+    const rpc = id === "codex" ? codexStream(cwd, prompt, staged, !!session, session?.id, preview.add, conn.mcp?.config, request.activity, preview.next) : undefined;
     const token = randomUUID();
     let piOutput: string | undefined;
     signal.throwIfAborted();
@@ -126,6 +126,10 @@ async function dispatch(conn: Connection, request: Request, signal: AbortSignal)
         const event = JSON.parse(line);
         if (event.is_error || event.type === "error" || event.type === "control_request") throw failure();
         if (event.parent_tool_use_id || event.isReplay) return;
+        const phase = assistantPhase(id, event);
+        if (phase) request.activity?.(phase);
+        if (id === "claude" && event.type === "stream_event" && event.event?.type === "message_start"
+          || id === "pi" && event.type === "message_start" && event.message?.role === "assistant") preview.next();
         if (id === "claude") {
           if (session && event.session_id && event.session_id !== session.id) throw failure();
           if (event.type === "result") {
@@ -206,13 +210,13 @@ export class NativeStdioSessions {
 
   // Legacy Codex exec and the single-turn CLIs close stdin after the
   // prompt. Accept the result only after a clean exit and a valid final event.
-  async once({ id, cli, args, env, cwd, session, signal, prompt, check, emit }: Request) {
+  async once({ id, cli, args, env, cwd, session, signal, prompt, check, emit, activity }: Request) {
     const deadline = AbortSignal.timeout(120_000);
     const abort = AbortSignal.any([signal, deadline, this.closing.signal]);
     const done = Promise.withResolvers<void>();
     const cancel = () => done.reject(abort.reason);
-    const preview = harnessPreview(text => {
-      try { abort.throwIfAborted(); check(); emit?.(text); } catch (error) { done.reject(error); }
+    const preview = harnessPreview((text, phase) => {
+      try { abort.throwIfAborted(); check(); emit?.(text, phase); } catch (error) { done.reject(error); }
     });
     let output = "", returned: string | undefined;
     abort.throwIfAborted();
@@ -228,6 +232,8 @@ export class NativeStdioSessions {
           if (e.is_error || ["error", "session.error", "turn.failed"].includes(e.type)
             || e.type === "result" && ["error", "failed"].includes(e.status) || e.message?.stopReason === "error") throw failure();
           if (e.parent_tool_use_id || e.isReplay) return;
+          const phase = assistantPhase(id, e);
+          if (phase) activity?.(phase);
           const delta = assistantDelta(id, e);
           preview.add(delta);
           if (id === "codex" && e.type === "thread.started") returned = e.thread_id;
@@ -240,6 +246,7 @@ export class NativeStdioSessions {
           if (id === "pi" && e.type === "agent_end") output = piAnswer(e.messages?.at(-1));
         },
       });
+      activity?.("working");
       conn.sendOnce(prompt);
       await done.promise;
       if (typeof output !== "string" || !output.trim() || Buffer.byteLength(output) > 256 * 1024) throw failure();

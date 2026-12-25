@@ -141,6 +141,13 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
     activeRunId,
   );
 
+  const disclosure = page.locator(`button[data-cmd=steps][data-id="${activeRunId}"]`);
+  await disclosure.click();
+  const inline = page.locator(`#steps-${activeRunId}`);
+  await inline.getByText("local bash").waitFor();
+  assert.doesNotMatch(await inline.innerText(), /pnpm test/);
+  await disclosure.click();
+  assert.equal(await inline.isVisible(), false);
   const meta = page.locator(`[data-live-meta="${activeRunId}"]`);
   assert.equal(await meta.isVisible(), false);
   await page.getByLabel("Task details").click();
@@ -153,9 +160,8 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   assert.deepEqual(await page.locator("#nav-utilities button").evaluateAll(items => items.map(b => b.dataset.cmd)),
     ["inbox", "automations"]);
   await page.setViewportSize({ width: 667, height: 320 });
-  // Bot details opened by default on the desktop viewport now covers phone widths; close it to reach the menu.
-  const details = page.locator("#bot-inspector");
-  if (await details.isVisible()) await details.getByRole("button", { name: "Close Bot details" }).click();
+  // A docked inspector must not cover the conversation when the viewport narrows.
+  await page.locator("#bot-inspector").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Open navigation" }).click();
   const usage = nav.getByRole("button", { name: "Model usage" });
   const trajectory = nav.getByRole("button", { name: "Trajectory", exact: true });

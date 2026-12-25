@@ -35,7 +35,7 @@ import { TrajectoryStore } from "./trajectory.js";
 import { WorkspaceStore } from "./workspaces.js";
 import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResolution, type Artifact, type ArtifactReference, type AutomationLatestResult, type AutomationSource,
   type AutomationDelivery, type Bot, type BotEdit, type ContextSource, type ContextStrategy, type Conversation, type ConversationPage, type ConversationRunSnapshot,
-  type BotModel, type Delegation, type ExecutionEvent, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
+  type BotModel, type Delegation, type ExecutionEvent, type HarnessPhase, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
   type HostToolResolution, type HostToolWait,
   type GroupChatPage, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type MemorySource, type MemoryVisibility,
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
@@ -1595,6 +1595,16 @@ export class Store implements MemoryStore {
         if (run) this.settle(run, "interrupted", null, "continuation_unavailable");
       }
       return lost.map(({ runId }) => runId);
+    });
+  }
+
+  recordHarnessPhase(run: ClaimedRun, phase: HarnessPhase): void {
+    this.db.transaction(() => {
+      const row = this.db.cached(`INSERT INTO run_execution_events(run_id, attempt, at, detail)
+        SELECT r.id, r.execution_attempt, ?, ? FROM runs r JOIN run_leases l ON l.run_id = r.id
+        WHERE r.id = ? AND r.state = 'running' AND r.execution_attempt = ? AND l.id = ?`)
+        .run(new Date().toISOString(), JSON.stringify({ type: "harness.phase", phase }), run.id, run.attempt ?? 0, run.leaseId);
+      if (row.changes) this.db.eventChanged(`run:${run.id}`);
     });
   }
 
@@ -3352,7 +3362,10 @@ export class Store implements MemoryStore {
   }
 
   canReadExecutionEvents(runId: string, principal: Principal): boolean {
-    return this.deliveryOwner(runId, principal) && this.canReadRunEvent(runId, principal);
+    if (!this.deliveryOwner(runId, principal) || !this.canReadRunEvent(runId, principal)) return false;
+    // The operator's local session belongs to the application that started it.
+    return !this.db.get(`SELECT 1 FROM runs r JOIN bots b ON b.id = r.bot_id
+      WHERE r.id = ? AND b.harness_id IS NOT NULL AND r.application_id IS NOT ?`, runId, principal.appId);
   }
 
   executionEventPage(runId: string, cursor: number, principal: Principal) {

@@ -157,10 +157,8 @@ export function createApi(options: Options) {
   registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector,
     options.permissionSources, options.reviewPlans, options.localHarnesses);
   if (hostExecutions) registerHostExecutionApi(app, hostExecutions, store, authorize);
-  if (resumable) {
-    registerUsageApi(app, store);
-    registerTrajectoryApi(app, store);
-  }
+  if (resumable) registerUsageApi(app, store);
+  if (resumable || options.localHarnesses) registerTrajectoryApi(app, store);
   if (steeringPolicy && resumable) registerSteeringApi(app, store, (run) => queue.canSteer(run));
   registerComputerApi(app, store, computers, () => queue.wake());
   if (memoryEnabled) registerMemoryApi(app, store, memories, capturesMemory);
@@ -247,7 +245,8 @@ export function createApi(options: Options) {
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
       ...(hostExecutions?.canSubmit(principal) ? ["host-executions"] : []),
-      ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage", "run-trajectory"] : []),
+      ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage"] : []),
+      ...((resumable || options.localHarnesses) && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["run-trajectory"] : []),
       ...(resumable && steeringPolicy && store.access.isHuman(principal.userId)
         && (principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))) ? ["run-steering"] : []),
       ...(principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat")) ? ["run-event-feed"] : []),

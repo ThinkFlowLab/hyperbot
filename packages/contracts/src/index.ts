@@ -514,9 +514,14 @@ export type RunEvent = {
   | { type: "run.delivery_changed"; delivery: Pick<ResultDelivery, "id" | "artifactId" | "status"> }
   | { type: "artifact.published"; artifactId: string }) | ActionInboxEvent;
 
+/** Fixed activity labels only. Never include a CLI payload or a reasoning excerpt. */
+export type HarnessPhase = "context" | "starting" | "resuming" | "working" | "thinking" | "planning"
+  | "searching" | "command" | "retrying" | "writing" | "files" | "tool";
+
 /** Durable execution metadata. Its cursor is independent of the Bot event stream. */
 export type ExecutionEvent = { id: number; runId: string; attempt: number; at: string } & (
   | { type: "run.state_changed"; state: RunState; error?: string; failureStage?: RunFailureStage }
+  | { type: "harness.phase"; phase: HarnessPhase }
   | { type: "tool.state_changed"; callId: string; modelToolCallId: string; name: string;
       status: "pending" | "ready" | "executing" | "complete" | "denied" | "failed" | "unknown" | "skipped" }
   | { type: "tool.waiting"; wait: HostToolWait }
@@ -853,7 +858,7 @@ export interface UsageQuery {
   series?: "day";
 }
 
-export type TrajectorySpanKind = "model" | "tool" | "steering" | "subagent" | "worker_reconnect";
+export type TrajectorySpanKind = "harness" | "model" | "tool" | "steering" | "subagent" | "worker_reconnect";
 
 export interface TrajectoryTokens {
   status: "known" | "unknown" | "unreported";
