@@ -1704,6 +1704,31 @@ export class Store implements MemoryStore {
     });
   }
 
+  resolveBotProposal(
+    action: ActionRequest,
+    input: { name: string; instructions: string; enabledTools: readonly string[]; personalCapture?: boolean },
+    actorId: string,
+  ): { action: ActionRequest; bot: Bot } | undefined {
+    return this.db.transaction(() => {
+      if (this.actions.get(action.id)?.status !== "pending") return undefined;
+      const bot = this.insertBot(input.name, input.instructions, actorId, null, input.enabledTools, input.personalCapture);
+      const text = JSON.stringify({
+        status: "created",
+        bot: {
+          id: bot.id,
+          name: bot.name,
+          instructions: bot.instructions,
+          enabledTools: [...new Set(input.enabledTools)],
+          ...(input.personalCapture === undefined ? {} : { personalCapture: input.personalCapture }),
+        },
+      });
+      if (!this.writeActionResolution(action, { decision: "answer", text }, actorId)) {
+        throw new Error("The action is no longer pending");
+      }
+      return { action: this.actions.get(action.id)!, bot };
+    });
+  }
+
   private writeActionResolution(action: ActionRequest, resolution: ActionResolution, actorId?: string): boolean {
     if (!this.actions.resolve(action.id, resolution, actorId)) return false;
     if (!this.tools.answerCall(action.id, resolution)) throw new Error("The tool call is no longer pending");

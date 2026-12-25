@@ -1,4 +1,4 @@
-import { gmailSearchTool, requestConnectorTool, type ConnectorUse, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
+import { gmailSearchTool, proposeBotTool, requestConnectorTool, type ConnectorUse, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
 import { $, ChatError, controls, errorMessage, h, readJson, request, segment, UserInputError } from "./view.js";
 
 export function connectorTitle({ source, toolkit, accountLabel, revoked }: ConnectorUse) {
@@ -42,7 +42,44 @@ function answerChoices(action: ActionRequest, options: string[]) {
     <form class="inline-form answer-form choice choice-other" data-id="${h(action.id)}"><span class="choice-letter" aria-hidden="true">${choiceLetter(options.length)}</span><input name="answer" maxlength="2000" required aria-label="Something else" placeholder="Something else"><button type="submit">Submit answer</button></form></div>`;
 }
 
-export function actionCard(action: ActionRequest, botName: string, { reviewGmail = false, reviewConnectors = false, reviewRules = false } = {}) {
+const defaultProposedBotTools = ["ask_user", "save_text_artifact"] as const;
+
+function proposeBotCard(action: ActionRequest, botName: string, availableTools: readonly string[], allowPersonalCapture: boolean) {
+  const name = typeof action.parameters.name === "string" ? action.parameters.name : "";
+  const instructions = typeof action.parameters.instructions === "string" ? action.parameters.instructions : "";
+  const hasProposedTools = Array.isArray(action.parameters.enabledTools);
+  const proposedTools = hasProposedTools
+    ? (action.parameters.enabledTools as unknown[]).filter((tool): tool is string => typeof tool === "string")
+    : [];
+  const toolChoices = availableTools.length
+    ? [...availableTools, ...proposedTools.filter((tool) => !availableTools.includes(tool))]
+    : [...new Set(proposedTools)];
+  const selectedTools = new Set(hasProposedTools
+    ? proposedTools
+    : defaultProposedBotTools.filter((tool) => toolChoices.includes(tool)));
+  const showPersonalCapture = allowPersonalCapture || typeof action.parameters.personalCapture === "boolean";
+  const personalCapture = typeof action.parameters.personalCapture === "boolean" ? action.parameters.personalCapture : true;
+  return `<section class="action-card propose-bot-card" data-action-id="${h(action.id)}"
+    aria-label="Create Bot proposal" tabindex="-1"><h3>Create Bot</h3>
+    <p>${h(botName)} proposes creating a new Bot. Review or edit the details before creating.</p>
+    <form class="propose-bot-form" data-id="${h(action.id)}">
+      <label>Name<input name="name" required maxlength="100" autocomplete="off" value="${h(name)}"></label>
+      <label>Instructions <span class="muted">(optional)</span><textarea name="instructions" rows="4" maxlength="4000" placeholder="Leave blank for default instructions">${h(instructions)}</textarea></label>
+      ${toolChoices.length ? `<fieldset class="propose-bot-tools"><legend>Tools</legend><div class="starter-grid">${toolChoices.map((tool) => `<label class="inline-form">
+        <input type="checkbox" name="enabledTools" value="${h(tool)}"${selectedTools.has(tool) ? " checked" : ""}>${h(tool)}</label>`).join("")}</div></fieldset>` : ""}
+      ${showPersonalCapture ? `<label class="inline-form"><input type="checkbox" name="personalCapture"${personalCapture ? " checked" : ""}>Learn preferences while this Bot is private</label>` : ""}
+      <div class="actions">
+        <button type="submit" class="primary">Create Bot</button>
+        <button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="deny">Decline</button>
+      </div>
+    </form></section>`;
+}
+
+export function actionCard(action: ActionRequest, botName: string, {
+  reviewGmail = false, reviewConnectors = false, reviewRules = false,
+  availableTools = [] as readonly string[], allowPersonalCapture = false,
+} = {}) {
+  if (action.toolName === proposeBotTool) return proposeBotCard(action, botName, availableTools, allowPersonalCapture);
   if (action.toolName === requestConnectorTool) return `<section class="action-card" data-action-id="${h(action.id)}"
     aria-label="Connect an app" tabindex="-1"><h3>Connect an app</h3>
     <p>${h(botName)} requests a connection to <strong>${h(action.parameters.toolkit)}</strong>.

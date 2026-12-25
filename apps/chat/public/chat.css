@@ -356,6 +356,13 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .choices .choice-other input { flex: 1; min-width: 0; }
 .action-card .choices .choice { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .action-card .answer-form input { padding: 7px; color: var(--ink); background: var(--paper); border: 1px solid var(--border); border-radius: 8px; }
+.propose-bot-form { display: grid; gap: 8px; margin-top: 8px; }
+.propose-bot-form label { display: grid; gap: 4px; font-size: .84rem; color: var(--ink); }
+.propose-bot-form label.inline-form { display: flex; align-items: center; gap: 7px; }
+.propose-bot-form input:not([type="checkbox"]), .propose-bot-form textarea { width: 100%; padding: 7px 9px; color: var(--ink); background: var(--paper); border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.propose-bot-form textarea { resize: vertical; min-height: 76px; }
+.propose-bot-tools { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0; }
+.propose-bot-tools legend { font-size: .8rem; color: var(--muted); padding: 0 4px; }
 @media (max-width: 520px) {
   .action-card .answer-form { flex-wrap: wrap; }
   .action-card .answer-form input:not([type="checkbox"]) { flex-basis: 70%; }
