@@ -218,7 +218,7 @@ export class Store implements MemoryStore {
     this.db = new Sqlite(path, undefined, policies.eventTransport);
     try {
       this.deliveries = new ResultDeliveries(this.db, publisher);
-      this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+      this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
       const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions];
@@ -230,7 +230,7 @@ export class Store implements MemoryStore {
         throw new Error(`Unsupported Hyperbot database version ${version}. Upgrades are supported from v0.0.1 onward.`);
       }
       for (const upgrade of upgrades.slice(Math.max(0, version - baseline))) upgrade(this.db);
-      this.db.prepare("DELETE FROM history_progress WHERE expires_at <= ?").run(Date.now());
+      this.db.cached("DELETE FROM history_progress WHERE expires_at <= ?").run(Date.now());
       this.approvalRules = new ApprovalRules(this.db, (bot, user) => this.ownsBot(bot, user) && this.access.isHuman(user));
       backfillMemories(this.db);
       this.memories = new SqliteMemories(this.db);
@@ -277,7 +277,7 @@ export class Store implements MemoryStore {
       if (!harnessAvailable) return "local_harness_unavailable";
       if (!toolsAvailable) return "invalid_bot_tools";
       const bot = this.insertBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture, harnessId);
-      this.db.prepare(`INSERT INTO bot_creation_requests (owner_id, application_scope, request_key, request_hash, bot_id)
+      this.db.cached(`INSERT INTO bot_creation_requests (owner_id, application_scope, request_key, request_hash, bot_id)
         VALUES (?, ?, ?, ?, ?)`).run(principal.userId, scope, key, requestHash, bot.id);
       return { bot, created: true };
     });
@@ -285,12 +285,12 @@ export class Store implements MemoryStore {
 
   private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[], personalCapture?: boolean, harnessId?: string): Bot {
     const id = randomUUID();
-    this.db.prepare("INSERT INTO bots (id, name, instructions, owner_id, avatar, harness_id) VALUES (?, ?, ?, ?, ?, ?)")
+    this.db.cached("INSERT INTO bots (id, name, instructions, owner_id, avatar, harness_id) VALUES (?, ?, ?, ?, ?, ?)")
       .run(id, name, instructions, ownerId, avatar, harnessId ?? null);
-    if (personalCapture === true) this.db.prepare("INSERT INTO bot_memory_policy (bot_id, personal) VALUES (?, 1)").run(id);
-    if (personalCapture === false) this.db.prepare("INSERT INTO bot_capture_exclusions VALUES (?)").run(id);
+    if (personalCapture === true) this.db.cached("INSERT INTO bot_memory_policy (bot_id, personal) VALUES (?, 1)").run(id);
+    if (personalCapture === false) this.db.cached("INSERT INTO bot_capture_exclusions VALUES (?)").run(id);
     this.saveBotRevision(id);
-    this.db.prepare("INSERT INTO bot_computers (id, bot_id) VALUES (?, ?)").run(randomUUID(), id);
+    this.db.cached("INSERT INTO bot_computers (id, bot_id) VALUES (?, ?)").run(randomUUID(), id);
     for (const tool of enabledTools) this.tools.setEnabled(id, tool, true);
     return this.getBot(id)!;
   }
@@ -300,7 +300,7 @@ export class Store implements MemoryStore {
       const current = this.db.get<BotRow>(`SELECT ${botColumns} FROM bots WHERE id = ? AND archived_at IS NULL AND owner_id = ?`, id, ownerId);
       if (!current) return undefined;
       if (edit.expectedVersion !== undefined && edit.expectedVersion !== current.profileVersion) return "conflict";
-      this.db.prepare(`UPDATE bots SET name = ?, instructions = ?, avatar = CASE WHEN ? THEN ? ELSE avatar END,
+      this.db.cached(`UPDATE bots SET name = ?, instructions = ?, avatar = CASE WHEN ? THEN ? ELSE avatar END,
         model = CASE WHEN ? THEN ? ELSE model END,
         profile_version = profile_version + 1 WHERE id = ?`)
         .run(edit.name ?? current.name, edit.instructions ?? current.instructions, Number(edit.avatar !== undefined), edit.avatar ?? null,
@@ -311,7 +311,7 @@ export class Store implements MemoryStore {
   }
 
   private saveBotRevision(id: string): void {
-    this.db.prepare(`INSERT INTO bot_profile_revisions (bot_id, version, name, instructions, model)
+    this.db.cached(`INSERT INTO bot_profile_revisions (bot_id, version, name, instructions, model)
       SELECT id, profile_version, name, instructions, model FROM bots WHERE id = ?`).run(id);
   }
 
@@ -324,12 +324,12 @@ export class Store implements MemoryStore {
   }
 
   reserveComputer(id: string, runId: string): boolean {
-    return this.db.prepare(`UPDATE bot_computers SET reserved_run_id = ? WHERE id = ? AND reserved_run_id IS NULL
+    return this.db.cached(`UPDATE bot_computers SET reserved_run_id = ? WHERE id = ? AND reserved_run_id IS NULL
       AND EXISTS (SELECT 1 FROM runs WHERE id = ? AND bot_id = bot_computers.bot_id)`).run(runId, id, runId).changes === 1;
   }
 
   clearComputerReservation(id: string, runId: string): void {
-    this.db.prepare("UPDATE bot_computers SET reserved_run_id = NULL WHERE id = ? AND reserved_run_id = ?").run(id, runId);
+    this.db.cached("UPDATE bot_computers SET reserved_run_id = NULL WHERE id = ? AND reserved_run_id = ?").run(id, runId);
   }
 
   desktopRevision(id: string): string | undefined {
@@ -339,7 +339,7 @@ export class Store implements MemoryStore {
   bindDesktopRevision(id: string, revision: string): boolean {
     const current = this.desktopRevision(id);
     if (current !== undefined) return current === revision;
-    return this.db.prepare("UPDATE runs SET desktop_revision = ? WHERE id = ? AND desktop_revision IS NULL AND state IN ('queued', 'running')")
+    return this.db.cached("UPDATE runs SET desktop_revision = ? WHERE id = ? AND desktop_revision IS NULL AND state IN ('queued', 'running')")
       .run(revision, id).changes === 1;
   }
 
@@ -349,7 +349,7 @@ export class Store implements MemoryStore {
   }
 
   invalidateDesktopRuns(botId: string): void {
-    this.db.prepare(`UPDATE runs SET desktop_revision = 'retired' WHERE bot_id = ? AND desktop_revision IS NOT NULL
+    this.db.cached(`UPDATE runs SET desktop_revision = 'retired' WHERE bot_id = ? AND desktop_revision IS NOT NULL
       AND state NOT IN ('succeeded','failed','cancelled','interrupted')`).run(botId);
   }
 
@@ -383,12 +383,12 @@ export class Store implements MemoryStore {
         || ["webhooks", "schedules", "connector_triggers"].some(table => bound(table, "enabled = 1"))
         || (bot && !this.personalBot(id, principal.userId))) return "in_use" as const;
       for (const table of ["memory_capture_jobs", "harness_sessions"]) {
-        this.db.prepare(`DELETE FROM ${table} WHERE run_id IN
+        this.db.cached(`DELETE FROM ${table} WHERE run_id IN
           (SELECT id FROM runs WHERE ${bot ? "bot_id" : "conversation_id"} = ?)`).run(id);
       }
       const at = new Date().toISOString();
-      if (bot) this.db.prepare("UPDATE bots SET archived_at = ? WHERE id = ?").run(at, id);
-      this.db.prepare(`UPDATE conversations SET archived_at = ? WHERE ${bot ? "bot_id" : "id"} = ? AND archived_at IS NULL`).run(at, id);
+      if (bot) this.db.cached("UPDATE bots SET archived_at = ? WHERE id = ?").run(at, id);
+      this.db.cached(`UPDATE conversations SET archived_at = ? WHERE ${bot ? "bot_id" : "id"} = ? AND archived_at IS NULL`).run(at, id);
       return { id, kind, archivedAt: at };
     });
   }
@@ -459,7 +459,7 @@ export class Store implements MemoryStore {
   }
 
   bindRunModel(run: ClaimedRun, model: BotModel): boolean {
-    return this.db.prepare(`UPDATE runs SET model = COALESCE(model, ?) WHERE id = ? AND state = 'running'
+    return this.db.cached(`UPDATE runs SET model = COALESCE(model, ?) WHERE id = ? AND state = 'running'
       AND EXISTS (SELECT 1 FROM run_leases WHERE run_id = runs.id AND id = ?)`)
       .run(JSON.stringify(model), run.id, run.leaseId).changes === 1;
   }
@@ -575,17 +575,42 @@ export class Store implements MemoryStore {
       AND (? IS NULL OR rowid < ?) AND (? IS NULL OR ${projectedState} = ?)
       ORDER BY rowid DESC LIMIT ?
     `, principal.userId, principal.userId, ...allowed, cursor?.cursor ?? null, cursor?.cursor ?? null, state ?? null, state ?? null, limit + 1);
-    const items = rows.slice(0, limit).map((row) => this.summarizeRun(row, principal));
+    const pageRows = rows.slice(0, limit);
+    const subagentCandidates = pageRows.filter((row) => row.ownerId === principal.userId && row.conversationId && !row.groupId);
+    const subagentsByRoot = subagentCandidates.length ? this.subagentsBatch(subagentCandidates) : undefined;
+    const items = pageRows.map((row) => this.summarizeRun(row, principal, subagentsByRoot));
     return { items, before: rows.length > limit ? items.at(-1)!.run.id : null,
       ...(eventCursor !== undefined ? { eventCursor } : {}) };
   }
 
-  private summarizeRun(row: SummaryRow, principal: Principal): RunSummary {
+  private subagentsBatch(roots: readonly Pick<Run, "id" | "attempt">[]): Map<string, Subagent[]> {
+    const byRoot = new Map<string, Subagent[]>();
+    const ids = roots.map(({ id }) => id);
+    const rows = this.db.all<Pick<Subagent, "id" | "name" | "role" | "mode"> & { rootId: string; attempt: number }>(
+      `SELECT root_id AS rootId, attempt, child_id AS id, name, role, mode FROM subagent_tasks
+        WHERE root_id IN (${ids.map(() => "?").join(", ")}) ORDER BY rowid`,
+      ...ids);
+    if (!rows.length) return byRoot;
+    const wanted = new Set(roots.map((r) => `${r.id}\0${r.attempt ?? 0}`));
+    for (const { rootId, attempt, ...task } of rows) {
+      const key = `${rootId}\0${attempt}`;
+      if (!wanted.has(key)) continue;
+      const child = this.runRecord(task.id)!;
+      const entry: Subagent = { ...task, state: child.state, error: child.error,
+        output: child.state === "succeeded" && this.authorized(child) ? child.output : null };
+      const list = byRoot.get(key);
+      if (list) list.push(entry);
+      else byRoot.set(key, [entry]);
+    }
+    return byRoot;
+  }
+
+  private summarizeRun(row: SummaryRow, principal: Principal, subagentsByRoot?: Map<string, Subagent[]>): RunSummary {
     const summary = runSummary(row, principal.userId);
     summary.run = this.presentedRun(this.modelUsage.withFailure(summary.run, principal));
     if (row.ownerId === principal.userId && row.conversationId && !row.groupId) {
-      const tasks = this.subagents(row);
-      if (tasks.length) summary.subagents = tasks;
+      const tasks = subagentsByRoot ? subagentsByRoot.get(`${row.id}\0${row.attempt ?? 0}`) : this.subagents(row);
+      if (tasks?.length) summary.subagents = tasks;
     }
     const stage = this.latestFailureStage(row.id, row.state, row.error);
     return { ...summary, ...(stage ? { failureStage: stage } : {}),
@@ -691,12 +716,12 @@ export class Store implements MemoryStore {
       return { execution: this.hostExecutionView(this.getRun(existing.id)!, request), created: false };
     }
     const run = this.insertRun({ botId: profile.botId, input: request.input, key, principal });
-    this.db.prepare(`INSERT INTO host_executions (run_id, profile_id, profile_version, route_version, request, submitted_tool_catalog)
+    this.db.cached(`INSERT INTO host_executions (run_id, profile_id, profile_version, route_version, request, submitted_tool_catalog)
       VALUES (?, ?, ?, ?, ?, ?)`)
       .run(run.id, profile.id, profile.version, route?.version ?? null, JSON.stringify(storedRequest),
         tools === undefined ? null : JSON.stringify(tools));
     const model = route?.model ?? request.model;
-    if (model) this.db.prepare("UPDATE runs SET model = ? WHERE id = ?").run(JSON.stringify(model), run.id);
+    if (model) this.db.cached("UPDATE runs SET model = ? WHERE id = ?").run(JSON.stringify(model), run.id);
     return { execution: this.hostExecutionView(run, request), created: true };
   }
 
@@ -722,7 +747,7 @@ export class Store implements MemoryStore {
         || this.db.get("SELECT 1 FROM host_tool_waits WHERE run_id = ? OR child_run_id = ?", run.id, run.id)) {
         return "host_retry_unavailable" as const;
       }
-      this.db.prepare(`UPDATE runs SET state = 'queued', error = NULL, output = NULL, desktop_revision = NULL,
+      this.db.cached(`UPDATE runs SET state = 'queued', error = NULL, output = NULL, desktop_revision = NULL,
         execution_attempt = execution_attempt + 1 WHERE id = ?`).run(run.id);
       this.addEvent(run.id, "queued");
       return { execution: { ...execution, run: this.getRun(run.id)! }, created: true };
@@ -791,10 +816,10 @@ export class Store implements MemoryStore {
       const expiresAt = Date.now() + intent.timeoutMs;
       const needsClaim = intent.kind === "invocation";
       const kind = intent.kind === "invocation" ? "job" : intent.kind;
-      this.db.prepare(`INSERT INTO host_tool_waits(call_id, run_id, attempt, kind, reference, expires_at, child_run_id)
+      this.db.cached(`INSERT INTO host_tool_waits(call_id, run_id, attempt, kind, reference, expires_at, child_run_id)
         VALUES (?, ?, ?, ?, ?, ?, ?)`).run(callId, run.id, run.attempt ?? 0, kind, reference, expiresAt, childRunId);
-      if (needsClaim) this.db.prepare("INSERT INTO host_tool_claims (call_id) VALUES (?)").run(callId);
-      this.db.prepare("UPDATE tool_pauses SET expires_at = ? WHERE run_id = ?").run(expiresAt, run.id);
+      if (needsClaim) this.db.cached("INSERT INTO host_tool_claims (call_id) VALUES (?)").run(callId);
+      this.db.cached("UPDATE tool_pauses SET expires_at = ? WHERE run_id = ?").run(expiresAt, run.id);
       this.addHostWaitEvent(run, { type: "tool.waiting", wait: { callId, kind, reference,
         expiresAt: new Date(expiresAt).toISOString(), ...(needsClaim ? { requiresClaim: true } : {}) } });
       if (kind !== "job") this.addEvent(run.id, kind === "child" ? "waiting_child" : "waiting_user");
@@ -816,7 +841,7 @@ export class Store implements MemoryStore {
         SELECT name, model_call_id AS modelToolCallId, parameters FROM tool_calls
         WHERE id = ? AND run_id = ? AND attempt = ? AND status = 'executing'`, callId, run.id, attempt);
       if (!call) return "host_tool_wait_closed" as const;
-      const claimed = this.db.prepare(`UPDATE host_tool_claims SET claimant = ? WHERE call_id = ?
+      const claimed = this.db.cached(`UPDATE host_tool_claims SET claimant = ? WHERE call_id = ?
         AND (claimant IS NULL OR claimant = ?)`).run(claimant, callId, claimant).changes;
       if (!claimed) return "host_tool_already_claimed" as const;
       return { callId, modelToolCallId: call.modelToolCallId, name: call.name,
@@ -852,7 +877,7 @@ export class Store implements MemoryStore {
     if (!this.tools.finishCall(wait.callId, result.ok ? "complete" : "failed", result.content)) {
       throw new Error("Host tool call is no longer waiting");
     }
-    this.db.prepare("UPDATE host_tool_waits SET resolution_hash = ? WHERE call_id = ?")
+    this.db.cached("UPDATE host_tool_waits SET resolution_hash = ? WHERE call_id = ?")
       .run(this.hostResultHash(result), wait.callId);
     this.addHostWaitEvent({ id: wait.runId, attempt: wait.attempt }, { type: "tool.wait_resolved", callId: wait.callId, ok: result.ok });
     if (wait.kind !== "job" && this.getRun(wait.runId)?.state === "running") this.addEvent(wait.runId, "running");
@@ -860,7 +885,7 @@ export class Store implements MemoryStore {
 
   private addHostWaitEvent(run: Pick<Run, "id" | "attempt">,
     detail: { type: "tool.waiting"; wait: HostToolWait } | { type: "tool.wait_resolved"; callId: string; ok: boolean }): void {
-    this.db.prepare("INSERT INTO run_execution_events(run_id, attempt, at, detail) VALUES (?, ?, ?, ?)")
+    this.db.cached("INSERT INTO run_execution_events(run_id, attempt, at, detail) VALUES (?, ?, ?, ?)")
       .run(run.id, run.attempt ?? 0, new Date().toISOString(), JSON.stringify(detail));
     this.db.eventChanged(`run:${run.id}`);
   }
@@ -1248,7 +1273,7 @@ export class Store implements MemoryStore {
         key: options.messageKey, artifacts: options.attachments, source: options.triggerSource ?? "chat",
         replyToMessageId: options.replyToMessageId }).id;
     }
-    this.db.prepare(`
+    this.db.cached(`
       INSERT INTO runs (id, bot_id, conversation_id, input, state, request_key, owner_id, application_id,
         group_id, origin_message_id, parent_run_id, handoff_bot_id, handoff_text, origin_connection_id, handoff_instruction,
         trigger_source, trigger_name, bot_profile_version)
@@ -1258,7 +1283,7 @@ export class Store implements MemoryStore {
       options.handoffBotId ?? null, options.handoffText ?? null, options.originConnectionId ?? null, options.handoffInstruction ?? null,
       options.triggerSource ?? null, options.triggerName ?? null, options.botId);
     if (options.artifactIds?.length) {
-      const grant = this.db.prepare("INSERT INTO run_artifact_inputs (run_id, artifact_id) VALUES (?, ?)");
+      const grant = this.db.cached("INSERT INTO run_artifact_inputs (run_id, artifact_id) VALUES (?, ?)");
       for (const artifactId of options.artifactIds) grant.run(id, artifactId);
     }
     this.addEvent(id, "queued");
@@ -1309,16 +1334,16 @@ export class Store implements MemoryStore {
         }
         const child = this.insertRun({ botId: root.botId, input: command.task, parentRunId: root.id, key: `subagent:${callId}`,
           principal: { userId: parent.ownerId, appId: parent.appId }, artifactIds: command.artifactIds });
-        this.db.prepare(`UPDATE runs SET (bot_profile_version, model) =
+        this.db.cached(`UPDATE runs SET (bot_profile_version, model) =
           (SELECT bot_profile_version, COALESCE(?, model) FROM runs WHERE id = ?) WHERE id = ?`)
           .run(command.model ? JSON.stringify(command.model) : null, root.id, child.id);
-        this.db.prepare(`INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role) VALUES (?,?,?,?,?,?)`)
+        this.db.cached(`INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role) VALUES (?,?,?,?,?,?)`)
           .run(child.id, root.id, root.attempt ?? 0, command.name, command.mode, command.role);
         return finish({ id: child.id, name: command.name, state: "queued" });
       }
       if (!task) return finish({ error: "Unknown specialist" });
       if (command.action === "wait") {
-        this.db.prepare("UPDATE subagent_tasks SET wait_call = ? WHERE child_id = ?").run(callId, task.id);
+        this.db.cached("UPDATE subagent_tasks SET wait_call = ? WHERE child_id = ?").run(callId, task.id);
       }
       if (isTerminal(task.state)) return finish(task);
       if (command.action === "message") {
@@ -1338,7 +1363,7 @@ export class Store implements MemoryStore {
   }
 
   private stopSpecialist(id: string) {
-    if (!this.db.prepare("UPDATE runs SET state = 'interrupted', error = 'cancelled' WHERE id = ? AND state IN ('running','queued')").run(id).changes) return;
+    if (!this.db.cached("UPDATE runs SET state = 'interrupted', error = 'cancelled' WHERE id = ? AND state IN ('running','queued')").run(id).changes) return;
     this.interruptTools(id);
     this.clearRunOutput(id);
     this.addEvent(id, "cancelled");
@@ -1370,6 +1395,7 @@ export class Store implements MemoryStore {
   }
 
   claim(workerId?: string, localOnly = false): ClaimedRun | undefined {
+    if (!this.db.get("SELECT 1 FROM runs WHERE state IN ('queued', 'running') LIMIT 1")) return undefined;
     return this.db.transaction(() => {
       this.collectHostChildren();
       const resumable = localOnly ? undefined : this.db.get<Run>(`
@@ -1399,14 +1425,14 @@ export class Store implements MemoryStore {
       if (!run) return undefined;
       if (workerId && this.botHarness(run.botId)) workerId = undefined;
       const leaseId = randomUUID();
-      this.db.prepare("INSERT INTO run_leases (run_id, id, acquired_at, worker_id) VALUES (?, ?, ?, ?)")
+      this.db.cached("INSERT INTO run_leases (run_id, id, acquired_at, worker_id) VALUES (?, ?, ?, ?)")
         .run(run.id, leaseId, new Date().toISOString(), workerId ?? null);
-      this.db.prepare(`INSERT INTO run_attempt_executions (run_id, attempt, execution_id, worker_id) VALUES (?, ?, ?, ?)
+      this.db.cached(`INSERT INTO run_attempt_executions (run_id, attempt, execution_id, worker_id) VALUES (?, ?, ?, ?)
         ON CONFLICT (run_id, attempt) DO UPDATE SET execution_id = excluded.execution_id, worker_id = excluded.worker_id`)
         .run(run.id, run.attempt ?? 0, leaseId, workerId ?? null);
       if (!resumable) {
-        this.db.prepare("INSERT INTO undispatched_run_leases (lease_id) VALUES (?)").run(leaseId);
-        this.db.prepare("UPDATE runs SET state = 'running' WHERE id = ?").run(run.id);
+        this.db.cached("INSERT INTO undispatched_run_leases (lease_id) VALUES (?)").run(leaseId);
+        this.db.cached("UPDATE runs SET state = 'running' WHERE id = ?").run(run.id);
         this.addEvent(run.id, "running");
       }
       return { ...run, state: "running", leaseId, workerId,
@@ -1415,13 +1441,13 @@ export class Store implements MemoryStore {
   }
 
   releaseRunLease(run: ClaimedRun): void {
-    this.db.prepare("DELETE FROM run_leases WHERE run_id = ? AND id = ?").run(run.id, run.leaseId);
+    this.db.cached("DELETE FROM run_leases WHERE run_id = ? AND id = ?").run(run.id, run.leaseId);
   }
 
   waitForComputer(run: ClaimedRun, retryAt: number): void {
     this.db.transaction(() => {
       const previous = this.db.get<{ retryAt: number | null }>("SELECT desktop_retry_at AS retryAt FROM tool_pauses WHERE run_id = ?", run.id);
-      const changed = this.db.prepare(`UPDATE tool_pauses SET desktop_retry_at = ? WHERE run_id = ?
+      const changed = this.db.cached(`UPDATE tool_pauses SET desktop_retry_at = ? WHERE run_id = ?
         AND EXISTS (SELECT 1 FROM run_leases WHERE run_id = tool_pauses.run_id AND id = ?)`).run(retryAt, run.id, run.leaseId).changes;
       if (changed && previous?.retryAt === null) this.addEvent(run.id, "waiting_computer");
     });
@@ -1429,7 +1455,7 @@ export class Store implements MemoryStore {
 
   resumeFromComputerWait(run: ClaimedRun): void {
     this.db.transaction(() => {
-      const changed = this.db.prepare(`UPDATE tool_pauses SET desktop_retry_at = NULL WHERE run_id = ? AND desktop_retry_at IS NOT NULL
+      const changed = this.db.cached(`UPDATE tool_pauses SET desktop_retry_at = NULL WHERE run_id = ? AND desktop_retry_at IS NOT NULL
         AND EXISTS (SELECT 1 FROM run_leases WHERE run_id = tool_pauses.run_id AND id = ?)`).run(run.id, run.leaseId).changes;
       if (changed) this.addEvent(run.id, "running");
     });
@@ -1441,7 +1467,7 @@ export class Store implements MemoryStore {
   }
 
   beginRunDispatch(run: ClaimedRun): void {
-    const begun = this.db.prepare(`
+    const begun = this.db.cached(`
       DELETE FROM undispatched_run_leases WHERE lease_id = ? AND EXISTS (
         SELECT 1 FROM run_leases l JOIN runs r ON r.id = l.run_id WHERE l.id = ? AND r.id = ? AND r.state = 'running'
       )
@@ -1454,11 +1480,11 @@ export class Store implements MemoryStore {
   }
 
   private requeueClaim(runId: string, leaseId: string): void {
-    const update = this.db.prepare(`UPDATE runs SET state = 'queued' WHERE id = ? AND state = 'running'
+    const update = this.db.cached(`UPDATE runs SET state = 'queued' WHERE id = ? AND state = 'running'
       AND EXISTS (SELECT 1 FROM run_leases WHERE run_id = runs.id AND id = ?)`);
     if (!update.run(runId, leaseId).changes) return;
-    this.db.prepare("DELETE FROM agent_requests WHERE run_id = ? AND context_execution_id = ?").run(runId, leaseId);
-    this.db.prepare("DELETE FROM context_snapshots WHERE run_id = ? AND execution_id = ?").run(runId, leaseId);
+    this.db.cached("DELETE FROM agent_requests WHERE run_id = ? AND context_execution_id = ?").run(runId, leaseId);
+    this.db.cached("DELETE FROM context_snapshots WHERE run_id = ? AND execution_id = ?").run(runId, leaseId);
     this.addEvent(runId, "queued", true);
   }
 
@@ -1526,7 +1552,7 @@ export class Store implements MemoryStore {
   }
 
   hasComputerHandback(computerId: string, digest: Buffer, holder: string, now: number): boolean {
-    return !!this.db.prepare(`SELECT 1 FROM computer_handback_receipts
+    return !!this.db.cached(`SELECT 1 FROM computer_handback_receipts
       WHERE computer_id = ? AND lease_digest = ? AND holder = ? AND expires_at > ?`).get(computerId, digest, holder, now);
   }
 
@@ -1536,8 +1562,8 @@ export class Store implements MemoryStore {
       const answered = !!handback && this.writeActionResolution(handback.action,
         { decision: "answer", text: handback.text }, handback.userId);
       if (answered && handback?.image) this.tools.rememberImage(handback.action.id, handback.image);
-      this.db.prepare("DELETE FROM computer_handback_receipts WHERE expires_at <= ?").run(now);
-      this.db.prepare(`INSERT INTO computer_handback_receipts (computer_id, lease_digest, holder, expires_at)
+      this.db.cached("DELETE FROM computer_handback_receipts WHERE expires_at <= ?").run(now);
+      this.db.cached(`INSERT INTO computer_handback_receipts (computer_id, lease_digest, holder, expires_at)
         VALUES (?, ?, ?, ?)`).run(computerId, digest, holder, now + computerHandbackReceiptMs);
       return answered;
     });
@@ -1567,7 +1593,7 @@ export class Store implements MemoryStore {
   }
 
   recordWorkerReconnect(runId: string, executionId: string, start: number, end: number): void {
-    this.db.prepare("INSERT OR IGNORE INTO step_timing VALUES (?, 'worker_reconnect', ?, ?, ?)").run(runId, executionId, start, end);
+    this.db.cached("INSERT OR IGNORE INTO step_timing VALUES (?, 'worker_reconnect', ?, ?, ?)").run(runId, executionId, start, end);
   }
 
   finishTool(id: string, status: "complete" | "failed" | "unknown", content: string, artifact?: SavedArtifact,
@@ -1577,7 +1603,7 @@ export class Store implements MemoryStore {
       if (finished && artifact) this.tools.registerArtifact(artifact, artifact.sha256);
       if (finished && image) this.tools.rememberImage(id, image);
       if (finished && memoryReferences?.length) {
-        this.db.prepare("UPDATE tool_calls SET memory_refs = ? WHERE id = ?").run(JSON.stringify(memoryReferences), id);
+        this.db.cached("UPDATE tool_calls SET memory_refs = ? WHERE id = ?").run(JSON.stringify(memoryReferences), id);
       }
     });
   }
@@ -1660,7 +1686,7 @@ export class Store implements MemoryStore {
     const { runId, id, artifactId, attempts, messageId, status } = current;
     const at = new Date().toISOString();
     const delivery = { id, artifactId, status };
-    this.db.prepare("INSERT INTO events (run_id, state, at, kind, payload) VALUES (?, '', ?, 'run.delivery_changed', ?)")
+    this.db.cached("INSERT INTO events (run_id, state, at, kind, payload) VALUES (?, '', ?, 'run.delivery_changed', ?)")
       .run(runId, at, JSON.stringify(delivery));
     this.runEventChanged(runId, current.groupId);
     this.groups.addEvent(current.groupId, { type: "group.run.delivery_changed", runId, delivery }, at);
@@ -1677,7 +1703,7 @@ export class Store implements MemoryStore {
   }
 
   recordHumanDesktopInput(runId: string): void {
-    this.db.prepare("UPDATE runs SET desktop_input_started = 1 WHERE id = ? AND desktop_input_started = 0").run(runId);
+    this.db.cached("UPDATE runs SET desktop_input_started = 1 WHERE id = ? AND desktop_input_started = 0").run(runId);
   }
 
   canExecute(id: string): boolean {
@@ -1825,7 +1851,7 @@ export class Store implements MemoryStore {
       ids.push(...descendants.map(({ id }) => id));
       const uncertain = ids.some((id) => this.tools.hasUnconfirmedSideEffects(id));
       const error = uncertain ? "tool_outcome_unknown" : "cancelled";
-      const abort = this.db.prepare(`
+      const abort = this.db.cached(`
         UPDATE runs SET state = 'interrupted', error = ? WHERE id = ? AND state IN ('queued', 'running')
       `);
       for (const id of ids) {
@@ -2048,8 +2074,8 @@ export class Store implements MemoryStore {
       }
       const parent = this.handoffRetryParent(child);
       if (!parent) return "unavailable";
-      this.db.prepare("INSERT INTO handoff_retries VALUES (?, ?)").run(runId, key);
-      const restart = this.db.prepare(`UPDATE runs SET state = ?, error = NULL, output = NULL, desktop_revision = NULL,
+      this.db.cached("INSERT INTO handoff_retries VALUES (?, ?)").run(runId, key);
+      const restart = this.db.cached(`UPDATE runs SET state = ?, error = NULL, output = NULL, desktop_revision = NULL,
         execution_attempt = execution_attempt + 1 WHERE id = ?`);
       restart.run("running", parent.id);
       restart.run("queued", runId);
@@ -2113,8 +2139,8 @@ export class Store implements MemoryStore {
         return expectedAttempt < attempt ? { run: this.getRun(runId)!, created: false } : "unavailable";
       }
       if (!this.automationRetryAvailable(run)) return "unavailable";
-      this.db.prepare("INSERT INTO automation_retries VALUES (?, ?)").run(runId, key);
-      this.db.prepare(`UPDATE runs SET state = 'queued', output = NULL, error = NULL, desktop_revision = NULL,
+      this.db.cached("INSERT INTO automation_retries VALUES (?, ?)").run(runId, key);
+      this.db.cached(`UPDATE runs SET state = 'queued', output = NULL, error = NULL, desktop_revision = NULL,
         execution_attempt = execution_attempt + 1 WHERE id = ?`).run(runId);
       this.addEvent(runId, "queued");
       return { run: this.getRun(runId)!, created: true };
@@ -2169,19 +2195,19 @@ export class Store implements MemoryStore {
     this.db.transaction(() => {
       const run = this.runRecord(id);
       if (run?.state !== "running" && run?.state !== "waiting_user" && run?.state !== "waiting_computer") return;
-      if (options?.releaseLeaseId && !this.db.prepare("DELETE FROM run_leases WHERE run_id = ? AND id = ?")
+      if (options?.releaseLeaseId && !this.db.cached("DELETE FROM run_leases WHERE run_id = ? AND id = ?")
         .run(id, options.releaseLeaseId).changes) return;
       if (!this.authorized(run)) {
         this.settle(run, "failed", null, "execution_authorization_revoked");
         return;
       }
-      if (options?.memoryCommand) this.db.prepare("UPDATE runs SET memory_command = 1 WHERE id = ?").run(id);
+      if (options?.memoryCommand) this.db.cached("UPDATE runs SET memory_command = 1 WHERE id = ?").run(id);
       if (state === "succeeded") {
         for (const file of options?.attachments ?? []) this.tools.registerArtifact(file, file.sha256);
       }
       this.conclude(run, state, output, error, options?.failureStage);
       if (options?.harness && this.getRun(id)?.state === "succeeded") {
-        this.db.prepare("INSERT OR REPLACE INTO harness_sessions VALUES (?, ?, ?)")
+        this.db.cached("INSERT OR REPLACE INTO harness_sessions VALUES (?, ?, ?)")
           .run(options.harness.key, id, options.harness.data);
       }
     });
@@ -2278,7 +2304,7 @@ export class Store implements MemoryStore {
       const captureImplementation = this.memoryCaptureImplementation;
       const captureSource = captureImplementation && this.memoryCaptureSource(run.id);
       if (captureImplementation && captureSource && eligibleStatements(captureSource.message, !!captureSource.groupId).length) {
-        const job = this.db.prepare("INSERT OR IGNORE INTO memory_capture_jobs (run_id, implementation, available_at) VALUES (?, ?, ?)")
+        const job = this.db.cached("INSERT OR IGNORE INTO memory_capture_jobs (run_id, implementation, available_at) VALUES (?, ?, ?)")
           .run(run.id, captureImplementation, Date.now());
         if (job.changes) this.db.eventChanged("memory-capture");
       }
@@ -2291,9 +2317,9 @@ export class Store implements MemoryStore {
   }
 
   setTimeZone(userId: string, appId: string | null, botId: string, zone: string | null) {
-    if (zone === null) this.db.prepare("DELETE FROM bot_time_zones WHERE user_id = ? AND app = ? AND bot_id = ?")
+    if (zone === null) this.db.cached("DELETE FROM bot_time_zones WHERE user_id = ? AND app = ? AND bot_id = ?")
       .run(userId, appId ?? "", botId);
-    else this.db.prepare("INSERT OR REPLACE INTO bot_time_zones VALUES (?, ?, ?, ?)").run(userId, appId ?? "", botId, zone);
+    else this.db.cached("INSERT OR REPLACE INTO bot_time_zones VALUES (?, ?, ?, ?)").run(userId, appId ?? "", botId, zone);
   }
 
   location(userId: string, appId: string | null, botId: string): SavedLocation | null {
@@ -2302,8 +2328,8 @@ export class Store implements MemoryStore {
   }
 
   setLocation(userId: string, appId: string | null, botId: string, location: SavedLocation | null) {
-    if (!location) this.db.prepare("DELETE FROM location_grants WHERE user_id = ? AND app = ? AND bot_id = ?").run(userId, appId ?? "", botId);
-    else this.db.prepare("INSERT OR REPLACE INTO location_grants VALUES (?, ?, ?, ?)").run(userId, appId ?? "", botId, JSON.stringify(location));
+    if (!location) this.db.cached("DELETE FROM location_grants WHERE user_id = ? AND app = ? AND bot_id = ?").run(userId, appId ?? "", botId);
+    else this.db.cached("INSERT OR REPLACE INTO location_grants VALUES (?, ?, ?, ?)").run(userId, appId ?? "", botId, JSON.stringify(location));
   }
 
   ownerMemory(userId: string, appId: string | null = null) {
@@ -2315,16 +2341,16 @@ export class Store implements MemoryStore {
 
   updateOwnerMemory(userId: string, patch: { capture?: boolean; preference?: string; preferenceBotIds?: string[] | null }, appId: string | null = null) {
     return this.db.transaction(() => {
-      this.db.prepare("INSERT OR IGNORE INTO owner_memory (user_id, app) VALUES (?, ?)").run(userId, appId ?? "");
+      this.db.cached("INSERT OR IGNORE INTO owner_memory (user_id, app) VALUES (?, ?)").run(userId, appId ?? "");
       if (patch.preferenceBotIds !== undefined) {
-        this.db.prepare("UPDATE owner_memory SET audience = ? WHERE user_id = ? AND app = ?")
+        this.db.cached("UPDATE owner_memory SET audience = ? WHERE user_id = ? AND app = ?")
           .run(patch.preferenceBotIds === null ? null : JSON.stringify(patch.preferenceBotIds), userId, appId ?? "");
       }
-      if (patch.preference !== undefined) this.db.prepare("UPDATE owner_memory SET preference = ? WHERE user_id = ? AND app = ?")
+      if (patch.preference !== undefined) this.db.cached("UPDATE owner_memory SET preference = ? WHERE user_id = ? AND app = ?")
         .run(patch.preference, userId, appId ?? "");
       if (patch.capture !== undefined) {
-        this.db.prepare("UPDATE owner_memory SET capture = ? WHERE user_id = ? AND app = ?").run(Number(patch.capture), userId, appId ?? "");
-        if (!patch.capture) this.db.prepare("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE owner_id = ? AND application_id IS ?)").run(userId, appId);
+        this.db.cached("UPDATE owner_memory SET capture = ? WHERE user_id = ? AND app = ?").run(Number(patch.capture), userId, appId ?? "");
+        if (!patch.capture) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE owner_id = ? AND application_id IS ?)").run(userId, appId);
       }
       return this.ownerMemory(userId, appId);
     });
@@ -2344,9 +2370,9 @@ export class Store implements MemoryStore {
 
   setMemoryEnabled(botId: string, enabled: boolean) {
     this.db.transaction(() => {
-      this.db.prepare(`INSERT INTO bot_memory_policy (bot_id, paused) VALUES (?, ?)
+      this.db.cached(`INSERT INTO bot_memory_policy (bot_id, paused) VALUES (?, ?)
         ON CONFLICT(bot_id) DO UPDATE SET paused = excluded.paused`).run(botId, Number(!enabled));
-      if (!enabled) this.db.prepare("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
+      if (!enabled) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
     });
   }
 
@@ -2374,12 +2400,12 @@ export class Store implements MemoryStore {
   setMemoryCapture(botId: string, enabled: boolean): void {
     this.db.transaction(() => {
       if (enabled) {
-        this.db.prepare("DELETE FROM bot_capture_exclusions WHERE bot_id = ?").run(botId);
-        this.db.prepare("INSERT OR IGNORE INTO bot_memory_capture VALUES (?)").run(botId);
+        this.db.cached("DELETE FROM bot_capture_exclusions WHERE bot_id = ?").run(botId);
+        this.db.cached("INSERT OR IGNORE INTO bot_memory_capture VALUES (?)").run(botId);
       } else {
-        this.db.prepare("INSERT OR IGNORE INTO bot_capture_exclusions VALUES (?)").run(botId);
-        this.db.prepare("DELETE FROM bot_memory_capture WHERE bot_id = ?").run(botId);
-        this.db.prepare("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
+        this.db.cached("INSERT OR IGNORE INTO bot_capture_exclusions VALUES (?)").run(botId);
+        this.db.cached("DELETE FROM bot_memory_capture WHERE bot_id = ?").run(botId);
+        this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
       }
     });
   }
@@ -2455,10 +2481,10 @@ export class Store implements MemoryStore {
 
   finishMemoryCapture(job: MemoryCaptureJob, retryAfter?: number): void {
     if (retryAfter !== undefined) {
-      this.db.prepare("UPDATE memory_capture_jobs SET lease = NULL, available_at = ? WHERE run_id = ? AND lease = ?")
+      this.db.cached("UPDATE memory_capture_jobs SET lease = NULL, available_at = ? WHERE run_id = ? AND lease = ?")
         .run(Date.now() + retryAfter, job.runId, job.lease);
     } else {
-      this.db.prepare("DELETE FROM memory_capture_jobs WHERE run_id = ? AND lease = ?").run(job.runId, job.lease);
+      this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id = ? AND lease = ?").run(job.runId, job.lease);
     }
   }
 
@@ -2513,7 +2539,7 @@ export class Store implements MemoryStore {
           if (disabled) this.settle(run, "interrupted", null, disabledRunCode(disabled), true);
         }
       }
-      this.db.prepare("DELETE FROM run_leases").run();
+      this.db.cached("DELETE FROM run_leases").run();
       return abandoned;
     });
     for (const { runId, executionId, workerId } of abandoned) onAbandonedExecution?.(runId, executionId, workerId ?? undefined);
@@ -2587,7 +2613,7 @@ export class Store implements MemoryStore {
 
   private settle(run: Run, state: "succeeded" | "failed" | "interrupted", output: string | null, error: string | null,
                  allowQueued = false, stage?: RunFailureStage): void {
-    const update = this.db.prepare(`UPDATE runs SET state = ?, output = ?, error = ? WHERE id = ?
+    const update = this.db.cached(`UPDATE runs SET state = ?, output = ?, error = ? WHERE id = ?
       AND (state = 'running' OR (? AND state = 'queued'))`);
     if (update.run(state, output, error, run.id, Number(allowQueued)).changes) {
       if (this.tools.pause(run.id)) this.interruptTools(run.id);
@@ -2841,9 +2867,9 @@ export class Store implements MemoryStore {
       if (!run || run.state !== "running" || !this.authorized(run)
         || !this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", claim.id, claim.leaseId)) return false;
       if (run.conversationId && snapshot.fragments[0]?.kind === "summary" && !snapshot.fallbackFrom) {
-        this.db.prepare("DELETE FROM history_progress WHERE conversation_id = ?").run(run.conversationId);
+        this.db.cached("DELETE FROM history_progress WHERE conversation_id = ?").run(run.conversationId);
       }
-      this.db.prepare("INSERT INTO context_snapshots VALUES (?, ?, ?, ?, ?)")
+      this.db.cached("INSERT INTO context_snapshots VALUES (?, ?, ?, ?, ?)")
         .run(claim.leaseId, claim.id, run.attempt ?? 0, new Date().toISOString(), JSON.stringify(snapshot));
       return true;
     });
@@ -2978,7 +3004,7 @@ export class Store implements MemoryStore {
             return row ? { encoding: "text", data: row.data } : null;
           }
           if (!("data" in body) || body.data.encoding !== "text" || body.data.data.length > 32_000) return false;
-          this.db.prepare(`INSERT INTO history_progress VALUES (?, ?, ?, ?) ON CONFLICT(conversation_id)
+          this.db.cached(`INSERT INTO history_progress VALUES (?, ?, ?, ?) ON CONFLICT(conversation_id)
             DO UPDATE SET run_id = excluded.run_id, data = excluded.data, expires_at = excluded.expires_at`)
             .run(run.conversationId, row?.run_id ?? run.id, body.data.data, Date.now() + 86_400_000);
           return true;
@@ -3049,7 +3075,7 @@ export class Store implements MemoryStore {
     }
     if (!this.agentState.hasPause(claim, claim.leaseId)) throw new AgentStateConflict();
     this.writeToolPause(claim.id, claim.leaseId.replaceAll("-", ""), prepare(tools), Date.now() + 20 * 60_000, undefined, claim.leaseId);
-    this.db.prepare("INSERT INTO agent_pause_receipts VALUES (?, ?, ?)").run(claim.leaseId, event.event_id, digest);
+    this.db.cached("INSERT INTO agent_pause_receipts VALUES (?, ?, ?)").run(claim.leaseId, event.event_id, digest);
     return null;
   }
 
@@ -3138,12 +3164,12 @@ export class Store implements MemoryStore {
       const conversationId = run.groupId ?? run.conversationId;
       let sessionId: string | null = null;
       if (conversationId) {
-        this.db.prepare("INSERT INTO bot_sessions VALUES (?, ?, ?) ON CONFLICT (conversation_id, bot_id) DO NOTHING")
+        this.db.cached("INSERT INTO bot_sessions VALUES (?, ?, ?) ON CONFLICT (conversation_id, bot_id) DO NOTHING")
           .run(randomUUID(), conversationId, run.botId);
         sessionId = this.db.get<{ id: string }>("SELECT id FROM bot_sessions WHERE conversation_id = ? AND bot_id = ?",
           conversationId, run.botId)!.id;
       }
-      this.db.prepare(`INSERT INTO agent_requests (run_id, attempt, body, context_execution_id, session_id, tool_bindings, memory_ids)
+      this.db.cached(`INSERT INTO agent_requests (run_id, attempt, body, context_execution_id, session_id, tool_bindings, memory_ids)
         VALUES (?, ?, ?, ?, ?, ?, ?)`)
         .run(run.id, run.attempt ?? 0, packSnapshot(JSON.stringify(snapshot.request)), run.leaseId, sessionId, JSON.stringify(snapshot.toolBindings),
           snapshot.memoryIds ? JSON.stringify(snapshot.memoryIds) : null);
@@ -3207,8 +3233,8 @@ export class Store implements MemoryStore {
                          revision: number, preview: string | null, delta: string | null, replace = false): void {
     const change: RunOutputChange = { revision, delta, ...(replace ? { replace: true } : {}) };
     const at = new Date().toISOString();
-    this.db.prepare("UPDATE runs SET output_preview = ?, output_revision = ? WHERE id = ?").run(preview, revision, runId);
-    this.db.prepare("INSERT INTO events (run_id, state, at, kind, payload) VALUES (?, '', ?, 'run.output_changed', ?)")
+    this.db.cached("UPDATE runs SET output_preview = ?, output_revision = ? WHERE id = ?").run(preview, revision, runId);
+    this.db.cached("INSERT INTO events (run_id, state, at, kind, payload) VALUES (?, '', ?, 'run.output_changed', ?)")
       .run(runId, at, JSON.stringify(change));
     this.runEventChanged(runId, conversationId);
     if (groupId) this.groups.addEvent(groupId, { type: "group.run.output_changed", runId, attempt, change }, at);
@@ -3223,11 +3249,11 @@ export class Store implements MemoryStore {
     const attempt = route?.attempt;
     const error = state === "failed" || state === "interrupted" ? route?.error : null;
     const detail = error ? { error, failureStage: failureStage(error, stage) } : {};
-    const entry = this.db.prepare("INSERT INTO events (run_id, state, at, payload) VALUES (?, ?, ?, ?)")
+    const entry = this.db.cached("INSERT INTO events (run_id, state, at, payload) VALUES (?, ?, ?, ?)")
       .run(runId, state, at, attempt || error ? JSON.stringify({ attempt: attempt || undefined, ...detail }) : null);
     this.recordRunDiagnostic(runId, { event: "run.state_changed", state, at, eventId: Number(entry.lastInsertRowid), ...detail }, attempt);
     if (state === "queued" && !keepQueueOrder) {
-      this.db.prepare("UPDATE runs SET queue_order = ? WHERE id = ?").run(entry.lastInsertRowid, runId);
+      this.db.cached("UPDATE runs SET queue_order = ? WHERE id = ?").run(entry.lastInsertRowid, runId);
     }
     this.runEventChanged(runId, route?.conversationId);
     if (isTerminal(state)) {
@@ -3359,12 +3385,12 @@ export class Store implements MemoryStore {
   private interruptTools(runId: string): void {
     const expired = this.actions.expire(runId);
     this.tools.interrupt(runId);
-    this.db.prepare("UPDATE host_tool_waits SET cancelled = 1 WHERE run_id = ? AND resolution_hash IS NULL").run(runId);
+    this.db.cached("UPDATE host_tool_waits SET cancelled = 1 WHERE run_id = ? AND resolution_hash IS NULL").run(runId);
     for (const id of expired) this.addDetailEvent(runId, "action.expired", id);
   }
 
   private addDetailEvent(runId: string, type: ActionInboxEvent["type"] | "artifact.published", referenceId: string): void {
-    this.db.prepare("INSERT INTO events (run_id, state, at, kind, reference_id) VALUES (?, '', ?, ?, ?)")
+    this.db.cached("INSERT INTO events (run_id, state, at, kind, reference_id) VALUES (?, '', ?, ?, ?)")
       .run(runId, new Date().toISOString(), type, referenceId);
     const run = this.db.get<Pick<Run, "conversationId">>("SELECT conversation_id AS conversationId FROM runs WHERE id = ?", runId);
     this.runEventChanged(runId, run?.conversationId);

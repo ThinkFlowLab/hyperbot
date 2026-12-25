@@ -1,18 +1,48 @@
 import { indexTerms } from "@hyperbot/memory-sqlite";
-import { DatabaseSync, type DatabaseSyncOptions } from "node:sqlite";
+import { DatabaseSync, type DatabaseSyncOptions, type StatementSync } from "node:sqlite";
 import { EventUpdates, type EventTopic, type EventTransport } from "@hyperbot/events";
 
 type SqlValue = string | number | null;
+const maxCachedStatements = 512;
 
 export class Sqlite extends DatabaseSync {
   readonly eventUpdates: EventUpdates;
   private pendingEvents?: Set<EventTopic>;
   private committedActions?: (() => void)[];
+  private readonly statements = new Map<string, StatementSync>();
 
   constructor(path: ConstructorParameters<typeof DatabaseSync>[0], options: DatabaseSyncOptions = {}, transport?: EventTransport) {
     super(path, options);
     this.function("memory_terms", { deterministic: true }, value => indexTerms(String(value)).join(" "));
     this.eventUpdates = new EventUpdates(transport);
+  }
+
+  cached(sql: string): StatementSync {
+    const hit = this.statements.get(sql);
+    if (hit) {
+      if (this.statements.size >= maxCachedStatements) {
+        this.statements.delete(sql);
+        this.statements.set(sql, hit);
+      }
+      return hit;
+    }
+    const stmt = super.prepare(sql);
+    if (this.statements.size >= maxCachedStatements) {
+      const oldest = this.statements.keys().next().value;
+      if (oldest !== undefined) this.statements.delete(oldest);
+    }
+    this.statements.set(sql, stmt);
+    return stmt;
+  }
+
+  override exec(sql: string): void {
+    this.statements.clear();
+    super.exec(sql);
+  }
+
+  override close(): void {
+    this.statements.clear();
+    super.close();
   }
 
   eventChanged(topic: EventTopic): void {
@@ -26,15 +56,19 @@ export class Sqlite extends DatabaseSync {
   }
 
   get<T>(sql: string, ...values: SqlValue[]): T | undefined {
-    return this.prepare(sql).get(...values) as T | undefined;
+    return this.cached(sql).get(...values) as T | undefined;
   }
 
   all<T>(sql: string, ...values: SqlValue[]): T[] {
-    return this.prepare(sql).all(...values) as T[];
+    return this.cached(sql).all(...values) as T[];
+  }
+
+  run(sql: string, ...values: SqlValue[]) {
+    return this.cached(sql).run(...values);
   }
 
   transaction<T>(action: () => T): T {
-    this.exec("BEGIN IMMEDIATE");
+    this.cached("BEGIN IMMEDIATE").run();
     const pending = new Set<EventTopic>();
     const actions: (() => void)[] = [];
     this.pendingEvents = pending;
@@ -42,9 +76,9 @@ export class Sqlite extends DatabaseSync {
     let result: T;
     try {
       result = action();
-      this.exec("COMMIT");
+      this.cached("COMMIT").run();
     } catch (error) {
-      this.exec("ROLLBACK");
+      this.cached("ROLLBACK").run();
       throw error;
     } finally {
       this.pendingEvents = undefined;

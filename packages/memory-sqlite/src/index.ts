@@ -27,7 +27,7 @@ const select = `SELECT m.expires_at AS expiresAt, m.id, m.bot_id AS botId, m.tex
   JOIN memory_revisions last ON last.memory_id = m.id AND last.version = m.version`;
 
 function decode({ tags, pinned, expiresAt, createdFrom, updatedFrom, ...row }: MemoryRow): Memory {
-  return { ...row, ...(expiresAt === null ? {} : { expiresAt }), tags: JSON.parse(tags) as string[], pinned: pinned === 1,
+  return { ...row, ...(expiresAt === null ? {} : { expiresAt }), tags: tags === "[]" ? [] : JSON.parse(tags) as string[], pinned: pinned === 1,
     createdFrom: JSON.parse(createdFrom) as MemorySource, updatedFrom: JSON.parse(updatedFrom) as MemorySource };
 }
 
@@ -74,8 +74,10 @@ export class SqliteMemories implements PortableMemoryStore {
   }
 
   private memoryRows(botId: string, visibility?: MemoryVisibility) {
-    return this.db.prepare(`${select} WHERE m.bot_id = ? AND ${active}
-      ${visibility ? "AND m.visibility = ?" : ""} ORDER BY m.pinned DESC, m.rowid DESC`)
+    const sql = `${select} WHERE m.bot_id = ? AND ${active}
+      ${visibility ? "AND m.visibility = ?" : ""} ORDER BY m.pinned DESC, m.rowid DESC`;
+    // iterate() is driven by the caller and may stop early or re-enter, so never hand it a shared cached statement.
+    return this.db.prepare(sql)
       .iterate(botId, new Date().toISOString(), ...(visibility ? [visibility] : [])) as Iterable<MemoryRow>;
   }
 
