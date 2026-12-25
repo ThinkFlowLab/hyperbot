@@ -123,7 +123,7 @@ async function dispatch(conn: Connection, request: Request, signal: AbortSignal)
         if (event.is_error || event.type === "error" || event.type === "control_request") throw failure();
         if (event.parent_tool_use_id || event.isReplay) return;
         if (id === "claude") {
-          if (event.session_id && event.session_id !== session?.id) throw failure();
+          if (session && event.session_id && event.session_id !== session.id) throw failure();
           if (event.type === "result") {
             if (event.subtype !== "success") throw failure();
             done.resolve({ output: event.result });

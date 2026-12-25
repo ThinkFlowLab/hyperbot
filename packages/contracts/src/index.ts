@@ -1,5 +1,9 @@
 export interface LocalHarness { id: string; name: string; available: boolean }
 
+export type LocalHarnessCheck =
+  | { kind: "login"; status: "signed_in" | "signed_out" | "configured" | "no_credentials" | "unknown" | "timeout" | "missing" }
+  | { kind: "reply"; status: "ready" | "unexpected" | "failed" | "timeout" | "missing"; elapsedMs: number };
+
 export interface Bot {
   harnessId?: string;
   id: string;

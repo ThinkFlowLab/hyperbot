@@ -72,6 +72,16 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
 
   app.get("/v1/bots", async ({ principal }, reply) => principal.scopes.includes("bots")
     ? store.visibleBots(principal) : issue(reply, 403, "scope_required"));
+  app.post("/v1/local-harnesses/check", { bodyLimit: 256 }, async ({ principal, body }, reply) => {
+    if (!principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");
+    const id = field(body, "id", 32);
+    const kind = value(body, "kind");
+    if (!id || (kind !== "login" && kind !== "reply") || Object.keys(body as object).length !== 2)
+      return issue(reply, 400, "invalid_harness_check");
+    const result = await localHarnesses?.check?.(principal, id, kind);
+    if (!store.access.canUsePrincipal(principal, "bots")) return issue(reply, 403, "scope_required");
+    return result ?? issue(reply, 404, "local_harness_unavailable");
+  });
   app.get("/v1/models", async ({ principal }, reply) => {
     if (!principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");
     const catalog = await availableModels(modelCatalog);

@@ -23,6 +23,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/": [new URL("../public/index.html", import.meta.url), "text/html; charset=utf-8"],
     "/chat.css": [new URL("../public/chat.css", import.meta.url), "text/css; charset=utf-8"],
     "/hyperbot-icon.png": [new URL("../public/hyperbot-icon.png", import.meta.url), "image/png"],
+    "/harness-check.js": [new URL("./ui/harness-check.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/main.js": [new URL("./ui/main.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/workspace.js": [new URL("./ui/workspace.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/navigation.js": [new URL("./ui/navigation.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -111,6 +112,11 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     ]);
     const last = page.messages.at(-1);
     return { id: last?.id, members: members.slice(0, 4), text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
+  });
+  app.post<{ Body: { id: string; kind: "login" | "reply" } }>("/api/local-harnesses/check", ({ body, localClient }, reply) => {
+    if (typeof body?.id !== "string" || (body.kind !== "login" && body.kind !== "reply") || Object.keys(body).length !== 2)
+      return reply.code(400).send({ error: "invalid_harness_check" });
+    return localClient.checkLocalHarness(body.id, body.kind);
   });
   app.get("/api/overview", async ({ localClient: client }) => {
     const [user, { features, botTools, localHarnesses }] = await Promise.all([client.currentUser(), client.capabilities()]);

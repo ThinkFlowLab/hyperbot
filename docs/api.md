@@ -99,6 +99,20 @@ For an authorized local operator, `GET /v1/capabilities` and `client.capabilitie
 `localHarnesses`, an array of `{ id, name, available }`. An empty list means no supported CLI was found.
 Other clients can omit the picker when the field is absent. See [local setup](getting-started.md#local-agent-harnesses).
 
+Use `POST /v1/local-harnesses/check` with exactly `{ id, kind }` or
+`client.checkLocalHarness(id, kind, signal?)`. The caller needs the `bots` scope and
+local operator access. Unknown or disallowed IDs return `404 local_harness_unavailable`.
+Extra fields or an invalid kind return `400 invalid_harness_check`.
+
+| Kind | Response | Behavior |
+| --- | --- | --- |
+| `login` | `{ kind, status }` | Inspects sign-in or configuration without a model prompt. Returns `signed_in`, `signed_out`, `configured`, `no_credentials`, `unknown`, `missing` or `timeout` (8 seconds). |
+| `reply` | `{ kind, status, elapsedMs }` | Sends a short server-generated challenge that may consume quota. Returns `ready` for an exact match, `unexpected` for other text, `failed`, `missing` or `timeout` (30 seconds). |
+
+The checks are independent. Identical concurrent checks by the same operator share one
+request. Responses omit account details, CLI diagnostics and model text. No Bot or Hyperbot
+conversation is created. See [check limitations](getting-started.md#local-agent-harnesses).
+
 Pass an available ID in `POST /v1/bots` as `harnessId`. The ID is immutable, appears in Bot responses
 and participates in creation idempotency. Omit it for the built-in runtime. A malformed ID or a
 harness with enabled Hyperbot tools returns `400 invalid_bot_harness`.

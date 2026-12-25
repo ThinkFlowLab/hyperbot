@@ -34,7 +34,36 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   assert.equal(await runtime.inputValue(), "builtin");
   await form.getByLabel("Name").fill("Writer");
   await runtime.selectOption("local");
+  await picker.selectOption("codex");
+  await form.getByText("Signed out", { exact: true }).waitFor();
+  await form.getByText(/Run codex login/).waitFor();
   await picker.selectOption({ label: "Claude Code" });
+  await form.getByText("Signed in", { exact: true }).waitFor();
+  await form.getByText("Not tested", { exact: true }).waitFor();
+  await form.getByRole("button", { name: "Recheck" }).click();
+  await form.getByText("Signed in", { exact: true }).waitFor();
+  await assert.rejects(readFile(join(dir, "checks")), { code: "ENOENT" });
+  const testReply = form.getByRole("button", { name: "Test reply" });
+  await testReply.click();
+  await form.getByText(/Reply verified ·/).waitFor();
+  assert.equal(await readFile(join(dir, "checks"), "utf8"), "reply\n");
+  assert.deepEqual(await client.listBots(), []);
+  assert.ok(await form.evaluate(el => el.scrollWidth === el.clientWidth));
+  // Hold a successful result until after the next CLI's login check completes.
+  const delayed = Promise.withResolvers();
+  await page.route("**/api/local-harnesses/check", async route => {
+    delayed.resolve({ route, response: await route.fetch() });
+  }, { times: 1 });
+  await testReply.click();
+  const { route, response } = await delayed.promise;
+  await picker.selectOption("codex");
+  await form.getByText("Signed out", { exact: true }).waitFor();
+  const received = page.waitForResponse(r => r.url().endsWith("/api/local-harnesses/check"));
+  await route.fulfill({ response });
+  await (await received).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await form.getByText("Not tested", { exact: true }).waitFor();
+  await picker.selectOption("claude");
   await runtime.selectOption("builtin");
   assert.ok(await picker.isHidden());
   await runtime.selectOption("local");
