@@ -27,16 +27,55 @@ export interface MemoryVector {
 }
 
 /** Small local vector collections can avoid a separate vector database. */
+function safeVectorNorm(values: readonly number[]): number {
+  let sumSq = 0;
+  let hasNonZero = false;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    if (v !== 0) hasNonZero = true;
+    sumSq += v * v;
+  }
+  if (Number.isFinite(sumSq) && (sumSq > 0 || !hasNonZero)) return Math.sqrt(sumSq);
+  // Overflow/underflow/NaN/Infinity fallback matching Math.hypot semantics.
+  let max = 0;
+  for (let i = 0; i < values.length; i++) {
+    const a = Math.abs(values[i]!);
+    if (a === Infinity) return Infinity;
+    if (Number.isNaN(a)) return NaN;
+    if (a > max) max = a;
+  }
+  if (max === 0) return 0;
+  let scaled = 0;
+  for (let i = 0; i < values.length; i++) {
+    const r = values[i]! / max;
+    scaled += r * r;
+  }
+  return max * Math.sqrt(scaled);
+}
+
 export function cosineSearch(embed: (text: string, signal: AbortSignal) => Promise<readonly number[]>,
   vectors: (scope: Parameters<SemanticSearch>[0]) => Iterable<MemoryVector>, threshold = 0.75): SemanticSearch {
   return async scope => {
     const query = await embed(scope.query, scope.signal);
-    const norm = Math.hypot(...query);
+    const dims = query.length;
+    const norm = safeVectorNorm(query);
     const hits = [];
     for (const { id, version, vector } of vectors(scope)) {
       scope.signal.throwIfAborted();
-      if (!norm || vector.length !== query.length) continue;
-      const score = vector.reduce((sum, v, i) => sum + v * query[i], 0) / (norm * Math.hypot(...vector));
+      if (!norm || vector.length !== dims) continue;
+      let dot = 0;
+      let vecNormSq = 0;
+      let hasNonZero = false;
+      for (let i = 0; i < dims; i++) {
+        const v = vector[i]!;
+        if (v !== 0) hasNonZero = true;
+        dot += v * query[i]!;
+        vecNormSq += v * v;
+      }
+      const vecNorm = Number.isFinite(vecNormSq) && (vecNormSq > 0 || !hasNonZero)
+        ? Math.sqrt(vecNormSq)
+        : safeVectorNorm(vector);
+      const score = dot / (norm * vecNorm);
       if (Number.isFinite(score) && score >= threshold) hits.push({ id, version, score });
     }
     return hits.sort((a,b) => b.score - a.score).slice(0, 20).map(({ id, version }) => ({ id, version }));
