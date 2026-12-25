@@ -2105,8 +2105,13 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
         <small data-check-hint hidden></small>
         <small id="test-reply-cost">Testing sends a short message and may use your model quota.</small>
       </section>
+      <details data-local-tools hidden>
+        <summary>Hyperbot tools &amp; connected apps</summary>
+        <div class="starter-grid"></div>
+        <small>Tool results go to this CLI and its model. Groups can only read apps explicitly shared with them. Writes require approval.</small>
+      </details>
       <small>${harnesses.some(item => item.available)
-        ? `Hyperbot sends messages, attachments, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It may save sessions and runs with the server user’s permissions. Hyperbot tools are off.`
+        ? `Hyperbot sends messages, attachments, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It may save sessions and runs with the server user’s permissions. Hyperbot tools are off by default.`
         : "No local harness is available. Put codex, claude, cursor-agent, gemini, opencode, pi or copilot on the server’s PATH, sign in and refresh Chat."}</small>
     </div>` : ""}
     ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>
@@ -2162,6 +2167,14 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
     const picker = $<HTMLSelectElement>("[name=harnessId]", form);
     const capture = form.querySelector<HTMLInputElement>("[name=personalCapture]");
     const check = harnessChecks(form, picker);
+    const localTools = $<HTMLDetailsElement>("[data-local-tools]", form);
+    picker.addEventListener("change", () => {
+      const names = harnesses.find(item => item.id === picker.value)?.tools ?? [];
+      localTools.hidden = !names.length;
+      localTools.open = false;
+      $(".starter-grid", localTools).innerHTML = names.map(name => `<label class="inline-form">
+        <input type="checkbox" name="localTool" value="${h(name)}">${h(toolTitle(name))}</label>`).join("");
+    });
     runtime.onchange = () => {
       const local = runtime.value === "local";
       $("[data-local-harness]", form).hidden = !local;
@@ -2198,7 +2211,8 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
         const instructions = get("instructions") || undefined;
         const harnessId = get("harnessId") || undefined;
         const personalCapture = harnessId ? undefined : form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
-        const enabledTools = harnessId ? [] : [...form.querySelectorAll<HTMLInputElement>("[name=tool]:checked")].map(input => input.value);
+        const selection = harnessId ? "[name=localTool]:checked" : "[name=tool]:checked";
+        const enabledTools = [...form.querySelectorAll<HTMLInputElement>(selection)].map(input => input.value);
         const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare(
           [overview.user.id, name, instructions ?? "", String(personalCapture), ...(harnessId ? ["harness", harnessId] : []), ...enabledTools]) : undefined;
         const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, harnessId, personalCapture, enabledTools });

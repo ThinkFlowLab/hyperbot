@@ -98,7 +98,7 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 ### Local agent harnesses
 
 For an authorized local operator, `GET /v1/capabilities` and `client.capabilities()` include
-`localHarnesses`, an array of `{ id, name, available }`. An empty list means no supported CLI was found.
+`localHarnesses`, an array of `{ id, name, available, tools? }`. An empty list means no supported CLI was found.
 Other clients can omit the picker when the field is absent. See [local setup](getting-started.md#local-agent-harnesses).
 
 Use `POST /v1/local-harnesses/check` with exactly `{ id, kind }` or
@@ -117,7 +117,24 @@ conversation is created. See [check limitations](getting-started.md#local-agent-
 
 Pass an available ID in `POST /v1/bots` as `harnessId`. The ID is immutable, appears in Bot responses
 and participates in creation idempotency. Omit it for the built-in runtime. A malformed ID or a
-harness with enabled Hyperbot tools returns `400 invalid_bot_harness`.
+tool outside the harness's advertised `tools` array returns `400 invalid_bot_harness`.
+A missing `tools` array means this CLI does not support Hyperbot tools. All start disabled.
+
+```ts
+const bot = await client.createBot("Reader", "Use the connected repo.", {
+  harnessId: "codex", enabledTools: ["harness_connectors", "ask_user"],
+});
+await client.setBotTool(bot.id, "harness_connectors", false);
+```
+
+Only the local operator can list or change the harness switches using
+`client.listBotTools(bot.id)` and `client.setBotTool(bot.id, name, enabled)`.
+`ask_user` lets the CLI suspend its turn for an answer in Chat.
+`harness_connectors` opts into existing app and MCP grants, including automatic private
+account access. It cannot grant an account or expand an existing grant. In groups only
+explicitly shared reads are exposed. A tool update outside the list returns `404 tool_not_found`.
+Tool calls use the existing action, result and artifact APIs. See [local tool access](getting-started.md#local-tool-access).
+
 A missing or unauthorized CLI returns `409 local_harness_unavailable`. Replaying an accepted
 creation with the same key and payload still returns the Bot after its CLI disappears.
 

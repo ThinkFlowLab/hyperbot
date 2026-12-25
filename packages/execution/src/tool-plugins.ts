@@ -177,6 +177,6 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
     features.enabled("bot-memory") ? selected.memorySearch : undefined,
     features.enabled("bot-handoff") ? selected.handoff : undefined, selected.attachments, connector, submitted,
     ...(enabledLocal ? scopedToolProviders : []),
-  ].filter((provider) => provider !== undefined), bindings);
+  ].filter((provider) => provider !== undefined), bindings, connector);
   return { registry, desktopTools, desktopBinding: (desktopTools && bindings.get(desktopTools)) ?? null };
 }

@@ -1,3 +1,4 @@
+import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
 import type { BotPermissions } from "@hyperbot/contracts";
 import { canGrant } from "./connection-api.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -32,7 +33,7 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
                                 authorize: (request: FastifyRequest) => Principal | undefined,
                                 stop: (id: string, pause?: ToolPause) => void, connector?: ConnectorGateway,
                                 sources: readonly import("@hyperbot/core").PermissionSource[] = [],
-                                plans?: import("./approval-api.js").ApprovalMatcher) {
+                                plans?: import("./approval-api.js").ApprovalMatcher, localHarnesses?: import("@hyperbot/execution").LocalHarnesses) {
   const { actions, tools } = store;
   const gmailInFlight = new Set<string>();
   const usable = (principal: Principal, runId: string) =>
@@ -99,6 +100,7 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
       : undefined;
     return store.listBots(principal.userId).map(({ id: botId }): BotPermissions => {
       const enabled = tools.enabled(botId);
+      const harness = store.botHarness(botId);
       const subject = Object.freeze({ botId, userId: principal.userId, appId: principal.appId });
       const rules = sources.flatMap(source => source(subject)).filter(rule => !rule.groupId ||
         (principal.scopes.includes("groups") && store.groups.hasMember(rule.groupId, "user", principal.userId)
@@ -108,7 +110,7 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
         ...(policy && { approvalSettings: { enabled: true, mode: policy.mode ?? "auto_review", rules: policy.rules } }),
         botId,
         ...(rules.length && { rules }),
-        tools: definitions.filter(tool => enabled.has(tool.name)).map(({ name, effect }) => ({
+        tools: (harness ? harnessDefinitions(harness, registry) : definitions).filter(tool => enabled.has(tool.name)).map(({ name, effect }) => ({
           name, effect, approval: effect === "write" ? "write" : effect === "user_input" ? "question"
             : effect === "desktop" ? "provider" : "none",
         })),
@@ -121,12 +123,17 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
   app.get<{ Params: { id: string } }>("/v1/bots/:id/tools", async ({ params, principal }, reply) => {
     if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
     const enabled = tools.enabled(params.id);
-    return registry.definitions().map((tool) => ({ ...tool, enabled: enabled.has(tool.name) }));
+    const id = store.botHarness(params.id);
+    if (id && !localHarnesses?.list(principal)) return [];
+    return (id ? harnessDefinitions(id, registry) : registry.definitions()).map((tool) => ({ ...tool, enabled: enabled.has(tool.name) }));
   });
 
   app.put<{ Params: { id: string; name: string } }>("/v1/bots/:id/tools/:name", async ({ params, body, principal }, reply) => {
     if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
-    if (!registry.has(params.name)) return issue(reply, 404, "tool_not_found");
+    const id = store.botHarness(params.id);
+    const available = id ? localHarnesses?.list(principal) && harnessDefinitions(id, registry).some(t => t.name === params.name)
+      : registry.has(params.name);
+    if (!available) return issue(reply, 404, "tool_not_found");
     const enabled = value(body, "enabled");
     if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_tool_state");
     for (const { runId, pause } of store.setBotTool(params.id, params.name, enabled)) stop(runId, pause);

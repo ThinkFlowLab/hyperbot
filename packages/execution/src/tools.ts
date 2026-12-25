@@ -25,7 +25,7 @@ export class ToolRegistry {
   private readonly scopedValidators = new Map<string, ValidateFunction>();
 
   constructor(providers: readonly ToolProvider[], private scoped: readonly ScopedToolProvider[] = [],
-              private bindings?: ReadonlyMap<ToolProvider | ScopedToolProvider, string>) {
+              private bindings?: ReadonlyMap<ToolProvider | ScopedToolProvider, string>, readonly connector?: ScopedToolProvider) {
     const schemas = new Ajv({ strict: false });
     for (const provider of providers) {
       for (const definition of provider.definitions()) {

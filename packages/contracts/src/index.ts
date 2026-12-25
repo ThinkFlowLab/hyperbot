@@ -1,4 +1,4 @@
-export interface LocalHarness { id: string; name: string; available: boolean }
+export interface LocalHarness { id: string; name: string; available: boolean; tools?: string[] }
 
 export type LocalHarnessCheck =
   | { kind: "login"; status: "signed_in" | "signed_out" | "configured" | "no_credentials" | "unknown" | "timeout" | "missing" }

@@ -1,3 +1,4 @@
+import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
 import { registerVaultApi } from "./vault-api.js";
 import { registerApprovalApi, type ApprovalMatcher } from "./approval-api.js";
 import { registerLocationApi } from "./location-api.js";
@@ -153,7 +154,8 @@ export function createApi(options: Options) {
   const canSteerConversation = steeringPolicy && resumable ? queue.canSteerConversation.bind(queue) : undefined;
   if (features.enabled("group-chat")) registerGroupApi(app, store, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), canSteerConversation);
   else registerUnavailable(app, "group-chat", "/v1/groups");
-  registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector, options.permissionSources, options.reviewPlans);
+  registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector,
+    options.permissionSources, options.reviewPlans, options.localHarnesses);
   if (hostExecutions) registerHostExecutionApi(app, hostExecutions, store, authorize);
   if (resumable) {
     registerUsageApi(app, store);
@@ -235,7 +237,10 @@ export function createApi(options: Options) {
   });
   app.get("/v1/capabilities", async ({ principal }) => ({
     ...(principal.scopes.includes("bots") ? { botTools: tools.definitions().map(({ name }) => name),
-      localHarnesses: options.localHarnesses?.list(principal) } : {}),
+      localHarnesses: options.localHarnesses?.list(principal)?.map(cli => {
+        const names = harnessDefinitions(cli.id, tools).map(t => t.name);
+        return names.length ? { ...cli, tools: names } : cli;
+      }) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
       ...(store.archiveChat && store.canArchiveChat?.(principal) ? ["private-chat-archive"] : []),
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),

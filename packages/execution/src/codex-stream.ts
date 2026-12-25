@@ -1,7 +1,7 @@
 // Codex exec --json only reports completed messages. The bundled app-server
 // speaks newline-delimited JSON-RPC on stdio and exposes real text deltas.
 export function codexStream(cwd: string, prompt: string, images: string[], persistent: boolean,
-                            resume: string | undefined, emit: (delta: string) => void) {
+                            resume: string | undefined, emit: (delta: string) => void, servers: object = {}) {
   let threadId: string | undefined, turnId: string | undefined, itemId: string | undefined;
   let answer = "", complete = false, awaiting = 1;
   let write: (line: string) => void;
@@ -33,7 +33,7 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
         awaiting = 2;
         send("initialized");
         send(resume ? "thread/resume" : "thread/start", 2, {
-          cwd, approvalPolicy: "never", sandbox: "read-only", config: { mcp_servers: {} },
+          cwd, approvalPolicy: "never", sandbox: "read-only", config: { mcp_servers: servers },
           ...(resume ? { threadId: resume, excludeTurns: true } : { ephemeral: !persistent }),
         });
       } else if (id === 2) {

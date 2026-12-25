@@ -1792,9 +1792,9 @@ export class Store implements MemoryStore {
         SELECT ${runColumns} FROM runs WHERE bot_id = ? AND state = 'running' AND NOT ${hasHandoffChild}
         AND EXISTS (
           SELECT 1 FROM tool_calls c WHERE c.run_id = runs.id AND c.attempt = runs.execution_attempt
-            AND c.name = ? AND c.status IN ('pending', 'ready', 'executing')
+            AND (c.name = ? OR (? AND c.binding IS NOT NULL)) AND c.status IN ('pending', 'ready', 'executing')
         ) ORDER BY rowid
-      `, botId, name);
+      `, botId, name, Number(name === "harness_connectors" && !!this.botHarness(botId)));
       return this.settleRevokedRuns(jobs);
     });
   }
