@@ -58,7 +58,7 @@ export class ResultDeliveries {
   }
 
   prepare(runId: string, groupId: string, artifactId: string | null): ResultDelivery {
-    this.db.prepare(`INSERT INTO group_result_deliveries (id, run_id, group_id, artifact_id, created_at)
+    this.db.cached(`INSERT INTO group_result_deliveries (id, run_id, group_id, artifact_id, created_at)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).run(randomUUID(), runId, groupId, artifactId, new Date().toISOString());
     const row = this.db.get<DeliveryRow>(`${select} WHERE d.run_id = ? AND d.group_id = ? AND d.artifact_id IS ?`, runId, groupId, artifactId);
     if (!row) throw new Error("Result delivery reservation is unavailable");
@@ -71,7 +71,7 @@ export class ResultDeliveries {
     const at = new Date().toISOString();
     let emitted: string | undefined;
     let open = true;
-    this.db.exec("SAVEPOINT result_publication");
+    this.db.cached("SAVEPOINT result_publication").run();
     try {
       const acknowledged: unknown = this.publisher.publish({ ...structuredClone(payload), delivery: structuredClone(delivery) }, () => {
         if (!open || emitted) throw new Error("Publication sink is closed");
@@ -80,16 +80,16 @@ export class ResultDeliveries {
       });
       if (acknowledged instanceof Promise) void acknowledged.catch(() => {});
       if (!emitted || acknowledged !== emitted) throw new Error("Publisher did not confirm the group message");
-      this.db.prepare("UPDATE group_result_deliveries SET message_id = ?, published_at = ? WHERE id = ?")
+      this.db.cached("UPDATE group_result_deliveries SET message_id = ?, published_at = ? WHERE id = ?")
         .run(emitted, at, delivery.id);
     } catch {
-      this.db.exec("ROLLBACK TO result_publication");
+      this.db.cached("ROLLBACK TO result_publication").run();
       emitted = undefined;
     } finally {
       open = false;
-      this.db.exec("RELEASE result_publication");
+      this.db.cached("RELEASE result_publication").run();
     }
-    this.db.prepare("INSERT INTO group_result_attempts VALUES (?, ?, ?, ?, ?, ?)")
+    this.db.cached("INSERT INTO group_result_attempts VALUES (?, ?, ?, ?, ?, ?)")
       .run(delivery.id, delivery.attempts + 1, this.publisherId, this.publisherVersion, at, emitted ? "published" : "failed");
     return this.get(delivery.runId, delivery.id)!;
   }

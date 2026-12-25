@@ -10,7 +10,7 @@ export class GroupTeamStore {
   constructor(private db: Sqlite) {}
 
   record(coordinatorId: string, draftId: string, policy: Readonly<{ id: string; version: string }>, tools: readonly string[], revision = 0) {
-    this.db.prepare("INSERT INTO group_team_tasks (coordinator_id, draft_id, policy_id, policy_version, allowed_tools, revision) VALUES (?, ?, ?, ?, ?, ?)")
+    this.db.cached("INSERT INTO group_team_tasks (coordinator_id, draft_id, policy_id, policy_version, allowed_tools, revision) VALUES (?, ?, ?, ?, ?, ?)")
       .run(coordinatorId, draftId, policy.id, policy.version, JSON.stringify(tools), revision);
   }
 
@@ -21,7 +21,7 @@ export class GroupTeamStore {
   }
 
   decide(draftId: string, decision: "accepted" | "rejected" | "superseded") {
-    this.db.prepare("UPDATE group_team_tasks SET decision = ? WHERE draft_id = ? AND decision = 'pending'").run(decision, draftId);
+    this.db.cached("UPDATE group_team_tasks SET decision = ? WHERE draft_id = ? AND decision = 'pending'").run(decision, draftId);
   }
 
   draftIds(coordinatorId: string): string[] {
@@ -36,6 +36,23 @@ export class GroupTeamStore {
         COALESCE(SUM(draft.state IN ('failed', 'interrupted') OR task.decision = 'rejected'), 0) AS unavailable
       FROM group_team_tasks task JOIN runs draft ON draft.id = task.draft_id WHERE task.coordinator_id = ? AND task.decision <> 'superseded'`, coordinatorId)!;
     return row.total ? row : undefined;
+  }
+
+  progressBatch(coordinatorIds: readonly string[]): Map<string, { total: number; completed: number; unavailable: number }> {
+    const result = new Map<string, { total: number; completed: number; unavailable: number }>();
+    if (!coordinatorIds.length) return result;
+    const rows = this.db.all<{ coordinatorId: string; total: number; completed: number; unavailable: number }>(`
+      SELECT task.coordinator_id AS coordinatorId,
+        COUNT(*) AS total,
+        COALESCE(SUM(draft.state = 'succeeded' AND task.decision = 'accepted'), 0) AS completed,
+        COALESCE(SUM(draft.state IN ('failed', 'interrupted') OR task.decision = 'rejected'), 0) AS unavailable
+      FROM group_team_tasks task JOIN runs draft ON draft.id = task.draft_id
+      WHERE task.coordinator_id IN (SELECT value FROM json_each(?)) AND task.decision <> 'superseded'
+      GROUP BY task.coordinator_id`, JSON.stringify(coordinatorIds));
+    for (const { coordinatorId, total, completed, unavailable } of rows) {
+      if (total) result.set(coordinatorId, { total, completed, unavailable });
+    }
+    return result;
   }
 
   drafts(coordinatorId: string, authorized: (id: string) => boolean): NonNullable<ExecutionRequest["teamDrafts"]> {

@@ -147,7 +147,7 @@ export class AgentState {
         if (!state || !this.replyForOutputs(run, run.leaseId, event.payload.output_refs)) throw new AgentStateConflict();
       }
     }
-    this.db.prepare("INSERT INTO agent_events VALUES (?, ?, ?, ?, ?, ?)").run(id, run.id, run.leaseId, local_seq, event_type, json);
+    this.db.cached("INSERT INTO agent_events VALUES (?, ?, ?, ?, ?, ?)").run(id, run.id, run.leaseId, local_seq, event_type, json);
     return null;
   }
 
@@ -157,7 +157,7 @@ export class AgentState {
     const identity = [run.id, run.attempt ?? 0] as const;
     const match = "run_id = ? AND attempt = ? AND key = ?";
     const prefix = "run_id = ? AND attempt = ? AND substr(key, 1, length(?)) = ?";
-    this.db.prepare("DELETE FROM agent_windows WHERE run_id = ? AND attempt = ? AND expires_at <= ?").run(...identity, Date.now());
+    this.db.cached("DELETE FROM agent_windows WHERE run_id = ? AND attempt = ? AND expires_at <= ?").run(...identity, Date.now());
     switch (request.operation) {
       case "get": {
         const row = this.db.get<{ value: string }>(`SELECT value FROM agent_windows WHERE ${match}`, ...identity, key);
@@ -165,13 +165,13 @@ export class AgentState {
       }
       case "scan": return Object.fromEntries(this.db.all<{ key: string; value: string }>(`SELECT key, value FROM agent_windows WHERE ${prefix}`,
         ...identity, key, key).map((row) => [row.key, readSnapshot(row.value)]));
-      case "delete": return Number(this.db.prepare(`DELETE FROM agent_windows WHERE ${match}`).run(...identity, key).changes);
-      case "deletePrefix": return Number(this.db.prepare(`DELETE FROM agent_windows WHERE ${prefix}`).run(...identity, key, key).changes);
+      case "delete": return Number(this.db.cached(`DELETE FROM agent_windows WHERE ${match}`).run(...identity, key).changes);
+      case "deletePrefix": return Number(this.db.cached(`DELETE FROM agent_windows WHERE ${prefix}`).run(...identity, key, key).changes);
       case "put": case "reserve": {
         const { data, expiresIn } = request;
         const json = encoded(data, data.encoding === "base64" ? 1_500_000 : snapshotLimit);
         const onConflict = request.operation === "put" ? "UPDATE SET value = excluded.value, expires_at = excluded.expires_at" : "NOTHING";
-        const result = this.db.prepare(`INSERT INTO agent_windows VALUES (?, ?, ?, ?, ?) ON CONFLICT DO ${onConflict}`)
+        const result = this.db.cached(`INSERT INTO agent_windows VALUES (?, ?, ?, ?, ?) ON CONFLICT DO ${onConflict}`)
           .run(...identity, key, key.endsWith(":state") ? packSnapshot(json) : json, expiresIn == null ? null : Date.now() + expiresIn * 1_000);
         return result.changes === 1;
       }
