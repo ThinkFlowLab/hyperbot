@@ -220,3 +220,24 @@ test("publisher OAuth device flow binds the encrypted credential to the owner an
   assert.deepEqual(result.permissions, { pull: true, push: false });
   assert.equal(calls.length, 4);
 });
+
+test("GitHub CLI sign-in reads the macOS clipboard one-time code format", async t => {
+  const dir = await testDirectory(t, "github-device-macos-");
+  const cli = join(dir, "gh"), key = join(dir, "github.key");
+  // gh on macOS copies the code with pbcopy and prints it in parentheses instead of after a colon.
+  await writeFile(cli, `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv[2] === "auth") {
+  console.error("\\n! One-time code (9E42-58D7) copied to clipboard");
+  console.error("Press Enter to open github.com in your browser...");
+  fs.writeFileSync("hosts.yml", "github.com:\\n    oauth_token: ${secret}\\n    user: octo\\n", { mode: 0o600 });
+} else {
+  console.log(JSON.stringify({ login: "octo" }));
+}
+`, { mode: 0o700 });
+  const store = new Store(":memory:");
+  const device = new GitHubDevice(store, key, undefined, cli);
+  const started = await device.begin("local-owner", "remote", AbortSignal.timeout(15000));
+  assert.equal(started.deviceCode, "9E42-58D7");
+  await started.result.catch(() => {});
+});

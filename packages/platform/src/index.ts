@@ -1,3 +1,4 @@
+import { dirname, join, resolve } from "node:path";
 import { agentPlugins, nativeAttachmentReaderPlugin, nativeReplyPacingPlugin, replyPacing, nativeWindowPlugin, nativeWindowTokens, nativeFinalization, nativeToolIterations, WorkerRuntime } from "@hyperbot/agent-core";
 import { accessServices, agentServices, automationServices, groupServices, hostExecutionProfiles, platformServices,
   permissionSources, steeringServices, storageServices, toolServices } from "@hyperbot/core";
@@ -35,6 +36,14 @@ export interface HyperbotProfileOptions extends ProfileConfiguration {
   adapterPlugins?: readonly HyperbotPlugin[];
   maxActiveRuns?: number;
   shutdownDrainMs?: number;
+}
+
+// Standalone local-operator APIs keep the GitHub CLI key beside the database, like the full-local launcher.
+// An explicit HYPERBOT_GITHUB_KEY_FILE wins; an empty value disables device login. Other deployments stay opt-in.
+function githubKeyFile(env: NodeJS.ProcessEnv, database: string): string | undefined {
+  if (env.HYPERBOT_GITHUB_KEY_FILE !== undefined) return env.HYPERBOT_GITHUB_KEY_FILE || undefined;
+  if (!env.HYPERBOT_LOCAL_OPERATOR_FILE || database === ":memory:") return undefined;
+  return join(dirname(resolve(database)), "github.key");
 }
 
 function hasSandboxPackage(): boolean {
@@ -94,12 +103,13 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
       }
     }
     const localKey = !env.HYPERBOT_COMPOSIO_API_KEY && !env.HYPERBOT_COMPOSIO_TOOLKITS && env.HYPERBOT_LOCAL_COMPOSIO_FILE;
+    const githubKey = githubKeyFile(env, database);
     if (features.enabled("app-connections") && !provides(connectorGateway)
-      && (env.HYPERBOT_GITHUB_KEY_FILE || env.HYPERBOT_GITHUB_ACCOUNTS_FILE || localKey || env.HYPERBOT_COMPOSIO_TOOLKITS || env.HYPERBOT_COMPOSIO_API_KEY || provides(platformServices.connectorTransport))) {
+      && (githubKey || env.HYPERBOT_GITHUB_ACCOUNTS_FILE || localKey || env.HYPERBOT_COMPOSIO_TOOLKITS || env.HYPERBOT_COMPOSIO_API_KEY || provides(platformServices.connectorTransport))) {
       const { composioGatewayPlugin } = await import("@hyperbot/composio/gateway");
       replaceable.push(composioGatewayPlugin({ policy: env.HYPERBOT_COMPOSIO_TOOLKITS,
         localKey: localKey || undefined, githubFile: env.HYPERBOT_GITHUB_ACCOUNTS_FILE,
-        githubKey: env.HYPERBOT_GITHUB_KEY_FILE, githubClientId: env.HYPERBOT_GITHUB_OAUTH_CLIENT_ID,
+        githubKey, githubClientId: env.HYPERBOT_GITHUB_OAUTH_CLIENT_ID,
         publicUrl: env.HYPERBOT_PUBLIC_URL || `http://127.0.0.1:${env.HYPERBOT_PORT || 8701}`,
         webhookSecret: env.HYPERBOT_COMPOSIO_WEBHOOK_SECRET, configured: !!env.HYPERBOT_COMPOSIO_API_KEY, external }));
     }
