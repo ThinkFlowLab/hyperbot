@@ -1,10 +1,10 @@
 diff --git a/single-repo/gsb/ci_gates.py b/single-repo/gsb/ci_gates.py
-index 790d8ed..48a38c2 100644
+index 790d8ed1e..0f3978a74 100644
 --- a/single-repo/gsb/ci_gates.py
 +++ b/single-repo/gsb/ci_gates.py
 @@ -1,8 +1,8 @@
  """Public, bounded summaries from ci-gates report artifacts.
-
+ 
  The source workflow uploads ``gate-reports/*.json`` as ``ci-gates-reports``.
 -Only lane verdicts, command status and case-catalog counts are exposed; the
 -full command output and repository content stay in the source artifact.
@@ -12,11 +12,11 @@ index 790d8ed..48a38c2 100644
 +the full command output and repository content stay in the source artifact.
  """
  from __future__ import annotations
-
+ 
 @@ -25,6 +25,18 @@ def _status(value):
      return value if value in {"pass", "fail", "not_applicable", "waived", "observe_fail", "error", "not_run"} else "unknown"
-
-
+ 
+ 
 +def _case_counts(metrics):
 +    if not isinstance(metrics, dict):
 +        return None
@@ -52,37 +52,280 @@ index 790d8ed..48a38c2 100644
              counts = cases.get("catalog") if isinstance(cases.get("catalog"), dict) else None
              if counts:
 diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
-index f32ecc1..c5f72f6 100644
+index f32ecc163..3e85609e7 100644
 --- a/single-repo/gsb/project.py
 +++ b/single-repo/gsb/project.py
-@@ -8,7 +8,7 @@ import re
+@@ -3,12 +3,14 @@ from __future__ import annotations
+ 
+ from concurrent.futures import ThreadPoolExecutor
+ from datetime import datetime, timezone
++import csv
++import io
+ import json
+ import re
  import zipfile
  from urllib.parse import quote
-
+ 
 -from .ci_lanes import build_lanes
 +from .ci_lanes import build_lanes, duration
  from .ci_gates import parse_artifact as parse_gate_artifact, summary as gate_summary
  from .tagged import TaggedStore
  from .collectors import Context, collect_issues, collect_prs
-@@ -51,7 +51,7 @@ def slim_run(run, rules):
+@@ -36,6 +38,216 @@ REPORT_NAME = re.compile(r"results|junit|playwright|test.report|dashboard", re.I
+ RAW_COVERAGE = re.compile(r"coverage|lcov|codecov", re.I)
+ 
+ 
++GAIA_AGGREGATE = "gaia-validation-aggregate"
++
++
++def _int(value):
++    return value if type(value) is int else None
++
++
++def _num(value):
++    return value if type(value) in (int, float) else None
++
++
++def _csv_float(row, key):
++    raw = (row.get(key) or "").strip()
++    if not raw:
++        return None
++    try:
++        return float(raw)
++    except ValueError:
++        return None
++
++
++def parse_gaia_aggregate_zip(data: bytes):
++    """Extract public, aggregate-only metrics from a gaia-validation-aggregate zip."""
++    try:
++        archive = zipfile.ZipFile(io.BytesIO(data))
++    except zipfile.BadZipFile:
++        return None
++    out = {}
++    with archive:
++        names = {name.rsplit("/", 1)[-1]: name for name in archive.namelist() if not name.endswith("/")}
++        if "summary.json" in names:
++            try:
++                doc = json.loads(archive.read(names["summary.json"]).decode("utf-8", "replace"))
++            except (ValueError, KeyError):
++                doc = None
++            if isinstance(doc, dict):
++                total, finished, correct = _int(doc.get("total")), _int(doc.get("finished")), _int(doc.get("correct"))
++                if total and finished and correct is not None and 0 <= correct <= finished <= total:
++                    out["score"] = {"correct": correct, "finished": finished, "total": total}
++                raw_levels = doc.get("levels") if isinstance(doc.get("levels"), dict) else {}
++                levels = {}
++                for lvl in ("1", "2", "3"):
++                    entry = raw_levels.get(lvl)
++                    if isinstance(entry, dict) and all(type(entry.get(k)) is int for k in ("correct", "finished", "total")):
++                        levels[lvl] = {"correct": entry["correct"], "finished": entry["finished"], "total": entry["total"]}
++                if levels:
++                    out["levels"] = levels
++                if isinstance(doc.get("states"), dict):
++                    states = {k: v for k, v in doc["states"].items() if type(v) is int}
++                    if states:
++                        out["states"] = states
++                if isinstance(doc.get("errors"), dict):
++                    errors = {k: v for k, v in doc["errors"].items() if type(v) is int and v > 0}
++                    if errors:
++                        out["errors"] = errors
++                perf = doc.get("performance") if isinstance(doc.get("performance"), dict) else {}
++                perf_out = {k: _num(perf.get(k)) for k in ("timed", "p50_ms", "p95_ms", "cached_input_share") if _num(perf.get(k)) is not None}
++                if perf_out:
++                    out["performance"] = perf_out
++                st = doc.get("step_timing") if isinstance(doc.get("step_timing"), dict) else {}
++                step_out = {}
++                for key in ("model", "tool", "worker_reconnect"):
++                    part = st.get(key)
++                    if isinstance(part, dict) and _int(part.get("timed")) is not None:
++                        step_out[key] = {k: _num(part.get(k)) for k in ("timed", "p50_ms", "p95_ms") if _num(part.get(k)) is not None}
++                if step_out:
++                    out["step_timing"] = step_out
++                if isinstance(doc.get("completed_tools"), dict):
++                    tools = {k: v for k, v in doc["completed_tools"].items() if type(v) is int and v > 0}
++                    if tools:
++                        out["tools"] = dict(sorted(tools.items(), key=lambda kv: (-kv[1], kv[0])))
++                wro = doc.get("web_read_outcomes") if isinstance(doc.get("web_read_outcomes"), dict) else {}
++                fw = wro.get("fetch_webpage") if isinstance(wro.get("fetch_webpage"), dict) else {}
++                web_read = {k: v for k, v in fw.items() if type(v) is int and v >= 0}
++                if web_read:
++                    out["web_read"] = web_read
++                pd = doc.get("page_diagnostics") if isinstance(doc.get("page_diagnostics"), dict) else {}
++                pf_map = (
++                    ("http_status", "http_status_page_failures"),
++                    ("timeout", "timeout_page_failures"),
++                    ("parse_failed", "parse_failed_page_failures"),
++                    ("unsupported", "unsupported_page_failures"),
++                    ("transport_error", "transport_error_page_failures"),
++                    ("cached", "cached_page_failures"),
++                    ("invalid_source", "invalid_source_page_failures"),
++                    ("other", "other_page_failures"),
++                )
++                page_failures = {short: pd[full] for short, full in pf_map if type(pd.get(full)) is int and pd[full] > 0}
++                if page_failures:
++                    out["page_failures"] = page_failures
++                sd = doc.get("search_diagnostics") if isinstance(doc.get("search_diagnostics"), dict) else {}
++                s_map = (
++                    ("distinct", "distinct_web_searches"),
++                    ("repeated", "repeated_web_searches"),
++                    ("partial", "partial_web_searches"),
++                    ("empty", "empty_web_searches"),
++                    ("unavailable", "unavailable_web_searches"),
++                    ("budget_exhausted", "budget_exhausted_web_searches"),
++                )
++                search_out = {short: sd[full] for short, full in s_map if type(sd.get(full)) is int}
++                if search_out:
++                    out["search"] = search_out
++                sb = doc.get("sandbox_diagnostics") if isinstance(doc.get("sandbox_diagnostics"), dict) else {}
++                if sb:
++                    import_errs = sum(sb.get(k, 0) for k in ("image_import_sandbox_calls", "sheet_import_sandbox_calls", "other_import_sandbox_calls") if type(sb.get(k)) is int)
++                    sb_out = {
++                        short: sb[full]
++                        for short, full in (
++                            ("ok", "ok_sandbox_calls"),
++                            ("nonzero", "nonzero_sandbox_calls"),
++                            ("timed_out", "timed_out_sandbox_calls"),
++                            ("tool_error", "tool_error_sandbox_calls"),
++                            ("unstaged", "unstaged_sandbox_calls"),
++                            ("input_path", "input_path_sandbox_calls"),
++                        )
++                        if type(sb.get(full)) is int
++                    }
++                    if import_errs:
++                        sb_out["import_errors"] = import_errs
++                    if sb_out:
++                        out["sandbox"] = sb_out
++                if isinstance(doc.get("successful_run_unknown_agent_calls"), dict):
++                    me = {k: v for k, v in doc["successful_run_unknown_agent_calls"].items() if type(v) is int and v > 0}
++                    if me:
++                        out["model_errors"] = me
++                if isinstance(doc.get("tool_failures"), dict):
++                    tf = {k: v for k, v in doc["tool_failures"].items() if type(v) is int and v > 0}
++                    if tf:
++                        out["tool_failures"] = tf
++                wd = doc.get("window_diagnostics") if isinstance(doc.get("window_diagnostics"), dict) else {}
++                win_out = {}
++                if type(wd.get("peak_agent_input_tokens")) is int:
++                    win_out["peak_input_tokens"] = wd["peak_agent_input_tokens"]
++                if type(wd.get("window_switches")) is int:
++                    win_out["switches"] = wd["window_switches"]
++                if type(wd.get("repeated_tool_calls")) is int:
++                    win_out["repeated_tool_calls"] = wd["repeated_tool_calls"]
++                if win_out:
++                    out["window"] = win_out
++                cd = doc.get("chat_delivery") if isinstance(doc.get("chat_delivery"), dict) else {}
++                deliv = {k: v for k, v in cd.items() if type(v) is int}
++                for key in ("browser_verified", "recordings"):
++                    if type(doc.get(key)) is int:
++                        deliv[key] = doc[key]
++                if deliv:
++                    out["delivery"] = deliv
++                eff = doc.get("efficiency") if isinstance(doc.get("efficiency"), dict) else {}
++                eff_out = {k: _num(eff.get(k)) for k in ("incomplete_usage", "weighted_tokens", "weighted_tokens_per_accepted") if _num(eff.get(k)) is not None}
++                if eff_out:
++                    out["efficiency"] = eff_out
++
++        if "provenance.json" in names:
++            try:
++                prov = json.loads(archive.read(names["provenance.json"]).decode("utf-8", "replace"))
++            except (ValueError, KeyError):
++                prov = None
++            if isinstance(prov, dict):
++                p_out = {}
++                for key in ("model", "profile", "commit", "agent_core_version", "node_version", "python_version"):
++                    val = prov.get(key)
++                    if isinstance(val, str) and val.strip():
++                        p_out[key] = val.strip()[:120]
++                if type(prov.get("concurrency")) is int:
++                    p_out["concurrency"] = prov["concurrency"]
++                if isinstance(prov.get("enabled_tools"), list):
++                    p_out["enabled_tools"] = [str(t)[:60] for t in prov["enabled_tools"][:30] if isinstance(t, str)]
++                if p_out:
++                    out["provenance"] = p_out
++
++        if "scores.csv" in names:
++            try:
++                text = archive.read(names["scores.csv"]).decode("utf-8", "replace")
++                reader = csv.DictReader(io.StringIO(text))
++                att = {"with": {"correct": 0, "total": 0}, "without": {"correct": 0, "total": 0}}
++                tok = {"tasks_with_usage": 0, "incomplete_usage": 0, "uncached_input": 0, "cached_input": 0,
++                       "output_tokens": 0, "weighted_tokens": 0.0, "requests": 0, "model_calls": 0}
++                saw_att = False
++                for row in reader:
++                    a_raw = (row.get("attachment") or "").strip().lower()
++                    c_raw = (row.get("correct") or "").strip().lower()
++                    if a_raw in ("true", "false"):
++                        saw_att = True
++                        bucket = att["with" if a_raw == "true" else "without"]
++                        bucket["total"] += 1
++                        if c_raw == "true":
++                            bucket["correct"] += 1
++                    wt = _csv_float(row, "weighted_tokens")
++                    gap = (row.get("usage_gap") or "").strip()
++                    if wt is not None and not gap:
++                        tok["tasks_with_usage"] += 1
++                        tok["weighted_tokens"] += wt
++                        tok["uncached_input"] += int(_csv_float(row, "uncached_input") or 0)
++                        tok["cached_input"] += int(_csv_float(row, "cached_input") or 0)
++                        tok["output_tokens"] += int(_csv_float(row, "output_tokens") or 0)
++                        tok["requests"] += int(_csv_float(row, "requests") or 0)
++                        tok["model_calls"] += int(_csv_float(row, "model_calls") or 0)
++                    else:
++                        tok["incomplete_usage"] += 1
++                if saw_att:
++                    out["attachments"] = att
++                if tok["tasks_with_usage"] > 0:
++                    tok["weighted_tokens"] = round(tok["weighted_tokens"], 1)
++                    total_in = tok["uncached_input"] + tok["cached_input"]
++                    tok["cache_hit_rate"] = round(100.0 * tok["cached_input"] / total_in, 1) if total_in > 0 else None
++                    out["tokens"] = tok
++            except (ValueError, KeyError, csv.Error):
++                pass
++    return out or None
++
++
+ def slim_run(run, rules):
+     return {"id": run["id"], "name": run.get("name"), "workflow_id": run.get("workflow_id"),
+             "channel": channel(run, rules), "event": run.get("event"), "status": run.get("status"),
+@@ -51,7 +263,7 @@ def slim_run(run, rules):
              "reports_status": "not_inspected"}
-
-
+ 
+ 
 -def run_details(gh, cfg, run, *, cache=None, parser_version=None):
 +def run_details(gh, cfg, run, *, cache=None, parser_version=None, only_artifact=None):
      base = f"/repos/{cfg.repo}/actions/runs/{run['id']}"
      try:
          jobs = gh.paginate(base + f"/attempts/{run['attempt']}/jobs", key="jobs", max_pages=2)
-@@ -75,6 +75,8 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
+@@ -75,6 +287,27 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
      summarized = any(COVERAGE_SUMMARY.match(artifact["name"]) for artifact in artifacts)
      for artifact in artifacts:
          name = artifact["name"]
-+        if only_artifact is not None and name != only_artifact:
++        if only_artifact is not None:
++            allowed = {only_artifact} if isinstance(only_artifact, str) else set(only_artifact)
++            if name not in allowed:
++                continue
++        if name == GAIA_AGGREGATE:
++            if artifact.get("expired") or artifact.get("size_in_bytes", 0) > cfg.artifact_max_bytes:
++                continue
++            if run.get("next_started_at") and artifact.get("created_at", "") >= run["next_started_at"]:
++                continue
++            association = artifact.get("workflow_run") or {}
++            if association.get("head_sha") and association["head_sha"] != run["sha"]:
++                continue
++            if run["attempt"] > 1 and artifact.get("created_at", "") < (run.get("started_at") or ""):
++                continue
++            try:
++                parsed_agg = parse_gaia_aggregate_zip(gh.download_artifact(cfg.repo, artifact["id"], max_bytes=cfg.artifact_max_bytes))
++                if parsed_agg:
++                    run["gaia_aggregate"] = parsed_agg
++            except (GitHubError, ValueError):
++                pass
 +            continue
          if GATE_REPORT.search(name):
              if artifact.get("expired") or artifact.get("size_in_bytes", 0) > cfg.artifact_max_bytes:
                  continue
-@@ -132,7 +134,7 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
+@@ -132,7 +365,7 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
                          inspected[str(artifact["id"])] = identity
                          continue
                      entry.update(status="available", counts={k: parsed[k] for k in ("tests", "passed", "failed", "skipped", "flaky")},
@@ -91,10 +334,10 @@ index f32ecc1..c5f72f6 100644
                      for key in ("commands", "packages"):
                          if key in parsed:
                              entry[key] = parsed[key]
-@@ -157,6 +159,39 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
+@@ -157,6 +390,191 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
      return run
-
-
+ 
+ 
 +def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
 +    artifact_name = "gaia-validation-results"
 +    workflow = quote(workflow, safe="")
@@ -107,11 +350,16 @@ index f32ecc1..c5f72f6 100644
 +        run = slim_run(raw, {})
 +        detail = run
 +        if run["status"] == "completed":
-+            detail = inspected.get((run["id"], run["attempt"])) or run_details(gh, cfg, run, only_artifact=artifact_name)
++            detail = inspected.get((run["id"], run["attempt"])) or run_details(
++                gh, cfg, run, only_artifact={artifact_name, GAIA_AGGREGATE}
++            )
++        agg = detail.get("gaia_aggregate") or {}
 +        counts = next((report["counts"] for report in detail["tests"] if report["name"] == artifact_name and report.get("counts")), None)
 +        score = None
 +        if counts and counts["tests"] == 165 and counts["passed"] + counts["failed"] > 0:
 +            score = {"correct": counts["passed"], "finished": counts["passed"] + counts["failed"], "total": counts["tests"]}
++        elif agg.get("score"):
++            score = agg["score"]
 +        failed = {step for job in detail["jobs"] for step in job.get("failed_steps", [])}
 +        failure_stage = next((stage for step, stage in (
 +            ("Require authorized evaluation credentials", "credentials"),
@@ -119,9 +367,156 @@ index f32ecc1..c5f72f6 100644
 +            ("Run all 165 questions through the browser with the real model", "execution"),
 +            ("Publish aggregate metrics and enforce the score gate", "scoring"),
 +        ) if step in failed), None)
-+        return {key: run[key] for key in ("id", "attempt", "url", "event", "status", "conclusion", "created_at")} | {
++        sha = run.get("sha")
++        entry = {key: run[key] for key in ("id", "attempt", "url", "event", "status", "conclusion", "created_at")} | {
++            "sha": sha,
++            "commit_url": f"https://github.com/{cfg.repo}/commit/{sha}" if sha else None,
 +            "score": score, "duration_s": duration(run), "failure_stage": failure_stage,
 +        }
++        for key in ("levels", "attachments", "states", "errors", "performance", "step_timing",
++                    "tools", "web_read", "page_failures", "search", "sandbox", "model_errors",
++                    "tool_failures", "window", "delivery", "efficiency", "tokens", "provenance"):
++            if key in agg:
++                entry[key] = agg[key]
++        return entry
++
++    with ThreadPoolExecutor(max_workers=3) as pool:
++        runs = list(pool.map(row, raw_runs))
++    return {"runs": runs, "workflow_url": f"https://github.com/{cfg.repo}/actions/workflows/{workflow}"}
++
++
++LONGMEMEVAL_ARTIFACT = "long-memory"
++MEMORY_RESULTS_ARTIFACT = "memory-results"
++
++
++def parse_longmemeval_zip(data: bytes):
++    """Extract public, aggregate-only LongMemEval_S metrics from a long-memory zip."""
++    try:
++        archive = zipfile.ZipFile(io.BytesIO(data))
++    except zipfile.BadZipFile:
++        return None
++    with archive:
++        names = {name.rsplit("/", 1)[-1]: name for name in archive.namelist() if not name.endswith("/")}
++        target = names.get("long-memory.json") or next((v for k, v in names.items() if k.endswith(".json")), None)
++        if not target:
++            return None
++        try:
++            doc = json.loads(archive.read(target).decode("utf-8", "replace"))
++        except (ValueError, KeyError):
++            return None
++    if not isinstance(doc, dict):
++        return None
++    total, correct = _int(doc.get("total")), _int(doc.get("correct"))
++    if not total or total <= 0 or correct is None or not (0 <= correct <= total):
++        return None
++    out = {"score": {"correct": correct, "total": total}}
++    if isinstance(doc.get("pass"), bool):
++        out["pass"] = doc["pass"]
++    if isinstance(doc.get("model"), str) and doc["model"].strip():
++        out["model"] = doc["model"].strip()[:120]
++    raw_stats = doc.get("stats") if isinstance(doc.get("stats"), dict) else {}
++    categories = {}
++    for cat, entry in raw_stats.items():
++        if isinstance(cat, str) and isinstance(entry, dict) and type(entry.get("correct")) is int and type(entry.get("total")) is int:
++            categories[cat[:60]] = {
++                "correct": entry["correct"],
++                "total": entry["total"],
++                "run_errors": entry["runErrors"] if type(entry.get("runErrors")) is int else 0,
++                "judge_errors": entry["judgeErrors"] if type(entry.get("judgeErrors")) is int else 0,
++            }
++    if categories:
++        out["categories"] = categories
++    for src_key, dst_key in (("runFailures", "run_failures"), ("judgeFailures", "judge_failures"), ("deadlines", "deadlines")):
++        raw_map = doc.get(src_key)
++        if isinstance(raw_map, dict):
++            cleaned = {str(k)[:60]: v for k, v in raw_map.items() if type(v) is int and v > 0}
++            if cleaned:
++                out[dst_key] = cleaned
++    return out
++
++
++def parse_memory_results_zip(data: bytes):
++    """Extract public, aggregate-only Synthetic Memory metrics from a memory-results zip."""
++    try:
++        archive = zipfile.ZipFile(io.BytesIO(data))
++    except zipfile.BadZipFile:
++        return None
++    with archive:
++        names = {name.rsplit("/", 1)[-1]: name for name in archive.namelist() if not name.endswith("/")}
++        target = names.get("memory-results.json") or next((v for k, v in names.items() if k.endswith(".json")), None)
++        if not target:
++            return None
++        try:
++            doc = json.loads(archive.read(target).decode("utf-8", "replace"))
++        except (ValueError, KeyError):
++            return None
++    if not isinstance(doc, dict):
++        return None
++    total, passed = _int(doc.get("total")), _int(doc.get("passed"))
++    if not total or total <= 0 or passed is None or not (0 <= passed <= total):
++        return None
++    out = {"passed": passed, "total": total}
++    if isinstance(doc.get("complete"), bool):
++        out["complete"] = doc["complete"]
++    if isinstance(doc.get("model"), str) and doc["model"].strip():
++        out["model"] = doc["model"].strip()[:120]
++    raw_stats = doc.get("stats") if isinstance(doc.get("stats"), dict) else {}
++    categories = {}
++    for cat, entry in raw_stats.items():
++        if isinstance(cat, str) and isinstance(entry, dict) and type(entry.get("passed")) is int and type(entry.get("total")) is int:
++            categories[cat[:60]] = {"passed": entry["passed"], "total": entry["total"]}
++    if categories:
++        out["categories"] = categories
++    if isinstance(doc.get("failures"), list):
++        out["failure_count"] = len(doc["failures"])
++    if isinstance(doc.get("recallMisses"), dict):
++        misses = {str(k)[:60]: v for k, v in doc["recallMisses"].items() if type(v) is int and v > 0}
++        if misses:
++            out["recall_misses"] = misses
++    return out
++
++
++def collect_longmemeval_bench(gh, cfg, workflow, branch):
++    workflow = quote(workflow, safe="")
++    base = f"/repos/{cfg.repo}/actions/workflows/{workflow}"
++    raw_runs = gh.get(f"{base}/runs", {"branch": branch, "event": "schedule", "per_page": 12}).get("workflow_runs", [])
++
++    def row(raw):
++        run = slim_run(raw, {})
++        sha = run.get("sha")
++        entry = {key: run[key] for key in ("id", "attempt", "url", "event", "status", "conclusion", "created_at")} | {
++            "sha": sha,
++            "commit_url": f"https://github.com/{cfg.repo}/commit/{sha}" if sha else None,
++            "duration_s": duration(run),
++            "score": None,
++        }
++        if run["status"] != "completed":
++            return entry
++        try:
++            artifacts = gh.paginate(f"/repos/{cfg.repo}/actions/runs/{run['id']}/artifacts", key="artifacts", max_pages=2)
++        except GitHubError:
++            return entry
++        for artifact in artifacts:
++            name = artifact.get("name")
++            if name not in (LONGMEMEVAL_ARTIFACT, MEMORY_RESULTS_ARTIFACT):
++                continue
++            if artifact.get("expired") or artifact.get("size_in_bytes", 0) > cfg.artifact_max_bytes:
++                continue
++            if run["attempt"] > 1 and artifact.get("created_at", "") < (run.get("started_at") or ""):
++                continue
++            try:
++                blob = gh.download_artifact(cfg.repo, artifact["id"], max_bytes=cfg.artifact_max_bytes)
++            except (GitHubError, ValueError):
++                continue
++            if name == LONGMEMEVAL_ARTIFACT:
++                parsed = parse_longmemeval_zip(blob)
++                if parsed:
++                    entry.update(parsed)
++            elif name == MEMORY_RESULTS_ARTIFACT:
++                parsed = parse_memory_results_zip(blob)
++                if parsed:
++                    entry["synthetic_memory"] = parsed
++        return entry
 +
 +    with ThreadPoolExecutor(max_workers=3) as pool:
 +        runs = list(pool.map(row, raw_runs))
@@ -131,7 +526,7 @@ index f32ecc1..c5f72f6 100644
  def build_project(gh, repo, settings=None):
      if not REPO_RE.fullmatch(repo):
          raise ValueError("expected owner/repository")
-@@ -235,8 +270,11 @@ def build_project(gh, repo, settings=None):
+@@ -235,8 +653,16 @@ def build_project(gh, repo, settings=None):
      except GitHubError:
          doc["notices"].append({"section": "releases", "message": "版本列表读取失败。"})
      # Never accidentally include the collector credential in public output.
@@ -139,19 +534,24 @@ index f32ecc1..c5f72f6 100644
 +    from .public_sections import envelope, extend_project
      extend_project(doc, context)
 +    if gaia_workflow := settings.get("gaia_workflow"):
-+        doc["sections"]["bench"] = envelope(lambda: collect_gaia_bench(
-+            gh, cfg, gaia_workflow, meta["default_branch"], doc["quality"]["runs"]))
++        lme_workflow = settings.get("longmemeval_workflow")
++        def _collect_bench():
++            data = collect_gaia_bench(gh, cfg, gaia_workflow, meta["default_branch"], doc["quality"]["runs"])
++            if lme_workflow:
++                data["longmemeval"] = collect_longmemeval_bench(gh, cfg, lme_workflow, meta["default_branch"])
++            return data
++        doc["sections"]["bench"] = envelope(_collect_bench)
      ci = doc["sections"]["ci"].get("data")
      if ci is not None:
          runs = doc["quality"]["runs"]
 diff --git a/single-repo/gsb/public_sections.py b/single-repo/gsb/public_sections.py
-index 85f5e13..7fc251a 100644
+index 85f5e13a6..7fc251a8d 100644
 --- a/single-repo/gsb/public_sections.py
 +++ b/single-repo/gsb/public_sections.py
 @@ -165,6 +165,29 @@ def latest_score_report(runs):
      return None
-
-
+ 
+ 
 +def test_history(runs):
 +    history = []
 +    for run in runs:
@@ -184,10 +584,10 @@ index 85f5e13..7fc251a 100644
              'test_scripts': scripts, 'artifacts_recent': artifacts[:30], 'executed': executed,
 +            'test_history': test_history(runs),
              'score_history': score_history(runs), 'score_report': latest_score_report(runs), 'coverage': coverage}
-
-
+ 
+ 
 diff --git a/single-repo/gsb/reports.py b/single-repo/gsb/reports.py
-index 9d06248..98368ae 100644
+index 9d062487b..98368aeb5 100644
 --- a/single-repo/gsb/reports.py
 +++ b/single-repo/gsb/reports.py
 @@ -260,6 +260,7 @@ def parse_report_zip(blob):
@@ -225,10 +625,53 @@ index 9d06248..98368ae 100644
              return {"tests": None, "coverage": coverage, "tagged": tagged, "scores": scores[:100]}
      return None
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index 87eda85..fc80fa2 100644
+index 87eda8570..5fe904232 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
-@@ -727,15 +727,22 @@
+@@ -452,6 +452,11 @@
+       ${items.length ? `<ul class="attention">${items.map(line).join('')}</ul>` : '<div class="muted">主干、每日构建和最新版本都没有失败；开放 PR 没有失败检查或超期评审。</div>'}
+       ${hints.length ? `<details class="hints"><summary>其他提示（${hints.length}）</summary><ul class="attention">${hints.map(line).join('')}</ul></details>` : ''}</div>`;
+ 
++    // Nightly Bench summary right at the top of Overview when bench data exists.
++    if (S.bench?.data) {
++      html += renderOverviewBench(S.bench.data);
++    }
++
+     // Pipelines: the latest run of each lane and its recent completion rate.
+     const laneTile = (key, label, href) => {
+       const lane = lanes[key], run = latestInLane(lane), [text, tone] = run ? OUTCOME_TEXT[run.outcome] || ['未知', ''] : ['暂无运行', ''];
+@@ -468,13 +473,18 @@
+     // The published release list is canonical; the ops block adds the unreleased commit count.
+     const rel = releases[0] ? { tag: releases[0].tag, age_days: (Date.now() - new Date(releases[0].published_at).getTime()) / 86400000 } : ops?.releases?.latest;
+     html += sectionHead('交付与质量', '');
+-    html += tiles([
++    const deliveryTiles = [
+       { label: '开放 PR', value: n(prs?.open_count), href: '#prs', tone: prs?.ci_states?.failure || prs?.waiting_review_count ? 'warn' : '', sub: prs ? `待评审超期 ${n(prs.waiting_review_count)} · 检查失败 ${n(prs.ci_states.failure || 0)} · 30 天合并 ${n(prs.merged_30d)}` : '—' },
+       { label: '开放 Issue', value: n(iss?.open_count), href: '#issues', sub: iss ? `7 天 +${n(iss.counts.opened_7d)} / −${n(iss.counts.closed_7d)} · 陈旧 ${n(iss.stale_count)}` : '—' },
+-      { label: '主干门禁用例', value: layers.length ? `${n(passed)}<small>/ ${n(planned)}</small>` : '—', href: '#tests', tone: layers.length ? (passed === planned ? 'good' : 'bad') : '', sub: layers.length ? layers.map(([s, r]) => `${s.toUpperCase()} ${n(r.passed)}/${n(r.planned)}`).join(' · ') : '尚未读取到门禁计划' },
++    ];
++    if (layers.length) {
++      deliveryTiles.push({ label: '主干门禁用例', value: `${n(passed)}<small>/ ${n(planned)}</small>`, href: '#tests', tone: passed === planned ? 'good' : 'bad', sub: layers.map(([s, r]) => `${s.toUpperCase()} ${n(r.passed)}/${n(r.planned)}`).join(' · ') });
++    }
++    deliveryTiles.push(
+       { label: '整仓行覆盖率', value: lines != null ? pct(lines) : '—', href: '#coverage', sub: cov?.current?.kind === 'authoritative' ? '主干完整结果' : cov?.current?.kind === 'incremental' ? '基线 + 主干增量' : cov?.source ? '部分结果' : '暂无覆盖率' },
+       { label: '最新版本', value: rel ? esc(rel.tag) : '—', href: latestRelease?.url || releaseURL, sub: rel ? `${days(rel.age_days)}前${ops?.releases?.unreleased ? ` · 之后 ${n(ops.releases.unreleased.commits)} 个提交未发布` : ''}` : '尚无 release' },
+-    ]);
++    );
++    html += tiles(deliveryTiles);
+ 
+     const releaseRows = releases.slice(0, 3).map((release) => {
+       const run = validation(release), e2eCounts = run && sumCounts((run.tests || []).filter((t) => t.layer === 'e2e'));
+@@ -500,6 +510,8 @@
+   };
+   const TREND_RANGES = [[7, '近 7 天'], [30, '近 30 天'], [90, '近 90 天'], ['all', '全部']];
+   // Range and hidden series live in memory per tab: a reload starts again at the last 30 days.
++  STATE.benchSuite = new URLSearchParams(location.search).get('suite') === 'longmemeval' ? 'longmemeval' : 'gaia';
++  STATE.benchRunId = { gaia: null, longmemeval: null };
+   STATE.trend = { issues: { range: 30, from: '', to: '', hidden: new Set() }, prs: { range: 30, from: '', to: '', hidden: new Set() } };
+   const trendData = (kind) => STATE.snap?.sections?.[kind]?.data?.trend || null;
+   const trendSection = (kind) => `<section class="card trend-card" data-trend-card="${kind}"><div class="trend-head"><h3>${kind === 'prs' ? 'PR' : 'Issue'} 每日趋势</h3></div><div class="trend-body" data-trend-body="${kind}"></div></section>`;
+@@ -727,15 +739,22 @@
        const GATE_STATE = { pass: ['通过', 'good'], fail: ['失败', 'bad'], observe_fail: ['观察失败', 'warn'], waived: ['豁免', ''], not_applicable: ['不适用', ''], error: ['错误', 'bad'] };
        const STAGE = { discovered: '已发现', 'gates-running': '门禁运行中', 'cases-pending': '用例待补', observing: '观察中', enforced: '已强制', failing: '失败' };
        const c = gates.cases || {};
@@ -255,10 +698,10 @@ index 87eda85..fc80fa2 100644
      }
      html += `<div class="grid wide" style="margin-top:12px">
        ${card(`最近一次${trunk} run`, d.latest_main ? `${kv([
-@@ -780,6 +785,48 @@
+@@ -780,6 +799,656 @@
      return html;
    }
-
+ 
 +  function renderTimeline(sec) {
 +    const lanes = sec?.data?.lanes;
 +    return sectionState(sec, 'Timeline') + (lanes
@@ -266,48 +709,656 @@ index 87eda85..fc80fa2 100644
 +      : '');
 +  }
 +
++  // ------------------------------------------------------- Nightly Bench (GAIA + LongMemEval)
++  const benchAcc = (score) => (score && score.total ? (100 * score.correct) / score.total : null);
++  const benchDeltaHtml = (cur, prev, unit = 'pp') => {
++    if (cur == null || prev == null) return '';
++    const diff = cur - prev;
++    const cls = Math.abs(diff) < 0.05 ? 'flat' : diff > 0 ? 'up' : 'down';
++    const sign = diff > 0 ? '+' : '';
++    return `<span class="bench-delta ${cls}">${sign}${diff.toFixed(1)}${unit}</span>`;
++  };
++  const benchMs = (ms) => {
++    if (ms == null) return '—';
++    if (ms < 1000) return `${Math.round(ms)}ms`;
++    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
++    return dur(ms / 1000);
++  };
++  const benchCompactNum = (v) => {
++    if (v == null) return '—';
++    const num = Number(v);
++    if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
++    if (num >= 1e3) return `${(num / 1e3).toFixed(1)}K`;
++    return n(num);
++  };
++  const benchSha = (run) => {
++    const sha = run?.sha || run?.provenance?.commit;
++    if (!sha) return '—';
++    const short = esc(String(sha).slice(0, 7));
++    return run.commit_url ? link(run.commit_url, `<code>${short}</code>`) : `<code>${short}</code>`;
++  };
++  const benchWebRate = (run) => {
++    const wr = run?.web_read;
++    if (!wr) return null;
++    const total = (wr.ok || 0) + (wr.unavailable || 0) + (wr.unclassified || 0);
++    return total > 0 ? (100 * (wr.ok || 0)) / total : null;
++  };
++  const benchBarTone = (p) => (p == null ? '' : p >= 85 ? 'good' : p >= 70 ? '' : p >= 50 ? 'warn' : 'bad');
++
++  const LME_CAT_LABELS = {
++    'single-session-user': '单轮用户记忆',
++    'single-session-assistant': '单轮助手记忆',
++    'single-session-preference': '用户偏好记忆',
++    'knowledge-update': '知识更新',
++    'multi-session': '跨会话整合',
++    'temporal-reasoning': '时序推理',
++    'abstain': '拒答判断 (Abstain)',
++  };
++  const SYNTH_CAT_LABELS = {
++    sessions: '多会话', longHistory: '长历史', privacy: '隐私隔离', forget: '遗忘机制',
++    experience: '经验沉淀', english: '英文', chinese: '中文', paraphrase: '改写召回',
++    unrelated: '无关抗扰', correction: '纠错更新',
++  };
++  const PAGE_FAIL_LABELS = {
++    http_status: 'HTTP 状态', timeout: '超时', parse_failed: '解析失败',
++    unsupported: '不支持类型', transport_error: '传输错误', cached: '缓存失败',
++    invalid_source: '无效来源', other: '其他',
++  };
++
++  function benchTrendSvg(runs, seriesDefs, yMinFloor = 0) {
++    const pts = runs.filter((r) => r.score && r.score.total > 0).slice().reverse();
++    if (pts.length < 2) {
++      return '<div class="muted small">已评分运行不足 2 次，暂不绘制趋势图。</div>';
++    }
++    const w = 820, h = 215, left = 46, right = 22, top = 16, bottom = 36;
++    const plotW = w - left - right, plotH = h - top - bottom;
++    const allVals = [];
++    seriesDefs.forEach((s) => pts.forEach((r) => { const v = s.get(r); if (v != null) allVals.push(v); }));
++    if (!allVals.length) return '';
++    const minV = Math.max(0, Math.floor((Math.min(...allVals) - 6) / 5) * 5);
++    const maxV = Math.min(100, Math.ceil((Math.max(...allVals) + 4) / 5) * 5);
++    const span = Math.max(10, maxV - minV);
++    const xAt = (i) => left + (pts.length === 1 ? plotW / 2 : (i / (pts.length - 1)) * plotW);
++    const yAt = (v) => top + plotH - ((v - minV) / span) * plotH;
++
++    const ticks = [];
++    const step = span <= 25 ? 5 : span <= 50 ? 10 : 20;
++    for (let v = Math.ceil(minV / step) * step; v <= maxV; v += step) ticks.push(v);
++
++    const gridSvg = ticks.map((v) => {
++      const y = yAt(v).toFixed(1);
++      return `<line x1="${left}" y1="${y}" x2="${w - right}" y2="${y}" stroke="var(--grid)" stroke-dasharray="3 3"/>`
++        + `<text x="${left - 8}" y="${(yAt(v) + 4).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="11">${v}%</text>`;
++    }).join('');
++
++    const xLabels = pts.map((r, i) => {
++      const x = xAt(i).toFixed(1);
++      return `<text x="${x}" y="${h - 10}" text-anchor="middle" fill="var(--muted)" font-size="11">${esc(shortDate(r.created_at))}</text>`;
++    }).join('');
++
++    const linesSvg = seriesDefs.map((s) => {
++      const coords = pts.map((r, i) => ({ r, i, v: s.get(r) })).filter((p) => p.v != null);
++      if (!coords.length) return '';
++      const path = coords.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xAt(p.i).toFixed(1)},${yAt(p.v).toFixed(1)}`).join(' ');
++      const dots = coords.map((p) => {
++        const cx = xAt(p.i).toFixed(1), cy = yAt(p.v).toFixed(1);
++        const label = `${s.label} ${p.v.toFixed(1)}% · ${shortDate(p.r.created_at)} · #${p.r.id}`;
++        const valText = s.primary ? `<text x="${cx}" y="${(yAt(p.v) - 10).toFixed(1)}" text-anchor="middle" fill="var(--ink)" font-size="10.5" font-weight="600" style="paint-order:stroke;stroke:var(--surface);stroke-width:3.5px;stroke-linejoin:round">${p.v.toFixed(1)}%</text>` : '';
++        return `<circle cx="${cx}" cy="${cy}" r="${s.primary ? 4 : 2.8}" fill="${s.color}" stroke="var(--surface)" stroke-width="1.5"><title>${esc(label)}</title></circle>${valText}`;
++      }).join('');
++      return `<path d="${path}" fill="none" stroke="${s.color}" stroke-width="${s.primary ? 2.4 : 1.5}" stroke-dasharray="${s.dash || ''}" opacity="${s.primary ? 1 : 0.78}"/>${dots}`;
++    }).join('');
++
++    const legend = `<div class="bench-legend">${seriesDefs.map((s) => `<span class="bench-legend-item"><span class="bench-legend-dot" style="background:${s.color}"></span>${esc(s.label)}</span>`).join('')}</div>`;
++    return legend + `<div class="bench-trend-wrap"><svg class="bench-trend-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Nightly Bench 准确率趋势">${gridSvg}${xLabels}${linesSvg}</svg></div>`;
++  }
++
++  function renderOverviewBench(bench) {
++    const gaiaRuns = bench.runs || [];
++    const gaiaScored = gaiaRuns.filter((r) => r.score);
++    const gLatest = gaiaScored[0] || gaiaRuns[0];
++    const gPrev = gaiaScored[1] || null;
++    const gAcc = benchAcc(gLatest?.score), gPrevAcc = benchAcc(gPrev?.score);
++    const gWeb = benchWebRate(gLatest);
++
++    const lmeRuns = bench.longmemeval?.runs || [];
++    const lmeScored = lmeRuns.filter((r) => r.score);
++    const lLatest = lmeScored[0] || lmeRuns[0];
++    const lPrev = lmeScored[1] || null;
++    const lAcc = benchAcc(lLatest?.score), lPrevAcc = benchAcc(lPrev?.score);
++
++    const gaiaCard = () => {
++      if (!gLatest) return '<div class="bench-ov-card"><div class="bench-ov-title">GAIA 2023 Validation</div><div class="muted">暂无运行</div></div>';
++      const lv = gLatest.levels || {};
++      const lvlPills = ['1', '2', '3'].filter((k) => lv[k]).map((k) => {
++        const p = (100 * lv[k].correct) / lv[k].total;
++        return `<span class="bench-pill">L${k} <strong>${p.toFixed(1)}%</strong> <span class="muted">(${lv[k].correct}/${lv[k].total})</span></span>`;
++      }).join('');
++      const diagParts = [];
++      if (gWeb != null) diagParts.push(`抓取可用率 ${gWeb.toFixed(1)}%${gLatest.page_failures?.timeout ? `（${n(gLatest.page_failures.timeout)} 超时）` : ''}`);
++      if (gLatest.performance?.p50_ms != null) diagParts.push(`任务 P50 ${benchMs(gLatest.performance.p50_ms)}`);
++      if (gLatest.provenance?.model) diagParts.push(esc(gLatest.provenance.model));
++      return `<div class="bench-ov-card">
++        <div class="bench-ov-top">
++          <div class="bench-ov-title">GAIA 2023 Validation ${conclusionBadge(gLatest.status === 'completed' ? gLatest.conclusion : gLatest.status)}</div>
++          <span class="muted small">${shortDate(gLatest.created_at)} · ${benchSha(gLatest)}</span>
++        </div>
++        <div class="bench-ov-score">
++          <span class="bench-ov-big">${gAcc != null ? pct(gAcc) : '—'}</span>
++          ${benchDeltaHtml(gAcc, gPrevAcc)}
++          <span class="bench-ov-sub">${gLatest.score ? `${n(gLatest.score.correct)} / ${n(gLatest.score.total)} 题` : '暂无评分'}</span>
++        </div>
++        ${lvlPills ? `<div class="bench-pills">${lvlPills}</div>` : ''}
++        <div class="bench-ov-meta">
++          <span>${diagParts.join(' · ') || '官方 165 题验证集'}</span>
++          <a href="#bench" data-bench-jump="gaia">查看 GAIA 诊断 →</a>
++        </div>
++      </div>`;
++    };
++
++    const lmeCard = () => {
++      if (!lLatest) return '';
++      const cats = lLatest.categories || {};
++      const runErrs = Object.values(cats).reduce((s, c) => s + (c.run_errors || 0), 0);
++      const judgeErrs = Object.values(cats).reduce((s, c) => s + (c.judge_errors || 0), 0);
++      const gateBadge = lLatest.pass === true ? badge('门禁通过', 'good') : lLatest.pass === false ? badge('门禁未过', 'bad') : conclusionBadge(lLatest.conclusion || lLatest.status);
++      const pills = [];
++      if (cats.abstain) {
++        const ap = (100 * cats.abstain.correct) / cats.abstain.total;
++        pills.push(`<span class="bench-pill ${ap >= 75 ? 'good' : 'bad'}">Abstain <strong>${ap.toFixed(0)}%</strong> (${cats.abstain.correct}/${cats.abstain.total})</span>`);
++      }
++      if (lLatest.synthetic_memory) {
++        const sm = lLatest.synthetic_memory;
++        const sp = (100 * sm.passed) / sm.total;
++        pills.push(`<span class="bench-pill ${sm.passed === sm.total ? 'good' : 'warn'}">合成记忆 <strong>${sm.passed}/${sm.total}</strong> (${sp.toFixed(0)}%)</span>`);
++      }
++      if (runErrs || judgeErrs) {
++        const jf = Object.entries(lLatest.judge_failures || {}).map(([k, v]) => `${k}×${v}`).join(', ');
++        pills.push(`<span class="bench-pill bad">错误 Run ${runErrs} / Judge ${judgeErrs}${jf ? ` (${esc(jf)})` : ''}</span>`);
++      }
++      const meta = [lLatest.model ? esc(lLatest.model) : '', lLatest.duration_s != null ? `耗时 ${dur(lLatest.duration_s)}` : ''].filter(Boolean).join(' · ');
++      return `<div class="bench-ov-card">
++        <div class="bench-ov-top">
++          <div class="bench-ov-title">LongMemEval_S ${gateBadge}</div>
++          <span class="muted small">${shortDate(lLatest.created_at)} · ${benchSha(lLatest)}</span>
++        </div>
++        <div class="bench-ov-score">
++          <span class="bench-ov-big">${lAcc != null ? pct(lAcc) : '—'}</span>
++          ${benchDeltaHtml(lAcc, lPrevAcc)}
++          <span class="bench-ov-sub">${lLatest.score ? `${n(lLatest.score.correct)} / ${n(lLatest.score.total)} 题` : '暂无评分'}</span>
++        </div>
++        ${pills.length ? `<div class="bench-pills">${pills.join('')}</div>` : ''}
++        <div class="bench-ov-meta">
++          <span>${meta || '84 题跨会话记忆基准'}</span>
++          <a href="#bench" data-bench-jump="longmemeval">查看 LongMemEval 诊断 →</a>
++        </div>
++      </div>`;
++    };
++
++    const cards = [gaiaCard(), lmeCard()].filter(Boolean).join('');
++    return sectionHead('Nightly Bench', '最近一次定时基准评测摘要 · 点击进入完整趋势与诊断')
++      + `<div class="bench-overview-grid">${cards}</div>`;
++  }
++
 +  function renderBench(sec) {
 +    const data = sec.data;
-+    const head = sectionHead('GAIA 2023 Validation', '官方验证集 · 165 题');
++    const hasLme = !!(data?.longmemeval?.runs?.length);
++    if (!hasLme && STATE.benchSuite === 'longmemeval') STATE.benchSuite = 'gaia';
++    const gLatestScored = (data?.runs || []).find((r) => r.score);
++    const lLatestScored = (data?.longmemeval?.runs || []).find((r) => r.score);
++
++    const head = sectionHead('Nightly Bench', '每日基准评测 · 趋势、分层表现与工具/模型诊断');
 +    let html = head + sectionState(sec, 'Bench');
 +    if (!data) return html;
-+    const latest = data.runs[0];
-+    if (!latest) return html + card('GAIA nightly', empty('暂无评测运行'), { sub: link(data.workflow_url, '查看工作流') });
++
++    if (hasLme) {
++      html += `<div class="bench-switcher" role="group" aria-label="选择基准套件">
++        <button type="button" data-bench-suite="gaia" aria-pressed="${STATE.benchSuite === 'gaia'}">
++          GAIA 2023 Validation ${gLatestScored ? `<span class="bench-sw-score">${pct(benchAcc(gLatestScored.score))}</span>` : ''}
++        </button>
++        <button type="button" data-bench-suite="longmemeval" aria-pressed="${STATE.benchSuite === 'longmemeval'}">
++          LongMemEval_S &amp; 记忆基准 ${lLatestScored ? `<span class="bench-sw-score">${pct(benchAcc(lLatestScored.score))}</span>` : ''}
++        </button>
++      </div>`;
++    }
++
++    return html + (STATE.benchSuite === 'longmemeval' && hasLme
++      ? renderLongMemEvalBench(data.longmemeval)
++      : renderGaiaBench(data));
++  }
++
++  function renderGaiaBench(data) {
++    const runs = data.runs || [];
++    if (!runs.length) return card('GAIA nightly', empty('暂无评测运行'), { sub: link(data.workflow_url, '查看工作流') });
 +    const labels = { credentials: '凭据检查失败', dataset: '数据集准备失败', execution: '浏览器评测失败', scoring: '评分或门槛检查失败' };
 +    const events = { schedule: '定时', push: '推送', workflow_dispatch: '手动' };
-+    const scoreText = (score) => score ? `${n(score.correct)} / ${n(score.total)}` : '—';
-+    const accuracy = (score) => score ? 100 * score.correct / score.total : null;
-+    const finishedText = (score) => score ? `${n(score.finished)} / ${n(score.total)}` : '—';
++    const scoreText = (score) => (score ? `${n(score.correct)} / ${n(score.total)}` : '—');
 +    const status = (run) => conclusionBadge(run.status === 'completed' ? run.conclusion : run.status);
 +    const runLink = (run) => link(run.url, `#${n(run.id)}${run.attempt > 1 ? ` · 第 ${n(run.attempt)} 次` : ''}`);
 +    const note = (run) => labels[run.failure_stage] || (run.status === 'completed' && !run.score ? '暂无评分' : '—');
++
++    const scoredRuns = runs.filter((r) => r.score);
++    const selectedId = STATE.benchRunId.gaia;
++    const selected = runs.find((r) => String(r.id) === String(selectedId)) || scoredRuns[0] || runs[0];
++    const selIdx = scoredRuns.findIndex((r) => r.id === selected.id);
++    const prevScored = selIdx >= 0 ? scoredRuns[selIdx + 1] : scoredRuns[0] && scoredRuns[0].id !== selected.id ? scoredRuns[0] : null;
++    const selAcc = benchAcc(selected.score), prevAcc = benchAcc(prevScored?.score);
++
++    // Meta strip
++    const prov = selected.provenance || {};
++    const profileShort = prov.profile ? prov.profile.split('/').pop() : null;
++    const metaItems = [
++      prov.model ? `<span>模型 <strong>${esc(prov.model)}</strong></span>` : '',
++      profileShort ? `<span>Profile <code>${esc(profileShort)}</code></span>` : '',
++      `<span>Commit ${benchSha(selected)}</span>`,
++      prov.agent_core_version ? `<span>agent-core <code>${esc(prov.agent_core_version)}</code></span>` : '',
++      prov.concurrency ? `<span>并发 <strong>${n(prov.concurrency)}</strong></span>` : '',
++      `<span>Run ${runLink(selected)}</span>`,
++    ].filter(Boolean).join('');
++    let html = `<div class="bench-meta-strip"><div class="bench-meta-items">${metaItems}</div><div>${link(data.workflow_url, 'GitHub Actions 工作流 ↗')}</div></div>`;
++
++    // 4 KPI Tiles
++    const lv = selected.levels || {};
++    const lvlSummary = ['1', '2', '3'].filter((k) => lv[k]).map((k) => `${((100 * lv[k].correct) / lv[k].total).toFixed(1)}%`).join(' / ');
++    const lvlCounts = ['1', '2', '3'].filter((k) => lv[k]).map((k) => `${lv[k].correct}/${lv[k].total}`).join(' · ');
++    const webRate = benchWebRate(selected);
++    const m429 = selected.model_errors?.model_http_429 || 0;
++    const mApiErr = selected.model_errors?.model_api_error || 0;
++    const diffCount = selected.score && prevScored?.score ? selected.score.correct - prevScored.score.correct : null;
++
 +    html += tiles([
-+      { label: '最近一次运行', value: status(latest), sub: `${date(latest.created_at)} · ${runLink(latest)}` },
-+      { label: '答对题数', value: scoreText(latest.score), sub: latest.score ? pct(accuracy(latest.score)) : note(latest) },
-+      { label: '已评题数', value: finishedText(latest.score) },
-+      { label: '运行耗时', value: dur(latest.duration_s) },
++      {
++        label: '准确率 (165 题)',
++        value: selAcc != null ? `${pct(selAcc)} ${benchDeltaHtml(selAcc, prevAcc)}` : status(selected),
++        tone: selAcc != null ? (selAcc >= 85 ? 'good' : selAcc >= 70 ? '' : 'bad') : '',
++        sub: selected.score ? `答对 ${scoreText(selected.score)}${diffCount != null ? `（较上次 ${diffCount > 0 ? '+' : ''}${diffCount} 题）` : ''}` : note(selected),
++      },
++      {
++        label: '难度分层 L1 / L2 / L3',
++        value: lvlSummary || '—',
++        sub: lvlCounts ? `题数：${lvlCounts}` : '等待 aggregate 产物',
++      },
++      {
++        label: '总耗时与任务延迟',
++        value: dur(selected.duration_s),
++        sub: selected.performance ? `任务 P50 ${benchMs(selected.performance.p50_ms)} · P95 ${benchMs(selected.performance.p95_ms)}` : `运行于 ${shortDateTime(selected.created_at)}`,
++      },
++      {
++        label: '网页抓取与模型健康',
++        value: webRate != null ? pct(webRate) : '—',
++        tone: webRate != null ? (webRate >= 80 ? 'good' : webRate >= 65 ? 'warn' : 'bad') : '',
++        sub: selected.web_read
++          ? `unavailable ${n(selected.web_read.unavailable || 0)}${selected.page_failures?.timeout ? ` · 超时 ${n(selected.page_failures.timeout)}` : ''}${m429 || mApiErr ? ` · 429:${m429} / API错:${mApiErr}` : ''}`
++          : '暂无抓取诊断',
++      },
 +    ]);
++
++    // Trend Chart
++    const trendSvg = benchTrendSvg(runs, [
++      { label: '总准确率', color: 'var(--s1)', primary: true, get: (r) => benchAcc(r.score) },
++      { label: 'Level 1', color: 'var(--s3)', dash: '4 3', get: (r) => (r.levels?.['1'] ? (100 * r.levels['1'].correct) / r.levels['1'].total : null) },
++      { label: 'Level 2', color: 'var(--s4)', dash: '4 3', get: (r) => (r.levels?.['2'] ? (100 * r.levels['2'].correct) / r.levels['2'].total : null) },
++      { label: 'Level 3', color: 'var(--s2)', dash: '4 3', get: (r) => (r.levels?.['3'] ? (100 * r.levels['3'].correct) / r.levels['3'].total : null) },
++    ], 50);
++    html += `<div class="grid one" style="margin-top:12px">${card('GAIA 准确率趋势（近 12 次定时/手动运行）', trendSvg, { sub: `已评分 ${scoredRuns.length} / ${runs.length} 次；悬停数据点查看明细` })}</div>`;
++
++    // Run selector + 4 Deep-Dive Diagnostic Cards
++    const selectorOpts = runs.map((r) => {
++      const s = r.score ? `${pct(benchAcc(r.score))} (${r.score.correct}/${r.score.total})` : note(r);
++      return `<option value="${r.id}"${r.id === selected.id ? ' selected' : ''}>${esc(shortDateTime(r.created_at))} · #${r.id} · ${esc(s)}</option>`;
++    }).join('');
++    html += `<div class="bench-selector">
++      <h2>单次运行深度诊断</h2>
++      <label class="muted small">切换查看运行：<select data-bench-run="gaia">${selectorOpts}</select></label>
++    </div>`;
++
++    // Card 1: Levels + Attachments + States
++    const barRow = (label, correct, total, prevCorrect, prevTotal) => {
++      const p = total ? (100 * correct) / total : null;
++      const pp = prevTotal ? (100 * prevCorrect) / prevTotal : null;
++      return `<div class="bench-bar-row">
++        <span class="bench-bar-label">${esc(label)}</span>
++        <div class="bench-bar-track"><div class="bench-bar-fill ${benchBarTone(p)}" style="width:${p != null ? p.toFixed(1) : 0}%"></div></div>
++        <span class="bench-bar-val"><strong>${p != null ? pct(p) : '—'}</strong> <span>(${correct}/${total})</span> ${benchDeltaHtml(p, pp)}</span>
++      </div>`;
++    };
++    let card1Body = '';
++    if (selected.levels) {
++      card1Body += '<div class="bench-subhead">难度分层</div><div class="bench-bars">'
++        + ['1', '2', '3'].filter((k) => selected.levels[k]).map((k) => {
++          const cur = selected.levels[k], prv = prevScored?.levels?.[k];
++          return barRow(`Level ${k}`, cur.correct, cur.total, prv?.correct, prv?.total);
++        }).join('') + '</div>';
++    }
++    if (selected.attachments) {
++      const aw = selected.attachments.with, awo = selected.attachments.without;
++      const paw = prevScored?.attachments?.with, pawo = prevScored?.attachments?.without;
++      card1Body += '<div class="bench-subhead">附件题型拆分</div><div class="bench-bars">'
++        + (aw?.total ? barRow('有附件题目', aw.correct, aw.total, paw?.correct, paw?.total) : '')
++        + (awo?.total ? barRow('无附件题目', awo.correct, awo.total, pawo?.correct, pawo?.total) : '')
++        + '</div>';
++    }
++    if (selected.states || selected.delivery || selected.errors) {
++      const statePills = [];
++      if (selected.states) {
++        statePills.push(`<span class="bench-pill good">执行成功 <strong>${n(selected.states.succeeded || 0)}</strong></span>`);
++        if (selected.states.failed) statePills.push(`<span class="bench-pill bad">执行失败 <strong>${n(selected.states.failed)}</strong></span>`);
++      }
++      if (selected.delivery?.browser_verified != null) statePills.push(`<span class="bench-pill">浏览器校验 <strong>${n(selected.delivery.browser_verified)}</strong></span>`);
++      Object.entries(selected.errors || {}).forEach(([k, v]) => statePills.push(`<span class="bench-pill bad">${esc(k)} <strong>${n(v)}</strong></span>`));
++      card1Body += '<div class="bench-subhead">执行完整性</div><div class="bench-pills">' + statePills.join('') + '</div>';
++    }
++    if (!card1Body) card1Body = empty('该次运行暂无分层诊断数据');
++
++    // Card 2: Web Read & Search Diagnostics
++    let card2Body = '';
++    if (selected.web_read) {
++      const wr = selected.web_read;
++      const tot = (wr.ok || 0) + (wr.unavailable || 0) + (wr.unclassified || 0);
++      const okPct = tot ? (100 * (wr.ok || 0)) / tot : 0;
++      const badPct = tot ? (100 * (wr.unavailable || 0)) / tot : 0;
++      const othPct = Math.max(0, 100 - okPct - badPct);
++      card2Body += `<div class="bench-subhead">fetch_webpage 可用率（共 ${n(tot)} 次 URL 抓取）</div>
++        <div class="bench-stack-bar" title="OK ${okPct.toFixed(1)}% / Unavailable ${badPct.toFixed(1)}%">
++          <div class="seg-ok" style="width:${okPct.toFixed(1)}%"></div>
++          <div class="seg-bad" style="width:${badPct.toFixed(1)}%"></div>
++          <div class="seg-other" style="width:${othPct.toFixed(1)}%"></div>
++        </div>
++        <div class="bench-pills">
++          <span class="bench-pill good">成功 <strong>${n(wr.ok || 0)}</strong> (${okPct.toFixed(1)}%)</span>
++          <span class="bench-pill ${badPct >= 25 ? 'bad' : 'warn'}">Unavailable <strong>${n(wr.unavailable || 0)}</strong> (${badPct.toFixed(1)}%)</span>
++          ${wr.unclassified ? `<span class="bench-pill">未分类 <strong>${n(wr.unclassified)}</strong></span>` : ''}
++        </div>`;
++    }
++    if (selected.page_failures) {
++      const pfPills = Object.entries(selected.page_failures)
++        .sort((a, b) => b[1] - a[1])
++        .map(([k, v]) => `<span class="bench-pill ${k === 'timeout' || k === 'http_status' ? 'warn' : ''}">${esc(PAGE_FAIL_LABELS[k] || k)} <strong>${n(v)}</strong></span>`)
++        .join('');
++      card2Body += `<div class="bench-subhead">抓取失败原因分布</div><div class="bench-pills">${pfPills}</div>`;
++    }
++    if (selected.search) {
++      const s = selected.search;
++      card2Body += `<div class="bench-subhead">web_search 诊断</div><div class="bench-pills">
++        <span class="bench-pill">独立查询 <strong>${n(s.distinct || 0)}</strong></span>
++        <span class="bench-pill ${s.empty ? 'warn' : ''}">空结果 <strong>${n(s.empty || 0)}</strong></span>
++        <span class="bench-pill ${s.partial ? 'warn' : ''}">部分失败 <strong>${n(s.partial || 0)}</strong></span>
++        <span class="bench-pill ${s.unavailable ? 'bad' : ''}">不可用 <strong>${n(s.unavailable || 0)}</strong></span>
++      </div>`;
++    }
++    if (!card2Body) card2Body = empty('该次运行暂无网页与搜索诊断');
++
++    // Card 3: Latency & Token Usage
++    let card3Body = '';
++    const perf = selected.performance, st = selected.step_timing, tok = selected.tokens;
++    if (perf || st) {
++      card3Body += '<div class="bench-subhead">延迟分布（P50 / P95）</div><div class="bench-kv">'
++        + `<div class="bench-kv-item"><div class="bench-kv-label">单题耗时</div><div class="bench-kv-value">${benchMs(perf?.p50_ms)}</div><div class="bench-kv-sub">P95 ${benchMs(perf?.p95_ms)}</div></div>`
++        + `<div class="bench-kv-item"><div class="bench-kv-label">模型单次调用</div><div class="bench-kv-value">${benchMs(st?.model?.p50_ms)}</div><div class="bench-kv-sub">P95 ${benchMs(st?.model?.p95_ms)} · ${n(st?.model?.timed)} 次</div></div>`
++        + `<div class="bench-kv-item"><div class="bench-kv-label">工具单次调用</div><div class="bench-kv-value">${benchMs(st?.tool?.p50_ms)}</div><div class="bench-kv-sub">P95 ${benchMs(st?.tool?.p95_ms)} · ${n(st?.tool?.timed)} 次</div></div>`
++        + '</div>';
++    }
++    if (tok || selected.window || selected.model_errors) {
++      const tp = [];
++      if (tok) {
++        tp.push(`<span class="bench-pill">加权 Token <strong>${benchCompactNum(tok.weighted_tokens)}</strong></span>`);
++        if (tok.cache_hit_rate != null) tp.push(`<span class="bench-pill good">缓存命中 <strong>${pct(tok.cache_hit_rate)}</strong></span>`);
++        tp.push(`<span class="bench-pill">输出 <strong>${benchCompactNum(tok.output_tokens)}</strong></span>`);
++        if (tok.incomplete_usage) tp.push(`<span class="bench-pill warn">缺失统计 <strong>${n(tok.incomplete_usage)}</strong> 题</span>`);
++      }
++      if (selected.window?.peak_input_tokens != null) tp.push(`<span class="bench-pill">峰值上下文 <strong>${benchCompactNum(selected.window.peak_input_tokens)}</strong></span>`);
++      Object.entries(selected.model_errors || {}).forEach(([k, v]) => tp.push(`<span class="bench-pill bad">${esc(k)} <strong>${n(v)}</strong></span>`));
++      card3Body += '<div class="bench-subhead">Token 与模型稳定性</div><div class="bench-pills">' + tp.join('') + '</div>';
++    }
++    if (!card3Body) card3Body = empty('该次运行暂无延迟与 Token 数据');
++
++    // Card 4: Tool Mix & Sandbox Health
++    let card4Body = '';
++    if (selected.tools) {
++      const entries = Object.entries(selected.tools).slice(0, 7);
++      const maxCalls = Math.max(1, ...entries.map(([, v]) => v));
++      card4Body += '<div class="bench-subhead">高频工具调用次数</div><div class="bench-bars">'
++        + entries.map(([name, count]) => `<div class="bench-bar-row">
++            <span class="bench-bar-label"><code>${esc(name)}</code></span>
++            <div class="bench-bar-track"><div class="bench-bar-fill" style="width:${((100 * count) / maxCalls).toFixed(1)}%"></div></div>
++            <span class="bench-bar-val"><strong>${n(count)}</strong></span>
++          </div>`).join('') + '</div>';
++    }
++    if (selected.sandbox || selected.tool_failures) {
++      const sb = selected.sandbox || {};
++      const sp = [];
++      if (sb.ok != null) sp.push(`<span class="bench-pill good">沙箱成功 <strong>${n(sb.ok)}</strong></span>`);
++      if (sb.nonzero) sp.push(`<span class="bench-pill warn">非零退出 <strong>${n(sb.nonzero)}</strong></span>`);
++      if (sb.import_errors) sp.push(`<span class="bench-pill warn">导入错误 <strong>${n(sb.import_errors)}</strong></span>`);
++      if (sb.input_path) sp.push(`<span class="bench-pill warn">路径问题 <strong>${n(sb.input_path)}</strong></span>`);
++      if (sb.tool_error) sp.push(`<span class="bench-pill bad">工具错误 <strong>${n(sb.tool_error)}</strong></span>`);
++      if (sb.timed_out) sp.push(`<span class="bench-pill bad">超时 <strong>${n(sb.timed_out)}</strong></span>`);
++      Object.entries(selected.tool_failures || {}).forEach(([k, v]) => sp.push(`<span class="bench-pill bad">tool_${esc(k)} <strong>${n(v)}</strong></span>`));
++      if (sp.length) card4Body += '<div class="bench-subhead">沙箱与工具异常</div><div class="bench-pills">' + sp.join('') + '</div>';
++    }
++    if (!card4Body) card4Body = empty('该次运行暂无工具调用诊断');
++
++    html += `<div class="bench-grid">
++      ${card('难度与附件分层', card1Body, { sub: `运行 #${selected.id} · ${shortDateTime(selected.created_at)}` })}
++      ${card('网页抓取与搜索诊断', card2Body, { sub: 'fetch_webpage &amp; web_search' })}
++      ${card('延迟与 Token 效率', card3Body, { sub: tok ? `已计费统计 ${n(tok.tasks_with_usage)} 题` : '耗时与上下文指标' })}
++      ${card('工具分布与沙箱健康', card4Body, { sub: 'completed_tools &amp; sandbox' })}
++    </div>`;
++
++    // History Table with deltas & inspect button
++    const prevById = new Map();
++    scoredRuns.forEach((r, idx) => { if (scoredRuns[idx + 1]) prevById.set(r.id, scoredRuns[idx + 1]); });
 +    const columns = [
-+      { key: 'created_at', label: '运行时间', render: (run) => date(run.created_at) },
-+      { key: 'event', label: '触发方式', render: (run) => esc(events[run.event] || run.event || '—') },
-+      { key: 'conclusion', label: '运行结果', render: status },
-+      { key: 'score', label: '答对 / 总数', num: true, render: (run) => scoreText(run.score), sort: (run) => run.score?.correct },
-+      { key: 'finished', label: '已评题数', num: true, render: (run) => finishedText(run.score), sort: (run) => run.score?.finished },
-+      { key: 'accuracy', label: '准确率', num: true, render: (run) => pct(accuracy(run.score)), sort: (run) => accuracy(run.score) },
-+      { key: 'duration_s', label: '耗时', num: true, render: (run) => dur(run.duration_s) },
-+      { key: 'failure_stage', label: '说明', sortable: false, render: (run) => esc(note(run)) },
-+      { key: 'id', label: 'Run', render: runLink },
++      { key: 'created_at', label: '运行时间', render: (r) => shortDateTime(r.created_at) },
++      { key: 'event', label: '触发', render: (r) => esc(events[r.event] || r.event || '—') },
++      { key: 'conclusion', label: '状态', render: status },
++      { key: 'sha', label: 'Commit', sortable: false, render: benchSha },
++      {
++        key: 'accuracy', label: '准确率', num: true,
++        render: (r) => {
++          const a = benchAcc(r.score), pa = benchAcc(prevById.get(r.id)?.score);
++          return a != null ? `<strong>${pct(a)}</strong> ${benchDeltaHtml(a, pa)}` : '—';
++        },
++        sort: (r) => benchAcc(r.score),
++      },
++      { key: 'score', label: '答对 / 总数', num: true, render: (r) => scoreText(r.score), sort: (r) => r.score?.correct },
++      {
++        key: 'levels', label: 'L1 / L2 / L3', sortable: false, num: true,
++        render: (r) => r.levels ? ['1', '2', '3'].map((k) => (r.levels[k] ? `${((100 * r.levels[k].correct) / r.levels[k].total).toFixed(0)}%` : '—')).join(' / ') : '—',
++      },
++      { key: 'web_read', label: '抓取可用率', num: true, render: (r) => pct(benchWebRate(r)), sort: benchWebRate },
++      { key: 'p50', label: '任务 P50', num: true, render: (r) => benchMs(r.performance?.p50_ms), sort: (r) => r.performance?.p50_ms },
++      { key: 'duration_s', label: '总耗时', num: true, render: (r) => dur(r.duration_s) },
++      {
++        key: 'id', label: '操作 / Run', sortable: false,
++        render: (r) => `<button type="button" class="btn small" data-bench-select="gaia" data-run-id="${r.id}">${r.id === selected.id ? '当前' : '诊断'}</button> ${runLink(r)}`,
++      },
 +    ];
-+    return html + card('GAIA nightly 历史', table('gaia-bench', columns, data.runs), { sub: link(data.workflow_url, '查看工作流') });
++    html += `<div class="grid one" style="margin-top:12px">${card('GAIA Nightly 运行历史', table('gaia-bench', columns, runs), { sub: '点击「诊断」可切换上方深度分析面板' })}</div>`;
++    return html;
++  }
++
++  function renderLongMemEvalBench(lme) {
++    const runs = lme.runs || [];
++    if (!runs.length) return card('LongMemEval_S', empty('暂无定时记忆评测运行'), { sub: link(lme.workflow_url, '查看工作流') });
++    const scoreText = (score) => (score ? `${n(score.correct)} / ${n(score.total)}` : '—');
++    const runLink = (run) => link(run.url, `#${n(run.id)}${run.attempt > 1 ? ` · 第 ${n(run.attempt)} 次` : ''}`);
++    const gateBadge = (r) => (r.pass === true ? badge('门禁通过', 'good') : r.pass === false ? badge('门禁未过', 'bad') : conclusionBadge(r.status === 'completed' ? r.conclusion : r.status));
++
++    const scoredRuns = runs.filter((r) => r.score);
++    const selectedId = STATE.benchRunId.longmemeval;
++    const selected = runs.find((r) => String(r.id) === String(selectedId)) || scoredRuns[0] || runs[0];
++    const selIdx = scoredRuns.findIndex((r) => r.id === selected.id);
++    const prevScored = selIdx >= 0 ? scoredRuns[selIdx + 1] : scoredRuns[0] && scoredRuns[0].id !== selected.id ? scoredRuns[0] : null;
++    const selAcc = benchAcc(selected.score), prevAcc = benchAcc(prevScored?.score);
++
++    const cats = selected.categories || {};
++    const abstain = cats.abstain;
++    const abstainPct = abstain && abstain.total ? (100 * abstain.correct) / abstain.total : null;
++    const runErrs = Object.values(cats).reduce((s, c) => s + (c.run_errors || 0), 0);
++    const judgeErrs = Object.values(cats).reduce((s, c) => s + (c.judge_errors || 0), 0);
++    const sm = selected.synthetic_memory;
++
++    // Meta strip
++    const metaItems = [
++      selected.model ? `<span>模型 <strong>${esc(selected.model)}</strong></span>` : '',
++      `<span>Commit ${benchSha(selected)}</span>`,
++      '<span>门禁：总分 ≥ 70% · Abstain ≥ 75% · 0 Run/Judge 错误</span>',
++      `<span>Run ${runLink(selected)}</span>`,
++    ].filter(Boolean).join('');
++    let html = `<div class="bench-meta-strip"><div class="bench-meta-items">${metaItems}</div><div>${link(lme.workflow_url, 'Hyperbot trusted integration ↗')}</div></div>`;
++
++    // 4 KPI Tiles
++    const diffCount = selected.score && prevScored?.score ? selected.score.correct - prevScored.score.correct : null;
++    const errDetail = [
++      ...Object.entries(selected.run_failures || {}).map(([k, v]) => `run:${k}×${v}`),
++      ...Object.entries(selected.judge_failures || {}).map(([k, v]) => `judge:${k}×${v}`),
++    ].join(' · ');
++
++    html += tiles([
++      {
++        label: 'LongMemEval_S 准确率',
++        value: selAcc != null ? `${pct(selAcc)} ${benchDeltaHtml(selAcc, prevAcc)}` : gateBadge(selected),
++        tone: selected.pass === true ? 'good' : selected.pass === false ? 'bad' : '',
++        sub: selected.score ? `答对 ${scoreText(selected.score)}${diffCount != null ? `（较上次 ${diffCount > 0 ? '+' : ''}${diffCount} 题）` : ''} · ${selected.pass === true ? '门禁通过' : selected.pass === false ? '门禁未过' : '—'}` : '暂无评分',
++      },
++      {
++        label: 'Abstain 拒答准确率',
++        value: abstainPct != null ? pct(abstainPct) : '—',
++        tone: abstainPct != null ? (abstainPct >= 75 ? 'good' : 'bad') : '',
++        sub: abstain ? `${abstain.correct} / ${abstain.total} 题（门槛 ≥ 75%）` : '暂无分类明细',
++      },
++      {
++        label: 'Run / Judge 错误',
++        value: `${n(runErrs)} / ${n(judgeErrs)}`,
++        tone: runErrs + judgeErrs === 0 ? 'good' : 'bad',
++        sub: errDetail || '无运行或评判异常',
++      },
++      {
++        label: '合成记忆基准 (200 题)',
++        value: sm ? `${n(sm.passed)} / ${n(sm.total)}` : '—',
++        tone: sm ? (sm.passed === sm.total ? 'good' : 'warn') : '',
++        sub: sm ? `通过率 ${pct((100 * sm.passed) / sm.total)} · ${Object.keys(sm.categories || {}).length} 个维度` : '暂无合成记忆产物',
++      },
++    ]);
++
++    // Trend chart
++    const trendSvg = benchTrendSvg(runs, [
++      { label: 'LongMemEval_S 总分', color: 'var(--s1)', primary: true, get: (r) => benchAcc(r.score) },
++      { label: 'Abstain 拒答', color: 'var(--s3)', dash: '4 3', get: (r) => (r.categories?.abstain?.total ? (100 * r.categories.abstain.correct) / r.categories.abstain.total : null) },
++      { label: '偏好记忆', color: 'var(--s4)', dash: '4 3', get: (r) => (r.categories?.['single-session-preference']?.total ? (100 * r.categories['single-session-preference'].correct) / r.categories['single-session-preference'].total : null) },
++    ], 50);
++    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S 准确率趋势（近 12 次定时运行）', trendSvg, { sub: `已评分 ${scoredRuns.length} / ${runs.length} 次` })}</div>`;
++
++    // Selector + Deep-Dive Cards
++    const selectorOpts = runs.map((r) => {
++      const s = r.score ? `${pct(benchAcc(r.score))} (${r.score.correct}/${r.score.total})` : '暂无评分';
++      return `<option value="${r.id}"${r.id === selected.id ? ' selected' : ''}>${esc(shortDateTime(r.created_at))} · #${r.id} · ${esc(s)}</option>`;
++    }).join('');
++    html += `<div class="bench-selector">
++      <h2>单次运行分类与门禁诊断</h2>
++      <label class="muted small">切换查看运行：<select data-bench-run="longmemeval">${selectorOpts}</select></label>
++    </div>`;
++
++    // Card 1: 7 LongMemEval Categories
++    const catKeys = Object.keys(cats);
++    const catBody = catKeys.length
++      ? '<div class="bench-bars">' + catKeys.map((k) => {
++        const cur = cats[k], prv = prevScored?.categories?.[k];
++        const p = cur.total ? (100 * cur.correct) / cur.total : null;
++        const pp = prv?.total ? (100 * prv.correct) / prv.total : null;
++        const errTag = (cur.run_errors || cur.judge_errors)
++          ? ` ${badge(`错 ${cur.run_errors + cur.judge_errors}`, 'bad')}` : '';
++        return `<div class="bench-bar-row">
++          <span class="bench-bar-label" title="${esc(k)}">${esc(LME_CAT_LABELS[k] || k)}</span>
++          <div class="bench-bar-track"><div class="bench-bar-fill ${benchBarTone(p)}" style="width:${p != null ? p.toFixed(1) : 0}%"></div></div>
++          <span class="bench-bar-val"><strong>${p != null ? pct(p) : '—'}</strong> <span>(${cur.correct}/${cur.total})</span> ${benchDeltaHtml(p, pp)}${errTag}</span>
++        </div>`;
++      }).join('') + '</div>'
++      : empty('该次运行暂无 LongMemEval 分类明细');
++
++    // Card 2: Gate Checklist + Synthetic Memory 10 dimensions
++    const gateChecks = [
++      ['总准确率 ≥ 70%', selAcc != null ? selAcc >= 70 : null, selAcc != null ? pct(selAcc) : '—'],
++      ['Abstain ≥ 75%', abstainPct != null ? abstainPct >= 75 : null, abstainPct != null ? pct(abstainPct) : '—'],
++      ['Run 错误 = 0', selected.score ? runErrs === 0 : null, String(runErrs)],
++      ['Judge 错误 = 0', selected.score ? judgeErrs === 0 : null, String(judgeErrs)],
++    ];
++    let card2Body = '<div class="bench-subhead">门禁条件核对</div><ul class="bench-gate-list">'
++      + gateChecks.map(([label, ok, val]) => `<li><span>${esc(label)}</span><span>${ok === true ? badge(val, 'good') : ok === false ? badge(val, 'bad') : esc(val)}</span></li>`).join('')
++      + '</ul>';
++    if (errDetail) {
++      card2Body += `<div class="bench-subhead">异常原因</div><div class="bench-pills">${
++        [...Object.entries(selected.run_failures || {}).map(([k, v]) => `<span class="bench-pill bad">Run ${esc(k)} <strong>×${v}</strong></span>`),
++         ...Object.entries(selected.judge_failures || {}).map(([k, v]) => `<span class="bench-pill bad">Judge ${esc(k)} <strong>×${v}</strong></span>`)].join('')
++      }</div>`;
++    }
++    if (sm?.categories) {
++      card2Body += '<div class="bench-subhead">合成记忆基准 · 10 维度明细</div><div class="bench-pills">'
++        + Object.entries(sm.categories).map(([k, v]) => {
++          const ok = v.passed === v.total;
++          return `<span class="bench-pill ${ok ? 'good' : 'bad'}">${esc(SYNTH_CAT_LABELS[k] || k)} <strong>${v.passed}/${v.total}</strong></span>`;
++        }).join('') + '</div>';
++    }
++
++    html += `<div class="bench-grid">
++      ${card('LongMemEval_S · 7 类记忆题型表现', catBody, { sub: `运行 #${selected.id} · ${shortDateTime(selected.created_at)}` })}
++      ${card('门禁核对与合成记忆基准', card2Body, { sub: sm ? `Synthetic Memory ${sm.passed}/${sm.total}` : 'Gate &amp; Diagnostics' })}
++    </div>`;
++
++    // History Table
++    const prevById = new Map();
++    scoredRuns.forEach((r, idx) => { if (scoredRuns[idx + 1]) prevById.set(r.id, scoredRuns[idx + 1]); });
++    const columns = [
++      { key: 'created_at', label: '运行时间', render: (r) => shortDateTime(r.created_at) },
++      { key: 'pass', label: '门禁', render: gateBadge, sort: (r) => (r.pass === true ? 2 : r.pass === false ? 1 : 0) },
++      { key: 'sha', label: 'Commit', sortable: false, render: benchSha },
++      {
++        key: 'accuracy', label: '准确率', num: true,
++        render: (r) => {
++          const a = benchAcc(r.score), pa = benchAcc(prevById.get(r.id)?.score);
++          return a != null ? `<strong>${pct(a)}</strong> ${benchDeltaHtml(a, pa)}` : '—';
++        },
++        sort: (r) => benchAcc(r.score),
++      },
++      { key: 'score', label: '答对 / 总数', num: true, render: (r) => scoreText(r.score), sort: (r) => r.score?.correct },
++      {
++        key: 'abstain', label: 'Abstain', num: true,
++        render: (r) => (r.categories?.abstain ? `${r.categories.abstain.correct}/${r.categories.abstain.total}` : '—'),
++        sort: (r) => r.categories?.abstain?.correct,
++      },
++      {
++        key: 'errors', label: 'Run / Judge 错', num: true,
++        render: (r) => {
++          if (!r.categories) return '—';
++          const re = Object.values(r.categories).reduce((s, c) => s + (c.run_errors || 0), 0);
++          const je = Object.values(r.categories).reduce((s, c) => s + (c.judge_errors || 0), 0);
++          return re + je > 0 ? badge(`${re} / ${je}`, 'bad') : '0 / 0';
++        },
++        sort: (r) => (r.categories ? Object.values(r.categories).reduce((s, c) => s + (c.run_errors || 0) + (c.judge_errors || 0), 0) : null),
++      },
++      {
++        key: 'synth', label: '合成记忆', num: true,
++        render: (r) => (r.synthetic_memory ? `${r.synthetic_memory.passed}/${r.synthetic_memory.total}` : '—'),
++        sort: (r) => r.synthetic_memory?.passed,
++      },
++      { key: 'duration_s', label: '总耗时', num: true, render: (r) => dur(r.duration_s) },
++      {
++        key: 'id', label: '操作 / Run', sortable: false,
++        render: (r) => `<button type="button" class="btn small" data-bench-select="longmemeval" data-run-id="${r.id}">${r.id === selected.id ? '当前' : '诊断'}</button> ${runLink(r)}`,
++      },
++    ];
++    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S 定时运行历史', table('lme-bench', columns, runs), { sub: '点击「诊断」可切换上方分类分析面板' })}</div>`;
++    return html;
 +  }
 +
    // Source-tagged tests: the collector evaluates every CI profile on the latest
    // default-branch catalog; this only lays the answer out.
    const PROFILE_NAME = { pr: 'PR', daily: 'Daily', release: 'Release' };
-@@ -2392,6 +2439,35 @@
+@@ -2392,6 +3061,35 @@
    }
    // --- End UI E2E Full ---
-
+ 
 +  function testHistoryTable(history, layer) {
 +    const labels = {
 +      'chat-e2e-results': 'Chat 浏览器 E2E',
@@ -340,7 +1391,7 @@ index 87eda85..fc80fa2 100644
    function renderTests(sec, line) {
      const d = sec?.data;
      const isDigitalMate = String(STATE.snap?.repo || '').toLowerCase() === 'openjiuwen-ai/digitalmate';
-@@ -2408,6 +2484,7 @@
+@@ -2408,6 +3106,7 @@
      }
      html += uiE2eFullSection();
      if (!d) return html;
@@ -348,7 +1399,7 @@ index 87eda85..fc80fa2 100644
      const tree = d.tree;
      html += `<div id="legacy-nightly-perf">${nightlyCollectionEntry()}${performanceSection()}</div>`;
      if (STATE.e2e || !isDigitalMate) html += e2eRecordsSection();
-@@ -2614,16 +2691,11 @@
+@@ -2614,16 +3313,19 @@
      for (const [name, src] of Object.entries(DIGITALMATE_TABS)) {
        const tab = document.querySelector(`[data-tab="${name}"]`);
        if (!tab) continue;
@@ -365,10 +1416,18 @@ index 87eda85..fc80fa2 100644
 -      stTab.hidden = !isDigitalMate;
 -      if (snap && stTab.hidden && STATE.tab === 'st') { STATE.tab = 'overview'; history.replaceState(history.state, '', location.pathname + location.search + '#overview'); }
 +      if (isDigitalMate && STATE.tab === name && frame?.getAttribute('src') === 'about:blank') frame.src = src;
++    }
++    const syncTab = document.querySelector('[data-tab="sync"]');
++    if (syncTab) {
++      syncTab.hidden = !isDigitalMate;
++      if (snap && syncTab.hidden && STATE.tab === 'sync') {
++        STATE.tab = 'overview';
++        history.replaceState(history.state, '', location.pathname + location.search + '#overview');
++      }
      }
      btn.disabled=!!STATE.status?.refreshing;
      btn.textContent=btn.disabled?'读取中…':'刷新视图';
-@@ -2652,7 +2724,7 @@
+@@ -2652,7 +3354,7 @@
      const snap = STATE.snap;
      const render = (id, fn) => { const el = $(`#tab-${id}`); if (el) el.innerHTML = fn(); };
      if (!snap) {
@@ -377,7 +1436,7 @@ index 87eda85..fc80fa2 100644
        return;
      }
      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${STATE.tab}`));
-@@ -2664,9 +2736,13 @@
+@@ -2664,9 +3366,13 @@
      safe('prs', () => renderPRs(snap.sections.prs));
      const line = currentLine(snap);
      safe('ci', () => lineBar(snap) + renderCI(lineSection(snap, 'ci'), line));
@@ -392,20 +1451,77 @@ index 87eda85..fc80fa2 100644
      pinLanes(keep);
      try { if (window.GSBBoard) window.GSBBoard.onSnapshot(snap); } catch (err) { console.error(err); }
      mountBoard();
+@@ -2939,7 +3645,25 @@
+       renderTabs();
+       return;
+     }
+-    const th = ev.target.closest('th.sortable[data-table]');
++    const benchJump = ev.target.closest('[data-bench-jump]');
++    if (benchJump) {
++      STATE.benchSuite = benchJump.dataset.benchJump;
++      return;
++    }
++    const benchSuiteBtn = ev.target.closest('[data-bench-suite]');
++    if (benchSuiteBtn) {
++      STATE.benchSuite = benchSuiteBtn.dataset.benchSuite;
++      renderTabs();
++      return;
++    }
++    const benchSelBtn = ev.target.closest('[data-bench-select]');
++    if (benchSelBtn) {
++      STATE.benchRunId[benchSelBtn.dataset.benchSelect] = benchSelBtn.dataset.runId;
++      renderTabs();
++      document.querySelector('#tab-bench .bench-selector')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
++      return;
++    }
++        const th = ev.target.closest('th.sortable[data-table]');
+     if (th) {
+       const id = th.dataset.table, key = th.dataset.key;
+       const cur = STATE.sort[id];
+@@ -2990,7 +3714,13 @@
+     const act = ev.target.closest('[data-action="refresh"]');
+     if (act) { ev.preventDefault(); refresh(); }
+   });
+-  document.addEventListener('input', (ev) => {
++  document.addEventListener('change', (ev) => {
++    const sel = ev.target.closest('[data-bench-run]');
++    if (!sel) return;
++    STATE.benchRunId[sel.dataset.benchRun] = sel.value;
++    renderTabs();
++  });
++    document.addEventListener('input', (ev) => {
+     const el = ev.target.closest('[data-filter]');
+     if (!el) return;
+     STATE.filters[el.dataset.filter] = el.value;
 diff --git a/single-repo/static/index.html b/single-repo/static/index.html
-index 2dbdc5e..f99642b 100644
+index 2dbdc5ec3..5da274ab8 100644
 --- a/single-repo/static/index.html
 +++ b/single-repo/static/index.html
-@@ -18,13 +18,14 @@
-     <a href="#issues" data-tab="issues">Issue</a>
-     <a href="#prs" data-tab="prs">PR</a>
+@@ -5,7 +5,7 @@
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>GitHub 状态看板</title>
+ <!-- Keep the UI bundle on one cache version so GitHub Pages cannot mix old CSS with new JS. -->
+-<link rel="stylesheet" href="./style.css?v=20261203.10">
++<link rel="stylesheet" href="./style.css?v=20261225.1">
+ </head>
+ <body>
+ <header class="topbar">
+@@ -15,16 +15,17 @@
+   </div>
+   <nav class="tabs" id="tabs" aria-label="看板页面">
+     <a href="#overview" data-tab="overview">总览</a>
+-    <a href="#issues" data-tab="issues">Issue</a>
+-    <a href="#prs" data-tab="prs">PR</a>
++    <a href="#bench" data-tab="bench" hidden>Nightly Bench</a>
      <a href="#ci" data-tab="ci">CI</a>
 +    <a href="#timeline" data-tab="timeline">Timeline</a>
      <a href="#tests" data-tab="tests">E2E</a>
-+    <a href="#bench" data-tab="bench" hidden>Bench</a>
      <a href="#st" data-tab="st">ST</a>
      <a href="#coverage" data-tab="coverage">Coverage</a>
-     <a href="#sync" data-tab="sync">GitCode 同步</a>
+-    <a href="#sync" data-tab="sync">GitCode 同步</a>
++    <a href="#issues" data-tab="issues">Issue</a>
++    <a href="#prs" data-tab="prs">PR</a>
++    <a href="#sync" data-tab="sync" hidden>GitCode 同步</a>
      <a href="#production-metrics" data-tab="production-metrics" hidden>现网指标统计</a>
      <a href="#test-matrix" data-tab="test-matrix" hidden>用例矩阵</a>
 -    <a href="#bench" data-tab="bench" hidden>Bench</a>
@@ -425,7 +1541,327 @@ index 2dbdc5e..f99642b 100644
  <dialog id="board-settings" class="settings"></dialog>
  <div id="tooltip" class="tooltip hidden"></div>
 -<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261203.10"></script>
-+<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261203.12"></script>
++<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261225.1"></script>
  <script src="./board.js?v=20261203.10"></script>
  <script src="./gitcode-sync.js?v=20261203.10"></script>
  </body>
+diff --git a/single-repo/static/style.css b/single-repo/static/style.css
+index d3cab417c..09c471837 100644
+--- a/single-repo/static/style.css
++++ b/single-repo/static/style.css
+@@ -924,3 +924,315 @@ td.nowrap { white-space: nowrap; }
+ @media (max-width: 700px) {
+   .ue2e-matrix-table .ue2e-sc-col { min-width: 210px; max-width: 240px; }
+ }
++
++
++/* -------------------------------------------------- Nightly Bench & Overview */
++.bench-overview-grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 12px;
++  margin-top: 8px;
++}
++.bench-ov-card {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++  padding: 14px 16px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: var(--radius);
++}
++.bench-ov-top {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 10px;
++}
++.bench-ov-title {
++  font-size: 13px;
++  font-weight: 650;
++  color: var(--ink);
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  flex-wrap: wrap;
++}
++.bench-ov-score {
++  display: flex;
++  align-items: baseline;
++  gap: 10px;
++  flex-wrap: wrap;
++}
++.bench-ov-big {
++  font-size: 28px;
++  font-weight: 700;
++  line-height: 1.1;
++  font-variant-numeric: tabular-nums;
++  letter-spacing: -0.02em;
++}
++.bench-ov-sub {
++  font-size: 12.5px;
++  color: var(--ink-2);
++  font-variant-numeric: tabular-nums;
++}
++.bench-ov-meta {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  flex-wrap: wrap;
++  padding-top: 8px;
++  border-top: 1px solid var(--grid);
++  font-size: 12px;
++  color: var(--ink-2);
++}
++.bench-delta {
++  display: inline-flex;
++  align-items: center;
++  padding: 2px 7px;
++  border-radius: 999px;
++  font-size: 11.5px;
++  font-weight: 600;
++  font-variant-numeric: tabular-nums;
++  white-space: nowrap;
++}
++.bench-delta.up { background: rgba(12, 163, 12, 0.12); color: var(--good-text); }
++.bench-delta.down { background: rgba(208, 59, 59, 0.12); color: var(--critical); }
++.bench-delta.flat { background: var(--surface-2); color: var(--ink-2); }
++
++.bench-switcher {
++  display: inline-flex;
++  gap: 6px;
++  padding: 4px;
++  border-radius: 10px;
++  background: var(--surface-2);
++  border: 1px solid var(--border);
++  margin: 0 0 14px;
++  flex-wrap: wrap;
++}
++.bench-switcher button {
++  font: inherit;
++  font-size: 13px;
++  font-weight: 600;
++  padding: 6px 14px;
++  border: 1px solid transparent;
++  border-radius: 7px;
++  background: transparent;
++  color: var(--ink-2);
++  cursor: pointer;
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++}
++.bench-switcher button:hover { color: var(--ink); }
++.bench-switcher button[aria-pressed="true"] {
++  background: var(--surface);
++  color: var(--ink);
++  border-color: var(--border);
++  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
++}
++.bench-switcher .bench-sw-score {
++  font-size: 12px;
++  font-weight: 600;
++  font-variant-numeric: tabular-nums;
++  color: var(--s1);
++}
++
++.bench-meta-strip {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  flex-wrap: wrap;
++  padding: 8px 12px;
++  margin-bottom: 12px;
++  border-radius: 8px;
++  background: var(--surface-2);
++  border: 1px solid var(--border);
++  font-size: 12.5px;
++  color: var(--ink-2);
++}
++.bench-meta-items {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  flex-wrap: wrap;
++}
++.bench-meta-items span strong { color: var(--ink); font-weight: 600; }
++
++.bench-selector {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  flex-wrap: wrap;
++  margin: 16px 0 8px;
++}
++.bench-selector h2 {
++  margin: 0;
++  font-size: 15px;
++  font-weight: 650;
++}
++.bench-selector select {
++  font: inherit;
++  font-size: 12.5px;
++  padding: 5px 10px;
++  border-radius: 7px;
++  border: 1px solid var(--border);
++  background: var(--surface);
++  color: var(--ink);
++  max-width: 100%;
++}
++
++.bench-grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 12px;
++  margin-top: 8px;
++}
++
++.bench-bars {
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++}
++.bench-bar-row {
++  display: grid;
++  grid-template-columns: minmax(90px, 150px) minmax(0, 1fr) auto;
++  align-items: center;
++  gap: 10px;
++  font-size: 12.5px;
++}
++.bench-bar-label {
++  color: var(--ink);
++  font-weight: 500;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.bench-bar-track {
++  height: 8px;
++  border-radius: 999px;
++  background: var(--grid);
++  overflow: hidden;
++}
++.bench-bar-fill {
++  height: 100%;
++  border-radius: 999px;
++  background: var(--s1);
++  transition: width 0.2s ease;
++}
++.bench-bar-fill.good { background: var(--s3); }
++.bench-bar-fill.warn { background: var(--s4); }
++.bench-bar-fill.bad { background: var(--critical); }
++.bench-bar-val {
++  font-variant-numeric: tabular-nums;
++  color: var(--ink-2);
++  white-space: nowrap;
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++}
++.bench-bar-val strong { color: var(--ink); font-weight: 600; }
++
++.bench-stack-bar {
++  display: flex;
++  height: 12px;
++  border-radius: 999px;
++  overflow: hidden;
++  background: var(--grid);
++  margin: 6px 0 10px;
++}
++.bench-stack-bar .seg-ok { background: var(--s3); }
++.bench-stack-bar .seg-bad { background: var(--s2); }
++.bench-stack-bar .seg-other { background: var(--axis); }
++
++.bench-pills {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++  margin-top: 6px;
++}
++.bench-pill {
++  display: inline-flex;
++  align-items: center;
++  gap: 5px;
++  padding: 3px 9px;
++  border-radius: 999px;
++  font-size: 12px;
++  background: var(--surface-2);
++  border: 1px solid var(--border);
++  color: var(--ink-2);
++  font-variant-numeric: tabular-nums;
++}
++.bench-pill strong { color: var(--ink); font-weight: 600; }
++.bench-pill.good { border-color: rgba(12, 163, 12, 0.28); background: rgba(12, 163, 12, 0.08); }
++.bench-pill.warn { border-color: rgba(237, 161, 0, 0.35); background: rgba(237, 161, 0, 0.10); }
++.bench-pill.bad { border-color: rgba(208, 59, 59, 0.30); background: rgba(208, 59, 59, 0.08); }
++
++.bench-kv {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 8px;
++  margin-bottom: 10px;
++}
++.bench-kv-item {
++  padding: 8px 10px;
++  border-radius: 8px;
++  background: var(--surface-2);
++  border: 1px solid var(--border);
++}
++.bench-kv-label { font-size: 11.5px; color: var(--muted); }
++.bench-kv-value { font-size: 15px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; margin-top: 2px; }
++.bench-kv-sub { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; margin-top: 2px; }
++
++.bench-trend-wrap { overflow-x: auto; }
++.bench-trend-svg { width: 100%; height: auto; display: block; min-width: 480px; }
++.bench-legend {
++  display: flex;
++  gap: 14px;
++  flex-wrap: wrap;
++  font-size: 12px;
++  color: var(--ink-2);
++  margin-bottom: 6px;
++}
++.bench-legend-item { display: inline-flex; align-items: center; gap: 5px; }
++.bench-legend-dot { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
++
++.bench-subhead {
++  font-size: 12px;
++  font-weight: 600;
++  color: var(--muted);
++  text-transform: uppercase;
++  letter-spacing: 0.03em;
++  margin: 12px 0 6px;
++}
++.bench-subhead:first-child { margin-top: 0; }
++
++.bench-gate-list {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 6px;
++}
++.bench-gate-list li {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  padding: 6px 10px;
++  border-radius: 7px;
++  background: var(--surface-2);
++  font-size: 12.5px;
++  font-variant-numeric: tabular-nums;
++}
++
++.bench-row-active { background: rgba(42, 120, 214, 0.08); }
++
++@media (max-width: 900px) {
++  .bench-overview-grid, .bench-grid { grid-template-columns: 1fr; }
++  .bench-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .bench-gate-list { grid-template-columns: 1fr; }
++}

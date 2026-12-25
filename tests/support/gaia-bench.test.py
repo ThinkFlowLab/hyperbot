@@ -1,4 +1,4 @@
-"""Check Bench history and report attribution with the patched dashboard collector."""
+"""Check Bench history (GAIA + LongMemEval) and report attribution with the patched dashboard collector."""
 
 from io import BytesIO
 import json
@@ -6,12 +6,20 @@ from types import SimpleNamespace
 import unittest
 from zipfile import ZipFile
 
-from gsb.project import collect_gaia_bench, run_details, slim_run
+from gsb.project import (
+    collect_gaia_bench,
+    collect_longmemeval_bench,
+    parse_gaia_aggregate_zip,
+    parse_longmemeval_zip,
+    parse_memory_results_zip,
+    run_details,
+    slim_run,
+)
 from gsb.public_sections import test_history
 
 
-def workflow_run(run_id, *, conclusion="failure", status="completed", attempt=1):
-    return {"id": run_id, "name": "Hyperbot GAIA nightly", "workflow_id": 41, "head_branch": "main",
+def workflow_run(run_id, *, conclusion="failure", status="completed", attempt=1, name="Hyperbot GAIA nightly"):
+    return {"id": run_id, "name": name, "workflow_id": 41, "head_branch": "main",
             "head_sha": f"sha-{run_id}", "event": "schedule", "status": status, "conclusion": conclusion,
             "created_at": "2026-12-03T11:24:00Z", "run_started_at": "2026-12-03T11:25:00Z",
             "updated_at": "2026-12-03T11:35:00Z", "run_attempt": attempt,
@@ -22,6 +30,57 @@ def report_zip(counts):
     output = BytesIO()
     with ZipFile(output, "w") as archive:
         archive.writestr("dashboard-summary.json", json.dumps(counts))
+    return output.getvalue()
+
+
+def gaia_aggregate_zip():
+    output = BytesIO()
+    summary = {
+        "total": 165, "finished": 165, "correct": 144,
+        "levels": {
+            "1": {"correct": 48, "finished": 53, "total": 53},
+            "2": {"correct": 77, "finished": 86, "total": 86},
+            "3": {"correct": 19, "finished": 26, "total": 26},
+        },
+        "states": {"succeeded": 164, "failed": 1},
+        "errors": {"execution_failed": 1},
+        "performance": {"timed": 165, "p50_ms": 32033, "p95_ms": 251799},
+        "step_timing": {
+            "model": {"timed": 1987, "p50_ms": 2570, "p95_ms": 9181},
+            "tool": {"timed": 2062, "p50_ms": 620, "p95_ms": 8120},
+        },
+        "completed_tools": {"fetch_webpage": 783, "web_search": 564, "sandbox_python": 263},
+        "web_read_outcomes": {"fetch_webpage": {"ok": 639, "unavailable": 298, "unclassified": 10}},
+        "page_diagnostics": {
+            "http_status_page_failures": 163, "timeout_page_failures": 41,
+            "parse_failed_page_failures": 32, "unsupported_page_failures": 20,
+        },
+        "search_diagnostics": {"distinct_web_searches": 563, "empty_web_searches": 1, "unavailable_web_searches": 0},
+        "sandbox_diagnostics": {"ok_sandbox_calls": 342, "nonzero_sandbox_calls": 25, "other_import_sandbox_calls": 17},
+        "successful_run_unknown_agent_calls": {"model_http_429": 9, "model_api_error": 2},
+        "tool_failures": {"denied": 8, "failed": 0},
+        "window_diagnostics": {"peak_agent_input_tokens": 230260, "window_switches": 0, "repeated_tool_calls": 3},
+        "chat_delivery": {"verified": 164, "not_reached": 1},
+        "browser_verified": 164, "recordings": 165,
+    }
+    provenance = {
+        "model": "deepseek-flash",
+        "profile": "examples/gaia-validation-no-computer.mjs",
+        "commit": "5856e6e0f483113bf643c5595e55cb23f0b9da0e",
+        "concurrency": 4,
+        "agent_core_version": "0.1.23",
+        "enabled_tools": ["web_search", "fetch_webpage", "sandbox_python"],
+    }
+    scores_csv = (
+        "task_id,level,correct,state,attachment,elapsed_ms,requests,uncached_input,cached_input,output_tokens,weighted_tokens,model_calls,usage_gap\n"
+        "t1,1,True,succeeded,True,10000,4,1000,9000,500,3000.0,4,\n"
+        "t2,2,False,succeeded,True,20000,2,500,4500,200,1500.5,2,\n"
+        "t3,2,True,succeeded,False,15000,3,,,,,,missing\n"
+    )
+    with ZipFile(output, "w") as archive:
+        archive.writestr("summary.json", json.dumps(summary))
+        archive.writestr("provenance.json", json.dumps(provenance))
+        archive.writestr("scores.csv", scores_csv)
     return output.getvalue()
 
 
@@ -62,11 +121,85 @@ class GaiaBenchTest(unittest.TestCase):
         self.assertEqual((retry["attempt"], retry["score"], retry["failure_stage"]), (2, None, "credentials"))
         self.assertEqual(scored["score"], {"correct": 112, "finished": 165, "total": 165})
         self.assertEqual(scored["duration_s"], 600)
+        self.assertEqual(scored["sha"], "sha-23")
+        self.assertEqual(scored["commit_url"], "https://github.com/Test/hyperbot/commit/sha-23")
         self.assertIsNone(unscored["score"])
         self.assertIsNone(running["duration_s"])
         self.assertIsNone(running["score"])
         self.assertCountEqual(actions.downloaded, [208, 210])
 
+    def test_gaia_aggregate_metrics_and_scores_csv_aggregation(self):
+        parsed = parse_gaia_aggregate_zip(gaia_aggregate_zip())
+        self.assertEqual(parsed["score"], {"correct": 144, "finished": 165, "total": 165})
+        self.assertEqual(parsed["levels"]["1"], {"correct": 48, "finished": 53, "total": 53})
+        self.assertEqual(parsed["attachments"], {"with": {"correct": 1, "total": 2}, "without": {"correct": 1, "total": 1}})
+        self.assertEqual(parsed["web_read"], {"ok": 639, "unavailable": 298, "unclassified": 10})
+        self.assertEqual(parsed["page_failures"]["timeout"], 41)
+        self.assertEqual(parsed["sandbox"]["import_errors"], 17)
+        self.assertEqual(parsed["model_errors"], {"model_http_429": 9, "model_api_error": 2})
+        self.assertEqual(parsed["tokens"]["tasks_with_usage"], 2)
+        self.assertEqual(parsed["tokens"]["incomplete_usage"], 1)
+        self.assertEqual(parsed["tokens"]["cache_hit_rate"], 90.0)
+        self.assertEqual(parsed["provenance"]["model"], "deepseek-flash")
+        self.assertNotIn("task_id", json.dumps(parsed))
+
+    def test_longmemeval_and_synthetic_memory_collection(self):
+        lme_doc = {
+            "model": "deepseek-flash", "total": 84, "correct": 74, "pass": False,
+            "stats": {
+                "single-session-user": {"correct": 12, "total": 12, "runErrors": 0, "judgeErrors": 0},
+                "temporal-reasoning": {"correct": 10, "total": 12, "runErrors": 0, "judgeErrors": 1},
+                "abstain": {"correct": 9, "total": 12, "runErrors": 0, "judgeErrors": 0},
+            },
+            "runFailures": {}, "judgeFailures": {"http_429": 1}, "deadlines": {},
+        }
+        synth_doc = {
+            "model": "deepseek-flash", "complete": True, "total": 200, "passed": 200,
+            "stats": {"sessions": {"passed": 20, "total": 20}, "chinese": {"passed": 20, "total": 20}},
+            "failures": [], "recallMisses": {},
+        }
+
+        def zip_json(filename, payload):
+            buf = BytesIO()
+            with ZipFile(buf, "w") as z:
+                z.writestr(filename, json.dumps(payload))
+            return buf.getvalue()
+
+        class LmeActions:
+            def get(self, path, params):
+                assert path == "/repos/Test/hyperbot/actions/workflows/integration.yml/runs"
+                assert params["event"] == "schedule"
+                return {"workflow_runs": [
+                    workflow_run(51, name="Hyperbot trusted integration"),
+                    workflow_run(50, status="in_progress", conclusion=None, name="Hyperbot trusted integration"),
+                ]}
+
+            def paginate(self, path, key, **_):
+                if path.endswith("/runs/51/artifacts"):
+                    return [
+                        {"id": 301, "name": "long-memory", "size_in_bytes": 400},
+                        {"id": 302, "name": "memory-results", "size_in_bytes": 380},
+                        {"id": 303, "name": "chat-e2e-results", "size_in_bytes": 5000},
+                    ]
+                return []
+
+            def download_artifact(self, _repo, artifact_id, **_):
+                if artifact_id == 301:
+                    return zip_json("long-memory.json", lme_doc)
+                if artifact_id == 302:
+                    return zip_json("memory-results.json", synth_doc)
+                raise AssertionError(f"unexpected download {artifact_id}")
+
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
+        res = collect_longmemeval_bench(LmeActions(), config, "integration.yml", "main")
+        scored, running = res["runs"]
+        self.assertEqual(scored["score"], {"correct": 74, "total": 84})
+        self.assertFalse(scored["pass"])
+        self.assertEqual(scored["judge_failures"], {"http_429": 1})
+        self.assertEqual(scored["categories"]["temporal-reasoning"]["judge_errors"], 1)
+        self.assertEqual(scored["synthetic_memory"]["passed"], 200)
+        self.assertEqual(scored["synthetic_memory"]["categories"]["chinese"], {"passed": 20, "total": 20})
+        self.assertIsNone(running["score"])
 
     def test_advanced_product_and_desktop_e2e_keep_nightly_counts_and_elapsed_time(self):
         names = {221: "advanced-product-e2e", 222: "advanced-desktop-e2e"}

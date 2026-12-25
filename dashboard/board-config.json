@@ -1,8 +1,16 @@
 {
   "gaia_workflow": "gaia-nightly.yml",
+  "longmemeval_workflow": "integration.yml",
   "workflows": {
-    "gate": ["^Hyperbot CI$"],
-    "daily": ["^Hyperbot GAIA nightly$", "^Hyperbot trusted integration$"],
-    "release": ["release"]
+    "gate": [
+      "^Hyperbot CI$"
+    ],
+    "daily": [
+      "^Hyperbot GAIA nightly$",
+      "^Hyperbot trusted integration$"
+    ],
+    "release": [
+      "release"
+    ]
   }
 }
