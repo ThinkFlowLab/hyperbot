@@ -1219,13 +1219,61 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .bot-customize > summary { cursor: pointer; font-size: .86rem; font-weight: 580; }
 .bot-customize[open] { display: grid; gap: 10px; }
 .bot-customize > summary { margin-bottom: 4px; }
-.onboarding { width: min(100%, 640px); margin: 0 auto; padding: 18px 8px; display: grid; gap: 12px; }
-.onboarding-card { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--paper); }
-.onboarding-prompt { margin: 0 0 2px; font-size: .84rem; color: var(--muted); text-align: left; }
-.onboarding-option { display: flex; align-items: center; gap: 10px; text-align: left; min-height: 40px; border-radius: 12px; }
-.onboarding-letter { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; border-radius: 8px; background: var(--soft); font-size: .78rem; font-weight: 650; color: var(--ink); }
-.onboarding-other { display: flex; align-items: center; gap: 10px; }
-.onboarding-other input { flex: 1; min-width: 0; min-height: 40px; }
+.onboarding { width: 100%; padding: 18px 0; display: grid; gap: 14px; }
+/* Line the card up with the assistant bubble: avatar (30px) + gap (12px). */
+.onboarding-card {
+  display: grid; gap: 4px; margin-left: 42px; width: min(calc(100% - 42px), 600px); padding: 10px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--paper);
+  box-shadow: 0 1px 2px var(--card-shadow), 0 6px 20px var(--card-shadow);
+}
+.onboarding-prompt { margin: 0; padding: 4px 10px 6px; font-size: .8rem; font-weight: 600; letter-spacing: .01em; color: var(--muted); text-align: left; }
+.onboarding-option {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 6px 12px 6px 8px;
+  border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--ink);
+  font-size: .9rem; font-weight: 500; text-align: left;
+}
+.onboarding-option::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin-left: auto; margin-right: 3px;
+  border-top: 1.5px solid var(--muted); border-right: 1.5px solid var(--muted);
+  transform: rotate(45deg); opacity: .55; transition: opacity .12s ease, transform .12s ease;
+}
+.onboarding-option:not(:disabled):hover { background: var(--soft); border-color: transparent; }
+.onboarding-option:not(:disabled):hover::after { opacity: 1; transform: translateX(2px) rotate(45deg); }
+.onboarding-option:not(:disabled):active { background: var(--accent-light); }
+.onboarding-option:focus-visible { outline-offset: -2px; background: var(--soft); }
+.onboarding-letter {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; flex: 0 0 26px; border-radius: 8px;
+  background: var(--soft); color: var(--muted); font-size: .76rem; font-weight: 650; line-height: 1;
+  transition: background .12s ease, color .12s ease;
+}
+.onboarding-option:not(:disabled):hover .onboarding-letter, .onboarding-option:focus-visible .onboarding-letter { background: var(--paper); color: var(--ink); }
+.onboarding-other {
+  display: flex; align-items: center; gap: 12px; min-height: 46px; margin-top: 6px; padding: 5px 5px 5px 8px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--paper);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.onboarding-other:hover { border-color: var(--line-strong); }
+.onboarding-other:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 16%, transparent); }
+.onboarding-other:focus-within .onboarding-letter { background: var(--accent-light); color: var(--ink); }
+.onboarding-other input {
+  flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 4px 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--ink); font-size: .9rem;
+}
+.onboarding-other input:focus, .onboarding-other input:focus-visible { outline: none; }
+.onboarding-other input::placeholder { color: var(--muted); opacity: 1; }
+.onboarding-send {
+  flex: none; min-height: 34px; padding: 4px 14px; border-radius: 9px; font-size: .84rem;
+  background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600;
+}
+.onboarding-send:not(:disabled):hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.onboarding-send:disabled { background: var(--soft); border-color: var(--border); color: var(--muted); opacity: 1; }
+.onboarding-send:focus-visible { outline-offset: 2px; }
+@media (max-width: 540px) {
+  .onboarding { padding: 12px 0; }
+  .onboarding-card { margin-left: 0; width: 100%; padding: 8px; }
+  .onboarding-other { flex-wrap: wrap; gap: 8px; padding: 6px 6px 6px 8px; }
+  .onboarding-other input { flex: 1 1 0; font-size: 1rem; }
+}
 
 .workspace-body { flex: 1; min-height: 0; display: grid; position: relative;
   grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; }
