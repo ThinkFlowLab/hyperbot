@@ -261,9 +261,9 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 #connection-state[data-status="connected"]::before { background: var(--status-online); }
 #connection-state[data-status="offline"]::before, #connection-state[data-status="unavailable"]::before { background: var(--status-offline); }
 .mobile-nav, .nav-backdrop { display: none; }
-.chat-log { flex: 1; min-height: 0; padding: 24px 24px 16px; overflow: auto; scrollbar-width: thin; }
+.chat-log { flex: 1; min-height: 0; padding: 24px 24px 16px; overflow: auto; scrollbar-width: thin; contain: layout style; }
 .log-inner { max-width: var(--lane); min-height: 100%; margin: 0 auto; }
-.turn { display: flow-root; margin: 0 0 12px; }
+.turn { display: flow-root; margin: 0 0 12px; contain: style; }
 .line { display: flex; align-items: flex-start; gap: 12px; margin: 10px 0; min-width: 0; }
 .line > .avatar { width: 30px; height: 30px; flex-basis: 30px; margin-top: 2px; }
 .line.own { justify-content: flex-end; }
@@ -368,7 +368,7 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .artifact-image { flex-basis: 100%; }
 .artifact-image img { display: block; width: 280px; max-width: 100%; aspect-ratio: 4 / 3; contain: size; border-radius: 8px; object-fit: contain; }
 
-.composer-wrap { padding: 8px 24px max(18px, env(safe-area-inset-bottom)); background: var(--canvas); }
+.composer-wrap { padding: 8px 24px max(18px, env(safe-area-inset-bottom)); background: var(--canvas); contain: style; }
 .composer {
   margin: 0 auto; max-width: var(--lane); border: 1px solid var(--border); border-radius: 22px;
   padding: 7px 8px; background: var(--paper);

@@ -1,5 +1,4 @@
 import { navIcon, navigationLinks, type EnabledLinks } from "./navigation.js";
-import { workspacePanel } from "./workspace.js";
 import { $, avatar, controls, h } from "@hyperbot/local-app/view";
 import type { LocalUser } from "@hyperbot/contracts";
 
@@ -51,7 +50,7 @@ export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLin
       <p class="muted" role="status">Saved on this browser. Shift + Enter always adds a line.</p>
     </div></div>`);
   const view = $(".preferences", dialog);
-  if (admin) workspacePanel(dialog, $("nav", view), user.id);
+  if (admin) void import("./workspace.js").then(({ workspacePanel }) => { if (dialog.open) workspacePanel(dialog, $("nav", view), user.id); });
   const selected = () => $<HTMLInputElement>('[name="theme"]:checked', view);
   const send = $<HTMLSelectElement>('[name="shortcut"]', view);
   send.value = shortcut;

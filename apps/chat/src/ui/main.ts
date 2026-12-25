@@ -1,4 +1,3 @@
-import { harnessChecks } from "./harness-check.js";
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
@@ -6,19 +5,27 @@ import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionReques
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
-import { desktopButton, openDesktop } from "@hyperbot/local-app/desktop";
 import { navIcon } from "./navigation.js";
-import { permissions } from "./permissions.js";
-import { vaultLogins } from "./vault.js";
 import { preferences, sendsMessage } from "./preferences.js";
-import { showModelUsage } from "./usage.js";
-import { reviewGmail } from "./gmail.js";
 import { renderMarkdown } from "./markdown.js";
 import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
-import { automations } from "./automation-settings.js";
-import { botAvatarUrl, botSettings, toolTitle, connections, loadConnectorCatalog, resetConnectorCatalog } from "./settings.js";
-import { addRunInstruction, clearSteeringSubmissions } from "./steering.js";
+import type { automations } from "./automation-settings.js";
+let settingsModule: typeof import("./settings.js") | undefined;
+function loadSettingsModule() {
+  return settingsModule ? Promise.resolve(settingsModule) : import("./settings.js").then(m => (settingsModule = m));
+}
+let steeringModule: typeof import("./steering.js") | undefined;
+function loadSteeringModule() {
+  return steeringModule ? Promise.resolve(steeringModule) : import("./steering.js").then(m => (steeringModule = m));
+}
+function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersion">) {
+  return bot?.hasAvatar ? `/api/bots/${segment(bot.id)}/avatar?v=${bot.profileVersion ?? 1}` : undefined;
+}
+function desktopButton(botId: string, name: string, runId?: string, actionId?: string, attempt?: number) {
+  return `<button type="button" data-cmd="desktop" data-id="${h(botId)}" data-name="${h(name)}"
+    data-run="${h(runId)}" data-action="${h(actionId)}" data-attempt="${h(runId ? attempt : undefined)}">${actionId ? "Open computer and take over" : "Computer"}</button>`;
+}
 import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
 import { formatActiveStepBadge, formatActiveStepMeta, stepList, stepStats, showTrajectory } from "./trajectory.js";
 import { inspectorButton, mountInspector, refreshInspectorActivity, shareBot, toggleInspector } from "./inspector.js";
@@ -47,6 +54,10 @@ type Thread = Selection & {
   pendingOutput: Map<string, Map<number, RunOutputChange>>;
   pendingPreviewRuns: Set<string>;
   previewFrame?: number;
+  previewTimer?: ReturnType<typeof setTimeout>;
+  lastPreviewFlush: number;
+  lastRenderedPreview: Map<string, string>;
+  renderedTurns: Map<string, string>;
 };
 
 const root = $("#app");
@@ -58,6 +69,7 @@ configureEventStream("/api/events/stream");
 let inboxFeed: EventFeed | undefined;
 let inboxRefresh: ReturnType<typeof setTimeout> | undefined;
 let inboxFingerprint = "";
+let navStructureKey = "";
 const PRIVATE_ARTIFACTS_CACHE_LIMIT = 256;
 const privateArtifactsCache = new Map<string, Artifact[]>();
 let mentionRegexCache: { key: string; pattern: RegExp } | undefined;
@@ -106,9 +118,10 @@ function profileChanged(bot: Bot) {
 function signIn() {
   privateArtifactsCache.clear();
   inboxFingerprint = "";
+  navStructureKey = "";
   pendingOldEvents?.close();
   pendingOldEvents = undefined;
-  resetConnectorCatalog();
+  settingsModule?.resetConnectorCatalog();
   root.innerHTML = `<main class="sign-in"><section>${brand}
     <h1>Sign in to chat</h1>
     <p class="muted" id="key-hint">Use the Chat access key from your launcher or workspace administrator.</p>
@@ -150,8 +163,9 @@ async function start() {
     root.setAttribute("aria-busy", "false");
     return;
   }
+  navStructureKey = "";
   loadRowPreferences();
-  if (has("app-connections")) void loadConnectorCatalog().catch(() => {});
+  if (has("app-connections")) void loadSettingsModule().then(m => m.loadConnectorCatalog()).catch(() => {});
   root.innerHTML = `<div class="layout">
     <aside class="navigation" id="navigation" aria-label="Workspace navigation">
       <div class="nav-brand">${brand}
@@ -611,11 +625,17 @@ function showSnippet(id: string, value?: Snippet) {
   const shown = !last?.id || state.hidden.has(last.id) ? "" : state.edited.get(last.id) ?? last.text;
   const text = excerpt(draft ? "Draft: " + (draft.input.trim() || draft.references[0]?.name || "Quote reply") : shown);
   const label = row.querySelector<HTMLElement>(".nav-label")!;
-  if (text) label.dataset.preview = text;
-  else delete label.dataset.preview;
+  if (text) {
+    if (label.dataset.preview !== text) label.dataset.preview = text;
+  } else if ("preview" in label.dataset) {
+    delete label.dataset.preview;
+  }
   if (row.dataset.activity) return;
-  if (text) row.setAttribute("aria-description", text);
-  else row.removeAttribute("aria-description");
+  if (text) {
+    if (row.getAttribute("aria-description") !== text) row.setAttribute("aria-description", text);
+  } else if (row.hasAttribute("aria-description")) {
+    row.removeAttribute("aria-description");
+  }
 }
 
 const visibleRows = new IntersectionObserver(entries => {
@@ -640,7 +660,26 @@ function refreshSnippets() {
   }
 }
 
-function drawNav() {
+function computeNavStructureKey() {
+  const bots = overview.bots.map(b => `${b.id}\0${b.name}\0${b.hasAvatar ? 1 : 0}\0${b.profileVersion ?? 0}`).join("\x1f");
+  const groups = overview.groups.map(g => `${g.id}\0${g.name}`).join("\x1f");
+  const flags = `${has("direct-runs") ? 1 : 0}${has("group-chat") ? 1 : 0}${has("schedules") || has("webhooks") || has("connector-triggers") ? 1 : 0}:${inbox.length}`;
+  return `${flags}\x1e${bots}\x1e${groups}`;
+}
+
+function drawNav(force = true) {
+  const nextKey = computeNavStructureKey();
+  const navItems = document.querySelector<HTMLElement>("#nav-items");
+  if (!force && navItems && navItems.childElementCount > 0 && navStructureKey === nextKey) {
+    const selectedId = thread?.id;
+    for (const button of navItems.querySelectorAll<HTMLElement>('[data-cmd="select"]')) {
+      const next = button.dataset.id === selectedId ? "page" : "false";
+      if (button.getAttribute("aria-current") !== next) button.setAttribute("aria-current", next);
+    }
+    paintActivity();
+    return;
+  }
+  navStructureKey = nextKey;
   const focused = document.activeElement instanceof HTMLButtonElement && document.activeElement.closest("#navigation")
     ? document.activeElement.dataset : undefined;
   const focusedMore = document.activeElement?.classList.contains("nav-more");
@@ -721,6 +760,10 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
       cancelAnimationFrame(thread.previewFrame);
       thread.previewFrame = undefined;
     }
+    if (thread.previewTimer !== undefined) {
+      clearTimeout(thread.previewTimer);
+      thread.previewTimer = undefined;
+    }
     thread.pendingPreviewRuns.clear();
     const field = document.querySelector<HTMLTextAreaElement>("#message-text");
     if (field && !field.disabled) {
@@ -748,13 +791,13 @@ async function select(selection: Selection, history: "push" | "replace" = "repla
     refreshingRuns: new Set(), retryableHandoffs: new Set(), references: new Map(),
     pendingLinkedMessageId: selection.messageId, privateRefresh: 0,
     steps: new Map(), expandedSteps: new Set(), liveStepFetching: new Set(),
-    pendingOutput: new Map(), pendingPreviewRuns: new Set(),
+    pendingOutput: new Map(), pendingPreviewRuns: new Set(), lastPreviewFlush: 0, lastRenderedPreview: new Map(), renderedTurns: new Map(),
   };
   marked.delete(current.id);
   thread = current;
   const mobileSelection = $(".layout").classList.contains("nav-open");
   setNavigationOpen(false);
-  drawNav();
+  drawNav(false);
   drawWorkspace(current);
   if (mobileSelection) document.querySelector<HTMLButtonElement>(".mobile-nav")?.focus({ preventScroll: true });
   $("#chat-log").innerHTML = `<div class="empty">Loading conversation…</div>`;
@@ -975,7 +1018,14 @@ function drawWorkspace(current: Thread) {
   }
   const chatLog = $("#chat-log");
   const jumpButton = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
-  chatLog.addEventListener("scroll", updateJumpToBottom, { passive: true });
+  let jumpScrollFrame: number | undefined;
+  chatLog.addEventListener("scroll", () => {
+    if (jumpScrollFrame !== undefined) return;
+    jumpScrollFrame = requestAnimationFrame(() => {
+      jumpScrollFrame = undefined;
+      updateJumpToBottom();
+    });
+  }, { passive: true });
   if (jumpButton) {
     jumpButton.onclick = () => {
       chatLog.scrollTo({ top: chatLog.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -1179,33 +1229,47 @@ function updateSendButton(current: Thread) {
   const field = $<HTMLTextAreaElement>("#message-text", composer);
   const send = $<HTMLButtonElement>("#send-message", composer);
   const steer = $<HTMLButtonElement>("#steer-message", composer);
-  const targets = [...current.runs.values()].filter(run => !isDone(run.state) && !run.triggerSource
-    && (!current.mentions.size || current.mentions.has(run.botId)));
-  const active = targets.length > 0;
+  let active = false;
+  let hasHarnessTarget = false;
+  for (const run of current.runs.values()) {
+    if (!isDone(run.state) && !run.triggerSource && (!current.mentions.size || current.mentions.has(run.botId))) {
+      active = true;
+      if (harnessOf(run.botId)) hasHarnessTarget = true;
+    }
+  }
   const label = $("span", send);
   const stop = $<HTMLButtonElement>("#stop-message", composer);
-  const empty = !field.value.trim() && !current.references.size && !current.quote && !current.handoff;
+  const trimmed = field.value.trim();
+  const empty = !trimmed && !current.references.size && !current.quote && !current.handoff;
   const target = empty && !field.disabled ? composerStopTarget(current) : undefined;
-  stop.hidden = !target;
+  const stopHidden = !target;
+  if (stop.hidden !== stopHidden) stop.hidden = stopHidden;
   if (target) {
-    stop.dataset.id = target.id;
-    stop.dataset.attempt = String(runAttempt(target));
+    if (stop.dataset.id !== target.id) stop.dataset.id = target.id;
+    const attemptStr = String(runAttempt(target));
+    if (stop.dataset.attempt !== attemptStr) stop.dataset.attempt = attemptStr;
   }
-  send.hidden = !!target;
-  composer.classList.toggle("compact", !active || !!target);
-  label.classList.toggle("sr-only", !active);
-  send.title = active ? "Send follow-up" : "Send";
+  const sendHidden = !!target;
+  if (send.hidden !== sendHidden) send.hidden = sendHidden;
+  const compact = !active || !!target;
+  if (composer.classList.contains("compact") !== compact) composer.classList.toggle("compact", compact);
+  const srOnly = !active;
+  if (label.classList.contains("sr-only") !== srOnly) label.classList.toggle("sr-only", srOnly);
   const action = active ? "Send follow-up" : "Send";
+  if (send.title !== action) send.title = action;
   if (label.textContent !== action) label.textContent = action;
-  steer.hidden = !active || targets.some(run => harnessOf(run.botId)) || !has("run-steering") || !has("message-quotes") || !!current.quote
+  const steerBaseHidden = !active || hasHarnessTarget || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
-  const placeholder = steer.hidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
+  const placeholder = steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
     : singleGroupSpeaker(current) ? "Enter to steer · @ another Bot to switch" : "Steer this task or send a follow-up";
   if (field.placeholder !== placeholder) field.placeholder = placeholder;
-  send.disabled = field.disabled
-    || composer.getAttribute("aria-busy") === "true" || (!field.value.trim() && !current.references.size);
-  if (target) steer.hidden = true;
-  steer.disabled = steer.hidden || send.disabled || field.value.trim().length > 2000;
+  const sendDisabled = field.disabled
+    || composer.getAttribute("aria-busy") === "true" || (!trimmed && !current.references.size);
+  if (send.disabled !== sendDisabled) send.disabled = sendDisabled;
+  const steerHidden = target ? true : steerBaseHidden;
+  if (steer.hidden !== steerHidden) steer.hidden = steerHidden;
+  const steerDisabled = steerHidden || sendDisabled || trimmed.length > 2000;
+  if (steer.disabled !== steerDisabled) steer.disabled = steerDisabled;
 }
 
 function drawReferences(current: Thread) {
@@ -1873,10 +1937,16 @@ function outputPreview(run: Run, botName?: string) {
     <div class="message-text markdown" data-stream-output>${renderMarkdown(run.outputPreview ?? "")}</div></div>`;
 }
 
+const STREAM_PREVIEW_MIN_INTERVAL_MS = 40;
+
 function flushOutputPreviews(current: Thread) {
   if (current.previewFrame !== undefined) {
     cancelAnimationFrame(current.previewFrame);
     current.previewFrame = undefined;
+  }
+  if (current.previewTimer !== undefined) {
+    clearTimeout(current.previewTimer);
+    current.previewTimer = undefined;
   }
   if (thread !== current || !current.pendingPreviewRuns.size) return;
   const ids = [...current.pendingPreviewRuns];
@@ -1888,26 +1958,31 @@ function flushOutputPreviews(current: Thread) {
   for (const id of ids) {
     const run = current.runs.get(id);
     if (!run) continue;
+    const raw = run.outputPreview ?? "";
     const previews = log.querySelectorAll<HTMLElement>(`[data-stream-preview="${CSS.escape(id)}"]`);
     if (!previews.length) {
       drawLog(current);
       return;
     }
+    if (current.lastRenderedPreview.get(id) === raw) continue;
     for (const preview of previews) {
       const text = preview.querySelector<HTMLElement>("[data-stream-output]");
       if (text) {
         text.innerHTML = renderMarkdown(run.outputPreview ?? "");
         if (current.kind === "group") highlightMentions(text, current.members);
       }
-      preview.hidden = !run.outputPreview;
+      const nextHidden = !raw;
+      if (preview.hidden !== nextHidden) preview.hidden = nextHidden;
     }
+    current.lastRenderedPreview.set(id, raw);
     updated = true;
   }
+  current.lastPreviewFlush = performance.now();
   if (!updated) return;
   if (nearBottom) {
     log.scrollTop = log.scrollHeight;
     const button = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
-    if (button) button.hidden = true;
+    if (button && !button.hidden) button.hidden = true;
   } else {
     updateJumpToBottom();
   }
@@ -1921,11 +1996,21 @@ function updateOutputPreview(current: Thread, run: Run) {
     flushOutputPreviews(current);
     return;
   }
-  if (current.previewFrame === undefined) {
+  if (current.previewFrame !== undefined || current.previewTimer !== undefined) return;
+  const elapsed = performance.now() - current.lastPreviewFlush;
+  const scheduleFrame = () => {
     current.previewFrame = requestAnimationFrame(() => {
       current.previewFrame = undefined;
       flushOutputPreviews(current);
     });
+  };
+  if (elapsed >= STREAM_PREVIEW_MIN_INTERVAL_MS) {
+    scheduleFrame();
+  } else {
+    current.previewTimer = setTimeout(() => {
+      current.previewTimer = undefined;
+      if (thread === current && current.pendingPreviewRuns.size) scheduleFrame();
+    }, STREAM_PREVIEW_MIN_INTERVAL_MS - elapsed);
   }
 }
 
@@ -1934,8 +2019,11 @@ function updateJumpToBottom() {
   const button = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
   if (!log || !button) return;
   const distance = log.scrollHeight - log.scrollTop - log.clientHeight;
-  if (distance > 180) button.hidden = false;
-  else if (distance < 90) button.hidden = true;
+  if (distance > 180) {
+    if (button.hidden) button.hidden = false;
+  } else if (distance < 90) {
+    if (!button.hidden) button.hidden = true;
+  }
 }
 
 /** Drops registry entries whose Copy buttons are no longer rendered. */
@@ -2022,7 +2110,12 @@ function drawLog(current: Thread, forceScroll = false) {
     cancelAnimationFrame(current.previewFrame);
     current.previewFrame = undefined;
   }
+  if (current.previewTimer !== undefined) {
+    clearTimeout(current.previewTimer);
+    current.previewTimer = undefined;
+  }
   current.pendingPreviewRuns.clear();
+  current.lastRenderedPreview.clear();
   updateSendButton(current);
   previewThread(current);
   for (const run of current.runs.values()) trackRun(run);
@@ -2053,15 +2146,74 @@ function drawLog(current: Thread, forceScroll = false) {
   const openMenuState = captureOpenMessageMenu(log, focused);
   const expandedSources = new Set([...log.querySelectorAll<HTMLDetailsElement>("details[data-sources][open]")]
     .map(node => node.dataset.sources));
-  const recent = current.kind === "bot" ? renderPrivate(current) : renderGroup(current);
+  const privateEntries = current.kind === "bot" ? renderPrivateEntries(current) : undefined;
   const located = current.located ? [current.located.source, current.located.reply]
     .filter((message): message is GroupMessage => !!message && !current.messages.has(message.id)) : [];
   const context = located.length ? `<section aria-label="Earlier task message">
     <div class="actions"><span class="muted">Found an earlier task message</span>
       <button type="button" data-cmd="clear-located">Back to latest messages</button></div>
     ${renderGroup(current, located)}</section>` : "";
-  log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
+  const existingInner = log.firstElementChild?.classList.contains("log-inner") ? log.firstElementChild as HTMLElement : null;
+  const canPatchPrivate = !!(privateEntries && privateEntries.length > 0 && !context && existingInner
+    && existingInner.querySelector(":scope > article.turn[data-run-anchor]"));
+  if (canPatchPrivate && privateEntries && existingInner) {
+    let olderBtn = existingInner.querySelector<HTMLButtonElement>(":scope > button.older");
+    if (current.before) {
+      if (!olderBtn) {
+        olderBtn = document.createElement("button");
+        olderBtn.className = "older";
+        olderBtn.type = "button";
+        olderBtn.dataset.cmd = "older";
+        olderBtn.textContent = "Load earlier messages";
+        existingInner.prepend(olderBtn);
+      }
+    } else if (olderBtn) {
+      olderBtn.remove();
+      olderBtn = null;
+    }
+    const existingNodes = new Map<string, HTMLElement>();
+    for (const child of [...existingInner.children]) {
+      if (child === olderBtn) continue;
+      const anchorKey = (child as HTMLElement).dataset?.runAnchor;
+      if (anchorKey) existingNodes.set(anchorKey, child as HTMLElement);
+      else child.remove();
+    }
+    const nextKeys = new Set(privateEntries.map((entry) => entry.key));
+    for (const [key, node] of existingNodes) {
+      if (!nextKeys.has(key)) {
+        node.remove();
+        existingNodes.delete(key);
+        current.renderedTurns.delete(key);
+      }
+    }
+    const tpl = document.createElement("template");
+    let cursor: ChildNode | null = olderBtn ? olderBtn.nextSibling : existingInner.firstChild;
+    for (const { key, html } of privateEntries) {
+      const prevNode = existingNodes.get(key);
+      let node: HTMLElement;
+      if (prevNode && current.renderedTurns.get(key) === html) {
+        node = prevNode;
+      } else {
+        tpl.innerHTML = html;
+        node = tpl.content.firstElementChild as HTMLElement;
+        current.renderedTurns.set(key, html);
+        if (prevNode) {
+          prevNode.replaceWith(node);
+          if (cursor === prevNode) cursor = node;
+        }
+      }
+      if (node !== cursor) existingInner.insertBefore(node, cursor);
+      cursor = node.nextSibling;
+    }
+  } else {
+    current.renderedTurns.clear();
+    const recent = privateEntries ? privateEntries.map((entry) => {
+      current.renderedTurns.set(entry.key, entry.html);
+      return entry.html;
+    }).join("") : renderGroup(current);
+    log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
     ${recent || conversationStarters(current)}</div>`;
+  }
   if (current.kind === "group") {
     placeGroupProgress(log, current);
     highlightMentions(log, current.members);
@@ -2170,7 +2322,7 @@ function artifactsNeedCard(current: Thread, run: Run, files: readonly ArtifactRe
   return current.artifacts.get(run.id)?.some(file => !files.some(f => f.id === file.id));
 }
 
-function renderPrivate(current: Thread) {
+function renderPrivateEntries(current: Thread): { key: string; html: string }[] {
   const replies = new Map([...current.messages.values()].filter(({ runId }) => runId).map((message) => [message.runId, message]));
   const sources = new Set(current.source.values());
   const updates = new Map<string, (Message | GroupMessage)[]>();
@@ -2189,7 +2341,7 @@ function renderPrivate(current: Thread) {
     const instructions = (source && updates.get(source.id)) ?? [];
     const ownSource = !source || source.authorKind === "user";
     const replySteps = has("run-trajectory") && run.state === "succeeded" && !artifactsNeedCard(current, run, replyFiles);
-    return `<article class="turn" data-run-anchor="${h(run.id)}" tabindex="-1">
+    const html = `<article class="turn" data-run-anchor="${h(run.id)}" tabindex="-1">
       ${isHidden(source) ? "" : `<div class="line own"><div ${messageAnchor(source)}>
         ${run.triggerSource ? `<div class="byline">${h(automationLabel(run))}</div>` : ""}
         ${renderQuote(current, source?.replyTo)}
@@ -2210,7 +2362,8 @@ function renderPrivate(current: Thread) {
           ${sources.map(file => fileLink(file, has("run-input-artifacts"))).join("")}</details>` : ""}
         ${runCard(current, run, true, replyFiles)}
       </div></div></article>`;
-  }).join("");
+    return { key: run.id, html };
+  });
 }
 
 // Move live cards only after rendering them with the original requester's controls.
@@ -2361,9 +2514,13 @@ function runFailure(run: Run) {
   return prefix + failure(run.error!, run.lastModelFailure);
 }
 
-function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
+async function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
   const bot = kind === "bot";
   const harnesses = bot && overview.localHarnesses;
+  const [{ toolTitle }, harnessMod] = await Promise.all([
+    bot ? loadSettingsModule() : Promise.resolve({ toolTitle: (t: string) => t }),
+    harnesses ? import("./harness-check.js") : Promise.resolve(undefined),
+  ]);
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
     <label>Name<input name="name" required maxlength="100" autocomplete="off" placeholder="${bot ? "Research assistant" : "Project team"}"></label>
     ${harnesses ? `<label>Runtime<select name="runtime" aria-label="Runtime">
@@ -2445,7 +2602,7 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
     const runtime = $<HTMLSelectElement>("[name=runtime]", form);
     const picker = $<HTMLSelectElement>("[name=harnessId]", form);
     const capture = form.querySelector<HTMLInputElement>("[name=personalCapture]");
-    const check = harnessChecks(form, picker);
+    const check = harnessMod!.harnessChecks(form, picker);
     const localTools = $<HTMLDetailsElement>("[data-local-tools]", form);
     picker.addEventListener("change", () => {
       const names = harnesses.find(item => item.id === picker.value)?.tools ?? [];
@@ -2747,9 +2904,9 @@ async function perform(button: HTMLButtonElement) {
   if (current && MESSAGE_ACTION_COMMANDS.has(cmd ?? "")) return messageAction(cmd!, current, id, button);
   switch (cmd) {
     case "reload": return start();
-    case "vault-logins": if (has("vault-logins")) return vaultLogins(ownedBots()); break;
+    case "vault-logins": if (has("vault-logins")) return (await import("./vault.js")).vaultLogins(ownedBots()); break;
     case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"), has("vault-logins"));
-    case "permissions": return permissions(ownedBots());
+    case "permissions": return (await import("./permissions.js")).permissions(ownedBots());
     case "navigation": {
       const open = !$(".layout").classList.contains("nav-open");
       setNavigationOpen(open, !open);
@@ -2771,7 +2928,7 @@ async function perform(button: HTMLButtonElement) {
       drafts.clear();
       pendingDispatches.clear();
       pendingBotCreations.clear();
-      clearSteeringSubmissions();
+      steeringModule?.clearSteeringSubmissions();
       return signIn();
     case "select": return select(button.dataset.kind === "group" ? { kind: "group", id }
       : { kind: "bot", id, conversationId: rowDraft(id)?.[0] ?? snippets.get(id)?.conversationId }, "push");
@@ -2815,7 +2972,7 @@ async function perform(button: HTMLButtonElement) {
         if (thread === current) { pruneMentions(current); drawHeader(current); drawMentions(current); showMembers(current); }
       }
       break;
-    case "bot-settings": if (current?.kind === "bot") return botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user,
+    case "bot-settings": if (current?.kind === "bot") return (await loadSettingsModule()).botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user,
       profileChanged, overview.bots, canOpenApps(), overview.groups, undefined, undefined, undefined,
       has("private-chat-archive") && ownedBots().some(b => b.id === current.id) ? () => archivePrivateChat(current.id) : undefined); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
@@ -2859,7 +3016,7 @@ async function perform(button: HTMLButtonElement) {
         $("#message-text").focus();
       }
       break;
-    case "usage": return showModelUsage(overview.bots, has("schedules"));
+    case "usage": return (await import("./usage.js")).showModelUsage(overview.bots, has("schedules"));
     case "trajectory": return showTrajectory({
       conversationId: current?.conversationId,
       groupId: current?.kind === "group" ? current.id : undefined,
@@ -2903,7 +3060,7 @@ async function perform(button: HTMLButtonElement) {
       focusRunId: id,
       botNameOf: nameOf,
     });
-    case "automations": return automations(ownedBots(), overview.groups, overview.features, automationActions(), undefined, undefined, current?.kind === "bot" ? current.id : undefined);
+    case "automations": return (await import("./automation-settings.js")).automations(ownedBots(), overview.groups, overview.features, automationActions(), undefined, undefined, current?.kind === "bot" ? current.id : undefined);
     case "connections": {
       const dialog = $<HTMLDialogElement>("#sheet");
       const settings = button.closest<HTMLElement>("[data-bot-settings]");
@@ -2913,7 +3070,7 @@ async function perform(button: HTMLButtonElement) {
       const bots = ownedBots();
       const group = current?.kind === "group" ? groups.find(group => group.id === current.id) : undefined;
       const member = group && bots.find(bot => current?.members.some(m => m.kind === "bot" && m.id === bot.id));
-      connections(bots, groups, current?.kind === "bot" ? current.id : member?.id,
+      (await loadSettingsModule()).connections(bots, groups, current?.kind === "bot" ? current.id : member?.id,
         has("app-connections"), overview.projectKeySetup, button.dataset.requestApp && id ? {
           toolkit: button.dataset.requestApp, resume: () => resolveAction(id, "answer", "Connected"),
         } : undefined, group?.id);
@@ -2962,7 +3119,7 @@ async function perform(button: HTMLButtonElement) {
       }
       break;
     }
-    case "desktop": return openDesktop({
+    case "desktop": return (await import("@hyperbot/local-app/desktop")).openDesktop({
       inspect: current?.kind === "bot" && current.id === id ? () => {
         if (thread !== current) return;
         const field = $<HTMLTextAreaElement>("#message-text");
@@ -2977,7 +3134,7 @@ async function perform(button: HTMLButtonElement) {
       botId: id, name: button.dataset.name ?? nameOf(id), runId: button.dataset.run || undefined, actionId: button.dataset.action || undefined,
       expectedAttempt: button.dataset.attempt ? Number(button.dataset.attempt) : undefined,
     }, () => void refreshInbox());
-    case "gmail-search": return reviewGmail(id, button.dataset.query ?? "", refreshActions);
+    case "gmail-search": return (await import("./gmail.js")).reviewGmail(id, button.dataset.query ?? "", refreshActions);
     case "save-rule": {
       const { bot, fingerprint, effect } = button.dataset;
       if (!bot || !fingerprint || !effect) return;
@@ -2987,7 +3144,7 @@ async function perform(button: HTMLButtonElement) {
       return;
     }
     case "resolve": return resolveAction(id, button.dataset.decision ?? "", button.dataset.answer);
-    case "steer": return addRunInstruction(id, overview.user.id);
+    case "steer": return (await loadSteeringModule()).addRunInstruction(id, overview.user.id);
     case "edit-queued":
     case "remove-queued":
     case "cancel": {
