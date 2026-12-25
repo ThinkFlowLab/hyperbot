@@ -1,3 +1,4 @@
+import { confirmDialog } from "./confirm.js";
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
@@ -23,8 +24,10 @@ function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersion">) {
   return bot?.hasAvatar ? `/api/bots/${segment(bot.id)}/avatar?v=${bot.profileVersion ?? 1}` : undefined;
 }
 function desktopButton(botId: string, name: string, runId?: string, actionId?: string, attempt?: number) {
+  const label = actionId ? "Open computer and take over" : "Computer";
   return `<button type="button" data-cmd="desktop" data-id="${h(botId)}" data-name="${h(name)}"
-    data-run="${h(runId)}" data-action="${h(actionId)}" data-attempt="${h(runId ? attempt : undefined)}">${actionId ? "Open computer and take over" : "Computer"}</button>`;
+    data-run="${h(runId)}" data-action="${h(actionId)}" data-attempt="${h(runId ? attempt : undefined)}"
+    title="${label}" aria-label="${label}">${actionId ? label : `${navIcon("M3 5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5z M8 20h8 M12 16v4")}<span class="ctrl-label">Computer</span>`}</button>`;
 }
 import { chatRouteHash, messageActions, parseChatRoute } from "./message-actions.js";
 import { formatActiveStepBadge, formatActiveStepMeta, stepList, stepStats, showTrajectory } from "./trajectory.js";
@@ -125,7 +128,8 @@ const handoffEndedEarly = (run?: Run) => !!run?.parentRunId && (run.state === "f
 const runAttempt = (run?: Pick<Run, "attempt">) => run?.attempt ?? 0;
 
 function threadAvatar(current: Thread) {
-  const image = current.kind === "bot" ? botAvatarUrl(overview.bots.find(({ id }) => id === current.id)) : undefined;
+  if (current.kind === "group") return groupIcon(current.id, current.name);
+  const image = botAvatarUrl(overview.bots.find(({ id }) => id === current.id));
   return avatar(current.name, current.kind, image);
 }
 
@@ -215,10 +219,13 @@ async function start() {
         <button class="icon-button drawer-close" type="button" aria-label="Close menu" data-cmd="navigation">×</button></div>
       <div class="nav-body" id="nav-items"></div>
       <div class="nav-utilities" id="nav-utilities"></div>
-      <div class="profile"><button type="button" class="nav-item" data-cmd="preferences" aria-haspopup="dialog"
-        aria-label="Chat settings" title="${h(overview.user.name)}">${avatar(overview.user.name, "user")}<span>Chat settings</span>
-        ${navIcon('M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M10 3h4l.7 2.4 2 .9 2.3-1.1 2 3.5-2 1.8v3l2 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 2-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z')}</button>
-        <button class="icon-button" type="button" aria-label="Sign out" data-cmd="sign-out">${navIcon('M10 4H4v16h6 M9 12h12m-5-5 5 5-5 5')}</button></div>
+      <div class="profile">
+        <div class="profile-user" title="${h(overview.user.name)}">${avatar(overview.user.name, "user")}<span class="profile-name">${h(overview.user.name)}</span></div>
+        <div class="profile-actions">
+          <button class="icon-button" type="button" data-cmd="preferences" aria-haspopup="dialog" aria-label="Chat settings" title="Chat settings">${navIcon('M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M10 3h4l.7 2.4 2 .9 2.3-1.1 2 3.5-2 1.8v3l2 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 2-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z')}</button>
+          <button class="icon-button" type="button" aria-label="Sign out" title="Sign out" data-cmd="sign-out">${navIcon('M10 4H4v16h6 M9 12h12m-5-5 5 5-5 5')}</button>
+        </div>
+      </div>
     </aside>
     <button type="button" class="nav-backdrop" data-cmd="navigation" aria-label="Close navigation" tabindex="-1"></button>
     <main id="workspace" aria-label="Chat"></main>
@@ -434,7 +441,12 @@ async function archivePrivateChat(id: string, chat?: string): Promise<boolean> {
   const prompt = chat
     ? `Delete the open conversation with ${owner.name}? This archives the chat and discards its drafts. Stored runs, files and saved memories remain. There is no restore button.`
     : `Delete the Bot and all private conversations for ${owner.name}? Active tasks will be stopped, automations disabled, and the Bot removed from groups. Stored runs, files and saved memories remain. There is no restore button.`;
-  if (!window.confirm(prompt)) return false;
+  if (!(await confirmDialog({
+    title: chat ? "Delete conversation" : "Delete Bot",
+    body: prompt,
+    confirmLabel: chat ? "Delete conversation" : "Delete Bot",
+    danger: true,
+  }))) return false;
   const user = overview.user.id;
   try {
     await api(chat ? "/api/conversations/" + segment(chat) : "/api/bots/" + segment(id), undefined, "DELETE");
@@ -485,7 +497,12 @@ async function archivePrivateChat(id: string, chat?: string): Promise<boolean> {
 async function disbandGroup(id: string): Promise<boolean> {
   const group = has("group-disband") && overview.groups.find(g => g.id === id && g.ownerId === overview.user.id);
   if (!group) return false;
-  if (!window.confirm(`Disband the group "${group.name}"? Active group tasks will be stopped and group automations disabled. Member Bots stay intact. There is no restore button.`)) return false;
+  if (!(await confirmDialog({
+    title: "Disband group",
+    body: `Disband the group "${group.name}"? Active group tasks will be stopped and group automations disabled. Member Bots stay intact. There is no restore button.`,
+    confirmLabel: "Disband group",
+    danger: true,
+  }))) return false;
   const user = overview.user.id;
   try {
     await api("/api/groups/" + segment(id), undefined, "DELETE");
@@ -543,10 +560,10 @@ navigationMenu(row => {
     { label: "Move to new section", run: () => moveRow(id) },
     ...(pref?.section ? [{ label: "Remove from section", run: () => updateRow(id, { section: "" }) }] : []),
     { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
-    ...(owner && conversationId ? [{ label: "Delete conversation", run: () => void archivePrivateChat(id, conversationId) }] : []),
-    ...(owner ? [{ label: "Delete Bot", run: () => void archivePrivateChat(id) }] : []),
-    ...(groupOwner ? [{ label: "Disband group", run: () => void disbandGroup(id) }] : []),
     { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
+    ...(owner && conversationId ? [{ label: "Delete conversation", danger: true, run: () => void archivePrivateChat(id, conversationId) }] : []),
+    ...(owner ? [{ label: "Delete Bot", danger: true, run: () => void archivePrivateChat(id) }] : []),
+    ...(groupOwner ? [{ label: "Disband group", danger: true, run: () => void disbandGroup(id) }] : []),
   ];
 });
 
@@ -656,6 +673,10 @@ function updateFaces(id: string, members: GroupMember[]) {
   groupFaces.set(id, members.slice(0, 4));
   const icon = document.querySelector<HTMLElement>(`#nav-items [data-cmd="select"][data-id="${CSS.escape(id)}"] > .avatar`);
   if (icon) icon.outerHTML = groupIcon(id, group.name);
+  if (thread?.kind === "group" && thread.id === id) {
+    const headIcon = document.querySelector<HTMLElement>(".workspace-name > .avatar");
+    if (headIcon) headIcon.outerHTML = groupIcon(id, group.name);
+  }
 }
 
 type Snippet = { id?: string; text: string; conversationId?: string };
@@ -1215,15 +1236,16 @@ function drawHeader(current: Thread) {
   const memberCount = current.members.length ? ` · ${current.members.length}` : "";
   const markup = current.kind === "group"
     ? `<button type="button" data-cmd="group-files" title="Group files" aria-label="Group files">
-        ${navIcon("M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z")}<span>Files</span></button>
+        ${navIcon("M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z")}<span class="ctrl-label">Files</span></button>
       <button type="button" data-cmd="members" title="Members" aria-label="Members${memberCount}">
         ${navIcon("M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1 M16 4.5a3.7 3.7 0 0 1 0 7 M18 14.5a5 5 0 0 1 4 5V20")}
-        <span>Members${memberCount}</span></button>`
+        <span class="ctrl-label">Members</span>${current.members.length ? `<span class="ctrl-count">${current.members.length}</span>` : ""}</button>`
     : `${history ? `<select id="conversation-picker" aria-label="Private chat history">${history}</select>` : ""}
-      <button type="button" data-cmd="new-conversation"${current.conversationId ? "" : " disabled"}>New conversation</button>
+      <button type="button" data-cmd="new-conversation" title="New conversation" aria-label="New conversation"${current.conversationId ? "" : " disabled"}>
+        ${navIcon("M12 5v14 M5 12h14")}<span class="ctrl-label">New chat</span></button>
       ${!shared && !harnessOf(current.id) && has("bot-computer") ? desktopButton(current.id, current.name) : ""}
-      ${shared ? '<span class="status">Shared Bot</span>' : '<button type="button" data-cmd="bot-settings">Settings</button>'}
-      ${!shared && has("workspace-admin") ? '<button type="button" data-share-bot>Share</button>' : ""}
+      ${shared ? '<span class="status">Shared Bot</span>' : `<button type="button" data-cmd="bot-settings" title="Settings" aria-label="Settings">${navIcon("M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M10 3h4l.7 2.4 2 .9 2.3-1.1 2 3.5-2 1.8v3l2 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 2-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z")}<span class="ctrl-label">Settings</span></button>`}
+      ${!shared && has("workspace-admin") ? `<button type="button" data-share-bot title="Share" aria-label="Share">${navIcon("M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7 M16 6l-4-4-4 4 M12 2v13")}<span class="ctrl-label">Share</span></button>` : ""}
       ${inspectorButton(!!shared)}`;
   if (workspaceHeaders.get(node) === markup) return;
   workspaceHeaders.set(node, markup);
@@ -2902,8 +2924,8 @@ function showMembers(current: Thread) {
       ${remaining.length ? `<form id="add-bot" class="inline-form"><label>Add Bot<select name="memberId" required>
         ${choiceOptions(remaining, '<option value="">Select a Bot</option>')}</select></label><button type="submit">Add</button></form>` : ""}
       <form id="add-human" class="inline-form"><label>Person or service principal ID<input name="memberId" required maxlength="64" autocomplete="off"></label><button type="submit">Add</button></form></section>` : ""}
-    ${owner && has("group-disband") ? `<section class="settings-section panel-section"><h3>Disband group</h3>
-      <p class="panel-empty">Disband this group chat for all members. Active group tasks will be stopped and group automations disabled. Member Bots stay intact.</p>
+    ${owner && has("group-disband") ? `<section class="settings-section panel-section danger-zone"><h3>Disband group</h3>
+      <p class="muted">Disband this group chat for all members. Active group tasks will be stopped and group automations disabled. Member Bots stay intact.</p>
       <div class="panel-actions"><button type="button" class="danger" id="disband-group">Disband group</button></div></section>` : ""}
   </div>`);
   const path = `/api/groups/${segment(current.id)}/members`;
@@ -3359,7 +3381,11 @@ async function perform(button: HTMLButtonElement) {
     case "save-rule": {
       const { bot, fingerprint, effect } = button.dataset;
       if (!bot || !fingerprint || !effect) return;
-      if (effect === "never_ask" && !window.confirm("Allow future matching calls without asking? The current request stays pending.")) return;
+      if (effect === "never_ask" && !(await confirmDialog({
+        title: "Allow without asking",
+        body: "Allow future matching calls without asking? The current request stays pending.",
+        confirmLabel: "Allow without asking",
+      }))) return;
       await api("/api/bots/" + segment(bot) + "/approval-rules", { actionId: id, fingerprint, effect });
       notice("Rule saved in Permissions. Decide this request separately.");
       return;
@@ -3706,16 +3732,7 @@ async function openLinkedMessage(current: Thread, id: string) {
 }
 
 function confirmSheet(title: string, body: string, confirmLabel: string, danger = false) {
-  return new Promise<boolean>((resolve) => {
-    const dialog = controls(title, '<div class="sheet-body message-confirm"><p>' + h(body) + '</p>'
-      + '<div class="actions"><button type="button" data-confirm class="' + (danger ? "danger" : "primary") + '">' + h(confirmLabel) + '</button>'
-      + '<button type="button" data-cancel>Cancel</button></div></div>');
-    let result = false;
-    dialog.querySelector("[data-confirm]")!.addEventListener("click", () => { result = true; dialog.close(); });
-    dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => resolve(result), { once: true });
-    dialog.querySelector<HTMLButtonElement>("[data-cancel]")!.focus();
-  });
+  return confirmDialog({ title, body, confirmLabel, danger });
 }
 
 function editSheet(text: string) {

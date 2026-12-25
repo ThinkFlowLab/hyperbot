@@ -29,8 +29,13 @@ export function bindPanelTabs(view: HTMLElement, initial?: string, onSelect?: (i
   for (const [index, button] of buttons.entries()) {
     button.onclick = () => select(button);
     button.onkeydown = (event) => {
-      const target = { ArrowLeft: (index + buttons.length - 1) % buttons.length, ArrowRight: (index + 1) % buttons.length,
-        Home: 0, End: buttons.length - 1 }[event.key];
+      const target = {
+        ArrowLeft: (index + buttons.length - 1) % buttons.length,
+        ArrowUp: (index + buttons.length - 1) % buttons.length,
+        ArrowRight: (index + 1) % buttons.length,
+        ArrowDown: (index + 1) % buttons.length,
+        Home: 0, End: buttons.length - 1,
+      }[event.key];
       if (target === undefined) return;
       event.preventDefault();
       select(buttons[target]);

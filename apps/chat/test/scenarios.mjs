@@ -1313,12 +1313,12 @@ scenario("98-archive-private", "Deletion confirms the selected target and preser
   const action = name => page.getByRole("menuitem", { name, exact: true });
   const choose = async (target, item, confirm) => {
     await button(page, target).click({ button: "right" });
-    const dialog = page.waitForEvent("dialog");
-    const click = action(item).click();
-    const prompt = await dialog;
-    assert(prompt.message().includes(target));
-    if (confirm) await prompt.accept(); else await prompt.dismiss();
-    await click;
+    await action(item).click();
+    const prompt = page.locator("#confirm-dialog");
+    await prompt.waitFor();
+    assert((await prompt.innerText()).includes(target));
+    await prompt.locator(confirm ? "[data-confirm]" : "[data-cancel]").click();
+    await prompt.waitFor({ state: "hidden" });
   };
   await message(page).fill("Keep this draft");
   await select(page, "Quill");
@@ -1356,11 +1356,11 @@ scenario("100-delete-bot-and-disband-group", "Settings can delete a grouped Bot 
   const settingsDialog = dialog(page, "Quill settings");
   await settingsDialog.waitFor();
   const clickConfirm = async (scope, label, accept) => {
-    const prompt = page.waitForEvent("dialog");
-    const click = button(scope, label).click();
-    const alert = await prompt;
-    if (accept) await alert.accept(); else await alert.dismiss();
-    await click;
+    await button(scope, label).click();
+    const prompt = page.locator("#confirm-dialog");
+    await prompt.waitFor();
+    await prompt.locator(accept ? "[data-confirm]" : "[data-cancel]").click();
+    await prompt.waitFor({ state: "hidden" });
   };
   await clickConfirm(settingsDialog, "Delete Bot", false);
   assert(await settingsDialog.isVisible());
@@ -1387,10 +1387,11 @@ scenario("100-delete-bot-and-disband-group", "Settings can delete a grouped Bot 
   await page.reload();
   await button(page, "Temp room").waitFor();
   await button(page, "Temp room").click({ button: "right" });
-  const menuPrompt = page.waitForEvent("dialog");
-  const menuClick = page.getByRole("menuitem", { name: "Disband group", exact: true }).click();
-  await (await menuPrompt).accept();
-  await menuClick;
+  await page.getByRole("menuitem", { name: "Disband group", exact: true }).click();
+  const menuPrompt = page.locator("#confirm-dialog");
+  await menuPrompt.waitFor();
+  await menuPrompt.locator("[data-confirm]").click();
+  await menuPrompt.waitFor({ state: "hidden" });
   await button(page, "Temp room").waitFor({ state: "detached" });
   assert.deepEqual((await sdk.listBots()).map(b => b.name), ["Atlas"]);
   assert.deepEqual(await sdk.listGroups(), []);
@@ -1412,7 +1413,7 @@ scenario("92-conversation-menu", "Sidebar actions preserve selection and support
   assert.equal(await page.title(), "(1) Hyperbot");
   await atlas.press("Shift+F10");
   await page.keyboard.press("ArrowUp");
-  assert(await action("New window").evaluate(node => document.activeElement === node));
+  assert(await action("Delete Bot").evaluate(node => document.activeElement === node && node.classList.contains("danger")));
   await page.keyboard.press("Escape");
   await page.locator('#nav-items [data-cmd="select"][aria-label="Atlas"]:focus').waitFor();
   await button(page, "Actions for Atlas").click();
