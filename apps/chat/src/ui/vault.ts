@@ -1,3 +1,4 @@
+import { confirmDialog } from "./confirm.js";
 import type { Bot, VaultMetadata } from "@hyperbot/contracts";
 import { api, choiceOptions, controls, h, submitted } from "@hyperbot/local-app/view";
 
@@ -22,11 +23,11 @@ export async function vaultLogins(bots: Bot[]) {
         <form data-action="rotate">${password}<button type="submit">Replace password</button></form>
         ${bots.some(bot => bot.id !== entry.botId) ? `<form data-action="bind">${choose(entry.botId)}<button type="submit">Assign Bot</button></form>` : ""}
         <form data-action="delete"><button type="submit">Delete login</button></form></section>`).join("")}`;
-    for (const form of root.querySelectorAll("form")) form.onsubmit = event => {
+    for (const form of root.querySelectorAll("form")) form.onsubmit = async event => {
       event.preventDefault();
       const entry = entries[Number(form.closest<HTMLElement>("[data-entry]")?.dataset.entry)];
       const action = form.dataset.action;
-      if (action === "delete" && !confirm("Delete login " + entry!.label + "?")) return;
+      if (action === "delete" && !(await confirmDialog({ title: "Delete login", body: "Delete login " + entry!.label + "?", confirmLabel: "Delete login", danger: true }))) return;
       const fields = Object.fromEntries(new FormData(form));
       if (!fields.username) delete fields.username;
       form.reset();

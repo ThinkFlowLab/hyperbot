@@ -43,11 +43,17 @@ test("private settings grant one saved location and isolate shared preferences",
   await panel.getByText("Saved location", { exact: true }).waitFor();
   assert(!((await panel.innerText()).includes("private-place")));
   const revoke = name => panel.getByRole("button", { name: "Revoke " + name, exact: true });
+  const confirm = page.locator("#confirm-dialog");
   await revoke("ask_user").click();
+  await confirm.waitFor();
+  await confirm.locator("[data-cancel]").click();
+  await confirm.waitFor({ state: "hidden" });
   assert((await client.listBotTools(bot.id)).find(tool => tool.name === "ask_user").enabled);
   for (const name of ["ask_user", "Saved location"]) {
-    page.once("dialog", prompt => prompt.accept());
     await revoke(name).click();
+    await confirm.waitFor();
+    await confirm.locator("[data-confirm]").click();
+    await confirm.waitFor({ state: "hidden" });
     await revoke(name).waitFor({ state: "hidden" });
   }
   assert(!(await client.listBotTools(bot.id)).find(tool => tool.name === "ask_user").enabled);

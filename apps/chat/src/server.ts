@@ -42,6 +42,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/navigation-menu.js": [new URL("./ui/navigation-menu.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/confirm.js": [new URL("./ui/confirm.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/usage.js": [new URL("./ui/usage.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/trajectory.js": [new URL("./ui/trajectory.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/inspector.js": [new URL("./ui/inspector.js", import.meta.url), "text/javascript; charset=utf-8"],
