@@ -90,7 +90,7 @@ async function cliLogin(command: string, signal: AbortSignal) {
         let tail = "";
         child.stderr.setEncoding("utf8").on("data", chunk => {
           tail = (tail + chunk).slice(-4096);
-          const found = /one-time code[^\n]*?:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/i.exec(tail);
+          const found = /one-time code[^\n]*?(?::\s*|\()([A-Z0-9]{4}-[A-Z0-9]{4})/i.exec(tail);
           if (found) code.resolve(found[1]);
         });
         child.once("error", () => reject(failure()));
