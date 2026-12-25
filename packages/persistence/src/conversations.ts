@@ -19,13 +19,15 @@ const messageColumns = `id, conversation_id AS conversationId, author_kind AS au
   ) END AS sourceIds,
   author_kind = 'user' AND EXISTS (SELECT 1 FROM users
     WHERE id = messages.author_id AND principal_kind = 'service') AS authorIsService,
-  (SELECT json_object('messageId', q.id, 'authorName', q.author_name, 'text', substr(q.text, 1, 480))
+  CASE WHEN reply_to_id IS NOT NULL THEN (
+    SELECT json_object('messageId', q.id, 'authorName', q.author_name, 'text', substr(q.text, 1, 480))
     FROM messages q WHERE q.id = messages.reply_to_id AND q.conversation_id = messages.conversation_id
-      AND q.sequence < messages.sequence) AS quote`;
+      AND q.sequence < messages.sequence
+  ) END AS quote`;
 
 function decode({ attachments, sourceIds, mentionedBotIds, authorIsService, quote, routeDecision, ...row }: MessageRow): Message {
-  const artifacts = JSON.parse(attachments) as ArtifactReference[];
-  return { ...row, mentionedBotIds: JSON.parse(mentionedBotIds) as string[],
+  const artifacts = attachments === "[]" ? [] : JSON.parse(attachments) as ArtifactReference[];
+  return { ...row, mentionedBotIds: mentionedBotIds === "[]" ? [] : JSON.parse(mentionedBotIds) as string[],
     ...(sourceIds && sourceIds !== "[]" ? { sourceArtifactIds: JSON.parse(sourceIds) as string[] } : {}),
     ...(authorIsService ? { authorSubjectKind: "service" } : {}), ...(artifacts.length ? { artifacts } : {}),
     ...(quote ? { replyTo: JSON.parse(quote) as MessageQuote } : {}),
