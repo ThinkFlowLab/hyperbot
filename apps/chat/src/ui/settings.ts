@@ -414,6 +414,7 @@ export function toolTitle(tool: string) {
   const names: Record<string, string> = {
     computer_use: "Use the Bot computer", computer_use_reset: "Reset computer session", computer_request_takeover: "Request human takeover",
     computer_export_file: "Save a computer file as an artifact", computer_stage_artifact: "Copy an attachment to the computer",
+    computer_read_task_file: "Read files from the Bot computer", computer_browser_fill_secret: "Fill saved logins in the browser",
     ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
     web_search: "Search the web", fetch_webpage: "Read public webpages", schedule_follow_up: "Schedule a follow-up",
     generate_pptx: "Create a PowerPoint file", sandbox_python_file: "Generate files with Python",

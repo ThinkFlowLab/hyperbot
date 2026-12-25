@@ -2,9 +2,22 @@ import type { VaultInput, VaultRevision, ApprovalSettings, ApprovalRule, Locatio
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
-const starters = ["web_search", "fetch_webpage", "ask_user", "save_text_artifact"];
+const starterOrder = [
+  "web_search", "fetch_webpage", "ask_user", "save_text_artifact", "get_utc_time",
+  "schedule_follow_up", "generate_pptx", "sandbox_python_file", "sandbox_python", "sandbox_bash",
+  "computer_shell", "computer_use", "computer_export_file", "computer_stage_artifact",
+  "computer_read_task_file", "computer_request_takeover", "computer_use_reset", "computer_browser_fill_secret",
+];
+
+function availableStarterTools(botTools: readonly string[] | undefined): string[] {
+  if (!botTools?.length) return [];
+  const order = new Map(starterOrder.map((name, index) => [name, index]));
+  return [...new Set(botTools)].sort((a, b) =>
+    (order.get(a) ?? starterOrder.length) - (order.get(b) ?? starterOrder.length));
+}
 
 export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; saveProjectKey?: (key: string) => Promise<void | "rejected" | "unavailable"> }): LocalApp {
+  const preselectTools = options.preselectTools ?? true;
   const { app } = openLocalApp(options, "hyperbot_chat_session");
   mountAssets(app, {
     "/": [new URL("../public/index.html", import.meta.url), "text/html; charset=utf-8"],
@@ -105,15 +118,16 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       features.includes("direct-runs") ? client.listBots() : [],
       features.includes("group-chat") ? client.listGroups() : [],
     ]);
-    const starterTools = starters.filter(name => botTools?.includes(name));
-    return { user, features, bots, groups, starterTools, localHarnesses, preselectTools: options.preselectTools,
+    const starterTools = availableStarterTools(botTools);
+    return { user, features, bots, groups, starterTools, localHarnesses, preselectTools,
       projectKeySetup: saveKey && features.includes("connection-settings") ? { configured: features.includes("app-connections") } : undefined };
   });
   app.post<{ Body: { name: string; instructions?: string; key?: string; harnessId?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
     const { enabledTools } = body;
-    if (enabledTools !== undefined && (!Array.isArray(enabledTools) || enabledTools.length > starters.length
-      || !enabledTools.every(name => starters.includes(name)) || new Set(enabledTools).size !== enabledTools.length)) {
+    if (enabledTools !== undefined && (!Array.isArray(enabledTools)
+      || !enabledTools.every(name => typeof name === "string" && name.length > 0 && name.length <= 128)
+      || new Set(enabledTools).size !== enabledTools.length)) {
       return reply.code(400).send({ error: "invalid_tools" });
     }
     return client.createBot(body.name, body.instructions, {

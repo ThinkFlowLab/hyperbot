@@ -5,7 +5,7 @@ import { createChatApp } from "./server.js";
 
 const keyPath = process.env.HYPERBOT_CHAT_LOCAL_KEY_PATH;
 await startLocalApp("Hyperbot Chat", "HYPERBOT_CHAT", 8710, options =>
-  createChatApp({ ...options, preselectTools: process.env.HYPERBOT_CHAT_TOOL_PRESET === "full-local",
+  createChatApp({ ...options, preselectTools: process.env.HYPERBOT_CHAT_TOOL_PRESET !== "none",
     saveProjectKey: keyPath && !process.env.HYPERBOT_CHAT_ACCOUNTS_FILE ? async key => {
       try {
         const response = await fetch("https://backend.composio.dev/api/v3.1/auth_configs?limit=1", {
