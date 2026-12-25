@@ -42,9 +42,9 @@ Each Bot has its own instructions, memory, tools, and Computer. In chat it can s
 
 Hyperbot's peak scheduled nightly run with `deepseek-flash` scored **147/165 = 89.1%** on GAIA 2023 Validation (Level 1 94.3%, Level 2 89.5%, Level 3 76.9%), [run 51402111213](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51402111213).
 
-<p align="center"><img src="docs/assets/gaia-benchmark.png" width="900" alt="GAIA 2023 Validation benchmark comparison: Hyperbot 89.1% vs recent frontier models"></p>
+<p align="center"><img src="docs/assets/gaia-benchmark.png" width="900" alt="GAIA 2023 Validation benchmark comparison: Hyperbot 89.1% vs agent harnesses and frontier models"></p>
 
-<p align="center"><sub>Baseline models are Princeton HAL reliability results on the same 165-question GAIA validation split, using a ReAct scaffold with web browsing, code execution and file tools. See the <a href="https://thinkflowlab.github.io/hyperbot/#bench">live Nightly Bench dashboard</a>, <a href="docs/benchmarks/gaia-2023/README.md">GAIA evaluation notes</a>, the <a href="https://hal.cs.princeton.edu/reliability/benchmark/gaia/">HAL reliability dashboard</a>, and the <a href="https://arxiv.org/abs/2602.16666">reliability paper</a>.</sub></p>
+<p align="center"><sub>Agent harnesses: Skywork Super Agents v1.1 and AWorld from the <a href="https://huggingface.co/spaces/gaia-benchmark/leaderboard">official GAIA validation leaderboard</a>; OpenAI Deep Research from <a href="https://openai.com/index/introducing-deep-research/">OpenAI (2025)</a>. Frontier models are labeled with the Princeton HAL ReAct harness, from the <a href="https://hal.cs.princeton.edu/reliability/benchmark/gaia/">HAL reliability dashboard</a> (<a href="https://arxiv.org/abs/2602.16666">paper</a>). All scores are on the 165-question GAIA 2023 validation split. See the <a href="https://thinkflowlab.github.io/hyperbot/#bench">live Nightly Bench dashboard</a> and <a href="docs/benchmarks/gaia-2023/README.md">GAIA evaluation notes</a>.</sub></p>
 
 ## Quickstart
 
