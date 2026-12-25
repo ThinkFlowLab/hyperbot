@@ -374,6 +374,97 @@ const pendingRows = new Map<string, string>();
 const unread = new Map<string, "failed" | "unread">();
 let focusedTab = document.hasFocus();
 const marked = new Set<string>();
+async function archivePrivateChat(id: string, chat?: string): Promise<boolean> {
+  const owner = has("private-chat-archive") && ownedBots().find(bot => bot.id === id);
+  if (!owner) return false;
+  const prompt = chat
+    ? `Delete the open conversation with ${owner.name}? This archives the chat and discards its drafts. Stored runs, files and saved memories remain. There is no restore button.`
+    : `Delete the Bot and all private conversations for ${owner.name}? Active tasks will be stopped, automations disabled, and the Bot removed from groups. Stored runs, files and saved memories remain. There is no restore button.`;
+  if (!window.confirm(prompt)) return false;
+  const user = overview.user.id;
+  try {
+    await api(chat ? "/api/conversations/" + segment(chat) : "/api/bots/" + segment(id), undefined, "DELETE");
+  } catch (error) {
+    if (error instanceof ChatError && error.code === "chat_in_use") {
+      notice("Finish active tasks and disable automations first.");
+      return false;
+    }
+    noticeError(error);
+    return false;
+  }
+  if (overview.user.id !== user) return false;
+  for (const [key, draft] of drafts) if (chat ? key === chat : draft.row === id) drafts.delete(key);
+  snippets.delete(id);
+  if (!chat) {
+    overview.bots = overview.bots.filter(bot => bot.id !== id);
+    unread.delete(id);
+    marked.delete(id);
+    paintActivity();
+    if (thread?.kind === "group" && thread.members.some(m => m.kind === "bot" && m.id === id)) {
+      thread.members = thread.members.filter(m => !(m.kind === "bot" && m.id === id));
+      pruneMentions(thread);
+      drawHeader(thread);
+      drawMentions(thread);
+    }
+  }
+  if (thread?.id !== id || (chat && thread.conversationId !== chat)) {
+    if (thread?.id === id && chat) {
+      thread.conversations = thread.conversations.filter(c => c.id !== chat);
+      drawHeader(thread);
+    }
+    drawNav();
+    return true;
+  }
+  thread.events?.close();
+  thread.upload?.abort();
+  clearTimeout(thread.reload);
+  thread = undefined;
+  generation++;
+  const next = chat ? { kind: "bot" as const, id } : defaultSelection();
+  if (next) { void select(next); return true; }
+  history.replaceState(null, "", location.pathname + location.search);
+  drawNav();
+  emptyWorkspace();
+  return true;
+}
+
+async function disbandGroup(id: string): Promise<boolean> {
+  const group = has("group-disband") && overview.groups.find(g => g.id === id && g.ownerId === overview.user.id);
+  if (!group) return false;
+  if (!window.confirm(`Disband the group "${group.name}"? Active group tasks will be stopped and group automations disabled. Member Bots stay intact. There is no restore button.`)) return false;
+  const user = overview.user.id;
+  try {
+    await api("/api/groups/" + segment(id), undefined, "DELETE");
+  } catch (error) {
+    noticeError(error);
+    return false;
+  }
+  if (overview.user.id !== user) return false;
+  for (const [key, draft] of drafts) if (draft.row === id) drafts.delete(key);
+  snippets.delete(id);
+  overview.groups = overview.groups.filter(g => g.id !== id);
+  unread.delete(id);
+  marked.delete(id);
+  paintActivity();
+  const sheet = document.querySelector<HTMLDialogElement>("#sheet");
+  if (sheet?.open) sheet.close();
+  if (thread?.kind !== "group" || thread.id !== id) {
+    drawNav();
+    return true;
+  }
+  thread.events?.close();
+  thread.upload?.abort();
+  clearTimeout(thread.reload);
+  thread = undefined;
+  generation++;
+  const next = defaultSelection();
+  if (next) { void select(next); return true; }
+  history.replaceState(null, "", location.pathname + location.search);
+  drawNav();
+  emptyWorkspace();
+  return true;
+}
+
 navigationMenu(row => {
   const id = row.dataset.id!;
   const kind = row.dataset.kind === "bot" ? "bot" : "group";
@@ -384,42 +475,7 @@ navigationMenu(row => {
     notice(await copyText(target) === "copied" ? "Conversation ID copied." : "Clipboard access denied.");
   }
   const owner = kind === "bot" && has("private-chat-archive") && ownedBots().find(bot => bot.id === id);
-  async function archive(chat?: string) {
-    if (!owner || !window.confirm(`Delete ${chat ? "the open conversation with " : "the Bot and all private conversations for "}${owner.name}? This archives the chat and discards its drafts. Stored runs, files and saved memories remain. There is no restore button.`)) return;
-    const user = overview.user.id;
-    try {
-      await api(chat ? "/api/conversations/" + segment(chat) : "/api/bots/" + segment(id), undefined, "DELETE");
-    } catch (error) {
-      if (error instanceof ChatError && error.code === "chat_in_use") return notice("Finish active tasks and disable automations first. To delete a Bot, also remove group memberships and shares.");
-      return noticeError(error);
-    }
-    if (overview.user.id !== user) return;
-    for (const [key, draft] of drafts) if (chat ? key === chat : draft.row === id) drafts.delete(key);
-    snippets.delete(id);
-    if (!chat) {
-      overview.bots = overview.bots.filter(bot => bot.id !== id);
-      unread.delete(id);
-      marked.delete(id);
-      paintActivity();
-    }
-    if (thread?.id !== id || (chat && thread.conversationId !== chat)) {
-      if (thread?.id === id && chat) {
-        thread.conversations = thread.conversations.filter(c => c.id !== chat);
-        drawHeader(thread);
-      }
-      return drawNav();
-    }
-    thread.events?.close();
-    thread.upload?.abort();
-    clearTimeout(thread.reload);
-    thread = undefined;
-    generation++;
-    const next = chat ? { kind: "bot" as const, id } : defaultSelection();
-    if (next) return select(next);
-    history.replaceState(null, "", location.pathname + location.search);
-    drawNav();
-    emptyWorkspace();
-  }
+  const groupOwner = kind === "group" && has("group-disband") && overview.groups.find(g => g.id === id && g.ownerId === overview.user.id);
   const pref = rowPreferences.get(id);
   const read = unread.has(id);
   return [
@@ -433,8 +489,9 @@ navigationMenu(row => {
     { label: "Move to new section", run: () => moveRow(id) },
     ...(pref?.section ? [{ label: "Remove from section", run: () => updateRow(id, { section: "" }) }] : []),
     { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
-    ...(owner && conversationId ? [{ label: "Delete conversation", run: () => void archive(conversationId) }] : []),
-    ...(owner ? [{ label: "Delete Bot", run: () => void archive() }] : []),
+    ...(owner && conversationId ? [{ label: "Delete conversation", run: () => void archivePrivateChat(id, conversationId) }] : []),
+    ...(owner ? [{ label: "Delete Bot", run: () => void archivePrivateChat(id) }] : []),
+    ...(groupOwner ? [{ label: "Disband group", run: () => void disbandGroup(id) }] : []),
     { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
   ];
 });
@@ -2624,6 +2681,9 @@ function showMembers(current: Thread) {
       ${remaining.length ? `<form id="add-bot" class="inline-form"><label>Add Bot<select name="memberId" required>
         ${choiceOptions(remaining, '<option value="">Select a Bot</option>')}</select></label><button type="submit">Add</button></form>` : ""}
       <form id="add-human" class="inline-form"><label>Person or service principal ID<input name="memberId" required maxlength="64" autocomplete="off"></label><button type="submit">Add</button></form></section>` : ""}
+    ${owner && has("group-disband") ? `<section class="settings-section panel-section"><h3>Disband group</h3>
+      <p class="panel-empty">Disband this group chat for all members. Active group tasks will be stopped and group automations disabled. Member Bots stay intact.</p>
+      <div class="panel-actions"><button type="button" class="danger" id="disband-group">Disband group</button></div></section>` : ""}
   </div>`);
   const path = `/api/groups/${segment(current.id)}/members`;
   async function updated() {
@@ -2644,6 +2704,12 @@ function showMembers(current: Thread) {
   }
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("button[data-member-id]")) button.onclick = () => {
     void api(`${path}/${segment(button.dataset.kind!)}/${segment(button.dataset.memberId!)}`, undefined, "DELETE").then(updated).catch(noticeError);
+  };
+  const disbandButton = dialog.querySelector<HTMLButtonElement>("#disband-group");
+  if (disbandButton) disbandButton.onclick = async () => {
+    disbandButton.disabled = true;
+    try { await disbandGroup(current.id); }
+    finally { if (disbandButton.isConnected) disbandButton.disabled = false; }
   };
 }
 
@@ -2907,7 +2973,8 @@ async function perform(button: HTMLButtonElement) {
       }
       break;
     case "bot-settings": if (current?.kind === "bot") return (await loadSettingsModule()).botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user,
-      profileChanged, overview.bots, canOpenApps(), overview.groups); break;
+      profileChanged, overview.bots, canOpenApps(), overview.groups, undefined, undefined, undefined,
+      has("private-chat-archive") && ownedBots().some(b => b.id === current.id) ? () => archivePrivateChat(current.id) : undefined); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
     case "copy-code": {

@@ -35,7 +35,7 @@ export interface BotEdit {
   expectedVersion?: number;
   modelId?: string | null;
 }
-export interface ChatArchive { id: string; kind: "bot" | "conversation"; archivedAt: string }
+export interface ChatArchive { id: string; kind: "bot" | "conversation" | "group"; archivedAt: string }
 export interface Conversation { id: string; botId: string; preview?: string | null }
 export type ConversationDetails =
   | (Conversation & { kind: "private"; ownerId: string; workspaceId: string })

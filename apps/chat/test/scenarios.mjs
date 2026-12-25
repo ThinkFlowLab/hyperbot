@@ -1340,14 +1340,61 @@ scenario("98-archive-private", "Deletion confirms the selected target and preser
   assert.deepEqual(await sdk.listBots(), []);
 });
 
-scenario("99-archive-unavailable", "Older hosts and groups never offer private deletion", async page => {
+scenario("99-archive-unavailable", "Older hosts never offer private deletion or group disband", async page => {
   for (const name of ["Atlas", "Editorial team"]) {
     await button(page, name).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New window" }).waitFor();
-    assert.equal(await page.getByRole("menuitem", { name: /Delete/ }).count(), 0);
+    assert.equal(await page.getByRole("menuitem", { name: /Delete|Disband/ }).count(), 0);
     await page.keyboard.press("Escape");
   }
 }, { ...group, legacyArchive: true });
+
+scenario("100-delete-bot-and-disband-group", "Settings can delete a grouped Bot and Members can disband a group while keeping member Bots", async (page, { sdk }) => {
+  // Delete Quill from Bot Settings even though Quill is a member of Editorial team
+  await select(page, "Quill");
+  await button(page, "Settings").click();
+  const settingsDialog = dialog(page, "Quill settings");
+  await settingsDialog.waitFor();
+  const clickConfirm = async (scope, label, accept) => {
+    const prompt = page.waitForEvent("dialog");
+    const click = button(scope, label).click();
+    const alert = await prompt;
+    if (accept) await alert.accept(); else await alert.dismiss();
+    await click;
+  };
+  await clickConfirm(settingsDialog, "Delete Bot", false);
+  assert(await settingsDialog.isVisible());
+  await clickConfirm(settingsDialog, "Delete Bot", true);
+  await settingsDialog.waitFor({ state: "hidden" });
+  await button(page, "Quill").waitFor({ state: "detached" });
+  // Group stays intact with Atlas still a member
+  await select(page, "Editorial team");
+  await page.locator('header [data-cmd="members"]').click();
+  const membersDialog = dialog(page, "Group members");
+  await membersDialog.waitFor();
+  assert.equal(await membersDialog.getByText("Quill", { exact: true }).count(), 0);
+  assert.equal(await membersDialog.getByText("Atlas", { exact: true }).count(), 1);
+  // Cancel then confirm disbanding the group from the Members dialog
+  await clickConfirm(membersDialog, "Disband group", false);
+  assert(await membersDialog.isVisible());
+  await clickConfirm(membersDialog, "Disband group", true);
+  await membersDialog.waitFor({ state: "hidden" });
+  await button(page, "Editorial team").waitFor({ state: "detached" });
+  // Member Bot Atlas remains intact and open
+  await button(page, "Atlas").waitFor();
+  // Create another group and disband it from the sidebar context menu
+  await sdk.createGroup("Temp room");
+  await page.reload();
+  await button(page, "Temp room").waitFor();
+  await button(page, "Temp room").click({ button: "right" });
+  const menuPrompt = page.waitForEvent("dialog");
+  const menuClick = page.getByRole("menuitem", { name: "Disband group", exact: true }).click();
+  await (await menuPrompt).accept();
+  await menuClick;
+  await button(page, "Temp room").waitFor({ state: "detached" });
+  assert.deepEqual((await sdk.listBots()).map(b => b.name), ["Atlas"]);
+  assert.deepEqual(await sdk.listGroups(), []);
+}, group);
 
 scenario("92-conversation-menu", "Sidebar actions preserve selection and support keyboard, copy and window routes", async page => {
   const atlas = button(page, "Atlas");

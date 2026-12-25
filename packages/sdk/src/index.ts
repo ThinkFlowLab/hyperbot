@@ -330,6 +330,10 @@ export class HyperbotClient {
     return this.request("/v1/groups", { name });
   }
 
+  async deleteGroup(id: string): Promise<ChatArchive> {
+    return this.readJson(await this.fetch(`/v1/groups/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  }
+
   listGroupMembers(groupId: string): Promise<GroupMember[]> {
     return this.request(`/v1/groups/${encodeURIComponent(groupId)}/members`);
   }

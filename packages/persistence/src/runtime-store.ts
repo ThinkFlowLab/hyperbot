@@ -7,7 +7,7 @@ import type { Store } from "./store.js";
 
 type StorePorts = Pick<Store, "access" | "workspaces" | "conversations" | "groups" | "webhooks" | "schedules" |
   "tools" | "actions" | "approvalRules" | "connections" | "connectorTriggers" | "features" | "eventUpdates">;
-type ArchiveStorage = Pick<Store, "canArchiveChat" | "archiveChat">;
+type ArchiveStorage = Pick<Store, "canArchiveChat" | "archiveChat" | "canDisbandGroup" | "disbandGroup">;
 type ExecutionEventStorage = Pick<Store, "canReadExecutionEvents" | "executionEventPage">;
 type HostExecutionStorage = Pick<Store, "canSubmitHostExecution" | "enqueueHostExecution" | "getHostExecution" | "retryHostExecution"
   | "hostExecutionRequest" | "hostModelConnection" | "hostSubmittedTools" | "parkHostTool" | "claimHostTool" | "resolveHostTool">;

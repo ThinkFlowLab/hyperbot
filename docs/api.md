@@ -34,11 +34,11 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Use | Main endpoints | SDK |
 | --- | --- | --- |
 | Health and identity | `GET /v1/health`, `/v1/capabilities`, `/v1/me` | `health`, `capabilities`, `currentUser` |
-| Private archives | `DELETE /v1/bots/:id`, `DELETE /v1/conversations/:id` | `deleteBot`, `deleteConversation` |
+| Private archives & group disband | `DELETE /v1/bots/:id`, `DELETE /v1/conversations/:id`, `DELETE /v1/groups/:id` | `deleteBot`, `deleteConversation`, `deleteGroup` |
 | Bot profiles | `GET/POST /v1/bots`, `GET/PATCH /v1/bots/:id` | `listBots`, `createBot`, `getBot`, `updateBot` |
 | Bot model choices | `GET /v1/models` | `listModels` |
 | Conversations | `POST /v1/conversations`, `GET /v1/conversations/:id`, `/members`, `/messages` | `createConversation`, `conversationChat`, `postMessage` |
-| Groups | `GET/POST /v1/groups`, `GET /v1/groups/:id/members`, `POST /v1/groups/:id/messages` | `createGroup`, `addGroupMember`, `postGroupMessage`, `groupChat` |
+| Groups | `GET/POST /v1/groups`, `DELETE /v1/groups/:id`, `GET /v1/groups/:id/members`, `POST /v1/groups/:id/messages` | `createGroup`, `deleteGroup`, `addGroupMember`, `postGroupMessage`, `groupChat` |
 | Runs | `GET/POST /v1/runs`, `GET /v1/runs/:id/summary`, `POST /v1/runs/:id/cancel` | `createRun`, `runSummary`, `cancelRun` |
 | Private specialists | `GET /v1/runs/:id/summary`, existing child run endpoints | `listSubagents`, `waitForRun`, `steerRun`, `cancelRun` |
 | Memory | `GET/POST /v1/bots/:id/memories`, `PATCH /v1/bots/:id/memories/:memoryId` | `addMemory`, `listMemories`, `updateMemory`, `memoryHistory`, `deleteMemory` |
@@ -230,9 +230,9 @@ the host, the call stays unreported even when the answer was delivered.
 
 ## Private archives
 
-Check for `private-chat-archive` before offering deletion. A human owner using direct access with the Bots scope can archive a personal Bot or one of its private conversations. App credentials and service accounts receive 403. A group, another owner's resource or a repeated deletion returns 404. Older storage providers can omit this capability.
+Check for `private-chat-archive` before offering Bot or private conversation deletion, and `group-disband` before offering group disband. A human owner using direct access can delete an owned Bot or private conversation (with the Bots scope) or disband an owned group chat (with the Groups scope). App credentials and service accounts receive 403. Another owner's resource or a repeated deletion returns 404. Older storage providers can omit these capabilities.
 
-Both DELETE routes return a JSON receipt with `id`, `kind` and `archivedAt`. An active run or enabled automation targeting the resource returns 409 `chat_in_use`. Before archiving a Bot, revoke active Bot shares and remove the Bot from groups. Resolve pending tasks or stop them first.
+All three DELETE routes return a JSON receipt with `id`, `kind` (`"bot"`, `"conversation"` or `"group"`) and `archivedAt`. Deleting a private conversation with an active run or enabled automation returns 409 `chat_in_use`. Deleting a Bot cleanly stops its active runs, disables automations referencing it, revokes its active shares, removes it from groups without breaking those groups, and archives its private conversations. Disbanding a group stops active group runs, disables group automations, removes all group memberships while keeping member Bots intact, and archives the group.
 
 Archiving a Bot also archives its private conversations. Archived items disappear from lists, private history search and normal chat access. A previous creation key cannot reopen them. A new conversation needs a new key. The server retains historical runs, existing memories, artifacts and artifact shares under their own retention and authorization rules. This operation does not erase stored data. There is no restore endpoint.
 

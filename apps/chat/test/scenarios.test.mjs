@@ -39,7 +39,7 @@ const runtime = {
 
 async function fixture(t, entry) {
   const store = new Store(":memory:", entry.disable ? new FeatureSwitches(entry.disable) : undefined);
-  if (entry.legacyArchive) store.archiveChat = undefined;
+  if (entry.legacyArchive) { store.archiveChat = undefined; store.disbandGroup = undefined; }
   let callback;
   let counter = 0;
   const connector = entry.connector ? new ComposioProvider(store, {

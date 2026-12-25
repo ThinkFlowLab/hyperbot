@@ -370,27 +370,93 @@ export class Store implements MemoryStore {
       && this.access.canUsePrincipal(principal, "bots");
   }
 
+  canDisbandGroup(principal: Principal): boolean {
+    return principal.appId === null && principal.scopes.includes("groups") && this.access.isHuman(principal.userId)
+      && this.access.canUsePrincipal(principal, "groups");
+  }
+
   archiveChat(kind: "bot" | "conversation", id: string, principal: Principal) {
     return this.db.transaction(() => {
       if (!this.canArchiveChat(principal)) return "forbidden" as const;
       const bot = kind === "bot";
       const botId = bot ? id : this.getConversation(id, principal.userId)?.botId;
       if (!botId || !this.ownsBot(botId, principal.userId)) return "not_found" as const;
-      const target = bot ? "(bot_id = ? OR handoff_bot_id = ?)" : "conversation_id = ?";
-      const bound = (table: string, condition: string) => this.db.get(
-        `SELECT 1 FROM ${table} WHERE ${target} AND ${condition} LIMIT 1`, ...(bot ? [id, id] : [id]));
-      if (bound("runs", "state IN ('queued','running')")
-        || ["webhooks", "schedules", "connector_triggers"].some(table => bound(table, "enabled = 1"))
-        || (bot && !this.personalBot(id, principal.userId))) return "in_use" as const;
+      let stopped: { runId: string; pause?: ToolPause }[] = [];
+      const at = new Date().toISOString();
+      if (bot) {
+        const jobs = this.db.all<Run>(`SELECT ${runColumns} FROM runs
+          WHERE state IN ('queued', 'running') AND NOT ${hasHandoffChild}
+            AND (bot_id = ? OR handoff_bot_id = ? OR EXISTS (
+              SELECT 1 FROM runs parent WHERE parent.id = runs.parent_run_id AND parent.bot_id = ?
+            )) ORDER BY parent_run_id IS NULL, rowid`, id, id, id);
+        const drafts = this.db.all<{ id: string }>(`
+          SELECT draft.id FROM group_team_tasks team JOIN runs draft ON draft.id = team.draft_id
+            JOIN runs coordinator ON coordinator.id = team.coordinator_id
+          WHERE draft.state IN ('queued', 'running') AND (coordinator.bot_id = ? OR draft.bot_id = ?)
+        `, id, id).map(({ id: draftId }) => this.getRun(draftId)!);
+        const seen = new Set<string>();
+        const active = [...drafts, ...jobs].filter((run) => !seen.has(run.id) && (seen.add(run.id), true));
+        stopped = this.settleRevokedRuns(active);
+        this.db.cached("UPDATE schedules SET enabled = 0, next_due = NULL WHERE (bot_id = ? OR handoff_bot_id = ?) AND enabled = 1").run(id, id);
+        this.db.cached("UPDATE webhooks SET enabled = 0 WHERE (bot_id = ? OR handoff_bot_id = ?) AND enabled = 1").run(id, id);
+        this.db.cached("UPDATE connector_triggers SET enabled = 0 WHERE (bot_id = ? OR handoff_bot_id = ?) AND enabled = 1").run(id, id);
+        this.db.cached("UPDATE connector_grants SET enabled = 0 WHERE bot_id = ? AND enabled = 1").run(id);
+        this.db.cached("UPDATE bot_shares SET revoked_at = ? WHERE bot_id = ? AND revoked_at IS NULL").run(at, id);
+        const groupIds = this.db.all<{ id: string }>(`
+          SELECT m.conversation_id AS id FROM conversation_members m
+          JOIN conversations c ON c.id = m.conversation_id
+          WHERE m.kind = 'bot' AND m.member_id = ? AND m.left_at IS NULL
+            AND c.kind = 'group' AND c.archived_at IS NULL
+        `, id);
+        for (const { id: groupId } of groupIds) this.groups.removeMember(groupId, "bot", id);
+      } else {
+        const bound = (table: string, condition: string) => this.db.get(
+          `SELECT 1 FROM ${table} WHERE conversation_id = ? AND ${condition} LIMIT 1`, id);
+        if (bound("runs", "state IN ('queued','running')")
+          || ["webhooks", "schedules", "connector_triggers"].some(table => bound(table, "enabled = 1"))) return "in_use" as const;
+      }
       for (const table of ["memory_capture_jobs", "harness_sessions"]) {
         this.db.cached(`DELETE FROM ${table} WHERE run_id IN
           (SELECT id FROM runs WHERE ${bot ? "bot_id" : "conversation_id"} = ?)`).run(id);
       }
-      const at = new Date().toISOString();
       if (bot) this.db.cached("UPDATE bots SET archived_at = ? WHERE id = ?").run(at, id);
       this.db.cached(`UPDATE conversations SET archived_at = ? WHERE ${bot ? "bot_id" : "id"} = ? AND archived_at IS NULL`).run(at, id);
       this.db.eventChanged("access");
-      return { id, kind, archivedAt: at };
+      return { id, kind, archivedAt: at, ...(stopped.length ? { stopped } : {}) };
+    });
+  }
+
+  disbandGroup(groupId: string, principal: Principal) {
+    return this.db.transaction(() => {
+      if (!this.canDisbandGroup(principal)) return "forbidden" as const;
+      const group = this.groups.get(groupId);
+      if (!group || group.ownerId !== principal.userId || !this.groups.hasMember(groupId, "user", principal.userId)) {
+        return "not_found" as const;
+      }
+      const jobs = this.db.all<Run>(`SELECT ${runColumns} FROM runs
+        WHERE group_id = ? AND state IN ('queued', 'running') AND NOT ${hasHandoffChild}
+        ORDER BY parent_run_id IS NULL, rowid`, groupId);
+      const drafts = this.db.all<{ id: string }>(`
+        SELECT draft.id FROM group_team_tasks team JOIN runs draft ON draft.id = team.draft_id
+          JOIN runs coordinator ON coordinator.id = team.coordinator_id
+        WHERE draft.state IN ('queued', 'running') AND coordinator.group_id = ?
+      `, groupId).map(({ id: draftId }) => this.getRun(draftId)!);
+      const seen = new Set<string>();
+      const active = [...drafts, ...jobs].filter((run) => !seen.has(run.id) && (seen.add(run.id), true));
+      const stopped = this.settleRevokedRuns(active);
+      this.db.cached("UPDATE schedules SET enabled = 0, next_due = NULL WHERE group_id = ? AND enabled = 1").run(groupId);
+      this.db.cached("UPDATE webhooks SET enabled = 0 WHERE group_id = ? AND enabled = 1").run(groupId);
+      this.db.cached("UPDATE connector_triggers SET enabled = 0 WHERE group_id = ? AND enabled = 1").run(groupId);
+      this.db.cached("UPDATE connector_grants SET enabled = 0 WHERE group_id = ? AND enabled = 1").run(groupId);
+      for (const table of ["memory_capture_jobs", "harness_sessions"]) {
+        this.db.cached(`DELETE FROM ${table} WHERE run_id IN (SELECT id FROM runs WHERE group_id = ?)`).run(groupId);
+      }
+      const at = new Date().toISOString();
+      this.db.cached("UPDATE conversation_members SET left_at = ? WHERE conversation_id = ? AND left_at IS NULL").run(at, groupId);
+      this.db.cached("UPDATE conversations SET archived_at = ? WHERE id = ? AND kind = 'group' AND archived_at IS NULL").run(at, groupId);
+      this.db.eventChanged(`group:${groupId}`);
+      this.db.eventChanged("access");
+      return { id: groupId, kind: "group" as const, archivedAt: at, stopped };
     });
   }
 
