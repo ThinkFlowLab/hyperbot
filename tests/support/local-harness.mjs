@@ -11,6 +11,15 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const cli = "${command}";
 if (process.env.AWS_SECRET_ACCESS_KEY || process.env.HYPERBOT_API_TOKEN || process.env.HYPERBOT_WORKER_TOKEN || process.env.NODE_OPTIONS) process.exit(3);
+if (cli === "codex" && args.join(" ") === "login status") {
+  console.error("Not logged in");
+  process.exitCode = 1;
+  return;
+}
+if (cli === "claude" && args.join(" ") === "auth status --json") {
+  console.log(JSON.stringify({ loggedIn: true, email: "private@example.test" }));
+  return;
+}
 if (cli === "codex" && args[0] === "app-server") {
   console.error("unrecognized subcommand 'app-server'");
   process.exit(2);
@@ -32,6 +41,13 @@ if (persistent) {
   });
 } else answer(fs.readFileSync(0, "utf8"));
 function answer(prompt) {
+const marker = /^Reply with exactly (OK-[a-f0-9]{8}) and nothing else[.] Do not use tools[.]$/.exec(prompt);
+if (marker && cli === "claude" && args.includes("--no-session-persistence")) {
+  if (!persistent) process.exit(12);
+  fs.appendFileSync(process.env.HOME + "/checks", "reply\\n");
+  setTimeout(() => console.log(JSON.stringify({ type: "result", subtype: "success", result: marker[1] })), 150);
+  return;
+}
 const { bot, input, history, groupHistory, memories, files } = JSON.parse(prompt.split("\\n").at(-1));
 if (args.some(arg => arg.includes(input))) process.exit(6);
 if (input === "fail") { console.error("PRIVATE-DIAGNOSTIC"); process.exit(1); }

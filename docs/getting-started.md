@@ -174,11 +174,23 @@ Cursor Agent (`cursor-agent`, ID `cursor`), Gemini CLI (`gemini`), OpenCode (`op
 Pi (`pi`) and GitHub Copilot (`copilot`).
 
 1. Refresh Chat. Open **Create → New Bot**, enter a name, and choose **Runtime → Local harness**.
-2. Select an installed agent and choose **Create and chat**. Send a text message to verify sign-in.
-3. Create another Bot with a different agent. Add both Bots to a group and mention them by name.
+2. Select an installed agent. **Sign-in** checks the server user's CLI automatically. After
+   signing in on the server, choose **Recheck**. Neither action sends a model prompt.
+3. Choose **Test reply** to send a short request to the configured model. This may use
+   your quota. **Availability** shows whether the CLI returned the requested text within
+   30 seconds and how long a successful check took.
+4. Choose **Create and chat**. To try a group, create a second Bot and mention both by name.
+
+Codex, Claude Code, Cursor Agent and GitHub Copilot can report sign-in directly.
+OpenCode lists credentials, Pi lists available models and Gemini exposes limited local
+OAuth metadata. **Configuration found** alone cannot confirm access. A custom provider may
+work even when the CLI reports **Signed out**. You can create a Bot without testing.
+
+The test uses a fresh workspace without your Bot instructions, history, memories or files.
+It creates no Hyperbot chat. Your CLI and provider may retain the test request.
 
 Hyperbot checks absolute `PATH` entries, common user install directories and macOS Homebrew
-paths without running commands or checking credentials. Refresh after installing a CLI.
+paths during discovery without running commands or checking credentials. Refresh after installing a CLI.
 
 Set `HYPERBOT_LOCAL_HARNESSES=codex,claude` to allow only those IDs. Use `*` for installed agents
 or an empty value to disable the feature. Restart after changing that setting. Outside the default

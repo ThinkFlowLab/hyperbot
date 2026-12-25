@@ -1,3 +1,4 @@
+import { harnessChecks } from "./harness-check.js";
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
@@ -2094,6 +2095,16 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
         <option value="">Choose a harness</option>
         ${harnesses.map(({ id, name, available }) => `<option value="${h(id)}" ${available ? "" : "disabled"}>${h(name)}${available ? "" : " (unavailable)"}</option>`).join("")}
       </select></label>
+      <section data-harness-check hidden aria-label="Harness checks">
+        <div class="harness-check-row"><span>Sign-in</span>
+          <span data-login-result role="status"></span>
+          <button type="button" data-login-check>Recheck</button></div>
+        <div class="harness-check-row"><span>Availability</span>
+          <span data-reply-result role="status"></span>
+          <button type="button" data-reply-check aria-describedby="test-reply-cost">Test reply</button></div>
+        <small data-check-hint hidden></small>
+        <small id="test-reply-cost">Testing sends a short message and may use your model quota.</small>
+      </section>
       <small>${harnesses.some(item => item.available)
         ? `Hyperbot sends messages, attachments, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It may save sessions and runs with the server user’s permissions. Hyperbot tools are off.`
         : "No local harness is available. Put codex, claude, cursor-agent, gemini, opencode, pi or copilot on the server’s PATH, sign in and refresh Chat."}</small>
@@ -2150,10 +2161,12 @@ function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
     const runtime = $<HTMLSelectElement>("[name=runtime]", form);
     const picker = $<HTMLSelectElement>("[name=harnessId]", form);
     const capture = form.querySelector<HTMLInputElement>("[name=personalCapture]");
+    const check = harnessChecks(form, picker);
     runtime.onchange = () => {
       const local = runtime.value === "local";
       $("[data-local-harness]", form).hidden = !local;
       picker.disabled = !local;
+      check();
       if (starters) starters.hidden = local;
       if (capture) capture.closest("label")!.hidden = local;
       $(".bot-customize > summary", form).textContent = local ? "Customize instructions" : "Customize instructions & tools";
