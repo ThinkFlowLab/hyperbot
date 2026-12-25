@@ -61,7 +61,7 @@ function bindAvatar(profile: HTMLFormElement, bot: Bot) {
   return () => draft ? draft.toDataURL("image/png").split(",")[1] : draft;
 }
 
-export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], canConnect: boolean, groups: Group[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }) {
+export async function botSettings(botId: string, memoryEnabled: boolean, captureAvailable: boolean, user: LocalUser, onSaved: (bot: Bot) => void, bots: Bot[], canConnect: boolean, groups: Group[], editingId?: string, initialPanel?: string, undo?: { before: Memory; version: number }, onDelete?: () => Promise<boolean>) {
   const path = `/api/bots/${segment(botId)}`;
   const local = bots.find(item => item.id === botId)?.harnessId;
   const availableModels = local ? undefined : api<BotModelCatalog>("/api/models").catch(() => undefined);
@@ -78,7 +78,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       return undefined;
     }),
   ]);
-  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, canConnect, groups, memoryId, view.dataset.activePanel, previous);
+  const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, canConnect, groups, memoryId, view.dataset.activePanel, previous, onDelete);
   const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
   const factOf = (item: Memory) => item.updatedFrom?.fact ?? item.createdFrom?.fact;
@@ -109,7 +109,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <label>${local ? "Local harness" : "Model"}<select name="modelId" aria-label="${local ? "Local harness" : "Model"}" disabled>
         <option>${local ? h(local) + " (local CLI)" : "Loading models…"}</option></select></label>
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
-    </form>${position ? locationForm(position.location) : ""}</section>
+    </form>${position ? locationForm(position.location) : ""}${onDelete ? `<section class="settings-section panel-section"><h3>Delete Bot</h3><p class="panel-empty">Delete this Bot and all of its private conversations. Active tasks will be stopped, automations disabled, and the Bot removed from groups. Stored runs, files and saved memories remain.</p><div class="panel-actions"><button type="button" class="danger" id="delete-bot">Delete Bot</button></div></section>` : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden>
     <div class="panel-heading"><h3>Tools</h3><small class="muted">Changes save automatically</small></div>
     ${local ? '<p class="muted">Tool results go to this CLI and its model. Connected apps follow your existing permissions. Groups only receive explicitly shared reads. Writes require approval.</p>' : !tools.some(t => t.name === "computer_use") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
@@ -309,6 +309,15 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     });
   };
   if (position) bindLocation(dialog, path, position.location);
+  const deleteButton = dialog.querySelector<HTMLButtonElement>("#delete-bot");
+  if (deleteButton && onDelete) deleteButton.onclick = async () => {
+    deleteButton.disabled = true;
+    try {
+      if (await onDelete() && dialog.open) dialog.close();
+    } finally {
+      if (deleteButton.isConnected) deleteButton.disabled = false;
+    }
+  };
   const captureBox = dialog.querySelector<HTMLInputElement>("#memory-capture");
   if (captureBox) captureBox.onchange = async () => {
     captureBox.disabled = true;

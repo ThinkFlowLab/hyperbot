@@ -264,6 +264,7 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     stream(request, reply, (cursor, signal) => request.localClient.conversationEvents(request.params.id, cursor, signal)));
 
   app.post<{ Body: { name: string } }>("/api/groups", ({ body, localClient: client }) => client.createGroup(body.name));
+  app.delete<Id>("/api/groups/:id", ({ params, localClient }) => localClient.deleteGroup(params.id));
   app.get<Id>("/api/groups/:id/members", ({ params, localClient: client }) => client.listGroupMembers(params.id));
   app.get<{ Params: { id: string; botId: string } }>("/api/groups/:id/bots/:botId/avatar",
     async ({ params, localClient: client }, reply) => bytes(reply, await client.botAvatar(params.botId, params.id)));

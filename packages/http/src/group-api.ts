@@ -59,6 +59,16 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     if (!name) return issue(reply, 400, "invalid_group");
     return reply.code(201).send(groups.create(name, request.principal.userId));
   });
+  app.delete<{ Params: { id: string } }>("/v1/groups/:id", async ({ params, principal }, reply) => {
+    if (!store.disbandGroup || !store.canDisbandGroup) return issue(reply, 503, "capability_unavailable");
+    if (!store.canDisbandGroup(principal)) return issue(reply, 403, "scope_required");
+    const result = store.disbandGroup(params.id, principal);
+    if (result === "forbidden") return issue(reply, 403, "scope_required");
+    if (result === "not_found") return issue(reply, 404, "group_not_found");
+    const { stopped, ...receipt } = result;
+    for (const { runId, pause } of stopped) stop(runId, pause);
+    return receipt;
+  });
   app.get<{ Params: { id: string } }>("/v1/groups/:id/members", async (request, reply) => {
     const { id } = request.params;
     if (!canRead(id, request)) return issue(reply, 404, "group_not_found");

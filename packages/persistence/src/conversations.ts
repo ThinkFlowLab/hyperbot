@@ -114,7 +114,7 @@ export class ConversationStore {
   listGroups(userId: string, botId?: string): Group[] {
     return this.db.all(`SELECT c.id, c.name, c.owner_id AS ownerId FROM conversations c
       JOIN conversation_members m ON m.conversation_id = c.id
-      WHERE c.kind = 'group' AND m.kind = 'user' AND m.member_id = ? AND m.left_at IS NULL
+      WHERE c.kind = 'group' AND c.archived_at IS NULL AND m.kind = 'user' AND m.member_id = ? AND m.left_at IS NULL
         AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_members b WHERE b.conversation_id = c.id
           AND b.kind = 'bot' AND b.member_id = ? AND b.left_at IS NULL))
       ORDER BY c.rowid`, userId, botId ?? null, botId ?? null);

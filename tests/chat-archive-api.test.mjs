@@ -14,7 +14,7 @@ test("the archive contract rejects applications and preserves removal across res
   const token = randomUUID();
   async function start(legacy = false) {
     const store = new Store(database);
-    if (legacy) store.archiveChat = undefined;
+    if (legacy) { store.archiveChat = undefined; store.disbandGroup = undefined; }
     const app = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
       runtime: { async execute({ runId }) { return { protocol: 1, runId, output: "Done" }; } } });
     t.after(() => app.close());
@@ -22,21 +22,25 @@ test("the archive contract rejects applications and preserves removal across res
     return { store, client: new HyperbotClient(address, token), address, app };
   }
   const { client, store, address, app } = await start();
-  const application = store.access.createApplication("Limited", ["bots"]);
+  const application = store.access.createApplication("Limited", ["bots", "groups"]);
   const scoped = new HyperbotClient(address, store.access.issueCredential(application.id, localOwnerId).token);
   const supported = async sdk => (await sdk.capabilities()).features.includes("private-chat-archive");
+  const canDisband = async sdk => (await sdk.capabilities()).features.includes("group-disband");
   assert(await supported(client));
+  assert(await canDisband(client));
   assert(!await supported(scoped));
+  assert(!await canDisband(scoped));
   const bot = await client.createBot("Archive me", "Help.", { idempotencyKey: "create-bot" });
+  const keeper = await client.createBot("Keeper", "Stay intact.");
   const create = () => client.createConversation(bot.id, "create-chat");
   const chat = await create();
   await assert.rejects(scoped.deleteBot(bot.id), { status: 403 });
   await assert.rejects(scoped.deleteConversation(chat.id), { status: 403 });
   const group = await client.createGroup("Group");
+  await assert.rejects(scoped.deleteGroup(group.id), { status: 403 });
   await assert.rejects(client.deleteConversation(group.id), { status: 404 });
   await client.addGroupMember(group.id, "bot", bot.id);
-  await assert.rejects(client.deleteBot(bot.id), { status: 409, code: "chat_in_use" });
-  await client.removeGroupMember(group.id, "bot", bot.id);
+  await client.addGroupMember(group.id, "bot", keeper.id);
   const receipt = await client.deleteConversation(chat.id);
   assert.deepEqual(receipt, { id: chat.id, kind: "conversation", archivedAt: new Date(receipt.archivedAt).toISOString() });
   await assert.rejects(client.conversationChat(chat.id), { status: 404 });
@@ -45,15 +49,31 @@ test("the archive contract rejects applications and preserves removal across res
   assert.deepEqual(await client.listConversations(bot.id), []);
   const next = await client.createConversation(bot.id, undefined, { reuseExisting: true });
   assert.notEqual(next.id, chat.id);
-  assert.equal((await client.deleteBot(bot.id)).kind, "bot");
+  // Deleting a bot removes it from groups without breaking those groups
+  const botReceipt = await client.deleteBot(bot.id);
+  assert.deepEqual(botReceipt, { id: bot.id, kind: "bot", archivedAt: new Date(botReceipt.archivedAt).toISOString() });
+  assert.deepEqual((await client.listGroupMembers(group.id)).filter(m => m.kind === "bot").map(m => m.id), [keeper.id]);
+  // Disbanding the group archives it while keeping member bots intact
+  const groupReceipt = await client.deleteGroup(group.id);
+  assert.deepEqual(groupReceipt, { id: group.id, kind: "group", archivedAt: new Date(groupReceipt.archivedAt).toISOString() });
+  assert.deepEqual(await client.listGroups(), []);
+  await assert.rejects(client.groupChat(group.id), { status: 404 });
+  await assert.rejects(client.postGroupMessage(group.id, "Hello", [keeper.id], randomUUID()), { status: 404 });
+  await assert.rejects(client.deleteGroup(group.id), { status: 404 });
+  assert.equal((await client.getBot(keeper.id)).id, keeper.id);
   await app.close();
   const reopened = (await start()).client;
-  assert.deepEqual(await reopened.listBots(), []);
+  assert.deepEqual((await reopened.listBots()).map(b => b.id), [keeper.id]);
+  assert.deepEqual(await reopened.listGroups(), []);
   await assert.rejects(reopened.deleteBot(bot.id), { status: 404 });
   await assert.rejects(reopened.getBot(bot.id), { status: 404 });
+  await assert.rejects(reopened.deleteGroup(group.id), { status: 404 });
+  await assert.rejects(reopened.groupChat(group.id), { status: 404 });
   await assert.rejects(reopened.conversationChat(next.id), { status: 404 });
   await assert.rejects(reopened.createBot("Archive me", "Help.", { idempotencyKey: "create-bot" }), { status: 409 });
   const legacy = (await start(true)).client;
   assert(!await supported(legacy));
+  assert(!await canDisband(legacy));
   await assert.rejects(legacy.deleteBot(bot.id), { status: 503 });
+  await assert.rejects(legacy.deleteGroup(group.id), { status: 503 });
 });

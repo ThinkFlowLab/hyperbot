@@ -241,6 +241,7 @@ export function createApi(options: Options) {
       }) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
       ...(store.archiveChat && store.canArchiveChat?.(principal) ? ["private-chat-archive"] : []),
+      ...(features.enabled("group-chat") && store.disbandGroup && store.canDisbandGroup?.(principal) ? ["group-disband"] : []),
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
@@ -301,7 +302,9 @@ export function createApi(options: Options) {
       if (result === "forbidden") return issue(reply, 403, "scope_required");
       if (result === "not_found") return issue(reply, 404, kind + "_not_found");
       if (result === "in_use") return issue(reply, 409, "chat_in_use");
-      return result;
+      const { stopped, ...receipt } = result;
+      if (stopped) for (const { runId, pause } of stopped) queue.cancel(runId, pause);
+      return receipt;
     });
   }
   function usableConversation(id: string, principal?: Principal) {
