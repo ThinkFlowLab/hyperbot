@@ -135,7 +135,7 @@ export class OpenCodeServers {
         const running = server;
         void server.closed.then(() => this.active.delete(running));
       }
-      const id = session.id ?? (await consume(await server.request("/session", abort, {}))).id;
+      const id = session.id ?? (await consume(await server.request("/session", abort, { title: "Hyperbot" }))).id;
       if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) throw failure();
       const events = await server.request("/event", abort);
       const messages = new Set<string>(), text = new Set<string>();

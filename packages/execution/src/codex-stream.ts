@@ -3,15 +3,24 @@
 export function codexStream(cwd: string, prompt: string, images: string[], persistent: boolean,
                             resume: string | undefined, emit: (delta: string) => void) {
   let threadId: string | undefined, turnId: string | undefined, itemId: string | undefined;
-  let answer = "", complete = false;
+  let answer = "", complete = false, awaiting = 1;
   let write: (line: string) => void;
   let finish: () => void;
   const done = new Promise<void>(resolve => { finish = resolve; });
   const send = (method: string, id?: number, params?: object) => write(JSON.stringify({ method, id, params }) + "\n");
+  function startTurn() {
+    awaiting = 3;
+    send("turn/start", 3, { threadId, input: [
+      ...images.map(path => ({ type: "localImage", path })), { type: "text", text: prompt, text_elements: [] },
+    ] });
+  }
   return {
-    start(input: (line: string) => void) {
+    start(input: (line: string) => void, connected = false) {
       write = input;
-      send("initialize", 1, { clientInfo: { name: "hyperbot", title: "Hyperbot", version: "1" } });
+      if (connected && resume) {
+        threadId = resume;
+        startTurn();
+      } else send("initialize", 1, { clientInfo: { name: "hyperbot", title: "Hyperbot", version: "1" } });
       return done;
     },
     line(line: string) {
@@ -19,7 +28,9 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
       if (complete) return;
       // No server-initiated requests (approvals, tools or user input).
       if (error || (method && id != null)) throw new Error();
+      if (id != null && id !== awaiting) return;
       if (id === 1 && result) {
+        awaiting = 2;
         send("initialized");
         send(resume ? "thread/resume" : "thread/start", 2, {
           cwd, approvalPolicy: "never", sandbox: "read-only", config: { mcp_servers: {} },
@@ -28,10 +39,9 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
       } else if (id === 2) {
         threadId = result?.thread?.id;
         if (!threadId || (resume && threadId !== resume)) throw new Error();
-        send("turn/start", 3, { threadId, input: [
-          ...images.map(path => ({ type: "localImage", path })), { type: "text", text: prompt, text_elements: [] },
-        ] });
+        startTurn();
       } else if (id === 3) {
+        awaiting = 0;
         turnId = result?.turn?.id;
         if (!turnId) throw new Error();
       } else if (threadId && turnId && params?.threadId === threadId) {

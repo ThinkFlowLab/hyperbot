@@ -1,7 +1,6 @@
 // Only assistant text may enter the durable run/group preview event log.
-export function assistantDelta(id: string, line: string) {
-  const event = JSON.parse(line);
-  if (event.is_error || event.parent_tool_use_id) return;
+export function assistantDelta(id: string, event: ReturnType<typeof JSON.parse>) {
+  if (event.is_error || event.parent_tool_use_id || event.isReplay) return;
   switch (id) {
     case "codex":
       if (event.type === "item.completed" && event.item?.type === "agent_message") return event.item.text;
@@ -55,7 +54,7 @@ export function harnessPreview(send: (delta: string) => void) {
         started = true;
         flush();
       }
-      timer ??= setTimeout(() => { timer = undefined; flush(); }, 60);
+      timer ??= setTimeout(() => { timer = undefined; flush(); }, 40);
     },
     end(success: boolean) {
       clearTimeout(timer);

@@ -214,28 +214,6 @@ importers:
       ajv:
         specifier: 8.20.0
         version: 8.20.0
-    optionalDependencies:
-      '@paperclipai/adapter-claude-local':
-        specifier: 2026.707.0
-        version: 2026.707.0
-      '@paperclipai/adapter-codex-local':
-        specifier: 2026.707.0
-        version: 2026.707.0
-      '@paperclipai/adapter-cursor-local':
-        specifier: 2026.707.0
-        version: 2026.707.0
-      '@paperclipai/adapter-gemini-local':
-        specifier: 2026.707.0
-        version: 2026.707.0
-      '@paperclipai/adapter-opencode-local':
-        specifier: 2026.707.0
-        version: 2026.707.0
-      '@paperclipai/adapter-pi-local':
-        specifier: 2026.707.0
-        version: 2026.707.0
-      '@paperclipai/adapter-utils':
-        specifier: 2026.707.0
-        version: 2026.707.0
 
   packages/group-routing:
     dependencies:
@@ -1052,27 +1030,6 @@ packages:
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
 
-  '@paperclipai/adapter-claude-local@2026.707.0':
-    resolution: {integrity: sha512-cYaBXXZ7rXIMO5Uwit29p7bre3BTbgnhZUyzL5iiPRVy40UiWWjSEdTym+4cwa5SlLV76CfjtHNmacPpPUO5Jw==}
-
-  '@paperclipai/adapter-codex-local@2026.707.0':
-    resolution: {integrity: sha512-G8NPDTYj/q/yEamW2LEndWqe9oPAWtHIL2wbWsInXceRc4mx38kR9vkdqNcJ3RkNr3JsNR6T3L+rjEGPfxkJYA==}
-
-  '@paperclipai/adapter-cursor-local@2026.707.0':
-    resolution: {integrity: sha512-neOadrT+9AZX/PU1d1kV1Jt8bCNy7cADbM2Oq4zifv9NQfm17L+0O0eGAH4FvDWBERLAGUv/G2F4VDdMU26/Eg==}
-
-  '@paperclipai/adapter-gemini-local@2026.707.0':
-    resolution: {integrity: sha512-HXO8mbtiJaFPNE0tdeFJivoXb6h9CryFVIOrzo60WenA+cgoKR4WX847pXQoZswiKdMUWc7BOMYZhu/9c2tRmg==}
-
-  '@paperclipai/adapter-opencode-local@2026.707.0':
-    resolution: {integrity: sha512-AVmJDuYLBwkKIGQRHJvYWsJlWclSCcxrCDJlYwq6JbeV4gxv6F72xlJa0VyoneawqiAqYAylgCmn7ywuyngbPg==}
-
-  '@paperclipai/adapter-pi-local@2026.707.0':
-    resolution: {integrity: sha512-nWWwekX6FJUvQhufwIg0GXAyp/yks7H62TwQ7OZNxWY1LxEB5UrytdmkWBlKiBXeBqdN01SU7GtX8iqVzkO17g==}
-
-  '@paperclipai/adapter-utils@2026.707.0':
-    resolution: {integrity: sha512-5pGYOeNSc4/4rox8xChENb9IO3Uf95/CqE/DxNuekekltHqzpsPSKTyZJumuKAzl4ARag4ezYTUFBe9FzLi0hA==}
-
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
@@ -1800,45 +1757,6 @@ snapshots:
     optional: true
 
   '@mixmark-io/domino@2.2.0': {}
-
-  '@paperclipai/adapter-claude-local@2026.707.0':
-    dependencies:
-      '@paperclipai/adapter-utils': 2026.707.0
-      picocolors: 1.1.1
-    optional: true
-
-  '@paperclipai/adapter-codex-local@2026.707.0':
-    dependencies:
-      '@paperclipai/adapter-utils': 2026.707.0
-      picocolors: 1.1.1
-    optional: true
-
-  '@paperclipai/adapter-cursor-local@2026.707.0':
-    dependencies:
-      '@paperclipai/adapter-utils': 2026.707.0
-      picocolors: 1.1.1
-    optional: true
-
-  '@paperclipai/adapter-gemini-local@2026.707.0':
-    dependencies:
-      '@paperclipai/adapter-utils': 2026.707.0
-      picocolors: 1.1.1
-    optional: true
-
-  '@paperclipai/adapter-opencode-local@2026.707.0':
-    dependencies:
-      '@paperclipai/adapter-utils': 2026.707.0
-      picocolors: 1.1.1
-    optional: true
-
-  '@paperclipai/adapter-pi-local@2026.707.0':
-    dependencies:
-      '@paperclipai/adapter-utils': 2026.707.0
-      picocolors: 1.1.1
-    optional: true
-
-  '@paperclipai/adapter-utils@2026.707.0':
-    optional: true
 
   '@pinojs/redact@0.4.0': {}
 

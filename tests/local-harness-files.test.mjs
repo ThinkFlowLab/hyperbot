@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import test from "node:test";
 import { harnessOutput } from "../packages/execution/dist/harness-files.js";
 import { localOwnerId } from "../packages/persistence/dist/access.js";
@@ -30,11 +30,13 @@ test("all seven native CLIs resume the right private session after restart witho
     const bot = await first.client.createBot(id, "", { harnessId: id });
     const chat = await first.client.createConversation(bot.id);
     const original = await inspect(first.client, chat);
-    await assert.rejects(stat(original.cwd), { code: "ENOENT" });
+    if (id === "pi" || id === "claude") assert.deepEqual(await readdir(original.cwd), []);
+    else await assert.rejects(stat(original.cwd), { code: "ENOENT" });
     conversations.push({ bot, chat, original });
   }
   assert.equal(conversations.length, 7);
   await stop(first.child);
+  for (const { original } of conversations) await assert.rejects(stat(original.cwd), { code: "ENOENT" });
   const { client } = await start("*");
   for (const { bot, chat, original } of conversations) {
     assert.deepEqual(await inspect(client, chat), original, bot.name);
