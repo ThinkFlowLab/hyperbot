@@ -42,8 +42,13 @@ async function oauth(client_id: string, signal: AbortSignal) {
 }
 
 function isolated(home: string) {
-  return { cwd: home, env: { PATH: process.env.PATH, HOME: home, GH_CONFIG_DIR: home, GH_PROMPT_DISABLED: "1",
-    GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", LANG: "C", SystemRoot: process.env.SystemRoot } };
+  // gh needs the API host's HTTPS route and trust roots for both device login and API calls.
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, GH_CONFIG_DIR: home, GH_PROMPT_DISABLED: "1",
+    GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", LANG: "C", SystemRoot: process.env.SystemRoot };
+  for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
+  return { cwd: home, env };
 }
 
 // Keep the CLI session inside gh. Only fixed GitHub API calls are allowed, with no shell or file arguments.

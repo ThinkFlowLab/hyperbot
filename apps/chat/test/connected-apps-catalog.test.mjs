@@ -633,14 +633,37 @@ test("Connected apps links native GitHub alongside OAuth without an authorizatio
   assert.deepEqual(errors, []);
 });
 
-test("GitHub CLI device login activates in the open dialog without manual refresh", async t => {
-  const grant = Promise.withResolvers();
-  const device = {
+function githubDevice(grant) {
+  return {
     catalog: { slug: "github_native", name: "GitHub CLI", authMode: "oauth", tools: [], triggers: [] },
     authConfigId: "local:github:" + "1".repeat(64), definitions: [], ownedBy: () => true,
     async begin() { return { deviceCode: "TEST-CODE", url: "https://github.com/login/device", result: grant.promise }; },
   };
-  const state = await fixture(t, { device });
+}
+
+test("GitHub CLI offers a manual link when popups are blocked and ignores late authorization after cancel", async t => {
+  const grant = Promise.withResolvers();
+  const state = await fixture(t, { device: githubDevice(grant) });
+  const { page, errors } = await openBrowser(t);
+  await page.addInitScript(() => { window.open = () => null; });
+  await signIn(page, state.address);
+  const panel = await openDialog(page);
+  await catalogReady(panel);
+  await panel.getByLabel("Find an app").fill("github");
+  await panel.getByRole("button", { name: "Connect GitHub CLI", exact: true }).click();
+  const card = panel.locator("[data-authorization]");
+  await card.getByText("TEST-CODE").waitFor();
+  assert.equal(await card.getByRole("link", { name: "Open authorization page" }).getAttribute("href"), "https://github.com/login/device");
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await card.waitFor({ state: "hidden" });
+  grant.resolve("sealed");
+  assert.deepEqual(await state.sdk.listConnections(), []);
+  assert.deepEqual(errors, []);
+});
+
+test("GitHub CLI device login activates in the open dialog without manual refresh", async t => {
+  const grant = Promise.withResolvers();
+  const state = await fixture(t, { device: githubDevice(grant) });
   const { page, errors } = await openBrowser(t, { width: 390, height: 780 });
   await signIn(page, state.address);
   await page.getByRole("button", { name: "Open navigation" }).click();

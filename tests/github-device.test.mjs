@@ -19,31 +19,50 @@ const secret = "gho_fixturePrivateCredential";
 test("isolated GitHub CLI sign-in, private repository reads, approval, cancellation and credential removal", async t => {
   const dir = await testDirectory(t, "github-device-");
   const cli = join(dir, "gh"), key = join(dir, "github.key");
-  const log = join(dir, "calls");
-  await writeFile(cli, `#!/usr/bin/env node
+  const environment = { HTTPS_PROXY: "http://proxy.test:8000", no_proxy: "localhost,127.0.0.1",
+    SSL_CERT_FILE: join(dir, "test-ca.pem"), GH_TOKEN: "host-token", GITHUB_TOKEN: "host-token",
+    GH_HOST: "enterprise.test", GH_DEBUG: "api", HYPERBOT_API_TOKEN: "fixture" };
+  for (const [name, value] of Object.entries(environment)) {
+    const saved = process.env[name];
+    t.after(() => { if (saved === undefined) delete process.env[name]; else process.env[name] = saved; });
+    process.env[name] = value;
+  }
+  const log = join(dir, "calls"), ready = join(dir, "ready");
+  const executable = `#!/usr/bin/env node
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const args = process.argv.slice(2);
-assert(!process.env.GH_TOKEN && !process.env.GITHUB_TOKEN);
+assert(!process.env.GH_TOKEN && !process.env.GITHUB_TOKEN && !process.env.GH_HOST && !process.env.GH_DEBUG);
+assert(!process.env.HYPERBOT_API_TOKEN);
+assert.equal(process.env.HTTPS_PROXY, "http://proxy.test:8000");
+assert.equal(process.env.no_proxy, "localhost,127.0.0.1");
+assert.equal(process.env.SSL_CERT_FILE, ${JSON.stringify(environment.SSL_CERT_FILE)});
 assert.equal(process.env.HOME, process.env.GH_CONFIG_DIR);
 if (args[0] === "auth") {
   assert.equal(args.join(" "), "auth login --hostname github.com --web --git-protocol https --insecure-storage");
   console.error("First copy your one-time code: AAAA-BBBB");
-  setTimeout(() => fs.writeFileSync("hosts.yml", "${secret}"), 200);
+  const timer = setInterval(() => {
+    if (!fs.existsSync(${JSON.stringify(ready)})) return;
+    clearInterval(timer);
+    fs.writeFileSync("hosts.yml", "${secret}");
+  }, 20);
 } else {
   assert.equal(fs.readFileSync("hosts.yml", "utf8"), "${secret}");
   assert.deepEqual(args.slice(0, 4), ["api", "--hostname", "github.com", "--method"]);
   const path = args.at(-1);
   if (path === "/user") console.log('{"login":"octo"}');
   else if (path === "/user/repos?per_page=30&page=1") console.log('[{"full_name":"acme/private","private":true}]');
-  else {
+  else if (path === "/repos/acme/hidden" || path === "/repos/acme/restricted") {
+    console.error("gh: ${secret} (HTTP " + (path.endsWith("hidden") ? 404 : 403) + ")");
+    process.exitCode = 1;
+  } else {
     assert.equal(path, "/repos/acme/private/pulls/4/merge");
     assert.deepEqual(args.slice(4, 7), ["PUT", "--input", "-"]);
-    fs.writeFileSync(${JSON.stringify(log)}, fs.readFileSync(0));
+    fs.appendFileSync(${JSON.stringify(log)}, fs.readFileSync(0));
     console.log('{"merged":true}');
   }
 }
-`, { mode: 0o700 });
+`;
   const store = new Store(":memory:");
   const device = new GitHubDevice(store, key, undefined, cli);
   assert.equal((await stat(key)).mode & 0o777, 0o600);
@@ -54,7 +73,7 @@ if (args[0] === "auth") {
   const app = createApi({ store, token, connector, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
     runtime: {
       async execute({ runId, tools }) {
-        if (!tools.some(t => t.name === action.name)) return { protocol: 1, runId, output: "Unavailable" };
+        if (!tools?.some(t => t.name === action.name)) return { protocol: 1, runId, output: "Unavailable" };
         return { protocol: 1, runId, continuation: "fixture", tools: [{ ...action, interruptId: "pr", callId: "get" }] };
       },
       async resume(runId, _, replies) { return { protocol: 1, runId, output: replies[0].content }; },
@@ -70,19 +89,26 @@ if (args[0] === "auth") {
   const catalog = await client.connectorToolkits();
   assert.equal(catalog[0].slug, toolkit);
   assert.equal(catalog[0].name, "GitHub CLI");
+  await assert.rejects(client.connectToolkit(toolkit), { status: 502 });
+  await writeFile(cli, executable, { mode: 0o700 });
   const cancelled = await client.connectToolkit(toolkit);
   await client.cancelConnectionLink(cancelled.id);
-  await sleep(300);
+  assert.equal((await client.connectionLinkStatus(cancelled.id)).status, "expired");
   assert.deepEqual(await client.listConnections(), []);
   const link = await client.connectToolkit(toolkit);
   assert.equal(link.url, "https://github.com/login/device");
   assert.equal(link.deviceCode, "AAAA-BBBB");
   await assert.rejects(other.connectionLinkStatus(link.id), { status: 404 });
+  await assert.rejects(other.cancelConnectionLink(link.id), { status: 404 });
+  await assert.rejects(client.connectToolkit(toolkit), { status: 409 });
+  await writeFile(ready, "");
   let status;
-  const signal = AbortSignal.timeout(7000);
+  const signal = AbortSignal.timeout(15000);
   while ((status = await client.connectionLinkStatus(link.id)).status === "pending") await sleep(25, undefined, { signal });
   assert.equal(status.status, "active");
   const id = status.connectionId;
+  await assert.rejects(client.connectToolkit(toolkit), { status: 409 });
+  await assert.rejects(other.revokeConnection(id), { status: 404 });
   assert.deepEqual(await other.listConnections(), []);
   assert(!store.connections.credential(id).includes(secret));
   assert.equal((await client.listConnections())[0].automaticTools, true);
@@ -91,17 +117,38 @@ if (args[0] === "auth") {
   action = { name: "GITHUB_NATIVE_LIST_REPOSITORIES", parameters: {} };
   const output = (await client.waitForRun((await send()).id, undefined, signal)).output;
   assert.deepEqual(JSON.parse(output).repositories, [{ full_name: repository, private: true }]);
+  const group = await client.createGroup("Repository");
+  await client.addGroupMember(group.id, "bot", bot.id);
+  const post = await client.postGroupMessage(group.id, { input: "List repos", mentionedBotIds: [bot.id] }, randomUUID());
+  assert.equal((await client.waitForRun(post.runs[0].id, undefined, signal)).output, "Unavailable");
+  for (const [repo, status, guidance] of [["hidden", 404, /missing or hidden/], ["restricted", 403, /SSO/]]) {
+    action = { name: "GITHUB_NATIVE_READ", parameters: { repository: "acme/" + repo, operation: "metadata" } };
+    const response = (await client.waitForRun((await send()).id, undefined, signal)).output;
+    assert(!response.includes(secret));
+    assert.equal(JSON.parse(response).status, status);
+    assert.match(JSON.parse(response).error, guidance);
+  }
   action = { name: "GITHUB_NATIVE_MERGE_PULL_REQUEST", parameters: { repository, number: 4, sha } };
-  const run = await send();
-  let approval;
-  while (!(approval = (await client.listActions(run.id))[0])) await sleep(25, undefined, { signal });
-  assert.equal(approval.kind, "approval");
-  assert.equal(approval.connectionId, id);
+  const propose = async () => {
+    const run = await send();
+    let approval;
+    while (!(approval = (await client.listActions(run.id))[0])) await sleep(25, undefined, { signal });
+    assert.equal(approval.kind, "approval");
+    assert.equal(approval.connectionId, id);
+    return approval;
+  };
+  const denied = await propose();
+  await client.resolveAction(denied.id, { decision: "deny" });
+  await client.waitForRun(denied.runId, undefined, signal);
+  const approval = await propose();
   await assert.rejects(readFile(log), { code: "ENOENT" });
   await client.resolveAction(approval.id, { decision: "approve" });
-  await client.waitForRun(run.id, undefined, signal);
+  await client.waitForRun(approval.runId, undefined, signal);
   assert.deepEqual(JSON.parse(await readFile(log, "utf8")), { sha });
+  const pending = await propose();
   await client.revokeConnection(id);
+  await assert.rejects(client.resolveAction(pending.id, { decision: "approve" }));
+  assert.deepEqual(JSON.parse(await readFile(log, "utf8")), { sha });
   assert.equal(store.connections.credential(id), undefined);
   assert.equal((await client.waitForRun((await send()).id, undefined, signal)).output, "Unavailable");
 });
