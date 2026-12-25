@@ -19,7 +19,7 @@ export function openHarnessSession(store: RuntimeStore, run: Run, scope: ToolSco
   const key = digest(JSON.stringify([scope.appId, scope.userId, run.botId, run.conversationId, run.groupId, harnessId]));
   const saved = store.takeHarnessSession(key);
   if (!store.features.enabled("context-history")) return;
-  const audience = () => digest(JSON.stringify([store.runBot(run.id), run.groupId && store.groups.members(run.groupId), ...(toolRevision ? [toolRevision] : [])]));
+  const audience = () => digest(JSON.stringify(["hyperbot-connectors-only-v1", store.runBot(run.id), run.groupId && store.groups.members(run.groupId), ...(toolRevision ? [toolRevision] : [])]));
   const filesAvailable = (binding: Binding) => binding.files.every(([origin, ids]) => store.inputArtifactContextAvailable(origin, ids));
   const notesAvailable = (binding: Binding) => {
     if (binding.audience !== audience()) return false;

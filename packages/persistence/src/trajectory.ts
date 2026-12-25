@@ -11,6 +11,7 @@ import {
   type TrajectorySpanKind,
   type TrajectoryTokens,
 } from "@hyperbot/contracts";
+import { connectorFields, connectorJoins, connectorUse, type ConnectorRow } from "./connector-use.js";
 import type { Sqlite } from "./database.js";
 
 const phaseLabels: Record<HarnessPhase, string> = {
@@ -144,7 +145,7 @@ type ModelCallRow = {
   timingEnd: number | null;
 };
 
-type ToolCallRow = {
+type ToolCallRow = ConnectorRow & {
   childId: string | null;
   id: string;
   name: string;
@@ -268,14 +269,14 @@ export class TrajectoryStore {
     `, run.id, attempt);
 
     const toolRows = this.db.all<ToolCallRow>(`
-      SELECT c.id, c.name, c.parameters, c.status, c.effect,
+      SELECT c.id, c.name, c.parameters, c.status, c.effect, ${connectorFields},
              CASE WHEN c.name = 'wait_agent' THEN (
                SELECT child_id FROM subagent_tasks s WHERE s.root_id = c.run_id AND s.attempt = c.attempt
                AND (s.wait_call = c.id OR (c.status = 'complete' AND json_valid(c.content)
                  AND json_extract(c.content, '$.id') = s.child_id))
              ) END AS childId,
              t.started_ms AS timingStart, t.finished_ms AS timingEnd
-      FROM tool_calls c
+      FROM tool_calls c JOIN runs r ON r.id = c.run_id ${connectorJoins}
       LEFT JOIN step_timing t
         ON t.run_id = c.run_id AND t.kind = 'tool' AND t.step_id = c.id
       WHERE c.run_id = ? AND c.attempt = ?
@@ -413,6 +414,7 @@ export class TrajectoryStore {
         startOffsetMs: Math.max(0, startMs - baseMs),
         durationMs,
         effect: t.effect ?? null,
+        ...connectorUse(t),
         ...(t.childId && { childRunId: t.childId }),
         summary: summarizeToolParameters(t.parameters),
       });
@@ -529,6 +531,7 @@ export class TrajectoryStore {
       kind: chosen.kind,
       category: chosen.category,
       label: chosen.label,
+      ...(chosen.connector && { connector: chosen.connector }),
       status: chosen.status,
       elapsedMs: chosen.durationMs,
       toolCount,

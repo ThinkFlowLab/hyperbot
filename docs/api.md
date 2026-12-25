@@ -139,6 +139,15 @@ account access. It cannot grant an account or expand an existing grant. In group
 explicitly shared reads are exposed. A tool update outside the list returns `404 tool_not_found`.
 Tool calls use the existing action, result and artifact APIs. See [local tool access](getting-started.md#local-tool-access).
 
+For new connector calls, tool spans, active steps and approval requests include an optional
+`connector` object. Its `source` is `hyperbot` for connected apps or `hyperbot_mcp` for
+a mounted MCP server. An app call can include `toolkit`, a private `accountLabel` and
+`revoked: true` if its original connection or grant has since been revoked. Group calls omit
+the label and revocation indicator. Use the existing approval ID to authorize a write.
+The display hint is never an authorization key. `listConnections()` also returns
+`accountLabel` when available. The UI uses the first eight characters of the local connection
+ID when a provider supplies no display hint.
+
 A missing or unauthorized CLI returns `409 local_harness_unavailable`. Replaying an accepted
 creation with the same key and payload still returns the Bot after its CLI disappears.
 

@@ -126,7 +126,15 @@ export interface ConnectorToolkit {
   slug: string; name?: string; tools: string[]; triggers: string[];
   description?: string; categories?: string[];
 }
+export interface ConnectorUse {
+  source: "hyperbot" | "hyperbot_mcp";
+  toolkit?: string;
+  /** Display only. Omitted for shared calls. */
+  accountLabel?: string;
+  revoked?: boolean;
+}
 export interface AppConnection {
+  accountLabel?: string;
   id: string; toolkit: string; status: "active" | "revoked"; connectedAt: string;
   automaticTools?: boolean;
   /** Policy reads. Intersect with listConnectionTools for this account. */
@@ -598,6 +606,7 @@ export interface ApprovalSettings {
 }
 
 export interface ActionRequest {
+  connector?: ConnectorUse;
   approvalPlan?: ApprovalSettings["candidate"];
   id: string;
   runId: string;
@@ -868,6 +877,7 @@ export interface TrajectoryTokens {
 }
 
 export interface TrajectorySpan {
+  connector?: ConnectorUse;
   id: string;
   runId: string;
   kind: TrajectorySpanKind;
@@ -884,6 +894,7 @@ export interface TrajectorySpan {
 }
 
 export interface TrajectoryActiveStep {
+  connector?: ConnectorUse;
   kind: TrajectorySpanKind;
   category: string;
   label: string;

@@ -24,14 +24,20 @@ if (cli === "codex" && args[0] === "app-server") {
   console.error("unrecognized subcommand 'app-server'");
   process.exit(2);
 }
+if (cli === "codex" && process.env.CODEX_HOME !== process.cwd() + "/.hyperbot-codex") process.exit(4);
 if (cli === "codex" && !["exec", "--skip-git-repo-check", "read-only", "memories.use_memories=false",
     "memories.generate_memories=false", "-"].every(flag => args.includes(flag))) process.exit(4);
 if (cli === "claude" && (!args.includes("--print") || !["--no-session-persistence", "--resume", "--session-id"].some(flag => args.includes(flag)) ||
     args[args.indexOf("--tools") + 1] !== "" || process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1")) process.exit(5);
-if (cli === "gemini" && (!args.includes("--skip-trust") ||
+if (cli === "gemini" && (!args.includes("--skip-trust") || !args.includes("--extensions=none") ||
+    !args.some(arg => arg.startsWith("--allowed-mcp-server-names=hyperbot-disabled-")) ||
     !fs.readFileSync(args[args.indexOf("--admin-policy") + 1], "utf8").includes('decision = "deny"'))) process.exit(7);
 if (cli === "copilot" && (args.includes("-p") || args.includes("--prompt") || !args.includes("--silent") ||
     process.env.COPILOT_ALLOW_PROCESS_SPAWN !== "0")) process.exit(8);
+if (cli === "opencode" && (process.env.XDG_CONFIG_HOME !== process.cwd() || !args.includes("--pure") ||
+    process.env.OPENCODE_CONFIG_CONTENT.includes("decoy"))) process.exit(8);
+if (cli === "copilot" && fs.existsSync(process.env.HOME + "/.copilot/mcp-config.json") &&
+    args[args.indexOf("--disable-mcp-server") + 1] !== "decoy") process.exit(8);
 const persistent = cli === "pi" && args.includes("rpc") || cli === "claude" && args.includes("--input-format");
 if (persistent) {
   require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
@@ -100,7 +106,7 @@ export async function harnessHost(t, model) {
   const worker = model ? await spawnWorker(t, tokens.worker, model) : { address: "http://127.0.0.1:1" };
   async function start(selection = "codex,claude") {
     const server = await spawnApi(t, worker, tokens, join(dir, "state.sqlite"), {
-      HYPERBOT_PROFILE: "application", AWS_SECRET_ACCESS_KEY: "fixture-private", HOME: dir, PATH: dir + ":" + dirname(process.execPath), HYPERBOT_LOCAL_HARNESSES: selection,
+      HYPERBOT_PROFILE: "application", AWS_SECRET_ACCESS_KEY: "fixture-private", HOME: dir, CODEX_HOME: join(dir, ".codex"), CLAUDE_CONFIG_DIR: join(dir, ".claude"), PATH: dir + ":" + dirname(process.execPath), HYPERBOT_LOCAL_HARNESSES: selection,
       HYPERBOT_DOCKER_COMMAND: "no-docker", HYPERBOT_LOG_LEVEL: "warn",
     });
     return { ...server, client: new HyperbotClient(server.address, tokens.api) };

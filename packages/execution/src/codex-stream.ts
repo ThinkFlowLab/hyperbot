@@ -36,7 +36,8 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
         awaiting = 2;
         send("initialized");
         send(resume ? "thread/resume" : "thread/start", 2, {
-          cwd, approvalPolicy: "never", sandbox: "read-only", config: { mcp_servers: servers },
+          cwd, approvalPolicy: "never", sandbox: "read-only",
+          config: Object.fromEntries(Object.entries(servers).map(([name, value]) => ["mcp_servers." + name, value])),
           ...(resume ? { threadId: resume, excludeTurns: true } : { ephemeral: !persistent }),
         });
       } else if (id === 2) {

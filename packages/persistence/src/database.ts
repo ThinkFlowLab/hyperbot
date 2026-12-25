@@ -326,3 +326,15 @@ export function migrateRunOriginIndex(db: Sqlite): void {
     PRAGMA user_version = 88;
   `));
 }
+
+export function migrateConnectorIdentity(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('connector_accounts') WHERE name = 'account_label'")) {
+      db.exec("ALTER TABLE connector_accounts ADD COLUMN account_label TEXT");
+    }
+    if (!db.get("SELECT 1 FROM pragma_table_info('tool_calls') WHERE name = 'connector_source'")) {
+      db.exec("ALTER TABLE tool_calls ADD COLUMN connector_source TEXT");
+    }
+    db.exec("PRAGMA user_version = 89");
+  });
+}

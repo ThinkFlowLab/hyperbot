@@ -155,6 +155,19 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   assert.match(await meta.innerText(), /local_bash \(/);
   await page.getByLabel("Task details").click();
 
+  const update = new DatabaseSync(database);
+  try {
+    update.prepare(`INSERT INTO connector_accounts (id, owner_id, toolkit, auth_config_id, remote_account_id, status, connected_at, account_label)
+      VALUES ('fixture-gmail', ?, 'gmail', 'private-config', 'private-remote', 'active', ?, 'a***@example.test')`).run(user.id, new Date().toISOString());
+    update.prepare(`UPDATE tool_calls SET name = 'read_gmail_tool', binding = 'connected:fixture-gmail', connector_source = 'hyperbot'
+      WHERE run_id = ?`).run(activeRunId);
+  } finally { update.close(); }
+  const title = "Gmail · Hyperbot connector · a***@example.test";
+  await page.waitForFunction(([id, title]) => document.querySelector(`[data-live-status="${id}"]`)?.textContent === title, [activeRunId, title]);
+  await disclosure.click();
+  await inline.getByText(title).waitFor();
+  assert.doesNotMatch(await inline.innerText(), /private-remote|private-config/);
+  await disclosure.click();
   const settings = page.getByRole("button", { name: "Chat settings" });
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   assert.deepEqual(await page.locator("#nav-utilities button").evaluateAll(items => items.map(b => b.dataset.cmd)),

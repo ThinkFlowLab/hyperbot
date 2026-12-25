@@ -17,9 +17,10 @@ export const publicConnectorAuthConfigId = "hyperbot-public-toolkit";
 /** Account linking and scoped tools exposed by a profile's connector gateway. */
 export interface ConnectorGateway extends ScopedToolProvider {
   readonly configured?: boolean;
+  localAccountLabel?(toolkit: string, userId: string): string | undefined;
   readonly deviceLogin?: {
     authConfigId: string;
-    begin(userId: string, remoteId: string, signal: AbortSignal): Promise<{
+    begin(userId: string, remoteId: string, signal: AbortSignal, identify?: (login: string) => void): Promise<{
       deviceCode: string; url: string; result: Promise<string>;
     }>;
   };

@@ -138,12 +138,13 @@ export class GitHubDevice {
       : (path, body, method) => cliApi(this.cli, session, timeout, allowed, path, body, method);
   }
 
-  async begin(userId: string, remoteId: string, signal: AbortSignal) {
+  async begin(userId: string, remoteId: string, signal: AbortSignal, identify?: (login: string) => void) {
     const { deviceCode, token } = await (this.clientId ? oauth(this.clientId, signal) : cliLogin(this.cli, signal));
     const result = token.then(async value => {
       if (!value || (this.clientId && /\s/.test(value))) throw failure();
       const user = await this.api(value, signal, () => true)("/user");
       if (!user?.login) throw failure();
+      identify?.("@" + user.login);
       const iv = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", this.key, iv);
       cipher.setAAD(Buffer.from(JSON.stringify([userId, remoteId])));

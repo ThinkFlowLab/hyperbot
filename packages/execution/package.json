@@ -17,9 +17,11 @@
     "@hyperbot/computer-protocol": "workspace:*",
     "@hyperbot/contracts": "workspace:*",
     "@hyperbot/core": "workspace:*",
+    "@hyperbot/memory": "workspace:*",
     "@hyperbot/persistence": "workspace:*",
     "@hyperbot/runtime": "workspace:*",
     "ajv": "8.20.0",
-    "@hyperbot/memory": "workspace:*"
+    "jsonc-parser": "3.3.1",
+    "smol-toml": "1.9.1"
   }
 }

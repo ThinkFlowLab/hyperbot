@@ -205,6 +205,13 @@ denying tool calls. Hyperbot does not sandbox CLIs. Review their plugins and glo
 Only the operator can start a local turn. Scheduled runs, Computer, shell tools and
 model selection are unavailable. Restore a missing CLI to retry or create a new Bot to change runtimes.
 
+Codex runs with a separate temporary `CODEX_HOME`. Hyperbot links the CLI's file-based
+sign-in and keeps each chat's session files in `hyperbot-sessions/<workspace>` under
+your original Codex home. New turns stay outside your personal Codex session index.
+Hyperbot leaves past sessions in place. The first turn after upgrading starts a fresh
+CLI session with authorized chat history. If you use an OS keychain tied to a specific
+Codex home, run **Test reply** to check authentication. Provider retention still applies.
+
 ### Local tool access
 
 For Codex, Claude Code and Pi, expand **Hyperbot tools & connected apps** in New Bot.
@@ -213,6 +220,16 @@ these switches off unless you select them. Change them in **Bot settings → Too
 **Test reply** stays tool-free. The CLI handles general tasks. Hyperbot does not add
 clock, web search, page fetch, file generation or PowerPoint tools. Some CLI modes
 restrict their own tools, so these tasks may be unavailable. Attachments still work.
+
+Hyperbot disables inherited third-party connectors in the CLI for these turns,
+including when you turn off connected apps. A disconnected account cannot fall back
+to a personal MCP server. If Hyperbot cannot isolate the profile, the turn fails.
+This includes Cursor with configured MCP servers and Copilot with installed plugins.
+
+In Chat, the live status, expanded **Steps** and write approvals identify the source.
+For example, `Gmail · Hyperbot connector · a***@example.com` identifies a private
+account. Match the label or short account number in **Connected apps**. Group steps
+omit the account label. The data returned by a shared tool may itself identify people.
 
 - A private Bot can use the owner's [connected apps](api.md#connected-app-catalog) under
   the same account and grant rules as a built-in Bot. Tool results go to the CLI and its model.

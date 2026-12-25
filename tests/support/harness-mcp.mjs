@@ -15,7 +15,18 @@ async function fixture() {
   const codex = argv[0] === "app-server", pi = argv.includes("rpc");
   const secret = process.env.HYPERBOT_MCP_TOKEN;
   const event = data => console.log(JSON.stringify(data));
-  const threadId = "thread-" + process.pid;
+  let threadId = "thread-" + process.pid;
+  if (codex) {
+    for (const key of ["apps", "plugins", "skill_mcp_dependency_install"]) assert(argv.includes("features." + key + "=false"));
+    assert.equal(process.env.CODEX_HOME, process.cwd() + "/.hyperbot-codex");
+    const config = fs.readFileSync(process.env.CODEX_HOME + "/config.toml", "utf8");
+    assert.doesNotMatch(config, /mcp_servers|decoy|gmail|fixture-secret/);
+  } else if (pi) assert(argv.includes("--no-mcp") && argv.includes("--no-extensions"));
+  else {
+    assert.equal(argv.includes("--safe-mode"), !secret);
+    assert(argv.includes("--strict-mcp-config"));
+    assert.equal(process.env.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+  }
   let url;
   if (secret) {
     assert(!argv.join(" ").includes(secret));
@@ -40,13 +51,15 @@ async function fixture() {
     if (method === "initialize") { event({ id, result: {} }); continue; }
     if (method === "initialized") continue;
     if (method === "thread/start" || method === "thread/resume") {
-      const server = params.config.mcp_servers.hyperbot;
+      assert(!("mcp_servers" in params.config));
+      const server = params.config["mcp_servers.hyperbot"];
       if (server) {
         assert.equal(server.default_tools_approval_mode, "approve");
         assert.equal(server.bearer_token_env_var, "HYPERBOT_MCP_TOKEN");
         url = server.url;
       }
-      event({ id, result: { thread: { id: params.threadId ?? threadId } } });
+      threadId = params.threadId ?? threadId;
+      event({ id, result: { thread: { id: threadId } } });
       continue;
     }
     const prompt = codex ? params.input.at(-1).text : pi ? message : message.content.at(-1).text;

@@ -101,7 +101,7 @@ export interface ConnectorTransport {
   /** Stable receipt binding when the provider can resume an uncertain trigger upsert. */
   readonly triggerUpsertBinding?: string;
   link(userId: string, authConfigId: string, callbackUrl: string): Promise<{ remoteId: string; url: string; deviceCode?: string }>;
-  isActive(account: Pick<ConnectorAccount, "userId" | "toolkit" | "authConfigId" | "remoteId">): Promise<boolean>;
+  isActive(account: Pick<ConnectorAccount, "userId" | "toolkit" | "authConfigId" | "remoteId">, identify?: (alias: string) => void): Promise<boolean>;
   disableAccount(remoteId: string): Promise<void>;
   loadTool(slug: string): Promise<{
     toolkit: string; description: string; parameters: Record<string, unknown>;

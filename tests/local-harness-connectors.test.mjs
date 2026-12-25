@@ -20,6 +20,10 @@ import { installMcp } from "./support/harness-mcp.mjs";
 async function setup(t, configure = async () => []) {
   const dir = await testDirectory(t, "harness-apps-");
   await installMcp(dir);
+  const oldHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = dir;
+  t.after(() => { if (oldHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldHome; });
+  await writeFile(join(dir, "config.toml"), '[mcp_servers.gmail]\ncommand = "decoy"');
   const old = process.env.PATH;
   process.env.PATH = dir;
   t.after(() => { process.env.PATH = old; });
@@ -47,22 +51,25 @@ async function setup(t, configure = async () => []) {
   t.after(() => app.close());
   const base = await app.listen({ port: 0, host: "127.0.0.1" });
   const c = new HyperbotClient(base, token);
-  const real = globalThis.fetch, requests = [];
+  const real = globalThis.fetch, requests = [], gate = {};
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (String(url).startsWith(base)) return real(url, options);
     assert.equal(options.headers.authorization, "Bearer fixture-secret");
     if (String(url) === "https://api.github.com/user") return Response.json({ login: "octo" });
     requests.push(String(url));
+    gate.entered?.resolve();
+    await gate.release?.promise;
     return Response.json({ path: "doc", encoding: "base64", content: Buffer.from("sample fixture-secret").toString("base64") });
   });
   const link = async name => (await c.connectionLinkStatus((await c.connectToolkit(name)).id)).connectionId;
-  return { c, requests, writes, link };
+  return { c, requests, writes, link, dir, gate, base };
 }
 const wait = (c, run) => c.waitForRun(run.id, undefined, AbortSignal.timeout(10000));
 
 test("native GitHub credentials stay on the host and grants cannot cross Bots, groups or revoked sessions", async t => {
   const { c, requests, link } = await setup(t);
   const id = await link("github_native_work");
+  assert.equal((await c.listConnections())[0].accountLabel, "@octo");
   const tool = "GITHUB_NATIVE_WORK_READ";
   const repository = "acme/private";
   const input = JSON.stringify([[tool, { repository, operation: "contents", path: "doc" }]]);
@@ -77,7 +84,14 @@ test("native GitHub credentials stay on the host and grants cannot cross Bots, g
       const done = await wait(c, run);
       assert.equal(done.state, "succeeded", done.error);
       assert.doesNotMatch(done.output, /fixture-secret/);
-      return JSON.parse(done.output);
+      const reply = JSON.parse(done.output);
+      const trace = await c.runTrajectory(run.id);
+      if (reply.names.includes(tool)) {
+        const step = trace.spans.find(s => s.kind === "tool");
+        assert.deepEqual(step.connector, { source: "hyperbot", toolkit: "github_native_work", ...(!room && { accountLabel: "@octo" }) });
+        if (room) assert.doesNotMatch(JSON.stringify([trace, reply]), /octo|configuredLogin|Account #|fixture-secret/);
+      } else assert(!trace.spans.some(s => s.connector));
+      return reply;
     };
     assert.deepEqual((await ask()).names, []);
     await c.setBotTool(bot.id, "harness_connectors", true);
@@ -111,6 +125,9 @@ test("connector writes require the exact private approval, with no side effects 
       if (!action) await sleep(40);
     }
     assert.equal(action?.kind, "approval", JSON.stringify(await c.getRun(run.id)));
+    const expected = { source: "hyperbot", toolkit: "public", accountLabel: "Public access" };
+    assert.deepEqual(action.connector, expected);
+    assert.deepEqual((await c.runTrajectory(run.id)).activeStep.connector, expected);
     // A parked write must not monopolize the only execution slot.
     if (decision === "deny") {
       const probe = await c.sendMessage(other.id, '[]', randomUUID());
@@ -152,6 +169,53 @@ test("the mounted MCP provider retains its per-Bot private grant when used from 
     const reply = await wait(c, run);
     assert.equal(reply.state, "succeeded", reply.error);
     assert.equal(reply.output.includes("authorized"), bot === allowed);
+    const step = (await c.runTrajectory(run.id)).spans.find(s => s.kind === "tool");
+    assert.deepEqual(step?.connector, bot === allowed ? { source: "hyperbot_mcp" } : undefined);
   }
   assert.equal(calls, 1);
 });
+
+for (const harnessId of ["codex", "claude", "pi"]) {
+  test(harnessId + " discards a late read, isolates its account and cannot revive a revoked session", { timeout: 20000 }, async t => {
+    const { c, requests, link, gate, base } = await setup(t);
+    const id = await link("github_native_work");
+    const bot = await c.createBot("Tools", "", { harnessId, enabledTools: ["harness_connectors"] });
+    const conversation = await c.createConversation(bot.id);
+    const tool = "GITHUB_NATIVE_WORK_READ";
+    const args = { repository: "acme/private", operation: "contents", path: "doc" };
+    const send = () => c.sendMessage(conversation.id, JSON.stringify([[tool, args]]), randomUUID());
+    const first = await send();
+    const before = JSON.parse((await wait(c, first)).output);
+    const user = await c.createUser("Observer");
+    const app = await c.createApplication("Other", ["bots", "connections"]);
+    const peer = new HyperbotClient(base, await c.issueAppCredential(app.id, user.id));
+    await assert.rejects(peer.runTrajectory(first.id), { status: 404 });
+    assert.deepEqual(await peer.listConnections(), []);
+    await assert.rejects(peer.revokeConnection(id), { status: 404 });
+
+    gate.entered = Promise.withResolvers();
+    gate.release = Promise.withResolvers();
+    t.after(() => gate.release.resolve());
+    const current = await send();
+    try {
+      await gate.entered.promise;
+      const active = (await c.runTrajectory(current.id)).activeStep;
+      assert.deepEqual(active.connector, { source: "hyperbot", toolkit: "github_native_work", accountLabel: "@octo" });
+      await c.revokeConnection(id);
+    } finally { gate.release.resolve(); }
+    const interrupted = await wait(c, current);
+    assert.notEqual(interrupted.state, "succeeded");
+    assert.equal(interrupted.output, null);
+    const after = JSON.parse((await wait(c, await send())).output);
+    assert(!after.names.includes(tool));
+    assert.notEqual(after.pid, before.pid);
+    assert.equal(requests.length, 2);
+    assert.notEqual(await link("github_native_work"), id);
+    const rebound = await send();
+    assert.match((await wait(c, rebound)).output, /sample/);
+    const source = async run => (await c.runTrajectory(run.id)).spans.find(s => s.kind === "tool").connector;
+    assert.deepEqual(await source(first), { ...await source(rebound), revoked: true });
+    assert.equal((await source(rebound)).revoked, undefined);
+    assert.equal(requests.length, 3);
+  });
+}

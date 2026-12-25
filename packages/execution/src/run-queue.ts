@@ -5,7 +5,7 @@ import { HarnessFailure } from "./harness-types.js";
 import type { LocalHarnesses } from "./local-harness.js";
 import { groupHits, resolveNote } from "./group-memory.js";
 import { createHash, randomUUID } from "node:crypto";
-import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ExecutionRequest, type ExecutionResult,
+import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ConnectorUse, type ExecutionRequest, type ExecutionResult,
   type HostToolCatalogReference, type HyperbotHealth,
   type HarnessPhase, type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
 import type { AgentRuntime, ArtifactStore, BoundToolCatalogEntry, ExecutionTarget, MemoryRetriever, MemoryStore, ResolveRunHooks,
@@ -600,7 +600,10 @@ export class Queue {
       }
       const hostApproval = definition?.effect === "write" && offer?.kind === "scoped" && !!offer.provider.prepareHostApproval
         && !!this.store.parkHostTool && !!this.store.hostExecutionRequest?.(run.id);
-      return { ...call, definition, binding: definition ? offer?.binding : undefined, ...(hostApproval && { hostApproval }) };
+      const connectorSource: ConnectorUse["source"] | undefined = definition && offer?.kind === "scoped"
+        ? offer.provider === this.registry.connector ? "hyperbot" : offer.provider.harnessMcp ? "hyperbot_mcp" : undefined
+        : undefined;
+      return { ...call, connectorSource, definition, binding: definition ? offer?.binding : undefined, ...(hostApproval && { hostApproval }) };
     });
   }
 

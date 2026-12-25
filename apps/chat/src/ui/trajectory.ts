@@ -4,6 +4,7 @@ import type {
   TrajectoryRun,
   TrajectorySpan,
 } from "@hyperbot/contracts";
+import { connectorTitle } from "@hyperbot/local-app/actions";
 import { api, controls, h, labels, segment } from "@hyperbot/local-app/view";
 
 export type TrajectoryFilterId = "slow" | "loops" | "compaction" | "steering" | "subagents";
@@ -42,6 +43,7 @@ export function formatActiveStepBadge(step?: TrajectoryActiveStep): string {
   if (step?.kind === "model" && step.status === "running")
     return step.category === "context_compaction" ? "Summarizing context…" : "Thinking…";
   if (step?.kind === "tool" && !["executing", "ready", "pending"].includes(step.status)) return "Working…";
+  if (step?.connector) return connectorTitle(step.connector);
   switch (step?.category) {
     case "web_search": return "Searching the web…";
     case "fetch_webpage": return "Reading a page…";
@@ -68,7 +70,7 @@ export function stepList(run: TrajectoryRun) {
     const status = span.status === "pending" ? (span.effect === "user_input" ? "Awaiting answer" : "Awaiting approval")
       : span.status === "ready" ? "Queued" : span.status;
     return `<li data-step-state="${live ? "live" : ok ? "done" : "other"}">
-      <span>${h(label)}</span><span class="${ok || live && span.status !== "pending" ? "sr-only" : "muted"}">${h(status)}</span>
+      <span>${h(label)}${span.connector ? `<small class="step-source">${h(connectorTitle(span.connector))}</small>` : ""}</span><span class="${ok || live && span.status !== "pending" ? "sr-only" : "muted"}">${h(status)}</span>
       <time>${span.durationMs || span.kind !== "tool" ? h(formatDuration(span.durationMs)) : ""}</time></li>`;
   }).join("")}</ol>`;
 }
@@ -76,6 +78,7 @@ export function stepList(run: TrajectoryRun) {
 export function formatActiveStepMeta(step: TrajectoryActiveStep): string {
   const name = step.kind === "tool" ? step.category : step.label;
   const parts = [`${name} (${formatDuration(step.elapsedMs)})`];
+  if (step.connector) parts.push(connectorTitle(step.connector));
   if (step.modelCalls > 0) parts.push(`${step.modelCalls} model`);
   if (step.toolCount > 0) parts.push(`${step.toolCount} ${step.toolCount === 1 ? "tool" : "tools"}`);
   if (step.summary) parts.push(step.summary.length > 64 ? step.summary.slice(0, 63).trimEnd() + "…" : step.summary);
@@ -122,6 +125,7 @@ function renderInspector(span: TrajectorySpan | undefined): string {
       ${span.effect ? `<div><dt>Effect</dt><dd>${h(span.effect)}</dd></div>` : ""}
       ${span.childRunId ? `<div><dt>Child run</dt><dd><code>${h(span.childRunId)}</code></dd></div>` : ""}
     </dl>
+    ${span.connector ? `<p class="step-source">${h(connectorTitle(span.connector))}</p>` : ""}
     ${span.summary ? `<div class="inspector-summary"><span class="muted">Summary (redacted)</span><pre>${h(span.summary)}</pre></div>` : ""}
   </div>`;
 }

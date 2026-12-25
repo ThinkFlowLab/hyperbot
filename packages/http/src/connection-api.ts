@@ -114,11 +114,12 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
         devices.set(id, { owner, abort });
         try {
           const remoteId = "local-" + id;
-          const loginRequest = await login.begin(owner, remoteId, signal);
+          let label: string | undefined;
+          const loginRequest = await login.begin(owner, remoteId, signal, value => { label = value; });
           void loginRequest.result.then(sealed => {
             if (signal.aborted) return;
             const link = connections.link(state);
-            if (!link || !store.access.canUsePrincipal(link, "connections") || !connections.activateLink(link, sealed)) {
+            if (!link || !store.access.canUsePrincipal(link, "connections") || !connections.activateLink(link, sealed, label)) {
               connections.cancelLink(id, principal);
             }
           }).catch(() => {
@@ -145,7 +146,8 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
         const remoteId = linked?.remoteId ?? (authConfigId === publicConnectorAuthConfigId ? `public-${id}` : `local-${id}`);
         connections.saveLink(id, state, request.principal, toolkit, authConfigId, remoteId, expiry);
         const pending = connections.link(state);
-        if (!pending || !connections.activateLink(pending)) return issue(reply, 409, "connector_account_unavailable");
+        const label = authConfigId === publicConnectorAuthConfigId ? "Public access" : connector.localAccountLabel?.(toolkit, request.principal.userId);
+        if (!pending || !connections.activateLink(pending, undefined, label)) return issue(reply, 409, "connector_account_unavailable");
         return reply.code(201).send({ id, url: "", expiresAt: new Date(expiry).toISOString() });
       }
       const result = await connector.transport.link(request.principal.userId, authConfigId, callback.href);
@@ -172,12 +174,13 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
         return issue(reply, 400, "invalid_connection_callback");
       }
       if (!link.completedAt) {
+        let label: string | undefined;
         try {
-          if (!await connector.transport.isActive(link)) return issue(reply, 409, "connector_account_not_active");
+          if (!await connector.transport.isActive(link, value => { label = value; })) return issue(reply, 409, "connector_account_not_active");
         } catch {
           return issue(reply, 502, "connector_account_unavailable");
         }
-        if (!store.access.canUsePrincipal(link, "connections") || !connections.activateLink(link)) {
+        if (!store.access.canUsePrincipal(link, "connections") || !connections.activateLink(link, undefined, label)) {
           return issue(reply, 409, "connector_account_unavailable");
         }
       }

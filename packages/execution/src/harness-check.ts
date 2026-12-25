@@ -1,3 +1,4 @@
+import { chatOnly } from "./chat-only.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lstat, mkdtemp, rm } from "node:fs/promises";
@@ -12,7 +13,7 @@ const commands = new Map([
   ["claude", ["auth", "status", "--json"]],
   ["cursor", ["status"]],
   ["opencode", ["auth", "list", "--pure"]],
-  ["pi", ["--list-models", "--no-extensions"]],
+  ["pi", ["--list-models", "--no-extensions", "--no-mcp"]],
   ["copilot", ["--headless", "--stdio", "--no-auto-update", "--disable-builtin-mcps"]],
 ]);
 
@@ -56,8 +57,9 @@ function copilotStatus(data: Buffer): Login | undefined {
 }
 
 async function inspect(id: string, cli: string, env: NodeJS.ProcessEnv, cwd: string, signal: AbortSignal): Promise<Login> {
-  const args = commands.get(id);
+  const args = commands.get(id)?.slice();
   if (!args || signal.aborted) return "unknown";
+  chatOnly(id, env, cwd, args);
   const grouped = process.platform !== "win32";
   const child = spawn(cli, args, { cwd, env, detached: grouped, stdio: "pipe" });
   const result = Promise.withResolvers<Login>();

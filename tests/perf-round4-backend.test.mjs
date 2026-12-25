@@ -217,7 +217,7 @@ test("runs_by_conversation_origin migrates v87 databases and backs message run l
   downgrade.close();
   const store = new Store(path);
   t.after(() => store.close());
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 88);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 89);
   const index = store.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'runs_by_conversation_origin'").get();
   assert.match(index.sql, /runs\(conversation_id, origin_message_id\) WHERE origin_message_id IS NOT NULL/);
 

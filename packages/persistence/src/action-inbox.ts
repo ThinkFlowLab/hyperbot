@@ -1,8 +1,9 @@
 import type { ActionInboxEvent, ActionRequest, ActionResolution } from "@hyperbot/contracts";
 import { subjectManages } from "./access.js";
+import { connectorFields, connectorJoins, connectorUse, type ConnectorRow } from "./connector-use.js";
 import type { Sqlite } from "./database.js";
 
-type ActionRow = Omit<ActionRequest, "parameters" | "resolution" | "expiresAt" | "connectionId" | "resolvedBy" | "resolvedAt"> & {
+type ActionRow = ConnectorRow & Omit<ActionRequest, "parameters" | "resolution" | "expiresAt" | "connectionId" | "resolvedBy" | "resolvedAt"> & {
   parameters: string; resolution: string | null; expiresAt: number; connectionId: string | null;
   resolvedBy: string | null; resolvedAt: string | null;
 };
@@ -10,17 +11,16 @@ type PendingAction = { id: string; kind: "approval" | "clarification" };
 const actionSelect = `SELECT a.id, c.run_id AS runId, r.bot_id AS botId, c.name AS toolName,
   CASE WHEN c.name = 'computer_request_takeover' THEN 'takeover' ELSE a.kind END AS kind, a.status,
   c.parameters, a.expires_at AS expiresAt, a.resolution, a.resolved_by AS resolvedBy, a.resolved_at AS resolvedAt,
-  COALESCE(g.connection_id, account.id) AS connectionId FROM action_requests a
-  JOIN tool_calls c ON c.id = a.id JOIN runs r ON r.id = c.run_id LEFT JOIN connector_grants g ON g.id = c.binding
-  LEFT JOIN connector_accounts account ON account.id = substr(c.binding, 11) AND c.binding GLOB 'connected:*'`;
+  ${connectorFields}, account.id AS connectionId
+  FROM action_requests a JOIN tool_calls c ON c.id = a.id JOIN runs r ON r.id = c.run_id ${connectorJoins}`;
 export const actionEventKinds = "kind IN ('action.required', 'action.resolved', 'action.expired')";
 
 function decodeAction(row: ActionRow): ActionRequest {
-  const { connectionId, expiresAt, parameters, resolution, resolvedBy, resolvedAt, ...action } = row;
+  const { source, toolkit, accountLabel, revoked, connectionId, expiresAt, parameters, resolution, resolvedBy, resolvedAt, ...action } = row;
   const args = JSON.parse(parameters);
   const visible = action.toolName === "computer_browser_fill_secret"
     ? { label: args.approval?.label, origin: URL.parse(args.expected_url)?.origin, field: args.field } : args;
-  return { ...action, ...(connectionId ? { connectionId } : {}), expiresAt: new Date(expiresAt).toISOString(),
+  return { ...action, ...connectorUse({ source, toolkit, accountLabel, revoked }), ...(connectionId ? { connectionId } : {}), expiresAt: new Date(expiresAt).toISOString(),
     ...(resolvedBy && resolvedAt ? { resolvedBy, resolvedAt } : {}),
     parameters: visible as Record<string, unknown>,
     resolution: resolution ? JSON.parse(resolution) as ActionResolution : null };

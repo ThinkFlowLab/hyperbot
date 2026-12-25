@@ -26,6 +26,7 @@ export interface ToolCallRecord {
 export interface PreparedCall extends WorkerToolCall {
   definition?: ToolDefinition;
   binding?: string;
+  connectorSource?: "hyperbot" | "hyperbot_mcp";
   hostApproval?: boolean;
   preflightDenied?: boolean;
 }
@@ -74,13 +75,13 @@ export class ToolStore {
       const status = !effect ? "denied" : (effect === "write" && !call.hostApproval) || effect === "user_input" ? "pending" : "ready";
       this.db.prepare(`
         INSERT INTO tool_calls (id, run_id, continuation, interrupt_id, model_call_id, name, version,
-          parameters, status, content, binding, attempt, effect, host_approval)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          parameters, status, content, binding, attempt, effect, host_approval, connector_source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, runId, continuation, call.interruptId, call.callId, call.name, call.definition?.version ?? "",
         JSON.stringify(effect ? call.parameters : {}), status, effect ? null : call.preflightDenied
           ? JSON.stringify({ error: "tool_not_dispatched", next: "Look up the exact tool schema and check the arguments before requesting approval." })
           : "Tool unavailable or arguments invalid.",
-        call.binding ?? null, attempt, effect ?? null, Number(call.hostApproval === true));
+        call.binding ?? null, attempt, effect ?? null, Number(call.hostApproval === true), call.connectorSource ?? null);
       if (status === "pending") {
         actions.push({ id, kind: effect === "write" ? "approval" : "clarification" });
       }
