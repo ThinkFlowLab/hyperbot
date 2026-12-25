@@ -67,11 +67,11 @@ async function imageWithPackages(cli: string, base: string, packages: SandboxPac
 export interface DockerSandboxOptions {
   cli?: string;
   image?: string;
-  /** Server setting. Only "none" (default) and "bridge" are accepted. */
+  /** Server setting. Only "bridge" (default) and "none" are accepted. */
   network?: string;
 }
 
-export async function dockerPythonRunner({ cli = "docker", image = defaultSandboxImage, network = "none" }: DockerSandboxOptions): Promise<SandboxRunner> {
+export async function dockerPythonRunner({ cli = "docker", image = defaultSandboxImage, network = "bridge" }: DockerSandboxOptions): Promise<SandboxRunner> {
   if (network !== "none" && network !== "bridge") throw new Error("HYPERBOT_SANDBOX_NETWORK must be none or bridge");
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,254}$/.test(image)) throw new Error("Specify an installed Python sandbox image");
   const launcher = await readFile(new URL("../runner/python.py", import.meta.url), "utf8");
