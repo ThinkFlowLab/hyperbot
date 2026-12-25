@@ -26,6 +26,26 @@ Keep the worker on loopback. Stop the API before stopping the worker so active w
 
 The execution plugin opens its own ephemeral loopback listener for Agent Core callbacks. Keep the TypeScript runtime and Python worker in the same network namespace so the Worker can reach that listener.
 
+## Container image
+
+The root [Dockerfile](../Dockerfile) builds a generic single-instance server image that runs the Node API and the Python Worker in one container. It runs as the non-root user `10001`, uses `tini` as PID 1, declares an empty `CMD`, and reads its configuration only from environment variables and mounted files. It does not need a Docker socket; Docker sandboxes and desktops stay optional and are unavailable without one.
+
+```sh
+docker build -t hyperbot-server .
+docker run --rm -p 127.0.0.1:8701:8701 -v hyperbot-data:/data \
+  -e HYPERBOT_API_TOKEN=... -e DEEPSEEK_API_KEY=... hyperbot-server
+```
+
+| Setting | Behavior |
+| --- | --- |
+| `HYPERBOT_HOST` | API listen address. Defaults to `127.0.0.1`; the image sets `0.0.0.0`. The Python Worker and the agent callback channel always stay on `127.0.0.1`. |
+| `HYPERBOT_DATA_DIR` | One data root. When `HYPERBOT_DB` is unset, the database is `<HYPERBOT_DATA_DIR>/hyperbot.sqlite`, and `artifacts/` and the default `github.key` live beside it. An explicit `HYPERBOT_DB` wins. The image sets `/data`. A vault enabled by a server extension should use a file in the same directory. |
+| `HYPERBOT_ALLOW_INSECURE_MODEL_HTTP` | `1` or `true` lets `HYPERBOT_MODEL_URL` use plain HTTP for a non-loopback host, for a model gateway on a trusted private network. Otherwise remote model URLs must use HTTPS. |
+
+Orchestrators can probe `GET /health/live` and `GET /health/ready` without credentials. Liveness returns `200 {"status":"ok"}` once the API listens. Readiness returns `200 {"status":"ready"}` when the database responds and the Worker and its model catalog are usable, and `503 {"status":"not_ready"}` otherwise, including while the server shuts down. Neither probe returns diagnostics; `GET /v1/health` and `GET /v1/diagnostics` still require the owner credential.
+
+On `SIGTERM` or `SIGINT` the API stops admitting work, drains active runs, checkpoints and truncates the SQLite WAL, closes the database and releases the `.hyperbot-instance.sqlite` lock. Allow a stop grace period of at least 30 seconds.
+
 ## Native GitHub
 
 ### Sign in with a device code

@@ -1,3 +1,4 @@
+import { databasePath } from "./server-config.js";
 import { createBackup, restoreBackup, verifyBackup } from "@hyperbot/persistence/backup";
 import { storageSelection } from "@hyperbot/persistence";
 import { platformServices, storageServices } from "@hyperbot/core";
@@ -11,7 +12,7 @@ try {
   if (!directory || extra.length || !["create", "verify", "restore"].includes(command)) {
     throw new Error("Usage: pnpm backup create|verify|restore <backup-directory>");
   }
-  const database = process.env.HYPERBOT_DB ?? "data/hyperbot.sqlite";
+  const database = databasePath();
   if (database === ":memory:" && command !== "verify") throw new Error("Backup requires a database file");
   const image = process.env.HYPERBOT_DESKTOP_IMAGE;
   if (command === "verify") {

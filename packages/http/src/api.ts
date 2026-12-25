@@ -1,5 +1,12 @@
 import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
+
+declare module "fastify" {
+  interface FastifyContextConfig { healthProbe?: boolean }
+}
+
+import { livenessBody, readinessResponse } from "./health-probes.js";
 import { registerVaultApi } from "./vault-api.js";
+
 import { registerApprovalApi, type ApprovalMatcher } from "./approval-api.js";
 import { registerLocationApi } from "./location-api.js";
 import { timingSafeEqual } from "node:crypto";
@@ -112,6 +119,7 @@ export function createApi(options: Options) {
     return principal === "origin_not_allowed" ? undefined : principal;
   }
   function authenticateRequest(request: FastifyRequest, reply: FastifyReply) {
+    if (request.routeOptions.config.healthProbe) return;
     if (shutdown.signal.aborted) return issue(reply, 503, "server_shutting_down");
     if (request.routeOptions.config.signedWebhook || request.routeOptions.config.connectorCallback
       || request.routeOptions.config.workspaceInvitationAcceptance) return;
@@ -210,6 +218,23 @@ export function createApi(options: Options) {
     const groups: AutomationDestinations["groups"] = principal.scopes.includes("groups")
       ? store.automationDestinationGroups(principal, id) : [];
     return { conversations: conversations.map((conversation) => ({ ...conversation, preview: previews.get(conversation.id) ?? null })), groups };
+  });
+  // Unauthenticated container probes. They report only a status word, never diagnostics or configuration.
+  const probe = { config: { healthProbe: true } };
+  app.get("/health/live", probe, async () => livenessBody());
+  app.get("/health/ready", probe, async (_request, reply) => {
+    let ready = false;
+    if (!shutdown.signal.aborted) {
+      try {
+        store.queueState();
+        const workerId = await runtime.workerId?.();
+        const workerReady = !runtime.workerId || !!workerId;
+        const models = workerReady ? await modelCatalog?.list(AbortSignal.timeout(4_000)).catch(() => null) : null;
+        ready = workerReady && !!models?.defaultModelId && !shutdown.signal.aborted;
+      } catch { ready = false; }
+    }
+    const response = readinessResponse(ready);
+    return reply.code(response.code).send(response.body);
   });
   app.get("/v1/health", async ({ principal }, reply) =>
     principal.appId === null ? queue.health() : issue(reply, 403, "owner_required"));
