@@ -142,7 +142,7 @@ const textTools = [
     parameters: { type: "object", properties: {}, additionalProperties: false },
   },
   {
-    name: "ask_user", version: "1", description: "Ask one specific question when a task needs a decision or information from the user. Suspend this run until the user submits an answer. The result is that user's answer to the question. When you offer options, the user can pick one or type a custom answer, unless allowOther is false.", effect: "user_input",
+    name: "ask_user", version: "1", description: "Ask one specific question when a task needs a decision or information from the user. Suspend this run until the user submits an answer. The result is that user's answer to the question. Before asking for passenger, payment, booking or other sensitive transactional details, check the granted tools: if no granted tool can perform the requested booking, payment or similar action, do not ask for those details and refuse the unsupported action directly. When you offer options, the user can pick one or type a custom answer, unless allowOther is false.", effect: "user_input",
     parameters: {
       type: "object", properties: {
         question: { type: "string", minLength: 1, maxLength: 1000, description: "A single question in the user's language." },
@@ -154,7 +154,7 @@ const textTools = [
     },
   },
   {
-    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, Markdown or HTML file. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. Report that it was saved only after this tool confirms success.", effect: "write",
+    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, Markdown or HTML file. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. When the user asks for a downloadable text file, use this tool rather than only writing the file with local_bash, because files written in the local_bash workspace are not downloadable. Report that it was saved only after this tool confirms success.", effect: "write",
     parameters: {
       type: "object", properties: {
         name: { type: "string", minLength: 1, maxLength: 120 },

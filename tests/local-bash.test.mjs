@@ -109,7 +109,7 @@ printf '%s\n' 'sha256:${"a".repeat(64)}'
 
   const scopedLocal = host.collect(toolServices.scoped).find(({ owner }) => owner.id === "local-bash-tools");
   assert.ok(scopedLocal);
-  assert.deepEqual(scopedLocal.value.definitions().map(({ definition }) => definition.name), ["local_bash"]);
+  assert.deepEqual(scopedLocal.value.definitions().map(({ definition }) => definition.name), ["local_bash", "export_local_file"]);
   const { definition } = scopedLocal.value.definitions()[0];
   assert.equal(definition.effect, "read");
   assert.deepEqual(definition.parameters.properties.mode.enum, ["read-only", "workspace-write"]);
