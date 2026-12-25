@@ -17,7 +17,7 @@ import { isContextStrategy, type ContextBuilder } from "./context.js";
 import { steeringRevision, type AgentStatePort } from "./agent-state.js";
 import type { ClaimedRun, NativeAgentSnapshot, RuntimeStore } from "@hyperbot/persistence";
 import type { SavedArtifact, ToolCallRecord, ToolPause } from "@hyperbot/persistence/tool-store";
-import { ArtifactOutOfScope, hostedAttachmentToolName } from "./task-materials.js";
+import { ArtifactOutOfScope, AttachmentTools, hostedAttachmentToolName } from "./task-materials.js";
 import { invocationDefinition, sameToolContract, type ToolOffer, type ToolRegistry } from "./tools.js";
 import { validComputerFrame } from "@hyperbot/computer-protocol";
 import { imageMediaType } from "@hyperbot/persistence/artifact-media";
@@ -47,6 +47,7 @@ type PreparedContext = {
   memoryTexts: readonly string[];
   memoryIds?: readonly string[];
   inputArtifactIds: readonly string[];
+  conversationArtifacts?: ExecutionRequest["conversationArtifacts"];
   hooks?: RunHooks;
   steeringRevision?: string;
 };
@@ -95,6 +96,12 @@ export class Queue {
     }
   }
 
+  private uploadsAvailable(runId: string, uploads: ExecutionRequest["conversationArtifacts"]): boolean {
+    if (!uploads?.length) return true;
+    const current = this.store.authorizedConversationUploads?.(runId);
+    return uploads.every(file => current?.some(item => item.id === file.id));
+  }
+
   start(computers?: Pick<ComputerService, "available" | "compatible">, desktopBinding: string | null = null): void {
     if (this.stopping || this.wakeTimer) return;
     const cancelExecution = this.runtime.cancelExecution?.bind(this.runtime);
@@ -102,7 +109,8 @@ export class Queue {
       if (request.steeringRevision && !this.steeringPolicyMatches(run, request.steeringRevision)) return "steering_unavailable";
       if (!this.runHooksAvailable(run, request.runHooks)) return "run_hooks_changed";
       if (!this.memoryContextAvailable(run, request.memories, memoryIds)) return "memory_context_unavailable";
-      if (!this.store.inputArtifactContextAvailable(run.id, request.inputArtifacts?.map(({ id }) => id) ?? [])) {
+      if (!this.store.inputArtifactContextAvailable(run.id, request.inputArtifacts?.map(({ id }) => id) ?? [])
+          || !this.uploadsAvailable(run.id, request.conversationArtifacts)) {
         return "input_artifact_context_unavailable";
       }
       const scope = this.store.toolScope(run.id);
@@ -653,9 +661,14 @@ export class Queue {
     const catalogEntries = reference ? this.registry.catalog(scope, reference, tools.map(({ name }) => name)) : [];
     const catalog = reference && { reference, entries: new Map(catalogEntries.map((binding) => [binding.entry.name, binding])) };
     const hooks = this.resolveRunHooks?.(scope, [...tools.map(({ name }) => name), ...catalogEntries.map(({ entry }) => entry.name)]);
+    const conversationArtifacts = !hosted && !specialist
+      && offers.some(t => t.provider instanceof AttachmentTools && t.definition.name === "read_artifact")
+      && !hooks?.deniedTools?.includes("read_artifact")
+      ? this.store.authorizedConversationUploads?.(run.id).map(({ id, name, size, mediaType }) => ({ id, name, size, mediaType }))
+      : undefined;
     const memoryTexts = [...notes.keys()];
     this.offered.set(run.id, { tools: new Map(offers.map((tool) => [tool.definition.name, tool])),
-      catalog, memoryTexts, memoryIds: [...notes.values()],
+      catalog, memoryTexts, conversationArtifacts, memoryIds: [...notes.values()],
       inputArtifactIds: context.inputArtifacts?.map(({ id }) => id) ?? [], hooks, steeringRevision: runSteeringRevision });
     const hostBudget = hosted?.budget?.maxModelCalls;
     const hostIterations = hostBudget !== undefined && hostBudget >= 2 ? hostBudget - 1 : undefined;
@@ -676,6 +689,7 @@ export class Queue {
       ...(run.triggerSource ? { triggerSource: run.triggerSource } : {}),
       history: [], memories: memoryTexts,
       ...context, ...(tools.length ? { tools } : {}),
+      ...(conversationArtifacts?.length && { conversationArtifacts }),
       ...(reference && { toolCatalog: { ...reference, entries: catalogEntries.map(({ entry }) => entry) } }),
     };
     // HostGroupChat reads the attributed group snapshot under the active Bot's grant.
@@ -812,6 +826,7 @@ export class Queue {
     });
     this.offered.set(run.id, { tools: new Map(offers.map((tool) => [tool.definition.name, tool])),
       catalog: this.snapshotCatalog(request.toolCatalog, toolBindings), memoryTexts: request.memories, memoryIds,
+      conversationArtifacts: request.conversationArtifacts,
       inputArtifactIds: request.inputArtifacts?.map(({ id }) => id) ?? [], hooks: request.runHooks, steeringRevision: request.steeringRevision });
   }
 
@@ -887,7 +902,8 @@ export class Queue {
     if (!this.runHooksAvailable(run, prepared.hooks)) throw new RunHooksChanged();
     if (prepared.steeringRevision && !this.steeringPolicyMatches(run, prepared.steeringRevision)) throw new SteeringUnavailable();
     if (!this.memoryContextAvailable(run, prepared.memoryTexts, prepared.memoryIds)) throw new MemoryContextUnavailable();
-    if (!this.store.inputArtifactContextAvailable(run.id, prepared.inputArtifactIds)) throw new InputArtifactContextUnavailable();
+    if (!this.store.inputArtifactContextAvailable(run.id, prepared.inputArtifactIds)
+        || !this.uploadsAvailable(run.id, prepared.conversationArtifacts)) throw new InputArtifactContextUnavailable();
   }
 
   private async resume(run: ClaimedRun, pause: ToolPause, control: AbortSignal, target: ExecutionTarget,

@@ -363,6 +363,8 @@ When the optional `@hyperbot/sandbox` package, Docker and the local `hyperbot-sa
 
 In private conversations, files delivered in the Bot's immediately preceding reply or quoted Bot reply are in scope for the follow-up. Jiuwen Agent Core reads PDFs up to 32 MiB in that path.
 
+With context history enabled, the built-in attachment reader also receives up to eight distinct earlier uploads from the same user, application, Bot and private chat. Quoting an upload gives it priority over newer files. The model sees file references and can call `read_artifact` to inspect the original on demand. These references do not stage files in the sandbox or on the Bot computer. Attach a file explicitly to use it as a new task input. Group and automated runs do not inherit private uploads.
+
 ## Capability packs
 
 An embedded host can use `CapabilityPacks` from `@hyperbot/platform` to

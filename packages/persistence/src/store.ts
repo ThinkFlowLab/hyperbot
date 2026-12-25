@@ -1877,6 +1877,32 @@ export class Store implements MemoryStore {
     return run ? this.filterInputArtifacts(run, this.tools.inputArtifacts(id)) : [];
   }
 
+  // Reader-only history. Never stage previous uploads as new task inputs for other tools.
+  authorizedConversationUploads(id: string): Artifact[] {
+    if (!this.features.enabled("context-history")) return [];
+    const run = this.runRecord(id);
+    if (!run?.conversationId || run.groupId || run.triggerSource || run.parentRunId || !run.originMessageId
+        || this.hostExecutionRequest(id)) return [];
+    const uploads = this.db.all<{ id: string }>(`
+      SELECT u.artifact_id AS id
+      FROM runs current JOIN messages source ON source.id = current.origin_message_id
+      JOIN runs prior ON prior.conversation_id = current.conversation_id AND prior.bot_id = current.bot_id
+        AND prior.owner_id = current.owner_id AND prior.application_id IS current.application_id
+      JOIN messages request ON request.id = prior.origin_message_id AND request.conversation_id = current.conversation_id
+      JOIN run_artifact_inputs i ON i.run_id = prior.id
+      JOIN artifact_uploads u ON u.artifact_id = i.artifact_id AND u.owner_id = current.owner_id
+        AND u.application_id = COALESCE(current.application_id, '') AND u.group_id IS NULL
+      WHERE current.id = ? AND source.source = 'chat' AND source.author_kind = 'user' AND source.author_id = current.owner_id
+        AND request.source = 'chat' AND request.author_kind = 'user' AND request.author_id = current.owner_id
+        AND request.sequence < source.sequence AND prior.trigger_source IS NULL AND prior.group_id IS NULL
+        AND EXISTS (SELECT 1 FROM json_each(request.attachments) WHERE json_extract(value, '$.id') = u.artifact_id)
+        AND NOT EXISTS (SELECT 1 FROM run_artifact_inputs active WHERE active.run_id = current.id AND active.artifact_id = u.artifact_id)
+      GROUP BY u.artifact_id
+      ORDER BY MAX(request.id IS source.reply_to_id) DESC, MAX(request.sequence) DESC, u.artifact_id LIMIT 8
+    `, id);
+    return this.filterInputArtifacts(run, uploads.flatMap(({ id }) => this.tools.artifact(id) ?? []));
+  }
+
   private filterInputArtifacts(run: RunRecord, files: Artifact[]): Artifact[] {
     if (!files.length || !this.authorized(run)) return [];
     return run.groupId ? files.filter((file) => file.groupId === run.groupId && (file.published || (!!file.runId && file.runId === run.parentRunId)))
