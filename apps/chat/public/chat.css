@@ -1454,3 +1454,72 @@ button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :fo
 .step-panel li[data-step-state=done]::before { background: var(--status-online); }
 .step-panel time { margin-left: auto; font-variant-numeric: tabular-nums; flex: none; }
 .step-panel button { margin-left: 16px; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Device-code sign-in (GitHub CLI) in Connected apps: the one-time code is the focal point. */
+.action-card.device-auth {
+  display: grid; gap: 12px; padding: 16px; border-radius: 14px;
+  background: var(--paper); border-color: var(--line-strong);
+  box-shadow: 0 1px 2px var(--card-shadow), 0 8px 24px -16px var(--dialog-shadow);
+}
+.device-auth > * { margin: 0; }
+.device-auth > h3 { font-size: 1rem; font-weight: 680; letter-spacing: -.01em; }
+.device-auth .device-auth-note { color: var(--muted); font-size: .82rem; line-height: 1.5; white-space: normal; }
+.device-auth-steps {
+  list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+}
+.device-auth-steps li {
+  display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px;
+  border-radius: 10px; background: var(--soft); color: var(--nav-text); font-size: .82rem; line-height: 1.35;
+}
+.device-auth-step-no {
+  display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink); font-size: .7rem; font-weight: 700;
+}
+.device-code-box {
+  display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 20px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: linear-gradient(180deg, var(--soft), color-mix(in srgb, var(--soft) 55%, var(--paper)));
+}
+.device-code {
+  flex: 1; min-width: 0; text-align: center;
+  font: 700 clamp(1.5rem, 1.1rem + 2vw, 1.75rem)/1.2 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: .22em; text-indent: .22em; font-variant-numeric: tabular-nums;
+  color: var(--ink); white-space: nowrap; overflow-x: auto; scrollbar-width: none;
+  -webkit-user-select: all; user-select: all; cursor: text;
+}
+.device-code::selection { background: var(--focus); color: var(--paper); }
+.action-card .device-code-copy { flex: none; min-width: 96px; min-height: 36px; padding: 6px 14px; border-radius: 9px; font-weight: 640; background: var(--paper); }
+.action-card .device-code-copy.copied { color: var(--copy-ok); border-color: var(--status-online); }
+.action-card .device-code-copy.copy-failed { color: var(--danger-ink); }
+.device-auth-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.device-auth-actions .device-auth-open { justify-content: center; min-height: 38px; padding: 6px 18px; border-radius: 9px; }
+.device-auth-actions .device-auth-cancel { margin-left: auto; border-color: transparent; background: transparent; color: var(--muted); }
+.action-card .device-auth-actions .device-auth-cancel { background: transparent; }
+.device-auth-actions .device-auth-cancel:not(:disabled):hover { background: var(--soft); color: var(--ink); }
+.device-auth-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap;
+  padding-top: 10px; border-top: 1px solid var(--border);
+}
+.device-auth .device-auth-wait { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: .8rem; }
+.device-auth-pulse { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--status-working); }
+.device-auth-pulse::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%;
+  border: 2px solid var(--status-working); opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .device-auth-pulse::after { animation: device-auth-ping 1.8s ease-out infinite; }
+}
+@keyframes device-auth-ping { 0% { transform: scale(.4); opacity: .7; } 100% { transform: scale(1.25); opacity: 0; } }
+.action-card .device-auth-refresh {
+  min-height: 28px; padding: 2px 8px; border-color: transparent; background: transparent;
+  color: var(--muted); font-size: .76rem; text-decoration: underline; text-underline-offset: 3px;
+}
+.action-card .device-auth-refresh:not(:disabled):hover { background: var(--soft); color: var(--ink); }
+@media (max-width: 520px) {
+  .action-card.device-auth { padding: 13px; }
+  .device-auth-steps { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .device-code-box { flex-direction: column; align-items: stretch; padding: 14px; gap: 10px; }
+  .device-code { letter-spacing: .16em; text-indent: .16em; }
+  .device-auth-actions .device-auth-open { flex: 1 1 100%; }
+  .device-auth-actions .device-auth-cancel { margin-left: 0; }
+}

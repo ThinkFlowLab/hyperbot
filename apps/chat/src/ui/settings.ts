@@ -446,15 +446,44 @@ function toolHint(tool: BotTool) {
   }
 }
 
+function isGitHubUrl(url: URL) {
+  return url.hostname === "github.com" || url.hostname.endsWith(".github.com");
+}
+
+/** Device-code sign-in (GitHub CLI): the one-time code is the focal point, with copy, steps and a live waiting state. */
+function deviceAuthorizationPanel(link: ConnectionLink, url: URL) {
+  const github = isGitHubUrl(url);
+  const provider = github ? "GitHub" : "the app";
+  return `<section class="action-card device-auth" aria-label="${github ? "GitHub sign-in" : "Device sign-in"}">
+    <h3>${github ? "Sign in to GitHub" : "App authorization"}</h3>
+    <ol class="device-auth-steps">
+      <li><span class="device-auth-step-no" aria-hidden="true">1</span><span>Copy your one-time code</span></li>
+      <li><span class="device-auth-step-no" aria-hidden="true">2</span><span>Open ${provider} and enter it to authorize</span></li>
+    </ol>
+    <div class="device-code-box">
+      <code class="device-code" data-device-code aria-label="One-time code ${h(link.deviceCode!)}">${h(link.deviceCode!)}</code>
+      <button type="button" class="device-code-copy" data-copy-auth="deviceCode">Copy code</button>
+    </div>
+    <div class="device-auth-actions">
+      <a class="button primary device-auth-open" href="${h(url.href)}" target="_blank" rel="noopener noreferrer">${github ? "Open GitHub" : "Open authorization page"}<span aria-hidden="true"> ↗</span></a>
+      <button type="button" data-copy-auth="url">Copy link</button>
+      <button type="button" class="device-auth-cancel" data-cancel-auth>Cancel</button>
+    </div>
+    <footer class="device-auth-foot">
+      <p class="device-auth-wait" role="status"><span class="device-auth-pulse" aria-hidden="true"></span>Waiting for ${github ? "GitHub " : ""}authorization…</p>
+      <button id="refresh-connections" type="button" class="device-auth-refresh">Refresh after authorizing</button>
+    </footer>
+  </section>`;
+}
+
 function authorizationPanel(link: ConnectionLink, status: ConnectionLinkStatus["status"]) {
   const labels = { pending: "Waiting for authorization.", active: "Authorization complete. Account connected.", expired: "The authorization link expired. Get a new link.",
     revoked: "The authorized account was revoked." };
   const url = status === "pending" ? new URL(link.url) : undefined;
+  if (url?.protocol === "https:" && link.deviceCode) return deviceAuthorizationPanel(link, url);
   return `<section class="action-card"><h3>App authorization</h3><p role="status">${labels[status]}</p>
     ${url?.protocol === "https:" ? `<a class="button primary" href="${h(url.href)}" target="_blank" rel="noopener noreferrer">Open authorization page</a>
       <button type="button" data-copy-auth="url">Copy link</button>
-      ${link.deviceCode ? `<p>Device code <code>${h(link.deviceCode)}</code>
-        <button type="button" data-copy-auth="deviceCode">Copy code</button></p>` : ""}
       <button type="button" data-cancel-auth>Cancel</button>
       <button id="refresh-connections" type="button">Refresh after authorizing</button>` : ""}</section>`;
 }
@@ -962,6 +991,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
       showAuthorization(link, "pending");
       if (slug === "github_native" && link.deviceCode) {
         const warning = document.createElement("p");
+        warning.className = "device-auth-note";
         warning.textContent = "Enter this code on GitHub to authorize access to your repositories, including private ones. Keep this dialog open and don’t share the code.";
         authorization.querySelector("h3")?.after(warning);
         if (popup && !popup.closed && link.url === "https://github.com/login/device") {
@@ -1021,7 +1051,14 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     authorization.hidden = false;
     if (!pending) return;
     const open = $<HTMLAnchorElement>("a", authorization);
-    open.onclick = () => { open.textContent = "Open again"; };
+    open.onclick = () => {
+      open.textContent = "Open again";
+      // Opening the device page also puts the one-time code on the clipboard, ready to paste.
+      const copy = link.deviceCode ? authorization.querySelector<HTMLButtonElement>('[data-copy-auth="deviceCode"]') : null;
+      if (copy && link.deviceCode) void copyText(link.deviceCode).then((result) => {
+        if (copy.isConnected) showCopyFeedback(copy, result, "Copy code");
+      });
+    };
     for (const button of authorization.querySelectorAll<HTMLButtonElement>("[data-copy-auth]")) {
       const label = button.textContent!;
       button.onclick = async () => {
