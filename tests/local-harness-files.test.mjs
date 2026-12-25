@@ -18,6 +18,10 @@ async function send(c, chat, input, artifactIds = []) {
 async function inspect(c, chat) {
   const result = await send(c, chat, "inspect-thread");
   assert.equal(result.state, "succeeded", result.error);
+  const trace = await c.runTrajectory(result.id);
+  assert.equal(trace.activeStep, null);
+  assert.equal(trace.spans[0].category, "context");
+  assert.ok(trace.spans.some(step => step.kind === "harness" && ["starting", "resuming"].includes(step.category)));
   return JSON.parse(result.output);
 }
 

@@ -232,6 +232,23 @@ Codex uses app-server thread configuration, Claude Code uses a private launch co
 and Pi loads a temporary extension. Nothing is installed in your CLI's global settings.
 Use a recent CLI version supporting the corresponding native interface.
 
+### Following a task in Chat
+
+Click the status next to a running task to expand its steps, elapsed time and tool
+count. For a finished private reply, click **Steps** next to its timestamp. In a
+group, open **Activity** for your request and expand a Bot's status. Other members
+can see the shared reply without access to your private trajectory.
+
+Local and built-in Bots use the same controls. A local agent may report thinking,
+planning, retrying or writing. The activity list shows phase names and timing.
+It excludes internal reasoning, command arguments and tool results. Short phases
+may finish between updates and remain visible in the expanded history.
+
+Answer questions and review writes in the task card. After a private task fails
+or stops, **Edit and retry** restores the text for review. Send it when ready.
+Reattach files or quote the source again if needed. Check for any previous
+side effects before retrying.
+
 ### Streaming replies
 
 Chat previews the answer as the CLI sends text. Reloading Chat restores the preview.

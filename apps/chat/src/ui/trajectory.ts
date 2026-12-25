@@ -31,14 +31,46 @@ export function formatDuration(ms: number): string {
   return `${mins}m ${secs}s`;
 }
 
+function toolLabel(name: string) {
+  if (name === "ask_user") return "Ask for clarification";
+  if (name === "read_tool_result") return "Read more results";
+  return name.replace(/^mcp_/, "").replace(/_+/g, " ").trim();
+}
+
 export function formatActiveStepBadge(step?: TrajectoryActiveStep): string {
+  if (step?.kind === "harness") return step.label + "…";
+  if (step?.kind === "model" && step.status === "running")
+    return step.category === "context_compaction" ? "Summarizing context…" : "Thinking…";
+  if (step?.kind === "tool" && !["executing", "ready", "pending"].includes(step.status)) return "Working…";
   switch (step?.category) {
     case "web_search": return "Searching the web…";
     case "fetch_webpage": return "Reading a page…";
     case "save_text_artifact": return "Saving a file…";
     case "local_bash": return "Running a command…";
-    default: return "Working…";
+    default: return step?.kind === "tool" ? "Using " + toolLabel(step.category) + "…" : "Working…";
   }
+}
+
+export function stepStats(run?: TrajectoryRun) {
+  if (!run) return "";
+  const tools = run.toolCalls;
+  return [formatDuration(run.durationMs), ...(tools ? [tools + (tools === 1 ? " tool" : " tools")] : [])].join(" · ");
+}
+
+// Inline activity stays metadata-only. The full waterfall is an explicit opt-in.
+export function stepList(run: TrajectoryRun) {
+  if (!run.spans.length) return run.state === "running" ? "Waiting for the first step…" : "No recorded steps.";
+  return `<ol>${run.spans.map(span => {
+    const live = ["running", "executing", "pending", "ready"].includes(span.status);
+    const ok = ["complete", "succeeded", "received"].includes(span.status);
+    const label = span.category === "ask_user" && ok ? "Answer received"
+      : span.kind === "tool" ? toolLabel(span.category) : span.label;
+    const status = span.status === "pending" ? (span.effect === "user_input" ? "Awaiting answer" : "Awaiting approval")
+      : span.status === "ready" ? "Queued" : span.status;
+    return `<li data-step-state="${live ? "live" : ok ? "done" : "other"}">
+      <span>${h(label)}</span><span class="${ok || live && span.status !== "pending" ? "sr-only" : "muted"}">${h(status)}</span>
+      <time>${span.durationMs || span.kind !== "tool" ? h(formatDuration(span.durationMs)) : ""}</time></li>`;
+  }).join("")}</ol>`;
 }
 
 export function formatActiveStepMeta(step: TrajectoryActiveStep): string {

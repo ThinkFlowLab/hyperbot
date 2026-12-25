@@ -34,9 +34,15 @@ test("native execution routes each Bot and restores scoped history with the nati
   const reply = await wait(client, initial, events);
   assert.equal(reply.output, "codex|A|Brief|private α||", reply.error);
   assert.ok(events.length && events.every((id, i) => !i || id > events[i-1]));
+  const execution = await Array.fromAsync(client.executionEvents(initial.id));
+  const trace = await client.runTrajectory(initial.id);
+  assert.ok(trace.spans.some(span => span.kind === "harness"));
+  assert.equal(trace.activeStep, null);
   await stop(first.child);
   const next = await start();
   const api = next.client;
+  assert.deepEqual((await api.runTrajectory(initial.id)).spans, trace.spans);
+  assert.deepEqual(await Array.fromAsync(api.executionEvents(initial.id, execution[0].id)), execution.slice(1));
   assert.equal((await api.sendMessage(conversation.id, "private α", key)).id, initial.id);
   assert.equal((await api.conversationRunSnapshot(conversation.id)).eventCursor >= events.at(-1), true);
   assert.deepEqual((await api.listBots()).map(bot => bot.harnessId), ["codex", "claude"]);
@@ -83,6 +89,13 @@ test("native execution validates the caller and selection, redacts failures and 
   await assert.rejects(sameOwner.setBotTool(bot.id, "harness_connectors", true), { code: "tool_not_found" });
   const failed = await wait(client, await client.createRun(bot.id, "fail", randomUUID()));
   assert.equal(failed.error, "local_harness_failed");
+  const trace = await client.runTrajectory(failed.id);
+  assert.equal(trace.activeStep, null);
+  assert.ok(trace.spans.some(step => step.status === "failed"));
+  for (const peer of [sameOwner, other]) {
+    await assert.rejects(peer.runTrajectory(failed.id), { status: 404 });
+    await assert.rejects(peer.executionEvents(failed.id).next(), { status: 404 });
+  }
   assert.doesNotMatch(JSON.stringify(failed) + diagnostics(), /PRIVATE-DIAGNOSTIC/);
   await assert.rejects(client.createBot("Tools", "", { harnessId: "codex", enabledTools: ["computer_use"] }), { code: "invalid_bot_harness" });
   await assert.rejects(client.updateBot(bot.id, { modelId: "other" }), { code: "invalid_bot_model" });

@@ -348,10 +348,17 @@ a { color: var(--accent-hover); text-underline-offset: 3px; }
 .action-card p, .run-card p { margin: 7px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .action-card .tool-name { margin-top: 5px; color: var(--muted); overflow-wrap: anywhere; font-size: .82rem; }
 .action-card pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
-.choices { display: grid; gap: 6px; margin-top: 8px; }
+.choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 8px; }
 .action-card .choices .choice { display: flex; align-items: center; gap: 9px; justify-content: flex-start; text-align: left; width: 100%; margin: 0; }
 .choice-letter { display: inline-grid; place-items: center; flex: none; width: 1.5em; height: 1.5em; border-radius: 5px; font-size: .78rem; font-weight: 600; opacity: .8; background: rgb(127 127 127 / .14); }
 .choices .choice-other input { flex: 1; min-width: 0; }
+.action-card .choices .choice { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.action-card .answer-form input { padding: 7px; color: var(--ink); background: var(--paper); border: 1px solid var(--border); border-radius: 8px; }
+@media (max-width: 520px) {
+  .action-card .answer-form { flex-wrap: wrap; }
+  .action-card .answer-form input:not([type="checkbox"]) { flex-basis: 70%; }
+  .action-card .answer-form button { margin-left: auto; }
+}
 details[data-sources] { margin-top: 6px; font-size: .83rem; }
 details[data-sources]:is(.run-details, .file-actions) { margin-top: 0; }
 details[data-sources] summary { cursor: pointer; color: var(--muted); }
@@ -1364,3 +1371,38 @@ dialog select { max-width: 100%; min-width: 0; }
   border-color: var(--focus);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 14%, transparent), 0 2px 12px var(--card-shadow);
 }
+
+/* The live status and the completed reply share a single steps disclosure. */
+.byline:has(.step-toggle) { flex-wrap: wrap; }
+button.step-toggle, .step-panel button {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 4px;
+  min-height: 24px; font-size: .76rem; font-weight: 450; color: var(--muted);
+  border: 0; border-radius: 6px; background: transparent; box-shadow: none;
+}
+button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :focus-visible) {
+  background: var(--soft); color: var(--ink);
+}
+.step-toggle svg { width: 13px; height: 13px; flex: none; }
+.step-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.step-toggle .status { overflow-wrap: anywhere; min-width: 0; white-space: normal; text-align: left; }
+.step-toggle [data-step-stats]:empty { display: none; }
+.step-toggle [data-step-stats] { font-variant-numeric: tabular-nums; flex: none; }
+.step-toggle [data-step-stats]::before { content: "· "; }
+.step-toggle [data-state=running] { align-items: center; gap: 7px; }
+.step-toggle [data-state=running]::before, .step-panel li::before {
+  content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--focus);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .step-toggle [data-state=running]::before, .step-panel [data-step-state=live]::before { animation: step-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes step-pulse { 50% { opacity: .35; } }
+.step-panel { margin: 4px 0 10px; font-size: .79rem; color: var(--muted); line-height: 1.5; width: min(370px, 100%); }
+.step-panel ol { list-style: none; padding: 0; margin: 0; }
+.step-panel li { display: flex; position: relative; align-items: baseline; gap: 8px; padding: 4px 5px; overflow-wrap: anywhere; }
+.step-panel li::before { z-index: 1; background: var(--status-working); }
+.step-panel li:not(:last-child)::after { content: ""; position: absolute; top: 14px; bottom: -12px; left: 8px; border-left: 1px solid var(--border); }
+.step-panel li[data-step-state=live] { color: var(--ink); }
+.step-panel li[data-step-state=live]::before { background: var(--focus); }
+.step-panel li[data-step-state=done]::before { background: var(--status-online); }
+.step-panel time { margin-left: auto; font-variant-numeric: tabular-nums; flex: none; }
+.step-panel button { margin-left: 16px; text-decoration: underline; text-underline-offset: 3px; }
