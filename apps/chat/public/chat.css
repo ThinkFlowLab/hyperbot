@@ -1454,6 +1454,7 @@ button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :fo
 .step-panel li[data-step-state=live] { color: var(--ink); }
 .step-panel li[data-step-state=live]::before { background: var(--focus); }
 .step-panel li[data-step-state=done]::before { background: var(--status-online); }
+.step-source { display: block; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .step-panel time { margin-left: auto; font-variant-numeric: tabular-nums; flex: none; }
 .step-panel button { margin-left: 16px; text-decoration: underline; text-underline-offset: 3px; }
 

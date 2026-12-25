@@ -1,6 +1,13 @@
-import { gmailSearchTool, requestConnectorTool, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
+import { gmailSearchTool, requestConnectorTool, type ConnectorUse, type ActionRequest, type Artifact, type ArtifactPreview, type ArtifactReference, type Run, type RunFailureStage } from "@hyperbot/contracts";
 import { desktopButton } from "./desktop.js";
 import { $, ChatError, controls, errorMessage, h, readJson, request, segment, UserInputError } from "./view.js";
+
+export function connectorTitle({ source, toolkit, accountLabel, revoked }: ConnectorUse) {
+  if (source === "hyperbot_mcp") return "Hyperbot MCP";
+  const name = toolkit === "gmail" ? "Gmail" : toolkit === "github" || toolkit?.startsWith("github_native")
+    ? "GitHub" : toolkit?.replaceAll("_", " ");
+  return [name, "Hyperbot connector", accountLabel, revoked && "Access revoked"].filter(Boolean).join(" · ");
+}
 
 export function connectorActionName(toolkit: string, slug: string) {
   const prefix = toolkit.toUpperCase() + "_";
@@ -78,6 +85,7 @@ export function actionCard(action: ActionRequest, botName: string, { reviewGmail
         `<button type="button" data-cmd="save-rule" data-id="${h(action.id)}" data-bot="${h(action.botId)}"
           data-fingerprint="${h(plan.fingerprint)}" data-effect="${effect}">${effect === "ask_first" ? "Ask first" : "Never ask"}</button>`
       ).join("")}</div></details>` : "";
+  if (action.connector) details = `<p class="tool-name">${h(connectorTitle(action.connector))}</p>` + details;
   const body = action.kind === "approval" ? `${details}
     <div class="actions"><button class="primary" type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="approve">${schedule ? "Create schedule" : "Allow once"}</button>
     <button type="button" data-cmd="resolve" data-id="${h(action.id)}" data-decision="deny">Deny</button></div>${save}`

@@ -155,6 +155,11 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   private get remoteConfigured() { return typeof this.source !== "function" || !!this.source(); }
+  localAccountLabel(toolkit: string, userId: string) {
+    const app = this.native.get(toolkit);
+    return app?.ownedBy(userId) && "accountLabel" in app ? app.accountLabel : undefined;
+  }
+
   get configured() { return !!this.native.size || this.remoteConfigured; }
 
   get transport(): ConnectorTransport {
@@ -365,8 +370,12 @@ export class ComposioProvider implements ConnectorGateway {
     if (!account || !Object.entries(grant.fixedArguments).every(([name, value]) => input[name] === value)) {
       throw new Error("Connection grant unavailable");
     }
-    const text = await this.resultText(account, grant.tool, input, context.signal,
-      () => !!this.store.toolScope(context.runId) && !!load());
+    const allowed = () => !!this.store.toolScope(context.runId) && !!load();
+    const app = this.native.get(account.toolkit);
+    const text = context.groupId && app && "accountLabel" in app
+      ? await app.execute(account, grant.tool, input, context.signal, allowed, true)
+      : await this.resultText(account, grant.tool, input, context.signal, allowed);
+    if (!allowed()) throw new Error("Connection permission was removed");
     return { content: (text || "Composio tool completed.").slice(0, defaultToolInlineLimit).toWellFormed() };
   }
 

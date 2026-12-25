@@ -212,6 +212,13 @@ export function migrateSkippedTools(db: Sqlite): void {
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.transaction(() => {
+      // A partial restore can leave this table ahead of user_version.
+      // Rebuilding it with the v80 layout would discard newer columns.
+      const table = db.get<{ sql: string }>("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'tool_calls'");
+      if (table?.sql.includes("'skipped'")) {
+        db.exec("PRAGMA user_version = 80");
+        return;
+      }
       const owned = db.all<{ sql: string }>(`SELECT sql FROM sqlite_schema WHERE tbl_name = 'tool_calls'
         AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY rowid`);
       db.exec(`CREATE TABLE updated_calls (
@@ -325,4 +332,16 @@ export function migrateRunOriginIndex(db: Sqlite): void {
       ON runs(conversation_id, origin_message_id) WHERE origin_message_id IS NOT NULL;
     PRAGMA user_version = 88;
   `));
+}
+
+export function migrateConnectorIdentity(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('connector_accounts') WHERE name = 'account_label'")) {
+      db.exec("ALTER TABLE connector_accounts ADD COLUMN account_label TEXT");
+    }
+    if (!db.get("SELECT 1 FROM pragma_table_info('tool_calls') WHERE name = 'connector_source'")) {
+      db.exec("ALTER TABLE tool_calls ADD COLUMN connector_source TEXT");
+    }
+    db.exec("PRAGMA user_version = 89");
+  });
 }

@@ -13,7 +13,7 @@ function directory(t) {
   return dir;
 }
 
-test("fresh and v0.0.1 databases converge and reopening v88 leaves the schema unchanged", t => {
+test("fresh and v0.0.1 databases converge and reopening v89 leaves the schema unchanged", t => {
   const dir = directory(t);
   const path = join(dir, "upgrade.sqlite");
   seedReleaseDatabase(path);
@@ -27,7 +27,7 @@ test("fresh and v0.0.1 databases converge and reopening v88 leaves the schema un
     new Store(filename).close();
     const db = new DatabaseSync(filename, { readOnly: true });
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 88);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 89);
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
       if (filename === path) assert.equal(db.prepare(`SELECT data FROM tool_result_images i
         JOIN action_requests a ON i.call_id = a.id WHERE a.status = 'approved'`).get().data, "preview");
@@ -42,7 +42,7 @@ test("fresh and v0.0.1 databases converge and reopening v88 leaves the schema un
 
 test("unsupported SQLite versions fail before migration", t => {
   const path = join(directory(t), "unsupported.sqlite");
-  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 89]) {
+  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 90]) {
     const db = new DatabaseSync(path);
     db.exec(`PRAGMA user_version = ${version}`);
     db.close();
@@ -78,4 +78,23 @@ test("v80 specialist upgrade links siblings, preserves live waits and attributes
     assert.deepEqual(rows.map(row => Object.values(row)), [["legacy-run", "done"], ["legacy-run", "live"]]);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally { db.close(); }
+});
+
+test("replaying the v80 status upgrade preserves newer connector receipts", t => {
+  const path = join(directory(t), "connector-replay.sqlite");
+  seedReleaseDatabase(path);
+  new Store(path).close();
+  const prior = new DatabaseSync(path);
+  try {
+    prior.exec(`INSERT INTO tool_calls (id, run_id, continuation, interrupt_id, model_call_id,
+        name, version, parameters, status, attempt, connector_source)
+      VALUES ('receipt','legacy-run','p','1','1','read_gmail_tool','1','{}','complete',0,'hyperbot');
+      PRAGMA user_version = 79;`);
+  } finally { prior.close(); }
+  new Store(path).close();
+  const upgraded = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(upgraded.prepare("SELECT connector_source FROM tool_calls WHERE id = 'receipt'").get().connector_source, "hyperbot");
+    assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally { upgraded.close(); }
 });

@@ -165,7 +165,8 @@ test("Composio links, fixed-account tools, approval binding, signed triggers, an
       links.push({ userId, authConfigId, callbackUrl, remoteId });
       return { remoteId, url: `https://connect.example/${remoteId}` };
     },
-    async isActive(account) {
+    async isActive(account, identify) {
+      identify?.(links[0].remoteId === account.remoteId ? "alice@example.test" : "Bearer fixture-secret");
       const confirmation = pendingConfirmation;
       if (confirmation?.remoteId === account.remoteId) {
         confirmation.entered.resolve();
@@ -292,6 +293,7 @@ test("Composio links, fixed-account tools, approval binding, signed triggers, an
   assert.equal(accounts.length, 1);
   const [first] = accounts;
   assert.equal(first.status, "active");
+  assert.equal(first.accountLabel, "a***@example.test");
   assert.deepEqual(await owner.connectionLinkStatus(link.id), { status: "active", connectionId: first.id });
   assert.equal(first.remoteId, undefined);
   assert.deepEqual(await observer.listConnections(), []);
@@ -301,6 +303,7 @@ test("Composio links, fixed-account tools, approval binding, signed triggers, an
   assert.equal((await callback(1)).status, 200);
   const [, second] = await owner.listConnections();
   assert.notEqual(second.id, first.id);
+  assert.equal(second.accountLabel, undefined);
   assert.deepEqual(await owner.connectionLinkStatus(secondLink.id), { status: "active", connectionId: second.id });
 
   const bot = await owner.createBot("Repo Bot", "Review repository updates");
@@ -333,6 +336,7 @@ test("Composio links, fixed-account tools, approval binding, signed triggers, an
   }
   assert.deepEqual(pending.parameters, fixedArguments);
   assert.equal(pending.connectionId, first.id);
+  assert.deepEqual(pending.connector, { source: "hyperbot", toolkit: "github" });
   assert.equal(operations.length, 1);
   const obsolete = (await owner.listConnectionGrants(first.id)).find(({ tool }) => tool === write);
   await owner.removeConnectionGrant(first.id, obsolete.id);
@@ -786,4 +790,29 @@ test("discovery uses audited reads, bounded connector diagnostics and conservati
   assert(diagnostics.some(e => e.code === "connector_timeout"));
   assert(diagnostics.some(e => e.code === "connector_http_502" && e.runId === id));
   assert(!JSON.stringify(diagnostics).includes(secret));
+});
+
+test("Gmail identity comes only from the active account in the owner's filtered provider list", async t => {
+  const transport = new ComposioSdkTransport("test-project-key");
+  const account = { userId: "owner", toolkit: "gmail", remoteId: "ca_mail", authConfigId: "ac_mail" };
+  const entry = { id: account.remoteId, toolkit: { slug: "gmail" }, authConfig: { id: account.authConfigId },
+    status: "ACTIVE", isDisabled: false, alias: "Work" };
+  const matched = { ...entry, data: { email: "alice@example.test", access_token: "fixture-secret" } };
+  const items = [{ ...entry, id: "another" }, { ...entry, isDisabled: true }, { ...entry, status: "EXPIRED" },
+    { ...entry, authConfig: { id: "wrong" } }, { ...entry, toolkit: { slug: "drive" } }];
+  t.mock.method(transport.client.connectedAccounts, "list", async filters => {
+    assert.deepEqual(filters.userIds, ["owner"]);
+    assert.deepEqual(filters.authConfigIds, ["ac_mail"]);
+    assert.deepEqual(filters.toolkitSlugs, ["gmail"]);
+    return { items };
+  });
+  const labels = [];
+  const check = () => transport.isActive(account, value => labels.push(value));
+  assert.equal(await check(), false);
+  assert.deepEqual(labels, []);
+  items.push(matched);
+  assert.equal(await check(), true);
+  delete matched.data.email;
+  assert.equal(await check(), true);
+  assert.deepEqual(labels, ["alice@example.test", "Work"]);
 });

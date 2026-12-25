@@ -139,6 +139,9 @@ export class NativeGitHub {
   readonly catalog: ConnectorToolkit;
   readonly definition: ToolDefinition;
   readonly authConfigId: string;
+  get accountLabel() {
+    return "login" in this.config ? "@" + this.config.login : "Installation " + this.config.installationId;
+  }
   private readonly tokens = new Map<string, { token: string; expires: number }>();
   private verified?: string;
 
@@ -196,12 +199,12 @@ export class NativeGitHub {
     return result.token;
   }
 
-  async execute(account: AccountRecord, tool: string, input: Record<string, unknown>, signal: AbortSignal, allowed: () => boolean) {
+  async execute(account: AccountRecord, tool: string, input: Record<string, unknown>, signal: AbortSignal, allowed: () => boolean, shared = false) {
     const args = input as Args;
     const c = this.config;
     if (!this.ownedBy(account.userId) || account.authConfigId !== this.authConfigId || account.toolkit !== this.catalog.slug
       || tool !== this.definition.name || !c.repositories.includes(args.repository) || !allowed()) throw Error("GitHub access unavailable");
-    const identity = "login" in c ? { configuredLogin: c.login } : { installationId: c.installationId };
+    const identity = shared ? {} : "login" in c ? { configuredLogin: c.login } : { installationId: c.installationId };
     try {
       const path = endpoint(args);
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)]);

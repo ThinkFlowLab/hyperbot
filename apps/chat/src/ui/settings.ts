@@ -1145,6 +1145,7 @@ export function connections(bots: Bot[], groups: Group[], activeBotId?: string, 
     accounts.innerHTML = (active.length ? active.map((account) => '<section class="settings-section" data-account="' + h(account.id) + '" data-toolkit="' + h(account.toolkit) + '">'
       + '<div class="desktop-bar"><h3>' + h(account.toolkit === "github_native" ? "GitHub CLI" : account.toolkit) + '</h3>'
       + '<button type="button" data-disconnect="' + h(account.id) + '">Disconnect account</button></div>'
+      + '<p class="muted step-source">' + h(account.accountLabel ?? "Account #" + account.id.slice(0, 8)) + '</p>'
       + (account.automaticTools ? '<p class="muted" data-automatic-tools>'
         + (account.toolkit.startsWith("github_native_")
           ? "Read-only access in your own Bots’ private chats. Ask your Bot to check repository metadata or read a file. Disconnecting leaves the GitHub credential intact."

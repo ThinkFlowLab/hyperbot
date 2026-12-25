@@ -124,7 +124,7 @@ export class ComposioSdkTransport implements ConnectorTransport {
     return { remoteId: result.id, url: result.redirectUrl };
   }
 
-  async isActive({ userId, toolkit, authConfigId, remoteId }: Pick<ConnectorAccount, "userId" | "toolkit" | "authConfigId" | "remoteId">) {
+  async isActive({ userId, toolkit, authConfigId, remoteId }: Pick<ConnectorAccount, "userId" | "toolkit" | "authConfigId" | "remoteId">, identify?: (alias: string) => void) {
     const signal = AbortSignal.timeout(12_000);
     // The retrieve response does not identify the owner. Use a user-filtered list.
     let cursor: string | null = null;
@@ -132,8 +132,14 @@ export class ComposioSdkTransport implements ConnectorTransport {
       const list = await this.client.connectedAccounts.list({
         userIds: [userId], toolkitSlugs: [toolkit], authConfigIds: [authConfigId], statuses: ["ACTIVE"], limit: 100, cursor,
       }, { signal });
-      if (list.items.some((account) => account.id === remoteId && account.toolkit.slug === toolkit
-        && account.authConfig.id === authConfigId && account.status === "ACTIVE" && !account.isDisabled)) return true;
+      const matched = list.items.find((account) => account.id === remoteId && account.toolkit.slug === toolkit
+        && account.authConfig.id === authConfigId && account.status === "ACTIVE" && !account.isDisabled);
+      if (matched) {
+        const email = matched.data?.email;
+        if (typeof email === "string" && email.includes("@")) identify?.(email);
+        else if (matched.alias) identify?.(matched.alias);
+        return true;
+      }
       if (!list.nextCursor || list.nextCursor === cursor) break;
       cursor = list.nextCursor;
     }

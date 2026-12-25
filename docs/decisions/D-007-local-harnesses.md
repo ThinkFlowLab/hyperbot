@@ -42,6 +42,18 @@ binding before launch and restore it only when the reply commits. Revalidate ear
 file references and note digests before reuse. Rotate after 64 attachment turns or 100
 distinct notes to bound the cost of checking old grants. Archive removes the binding.
 
+Use a separate Codex home for both launch paths. Following
+[Multica's per-task home design](https://github.com/multica-ai/multica/blob/main/server/internal/daemon/execenv/codex_home.go),
+link file-based sign-in and mount only the current workspace's rollout directory.
+Keep the session index, SQLite state and generated model configuration private to
+the child. Ignore previous bindings on the first launch under this policy.
+
+Use the host's connector grants for Codex, Claude Code and Pi. Disable inherited
+MCP servers even when no tools are enabled. Record the source from the validated
+provider and resolve the account from the saved binding. Group steps never include
+an account label. Revocation invalidates the authorized tool set before another
+call or result can pass through the bridge.
+
 Read uploads through the scoped attachment reader. Pass approved text and images to
 the CLI. Accept inline text files in the reply and register them with the existing artifact
 store in the same transaction as the result. Never open a path supplied by the agent.
@@ -59,6 +71,8 @@ and delivering the reply. Learning from private messages requires per-Bot opt-in
 ## Evidence
 
 See the [SDK tests](../../tests/local-harness.test.mjs),
+[profile isolation tests](../../tests/local-harness-isolation.test.mjs),
+[connector tests](../../tests/local-harness-connectors.test.mjs),
 [streaming tests](../../tests/local-harness-stream.test.mjs),
 [session and file tests](../../tests/local-harness-files.test.mjs),
 [memory isolation tests](../../tests/local-harness-memory.test.mjs) and

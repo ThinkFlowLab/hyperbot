@@ -35,7 +35,10 @@ async function fixture(t, { discovery = true, agent = runtime, native, device } 
       callback = { remoteId, url, userId };
       return { remoteId, url: "https://example.test/authorize", deviceCode: remote.deviceCode };
     },
-    async isActive({ remoteId }) { return remoteId === callback?.remoteId; },
+    async isActive({ remoteId }, identify) {
+      identify?.("alice@example.test");
+      return remoteId === callback?.remoteId;
+    },
     async loadTool(slug) { return { toolkit: slug.split("_")[0].toLowerCase(), description: slug,
       parameters: { type: "object", properties: { repo: { type: "string" } } } }; },
     async execute(account, slug, input, signal, allowed) {
@@ -238,6 +241,8 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   // Switching to Connected accounts clears the transient toast and finished authorization banner.
   assert.equal(await panel.locator("#notice").isVisible(), false);
   assert.equal(await panel.getByText("Authorization complete. Account connected.", { exact: true }).isVisible(), false);
+  await panel.locator('[data-toolkit="github"][data-account]').getByText("a***@example.test").waitFor();
+  assert.doesNotMatch(await panel.innerText(), /alice@example/);
   const githubAccount = panel.locator("[data-account]").filter({ has: page.getByRole("heading", { name: "github", exact: true }) });
 
   // Grant Bot tool access fetches /tools only after expanding, then Revoke tool.

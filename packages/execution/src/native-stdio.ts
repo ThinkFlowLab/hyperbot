@@ -1,5 +1,6 @@
 import { harnessMcp } from "./harness-mcp.js";
 import type { HarnessTools } from "./harness-tools.js";
+import { codexHome } from "./codex-home.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -220,8 +221,10 @@ export class NativeStdioSessions {
     });
     let output = "", returned: string | undefined;
     abort.throwIfAborted();
+    const childEnv = id === "codex" ? await codexHome(env, cwd, session) : env;
+    abort.throwIfAborted();
     check();
-    const conn = launch(cli, args, env, cwd);
+    const conn = launch(cli, args, childEnv, cwd);
     this.running.add(conn);
     try {
       abort.addEventListener("abort", cancel, { once: true });
@@ -292,9 +295,11 @@ export class NativeStdioSessions {
         await mkdir(cwd, { mode: 0o700 });
         let mcp: Awaited<ReturnType<typeof harnessMcp>> | undefined;
         try {
-          if (request.tools) mcp = await harnessMcp(id, cwd, command, env);
+          const childEnv = id === "codex" ? await codexHome(env, cwd, session) : env;
+          if (request.tools) mcp = await harnessMcp(id, cwd, command, childEnv);
           abort.throwIfAborted();
-          conn = launch(cli, command, env, cwd, version, mcp);
+          request.check();
+          conn = launch(cli, command, childEnv, cwd, version, mcp);
         } catch (error) {
           mcp?.close();
           await rm(cwd, { force: true, recursive: true });

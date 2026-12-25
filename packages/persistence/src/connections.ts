@@ -4,6 +4,16 @@ import type { ConnectorAccount, ToolScope } from "@hyperbot/core";
 import type { Principal } from "./access.js";
 import type { Sqlite } from "./database.js";
 
+// Store a bounded display hint, never a provider payload or raw email.
+function displayLabel(label?: string): string | null {
+  if (typeof label !== "string") return null;
+  const email = /^([a-z0-9])[^@\s]{0,63}@([a-z0-9.-]{1,63}\.[a-z]{2,16})$/i.exec(label);
+  if (email) return email[1] + "***@" + email[2];
+  if (/^@[\w.-]{1,39}$/.test(label) || /^(?:Installation \d{1,20}|Public access)$/.test(label)) return label;
+  if (/^(?:sk-|gh\w_|xox|bearer|token|secret|AKIA|AIza)/i.test(label)) return null;
+  return /^[\p{L}\d][\p{L}\d ._-]{0,22}$/u.test(label) ? label : null;
+}
+
 export type AccountRecord = ConnectorAccount;
 
 export interface LinkRecord {
@@ -73,7 +83,7 @@ export class ConnectionStore {
       .run(id, principal.userId, principal.appId).changes === 1;
   }
 
-  activateLink(link: LinkRecord, sealed?: string): boolean {
+  activateLink(link: LinkRecord, sealed?: string, label?: string): boolean {
     return this.db.transaction(() => {
       const current = this.db.get<{ completedAt: string | null }>(
         "SELECT completed_at AS completedAt FROM connector_links WHERE id = ? AND expires_at > ?", link.id, Date.now(),
@@ -90,8 +100,9 @@ export class ConnectionStore {
       if (sealed !== undefined && prior) return false;
       const accountId = randomUUID();
       if (!prior) this.db.prepare(`
-        INSERT INTO connector_accounts VALUES (?, ?, ?, ?, ?, 'active', ?)
-      `).run(accountId, link.userId, link.toolkit, link.authConfigId, link.remoteId, at);
+        INSERT INTO connector_accounts (id, owner_id, toolkit, auth_config_id, remote_account_id, status, connected_at, account_label)
+        VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+      `).run(accountId, link.userId, link.toolkit, link.authConfigId, link.remoteId, at, displayLabel(label));
       if (sealed !== undefined) this.db.run("INSERT INTO connector_credentials VALUES (?, ?)", accountId, sealed);
       this.db.prepare("UPDATE connector_links SET completed_at = ? WHERE id = ?").run(at, link.id);
       return true;
@@ -108,11 +119,13 @@ export class ConnectionStore {
 
   list(userId: string): AppConnection[] {
     return this.db.all<Omit<AppConnection, "remoteRevocation"> & { confirmedAt: string | null }>(`
-      SELECT a.id, a.toolkit, a.status, a.connected_at AS connectedAt, r.confirmed_at AS confirmedAt
+      SELECT a.id, a.toolkit, a.account_label AS accountLabel, a.status, a.connected_at AS connectedAt, r.confirmed_at AS confirmedAt
       FROM connector_accounts a LEFT JOIN connector_revocation_receipts r ON r.connection_id = a.id
       WHERE a.owner_id = ? ORDER BY a.rowid
-    `, userId).map(({ confirmedAt, ...account }) => account.status === "revoked"
-      ? { ...account, remoteRevocation: confirmedAt ? "confirmed" : "pending" } : account);
+    `, userId).map(({ confirmedAt, accountLabel, ...account }) => ({
+      ...account, ...(accountLabel && { accountLabel }),
+      ...(account.status === "revoked" && { remoteRevocation: confirmedAt ? "confirmed" as const : "pending" as const }),
+    }));
   }
 
   revoke(id: string): void {

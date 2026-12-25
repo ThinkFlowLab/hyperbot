@@ -1,3 +1,4 @@
+import { chatOnly } from "./chat-only.js";
 import type { Activity, Preview } from "./harness-stream.js";
 import type { HarnessTools } from "./harness-tools.js";
 import { checkLogin, checkReply } from "./harness-check.js";
@@ -101,14 +102,16 @@ export function localHarnessPlugin(selection: string, operatorFile?: string): Hy
 // Keep prompts out of argv. Use stdin or the session’s authenticated loopback connection.
 const cliProfiles: { id: string; name: string; command?: string; args: string[] }[] = [
   { id: "codex", name: "Codex", args: ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-    "-c", "analytics.enabled=false", "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
+    "-c", "features.apps=false", "-c", "features.plugins=false", "-c", "features.remote_plugin=false", "-c", "features.skill_mcp_dependency_install=false",
+    "-c", "features.hooks=false", "-c", "analytics.enabled=false", "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
     "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-"] },
   { id: "claude", name: "Claude Code", args: ["--print", "--verbose", "--include-partial-messages", "--output-format", "stream-json",
-    "--no-session-persistence", "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", ""] },
+    "--no-session-persistence", "--permission-mode", "dontAsk", "--strict-mcp-config", "--settings",
+    '{"disableAllHooks":true,"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"}}', "--tools", ""] },
   { id: "cursor", name: "Cursor Agent", command: "cursor-agent", args: ["--print", "--stream-partial-output", "--output-format", "stream-json", "--mode", "ask"] },
   { id: "opencode", name: "OpenCode", args: ["run", "--format", "json", "--pure"] },
   { id: "gemini", name: "Gemini CLI", args: ["--approval-mode", "plan", "--output-format", "stream-json", "-p", "Answer the request above."] },
-  { id: "pi", name: "Pi", args: ["--mode", "json", "--no-session", "--no-tools", "--no-extensions"] },
+  { id: "pi", name: "Pi", args: ["--mode", "json", "--no-session", "--no-tools", "--no-extensions", "--no-mcp"] },
   // Copilot ignores piped input when given a fixed -p prompt.
   { id: "copilot", name: "GitHub Copilot", args: ["--silent", "--stream", "on", "--output-format", "json", "--no-auto-update", "--no-ask-user",
     "--disable-builtin-mcps", "--available-tools"] },
@@ -159,11 +162,14 @@ function cliEnvironment(id: string) {
   if (id === "codex") env.CODEX_HOME = process.env.CODEX_HOME;
   if (id === "claude") {
     env.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
+    env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
     env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
   }
   if (id === "copilot") env.COPILOT_ALLOW_PROCESS_SPAWN = "0";
   if (id === "opencode") {
-    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ permission: { "*": "deny" }, autoupdate: false });
+    env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
+    env.OPENCODE_DISABLE_CLAUDE_CODE = "1";
+    env.OPENCODE_DISABLE_DEFAULT_PLUGINS = "1";
   }
   // Never inherit server credentials.
   for (const key in env) if (env[key] === undefined) delete env[key];
@@ -178,6 +184,8 @@ async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Tu
   }
   const cwd = join(tmpdir(), "hyperbot-cli-" + (session?.workspace ?? randomUUID()));
   const args = [...profile.args];
+  // Claude safe mode also blocks the explicit Hyperbot server.
+  if (profile.id === "claude" && !tools) args.push("--safe-mode");
   if (session) bindSession(profile.id, args, session);
   signal.throwIfAborted();
   checkContext();
@@ -197,11 +205,12 @@ async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Tu
   }
   await mkdir(cwd, { mode: 0o700 });
   try {
+    chatOnly(profile.id, env, cwd, args);
     if (profile.id === "gemini") {
       // Only trust this new, private directory for this invocation. Block CLI tools.
       const policy = join(cwd, "chat.toml");
       await writeFile(policy, '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n', { mode: 0o600 });
-      args.unshift("--skip-trust", "--admin-policy", policy);
+      args.unshift("--extensions=none", "--allowed-mcp-server-names=hyperbot-disabled-" + randomUUID(), "--skip-trust", "--admin-policy", policy);
     }
     if (profile.id === "opencode" && session) {
       const output = await opencode.run(cli, env, cwd, session, instructions, inputs, signal, checkContext, onOutput, activity);

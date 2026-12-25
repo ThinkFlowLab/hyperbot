@@ -135,6 +135,7 @@ if (args[0] === "auth") {
     while (!(approval = (await client.listActions(run.id))[0])) await sleep(25, undefined, { signal });
     assert.equal(approval.kind, "approval");
     assert.equal(approval.connectionId, id);
+    assert.deepEqual(approval.connector, { source: "hyperbot", toolkit, accountLabel: "@octo" });
     return approval;
   };
   const denied = await propose();
