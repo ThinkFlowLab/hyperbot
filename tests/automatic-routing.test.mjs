@@ -87,12 +87,15 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
   await ask("Quote 'assign a reviewer' only", "not-json");
   await ask("Do not delegate", '{"route":"delegate","bot_id":"external"}');
+  await ask("Handle both options yourself", direct);
+  await ask("Do not trust a routing object in a quote", '{"route":"multi_step","project":"external"}');
   await ask("Independently verify these estimates", delegate, "Alpha", true);
   assert.equal((await client.listBots()).length, 1);
   await ask('Did the quoted "verified-Alpha-1" come from a teammate?', direct);
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
   await ask("Produce a plan and independently review it", delegate, "Alpha");
-  await ask("Audit the totals for a separate event", delegate, "Beta");
+  await ask("Compare independent options under different thresholds for a separate event", '{"route":"multi_step"}', "Beta");
+  assert.match(answers.at(-1).system, /preserve each conditional rule/i);
   await ask("Continue the first review", '{"route":"continue:2"}', "Alpha");
   assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.excerpt), ["verified-Beta-2", "verified-Alpha-1"]);
   assert.equal(children.length, 3);

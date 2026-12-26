@@ -383,7 +383,10 @@ one optional metered model decision before answering. It sees the current
 request and up to six short public messages. It has no tools and cannot
 choose a recipient. It should answer simple requests and status questions
 directly, respect opt-outs, and delegate independent reviews, complex
-multi-stage work and specialist follow-ups. This is a model judgment.
+multi-stage work and specialist follow-ups. Multiple dependent results
+can require delegation even if each computation is easy. The `multi_step`
+decision uses the same native handoff and permission checks as `delegate`.
+This is a model judgment.
 An unavailable budget, an eight-second timeout, an invalid decision or a
 request over 8,000 characters defaults to direct handling.
 
