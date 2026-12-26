@@ -34,9 +34,11 @@ export class GroupStore {
   }
 
   addMember(groupId: string, kind: MemberKind, id: string): void {
-    this.db.transaction(() => {
-      if (this.conversations.addMember(groupId, kind, id)) this.membersChanged(groupId);
-    });
+    this.db.transaction(() => this.joinInTransaction(groupId, kind, id));
+  }
+
+  joinInTransaction(groupId: string, kind: MemberKind, id: string): void {
+    if (this.conversations.addMember(groupId, kind, id)) this.membersChanged(groupId);
   }
 
   removeMember(groupId: string, kind: MemberKind, id: string): boolean {

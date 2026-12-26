@@ -66,7 +66,7 @@ export class ConversationStore {
     });
   }
 
-  createGroup(name: string, ownerId: string): Group {
+  createGroup(name: string, ownerId: string, team?: { homeId: string; key: string }): Group {
     return this.db.transaction(() => {
       const id = randomUUID();
       this.db.cached(`INSERT INTO conversations (id, kind, name, owner_id, workspace_id)
@@ -74,6 +74,10 @@ export class ConversationStore {
       // Established automation and delivery foreign keys still use the group ID.
       this.db.cached("INSERT INTO groups (id) VALUES (?)").run(id);
       this.addMember(id, "user", ownerId, "owner");
+      if (team) {
+        this.addMember(id, "bot", team.homeId);
+        this.db.run("INSERT INTO automatic_teams VALUES (?, ?, ?, ?)", id, ownerId, team.homeId, team.key);
+      }
       return { id, name, ownerId };
     });
   }

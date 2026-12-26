@@ -11,3 +11,4 @@ intact. A replacement links to the record it supersedes.
 - [D-005 • Resolve scoped credential references on the host](D-005-credential-vault.md)
 - [D-006 • Keep adopted decisions with their group](D-006-group-decisions.md)
 - [D-007 • Bind a local Bot to a native CLI](D-007-local-harnesses.md)
+- [D-008 • Resolve automatic teammates during handoff](D-008-automatic-teammates.md) (proposed)

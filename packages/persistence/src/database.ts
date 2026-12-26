@@ -345,3 +345,23 @@ export function migrateConnectorIdentity(db: Sqlite): void {
     db.exec("PRAGMA user_version = 89");
   });
 }
+
+export function migrateAutomaticTeams(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS automatic_teams (
+      group_id TEXT PRIMARY KEY NOT NULL REFERENCES groups(id),
+      owner_id TEXT NOT NULL REFERENCES users(id),
+      home_id TEXT NOT NULL REFERENCES bots(id),
+      request_key TEXT NOT NULL,
+      UNIQUE(owner_id, request_key)
+    );
+    CREATE TABLE IF NOT EXISTS automatic_teammates (
+      owner_id TEXT NOT NULL REFERENCES users(id),
+      home_id TEXT NOT NULL REFERENCES bots(id),
+      capability TEXT NOT NULL,
+      bot_id TEXT UNIQUE NOT NULL REFERENCES bots(id),
+      PRIMARY KEY(owner_id, home_id, capability)
+    );
+    PRAGMA user_version = 90;
+  `));
+}

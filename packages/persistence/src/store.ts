@@ -8,7 +8,8 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams } from "./database.js";
+import { automaticTeam, capabilities, teammates } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -235,7 +236,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -297,8 +298,7 @@ export class Store implements MemoryStore {
     });
   }
 
-  private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[], personalCapture?: boolean, harnessId?: string): Bot {
-    const id = randomUUID();
+  private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[], personalCapture?: boolean, harnessId?: string, id: string = randomUUID()): Bot {
     this.db.cached("INSERT INTO bots (id, name, instructions, owner_id, avatar, harness_id) VALUES (?, ?, ?, ?, ?, ?)")
       .run(id, name, instructions, ownerId, avatar, harnessId ?? null);
     if (personalCapture === true) this.db.cached("INSERT INTO bot_memory_policy (bot_id, personal) VALUES (?, 1)").run(id);
@@ -2357,7 +2357,42 @@ export class Store implements MemoryStore {
     }
   }
 
-  handoffTargets(id: string): { assigned: boolean; bots: Pick<Bot, "id" | "name">[] } | undefined {
+  createAutomaticTeam(name: string, homeId: string, key: string, principal: Principal): Group | "conflict" | undefined {
+    const owner = principal.userId;
+    if (!this.features.enabled("bot-handoff") || !this.features.enabled("bot-creation")
+        || principal.appId !== null || !this.access.isHuman(owner) || !this.ownsBot(homeId, owner)
+        || !principal.scopes.includes("bots") || !principal.scopes.includes("groups")
+        || !this.access.canUsePrincipal(principal, "groups") || !this.access.canUsePrincipal(principal, "bots")) return;
+    const existing = this.db.get<{ id: string; home: string }>(
+      "SELECT group_id AS id, home_id AS home FROM automatic_teams WHERE owner_id = ? AND request_key = ?", owner, key);
+    if (!existing) return this.conversations.createGroup(name, owner, { homeId, key });
+    const group = this.groups.get(existing.id);
+    return group && existing.home === homeId && group.name === name ? group : "conflict";
+  }
+
+  automaticTeam(groupId: string) {
+    return automaticTeam(this.db, groupId);
+  }
+
+  private automaticTargets(run: RunRecord, groupId: string) {
+    const team = this.automaticTeam(groupId);
+    if (!team || team.ownerId !== run.ownerId || team.homeId !== run.botId || run.appId !== null
+        || run.handoffBotId || run.roomReply || run.triggerSource || !run.originMessageId
+        || !this.features.enabled("bot-creation") || !this.ownsBot(team.homeId, team.ownerId)
+        || !this.access.canUse({ userId: team.ownerId, appId: null }, "bots")) return;
+    const members = this.groups.members(groupId);
+    const known = teammates(this.db, team.ownerId, team.homeId, groupId);
+    if (!members.every(m => m.kind === "user" ? m.id === team.ownerId :
+      m.id === team.homeId || known.some(t => t.id === m.id && !t.removed))) return;
+    return capabilities.filter(c => {
+      const match = known.find(k => k.capability === c.id);
+      if (!match) return true;
+      return !match.removed && this.ownsBot(match.id, team.ownerId) &&
+        !members.some(m => m.kind === "bot" && m.id === match.id);
+    }).map(({ id, name }) => ({ id, name }));
+  }
+
+  handoffTargets(id: string): { automatic?: boolean; assigned: boolean; bots: Pick<Bot, "id" | "name">[] } | undefined {
     const run = this.runRecord(id);
     if (!run?.groupId || run.state !== "running" || run.parentRunId || run.roomSelected || !this.features.enabled("bot-handoff") || !this.authorized(run)
       || this.db.get("SELECT 1 FROM runs WHERE parent_run_id = ?", id)) return undefined;
@@ -2369,26 +2404,42 @@ export class Store implements MemoryStore {
     const bots = this.groups.members(groupId).filter(({ kind, id: targetId }) =>
       kind === "bot" && targetId !== run.botId && (run.handoffBotId ? targetId === run.handoffBotId : !alreadyAssigned.has(targetId))
       && this.handoffAllowed(subject, groupId, run.botId, targetId));
-    return { assigned: !!run.handoffBotId, bots: bots.map(({ id, name }) => ({ id, name })) };
+    const automatic = this.automaticTargets(run, groupId);
+    return { assigned: !!run.handoffBotId, ...(automatic && { automatic: true }),
+      bots: [...bots.map(({ id, name }) => ({ id, name })), ...automatic ?? []] };
   }
 
   completeDelegation(id: string, callId: string, delegation: Delegation): boolean {
     return this.db.transaction(() => {
       const run = this.runRecord(id);
       const requiredSpeaker = run && this.speakerFor(run);
-      const available = run && (!requiredSpeaker || requiredSpeaker === delegation.botId)
-        && this.handoffTargets(id)?.bots.some(({ id: targetId }) => targetId === delegation.botId);
+      const targets = run && this.handoffTargets(id);
+      const profile = targets?.automatic && capabilities.find(c => c.id === delegation.botId);
+      const known = profile && run?.groupId ? teammates(this.db, run.ownerId, run.botId, run.groupId)
+        .find(t => t.capability === delegation.botId) : undefined;
+      const recipient = profile ? known?.id ?? randomUUID() : delegation.botId;
+      const available = run?.groupId && (!requiredSpeaker || requiredSpeaker === recipient)
+        && targets?.bots.some(({ id: targetId }) => targetId === delegation.botId)
+        && (!profile || this.handoffAllowed({ userId: run.ownerId, appId: run.appId }, run.groupId, run.botId, recipient));
       const allowedFiles = available ? new Set([...this.tools.artifacts(id, true), ...this.authorizedInputArtifacts(id)].map(({ id }) => id)) : new Set<string>();
       if (!run?.groupId || !available || delegation.artifactIds.some((file) => !allowedFiles.has(file))) {
         this.tools.finishCall(callId, "failed", "Delegation target or selected artifact is unavailable to this task.");
         return false;
       }
-      if (!this.tools.finishCall(callId, "complete", "Delegation accepted.")) return false;
+      if (!this.db.get("SELECT 1 FROM tool_calls WHERE id = ? AND run_id = ? AND attempt = ? AND name = 'delegate'",
+        callId, id, run.attempt ?? 0) || !this.tools.finishCall(callId, "complete", "Delegation accepted.")) return false;
+      if (profile) {
+        if (!known) {
+          this.insertBot(profile.name, profile.instructions, run.ownerId, null, [], false, undefined, recipient);
+          this.db.run("INSERT INTO automatic_teammates VALUES (?, ?, ?, ?)", run.ownerId, run.botId, profile.id, recipient);
+        }
+        this.groups.joinInTransaction(run.groupId, "bot", recipient);
+      }
       if (!run.handoffBotId && delegation.publicReply && !containsRoomProtocol(delegation.publicReply)
           && !requiredSpeaker) {
         this.deliverReply(this.deliveries.prepare(id, run.groupId, null), delegation.publicReply);
       }
-      this.startHandoff(run, delegation);
+      this.startHandoff(run, { ...delegation, botId: recipient });
       this.interruptTools(id);
       return true;
     });
