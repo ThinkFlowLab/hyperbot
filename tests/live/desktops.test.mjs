@@ -101,7 +101,13 @@ class Fixture(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"""<!doctype html><title>Hyperbot desktop fixture</title>
           <input id="field" autofocus>
-          <script>field.oninput = () => fetch('/typed?value=' + encodeURIComponent(field.value))</script>""")
+          <script>
+          field.oninput = () => fetch('/typed?value=' + encodeURIComponent(field.value));
+          const reportReady = () => { if (document.activeElement === field) fetch('/ready'); };
+          field.addEventListener('focus', reportReady);
+          addEventListener('load', reportReady);
+          reportReady();
+          </script>""")
 
 HTTPServer(("0.0.0.0", 8765), Fixture).serve_forever()
 `;
@@ -295,7 +301,13 @@ test("HX-55 SDK and Chromium share the real desktop lease lifecycle", { timeout:
   assert.equal((await rejectedLease.json()).error, "computer_already_leased");
   assert.equal(await dialog.getByRole("button", { name: "Return computer" }).count(), 0);
   await dialog.getByRole("button", { name: "Close" }).click();
+  const readyReports = () => docker("exec", container, "cat", "/home/desktop/browser-observed")
+    .then((log) => log.split("/ready ").length - 1, () => 0);
+  const readyBefore = await readyReports();
   await client.sendComputerInput(bot.id, lease.token, { type: "open_url", url: `${fixtureUrl}/set` });
+  // open_url returns once Chromium accepts the URL, before the new /set document has focused its input.
+  await eventually("Desktop browser did not focus the newly opened form",
+    async () => (await readyReports()) > readyBefore);
   const workbenchText = `SDK-${randomUUID()}`;
   await client.sendComputerInput(bot.id, lease.token, { type: "text", text: workbenchText });
   await observed(`/typed?value=${workbenchText} fixture=alpha`);
