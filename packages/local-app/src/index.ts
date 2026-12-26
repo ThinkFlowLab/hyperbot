@@ -211,6 +211,8 @@ export function mountActions(app: FastifyInstance) {
     validKey(body?.key) ? localClient.retryHandoff(params.id, body.key, body.expectedAttempt) : reply.code(400).send({ error: "invalid_request" }));
   app.post<Retry>("/api/runs/:id/retry-automation", ({ params, body, localClient }, reply) =>
     validKey(body?.key) ? localClient.retryAutomation(params.id, body.key, body.expectedAttempt) : reply.code(400).send({ error: "invalid_request" }));
+  app.get<Id>("/api/runs/:id/expired-approval", ({ params, localClient }) => localClient.expiredApproval(params.id));
+  app.post<Id>("/api/runs/:id/request-approval", ({ params, localClient }) => localClient.requestApprovalAgain(params.id));
   app.get<Id>("/api/runs/:id/input-artifacts", ({ params, localClient }) => localClient.listInputArtifacts(params.id));
   app.get<Id>("/api/runs/:id/artifacts", ({ params, localClient }) => localClient.listArtifacts(params.id));
   app.get<Id>("/api/runs/:id/deliveries", ({ params, localClient }) => localClient.listResultDeliveries(params.id));

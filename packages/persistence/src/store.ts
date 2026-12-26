@@ -1,6 +1,6 @@
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
-import type { SavedLocation } from "@hyperbot/contracts";
+import type { ExpiredApprovalSummary, SavedLocation } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
 import { memoryIndexTerms, type SubagentCommand } from "@hyperbot/core";
@@ -1759,12 +1759,122 @@ export class Store implements MemoryStore {
   expireToolPauses(now: number): ToolPause[] {
     return this.db.transaction(() => {
       const expired = this.tools.expired(now);
+      const discarded: ToolPause[] = [];
       for (const pause of expired) {
         const run = this.getRun(pause.runId);
+        if (run && this.preserveExpiredApproval(run, pause)) continue;
         if (run) this.settle(run, "interrupted", null, "action_expired");
+        discarded.push(pause);
       }
-      return expired;
+      return discarded;
     });
+  }
+
+  /**
+   * An expired write approval whose saved tool calls can still resume keeps its pause and pending calls,
+   * so the user can request approval again for the exact saved call. The action is still marked expired.
+   */
+  private preserveExpiredApproval(run: Run, pause: ToolPause): boolean {
+    if (!this.resumableApprovalPause(run, pause)) return false;
+    const changed = this.db.cached(`UPDATE runs SET state = 'interrupted', output = NULL, error = 'action_expired'
+      WHERE id = ? AND state = 'running'`).run(run.id).changes;
+    if (!changed) return false;
+    for (const id of this.actions.expire(run.id)) this.addDetailEvent(run.id, "action.expired", id);
+    this.clearRunOutput(run.id);
+    this.addEvent(run.id, "interrupted");
+    if (run.parentRunId && this.db.cached(`UPDATE runs SET state = 'interrupted', output = NULL, error = 'action_expired'
+      WHERE id = ? AND state = 'running'`).run(run.parentRunId).changes) this.addEvent(run.parentRunId, "interrupted");
+    return true;
+  }
+
+  /** A pause is a resumable write approval when every pending call is a plain approval and the continuation can resume. */
+  private resumableApprovalPause(run: Run, pause: ToolPause): boolean {
+    if (this.botHarness(run.botId)) return false;
+    const pending = this.tools.calls(pause).filter(call => call.status === "pending");
+    if (!pending.length) return false;
+    for (const call of pending) {
+      const action = this.actions.get(call.id);
+      if (!action || action.kind !== "approval" || call.hostWait || call.name === "computer_request_takeover") return false;
+      if (action.status !== "pending" && action.status !== "expired") return false;
+    }
+    if (pause.nativeExecutionId && !this.hasNativePause(run, pause.nativeExecutionId)) return false;
+    return true;
+  }
+
+  private expiredApprovalActions(runId: string): ActionRequest[] {
+    return this.db.all<{ id: string }>(`SELECT a.id FROM action_requests a JOIN tool_calls c ON c.id = a.id
+      WHERE c.run_id = ? AND a.status = 'expired' AND a.kind = 'approval'
+      AND c.attempt = (SELECT execution_attempt FROM runs WHERE id = c.run_id) ORDER BY a.rowid`, runId)
+      .flatMap(({ id }) => this.actions.get(id) ?? []);
+  }
+
+  /** Expired write approvals of an interrupted action_expired run, with the saved payload and whether re-approval can resume it. */
+  expiredApproval(runId: string, principal: Principal): ExpiredApprovalSummary | undefined {
+    const run = this.visibleRun(runId, principal);
+    if (!run || !this.canManageRun(runId, principal.userId)) return undefined;
+    const record = this.runRecord(runId);
+    const expired = record?.state === "interrupted" && record.error === "action_expired" ? this.expiredApprovalActions(runId) : [];
+    const pause = this.tools.pause(runId);
+    const exec = this.executionRecord(runId);
+    const parent = record?.parentRunId ? this.runRecord(record.parentRunId) : undefined;
+    const parentOk = !record?.parentRunId || (!!parent && (parent.state === "running"
+      || (parent.state === "interrupted" && parent.error === "action_expired")));
+    const canResolveAll = expired.every(action =>
+      (action.toolName !== "computer_browser_fill_secret" || (principal.appId === null && this.ownsBot(action.botId, principal.userId)))
+      && !!pause && this.tools.calls(pause).some(call => call.id === action.id && call.status === "pending"));
+    const canRequestApproval = !!expired.length && this.access.isHuman(principal.userId)
+      && !!pause && !!record && !!exec && !this.blockedExecution(exec) && this.authorized(exec)
+      && parentOk && this.resumableApprovalPause(record, pause) && canResolveAll;
+    return { runId, actions: expired, canRequestApproval };
+  }
+
+  /** Reopen the expired approval(s) as pending. Never approves or executes the saved write. */
+  requestApprovalAgain(runId: string, principal: Principal): Run | "unavailable" | undefined {
+    return this.db.transaction(() => {
+      if (!this.access.isHuman(principal.userId)) return undefined;
+      const summary = this.expiredApproval(runId, principal);
+      if (!summary) return undefined;
+      if (!summary.canRequestApproval) return "unavailable" as const;
+      const record = this.runRecord(runId)!;
+      const expiresAt = Date.now() + 20 * 60_000;
+      for (const action of summary.actions) {
+        this.db.cached(`UPDATE action_requests SET status = 'pending', expires_at = ?, resolution = NULL, resolved_by = NULL, resolved_at = NULL
+          WHERE id = ? AND status = 'expired'`).run(expiresAt, action.id);
+      }
+      this.db.cached("UPDATE tool_pauses SET expires_at = ? WHERE run_id = ?").run(expiresAt, runId);
+      this.db.cached("UPDATE runs SET state = 'running', error = NULL WHERE id = ? AND state = 'interrupted' AND error = 'action_expired'").run(runId);
+      if (record.parentRunId && this.db.cached(`UPDATE runs SET state = 'running', error = NULL
+        WHERE id = ? AND state = 'interrupted' AND error = 'action_expired'`).run(record.parentRunId).changes) {
+        this.addEvent(record.parentRunId, "waiting_child");
+      }
+      this.addEvent(runId, "waiting_user");
+      for (const action of summary.actions) {
+        this.addDetailEvent(runId, "action.required", action.id);
+      }
+      return this.getRun(runId)!;
+    });
+  }
+
+  /** After a restart or worker replacement, continuations of preserved expired approvals are gone; drop those pauses. */
+  discardLostExpiredApprovals(workerId?: string): void {
+    this.db.transaction(() => this.discardLostExpiredApprovalsInTx(workerId));
+  }
+
+  private discardLostExpiredApprovalsInTx(workerId?: string): void {
+    const rows = workerId === undefined
+      ? this.db.all<ToolPause>(`SELECT p.run_id AS runId, p.continuation, p.expires_at AS expiresAt, p.worker_id AS workerId,
+          p.native_execution_id AS nativeExecutionId FROM tool_pauses p JOIN runs r ON r.id = p.run_id
+          WHERE r.state = 'interrupted' AND r.error = 'action_expired'`)
+      : this.db.all<ToolPause>(`SELECT p.run_id AS runId, p.continuation, p.expires_at AS expiresAt, p.worker_id AS workerId,
+          p.native_execution_id AS nativeExecutionId FROM tool_pauses p JOIN runs r ON r.id = p.run_id
+          WHERE r.state = 'interrupted' AND r.error = 'action_expired'
+          AND p.worker_id IS NOT NULL AND p.worker_id <> ?
+          AND NOT EXISTS (SELECT 1 FROM run_leases WHERE run_leases.run_id = p.run_id)`, workerId);
+    for (const pause of rows) {
+      const run = this.getRun(pause.runId);
+      if (run && pause.nativeExecutionId && this.hasNativePause(run, pause.nativeExecutionId)) continue;
+      this.interruptTools(pause.runId);
+    }
   }
 
   interruptLostContinuations(workerId: string): string[] {
@@ -1774,6 +1884,7 @@ export class Store implements MemoryStore {
         const run = this.getRun(runId);
         if (run) this.settle(run, "interrupted", null, "continuation_unavailable");
       }
+      this.discardLostExpiredApprovalsInTx(workerId);
       return lost.map(({ runId }) => runId);
     });
   }
@@ -2762,6 +2873,7 @@ export class Store implements MemoryStore {
         }
       }
       this.db.cached("DELETE FROM run_leases").run();
+      this.discardLostExpiredApprovalsInTx();
       return abandoned;
     });
     for (const { runId, executionId, workerId } of abandoned) onAbandonedExecution?.(runId, executionId, workerId ?? undefined);

@@ -639,6 +639,7 @@ export type ActionSubmission = (
 ) & { expectedAttempt?: number };
 export type ActionResolution = { decision: "approve" | "deny" } | { decision: "answer"; text: string };
 export interface ActionInboxSnapshot { items: ActionRequest[]; eventCursor: number }
+export interface ExpiredApprovalSummary { runId: string; actions: ActionRequest[]; canRequestApproval: boolean }
 type ActionInboxEventKind = "action.required" | "action.resolved" | "action.expired";
 export type ActionInboxEvent = {
   [Kind in ActionInboxEventKind]: { type: Kind; id: number; runId: string; actionId: string; at: string };

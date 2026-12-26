@@ -294,6 +294,30 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
     return updated;
   });
 
+  app.get<{ Params: { id: string } }>("/v1/runs/:id/expired-approval", async ({ params, principal }, reply) => {
+    const summary = store.expiredApproval(params.id, principal);
+    if (!summary) return issue(reply, 404, "run_not_found");
+    reply.header("Cache-Control", "no-store");
+    return {
+      ...summary,
+      actions: summary.actions.map((action) => {
+        if (action.toolName !== "computer_stage_artifact") return action;
+        const artifact = store.authorizedInputArtifacts(action.runId).find(({ id }) => id === action.parameters.artifact_id);
+        return artifact ? { ...action, inputArtifact: { id: artifact.id, name: artifact.name } } : action;
+      }),
+    };
+  });
+
+  app.post<{ Params: { id: string } }>("/v1/runs/:id/request-approval", async ({ params, principal }, reply) => {
+    if (!usable(principal, params.id)) return issue(reply, 404, "run_not_found");
+    if (!human(principal)) return issue(reply, 403, "human_action_required");
+    const result = store.requestApprovalAgain(params.id, principal);
+    if (!result) return issue(reply, 404, "run_not_found");
+    if (result === "unavailable") return issue(reply, 409, "approval_retry_unavailable");
+    wake();
+    return result;
+  });
+
   app.get<{ Params: { id: string } }>("/v1/runs/:id/artifacts", async ({ params, principal }, reply) => {
     if (!store.visibleRun(params.id, principal)) return issue(reply, 404, "run_not_found");
     return tools.artifacts(params.id, store.canManageRun(params.id, principal.userId));

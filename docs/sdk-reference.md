@@ -211,6 +211,8 @@ runSteering(runId: string, attempt?: number): Promise<RunSteeringReceipt[]>;
 cancelRun(id: string, expectedAttempt?: number, options?: { onlyIfQueued?: boolean; }): Promise<Run>;
 retryHandoff(runId: string, idempotencyKey: string, expectedAttempt?: number): Promise<Run>;
 retryAutomation(runId: string, idempotencyKey: string, expectedAttempt?: number): Promise<Run>;
+expiredApproval(runId: string): Promise<ExpiredApprovalSummary>;
+requestApprovalAgain(runId: string): Promise<Run>;
 ```
 
 ## Bot memory

@@ -4,7 +4,7 @@ import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conver
   type MemoryFact, type MemoryExportPage, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type ExecutionEvent, type HostExecution, type HostExecutionRequest, type HostToolInvocation, type HostToolResolution, type HostToolWait,
   type Run, type RunEvent, type RunEventFilter, type RunOptions, type RunPage,
   type ResultDelivery, type RunContext, type RunQuery, type RunSteeringReceipt, type RunSummary, type TrajectoryQuery, type TrajectoryReport, type TrajectoryRun, type UsageQuery, type UsageReport } from "@hyperbot/contracts";
-import type { ApprovalSettings, ApprovalRule, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
+import type { ApprovalSettings, ApprovalRule, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ExpiredApprovalSummary, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
   Artifact, ArtifactPreview, ArtifactShare, BotComputer, BotCreateOptions, BotModelCatalog, BotShare, BotPermissions, BotTool,
   ComputerInput, ComputerLease, ComputerTakeoverTarget, ConnectionGrant, ConnectionGrantSpec, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec,
   ConversationDetails, ConversationMember, ConversationPage, ConversationRunSnapshot, Group,
@@ -777,6 +777,15 @@ export class HyperbotClient {
 
   retryAutomation(runId: string, idempotencyKey: string, expectedAttempt?: number): Promise<Run> {
     return this.request(`/v1/runs/${encodeURIComponent(runId)}/retry-automation`, { expectedAttempt }, idempotencyKey);
+  }
+
+  expiredApproval(runId: string): Promise<ExpiredApprovalSummary> {
+    return this.request(`/v1/runs/${encodeURIComponent(runId)}/expired-approval`);
+  }
+
+  async requestApprovalAgain(runId: string): Promise<Run> {
+    const response = await this.fetch(`/v1/runs/${encodeURIComponent(runId)}/request-approval`, { method: "POST" });
+    return await this.readJson<Run>(response);
   }
 
   ownerMemory(): Promise<OwnerMemory> {

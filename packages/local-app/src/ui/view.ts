@@ -123,6 +123,7 @@ const errors: Record<string, string> = {
   action_not_found: "This request is no longer available to your account. Refresh the inbox.",
   action_already_closed: "This request was already answered. Refresh the task to see what happened.",
   action_unavailable: "This request expired or is no longer available. Refresh the task.",
+  approval_retry_unavailable: "This expired approval can no longer be reopened. Copy the saved details or edit and retry the task.",
   invalid_action_response: "Use one of the available actions or enter a valid answer.",
   artifact_not_found: "This file is currently unavailable. Select another file.",
   invalid_artifact_upload: "Select a file with a valid name up to 120 characters.",
