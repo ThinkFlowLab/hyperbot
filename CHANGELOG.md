@@ -1,5 +1,12 @@
 # Hyperbot changelog
 
+## [v0.0.4](docs/releases/v0.0.4.md)
+
+- Chat can delete Bots and disband group chats, and can re-approve an expired write-tool approval.
+- GitHub connects through the GitHub CLI device sign-in or scoped native GitHub reads.
+- Native agent CLIs can run as Bots with Hyperbot-owned sessions and scoped memory.
+- Personal and group memory providers are selectable, and Bot memory can be paused without deleting notes.
+
 ## [v0.0.3](docs/releases/v0.0.3.md)
 
 - The SDK reports usage by model and measured cache reads. Private specialists can select a model by role.

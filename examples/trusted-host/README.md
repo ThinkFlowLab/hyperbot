@@ -7,11 +7,11 @@ Use the [headless archive](../../docs/operations.md#installed-headless-server) a
 ```yaml
 # pnpm-workspace.yaml
 overrides:
-  "@hyperbot/contracts": "file:./hyperbot-contracts-0.0.3.tgz"
+  "@hyperbot/contracts": "file:./hyperbot-contracts-0.0.4.tgz"
 ```
 
 ```sh
-pnpm add ./hyperbot-sdk-0.0.3.tgz ./hyperbot-contracts-0.0.3.tgz
+pnpm add ./hyperbot-sdk-0.0.4.tgz ./hyperbot-contracts-0.0.4.tgz
 cp "$HYPERBOT_HOME/server/examples/trusted-host/client.mjs" .
 export EXAMPLE_HOST_STATE="$PWD/host-state"
 ```
