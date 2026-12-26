@@ -17,7 +17,7 @@ import { usageProfile } from "../support/usage.mjs";
 import { conversationScheduleProfile, waitForScheduleApproval } from "../support/conversation-schedule.mjs";
 import { attachmentReaderProfile, pdfWithText } from "../support/attachment-reader.mjs";
 import { steeringFixture } from "../support/steering.mjs";
-import { auditHandoff } from "../support/specialist-receipt.mjs";
+import { auditHandoff, handoffDiagnostics } from "../support/specialist-receipt.mjs";
 import { promisify } from "node:util";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { Store } from "../../packages/persistence/dist/store.js";
@@ -791,6 +791,9 @@ test("DeepSeek verifies the personal Bot prompts through Hyperbot and Agent Core
     const report = await restartedClient.waitForRun(specialist.id, undefined, AbortSignal.timeout(90_000));
     const checks = await auditHandoff(restartedClient, join(folder, "test.sqlite"), report, nonce);
     t.diagnostic(JSON.stringify(checks));
+    if (Object.values(checks).includes(false)) {
+      t.diagnostic(JSON.stringify({ handoff: handoffDiagnostics(join(folder, "test.sqlite"), report) }));
+    }
     for (const [stage, passed] of Object.entries(checks)) assert.equal(passed, true, stage);
 
     const past = await restartedClient.createConversation(bot.id);

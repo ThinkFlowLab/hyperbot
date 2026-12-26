@@ -380,7 +380,21 @@ class GaiaComparisonTest(unittest.TestCase):
             # A blowup on the measured tasks is still proven by the lower bound.
             write(89.8)
             gate(1, "Higher weighted cost per accepted task: True")
+            # Several retried provider errors can leave more than one task unmeasured.
             write(89.0, gaps=2)
+            gate(0, "2 tasks have incomplete usage. Cost is compared by its measured lower bound of 98.69")
+            write(89.0, gaps=8)
+            gate(0, "8 tasks have incomplete usage. Cost is compared by its measured lower bound of 95.05")
+            # The measured tasks alone can still prove a cost regression with several gaps.
+            write(94.0, gaps=8)
+            gate(1, "Higher weighted cost per accepted task: True")
+            # Fewer correct answers are still reported when the cost bound passes.
+            write(89.0, gaps=8, score=142)
+            gate(0, "Fewer correct answers: True")
+            # Up to 16 unmeasured tasks stay comparable; more leave the bound too loose.
+            write(20.0, gaps=16)
+            gate(0, "16 tasks have incomplete usage.")
+            write(20.0, gaps=17)
             gate(1, "Comparison unavailable")
             write(89.0, drop_scores=True)
             gate(1, "Comparison unavailable")
