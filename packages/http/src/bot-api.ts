@@ -52,7 +52,7 @@ export function validateBotCreationFields(
     return { ok: false, code: "invalid_memory_capture_setting" };
   }
   const requestedTools = value(body, "enabledTools");
-  const enabledTools = requestedTools === undefined ? [] : requestedTools;
+  const enabledTools = requestedTools === undefined ? tools.definitions().map((tool) => tool.name) : requestedTools;
   if (!Array.isArray(enabledTools) || !enabledTools.every((tool) => typeof tool === "string")) {
     return { ok: false, code: "invalid_bot_tools" };
   }
@@ -126,12 +126,14 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     if (personalCapture !== undefined && (typeof personalCapture !== "boolean" || !store.access.isHuman(principal.userId))) {
       return issue(reply, 400, "invalid_memory_capture_setting");
     }
+    const harnessId = value(body, "harnessId");
     const requestedTools = value(body, "enabledTools");
-    const enabledTools = requestedTools === undefined ? [] : requestedTools;
+    const enabledTools = requestedTools === undefined
+      ? (harnessId === undefined ? tools.definitions().map((tool) => tool.name) : [])
+      : requestedTools;
     if (!Array.isArray(enabledTools) || !enabledTools.every((tool) => typeof tool === "string")) {
       return issue(reply, 400, "invalid_bot_tools");
     }
-    const harnessId = value(body, "harnessId");
     if (harnessId !== undefined) {
       if (typeof harnessId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(harnessId)) return issue(reply, 400, "invalid_bot_harness");
       const allowed = new Set(harnessDefinitions(harnessId, tools).map(t => t.name));

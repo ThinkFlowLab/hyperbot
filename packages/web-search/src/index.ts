@@ -12,15 +12,20 @@ export { dshDeepSeekSearchPlugin } from "./native-search.js";
 export { deepSeekSearchPlugin } from "./deepseek.js";
 export { webSearchService, type WebSearchProvider, type WebSearchReply, type WebSearchSource } from "./service.js";
 
-export function webSearchToolPlugin({ nativeReader = false, searchQueries = 12, fetchedPages = 16, dshOutput = false } = {}): HyperbotPlugin {
+export function webSearchToolPlugin({ nativeReader = false, searchQueries = 12, fetchedPages = 16, dshOutput = false }: {
+  nativeReader?: boolean | "auto";
+  searchQueries?: number;
+  fetchedPages?: number;
+  dshOutput?: boolean;
+} = {}): HyperbotPlugin {
   const validBudget = (value: number) => value === Infinity || (Number.isSafeInteger(value) && value > 0);
   if (!validBudget(searchQueries) || !validBudget(fetchedPages)) {
     throw new Error("Research budgets must be positive integers or Infinity");
   }
   return {
     id: "web-search-tool", version: "1",
-    requires: nativeReader ? [webSearchService, agentServices.runtime] : [webSearchService],
-    optional: nativeReader ? [persistenceServices.store] : [agentServices.runtime, persistenceServices.store],
+    requires: nativeReader === true ? [webSearchService, agentServices.runtime] : [webSearchService],
+    optional: nativeReader === true ? [persistenceServices.store] : [agentServices.runtime, persistenceServices.store],
     contributes: [toolServices.registered, toolServices.scoped],
     activate(host) {
       const provider = host.require(webSearchService);
@@ -53,8 +58,8 @@ export function webSearchToolPlugin({ nativeReader = false, searchQueries = 12, 
         },
       };
       host.contribute(toolServices.scoped, downloads);
-      if (nativeReader && !readPage) throw new Error("The Agent Core runtime does not provide webpage reading");
-      const sessions = nativeReader ? new ResearchSessions() : undefined;
+      if (nativeReader === true && !readPage) throw new Error("The Agent Core runtime does not provide webpage reading");
+      const sessions = readPage ? new ResearchSessions() : undefined;
       const searchTool: ToolProvider = {
         implementation: { id: `web-search-${provider.id}`, version: "3" },
         definitions: () => readPage ? [search.definition, pageTool] : [search.definition],

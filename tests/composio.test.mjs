@@ -306,7 +306,7 @@ test("Composio links, fixed-account tools, approval binding, signed triggers, an
   assert.equal(second.accountLabel, undefined);
   assert.deepEqual(await owner.connectionLinkStatus(secondLink.id), { status: "active", connectionId: second.id });
 
-  const bot = await owner.createBot("Repo Bot", "Review repository updates");
+  const bot = await owner.createBot("Repo Bot", "Review repository updates", { enabledTools: [] });
   const group = await owner.createGroup("Repository");
   await owner.addGroupMember(group.id, "bot", bot.id);
   await owner.addGroupMember(group.id, "user", bob.id);

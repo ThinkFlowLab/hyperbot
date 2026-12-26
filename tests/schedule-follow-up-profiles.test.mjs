@@ -72,8 +72,13 @@ for (const [label, profile] of [["default personal", undefined], ["application",
     const { botTools } = await client.capabilities();
     assert(botTools.includes("schedule_follow_up"), `schedule_follow_up missing from capabilities: ${botTools.join(", ")}`);
 
-    // A Bot created without tools sees schedule_follow_up in its tool list, disabled until granted.
-    const ungranted = await client.createBot("Ungranted", "Reply briefly.");
+    // A Bot created without an explicit enabledTools list gets schedule_follow_up by default.
+    const defaultBot = await client.createBot("Default", "Reply briefly.");
+    const defaultListed = (await client.listBotTools(defaultBot.id)).find(({ name }) => name === "schedule_follow_up");
+    assert.equal(defaultListed?.enabled, true);
+
+    // An explicit empty enabledTools list opts out of schedule_follow_up.
+    const ungranted = await client.createBot("Ungranted", "Reply briefly.", { enabledTools: [] });
     const listed = (await client.listBotTools(ungranted.id)).find(({ name }) => name === "schedule_follow_up");
     assert.equal(listed?.enabled, false);
     const ungrantedChat = await client.createConversation(ungranted.id);
@@ -139,7 +144,8 @@ test("the personal launcher grants schedule_follow_up to a new Bot but keeps an 
 
   const second = await launch(t, join(await testDirectory(t, "hyperbot-schedule-personal-fresh-"), "state.sqlite"), undefined, model);
   const bot = await openPersonalBot(second.client);
-  assert.deepEqual(await enabledTools(second.client, bot.id), ["ask_user", "save_text_artifact", "schedule_follow_up"]);
+  const { botTools } = await second.client.capabilities();
+  assert.deepEqual(await enabledTools(second.client, bot.id), [...new Set(botTools)].sort());
 });
 
 test("a Bot schedules a weekday follow-up from chat after approval in the default profile", { timeout: 60_000 }, async (t) => {

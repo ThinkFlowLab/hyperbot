@@ -93,7 +93,7 @@ test("per-Bot routes resolve native, provider and unknown windows independently"
       { id: "custom", context_length: 32768 }, { id: "unknown", context_length: -8 }],
     apiEnv: { HYPERBOT_PROFILE: "minimal" },
   });
-  const bot = await client.createBot("Analyst", "Review text.");
+  const bot = await client.createBot("Analyst", "Review text.", { enabledTools: [] });
   const chat = await client.createConversation(bot.id);
   const snapshots = [];
   for (const [modelId, budget] of [["deepseek-flash", 2181120], ["large-output", 36864], ["completion", 36864], ["custom", 73728], ["unknown", 32000], ["gpt-4o", 288000]]) {
@@ -123,7 +123,7 @@ test("cold private routes size history before catalog UI access and preserve a s
   }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" },
     models: [{ id: "deepseek-flash", context_window: 4096 }] });
   let client = stack.client;
-  const bot = await client.createBot("Analyst", "Read prior records.");
+  const bot = await client.createBot("Analyst", "Read prior records.", { enabledTools: [] });
   const chat = await client.createConversation(bot.id);
   for (const phase of ["cold", "catalog", "restart"]) {
     if (phase === "catalog") await client.listModels();
@@ -194,7 +194,7 @@ test("switching to a smaller window summarizes the prefix and keeps recent turns
     }
     return answer("Recorded.");
   }, { models: ["gpt-4o", { id: "compact-route", context_window: 16384 }], apiEnv: { HYPERBOT_PROFILE: "minimal" } });
-  const bot = await client.createBot("Analyst", "Review text.");
+  const bot = await client.createBot("Analyst", "Review text.", { enabledTools: [] });
   const chat = await client.createConversation(bot.id);
   const send = async input => {
     const run = await client.sendMessage(chat.id, input, randomUUID());

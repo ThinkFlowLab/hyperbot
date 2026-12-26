@@ -68,8 +68,8 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
   const worker = await spawnWorker(t, workerToken, { name: "attachment-fixture", url: upstream.url }, { HYPERBOT_MODEL_ACCEPTS_IMAGES: "1" }, python);
   const server = await spawnApi(t, worker, { api: token, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: "personal" });
   const client = new HyperbotClient(server.address, token);
-  const bot = await client.createBot("Reader", "Read the authorized attachment.");
-  const textOnly = await client.createBot("Text reader", "Read the authorized attachment.");
+  const bot = await client.createBot("Reader", "Read the authorized attachment.", { enabledTools: [] });
+  const textOnly = await client.createBot("Text reader", "Read the authorized attachment.", { enabledTools: [] });
   await client.updateBot(textOnly.id, { modelId: "text-only" });
   const pdf = await client.uploadArtifact("source.PDF", new Blob([pdfWithText("PDF-NATIVE-407")]), randomUUID());
   const docx = await client.uploadArtifact("word.docx", new Blob([await readFile(join(folder, "word.docx"))]), randomUUID());

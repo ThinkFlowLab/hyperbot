@@ -46,9 +46,9 @@ function githubKeyFile(env: NodeJS.ProcessEnv, database: string): string | undef
   return join(dirname(resolve(database)), "github.key");
 }
 
-function hasSandboxPackage(): boolean {
+function hasPackage(specifier: string): boolean {
   try {
-    import.meta.resolve("@hyperbot/sandbox");
+    import.meta.resolve(specifier);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") return false;
@@ -57,7 +57,7 @@ function hasSandboxPackage(): boolean {
 }
 
 async function assemble({ database, profile, env = {}, plugins: additional = [] }: ProfileConfiguration, run?: HyperbotProfileOptions) {
-  const { features, extensions } = await loadProfile({ HYPERBOT_PROFILE: profile ?? env.HYPERBOT_PROFILE });
+  const { preset, features, extensions } = await loadProfile({ HYPERBOT_PROFILE: profile ?? env.HYPERBOT_PROFILE });
   const { modules, plugins } = await loadServerExtensions(extensions);
   for (const plugin of additional) {
     if (plugins.has(plugin.id)) throw new Error(`Duplicate profile plugin: ${plugin.id}`);
@@ -92,14 +92,40 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
       maxActive: Number(env.HYPERBOT_DESKTOP_LIMIT || 2), idleMs: Number(env.HYPERBOT_DESKTOP_IDLE_MS || 600_000) }));
     const provides = (service: PluginService<unknown>) =>
       [...plugins.values()].some((plugin) => plugin.provides?.some(({ id }) => id === service.id));
-    // local_bash is opt-in: a profile extension registers localBashToolsPlugin itself.
-    if (features.enabled("local-tools") && !external.has("task-sandbox-tools") && hasSandboxPackage()) {
-      const { dockerPythonSandboxPlugin, hasDefaultSandboxImage, sandboxRunnerService, sandboxToolsPlugin } =
-        await import("@hyperbot/sandbox");
-      if (provides(sandboxRunnerService)) replaceable.push(sandboxToolsPlugin({ defaultReadTools: true }));
-      else if (await hasDefaultSandboxImage(env.HYPERBOT_DOCKER_COMMAND)) {
-        replaceable.push(dockerPythonSandboxPlugin({ cli: env.HYPERBOT_DOCKER_COMMAND, network: env.HYPERBOT_SANDBOX_NETWORK }),
-          sandboxToolsPlugin({ defaultReadTools: true }));
+    if (features.enabled("local-tools")) {
+      const bundledTools = preset !== "minimal";
+      if (hasPackage("@hyperbot/sandbox")) {
+        const { dockerPythonSandboxPlugin, hasDefaultSandboxImage, localBashToolsPlugin, sandboxRunnerService, sandboxToolsPlugin } =
+          await import("@hyperbot/sandbox");
+        if (bundledTools && !external.has("local-bash-tools")) replaceable.push(localBashToolsPlugin({ env }));
+        if (!external.has("task-sandbox-tools")) {
+          if (provides(sandboxRunnerService)) replaceable.push(sandboxToolsPlugin({ defaultReadTools: true }));
+          else if (await hasDefaultSandboxImage(env.HYPERBOT_DOCKER_COMMAND)) {
+            replaceable.push(dockerPythonSandboxPlugin({ cli: env.HYPERBOT_DOCKER_COMMAND, network: env.HYPERBOT_SANDBOX_NETWORK }),
+              sandboxToolsPlugin({ defaultReadTools: true }));
+          }
+        }
+      }
+      if (bundledTools && hasPackage("@hyperbot/web-search")) {
+        const { dshDeepSeekSearchPlugin, webSearchService, webSearchToolPlugin } = await import("@hyperbot/web-search");
+        if (!provides(webSearchService) && !external.has("dsh-deepseek-search")) {
+          replaceable.push(dshDeepSeekSearchPlugin({ apiKey: () => env.DEEPSEEK_API_KEY }));
+        }
+        if (!external.has("web-search-tool")) {
+          replaceable.push(webSearchToolPlugin({ nativeReader: "auto", dshOutput: true }));
+        }
+      }
+      if (bundledTools && !external.has("docx") && hasPackage("@hyperbot/docx")) {
+        const { docxPlugin } = await import("@hyperbot/docx");
+        replaceable.push(docxPlugin());
+      }
+      if (bundledTools && !external.has("xlsx") && hasPackage("@hyperbot/xlsx")) {
+        const { xlsxPlugin } = await import("@hyperbot/xlsx");
+        replaceable.push(xlsxPlugin());
+      }
+      if (bundledTools && !external.has("pptx") && hasPackage("@hyperbot/pptx")) {
+        const { pptxPlugin } = await import("@hyperbot/pptx");
+        replaceable.push(pptxPlugin());
       }
     }
     const userDir = env.HYPERBOT_COMPOSIO_USER_DIR;

@@ -72,9 +72,9 @@ async function writeLocalBashProfile(directory) {
   return profile;
 }
 
-test("local_bash is not offered by default profiles", async (t) => {
+test("local_bash is offered by default on personal and application profiles, and omitted on minimal", async (t) => {
   const directory = await testDirectory(t, "hyperbot-local-default-");
-  for (const profile of ["application", "personal", "minimal"]) {
+  for (const profile of ["application", "personal"]) {
     const { host } = await activateHyperbotProfile({
       database: ":memory:",
       profile,
@@ -83,8 +83,18 @@ test("local_bash is not offered by default profiles", async (t) => {
     });
     t.after(() => host.close());
     const scopedLocal = host.collect(toolServices.scoped).find(({ owner }) => owner.id === "local-bash-tools");
-    assert.equal(scopedLocal, undefined, `${profile} should not offer local_bash unless a profile extension opts in`);
+    assert.ok(scopedLocal, `${profile} should offer local_bash by default`);
+    assert.deepEqual(scopedLocal.value.definitions().map(({ definition }) => definition.name), ["local_bash", "export_local_file"]);
   }
+  const { host: minimalHost } = await activateHyperbotProfile({
+    database: ":memory:",
+    profile: "minimal",
+    worker: { url: "http://127.0.0.1:1", token: "fixture" },
+    env: { HYPERBOT_DOCKER_COMMAND: join(directory, "missing-docker"), HYPERBOT_LOCAL_WORKSPACE: directory },
+  });
+  t.after(() => minimalHost.close());
+  const minimalLocal = minimalHost.collect(toolServices.scoped).find(({ owner }) => owner.id === "local-bash-tools");
+  assert.equal(minimalLocal, undefined, "minimal should not offer local_bash unless a profile extension opts in");
 });
 
 test("a profile extension registers local_bash without replacing the Docker sandbox tools", async (t) => {
