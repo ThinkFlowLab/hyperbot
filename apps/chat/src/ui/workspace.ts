@@ -1,3 +1,4 @@
+import { confirmDialog } from "./confirm.js";
 import type { Application, IssuedWorkspaceInvitation, WorkspaceInvitation, WorkspaceMember } from "@hyperbot/contracts";
 import { $, api, choiceOptions, formValues, h, noticeError, segment, submitted } from "@hyperbot/local-app/view";
 import { copyText, showCopyFeedback } from "./copy.js";
@@ -56,7 +57,12 @@ export function workspacePanel(dialog: HTMLDialogElement, nav: HTMLElement, user
     for (const button of view.querySelectorAll<HTMLButtonElement>("[data-remove], [data-revoke]")) button.onclick = async () => {
       const { remove, revoke } = button.dataset;
       const name = remove ? data.members.find(m => m.id === remove)?.name : data.invitations.find(i => i.id === revoke)?.name;
-      if (!confirm(remove ? `Remove ${name} from ${data.name}? They will lose access.` : `Revoke the invitation for ${name}?`)) return;
+      if (!(await confirmDialog({
+        title: remove ? "Remove member" : "Revoke invitation",
+        body: remove ? `Remove ${name} from ${data.name}? They will lose access.` : `Revoke the invitation for ${name}?`,
+        confirmLabel: remove ? "Remove" : "Revoke",
+        danger: true,
+      }))) return;
       button.disabled = true;
       try {
         await api("/api/workspace/" + (remove ? "members/" : "invitations/") + segment(remove ?? revoke!), undefined, "DELETE");

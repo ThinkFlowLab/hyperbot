@@ -219,6 +219,7 @@ export const toolServices = Object.freeze({
   local: pluginService<ToolProvider>("local-tools"),
   memorySearch: pluginService<ScopedToolProvider>("bot-memory-search"),
   handoff: pluginService<ScopedToolProvider>("handoff-tools"),
+  botCreation: pluginService<ScopedToolProvider>("bot-creation-tools"),
   attachments: pluginService<ScopedToolProvider>("attachment-tools"),
   registered: pluginCollection<ToolProvider>("registered-tools"),
   scoped: pluginCollection<ScopedToolProvider>("scoped-tools"),

@@ -1,6 +1,7 @@
 import type { ApplicationRegistration, Artifact, Bot, BotComputer, BotShare, Group, WorkspaceMember } from "@hyperbot/contracts";
 import { $, api, avatar, controls, errorMessage, h, noticeError, segment, time } from "@hyperbot/local-app/view";
 import type { automations } from "./automation-settings.js";
+import { navIcon } from "./navigation.js";
 
 function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersion">) {
   return bot?.hasAvatar ? `/api/bots/${segment(bot.id)}/avatar?v=${bot.profileVersion ?? 1}` : undefined;
@@ -45,7 +46,7 @@ export const inspectorWanted = () => { const saved = read(key); return typeof sa
 
 export function inspectorButton(shared: boolean) {
   return shared ? "" : `<button type="button" data-inspector-toggle aria-controls="bot-inspector" aria-expanded="${open}"
-    title="Bot details" aria-label="Bot details">${open ? "Hide details" : "Details"}</button>`;
+    title="Bot details" aria-label="Bot details">${navIcon("M15 4v16 M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5z")}<span class="ctrl-label">${open ? "Hide details" : "Details"}</span></button>`;
 }
 
 function setOpen(next: boolean, persist = true) {
@@ -55,7 +56,9 @@ function setOpen(next: boolean, persist = true) {
   if (panel) panel.hidden = !next;
   for (const button of document.querySelectorAll("[data-inspector-toggle]")) {
     button.setAttribute("aria-expanded", String(next));
-    button.textContent = next ? "Hide details" : "Details";
+    const label = button.querySelector(".ctrl-label");
+    if (label) label.textContent = next ? "Hide details" : "Details";
+    else button.textContent = next ? "Hide details" : "Details";
   }
   if (next) void load();
 }
@@ -151,6 +154,20 @@ export function refreshInspectorActivity(botId: string) {
   }, 120);
 }
 
+const activityStateLabels: Record<string, string> = {
+  succeeded: "Done",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  canceled: "Cancelled",
+  interrupted: "Interrupted",
+  queued: "Queued",
+  running: "Running",
+};
+function activityStateLabel(task: { state: string; open: boolean }) {
+  if (task.open) return task.state === "waiting_user" ? "Needs you" : "Unfinished";
+  return activityStateLabels[task.state] ?? (task.state ? task.state[0]!.toUpperCase() + task.state.slice(1).replace(/_/g, " ") : "");
+}
+
 let tabRequest = 0;
 async function loadTab(panel: HTMLElement, bot: Bot, current: number, refresh = false) {
   const request = ++tabRequest;
@@ -166,7 +183,7 @@ async function loadTab(panel: HTMLElement, bot: Bot, current: number, refresh = 
       recentWorkCache.set(bot.id, { at: performance.now(), value: tasks });
       if (request !== tabRequest || current !== version || !body.isConnected) return;
       body.innerHTML = tasks.length ? `<ul class="inspector-list">${tasks.map((task) => `<li><button type="button" data-cmd="open-action" data-id="${h(task.id)}">
-        <span class="status">${task.open ? task.state === "waiting_user" ? "Needs you" : "Unfinished" : h(task.state)}</span> ${h(task.title)}</button></li>`).join("")}</ul>`
+        <span class="status">${h(activityStateLabel(task))}</span> ${h(task.title)}</button></li>`).join("")}</ul>`
         : '<p class="panel-empty">No recent activity yet.</p>';
     } else {
       const files = await api<Artifact[]>(`/api/bots/${segment(bot.id)}/artifacts`);

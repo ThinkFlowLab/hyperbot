@@ -51,11 +51,17 @@ test("workspace invitations appear once and only admins see membership controls"
   await button("Done").click();
   await button("Revoke").waitFor();
   assert.equal(await field.count(), 0);
-  page.on("dialog", dialog => dialog.accept());
+  const confirm = page.locator("#confirm-dialog");
   await button("Revoke").click();
+  await confirm.waitFor();
+  await confirm.locator("[data-confirm]").click();
+  await confirm.waitFor({ state: "hidden" });
   await button("Revoke").waitFor({ state: "hidden" });
   assert.equal((await owner.listWorkspaceInvitations())[0].status, "revoked");
   await button("Remove").click();
+  await confirm.waitFor();
+  await confirm.locator("[data-confirm]").click();
+  await confirm.waitFor({ state: "hidden" });
   await page.getByText("Members · 1").waitFor();
   assert((await owner.listWorkspaceMembers()).find(m => m.id === member.id).removedAt);
 });

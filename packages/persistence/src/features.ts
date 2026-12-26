@@ -1,6 +1,6 @@
 const featureIds = [
   "subagents", "session-search", "group-chat", "bot-handoff", "bot-memory", "schedules", "webhooks",
-  "desktop-cua", "app-connections", "connector-triggers", "context-history", "local-tools", "run-steering",
+  "desktop-cua", "app-connections", "connector-triggers", "context-history", "local-tools", "run-steering", "bot-creation",
 ] as const;
 
 export type OptionalFeature = typeof featureIds[number];

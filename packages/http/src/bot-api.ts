@@ -32,10 +32,34 @@ function validPngChunks(bytes: Buffer): boolean {
 }
 
 /** Creation accepts omitted, null or blank instructions and stores the canonical default instead. */
-function creationInstructions(body: unknown): string | undefined {
+export function creationInstructions(body: unknown): string | undefined {
   const raw = value(body, "instructions");
   if (raw === undefined || raw === null || (typeof raw === "string" && !raw.trim())) return defaultBotInstructions;
   return field(body, "instructions", 4_000);
+}
+
+export function validateBotCreationFields(
+  body: unknown,
+  tools: ToolRegistry,
+  isHuman: boolean,
+): { ok: true; name: string; instructions: string; enabledTools: string[]; personalCapture: boolean | undefined }
+  | { ok: false; code: "invalid_bot" | "invalid_memory_capture_setting" | "invalid_bot_tools" } {
+  const name = field(body, "name", 100);
+  const instructions = creationInstructions(body);
+  if (!name || !instructions) return { ok: false, code: "invalid_bot" };
+  const personalCapture = value(body, "personalCapture");
+  if (personalCapture !== undefined && (typeof personalCapture !== "boolean" || !isHuman)) {
+    return { ok: false, code: "invalid_memory_capture_setting" };
+  }
+  const requestedTools = value(body, "enabledTools");
+  const enabledTools = requestedTools === undefined ? [] : requestedTools;
+  if (!Array.isArray(enabledTools) || !enabledTools.every((tool) => typeof tool === "string")) {
+    return { ok: false, code: "invalid_bot_tools" };
+  }
+  if (!enabledTools.every((tool) => tools.has(tool))) {
+    return { ok: false, code: "invalid_bot_tools" };
+  }
+  return { ok: true, name, instructions, enabledTools: [...new Set(enabledTools)], personalCapture };
 }
 
 function readAvatar(input: unknown): Uint8Array | null | undefined {

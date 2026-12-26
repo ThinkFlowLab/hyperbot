@@ -92,11 +92,12 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
     return `Only group ${name ?? id}${duplicate ? " (" + id.slice(0, 8) + ")" : ""}`;
   }
   const visibility = (item: Memory) => item.createdFrom?.groupId ? groupLabel(item.createdFrom.groupId) : item.visibility === "shared" ? "Available in the bot’s groups" : "Private to me";
-  const dialog = controls(`${bot.name} settings`, `<div class="sheet-body" data-bot-settings>
+  const dialog = controls(`${bot.name} settings`, `<div class="settings-shell" data-bot-settings>
     ${panelTabBar("Bot settings", [
       { id: "bot-profile-panel", label: "Profile" }, ...(local && !tools.length ? [] : [{ id: "bot-tools-panel", label: "Tools" }]),
       ...(memoryEnabled ? [{ id: "bot-memory-panel", label: "Memory" }] : []),
     ])}
+    <div class="sheet-body settings-panels">
     <section class="settings-section" id="bot-profile-panel"><form class="panel-section" id="bot-profile">
       <div class="profile-avatar-field">
         <input hidden aria-label="Upload avatar" name="avatar" type="file" accept="image/png,image/jpeg,image/webp">
@@ -109,7 +110,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <label>${local ? "Local harness" : "Model"}<select name="modelId" aria-label="${local ? "Local harness" : "Model"}" disabled>
         <option>${local ? h(local) + " (local CLI)" : "Loading models…"}</option></select></label>
       <div class="panel-actions"><button class="primary" type="submit">Save profile</button></div>
-    </form>${position ? locationForm(position.location) : ""}${onDelete ? `<section class="settings-section panel-section"><h3>Delete Bot</h3><p class="panel-empty">Delete this Bot and all of its private conversations. Active tasks will be stopped, automations disabled, and the Bot removed from groups. Stored runs, files and saved memories remain.</p><div class="panel-actions"><button type="button" class="danger" id="delete-bot">Delete Bot</button></div></section>` : ""}</section>
+    </form>${position ? locationForm(position.location) : ""}${onDelete ? `<section class="settings-section panel-section danger-zone"><h3>Delete Bot</h3><p class="muted">Delete this Bot and all of its private conversations. Active tasks will be stopped, automations disabled, and the Bot removed from groups. Stored runs, files and saved memories remain.</p><div class="panel-actions"><button type="button" class="danger" id="delete-bot">Delete Bot</button></div></section>` : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden>
     <div class="panel-heading"><h3>Tools</h3><small class="muted">Changes save automatically</small></div>
     ${local ? '<p class="muted">Tool results go to this CLI and its model. Connected apps follow your existing permissions. Groups only receive explicitly shared reads. Writes require approval.</p>' : !tools.some(t => t.name === "computer_use") ? '<p class="muted">Screen control is unavailable in this profile. Saved permissions cannot start a desktop.</p>' : ""}
@@ -177,7 +178,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
               ${h(item.name)}</label>`).join("")}</fieldset>
           <p class="muted">Only this text is shared. Clear it and save to remove it.</p>
           <button type="submit">Save shared preference</button></form></details>` : ""}
-    </section>` : ""}</div>`);
+    </section>` : ""}</div></div>`);
   const view = $("[data-bot-settings]", dialog);
   bindPanelTabs(view, initialPanel);
   if (memoryEnabled) bindImport(view, path, reopen);

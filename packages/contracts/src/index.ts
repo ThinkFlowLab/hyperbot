@@ -621,11 +621,22 @@ export interface ActionRequest {
   resolution: ActionResolution | null;
   resolvedBy?: string;
   resolvedAt?: string;
+  createdBot?: Bot;
 }
 export const requestConnectorTool = "request_connector";
 export const gmailSearchTool = "request_gmail_search";
-export type ActionSubmission = (ActionResolution | { decision: "search_gmail"; connectionId: string })
-  & { expectedAttempt?: number };
+export const proposeBotTool = "propose_bot";
+export interface ProposedBotInput {
+  name: string;
+  instructions?: string;
+  enabledTools?: string[];
+  personalCapture?: boolean;
+}
+export type ActionSubmission = (
+  | ActionResolution
+  | { decision: "search_gmail"; connectionId: string }
+  | { decision: "create_bot"; bot: ProposedBotInput }
+) & { expectedAttempt?: number };
 export type ActionResolution = { decision: "approve" | "deny" } | { decision: "answer"; text: string };
 export interface ActionInboxSnapshot { items: ActionRequest[]; eventCursor: number }
 export interface ExpiredApprovalSummary { runId: string; actions: ActionRequest[]; canRequestApproval: boolean }
