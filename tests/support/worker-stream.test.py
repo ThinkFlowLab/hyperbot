@@ -499,12 +499,38 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await room_choice(snapshot, model, host, "One"))
             self.assertEqual(invoke.await_count, 14)
 
+    async def test_automatic_work_decisions_fail_closed_and_preserve_cancellation(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from persistent_group import automatic_coordinator, work_route
+        model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
+        tool = SimpleNamespace(name="delegate", effect="handoff", parameters={"properties": {"bot_id": {"enum": ["existing"]}}})
+        request = SimpleNamespace(input="Please review", inputArtifacts=[], runHooks=None, tools=[tool])
+        self.assertFalse(automatic_coordinator(request))
+        tool.parameters["properties"].update(project={}, role={}, bot_id={"enum": ["new"]})
+        self.assertTrue(automatic_coordinator(request))
+        with patch("model_budget.MeteredModel") as factory:
+            invoke = factory.return_value.invoke = AsyncMock(side_effect=[
+                TimeoutError(), SimpleNamespace(content='{"route":"direct","route":"delegate"}'),
+                SimpleNamespace(content='{"route":"delegate"}', tool_calls=[{}]), asyncio.CancelledError()])
+            for _ in range(3):
+                self.assertEqual(await work_route(request, {"messages": []}, model, None), "direct")
+            self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "room_routing"})
+            with self.assertRaises(asyncio.CancelledError):
+                await work_route(request, {"messages": []}, model, None)
+            request.runHooks = SimpleNamespace(deniedTools=["delegate"])
+            self.assertEqual(await work_route(request, {}, model, None), "direct")
+            request.runHooks = None
+            request.input = "x" * 8001
+            self.assertEqual(await work_route(request, {}, model, None), "direct")
+            self.assertEqual(invoke.await_count, 4)
+
     async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
         from types import SimpleNamespace
         from persistent import HostToolGate
         tools = [SimpleNamespace(name=name) for name in ("delegate", "read_tool_result")]
         for public in (True, False):
-            gate = HostToolGate([t.name for t in tools], {}, None, False, [], public_round=public)
+            gate = HostToolGate([t.name for t in tools], {}, None, False, [], room_mode="all" if public else None)
             ctx = SimpleNamespace(inputs=SimpleNamespace(tools=tools))
             await gate.before_model_call(ctx)
             self.assertEqual(ctx.inputs.tools, tools[1:] if public else tools)

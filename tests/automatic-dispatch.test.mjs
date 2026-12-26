@@ -84,3 +84,20 @@ test("staging and denial cannot establish assignment through the SDK", async t =
   assert.ok(!ctx.reply);
   assert.equal((await client.listBots()).length, 1);
 });
+
+test("the saved work decision applies to one attempt and stops silent substitution", async t => {
+  const {store, home, team} = await setup(t);
+  t.after(() => store.close());
+  for (const mode of ["delegate", "direct"]) {
+    store.postGroup(team.id, "Review", [home.id], null, randomUUID(), localAdmin);
+    const r = store.claim();
+    const key = `pa:${r.botId}:${store.nativeAgentSessionId(r)}:hyperbot_room`;
+    store.agentStateOperation(r, {operation:"put", key, data:{encoding:"text", data:mode}});
+    store.appendRunOutput(r, "Plain text");
+    assert.equal(!!store.getRun(r.id).outputPreview, mode === "direct");
+    store.finish(r.id, "succeeded", "Plain text", null);
+    store.releaseRunLease(r);
+    assert.equal(store.getRun(r.id).state, mode === "direct" ? "succeeded" : "failed");
+  }
+  assert.equal(store.claim(), undefined);
+});
