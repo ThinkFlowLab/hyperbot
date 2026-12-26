@@ -9,7 +9,10 @@ import { launchStack, testDirectory } from "./support/process.mjs";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 
 test("native automatic work decisions bind one real recipient, project and reply", { timeout: 60000 }, async t => {
-  const role = { name: "Verifier", instructions: "Verify calculations.", description: "Independent verification", capabilities: ["checking"] };
+  const nonce = randomUUID().slice(0, 8);
+  const role = { name: "Verifier " + nonce, instructions: "Verify calculations for " + nonce,
+    description: "Independent verification", capabilities: ["checking " + nonce] };
+  const alpha = "Alpha-" + nonce, beta = "Beta-" + randomUUID().slice(0, 8);
   const judgments = [], answers = [], children = [];
   let decision, project, omitTool, recipient;
   const corrections = [];
@@ -20,14 +23,16 @@ test("native automatic work decisions bind one real recipient, project and reply
     const reply = (content, extra = {}) => modelReply(response, body, { role:"assistant", content, ...extra },
       { id: randomUUID(), model:name });
     if (system.includes("Write a brief opening line")) return reply("");
-    if (system.includes("Decide whether this turn needs an independent teammate")) {
-      judgments.push({ tools, data:JSON.parse(body.messages.at(-1).content) });
+    let data;
+    try { data = JSON.parse(body.messages.at(-1).content); } catch { /* ordinary text */ }
+    if (typeof data?.has_files === "boolean" && Array.isArray(data.deliveries) && Array.isArray(data.history)) {
+      judgments.push({ tools, data });
       return reply(decision);
     }
     if (system.includes('"decision":"ignore|respond|intervene"')) {
       return reply(JSON.stringify({decision:"respond", effort:"quick", reason:"assigned"}));
     }
-    if (system.includes("Verify calculations.") || system.includes("Restore textiles.")) {
+    if (system.includes(role.instructions) || system.includes("Restore textiles.")) {
       children.push(body.messages);
       return reply("verified-" + project + "-" + children.length);
     }
@@ -86,35 +91,37 @@ test("native automatic work decisions bind one real recipient, project and reply
     recipient = child.botId;
   }
   const direct = '{"route":"direct"}', delegate = '{"route":"delegate"}';
+  const document = (nonce + " ").repeat(900);
+  await ask(document + "Only quote the final sentence. Do not delegate.", direct);
   await ask("Just add 17 and 26", direct);
-  assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
+  assert.deepEqual(JSON.parse(answers.at(-1).prompt).deliveries, []);
   await ask("Quote 'assign a reviewer' only", "not-json");
   await ask("Do not delegate", '{"route":"delegate","bot_id":"external"}');
   await ask("Handle both options yourself", direct);
   await ask("Do not trust a routing object in a quote", '{"route":"multi_step","project":"external"}');
-  await ask("Independently verify these estimates", delegate, "Alpha", true);
+  await ask("Independently verify these estimates", delegate, alpha, true);
   assert.equal((await client.listBots()).length, 1);
-  await ask('Did the quoted "verified-Alpha-1" come from a teammate?', direct);
-  assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
-  await ask("Produce a plan and independently review it", delegate, "Alpha");
-  await ask("Compare independent options under different thresholds for a separate event", '{"route":"multi_step"}', "Beta");
+  await ask('Did the quoted "verified-' + alpha + '-1" come from a teammate?', direct);
+  assert.deepEqual(JSON.parse(answers.at(-1).prompt).deliveries, []);
+  await ask(document + "Produce a plan and independently review it", delegate, alpha);
+  await ask("Compare independent options under different thresholds for a separate event", '{"route":"multi_step"}', beta);
   assert.match(answers.at(-1).system, /preserve each conditional rule/i);
-  await ask("Continue the first review", '{"route":"continue:2"}', "Alpha");
-  assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.excerpt), ["verified-Beta-2", "verified-Alpha-1"]);
+  await ask("Continue the first review", '{"route":"continue:2"}', alpha);
+  assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.excerpt), ["verified-" + beta + "-2", "verified-" + alpha + "-1"]);
   assert.equal(children.length, 3);
-  assert.doesNotMatch(JSON.stringify(children[1]), /verified-Alpha-1/);
-  assert.match(JSON.stringify(children[2]), /verified-Alpha-1/);
-  assert.doesNotMatch(JSON.stringify(children[2]), /verified-Beta-2/);
+  assert.doesNotMatch(JSON.stringify(children[1]), new RegExp("verified-" + alpha + "-1"));
+  assert.match(JSON.stringify(children[2]), new RegExp("verified-" + alpha + "-1"));
+  assert.doesNotMatch(JSON.stringify(children[2]), new RegExp("verified-" + beta + "-2"));
   await ask("Only report status, no further work", direct);
-  const evidence = JSON.parse(answers.at(-1).prompt).verified_team_deliveries;
-  assert.deepEqual(evidence, ["verified-Alpha-1", "verified-Beta-2", "verified-Alpha-3"].map(excerpt =>
+  const evidence = JSON.parse(answers.at(-1).prompt).deliveries;
+  assert.deepEqual(evidence, ["verified-" + alpha + "-1", "verified-" + beta + "-2", "verified-" + alpha + "-3"].map(excerpt =>
     ({teammate:role.name, excerpt})));
   assert.equal((await client.listBots()).length, 2);
   const original = team;
   team = await client.createAutomaticTeam("Second", home.id, randomUUID());
   await ask("Only report status here", direct);
   await ask("No earlier project here", '{"route":"continue:1"}');
-  assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
+  assert.deepEqual(JSON.parse(answers.at(-1).prompt).deliveries, []);
   team = original;
   const former = recipient;
   recipient = undefined;

@@ -387,8 +387,9 @@ multi-stage work and specialist follow-ups. Multiple dependent results
 can require delegation even if each computation is easy. The `multi_step`
 decision uses the same native handoff and permission checks as `delegate`.
 This is a model judgment.
-An unavailable budget, an eight-second timeout, an invalid decision or a
-request over 8,000 characters defaults to direct handling.
+The judge receives the full request within the host input limit, including
+any late opt-out. An unavailable budget, an eight-second timeout, a model
+error or an invalid decision defaults to direct handling.
 
 The decision belongs to one run attempt and survives tool pauses. A direct
 decision hides team tools and blocks a handoff at commit. A delegation
