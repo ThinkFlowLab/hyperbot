@@ -26,6 +26,10 @@
   "optionalDependencies": {
     "@hyperbot/composio": "workspace:*",
     "@hyperbot/computer": "workspace:*",
-    "@hyperbot/sandbox": "workspace:*"
+    "@hyperbot/docx": "workspace:*",
+    "@hyperbot/pptx": "workspace:*",
+    "@hyperbot/sandbox": "workspace:*",
+    "@hyperbot/web-search": "workspace:*",
+    "@hyperbot/xlsx": "workspace:*"
   }
 }

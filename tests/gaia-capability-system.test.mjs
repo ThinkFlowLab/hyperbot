@@ -233,7 +233,7 @@ test("GAIA SDK reads native web evidence and downloads a scoped public file", { 
     return call("fetch_webpage", { urls: [source + "/page", source + "/limited", "http://127.0.0.1/denied"] });
   }, { webpageFixture: true });
   const granted = await client.createBot("Researcher", "Read the requested source.");
-  const ungranted = await client.createBot("Limited", "Read the requested source only when authorized.");
+  const ungranted = await client.createBot("Limited", "Read the requested source only when authorized.", { enabledTools: [] });
   for (const name of ["web_search", "fetch_webpage"]) await client.setBotTool(granted.id, name, true);
   const blocked = await client.createRun(ungranted.id, "Read the page.", randomUUID());
   assert.equal((await finish(client, blocked)).output, "No research tools granted.");

@@ -245,7 +245,7 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
     { text: "PDF-LARGE-941", nextOffset: null });
   const server = await spawnApi(t, worker, { api: token, worker: workerToken }, join(folder, "state.sqlite"), { HYPERBOT_PROFILE: "personal" });
   const client = new HyperbotClient(server.address, token);
-  const bot = await client.createBot("Reader", "Read the authorized attachment.");
+  const bot = await client.createBot("Reader", "Read the authorized attachment.", { enabledTools: [] });
   const pdf = await client.uploadArtifact("source.PDF", new Blob([pdfWithText("PDF-NATIVE-407")]), randomUUID());
   const docx = await client.uploadArtifact("word.docx", new Blob([await readFile(join(folder, "word.docx"))]), randomUUID());
   const xlsx = await client.uploadArtifact("book.xlsx", new Blob([await readFile(join(folder, "book.xlsx"))]), randomUUID());

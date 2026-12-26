@@ -443,9 +443,21 @@ importers:
       '@hyperbot/computer':
         specifier: workspace:*
         version: link:../computer
+      '@hyperbot/docx':
+        specifier: workspace:*
+        version: link:../docx
+      '@hyperbot/pptx':
+        specifier: workspace:*
+        version: link:../pptx
       '@hyperbot/sandbox':
         specifier: workspace:*
         version: link:../sandbox
+      '@hyperbot/web-search':
+        specifier: workspace:*
+        version: link:../web-search
+      '@hyperbot/xlsx':
+        specifier: workspace:*
+        version: link:../xlsx
 
   packages/pptx:
     dependencies:

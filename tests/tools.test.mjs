@@ -86,7 +86,7 @@ test("PersistentAgent pauses, resumes addressed tools, and delivers an approved 
   const viewer = await client.createApplication("Group viewer", ["groups"]);
   const viewerToken = await client.issueAppCredential(viewer.id, user.id);
   const observer = new HyperbotClient(server.address, viewerToken);
-  const bot = await client.createBot("Writer", "Prepare the requested report.");
+  const bot = await client.createBot("Writer", "Prepare the requested report.", { enabledTools: [] });
   await client.setBotTool(bot.id, "ask_user", true);
   await client.setBotTool(bot.id, "save_text_artifact", true);
   const enabled = (await client.listBotTools(bot.id)).filter(({ enabled }) => enabled);

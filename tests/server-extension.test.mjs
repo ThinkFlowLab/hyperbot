@@ -366,7 +366,7 @@ test("HX-47 restarting with replacement plugins preserves grants and binds appro
   assert.equal((await denied.getBot(bot.id)).id, bot.id);
 
   assert.deepEqual((await client.listBotTools(bot.id)).map(({ name }) => name),
-    ["schedule_follow_up", "read_fixture"]);
+    ["web_search", "fetch_webpage", "generate_docx", "generate_xlsx", "generate_pptx", "schedule_follow_up", "read_fixture"]);
   await client.setBotTool(bot.id, "read_fixture", true);
   const custom = await client.sendMessage(conversation.id, "Use custom tool", randomUUID());
   assert.match((await finish(client, custom.id)).output, /output from extension tool/);

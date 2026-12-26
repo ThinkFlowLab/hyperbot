@@ -84,17 +84,17 @@ cp -n .env.example .env   # set DEEPSEEK_API_KEY
 pnpm full
 ```
 
-Open the printed Chat URL and sign in with the printed access key. The launcher Bot already has `web_search` and the other bundled tools enabled. The full-local profile offers `local_bash` automatically (no extra Bot grant). Write and desktop actions still ask for approval. Each run gets an offline scratch directory, removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
+Open the printed Chat URL and sign in with the printed access key. New Bots enable all server-available tools by default (including `web_search`, `fetch_webpage`, Word/Excel/PowerPoint generation, and `local_bash` under OS confinement). Write and desktop actions still ask for approval. Each run gets an offline scratch directory, removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
 
 In **New Bot**, choose **Runtime → Local harness** to run an [installed CLI](docs/getting-started.md#local-agent-harnesses). The built-in runtime remains the default.
 
-In **New Bot**, the bundled full-local Chat preselects `web_search`, `fetch_webpage`, `ask_user` and `save_text_artifact` when available. Clear any unwanted tools before creating the Bot, or change them in **Settings → Tools** later. Restarting keeps existing grants and revocations. Other Chat profiles leave the choices unchecked. The personal launcher grants its new Assistant question, file and scheduling tools when available. The full-local `local_bash` tool stays offline even when Docker networking is enabled. If a proxy maps public domains to non-public IPs, `fetch_webpage` reports `non_public_resolution`. Check the host's DNS configuration or [configure a trusted proxy](docs/extensions.md#native-web-research) before retrying.
+In **New Bot**, Chat preselects all server-available tools by default (set `HYPERBOT_CHAT_TOOL_PRESET=none` to leave them unchecked). Clear any unwanted tools before creating the Bot, or change them in **Settings → Tools** later. Restarting keeps existing grants and revocations. Bots created via the HTTP API / SDK without an explicit `enabledTools` array—as well as Bots bootstrapped by `pnpm bot:serve` and `pnpm full`—also enable all available tools by default (pass `enabledTools: []` or a specific subset to restrict them). The `local_bash` tool stays offline even when Docker networking is enabled. If a proxy maps public domains to non-public IPs, `fetch_webpage` reports `non_public_resolution`. Check the host's DNS configuration or [configure a trusted proxy](docs/extensions.md#native-web-research) before retrying.
 
 Install the [GitHub CLI](https://cli.github.com/) on the local API host and select **Connected apps → GitHub CLI → Connect**. [Enter the device code on GitHub](docs/operations.md#sign-in-with-a-device-code). The default local operator can use this connector without Composio.
 
 Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. Docker tasks use [bridge networking](docs/sandbox.md#docker-sandbox-networking) by default. Set `HYPERBOT_SANDBOX_NETWORK=none` for offline tasks. Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
 
-Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The plugin requires Linux bubblewrap or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.
+`localBashToolsPlugin` from `@hyperbot/sandbox`, web research (`@hyperbot/web-search`), and Office document generation (`@hyperbot/docx`, `@hyperbot/xlsx`, `@hyperbot/pptx`) are registered by default whenever `local-tools` is enabled and the optional packages are installed. `local_bash` requires Linux bubblewrap/Landlock or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.
 
 ## Runtime configuration
 
@@ -117,7 +117,7 @@ Hyperbot reads its configuration from environment variables. The launchers `pnpm
 | `HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS` | `0` (per-operation defaults); 1–3600 | How long the Worker waits for control operations. Set `240` on both the API and the Worker for long research jobs under load. |
 | `HYPERBOT_PYTHON` | Bundled `.venv`, then `.venv/bin/python`, then `python3.12` | Python 3.12 executable that runs the Worker (used by the headless and local launchers). |
 | `HYPERBOT_PROFILE` | `personal` (`pnpm full`: `examples/full-local.profile.json`) | Startup profile: `personal`, `application`, `minimal`, or a JSON profile with `base`, `extensions` and `disableFeatures`. |
-| `DEEPSEEK_API_KEY` | Required for the official DeepSeek API | Model credential for the Worker. The full-local profile also uses it for `web_search`. |
+| `DEEPSEEK_API_KEY` | Required for the official DeepSeek API | Model credential for the Worker; also enables the default `web_search` tool. |
 | `HYPERBOT_MODEL_URL` | `https://api.deepseek.com` | Model API base URL. A non-DeepSeek endpoint also requires `HYPERBOT_MODEL` and `HYPERBOT_MODEL_KEY`. |
 | `HYPERBOT_MODEL` | `deepseek-flash` on the official DeepSeek API | Model ID. |
 | `HYPERBOT_MODEL_KEY` | Unset | Credential for an explicit model endpoint. |
@@ -129,7 +129,7 @@ Hyperbot reads its configuration from environment variables. The launchers `pnpm
 
 | Variable | Default | Enables / purpose |
 | --- | --- | --- |
-| `HYPERBOT_LOCAL_WORKSPACE` | Private scratch directory per run | Shared workspace root for `local_bash`. Use only a dedicated, non-sensitive folder. |
+| `HYPERBOT_LOCAL_WORKSPACE` | Private scratch directory per run | Shared workspace root for `local_bash` (registered by default when `local-tools` is enabled; requires Linux bubblewrap/Landlock or macOS Seatbelt). Use only a dedicated, non-sensitive folder. |
 | `HYPERBOT_SANDBOX_NETWORK` | `bridge` | Docker sandbox networking; `none` keeps `sandbox_python` / `sandbox_bash` offline. Docker sandbox tools load when the image `hyperbot-sandbox:python3.12` is present. |
 | `HYPERBOT_DOCKER_COMMAND` | `docker` | Docker client used for sandbox tools, desktops and desktop backups. |
 | `HYPERBOT_LOCAL_HARNESSES` | Unset (off); `pnpm full` local operator uses `*` | Comma-separated local CLI IDs (`codex`, `claude`, `cursor`, `gemini`, `opencode`, `pi`, `copilot`) that Bots may run as [local harnesses](docs/getting-started.md#local-agent-harnesses). `*` allows all installed ones; an empty value disables them. |
@@ -246,7 +246,7 @@ A TypeScript host manages identity, conversations, files and delivery. The Pytho
 <summary><strong>Profiles and plugin configuration</strong></summary>
 
 - `personal` is the default single-user profile with private chat. Configure a desktop backend or a Composio key to enable those integrations.
-- `minimal` keeps private Agent Core runs, Bot memory, files, and local tools.
+- `minimal` keeps private Agent Core runs, Bot memory, files, and local tools. It omits the bundled optional tool plugins (`local_bash`, web research, and Word/Excel/PowerPoint generation) to keep small-context and minimal setups lightweight.
 - `application` adds group members, multiple Bots per conversation, and Bot handoff. It uses the same desktop and Composio configuration as `personal`.
 
 List trusted extension modules in a JSON profile and point `HYPERBOT_PROFILE` to that file. [Write a tool](docs/extensions.md#example-tool) · [Replace a provider](docs/extensions.md#replace-a-plugin)

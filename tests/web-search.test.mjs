@@ -288,8 +288,8 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
   const serverToken = randomUUID();
   const server = await spawnApi(t, worker, { api: serverToken, worker: token }, join(directory, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(server.address, serverToken);
-  const bot = await client.createBot("Researcher", "Find a source.");
-  const other = await client.createBot("Writer", "Write short replies.");
+  const bot = await client.createBot("Researcher", "Find a source.", { enabledTools: [] });
+  const other = await client.createBot("Writer", "Write short replies.", { enabledTools: [] });
   async function run(botId) {
     const job = await client.createRun(botId, "Find the TaskGroup reference.", randomUUID());
     const result = await client.waitForRun(job.id, undefined, AbortSignal.timeout(9_000));

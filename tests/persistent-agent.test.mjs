@@ -123,7 +123,7 @@ test("native PersistentAgent commits its window and output before the Worker res
   let host = await startHost();
   let client = new HyperbotClient(host.address, nodeToken);
   assert((await client.capabilities()).features.includes("persistent-agent"));
-  const bot = await client.createBot("Writer", "Use the requested output format.");
+  const bot = await client.createBot("Writer", "Use the requested output format.", { enabledTools: [] });
   const active = await client.createRun(bot.id, "Write a test answer", randomUUID());
   try {
     let delta;
@@ -159,7 +159,10 @@ test("native PersistentAgent commits its window and output before the Worker res
     assert.equal(history.status, 200);
     assert.deepEqual((await history.json()).value.filter((stored) => stored.event_id === event.event_id), [event]);
     assert.equal(requests[0].model, modelName);
-    assert.deepEqual(requests[0].tools.map(({ function: tool }) => tool.name), ["search_session_history"]);
+    // local_bash / export_local_file are scoped tools registered by default and offered without a Bot grant,
+    // and read_tool_result pages their long output.
+    assert.deepEqual(requests[0].tools.map(({ function: tool }) => tool.name),
+      ["search_session_history", "read_tool_result", "local_bash", "export_local_file"]);
   } finally { release.resolve(); }
 
   const finish = (id) => client.waitForRun(id, undefined, AbortSignal.timeout(10_000));
@@ -787,7 +790,7 @@ for (const persisted of [false, true]) test(persisted
     HYPERBOT_PROFILE: profile, HYPERBOT_DOCKER_COMMAND: join(directory, "no-docker"),
   });
   const client = new HyperbotClient(host.address, apiToken);
-  const bot = await client.createBot("Window test", "Read the fixture and finish.");
+  const bot = await client.createBot("Window test", "Read the fixture and finish.", { enabledTools: [] });
   await client.setBotTool(bot.id, toolName, true);
   const { id } = await client.createRun(bot.id, "Read the long fixture.", randomUUID());
   const result = await client.waitForRun(id, undefined, AbortSignal.timeout(15_000));
@@ -870,7 +873,7 @@ test("host effect=read tool results are not must-keep at native window rollover"
     HYPERBOT_PROFILE: profile, HYPERBOT_DOCKER_COMMAND: join(directory, "no-docker"),
   });
   const client = new HyperbotClient(host.address, apiToken);
-  const bot = await client.createBot("Host read window", "Search literature and finish.");
+  const bot = await client.createBot("Host read window", "Search literature and finish.", { enabledTools: [] });
   await client.setBotTool(bot.id, toolName, true);
   const { id } = await client.createRun(bot.id, "Search the literature fixture.", randomUUID());
   const result = await client.waitForRun(id, undefined, AbortSignal.timeout(15_000));

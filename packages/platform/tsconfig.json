@@ -52,6 +52,18 @@
     },
     {
       "path": "../skills"
+    },
+    {
+      "path": "../docx"
+    },
+    {
+      "path": "../pptx"
+    },
+    {
+      "path": "../web-search"
+    },
+    {
+      "path": "../xlsx"
     }
   ]
 }
