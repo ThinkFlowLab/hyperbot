@@ -4,21 +4,11 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "include": [
-    "src"
-  ],
+  "include": ["src"],
   "references": [
-    {
-      "path": "../core"
-    },
-    {
-      "path": "../persistence"
-    },
-    {
-      "path": "../runtime"
-    },
-    {
-      "path": "../skills"
-    }
+    { "path": "../core" },
+    { "path": "../persistence" },
+    { "path": "../runtime" },
+    { "path": "../skills" }
   ]
 }
