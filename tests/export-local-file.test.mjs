@@ -198,20 +198,46 @@ print(base64.b64encode(buf.getvalue()).decode())
   const run = await client.createRun(bot.id, "Export files", randomUUID());
 
   const approvals = [];
+  // Private local_bash needs Linux bubblewrap (or macOS Seatbelt). GitHub's ubuntu-24.04
+  // runners cannot use bubblewrap, so local_bash fails closed there and writes no files.
+  let bashUnavailable = false;
   for (const expected of ["J09-report.txt", "J11-sheet.xlsx", "../J09-report.txt"]) {
     const approval = await pending(client, run.id, "approval").catch((error) => {
       throw new Error(error.message + "\n" + worker.diagnostics() + "\n" + server.diagnostics() + "\n" + JSON.stringify(seen));
     });
     assert.equal(approval.parameters.path, expected);
     approvals.push(approval.id);
-    // Nothing is persisted while the export waits for approval.
-    assert.equal((await client.listArtifacts(run.id)).length, approvals.length - 1);
+    const bash = JSON.parse(seen.find(([kind]) => kind === "bash")[1]);
+    if (process.platform === "linux" && bash.status === "sandbox_unavailable") {
+      bashUnavailable = true;
+      assert.match(bash.stderr, /bubblewrap/, JSON.stringify(seen));
+      // Nothing was written, so no export can deliver a file.
+      assert.equal((await client.listArtifacts(run.id)).length, 0, JSON.stringify(seen));
+    } else {
+      // Nothing is persisted while the export waits for approval.
+      assert.equal((await client.listArtifacts(run.id)).length, approvals.length - 1, JSON.stringify(seen));
+    }
     await client.resolveAction(approval.id, { decision: "approve" });
   }
   const completed = await client.waitForRun(run.id, undefined, AbortSignal.timeout(20_000));
   assert.equal(completed.output, "Files exported.", worker.diagnostics() + JSON.stringify(seen));
 
   const bash = JSON.parse(seen.find(([kind]) => kind === "bash")[1]);
+  if (bashUnavailable) {
+    assert.equal(bash.status, "sandbox_unavailable", JSON.stringify(seen));
+    assert.match(bash.stderr, /bubblewrap/, JSON.stringify(seen));
+    for (const kind of ["text", "sheet"]) {
+      const content = seen.find(([k]) => k === kind)[1];
+      assert.doesNotMatch(content, /Artifact ID:/, JSON.stringify(seen));
+      assert.equal(JSON.parse(content).status, "file_unavailable", JSON.stringify(seen));
+      assert.equal(JSON.parse(content).delivered, false, JSON.stringify(seen));
+    }
+    const escape = seen.find(([kind]) => kind === "escape")[1];
+    assert.doesNotMatch(escape, /Artifact ID:/, JSON.stringify(seen));
+    assert.equal(JSON.parse(escape).status, "invalid_path", JSON.stringify(seen));
+    assert.deepEqual(await client.listArtifacts(run.id), [], JSON.stringify(seen));
+    return;
+  }
   assert.equal(bash.exitCode, 0, seen[0][1]);
   for (const kind of ["text", "sheet"]) {
     const content = seen.find(([k]) => k === kind)[1];
