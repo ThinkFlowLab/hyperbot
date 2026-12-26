@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { launchStack, testDirectory } from "./support/process.mjs";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 
@@ -29,8 +30,10 @@ test("native automatic work decisions bind one real recipient, project and reply
       return reply("verified-" + project + "-" + children.length);
     }
     answers.push({tools, system, prompt:body.messages.at(-1).content});
+    if (project === "Wrong recipient" && body.messages.some(m => m.role === "tool")) return reply("Unavailable");
     if (omitTool || !tools.includes("delegate")) return reply("43");
-    const args = { bot_id:recipient ?? "new", ...(!recipient && {role}), project,
+    const args = { bot_id:recipient ?? "new", ...(!recipient && {role}),
+      project:decision.includes("continue:") ? "Revised scope with changed duration" : project,
       instruction:"Check totals", summary:"Check only this project", artifact_ids:[] };
     if (project === "Textiles") {
       const feedback = body.messages.filter(m => m.role === "tool").at(-1)?.content;
@@ -44,8 +47,8 @@ test("native automatic work decisions bind one real recipient, project and reply
     return reply(null, { tool_calls:[{ id:randomUUID(), type:"function",
       function:{ name:"delegate", arguments:JSON.stringify(args) } }] });
   });
-  const {client} = await launchStack(t, { model:{name,url:model.url}, profile:"application",
-    database:join(await testDirectory(t, "routing-"), "test.sqlite") });
+  const database = join(await testDirectory(t, "routing-"), "test.sqlite");
+  const {client} = await launchStack(t, { model:{name,url:model.url}, profile:"application", database });
   const home = await client.createBot("Home", "Coordinate");
   let team = await client.createAutomaticTeam("Owner", home.id, randomUUID());
   async function ask(input, route, topic, refuse = false) {
@@ -60,9 +63,9 @@ test("native automatic work decisions bind one real recipient, project and reply
     assert.equal(judgments.at(-1).data.current_request, input);
     assert.doesNotMatch(answers.at(-1).system, /invite.*separate line: @Name/);
     const context = await client.groupRunContext(team.id, r.id);
-    if (!topic || refuse) {
+    if (!topic || refuse || topic === "Wrong recipient") {
       assert.equal(context.runs.length, 1);
-      if (refuse) {
+      if (refuse || topic === "Wrong recipient") {
         assert.equal(result.error, "handoff_invalid");
         assert.ok(!context.reply);
       } else {
@@ -90,7 +93,8 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
   await ask("Produce a plan and independently review it", delegate, "Alpha");
   await ask("Audit the totals for a separate event", delegate, "Beta");
-  await ask("Continue the first review", delegate, "Alpha");
+  await ask("Continue the first review", '{"route":"continue:2"}', "Alpha");
+  assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.excerpt), ["verified-Beta-2", "verified-Alpha-1"]);
   assert.equal(children.length, 3);
   assert.doesNotMatch(JSON.stringify(children[1]), /verified-Alpha-1/);
   assert.match(JSON.stringify(children[2]), /verified-Alpha-1/);
@@ -103,6 +107,7 @@ test("native automatic work decisions bind one real recipient, project and reply
   const original = team;
   team = await client.createAutomaticTeam("Second", home.id, randomUUID());
   await ask("Only report status here", direct);
+  await ask("No earlier project here", '{"route":"continue:1"}');
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
   team = original;
   const former = recipient;
@@ -114,4 +119,14 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.match(corrections[1], /role.*capabilities/);
   assert.equal(children.length, 4);
   assert.equal((await client.listBots()).length, 3);
+  // Selection 1 refers to the Conservator. A call naming the other Bot must fail.
+  recipient = former;
+  await ask("Keep reviewing the same repair", '{"route":"continue:1"}', "Wrong recipient");
+  const db = new DatabaseSync(database, {readOnly:true});
+  try {
+    const sessions = db.prepare("SELECT session_id AS id FROM project_turns ORDER BY rowid").all();
+    assert.equal(sessions.length, 4);
+    assert.equal(sessions[0].id, sessions[2].id);
+    assert.equal(new Set(sessions.map(s => s.id)).size, 3);
+  } finally { db.close(); }
 });
