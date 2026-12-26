@@ -427,10 +427,11 @@ spelling, whitespace and case resolve to the same native session. A new group
 starts fresh even with the same Bot and label. A specialist receives up to 32
 previously completed turns in that project, subject to the context budget.
 On follow-ups the native decision can select a previous public delivery
-from the last six eligible teammate replies. The host checks that the
-selected message is still visible and belongs to the requested Bot in
-this group. It reuses that session even when the new call changes the
-project label. A different recipient cannot inherit the selected session.
+from the last six eligible teammate replies. The coordinator sees the
+project label associated with each visible delivery. The host verifies
+that the selected message is still visible and belongs to the requested
+Bot in this group. Its normalized project label must match the tool call.
+A conflicting label or recipient cannot inherit the selected session.
 New work without a selection follows the normal project label rules.
 Home still sees the shared conversation and can summarize relevant facts.
 Use separate groups for distinct audiences. Read

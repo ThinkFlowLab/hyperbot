@@ -1251,6 +1251,17 @@
     "HostGroupContext": {
       "additionalProperties": false,
       "properties": {
+        "deliveryProjects": {
+          "maxProperties": 32,
+          "patternProperties": {
+            "^[A-Za-z0-9_.:\\-]{1,128}$": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          "title": "Deliveryprojects",
+          "type": "object"
+        },
         "deliveredMessageIds": {
           "items": {
             "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",

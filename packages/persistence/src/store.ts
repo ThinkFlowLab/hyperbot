@@ -2422,9 +2422,11 @@ export class Store implements MemoryStore {
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
       const automatic = run?.groupId && targets?.automatic ? this.automaticTargets(run, run.groupId) : undefined;
       const continuation = run && this.agentState.roomMode(run, ":continue");
-      const project = run && continuation !== undefined
-        ? this.continuationProject(run, delegation.botId, continuation)
-        : automatic && typeof delegation.project === "string" ? roleKey(delegation.project) : "";
+      const project = automatic && typeof delegation.project === "string" ? roleKey(delegation.project) : "";
+      // A delivery selection and the actual tool call must agree. Neither may
+      // silently retarget the other, even when both projects use the same Bot.
+      if (run && continuation !== undefined && (!project ||
+          project !== this.continuationProject(run, delegation.botId, continuation))) return false;
       const creating = automatic && delegation.botId === "new";
       const staged = creating && !delegation.role && this.db.get<{ parameters: string }>(
         "SELECT parameters FROM tool_calls WHERE run_id = ? AND attempt = ? AND name = 'ensure_bot' AND status = 'complete' ORDER BY rowid DESC LIMIT 1",
@@ -3594,18 +3596,23 @@ export class Store implements MemoryStore {
     const published = run.parentRunId && this.groups.replyForRun(group.id, run.parentRunId);
     // Only mark already visible replies. A draft, an invitation or a private
     // summary does not prove that a different Bot accepted and delivered.
-    const deliveredMessageIds = includeDeliveries && !run.parentRunId && this.automaticTeam(group.id)?.homeId === run.botId
-      ? this.db.all<{ id: string }>(`
-        SELECT m.id FROM messages m JOIN runs child ON child.id = m.run_id
+    const deliveries = includeDeliveries && !run.parentRunId && this.automaticTeam(group.id)?.homeId === run.botId
+      ? this.db.all<{ id: string; project: string }>(`
+        SELECT m.id, s.project FROM messages m JOIN runs child ON child.id = m.run_id
         JOIN runs parent ON parent.id = child.parent_run_id
+        JOIN project_turns pt ON pt.run_id = child.id
+        JOIN bot_sessions s ON s.id = pt.session_id AND s.bot_id = child.bot_id AND s.conversation_id = m.conversation_id
         WHERE m.id IN (SELECT value FROM json_each(?)) AND m.conversation_id = ?
           AND child.group_id = m.conversation_id AND parent.group_id = m.conversation_id
           AND child.state = 'succeeded' AND m.author_kind = 'bot' AND m.author_id = child.bot_id
           AND parent.bot_id = ? AND child.bot_id <> parent.bot_id
           AND parent.owner_id = ? AND child.owner_id = parent.owner_id
-      `, JSON.stringify(messages.map(m => m.id)), group.id, run.botId, run.ownerId).map(row => row.id) : [];
+      `, JSON.stringify(messages.map(m => m.id)), group.id, run.botId, run.ownerId) : [];
     return { groupId: group.id, name: group.name, source, messages,
-      ...(deliveredMessageIds.length ? { deliveredMessageIds } : {}),
+      ...(deliveries.length ? {
+        deliveredMessageIds: deliveries.map(row => row.id),
+        deliveryProjects: Object.fromEntries(deliveries.map(row => [row.id, row.project])),
+      } : {}),
       ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, members: members.map(m => m.name) } } : {}),
       ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
       ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };
