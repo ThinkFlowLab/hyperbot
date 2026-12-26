@@ -35,7 +35,7 @@ to practice resuming a pending approval across restarts.
   main branch. Follow [the client setup below](#approve-a-file-and-recover-a-lost-response)
   to install the SDK in a temporary project. The local helper supplies the
   running server's address and a temporary credential.
-* **Separate server.** Install the two [release archives](releases/v0.0.3.md)
+* **Separate server.** Install the two [release archives](releases/v0.0.4.md)
   for `@hyperbot/sdk` and `@hyperbot/contracts` using the
   [pnpm example](../examples/trusted-host/README.md). Set `HYPERBOT_API_URL`
   to the server address and `HYPERBOT_APP_TOKEN` to a human operator's

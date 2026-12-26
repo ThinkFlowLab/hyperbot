@@ -26,7 +26,7 @@ Each Bot has its own instructions, memory, tools, and Computer. In chat it can s
   <img src="docs/assets/chat-conversation.png" width="960" alt="Hyperbot Chat: a multi-turn conversation where Atlas drafts a launch plan, saves it as a Markdown checklist after approval, and answers a follow-up from the earlier turns">
 </p>
 
-[Run your first Bot](docs/quickstart.md) · [Build your first SDK app](docs/sdk-first-app.md) · [Install v0.0.3](docs/releases/v0.0.3.md) · [Watch the Chat demo](docs/assets/demo.mp4?raw=true)
+[Run your first Bot](docs/quickstart.md) · [Build your first SDK app](docs/sdk-first-app.md) · [Install v0.0.4](docs/releases/v0.0.4.md) · [Watch the Chat demo](docs/assets/demo.mp4?raw=true)
 
 ## Highlights
 
