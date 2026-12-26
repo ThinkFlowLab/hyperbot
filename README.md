@@ -8,6 +8,7 @@
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#plugins">Plugins</a> ·
+  <a href="#runtime-configuration">Configuration</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="https://thinkflowlab.github.io/hyperbot/">Live dashboard</a>
@@ -94,6 +95,100 @@ Install the [GitHub CLI](https://cli.github.com/) on the local API host and sele
 Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. Docker tasks use [bridge networking](docs/sandbox.md#docker-sandbox-networking) by default. Set `HYPERBOT_SANDBOX_NETWORK=none` for offline tasks. Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
 
 Other profiles can register `localBashToolsPlugin` from `@hyperbot/sandbox`. The plugin requires Linux bubblewrap or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.
+
+## Runtime configuration
+
+Hyperbot reads its configuration from environment variables. The launchers `pnpm bot:serve`, `pnpm bot` and `pnpm full` load `.env` from the working directory. The standalone API, Worker and reference apps read only their process environment, so export the values first ([Getting started](docs/getting-started.md#separate-api-and-worker)). Start from [.env.example](.env.example). The tables in [Operations](docs/operations.md#configuration) list the same settings by area.
+
+### Server, Worker and model
+
+| Variable | Default | Enables / purpose |
+| --- | --- | --- |
+| `HYPERBOT_API_TOKEN` | Required by `pnpm start` and the headless launcher; at least 24 printable characters | Deployment administrator credential for the HTTP API. Must differ from `HYPERBOT_WORKER_TOKEN`. The `pnpm full` and `pnpm bot:serve` launchers generate one when it is unset. |
+| `HYPERBOT_WORKER_TOKEN` | Required by the standalone Worker and `pnpm start`; generated per start by the headless launcher | Shared secret between the API and the Python Worker. |
+| `HYPERBOT_HOST` | `127.0.0.1` (container image sets `0.0.0.0`) | API listen address. The Worker and agent callback channel always stay on `127.0.0.1`. |
+| `HYPERBOT_PORT` | `8701` | API port. `pnpm full` uses `0` (an available port) unless set. |
+| `HYPERBOT_WORKER_PORT` | `8702` (headless launcher: `0`) | Loopback port of the Worker. |
+| `HYPERBOT_WORKER_URL` | `http://127.0.0.1:8702` | Worker address used by the API. Must be a loopback HTTP URL. |
+| `HYPERBOT_DB` | `data/hyperbot.sqlite` | SQLite database path. Wins over `HYPERBOT_DATA_DIR`. |
+| `HYPERBOT_DATA_DIR` | Unset (container image sets `/data`) | One data root: the database, `artifacts/` and the default `github.key` live in it. |
+| `HYPERBOT_LOG_LEVEL` | `info` | API log level. |
+| `HYPERBOT_MAX_ACTIVE_RUNS` | `2` (allowed 1–16; `pnpm bot:serve` uses `1`) | Maximum number of runs executed at the same time. |
+| `HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS` | `0` (per-operation defaults); 1–3600 | How long the Worker waits for control operations. Set `240` on both the API and the Worker for long research jobs under load. |
+| `HYPERBOT_PYTHON` | Bundled `.venv`, then `.venv/bin/python`, then `python3.12` | Python 3.12 executable that runs the Worker (used by the headless and local launchers). |
+| `HYPERBOT_PROFILE` | `personal` (`pnpm full`: `examples/full-local.profile.json`) | Startup profile: `personal`, `application`, `minimal`, or a JSON profile with `base`, `extensions` and `disableFeatures`. |
+| `DEEPSEEK_API_KEY` | Required for the official DeepSeek API | Model credential for the Worker. The full-local profile also uses it for `web_search`. |
+| `HYPERBOT_MODEL_URL` | `https://api.deepseek.com` | Model API base URL. A non-DeepSeek endpoint also requires `HYPERBOT_MODEL` and `HYPERBOT_MODEL_KEY`. |
+| `HYPERBOT_MODEL` | `deepseek-flash` on the official DeepSeek API | Model ID. |
+| `HYPERBOT_MODEL_KEY` | Unset | Credential for an explicit model endpoint. |
+| `HYPERBOT_MODEL_ACCEPTS_IMAGES` | `1`; `0` for official `deepseek-v4-pro` or other-endpoint `deepseek-v4-flash` | `0` treats the model as text-only, `1` as vision-capable. |
+| `HYPERBOT_ALLOW_INSECURE_MODEL_HTTP` | Off | `1` or `true` allows a plain-HTTP `HYPERBOT_MODEL_URL` on a non-loopback host, for a gateway on a trusted private network. |
+| `HYPERBOT_SCOPED_GROUP_MEMORY` | Off | `1` enables the [scoped group memory](docs/api.md#scoped-group-memory) policy. |
+
+### Tools, sandbox and local harnesses
+
+| Variable | Default | Enables / purpose |
+| --- | --- | --- |
+| `HYPERBOT_LOCAL_WORKSPACE` | Private scratch directory per run | Shared workspace root for `local_bash`. Use only a dedicated, non-sensitive folder. |
+| `HYPERBOT_SANDBOX_NETWORK` | `bridge` | Docker sandbox networking; `none` keeps `sandbox_python` / `sandbox_bash` offline. Docker sandbox tools load when the image `hyperbot-sandbox:python3.12` is present. |
+| `HYPERBOT_DOCKER_COMMAND` | `docker` | Docker client used for sandbox tools, desktops and desktop backups. |
+| `HYPERBOT_LOCAL_HARNESSES` | Unset (off); `pnpm full` local operator uses `*` | Comma-separated local CLI IDs (`codex`, `claude`, `cursor`, `gemini`, `opencode`, `pi`, `copilot`) that Bots may run as [local harnesses](docs/getting-started.md#local-agent-harnesses). `*` allows all installed ones; an empty value disables them. |
+| `HYPERBOT_WEB_PROXY`, `HYPERBOT_WEB_PROXY_HOSTS` | Unset | Trusted HTTP CONNECT proxy on the Worker for `fetch_webpage` on listed exact HTTPS hosts, for fake-IP TUN setups. |
+| `AUDIO_API_KEY`, `AUDIO_TRANSCRIPTION_MODEL`, `AUDIO_BASE_URL` | Unset (audio reading off) | Transcription provider for MP3 and WAV attachments read by the Worker. |
+
+### Bot computers
+
+| Variable | Default | Enables / purpose |
+| --- | --- | --- |
+| `HYPERBOT_DESKTOP_IMAGE` | Unset (no desktop backend) | Docker image for persistent per-Bot computers; also includes desktop profiles in `pnpm backup`. |
+| `HYPERBOT_DESKTOP_SOCKET`, `HYPERBOT_DESKTOP_TOKEN` | Unset | Run desktops in a separate [`pnpm desktop` host](docs/computers.md#dedicated-desktop-host). The socket is an absolute Unix socket path; the token needs 24–256 printable characters, distinct from the API and Worker secrets. |
+| `HYPERBOT_DESKTOP_LIMIT` | `2` | Maximum active computers. |
+| `HYPERBOT_DESKTOP_IDLE_MS` | `600000` | Idle time before a computer sleeps. |
+| `HYPERBOT_DESKTOP_MEMORY`, `HYPERBOT_DESKTOP_SHM_SIZE`, `HYPERBOT_DESKTOP_CPUS`, `HYPERBOT_DESKTOP_PIDS_LIMIT` | `3072m`, `512m`, `3`, `512` | Resource limits of each desktop container. |
+| `HYPERBOT_DESKTOP_TRUST_DIR` | Unset | Private directory for per-Bot desktop root certificates. |
+| `HYPERBOT_DESKTOP_PROXY`, `HYPERBOT_DESKTOP_PROXY_HOSTS` | Unset | Trusted proxy for desktop browser and `curl` HTTPS on listed exact DNS names. |
+
+### Connected apps
+
+| Variable | Default | Enables / purpose |
+| --- | --- | --- |
+| `HYPERBOT_COMPOSIO_API_KEY` | Unset | Composio project key; enables the Composio connector and app discovery. |
+| `HYPERBOT_COMPOSIO_TOOLKITS` | Unset (discover the project's apps) | JSON toolkit policy that restricts apps and tools and can configure triggers. |
+| `HYPERBOT_COMPOSIO_WEBHOOK_SECRET` | Unset | Verifies Composio trigger events sent to `/v1/hooks/composio`. |
+| `HYPERBOT_PUBLIC_URL` | `http://127.0.0.1:<HYPERBOT_PORT or 8701>` | Public URL that hosted app authorization returns to. |
+| `HYPERBOT_COMPOSIO_USER_DIR` | Unset | Private directory of per-user Composio project keys for [hosted Chat](docs/operations.md#hosted-chat-sessions). |
+| `HYPERBOT_GITHUB_KEY_FILE` | Unset; with `HYPERBOT_LOCAL_OPERATOR_FILE`, `github.key` beside the database | Private encryption key path for GitHub CLI device login. An empty value disables the local default. |
+| `HYPERBOT_GITHUB_OAUTH_CLIENT_ID` | Unset (uses `gh`) | GitHub OAuth App client ID for device login. |
+| `HYPERBOT_GITHUB_ACCOUNTS_FILE` | Unset | JSON file of [native GitHub accounts](docs/operations.md#read-only-selected-repositories) with read-only access to selected repositories. |
+| `HYPERBOT_VAULT_KEY` | Unset | Base64 32-byte key read by `vaultPlugin` when no key argument is passed, for the optional local vault. |
+| `HYPERBOT_LOCAL_OPERATOR_FILE` | Unset (set by `pnpm full` for its local operator) | Marks a standalone local-operator API: enables the default `github.key` and lets that operator use local harnesses. |
+
+### Chat, Task Workbench and launchers
+
+| Variable | Default | Enables / purpose |
+| --- | --- | --- |
+| `HYPERBOT_API_URL` | `http://127.0.0.1:8701` | API address used by Chat, the Task Workbench, `pnpm bot` and `doctor`. |
+| `HYPERBOT_CHAT_CREDENTIAL`, `HYPERBOT_CHAT_ACCESS_KEY` | Required unless `HYPERBOT_CHAT_ACCOUNTS_FILE` is set; `pnpm full` generates and saves them | Chat's API credential and browser sign-in key (at least 24 characters). |
+| `HYPERBOT_CHAT_ACCOUNTS_FILE` | Unset | JSON file of credential and access-key pairs for [multiple Chat users](docs/getting-started.md#multiple-users). |
+| `HYPERBOT_CHAT_PORT` | `8710` | Chat port on `127.0.0.1`. |
+| `HYPERBOT_CHAT_ORIGIN` | Unset | Application origin sent to the API when the app registration has an origin allowlist. |
+| `HYPERBOT_CHAT_TOOL_PRESET` | Unset (tools preselected) | `none` leaves the tool choices unchecked in **New Bot**. |
+| `HYPERBOT_TASK_CREDENTIAL`, `HYPERBOT_TASK_ACCESS_KEY`, `HYPERBOT_TASK_ACCOUNTS_FILE`, `HYPERBOT_TASK_PORT`, `HYPERBOT_TASK_ORIGIN` | Port `8720`; otherwise as for Chat | Same settings for the Task Workbench. |
+| `HYPERBOT_PERSONAL_DIR` | `data/personal` | Data directory of `pnpm bot:serve`. |
+| `HYPERBOT_FULL_DIR` | `HYPERBOT_PERSONAL_DIR`, then `data/full-local` | Data directory of `pnpm full`. |
+| `HYPERBOT_BOT_ID` | Unset | Selects the Bot when the launchers or `pnpm bot` find more than one. |
+
+### Commands
+
+| Command | Purpose |
+| --- | --- |
+| `pnpm start` | Standalone API (`--migrate-only` migrates the database and exits). |
+| `pnpm headless` / `hyperbot-headless [serve\|doctor]` | Supervises the Worker and API together; `doctor` prints diagnostics. |
+| `pnpm bot:serve`, `pnpm bot "..."` (`--resume <run-id>`) | Personal Bot server and terminal client. |
+| `pnpm full` | API, Worker and Chat with the full-local profile. |
+| `pnpm chat`, `pnpm task` | Chat UI and Task Workbench. |
+| `pnpm desktop` | Separate desktop host. |
+| `pnpm backup create\|verify\|restore <dir>` | Offline backup, verification and restore. |
 
 ## Architecture
 
