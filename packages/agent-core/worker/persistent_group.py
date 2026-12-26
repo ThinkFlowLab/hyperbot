@@ -279,6 +279,9 @@ First identify who the user wants to do the work, independently of its complexit
 
 Then set route:
 - "direct" for solo work, status alone, handling a quote as text, or missing essential information.
+- "message" only when the user explicitly wants to send a private asynchronous message to an existing
+  teammate and can_message is true. Use team="requested". For an assignment with a public result
+  use a regular delegation. A question about a previous message never sends a new one.
 - "continue:N" only for a revision of the SAME delivered project. Replace N with its supplied delivery
   number. Check both project and excerpt. Similar duties or the same author do not prove identity.
   Changed constraints alone keep the project. Without a matching delivery, classify the work below.
@@ -289,8 +292,12 @@ Then set route:
 
 
 WORK_VOICE = {
+    "message": "Call send_bot_message once for the user's specified recipient. Send only the requested content "
+               "with no attachments. Do not send sensitive information or unrelated history. After acceptance, "
+               "confirm the queued message in the user's language. Never claim completion or expose internal IDs.",
     "direct": "Answer the current request yourself in the user's language. Do not assign or invite anyone. "
-              "For status questions rely only on the outer deliveries list. Each entry proves a distinct teammate "
+              "For a previous private message, check read_bot_reply if available. Never invent a reply. "
+              "For public assignment status rely only on the outer deliveries list. Each entry proves a distinct teammate "
               "accepted an assignment and published a reply. Say who delivered what in ordinary language. "
               "Keep internal field names, routing details and identifiers private. Do not equate yourself with "
               "the author. Delivery proves neither human review nor correctness. Without a matching entry say "
@@ -334,7 +341,8 @@ async def work_route(request, snapshot, model, host):
         return "direct"
     choices = continuation_choices(request, snapshot)
     projects = snapshot.get("deliveryProjects", {})
-    state = {"has_files": bool(request.inputArtifacts),
+    can_message = any(t.name == "send_bot_message" and t.effect == "handoff" for t in getattr(request, "tools", ()))
+    state = {"has_files": bool(request.inputArtifacts), "can_message": can_message,
              "deliveries": [{"number": i, "from": m["authorName"], "project": projects.get(m["id"]),
                              "excerpt": m["text"][:160]}
                             for i, m in enumerate(choices, 1)],
@@ -356,6 +364,8 @@ async def work_route(request, snapshot, model, host):
             fields = dict(decision)
             if set(fields) != {"team", "route"} or fields["team"] not in ("open", "requested"):
                 return "direct"
+            if fields["route"] == "message" and can_message and fields["team"] == "requested":
+                return "message"
             if fields["route"] in ("delegate", "multi_step"):
                 return "delegate"
             if fields["route"] == "direct" and fields["team"] == "requested":

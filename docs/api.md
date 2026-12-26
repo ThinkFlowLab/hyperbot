@@ -484,6 +484,10 @@ When the human explicitly requests a single teammate to speak without a proxy re
 
 A profile extension can replace the policy through `groupServices.router`. Its optional `addresses(text, members, author)` hook returns member IDs for directed steering and public invitations. A router without the hook receives no automatic Bot invitations. Service principals use explicit IDs to request a reply.
 
+With Bot handoffs enabled, a personal Bot can use `send_bot_message` to contact another owned Bot asynchronously. An automatic team's coordinator can also use it for an explicit private message to an existing active teammate. That route does not create teammates or forward group attachments. The recipient works in a separate chat under its own identity, without forwarding tools. The originating conversation can use `read_bot_reply` with a receipt, recipient or project filter. Without a filter it checks the latest message. A queued receipt confirms submission only. A successful reply stays in the recipient chat until explicitly retrieved.
+
+For follow-ups, the source conversation, sender, recipient and normalized private project label identify the session. A public assignment with the same label uses a separate session. Use `delegate` for a public answer from the teammate.
+
 In a human-started group chat, asking one Bot to hand the conversation to a teammate by name can also create a handoff. The active Bot's `delegate` tool lists eligible teammates from the group. The selected Bot replies under its own identity.
 
 The handing-off Bot can send a user-visible draft through `public_reply` before its teammate replies. The receiving Bot can read that published draft separately from the internal handoff summary. Bots already assigned to answer the same group message are excluded from automatic delegation.

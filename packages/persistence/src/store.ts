@@ -2389,6 +2389,116 @@ export class Store implements MemoryStore {
     return known;
   }
 
+  // Private messages run in their own project chat. The sender is a Bot, never an
+  // impersonated human. The parent link is for provenance, not a group wait.
+  privateBotSender(id: string) {
+    return this.db.get<{ id: string; name: string; runId: string }>(`
+      SELECT m.author_id AS id, m.author_name AS name, p.id AS runId
+      FROM runs r JOIN messages m ON m.id = r.origin_message_id AND m.conversation_id = r.conversation_id
+      JOIN runs p ON p.id = r.parent_run_id AND p.bot_id = m.author_id AND p.owner_id = r.owner_id
+      WHERE r.id = ? AND m.author_kind = 'bot' AND r.group_id IS NULL`, id);
+  }
+
+  private peerProjects(sender: RunRecord) {
+    // Sender scope + recipient + normalized label. A private thread never
+    // shares a conversation or an Agent Core session with a public handoff.
+    return this.db.all<{ bot: string; project: string; chat: string }>(`
+      SELECT r.bot_id AS bot, s.project, s.conversation_id AS chat
+      FROM runs p JOIN runs r ON r.parent_run_id = p.id AND r.group_id IS NULL
+      JOIN project_turns pt ON pt.run_id = r.id
+      JOIN bot_sessions s ON s.id = pt.session_id AND s.conversation_id = r.conversation_id AND s.bot_id = r.bot_id
+      JOIN conversations c ON c.id = s.conversation_id AND c.kind = 'private' AND c.archived_at IS NULL
+      WHERE p.conversation_id = ? AND p.bot_id = ? AND p.owner_id = ? AND r.owner_id = p.owner_id
+      GROUP BY s.id ORDER BY max(r.rowid) DESC`, sender.groupId ?? sender.conversationId, sender.botId, sender.ownerId);
+  }
+
+  privateBotTargets(id: string) {
+    const run = this.runRecord(id);
+    if (!run || run.parentRunId || run.roomSelected || run.state !== "running" || !this.features.enabled("bot-handoff")
+        || !this.access.isHuman(run.ownerId) || !this.authorized(run)) return [];
+    const projects = this.peerProjects(run);
+    const withProjects = ({id, name}: {id:string; name:string}) => ({
+      id, name, projects: projects.filter(p => p.bot === id).slice(0, 16).map(p => p.project),
+    });
+    if (run?.groupId) {
+      // Only a human's automatic Home can initiate a side conversation, and
+      // only with a teammate already admitted to this particular generation.
+      const group = run.groupId;
+      return (this.automaticTargets(run, group) ?? []).filter(b => !b.archived && !b.removed
+        && this.groups.hasMember(group, "bot", b.id) && !this.botHarness(b.id)
+        && this.handoffAllowed({ userId: run.ownerId, appId: null }, group, run.botId, b.id))
+        .map(withProjects);
+    }
+    // Group policies do not grant private messaging to custom hosts.
+    if (!run?.conversationId || run.groupId || run.appId !== null || run.originConnectionId || run.triggerSource
+        || !run.originMessageId || this.policies.handoffPolicy || !this.ownsBot(run.botId, run.ownerId)) return [];
+    const source = this.conversations.message(run.conversationId, run.originMessageId);
+    if (source?.authorKind !== "user" || source.authorId !== run.ownerId || source.source !== "chat") return [];
+    return this.db.all<{ id: string; name: string }>(
+      "SELECT id, name FROM bots WHERE owner_id = ? AND archived_at IS NULL AND harness_id IS NULL AND id <> ? ORDER BY rowid",
+      run.ownerId, run.botId).map(withProjects);
+  }
+
+  privateBotReply(id: string, receipt?: string, topic?: string, recipient?: string) {
+    const run = this.runRecord(id);
+    const origin = run?.groupId ?? run?.conversationId;
+    if (!run || !origin) return;
+    const peers = this.privateBotTargets(id);
+    if (!peers.length) return;
+    const project = topic === undefined ? null : roleKey(topic);
+    const record = this.db.get<{ id: string; bot: string; project: string }>(`
+      SELECT r.id, r.bot_id AS bot, s.project FROM runs p JOIN runs r ON r.parent_run_id = p.id
+      JOIN project_turns pt ON pt.run_id = r.id
+      JOIN bot_sessions s ON s.id = pt.session_id AND s.conversation_id = r.conversation_id AND s.bot_id = r.bot_id
+      JOIN messages m ON m.id = r.origin_message_id AND m.author_kind = 'bot' AND m.author_id = p.bot_id
+      WHERE p.conversation_id = ? AND p.bot_id = ? AND p.owner_id = ? AND r.owner_id = p.owner_id
+        AND r.group_id IS NULL AND r.application_id IS NULL AND (? IS NULL OR r.id = ?)
+        AND (? IS NULL OR s.project = ?) AND (? IS NULL OR r.bot_id = ?)
+      ORDER BY r.rowid DESC LIMIT 1`, origin, run.botId, run.ownerId, receipt ?? null, receipt ?? null,
+      project, project, recipient ?? null, recipient ?? null);
+    if (!record || !peers.some(b => b.id === record.bot)) return;
+    const child = this.runRecord(record.id);
+    if (!child?.conversationId || !this.authorized(child)) return;
+    return { receipt: record.id, bot_id: record.bot, project: record.project, state: this.getRun(record.id)!.state,
+      ...(child.state === "succeeded" && { reply: child.output }) };
+  }
+
+  sendPrivateBotMessage(root: ClaimedRun, callId: string, message: Delegation) {
+    this.db.transaction(() => {
+      const sender = this.runRecord(root.id);
+      if (!sender || !this.db.get("SELECT 1 FROM run_leases WHERE id = ? AND run_id = ?", root.leaseId, root.id)
+          || !this.db.get(`SELECT 1 FROM tool_calls WHERE id = ? AND run_id = ? AND attempt = ?
+            AND name = 'send_bot_message' AND effect = 'handoff' AND status = 'executing'`, callId, root.id, sender.attempt ?? 0)) {
+        throw new Error("Message call closed");
+      }
+      if (sender.groupId && this.agentState.roomMode(sender) !== "message") throw new Error("Message not selected");
+      const target = this.privateBotTargets(root.id).find(b => b.id === message.botId);
+      const text = message.instruction.trim();
+      if (!target || !text || text.length > 12000 || message.artifactIds.length > (sender.groupId ? 0 : 8)) throw new Error("Message unavailable");
+      const finish = (receipt: object) => {
+        if (!this.tools.finishCall(callId, "complete", JSON.stringify(receipt))) throw new Error("Message call closed");
+      };
+      // The first accepted message owns this turn, including retries.
+      const prior = this.db.get<{ id: string }>(`SELECT id FROM runs WHERE parent_run_id = ?
+        AND conversation_id IS NOT NULL AND group_id IS NULL`, root.id);
+      if (prior) return finish({ error: "already_sent", receipt: prior.id });
+      const available = this.authorizedInputArtifacts(root.id);
+      const attachments = available.filter(x => message.artifactIds.includes(x.id)).map(artifactReference);
+      if (attachments.length !== message.artifactIds.length) throw new Error("File not in this request");
+      const project = roleKey(message.project ?? "");
+      if (!project || project.length > 100 || /[\x00-\x1f]/u.test(project)) throw new Error("Invalid project");
+      const priorChat = this.peerProjects(sender).find(p => p.bot === target.id && p.project === project);
+      const chat = priorChat?.chat ?? this.conversations.insertPrivate(target.id, sender.ownerId, null);
+      const source = this.conversations.insert({ conversationId: chat, authorKind: "bot",
+        authorId: sender.botId, authorName: this.getBot(sender.botId)!.name, text, artifacts: attachments });
+      const child = this.insertRun({ botId: target.id, input: text, key: "private-message:" + callId,
+        parentRunId: root.id, conversationId: chat, originMessageId: source.id,
+        artifactIds: message.artifactIds, handoffInstruction: text, principal: { userId: sender.ownerId, appId: null } });
+      this.db.run("INSERT INTO project_turns VALUES (?, ?)", child.id, this.botSession(chat, target.id, project));
+      finish({ receipt: child.id, bot_id: target.id, state: child.state });
+    });
+  }
+
   handoffTargets(id: string): { automatic?: boolean; assigned: boolean;
     bots: (Pick<Bot, "id" | "name"> & Partial<ManagedCandidate>)[] } | undefined {
     const run = this.runRecord(id);
@@ -2416,7 +2526,7 @@ export class Store implements MemoryStore {
     return this.db.transaction(() => {
       const run = this.runRecord(id);
       // Keep the tool inventory stable across pauses, but enforce the decision at commit.
-      if (run && this.agentState.roomMode(run) === "direct") return false;
+      if (run && ["direct", "message"].includes(String(this.agentState.roomMode(run)))) return false;
       const requiredSpeaker = run && this.speakerFor(run);
       const targets = run && this.handoffTargets(id);
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
@@ -2609,6 +2719,8 @@ export class Store implements MemoryStore {
       return !!draft && this.authorized(draft);
     });
     if (drafts.length) inputs.teamDrafts = drafts;
+    const sender = run.conversationId && !run.groupId && this.privateBotSender(run.id);
+    if (sender) return { ...inputs, delegatedInput: JSON.stringify({ from_bot: sender.name, message: run.input }) };
     if (run.parentRunId && run.handoffText !== null) {
       const parent = this.getRun(run.parentRunId)!;
       return { ...inputs, handoff: { fromBotId: parent.botId, output: run.handoffText },
@@ -2672,6 +2784,10 @@ export class Store implements MemoryStore {
   }
 
   private unconfirmedReply(run: RunRecord, text: string): boolean {
+    if (run.groupId && this.agentState.roomMode(run) === "message") {
+      return !this.db.get(`SELECT 1 FROM runs WHERE parent_run_id = ?
+        AND conversation_id IS NOT NULL AND group_id IS NULL`, run.id);
+    }
     return !!run.groupId && !run.parentRunId && !run.childRunId && !run.handoffBotId
       && this.automaticTeam(run.groupId)?.homeId === run.botId
       && (this.agentState.roomMode(run) === "delegate" || unconfirmedHandoff(text));
@@ -3056,6 +3172,16 @@ export class Store implements MemoryStore {
         || !this.authorized(root) || !this.groups.hasMember(root.groupId, "bot", run.botId)
         || !this.handoffAllowed(subject, root.groupId, root.botId, run.botId)) return false;
     }
+    if (run.conversationId && !run.groupId) {
+      const sender = this.privateBotSender(run.id);
+      if (sender) {
+        const parent = this.executionRecord(sender.runId);
+        if (!parent || !this.features.enabled("bot-handoff") || !this.ownsBot(sender.id, run.ownerId)
+            || !this.authorized(parent) || this.botHarness(run.botId)) return false;
+        if (parent.groupId ? !this.groups.hasMember(parent.groupId, "bot", run.botId)
+            || !this.handoffAllowed(subject, parent.groupId, sender.id, run.botId) : this.policies.handoffPolicy) return false;
+      }
+    }
     if (!run.groupId) return this.hasBotGrant(run.botId, subject)
       && (!run.conversationId || this.getConversation(run.conversationId, run.ownerId, run.appId)?.botId === run.botId);
     if (run.roomReply) {
@@ -3096,6 +3222,7 @@ export class Store implements MemoryStore {
         kind: "group_message", id, value: { authorKind, authorName, text },
       }));
     }
+    if (run.conversationId && this.privateBotSender(run.id)) return projectHistory(this.db, run.id);
     return this.privateHistoryBefore(run);
   }
 
@@ -3661,7 +3788,7 @@ export class Store implements MemoryStore {
       const conversationId = run.groupId ?? run.conversationId;
       let sessionId: string | null = null;
       if (conversationId) {
-        sessionId = (run.parentRunId && run.groupId
+        sessionId = ((run.parentRunId && run.groupId) || (run.conversationId && this.privateBotSender(run.id))
           ? this.db.get<{ id: string }>("SELECT session_id AS id FROM project_turns WHERE run_id = ?", run.id)?.id
           : undefined) ?? this.botSession(conversationId, run.botId);
       }
@@ -3684,7 +3811,7 @@ export class Store implements MemoryStore {
     `, run.id, attempt ?? null, attempt ?? null);
     if (!row) return undefined;
     const saved = JSON.parse(row.snapshot) as ContextSnapshot;
-    const history = run.groupId || this.specialist(run.id) || saved.sourceRevision !== undefined ? this.historyBefore(run) : this.privateHistoryBefore(run, {
+    const history = run.groupId || this.specialist(run.id) || this.privateBotSender(run.id) || saved.sourceRevision !== undefined ? this.historyBefore(run) : this.privateHistoryBefore(run, {
       sourceIds: saved.fragments.flatMap(fragment => fragment.kind === "source" ? [fragment.sourceId] : fragment.sourceIds),
     });
     return { ...saved, runId: run.id, attempt: row.attempt, createdAt: row.createdAt,

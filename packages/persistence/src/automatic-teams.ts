@@ -73,7 +73,7 @@ export function projectHistory(db: Sqlite, runId: string) {
     FROM project_turns current
     JOIN project_turns past ON past.session_id = current.session_id AND past.rowid < current.rowid
     JOIN runs r ON r.id = past.run_id
-    JOIN messages m ON m.run_id = r.id AND m.conversation_id = r.group_id AND m.author_id = r.bot_id
+    JOIN messages m ON m.run_id = r.id AND m.conversation_id = r.conversation_id AND m.author_id = r.bot_id
     WHERE current.run_id = ? AND r.state = 'succeeded' AND r.handoff_instruction IS NOT NULL
     ORDER BY past.rowid DESC LIMIT 32`, runId).reverse().map(({ id, input, output }) =>
       ({ kind: "turn" as const, id, value: { input, output } }));

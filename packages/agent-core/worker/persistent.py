@@ -91,7 +91,9 @@ class HostToolGate(BaseInterruptRail):
     async def before_model_call(self, ctx):
         # A silent transfer would consume the first public turn and cancel the round.
         if self.room_mode == "direct" and ctx.inputs.tools:
-            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in ("search_bots", "ensure_bot", "delegate")]
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in ("search_bots", "ensure_bot", "delegate", "send_bot_message")]
+        elif self.room_mode == "message" and ctx.inputs.tools:
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name == "send_bot_message" and not self.results]
         elif self.room_mode == "delegate" and ctx.inputs.tools:
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name == "delegate"]
         elif self.room_mode == "all" and ctx.inputs.tools:
