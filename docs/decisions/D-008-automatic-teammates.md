@@ -8,13 +8,13 @@ A personal application may need an independent reviewer without knowing a Bot ID
 
 ## Decision
 
-An owner opts a dedicated group into automatic teammates. For an eligible Home turn the host advertises bounded capability choices through the existing delegate tool. It checks the current owner, features, membership, tool attempt, selected files and handoff policy. SQLite commits the new Bot, membership and child Run together. The model supplies the task, while the host selects the persistent instructions and initial tool grants.
+An owner opts a dedicated group into automatic teammates. For an eligible Home turn the host advertises the eligible managed role descriptions through the delegate tool. It checks the current owner, features, membership, tool attempt, selected files and handoff policy. SQLite commits the new Bot, membership and child Run together. The model supplies a durable role name, description, capabilities and instructions separately from the task. Search ranks the eligible roster. The model compares the roles by meaning. The optional ensure step stages a role on the current attempt, allowing the final delegate call to commit it atomically. The host resolves concurrent matching names or identical multi-skill sets again inside the transaction.
 
-A mapping belongs to one owner, Home Bot and capability. Different groups can reuse that Bot while keeping conversation histories separate. Removing a member prevents automatic rejoining in that group. A private Bot with a similar name has no effect on selection.
+A mapping belongs to one owner, Home Bot and role. Different groups can reuse that Bot while keeping conversation histories separate. Removing a member prevents automatic rejoining in that group. A private Bot with a similar name has no effect on selection.
 
 ## Consequences
 
-The application profile can use this mechanism. Private chats, ordinary groups, unattended Runs and service principals have no provisioning path through this tool. Each catalog entry can create at most one Bot per Home. Initial profiles have no optional tools and personal capture is disabled. Active room members can read public room content.
+The application profile can use this mechanism. Private chats, ordinary groups, unattended Runs and service principals have no provisioning path through this tool. At most 32 active managed roles are allowed per Home to bound growth and discovery cost. New Bots can request the Home Bot's enabled time, clarification and text artifact tools. Other requests confer no grants. Reuse never changes a profile or expands privileges. Personal capture is disabled initially. Active room members can read public room content.
 
 ## Evidence
 
