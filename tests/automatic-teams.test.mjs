@@ -10,7 +10,7 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { testDirectory } from "./support/process.mjs";
 
-async function open(store) {
+async function open(store, resumable = true) {
   const token = randomUUID();
   const api = createApi({ store, token, memories: store, logger: false, retriever: new KeywordMemories(),
     compressor: new RecentTurns(), runtime: {
@@ -25,7 +25,7 @@ async function open(store) {
         }
         return { protocol: 1, runId, output: ids ? "direct" : "verified" };
       },
-      async resume(runId) { return { protocol: 1, runId, output: "unavailable" }; },
+      ...(resumable && { async resume(runId) { return { protocol: 1, runId, output: "unavailable" }; } }),
     } });
   const client = new HyperbotClient(await api.listen({ host: "127.0.0.1", port: 0 }), token);
   const ask = async (group, home, input, key = randomUUID()) => {
@@ -99,4 +99,48 @@ test("creation is owner-only and respects profile switches", () => {
       }
     } finally { store.close(); }
   }
+});
+
+test("SDK opens an idempotent Home-only team and reads real recipients after handoff", async t => {
+  const store = new Store(":memory:");
+  const home = store.createBot("Home", "Answer");
+  const api = await open(store);
+  t.after(() => api.close());
+  const { client } = api;
+  assert((await client.capabilities()).features.includes("automatic-teams"));
+  const create = (name = "Home", id = home.id, key = "generation-1") => client.createAutomaticTeam(name, id, key);
+  const team = await create();
+  assert.equal((await create()).id, team.id);
+  await assert.rejects(create("Changed"), /409|idempotency_conflict/);
+  await assert.rejects(create("Home", "unknown", "bad"), /404|bot_not_found/);
+  await assert.rejects(create("Home", home.id, "invalid key"), /400|invalid_automatic_team/);
+  await assert.rejects(client.addGroupMember(team.id, "bot", home.id), /403|automatic_team_managed/);
+  await assert.rejects(client.addGroupMember(team.id, "user", "guest"), /403|automatic_team_managed/);
+  await assert.rejects(client.removeGroupMember(team.id, "bot", home.id), /409|cannot_remove_home/);
+  const members = async () => (await client.listGroupMembers(team.id)).map(m => m.id).sort();
+  const initial = [team.ownerId, home.id];
+  assert.deepEqual(await members(), initial.sort());
+  const child = (await api.ask(team, home, "check")).runs.find(r => r.parentRunId);
+  assert.deepEqual(await members(), [...initial, child.botId].sort());
+  await client.removeGroupMember(team.id, "bot", child.botId);
+  assert.deepEqual(await members(), initial);
+});
+
+test("disabled creation hides and rejects automatic teams", async t => {
+  const store = new Store(":memory:", new FeatureSwitches("bot-creation"));
+  const home = store.createBot("Home", "Answer");
+  const { client, close } = await open(store);
+  t.after(close);
+  assert(!(await client.capabilities()).features.includes("automatic-teams"));
+  await assert.rejects(client.createAutomaticTeam("Owner", home.id, "key"), /403|automatic_team_unavailable/);
+});
+
+test("a runtime without tool continuation cannot advertise or provision automatic teams", async t => {
+  const store = new Store(":memory:");
+  const home = store.createBot("Home", "Answer");
+  const { client, close } = await open(store, false);
+  t.after(close);
+  assert(!(await client.capabilities()).features.includes("automatic-teams"));
+  await assert.rejects(client.createAutomaticTeam("Owner", home.id, "key"), /403|automatic_team_unavailable/);
+  assert.deepEqual(await client.listGroups(), []);
 });

@@ -86,6 +86,7 @@ runScheduleNow(id: string, key: string): Promise<ScheduleOccurrence>;
 
 ```ts
 listGroups(options?: { botId?: string; }): Promise<Group[]>;
+createAutomaticTeam(name: string, homeBotId: string, key: string): Promise<Group>;
 createGroup(name: string): Promise<Group>;
 deleteGroup(id: string): Promise<ChatArchive>;
 listGroupMembers(groupId: string): Promise<GroupMember[]>;

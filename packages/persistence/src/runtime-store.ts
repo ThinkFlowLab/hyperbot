@@ -7,14 +7,15 @@ import type { Store } from "./store.js";
 
 type StorePorts = Pick<Store, "access" | "workspaces" | "conversations" | "groups" | "webhooks" | "schedules" |
   "tools" | "actions" | "approvalRules" | "connections" | "connectorTriggers" | "features" | "eventUpdates">;
+type TeamStorage = Pick<Store, "createAutomaticTeam" | "automaticTeam">;
 type ArchiveStorage = Pick<Store, "canArchiveChat" | "archiveChat" | "canDisbandGroup" | "disbandGroup">;
 type ExecutionEventStorage = Pick<Store, "canReadExecutionEvents" | "executionEventPage">;
 type HostExecutionStorage = Pick<Store, "canSubmitHostExecution" | "enqueueHostExecution" | "getHostExecution" | "retryHostExecution"
   | "hostExecutionRequest" | "hostModelConnection" | "hostSubmittedTools" | "parkHostTool" | "claimHostTool" | "resolveHostTool">;
 
 /** Public state operations and transaction semantics shared by runtime storage providers. */
-export type RuntimeStore = Omit<Store, keyof StorePorts | "authorizedConversationUploads" | keyof ArchiveStorage | keyof ExecutionEventStorage | keyof HostExecutionStorage>
-  & Partial<Pick<Store, "authorizedConversationUploads"> & ArchiveStorage & ExecutionEventStorage & HostExecutionStorage> & {
+export type RuntimeStore = Omit<Store, keyof StorePorts | keyof TeamStorage | "authorizedConversationUploads" | keyof ArchiveStorage | keyof ExecutionEventStorage | keyof HostExecutionStorage>
+  & Partial<Pick<Store, "authorizedConversationUploads"> & TeamStorage & ArchiveStorage & ExecutionEventStorage & HostExecutionStorage> & {
   readonly [Port in keyof StorePorts]: Pick<StorePorts[Port], keyof StorePorts[Port]>;
 };
 

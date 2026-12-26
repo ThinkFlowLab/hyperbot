@@ -388,6 +388,7 @@ Attach the returned file ID to the intended message. Check the selected model's 
 
 | Capability | Integration sequence |
 | --- | --- |
+| Automatic teams | Check for `automatic-teams`, call `createAutomaticTeam(name, homeBotId, key)` and mention Home with `postGroupMessage`. Read the updated roster after delegation via `listGroupMembers`. [Owner and reuse rules](api.md#groups-and-handoffs) |
 | Groups and handoff | With the application profile, call `createGroup`, `addGroupMember` and `postGroupMessage`. Specify `mentionedBotIds` for direct mentions or `handoffBotId` for an intended recipient. Synchronize with `groupChat` and `groupEvents`. [Routing rules](api.md#groups-and-handoffs) |
 | Connected apps | Use `connectorToolkits` to find a toolkit and `connectToolkit` to obtain an authorization link. After the user connects, verify `connectionLinkStatus` and inspect `listConnections` for automatic private access. For group reads, intersect `readTools` with `listConnectionTools` and pass `readOnly: true` to `grantConnection`. The host checks account, tool and group scope. [Connector setup](automation.md) |
 | Schedules and webhooks | Select a permitted `automationDestinations` entry. Use `createSchedule` or `createWebhook`, then query `scheduleHistory` or `webhookHistory`. Specify the local time and IANA time zone for schedules. [Automation guide](automation.md) |

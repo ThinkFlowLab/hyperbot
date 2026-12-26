@@ -326,6 +326,11 @@ export class HyperbotClient {
     return this.request("/v1/groups" + filter);
   }
 
+  /** Open an owner-only group with on-demand native delegation. Replay the key to resume the same group. */
+  createAutomaticTeam(name: string, homeBotId: string, key: string): Promise<Group> {
+    return this.request("/v1/groups/automatic", { name, homeBotId }, key);
+  }
+
   createGroup(name: string): Promise<Group> {
     return this.request("/v1/groups", { name });
   }
