@@ -7,17 +7,17 @@ type References = readonly { id: string; version: number }[];
 const turnCache = new WeakMap<MemoryStore, Map<string, { search: MemoryRetriever["semanticCandidates"]; refs: References }>>();
 
 export async function semanticHits(retriever: MemoryRetriever, memories: MemoryStore, scope: ToolScope,
-  query: string, visibility: Memory["visibility"] | undefined, signal: AbortSignal): Promise<Memory[]> {
+  query: string, visibility: Memory["visibility"] | undefined, signal: AbortSignal, scoped = false): Promise<Memory[]> {
   if (!retriever.semanticCandidates) return [];
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
   try {
     signal.throwIfAborted();
     const revision = memories.memoryRevision?.();
-    const key = JSON.stringify([scope.runId, scope.userId, scope.appId, scope.botId, scope.groupId, visibility, query, revision]);
+    const key = JSON.stringify([scope.runId, scope.userId, scope.appId, scope.botId, scope.groupId, scoped, visibility, query, revision]);
     const cache = turnCache.get(memories) ?? new Map<string, { search: MemoryRetriever["semanticCandidates"]; refs: References }>();
     const cached = revision === undefined ? undefined : cache.get(key);
     const refs: References = cached?.search === retriever.semanticCandidates ? cached.refs : await Promise.race([
-      retriever.semanticCandidates({ botId: scope.botId, groupId: scope.groupId, query, visibility, signal: timeout }),
+      retriever.semanticCandidates({ botId: scope.botId, groupId: scope.groupId, query, visibility, signal: timeout, ...(scoped && { scopedGroupMemory: true }) }),
       new Promise<never>((_, reject) => timeout.addEventListener("abort", () => reject(timeout.reason), { once: true })),
     ]);
     if (revision !== undefined && !cached && Array.isArray(refs)) {
@@ -26,7 +26,7 @@ export async function semanticHits(retriever: MemoryRetriever, memories: MemoryS
       turnCache.set(memories, cache);
     }
     return refs.slice(0, 20).flatMap(ref => memories.findMemories(scope.botId, ref.id)
-      .filter(m => inAudience(m, scope.groupId) && m.id === ref.id && m.botId === scope.botId && m.version === ref.version && (!visibility || m.visibility === visibility)));
+      .filter(m => inMemoryScope(m, scope.groupId, scoped) && m.id === ref.id && m.botId === scope.botId && m.version === ref.version && (!visibility || m.visibility === visibility)));
   } catch {
     signal.throwIfAborted();
     return [];
@@ -173,7 +173,7 @@ function diversifySearch(query: string, ranked: Memory[], limit: number) {
   }
 }
 
-export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean, groupId?: string | null, preservePins = false) {
+export function searchCandidates(query: string, entries: Iterable<Memory>, botId: string, sharedOnly: boolean, groupId?: string | null, preservePins = false, scoped = false) {
   const phrase = normalize(query);
   const terms = [...tokens(phrase)];
   const units = queryUnits(phrase);
@@ -185,7 +185,7 @@ export function searchCandidates(query: string, entries: Iterable<Memory>, botId
   const termCount = terms.length;
   const unitCount = units.length;
   for (const entry of entries) {
-    if (!inAudience(entry, groupId) || entry.botId !== botId || (sharedOnly && entry.visibility !== "shared")) continue;
+    if (!inMemoryScope(entry, groupId, scoped) || entry.botId !== botId || (sharedOnly && entry.visibility !== "shared")) continue;
     const raw = entry.tags.length ? entry.text + "\n" + entry.tags.join("\n") : entry.text;
     const text = normalize(raw);
     let score = text.includes(phrase) ? termCount + 1 : 0;
@@ -206,6 +206,12 @@ export function searchCandidates(query: string, entries: Iterable<Memory>, botId
   }
   trim();
   return best.map(({ entry }) => preservePins ? entry : { ...entry, pinned: false });
+}
+
+// Scoped deployments retain legacy global grants for management only.
+export function inMemoryScope(note: Memory, groupId?: string | null, scoped = false) {
+  if (scoped && (groupId ? !note.createdFrom?.groupId : note.visibility !== "private")) return false;
+  return inAudience(note, groupId);
 }
 
 // A group grant never travels to another group or to a private conversation.

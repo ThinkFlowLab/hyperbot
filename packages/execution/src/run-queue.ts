@@ -23,7 +23,7 @@ import { validComputerFrame } from "@hyperbot/computer-protocol";
 import { imageMediaType } from "@hyperbot/persistence/artifact-media";
 import { WaitingForComputer, type DesktopToolProvider } from "./computer-tools.js";
 import { ComputerBackendChanged, type ComputerService } from "./computers.js";
-import { inAudience, memoryText, recallMemories, semanticHits } from "@hyperbot/memory";
+import { inMemoryScope, memoryText, recallMemories, semanticHits } from "@hyperbot/memory";
 import { memoryVisibility } from "./memory-search.js";
 import { runMemoryCommand } from "./memory-tools.js";
 import { disabledRunCode } from "@hyperbot/persistence/features";
@@ -366,7 +366,7 @@ export class Queue {
           if (id === "owner-preference") return this.store.ownerPreference(scope) ?? undefined;
           const shared = memoryVisibility(this.store, scope) === "shared";
           const note = resolveNote(this.store, this.memories, this.retriever, scope, id).find(n =>
-            n.id === id && inAudience(n, scope.groupId) && (!shared || n.visibility === "shared"));
+            n.id === id && inMemoryScope(n, scope.groupId, this.store.scopedGroupMemory) && (!shared || n.visibility === "shared"));
           return note && memoryText(note.text);
         }, revision);
         // A note can change during ranking, CLI startup or inference.
@@ -613,10 +613,10 @@ export class Queue {
     const memoryOn = this.store.memoryEnabled(scope.botId);
     const candidates = !memoryOn || specialist ? [] : (this.memories?.recallCandidates?.(scope.botId, input, 100, visibility, scope.groupId)
       ?? this.memories?.listMemories(scope.botId, 100, visibility) ?? [])
-      .filter((memory) => inAudience(memory, scope.groupId) && memory.botId === scope.botId && (!visibility || memory.visibility === visibility));
+      .filter((memory) => inMemoryScope(memory, scope.groupId, this.store.scopedGroupMemory) && memory.botId === scope.botId && (!visibility || memory.visibility === visibility));
     let notes = new Map<string, string>();
     const semantic = memoryOn && !specialist && this.memories
-      ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal) : [];
+      ? await semanticHits(this.retriever, this.memories, scope, input, visibility, signal, this.store.scopedGroupMemory) : [];
     if (memoryOn && !specialist && this.memories && scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) {
       semantic.push(...await groupHits(this.store, this.memories, this.retriever, scope, input, signal));
     }
@@ -637,7 +637,7 @@ export class Queue {
     if (semantic.length && this.memories) {
       for (const [text, id] of notes) {
         const version = [...candidates, ...semantic].find(m => m.id === id)?.version;
-        if (!resolveNote(this.store, this.memories, this.retriever, scope, id).some(m => inAudience(m, scope.groupId) && m.id === id && m.version === version
+        if (!resolveNote(this.store, this.memories, this.retriever, scope, id).some(m => inMemoryScope(m, scope.groupId, this.store.scopedGroupMemory) && m.id === id && m.version === version
           && (!visibility || m.visibility === visibility) && memoryText(m.text) === text)) notes.delete(text);
       }
     }
@@ -868,7 +868,7 @@ export class Queue {
         const current = id ? resolveNote(this.store, store, this.retriever, scope, id)
           : store.findMemories(scope.botId, text).filter(memory => memory.botId === scope.botId);
         return current.some((memory) => {
-          if (!inAudience(memory, scope.groupId) || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
+          if (!inMemoryScope(memory, scope.groupId, this.store.scopedGroupMemory) || (id && memory.id !== id) || (sharedOnly && memory.visibility !== "shared")) return false;
           return memoryText(memory.text) === text && (version == null || memory.version === version);
         });
       });

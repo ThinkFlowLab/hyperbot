@@ -518,7 +518,7 @@ export interface MemoryRetriever {
   /** Rank other member Bots' notes explicitly shared with this group. Return input positions. */
   rankGroup?(input: { groupId: string; botId: string; query: string; signal: AbortSignal;
     notes: readonly Pick<Memory, "botId" | "text" | "tags">[] }): Promise<readonly number[]>;
-  semanticCandidates?(scope: { botId: string; groupId?: string | null; visibility?: MemoryVisibility; query: string; signal: AbortSignal }):
+  semanticCandidates?(scope: { botId: string; scopedGroupMemory?: boolean; groupId?: string | null; visibility?: MemoryVisibility; query: string; signal: AbortSignal }):
     Promise<readonly { id: string; version: number }[]>;
   readonly implementation?: Readonly<ContextStrategy>;
   retrieve(input: string, candidates: readonly Memory[], signal?: AbortSignal): readonly string[] | Promise<readonly string[]>;

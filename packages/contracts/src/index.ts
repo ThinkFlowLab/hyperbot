@@ -43,6 +43,7 @@ export type ConversationDetails =
 export type MemoryVisibility = "private" | "shared";
 export interface OwnerMemory { preferenceBotIds?: string[]; capture: boolean | null; preference: string }
 export interface OwnerMemoryEdit { preferenceBotIds?: string[] | null; capture?: boolean; preference?: string }
+export interface MemoryCaptureStatus { enabled: boolean; groupEnabled?: boolean }
 export interface MemorySettings { tags?: string[]; visibility?: MemoryVisibility; pinned?: boolean }
 export interface MemoryImportItem extends MemorySettings { text: string }
 export interface MemoryImportResult { imported: Memory[]; duplicates: number[] }

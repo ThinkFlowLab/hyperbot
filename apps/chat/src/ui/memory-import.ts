@@ -26,7 +26,7 @@ export const importForm = `<details><summary>Import memories</summary><form id="
   <button type="button">Preview notes</button><p role="status"></p><div data-rows></div>
   <button type="submit" class="primary" hidden disabled>Import selected</button></form></details>`;
 
-export function bindImport(view: HTMLElement, path: string, refresh: () => Promise<unknown>) {
+export function bindImport(view: HTMLElement, path: string, refresh: () => Promise<unknown>, scoped = false) {
   const form = $<HTMLFormElement>("#import-notes", view);
   const input = $<HTMLTextAreaElement>("textarea", form);
   const preview = $<HTMLButtonElement>("button", form);
@@ -57,7 +57,7 @@ export function bindImport(view: HTMLElement, path: string, refresh: () => Promi
         <label class="inline-form"><input type="checkbox" name="include" checked>Include note</label>
         <label>Note text<textarea rows="2"></textarea></label>
         <div class="form-row"><label>Visibility<select><option value="private">Private to me</option>
-          <option value="shared" ${note.visibility === "shared" ? "selected" : ""}>Bot groups</option></select></label>
+          ${scoped ? "" : `<option value="shared" ${note.visibility === "shared" ? "selected" : ""}>Bot groups</option>`}</select></label>
         <label>Tags<input name="tags" value="${h(note.tags!.join(", "))}"></label></div>
         <label class="inline-form"><input type="checkbox" name="pin" ${note.pinned ? "checked" : ""}>Pin note</label>
         <span class="muted"></span></fieldset>`).join("");

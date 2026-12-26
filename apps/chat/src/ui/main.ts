@@ -2905,7 +2905,9 @@ async function newEntry(kind: "bot" | "group", example?: typeof botExamples[numb
         <input type="checkbox" name="tool" value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>
         ${h(toolTitle(name))}</label>`).join("")}</div>
       <small>Adjust anytime in Settings → Tools.</small></fieldset>` : ""}
-    ${bot && has("bot-memory-capture") ? '<label class="inline-form"><input type="checkbox" name="personalCapture" checked>Learn preferences while this Bot is private, if allowed in Memory settings</label>' : ""}
+    ${bot && has("bot-memory-capture") ? `<label class="inline-form"><input type="checkbox" name="personalCapture" checked>${has("scoped-group-memory")
+      ? "Allow private preferences and decisions in each group to be learned, subject to Memory settings"
+      : "Learn preferences while this Bot is private, if allowed in Memory settings"}</label>` : ""}
     ${bot ? "</details>" : '<p class="muted">Add people and Bots after creating the group.</p>'}
     <div class="panel-actions"><button type="submit" class="primary">${bot ? "Create and chat" : "Create group"}</button></div></form>`);
   const form = $<HTMLFormElement>("#new-entry");
@@ -3359,7 +3361,8 @@ async function perform(button: HTMLButtonElement) {
       break;
     case "bot-settings": if (current?.kind === "bot") return (await loadSettingsModule()).botSettings(current.id, has("bot-memory"), has("bot-memory-capture"), overview.user,
       profileChanged, overview.bots, canOpenApps(), overview.groups, undefined, undefined, undefined,
-      has("private-chat-archive") && ownedBots().some(b => b.id === current.id) ? () => archivePrivateChat(current.id) : undefined); break;
+      has("private-chat-archive") && ownedBots().some(b => b.id === current.id) ? () => archivePrivateChat(current.id) : undefined,
+      has("scoped-group-memory")); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
     case "preview-artifact": return openArtifactPreview(id);
     case "copy-code": {

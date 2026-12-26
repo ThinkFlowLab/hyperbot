@@ -20,6 +20,7 @@ export type RuntimeStore = Omit<Store, keyof StorePorts | keyof TeamStorage | "a
 };
 
 export interface RuntimeStorePolicies {
+  scopedGroupMemory?: boolean;
   authorization?: AuthorizationPolicy;
   messageRouter?: MessageRouter;
   teamPlanner?: GroupTeamPlanner;

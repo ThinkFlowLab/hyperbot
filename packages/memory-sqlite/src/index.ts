@@ -1,4 +1,4 @@
-import { inAudience } from "@hyperbot/memory";
+import { inMemoryScope } from "@hyperbot/memory";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Memory, MemoryEdit, MemoryRevision, MemoryImportItem, MemoryImportResult, MemorySettings, MemorySource, MemoryVisibility } from "@hyperbot/contracts";
@@ -21,8 +21,11 @@ type MemoryRow = Omit<Memory, "tags" | "pinned" | "createdFrom" | "updatedFrom" 
 };
 const manual: MemorySource = { kind: "manual", userId: null, runId: null, actionId: null };
 const active = "m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)";
-const audienceFilter = `
-  AND (instr(first.source, '"groupId"') = 0 OR json_extract(first.source, '$.groupId') IS NULL OR (m.visibility = 'shared' AND json_extract(first.source, '$.groupId') IS ?))
+const audienceFilter = (scoped: boolean) => scoped ? `
+  AND json_extract(first.source, '$.groupId') IS ?
+  AND m.visibility = CASE WHEN json_extract(first.source, '$.groupId') IS NULL THEN 'private' ELSE 'shared' END` : `
+  AND (instr(first.source, '"groupId"') = 0 OR json_extract(first.source, '$.groupId') IS NULL OR (m.visibility = 'shared' AND json_extract(first.source, '$.groupId') IS ?))`;
+const currentFact = `
   AND (
     (m.version = 1 AND (instr(first.source, '"fact"') = 0 OR coalesce(json_extract(first.source, '$.fact.state'), 'current') = 'current'))
     OR (m.version > 1 AND coalesce(json_extract(last.source, '$.fact.state'), json_extract(first.source, '$.fact.state'), 'current') = 'current')
@@ -49,7 +52,10 @@ type StoredMemoryRow = Omit<StoredMemory, "tags" | "pinned" | "revisions" | "exp
 
 export class SqliteMemories implements PortableMemoryStore {
   readonly supportsScopedFacts = true;
-  constructor(private db: MemoryDatabase) {}
+  private readonly audienceFilter: string;
+  constructor(private db: MemoryDatabase, private scopedGroupMemory = false) {
+    this.audienceFilter = audienceFilter(scopedGroupMemory) + currentFact;
+  }
 
   listMemories(botId: string, limit = 500, visibility?: MemoryVisibility): Memory[] {
     return this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND ${active}
@@ -82,7 +88,7 @@ export class SqliteMemories implements PortableMemoryStore {
       JOIN memory_revisions first ON first.memory_id = m.id AND first.version = 1
       LEFT JOIN memory_revisions last ON m.version > 1 AND last.memory_id = m.id AND last.version = m.version
       WHERE m.bot_id = ? AND ${active} ${visibility ? "AND m.visibility = ?" : ""}
-      ${audienceFilter}
+      ${this.audienceFilter}
       LIMIT 1`, botId, new Date().toISOString(), ...(visibility ? [visibility] : []), groupId ?? null);
   }
 
@@ -110,7 +116,7 @@ export class SqliteMemories implements PortableMemoryStore {
     try {
       return this.db.all<MemoryRow>(`${select} JOIN memory_fts ON memory_fts.rowid = m.rowid
         WHERE memory_fts MATCH ? AND m.bot_id = ? AND ${active} ${visibility ? "AND m.visibility = ?" : ""}
-        ${audienceFilter}
+        ${this.audienceFilter}
         ORDER BY rank, m.rowid DESC LIMIT 256`, expression, botId, new Date().toISOString(), ...(visibility ? [visibility] : []), groupId ?? null);
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("memory_fts")) throw error;
@@ -121,7 +127,7 @@ export class SqliteMemories implements PortableMemoryStore {
   searchMemories(botId: string, query: string, visibility?: MemoryVisibility, groupId?: string | null): Memory[] {
     if (groupId) visibility = "shared";
     const rows = this.searchMemoryRows(botId, query, visibility, groupId);
-    if (!rows) return [...this.iterateMemories(botId, visibility)].filter(note => inAudience(note, groupId));
+    if (!rows) return [...this.iterateMemories(botId, visibility)].filter(note => inMemoryScope(note, groupId, this.scopedGroupMemory));
     return rows.map(decode);
   }
 
@@ -167,7 +173,7 @@ export class SqliteMemories implements PortableMemoryStore {
     const vis = groupId ? "shared" : visibility;
     const candidates = this.db.all<MemoryRow>(`${select} WHERE m.bot_id = ? AND ${active}
       ${vis ? "AND m.visibility = ?" : ""}
-      ${audienceFilter}
+      ${this.audienceFilter}
       ORDER BY m.pinned DESC, m.rowid DESC LIMIT ?`,
       botId, new Date().toISOString(), ...(vis ? [vis] : []), groupId ?? null, recentLimit).map(decode);
     if (candidates.length < recentLimit) return candidates;
@@ -186,7 +192,7 @@ export class SqliteMemories implements PortableMemoryStore {
       }
     } else {
       for (const entry of this.iterateMemories(botId, groupId ? "shared" : visibility)) {
-        if (!inAudience(entry, groupId) || seen.has(entry.text) || !matches(entry)) continue;
+        if (!inMemoryScope(entry, groupId, this.scopedGroupMemory) || seen.has(entry.text) || !matches(entry)) continue;
         seen.add(entry.text);
         candidates.push(entry);
         if (candidates.length >= recentLimit + 5) break;
@@ -273,7 +279,7 @@ export class SqliteMemories implements PortableMemoryStore {
         const recorder = previous?.botId ?? botId;
         const fresh = !(room && this.db.get("SELECT 1 FROM memory_capture_fingerprints WHERE digest = ?", digest))
           && fingerprint.run(recorder, digest).changes;
-        if (this.findMemories(botId, text).some(note => inAudience(note, groupId) && note.createdFrom.groupId === groupId)) continue;
+        if (this.findMemories(botId, text).some(note => inMemoryScope(note, groupId, this.scopedGroupMemory) && note.createdFrom.groupId === groupId)) continue;
         // Keep superseded digests reserved against delayed additions. Only a
         // newer, version-checked replacement of the same note can reuse one.
         if (!fresh && (!previous || !this.db.prepare(
