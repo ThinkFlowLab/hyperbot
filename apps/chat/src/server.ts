@@ -1,4 +1,4 @@
-import type { VaultInput, VaultRevision, ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
+import type { VaultInput, VaultRevision, ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, GroupSettingsEdit, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
 
@@ -47,6 +47,7 @@ export function createChatApp(options: LocalAppOptions & {
     "/gmail.js": [new URL("./ui/gmail.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/location.js": [new URL("./ui/location.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/memory-import.js": [new URL("./ui/memory-import.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/group-settings.js": [new URL("./ui/group-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/settings.js": [new URL("./ui/settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/automation-settings.js": [new URL("./ui/automation-settings.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/message-actions.js": [new URL("./ui/message-actions.js", import.meta.url), "text/javascript; charset=utf-8"],
@@ -285,6 +286,25 @@ export function createChatApp(options: LocalAppOptions & {
     stream(request, reply, (cursor, signal) => request.localClient.conversationEvents(request.params.id, cursor, signal)));
 
   app.post<{ Body: { name: string } }>("/api/groups", ({ body, localClient: client }) => client.createGroup(body.name));
+  app.get<Id>("/api/groups/:id/settings", ({ params, localClient }, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return localClient.groupSettings(params.id);
+  });
+  app.patch<WithBody<GroupSettingsEdit>>("/api/groups/:id/settings",
+    ({ params, body, localClient }) => localClient.updateGroupSettings(params.id, body));
+  app.get<Id>("/api/groups/:id/decisions", ({ params, localClient }, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return localClient.listGroupDecisions(params.id);
+  });
+  app.delete<{ Params: { id: string; decisionId: string }; Querystring: { expectedVersion?: string } }>(
+    "/api/groups/:id/decisions/:decisionId", async ({ params, query, localClient }, reply) => {
+      const expected = query.expectedVersion;
+      if (typeof expected !== "string" || !/^[1-9]\d*$/.test(expected) || !Number.isSafeInteger(Number(expected))) {
+        return reply.code(400).send({ error: "invalid_memory" });
+      }
+      await localClient.deleteGroupDecision(params.id, params.decisionId, Number(expected));
+      return reply.code(204).send();
+    });
   app.delete<Id>("/api/groups/:id", ({ params, localClient }) => localClient.deleteGroup(params.id));
   if (groupDirectory) app.get<Id>("/api/groups/:id/candidates", async ({ params, localClient: client }, reply) => {
     const [user, groups] = await Promise.all([client.currentUser(), client.listGroups()]);
@@ -319,7 +339,7 @@ export function createChatApp(options: LocalAppOptions & {
     ({ params, body: { key, ...message }, localClient: client }, reply) => validKey(key) ? client.postGroupMessage(params.id, message, key)
       : reply.code(400).send({ error: "invalid_message_key" }));
   app.get<Cursor>("/api/groups/:id/events", (request, reply) =>
-    stream(request, reply, (cursor, signal) => request.localClient.groupEvents(request.params.id, cursor, signal, { includeMembers: true, includeDeliveries: true })));
+    stream(request, reply, (cursor, signal) => request.localClient.groupEvents(request.params.id, cursor, signal, { includeMembers: true, includeDeliveries: true, includeSettings: true })));
 
   mountActions(app);
   mountEventMultiplexer(app, (request, channel) => {
@@ -336,7 +356,7 @@ export function createChatApp(options: LocalAppOptions & {
       let id: string;
       try { id = decodeURIComponent(group[1]); } catch { return undefined; }
       return resourceId(id)
-        ? (cursor, signal) => request.localClient.groupEvents(id, cursor, signal, { includeMembers: true, includeDeliveries: true })
+        ? (cursor, signal) => request.localClient.groupEvents(id, cursor, signal, { includeMembers: true, includeDeliveries: true, includeSettings: true })
         : undefined;
     }
     return undefined;

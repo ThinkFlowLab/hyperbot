@@ -42,6 +42,7 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 | Runs | `GET/POST /v1/runs`, `GET /v1/runs/:id/summary`, `POST /v1/runs/:id/cancel` | `createRun`, `runSummary`, `cancelRun` |
 | Private specialists | `GET /v1/runs/:id/summary`, existing child run endpoints | `listSubagents`, `waitForRun`, `steerRun`, `cancelRun` |
 | Memory | `GET/POST /v1/bots/:id/memories`, `PATCH /v1/bots/:id/memories/:memoryId` | `addMemory`, `listMemories`, `updateMemory`, `memoryHistory`, `deleteMemory` |
+| Group settings | `GET`, `PATCH /v1/groups/:id/settings` | `groupSettings`, `updateGroupSettings` |
 | Group decisions | `GET /v1/groups/:id/decisions`, `DELETE /v1/groups/:id/decisions/:decisionId?expectedVersion=N` | `listGroupDecisions`, `deleteGroupDecision` |
 | Temporary private memory | `POST /v1/bots/:id/memories/expiring` | `addExpiringMemory` |
 | Owner memory import | `POST /v1/bots/:id/memories/import` | `importMemories` |
@@ -713,6 +714,21 @@ response can still report `pending`. If the destination is unavailable
 (409) or the file cannot be verified (503), restore access or the original
 file before retrying. Other group members cannot inspect or retry the
 owner's deliveries. This API covers local group publication only.
+
+## Group settings
+
+With the `group-settings` capability, current members with the groups scope can
+read settings. Only the group owner can patch them. Supply a trimmed, nonempty
+`name` (up to 100 characters), a boolean `learningEnabled`, or both. Renaming
+keeps the group ID, history, membership and files. Initial chat pages include
+`groupName`. Subscribe with `settings=1` (SDK option `includeSettings: true`) to
+receive `group.settings.changed` events with the name and available learning setting.
+
+The learning switch appears only when group capture is available. Disabling it
+cancels pending extraction for this group and keeps existing decisions. Resuming
+applies to new turns and respects each Bot's and owner's memory preferences.
+Without group capture, a learning edit returns 503 and any accompanying rename
+is ignored. Invalid edits return 400 and unauthorized requests return 404.
 
 ## Group decisions
 

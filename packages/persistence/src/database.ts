@@ -402,3 +402,15 @@ export function migrateProjectSessions(db: Sqlite): void {
     });
   } finally { db.exec("PRAGMA foreign_keys = ON"); }
 }
+
+export function migrateGroupSettings(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS group_settings (
+      group_id TEXT PRIMARY KEY NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      original_name TEXT NOT NULL,
+      learning_enabled INTEGER NOT NULL DEFAULT 1 CHECK(learning_enabled IN (0, 1)),
+      resume_after INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    PRAGMA user_version = 93;
+  `));
+}
