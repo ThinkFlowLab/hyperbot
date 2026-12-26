@@ -1,4 +1,4 @@
-export type RowCommand = { label: string; run: () => void };
+export type RowCommand = { label: string; run: () => void; danger?: boolean; separatorBefore?: boolean };
 let menu: HTMLElement | undefined;
 let trigger: HTMLButtonElement | undefined;
 
@@ -46,10 +46,18 @@ export function showNavigationMenu(source: HTMLButtonElement, commands: RowComma
     const more = source.classList.contains("nav-more") && replacement?.closest(".nav-row")?.querySelector<HTMLElement>(".nav-more");
     (source.isConnected ? source : more || replacement)?.focus({ preventScroll: true });
   }
-  const items = commands.map(({ label, run }) => {
+  const items = commands.map(({ label, run, danger, separatorBefore }, index) => {
+    const prev = commands[index - 1];
+    if (separatorBefore || (danger && prev && !prev.danger)) {
+      const sep = document.createElement("hr");
+      sep.className = "nav-menu-sep";
+      sep.setAttribute("role", "separator");
+      panel.append(sep);
+    }
     const item = document.createElement("button");
     item.type = "button";
     item.setAttribute("role", "menuitem");
+    if (danger) item.className = "danger";
     item.tabIndex = -1;
     item.textContent = label;
     item.onclick = () => { close(); run(); };

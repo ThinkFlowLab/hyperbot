@@ -77,8 +77,11 @@ test("a human owner can save, reassign, rotate and remove a login without readin
   assert.equal(await page.locator('#sheet input[type=password]').evaluateAll(inputs => inputs.every(v => !v.value)), true);
   assert.doesNotMatch(JSON.stringify([await Promise.all(responses), await page.content(),
     await page.evaluate(() => [localStorage, sessionStorage])]), /(?:saved|hidden|rotated)-fixture/);
-  page.once("dialog", dialog => dialog.accept());
   await button("Delete login").click();
+  const confirm = page.locator("#confirm-dialog");
+  await confirm.waitFor();
+  await confirm.locator("[data-confirm]").click();
+  await confirm.waitFor({ state: "hidden" });
   await entry.waitFor({ state: "detached" });
   assert.deepEqual(await client.listVaultEntries(), []);
   await page.getByLabel("Username (optional)").fill("dismissed-username");

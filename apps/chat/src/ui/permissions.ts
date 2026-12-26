@@ -1,3 +1,4 @@
+import { confirmDialog } from "./confirm.js";
 import type { Bot, BotPermissions } from "@hyperbot/contracts";
 import { $, api, choiceOptions, controls, h, noticeError, segment } from "@hyperbot/local-app/view";
 
@@ -66,8 +67,8 @@ export function permissions(bots: Bot[]) {
         catch (error) { if (active()) noticeError(error); }
         finally { select.disabled = list.inert = false; }
       };
-      $("button", section).onclick = () => {
-        if (manual && !window.confirm("Review eligible calls automatically for this Bot?")) return;
+      $("button", section).onclick = async () => {
+        if (manual && !(await confirmDialog({ title: "Use auto-review", body: "Review eligible calls automatically for this Bot?", confirmLabel: "Use auto-review" }))) return;
         return change(() => api(path, { mode: manual ? "auto_review" : "manual" }, "PUT"));
       };
       for (const rule of policy.rules) {
@@ -96,7 +97,7 @@ export function permissions(bots: Bot[]) {
         button.setAttribute("aria-label", "Revoke " + name);
         item.append(button);
         button.onclick = async () => {
-          if (!window.confirm("Revoke " + name + " for " + select.selectedOptions[0]!.text + "?")) return;
+          if (!(await confirmDialog({ title: "Revoke permission", body: "Revoke " + name + " for " + select.selectedOptions[0]!.text + "?", confirmLabel: "Revoke", danger: true }))) return;
           select.disabled = list.inert = true;
           try { await revoke(); if (active()) await refresh(); }
           catch (error) { if (active()) noticeError(error); }

@@ -16,6 +16,7 @@ function checkStyles(sheet) {
     assert.fail(`chat.css ${label} exceeds ${max} on lines ${lines.join(", ")}`);
   }
   limit(/#[a-f\d]{3,8}\b/gi, 0, "hex color");
+  limit(/\brgba?\s*\(/gi, 0, "hardcoded rgb color");
   limit(/z-index\s*:\s*-?\d+/gi, 0, "numeric z-index");
   limit(/dialog[^{}]*?#notice\b/g, 1, "dialog notice");
 }
@@ -45,7 +46,7 @@ test("Chat styles, dialog carrier and composer slots stay within the recorded ba
   for (const file of ui) checkUI(file, read("src/ui/" + file));
   const html = read("public/index.html");
   assert.equal(html.match(/id="notice"/g)?.length, 1);
-  assert.deepEqual([...html.matchAll(/<dialog id="([^"]+)"/g)].map(m => m[1]), ["sheet", "artifact-preview", "desktop"]);
+  assert.deepEqual([...html.matchAll(/<dialog id="([^"]+)"/g)].map(m => m[1]), ["sheet", "confirm-dialog", "artifact-preview", "desktop"]);
 });
 
 test("style guards reject accidental overrides and extra composer content", () => {
@@ -66,8 +67,10 @@ for (const theme of ["light", "dark"]) test(`Chat text and control pairs meet WC
     return rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i]
       * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), 0);
   }
-  for (const [bg, text] of [["accent", "accent-ink"], ["user", "user-text"], ["bubble", "nav-text"],
-    ["canvas", "muted"], ["soft", "ink"], ...["ok", "pending", "danger"].map(k => ["status-" + k, k + "-ink"])]) {
+  for (const [bg, text] of [["accent", "accent-ink"], ["user", "user-text"], ["user-hover", "user-text"], ["bubble", "nav-text"],
+    ["canvas", "muted"], ["canvas", "focus"], ["canvas", "status-working"], ["canvas", "status-online"], ["canvas", "status-offline"],
+    ["canvas", "trace-worker"], ["canvas", "trace-compact"], ["canvas", "trace-opening"], ["canvas", "trace-steer"],
+    ["soft", "ink"], ...["ok", "pending", "danger"].map(k => ["status-" + k, k + "-ink"])]) {
     const a = luminance(bg), b = luminance(text);
     assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, bg + " / " + text);
   }
