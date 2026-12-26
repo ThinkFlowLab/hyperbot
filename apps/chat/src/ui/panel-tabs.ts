@@ -1,9 +1,10 @@
+import { navIcon } from "./navigation.js";
 import { h } from "@hyperbot/local-app/view";
 
-export function panelTabBar(label: string, tabs: { id: string; label: string }[]) {
+export function panelTabBar(label: string, tabs: { id: string; label: string; iconPath?: string }[]) {
   return `<div class="panel-tabs" role="tablist" aria-label="${h(label)}" ${tabs.length < 2 ? "hidden" : ""}>
-    ${tabs.map(({ id, label }) => `<button type="button" id="${h(id)}-tab" role="tab"
-      aria-controls="${h(id)}" aria-selected="false" tabindex="-1">${h(label)}</button>`).join("")}
+    ${tabs.map(({ id, label, iconPath }) => `<button type="button" id="${h(id)}-tab" role="tab"
+      aria-controls="${h(id)}" aria-selected="false" tabindex="-1">${iconPath ? navIcon(h(iconPath)) : ""}${h(label)}</button>`).join("")}
   </div>`;
 }
 

@@ -22,30 +22,10 @@ const english: Record<Role, OnboardingOption> = {
   sources: { label: "Compare options", message: "Help me compare options and recommend one, explaining the trade-offs." },
 };
 
-const chinese: Record<Role, OnboardingOption> = {
-  github: { label: "整理我的 GitHub 仓库", message: "帮我整理 GitHub 仓库：总结需要关注的 issue 和 pull request，并建议先处理哪些。" },
-  testing: { label: "规划和检查测试", message: "做我的测试助手，帮我规划测试用例、检查结果并找出覆盖缺口。" },
-  research: { label: "调研一个主题", message: "做我的研究伙伴，帮我调研一个主题、比较资料来源并总结证据。" },
-  writing: { label: "改进我的文字", message: "做我的写作教练，帮我起草和润色文字，同时保留我的风格。" },
-  meetings: { label: "把会议记录变成行动项", message: "帮我把会议记录整理成决定、待解决问题和下一步行动，并注明负责人。" },
-  planning: { label: "规划一项任务", message: "帮我规划一项任务：把目标拆成步骤，并指出缺少的信息。" },
-  everyday: { label: "处理日常事务", message: "做我的日常助手，帮我整理待办、起草回复和比较选项。" },
-  sources: { label: "比较不同选项", message: "帮我比较几个选项并推荐一个，说明各自的利弊。" },
+export const onboardingCopy: OnboardingCopy = {
+  greeting: (owner, bot) => `Hi${owner ? " " + owner : ""}! I'm ${bot}. How can I help?`,
+  prompt: "Choose a starting point", somethingElse: "Something else", placeholder: "Describe your task", send: "Send",
 };
-
-export function isChineseLocale(locale: string | undefined) {
-  return /^zh\b/i.test(locale ?? "");
-}
-
-export function onboardingCopy(locale: string | undefined): OnboardingCopy {
-  return isChineseLocale(locale) ? {
-    greeting: (owner, bot) => `${owner ? owner + "，" : ""}你好！我是 ${bot}。你希望我主要帮你做些什么？选一个方向，或者直接告诉我。`,
-    prompt: "选择一个开始方式", somethingElse: "其他", placeholder: "说说你希望我怎么帮你", send: "发送",
-  } : {
-    greeting: (owner, bot) => `Hi${owner ? " " + owner : ""}! I'm ${bot}. What would you like me to help you with? Pick a starting point, or tell me in your own words.`,
-    prompt: "Choose how to get started", somethingElse: "Something else", placeholder: "Describe how you'd like me to help", send: "Send",
-  };
-}
 
 const keywords: [Role, RegExp][] = [
   ["testing", /\b(test|tests|testing|qa)\b|测试|质量/iu],
@@ -55,7 +35,7 @@ const keywords: [Role, RegExp][] = [
 ];
 
 /** Picks 3–4 deterministic suggestions from connected apps, the Bot name and general defaults. */
-export function onboardingOptions(botName: string, connectedApps: readonly string[], locale: string | undefined): OnboardingOption[] {
+export function onboardingOptions(botName: string, connectedApps: readonly string[]): OnboardingOption[] {
   const roles: Role[] = [];
   const add = (role: Role) => { if (!roles.includes(role) && roles.length < 4) roles.push(role); };
   if (connectedApps.some((app) => app.toLowerCase() === "github")) add("github");
@@ -64,8 +44,7 @@ export function onboardingOptions(botName: string, connectedApps: readonly strin
     if (roles.length >= 3) break;
     add(role);
   }
-  const table = isChineseLocale(locale) ? chinese : english;
-  return roles.map((role) => table[role]);
+  return roles.map((role) => english[role]);
 }
 
 /** True for an owned Bot that still has the creation default and no conversation history yet. */

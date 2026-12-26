@@ -34,7 +34,9 @@ export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLin
       ${inspect ? `<button type="button" data-cmd="permissions" aria-label="Permissions">
         ${navIcon("M12 2l8 3v6q0 7-8 11Q4 18 4 11V5z M8 12l3 3 5-6")}
         <span class="full-label">Permissions</span><span class="short-label" aria-hidden="true">Access</span></button>` : ""}
-      ${logins ? '<button data-cmd="vault-logins" type="button">Website logins</button>' : ""}
+      ${logins ? `<button data-cmd="vault-logins" type="button" aria-label="Website logins">
+        ${navIcon("M6 10V8a6 6 0 0 1 12 0v2 M4 10h16v11H4z M12 14v3")}
+        <span class="full-label">Website logins</span><span class="short-label" aria-hidden="true">Logins</span></button>` : ""}
       ${navigationLinks(enabled)}
     </nav>
     <div class="sheet-body">
@@ -45,9 +47,9 @@ export function preferences(user: LocalUser, admin: boolean, enabled: EnabledLin
             ${label.toLowerCase() === theme ? "checked" : ""}>
           <span aria-hidden="true"></span>${label}</label>`).join("")}
       </fieldset>
-      <label>Send messages with<select name="shortcut">
+      <div class="shortcut-preference"><label>Send messages with<select name="shortcut">
         <option value="enter">Enter</option><option value="modifier">Ctrl / ⌘ + Enter</option></select></label>
-      <p class="muted" role="status">Saved on this browser. Shift + Enter always adds a line.</p>
+      <p class="muted" role="status">Shift + Enter adds a new line. Settings save on this browser.</p></div>
     </div></div>`);
   const view = $(".preferences", dialog);
   if (admin) void import("./workspace.js").then(({ workspacePanel }) => { if (dialog.open) workspacePanel(dialog, $("nav", view), user.id); });

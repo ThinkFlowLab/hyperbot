@@ -17,7 +17,7 @@ const FILTERS: { id: TrajectoryFilterId; label: string; test: (run: TrajectoryRu
   { id: "subagents", label: "Subagents", test: (run) => run.subagentCount > 0 || run.parentRunId !== null },
 ];
 
-const numFmt = new Intl.NumberFormat();
+const numFmt = new Intl.NumberFormat("en-US");
 
 // ttftMs is measured from the run starting until its first visible reply, so it includes
 // model turns, tool calls and waits for the user; it is not the model's time to first token.

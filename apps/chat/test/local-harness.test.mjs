@@ -96,7 +96,7 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   await connections.uncheck();
   await settings.getByRole("tab", { name: "Memory" }).click();
   assert.ok(await settings.getByLabel("Use saved memories").isChecked());
-  assert.equal(await settings.getByLabel("Learn preferences from my private chats").isChecked(), false);
+  assert.equal(await settings.getByLabel("Learn from private chats").isChecked(), false);
   await settings.getByText("+ Add memory").click();
   await settings.getByLabel("New memory").fill("Orchid notes");
   await settings.getByLabel("Pin as a preference").check();
@@ -135,6 +135,7 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.getByRole("tab", { name: "Memory" }).click();
   await settings.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog", { name: "Delete memory" }).getByRole("button", { name: "Delete", exact: true }).click();
   await settings.getByText("No saved memories yet.").waitFor();
   assert.deepEqual(await client.listMemories(bot.id), []);
   await settings.getByText("+ Add memory").click();
