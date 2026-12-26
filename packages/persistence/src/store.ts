@@ -2277,7 +2277,7 @@ export class Store implements MemoryStore {
   }
 
   private collectiveSpeakers(run: RunRecord, members: { id: string; name: string }[]): string[] {
-    return this.agentState.collectiveTurn(run) ? this.eligibleRoomPeers(run, members) : [];
+    return this.agentState.roomMode(run) === "all" ? this.eligibleRoomPeers(run, members) : [];
   }
 
   private eligibleRoomPeers(run: RunRecord, members: { id: string; name: string }[]): string[] {
@@ -2415,6 +2415,8 @@ export class Store implements MemoryStore {
   completeDelegation(id: string, callId: string, delegation: Delegation): boolean {
     return this.db.transaction(() => {
       const run = this.runRecord(id);
+      // Keep the tool inventory stable across pauses, but enforce the decision at commit.
+      if (run && this.agentState.roomMode(run) === "direct") return false;
       const requiredSpeaker = run && this.speakerFor(run);
       const targets = run && this.handoffTargets(id);
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
@@ -2650,7 +2652,8 @@ export class Store implements MemoryStore {
 
   private unconfirmedReply(run: RunRecord, text: string): boolean {
     return !!run.groupId && !run.parentRunId && !run.childRunId && !run.handoffBotId
-      && unconfirmedHandoff(text) && this.automaticTeam(run.groupId)?.homeId === run.botId;
+      && this.automaticTeam(run.groupId)?.homeId === run.botId
+      && (this.agentState.roomMode(run) === "delegate" || unconfirmedHandoff(text));
   }
 
   private speakerFor(run: RunRecord): string | undefined {

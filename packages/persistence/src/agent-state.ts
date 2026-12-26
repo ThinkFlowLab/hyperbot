@@ -48,11 +48,11 @@ export class AgentState {
     return true;
   }
 
-  collectiveTurn(run: Pick<ClaimedRun, "id" | "attempt" | "botId">): boolean {
+  roomMode(run: Pick<ClaimedRun, "id" | "attempt" | "botId">): unknown {
     const key = `pa:${run.botId}:${this.sessionId(run)}:hyperbot_room`;
     const row = this.db.get<{ value: string }>("SELECT value FROM agent_windows WHERE run_id = ? AND attempt = ? AND key = ?",
       run.id, run.attempt ?? 0, key);
-    return !!row && value(readSnapshot(row.value), "data") === "all";
+    return row && value(readSnapshot(row.value), "data");
   }
 
   completedReply(run: Pick<ClaimedRun, "id" | "groupId">, executionId: string): string | undefined {

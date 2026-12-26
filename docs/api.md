@@ -378,7 +378,23 @@ can use `POST /v1/groups/automatic` with `{ name, homeBotId }` and a required
 `Idempotency-Key`. Replay returns the same group. Changing name or Home with
 the same key returns 409. This requires tool continuation, group chat, handoff and bot creation.
 The owner and Home are the only initial members. Mention Home on each message.
-Home can answer directly or choose a specialist by comparing the available roles.
+For human turns with automatic delegation enabled, the native Worker uses
+one optional metered model decision before answering. It sees the current
+request and up to six short public messages. It has no tools and cannot
+choose a recipient. It should answer simple requests and status questions
+directly, respect opt-outs, and delegate independent reviews, complex
+multi-stage work and specialist follow-ups. This is a model judgment.
+An unavailable budget, an eight-second timeout, an invalid decision or a
+request over 8,000 characters defaults to direct handling.
+
+The decision belongs to one run attempt and survives tool pauses. A direct
+decision hides team tools and blocks a handoff at commit. A delegation
+decision exposes only the native `delegate` tool for the assignment. A
+plain answer in its place fails with `handoff_invalid`. The coordinator
+uses the eligible roster and sends an inline role when necessary. The host
+still checks the grant, assignment and recipient inside the transaction.
+
+Other runtimes can answer directly or choose a specialist by comparing the available roles.
 The model can use `search_bots` to rank the eligible roster and `ensure_bot` to
 resolve a proposed role. It can also pass a role inline to `delegate` with
 `bot_id=new`. Only an accepted handoff commits a new Bot. Managed roles

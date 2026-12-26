@@ -39,6 +39,7 @@ from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail,
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
 from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
+from persistent_group import automatic_coordinator, work_route, WORK_VOICE
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
@@ -78,18 +79,22 @@ class PersistentControl:
 class HostToolGate(BaseInterruptRail):
     interrupt_kind = InterruptKind.CONFIRM
 
-    def __init__(self, names, results, window, accepts_images, read_names, public_round=False):
+    def __init__(self, names, results, window, accepts_images, read_names, room_mode=None):
         super().__init__(tool_names=names)
         self.interrupt_owner = HOST_GATE
         self.results = results
         self.window = window
         self.accepts_images = accepts_images
         self.read_names = read_names
-        self.public_round = public_round
+        self.room_mode = room_mode
 
     async def before_model_call(self, ctx):
         # A silent transfer would consume the first public turn and cancel the round.
-        if self.public_round and ctx.inputs.tools:
+        if self.room_mode == "direct" and ctx.inputs.tools:
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in ("search_bots", "ensure_bot", "delegate")]
+        elif self.room_mode == "delegate" and ctx.inputs.tools:
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name == "delegate"]
+        elif self.room_mode == "all" and ctx.inputs.tools:
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
         if self.read_names and ctx.inputs.messages:
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
@@ -766,7 +771,12 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
                     context.system_prompt_addendum = ROOM_VOICE
-                    if (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
+                    if not request.triggerSource and automatic_coordinator(request):
+                        mode = await work_route(request, snapshot, spec.model, host)
+                        await window.set(room_key, mode)
+                        context.extras[HOST_GATE] += (mode,)
+                        context.system_prompt_addendum = WORK_VOICE[mode]
+                    elif (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
                             and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
                                     for t in request.tools)):
                         choice = await room_choice(snapshot, spec.model, host, request.bot.name)
@@ -776,7 +786,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         if joint:
                             await window.set(room_key, "all")
                             if not request.inputArtifacts:
-                                context.extras[HOST_GATE] += (True,)
+                                context.extras[HOST_GATE] += ("all",)
                         context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
                     if not request.triggerSource:
                         group.assigned_message_id = source.message_id
@@ -814,8 +824,13 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                                 attachment_refs=tuple(item.id for item in request.inputArtifacts))
             events = execute_persistent_request(spec, context, task)
         else:
-            if group is not None and not request.inputArtifacts and await window.get(room_key) == "all":
-                context.extras[HOST_GATE] += (True,)
+            if group is not None:
+                mode = await window.get(room_key)
+                if mode in WORK_VOICE and automatic_coordinator(request):
+                    context.extras[HOST_GATE] += (mode,)
+                    context.system_prompt_addendum = WORK_VOICE[mode]
+                elif mode == "all" and not request.inputArtifacts:
+                    context.extras[HOST_GATE] += ("all",)
             events = resume_persistent_request(spec, context, confirmation)
         control.context = context
         candidates = {}
