@@ -1,6 +1,8 @@
-import { rmSync } from "node:fs";
-import type { ToolDefinition } from "@hyperbot/contracts";
-import { toolServices, type ScopedToolProvider } from "@hyperbot/core";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, rmSync } from "node:fs";
+import { basename, isAbsolute, resolve, sep } from "node:path";
+import type { ArtifactMediaType, ToolDefinition } from "@hyperbot/contracts";
+import { maxDownloadedArtifactBytes, toolServices, type ScopedToolProvider, type ToolResult } from "@hyperbot/core";
+import { imageMediaType } from "@hyperbot/persistence/artifact-media";
 import { type HyperbotPlugin } from "@hyperbot/runtime";
 import { defaultLocalWorkspace, runLocalBash, type LocalBashMode } from "./local.js";
 
@@ -11,12 +13,21 @@ const networkHint = "Outbound networking is disabled. PATH=/usr/bin:/bin. HOME a
   + "Do not probe for them. Use web_search or fetch_webpage for public data, or a granted connected-app tool. "
   + "If no tool supports the action, explain the missing permission.";
 
+const scratchHint = " Files written in this workspace are scratch files: they are not attached to the conversation"
+  + " and the user cannot download them. When the user asks for a downloadable text, Markdown, HTML or CSV file,"
+  + " deliver it with save_text_artifact instead of only writing it here. When the user asks for a downloadable"
+  + " binary file (for example .xlsx, .zip or .pdf) that you created here, call export_local_file with its relative"
+  + " path. Say a file is downloadable or delivered only after save_text_artifact, export_local_file or another"
+  + " file tool confirms it. If no export tool is available or the export fails, say that the downloadable file"
+  + " was not delivered.";
+
 const localBash = {
   name: "local_bash",
   version: "1",
   effect: "read",
   description:
-    "Run offline Bash in an isolated workspace. Files persist across calls within this run. Prefer sandbox_bash when available. " + networkHint,
+    "Run offline Bash in an isolated workspace. Files persist across calls within this run. Prefer sandbox_bash when available."
+    + scratchHint + " " + networkHint,
   parameters: {
     type: "object",
     additionalProperties: false,
@@ -32,6 +43,98 @@ const localBash = {
     },
   },
 } satisfies ToolDefinition;
+
+const exportLocalFile = {
+  name: "export_local_file",
+  version: "1",
+  effect: "write",
+  description:
+    "Attach a regular file created in this run's local_bash workspace to the conversation as a downloadable file. "
+    + "Pass its path relative to that workspace, for example report.xlsx. Use this for binary files such as .xlsx, "
+    + ".zip or .pdf, or for text files not delivered with save_text_artifact, when the user asked for a downloadable file. "
+    + "Delivery requires user approval. A file in the local_bash workspace is not downloadable until this tool returns "
+    + "an artifact ID; say it was delivered only after that confirmation.",
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    required: ["path"],
+    properties: {
+      path: {
+        type: "string", minLength: 1, maxLength: 512,
+        description: "Path of the file relative to the local_bash workspace. Absolute paths and parent traversal are rejected.",
+      },
+      name: {
+        type: "string", minLength: 1, maxLength: 120,
+        description: "Optional download filename without directories. Defaults to the file's own name.",
+      },
+    },
+  },
+} satisfies ToolDefinition;
+
+function exportFailure(status: string, next: string): ToolResult {
+  return { content: JSON.stringify({ status, delivered: false, next }) };
+}
+
+const inside = (root: string, path: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+
+/** Read a regular file inside the workspace without following a final symlink or escaping through a directory link. */
+function readWorkspaceFile(root: string, relative: string): { bytes: Buffer } | { status: string; next: string } {
+  if (isAbsolute(relative) || relative.includes("\0") || relative.split(/[\\/]/).includes("..")) {
+    return { status: "invalid_path", next: "Pass a relative path inside the local_bash workspace, without '..' segments." };
+  }
+  let workspace: string;
+  try { workspace = realpathSync(root); } catch {
+    return { status: "file_unavailable", next: "No local_bash workspace exists for this run yet. Create the file with local_bash first." };
+  }
+  const target = resolve(workspace, relative);
+  let fd: number | undefined;
+  try {
+    const link = lstatSync(target);
+    if (link.isSymbolicLink() || !link.isFile()) {
+      return { status: "not_regular_file", next: "Export a regular file, not a directory, symlink or special file." };
+    }
+    if (!inside(workspace, realpathSync(target))) {
+      return { status: "invalid_path", next: "Pass a path that stays inside the local_bash workspace." };
+    }
+    fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.ino !== link.ino || stat.dev !== link.dev) {
+      return { status: "not_regular_file", next: "Export a regular file, not a directory, symlink or special file." };
+    }
+    if (!inside(workspace, realpathSync(target))) {
+      return { status: "invalid_path", next: "Pass a path that stays inside the local_bash workspace." };
+    }
+    if (stat.size > maxDownloadedArtifactBytes) {
+      return { status: "file_too_large", next: `Export files up to ${maxDownloadedArtifactBytes} bytes. Create a smaller file.` };
+    }
+    const bytes = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (read === 0) break;
+      offset += read;
+    }
+    return { bytes: bytes.subarray(0, offset) };
+  } catch {
+    return { status: "file_unavailable", next: "Check the relative path with local_bash (for example ls) and export an existing regular file." };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function exportMediaType(name: string, bytes: Buffer): ArtifactMediaType {
+  const image = imageMediaType(bytes);
+  if (image) return image;
+  if (bytes.byteLength <= 100_000 && /\.(txt|md|markdown|csv|tsv|json|log)$/i.test(name)) {
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      return /\.(md|markdown)$/i.test(name) ? "text/markdown" : "text/plain";
+    } catch { /* Serve non-UTF-8 files as byte downloads. */ }
+  }
+  return "application/octet-stream";
+}
+
+const validDownloadName = (name: string) => !!name && name.length <= 120 && !/[/\\\x00-\x1f\x7f]/.test(name);
 
 /** Host Bash under DSH OS confinement. Offered like Docker sandbox read tools when local-tools are enabled. */
 export function localBashToolsPlugin(options: {
@@ -53,9 +156,33 @@ export function localBashToolsPlugin(options: {
       const provider: ScopedToolProvider = {
         implementation: { id: "dsh-local-bash", version: "1" },
         timeoutMs: () => 75_000,
-        definitions: () => [{ definition: localBash, binding: "local_bash" }],
-        async execute(_tool, parameters, { signal, runId }) {
+        definitions: () => [
+          { definition: localBash, binding: "local_bash" },
+          { definition: exportLocalFile, binding: "export_local_file" },
+        ],
+        async execute(tool, parameters, { signal, runId }) {
           signal.throwIfAborted();
+          if (tool.definition.name === exportLocalFile.name) {
+            if (typeof parameters.path !== "string" || !parameters.path) {
+              return exportFailure("invalid_request", "Supply the relative path of a file in the local_bash workspace.");
+            }
+            const name = typeof parameters.name === "string" ? parameters.name.trim() : basename(parameters.path);
+            if (!validDownloadName(name)) {
+              return exportFailure("invalid_name", "Use a download filename of 1–120 characters without directories.");
+            }
+            const workspaceRoot = configured || scratch.get(runId);
+            if (!workspaceRoot) {
+              return exportFailure("file_unavailable", "No local_bash workspace exists for this run yet. Create the file with local_bash first.");
+            }
+            const file = readWorkspaceFile(workspaceRoot, parameters.path);
+            if (!("bytes" in file)) return exportFailure(file.status, file.next);
+            signal.throwIfAborted();
+            return {
+              content: JSON.stringify({ status: "exported", delivered: true, name, size_bytes: file.bytes.byteLength,
+                note: "The file is attached to this conversation as a downloadable artifact." }),
+              artifact: { name, mediaType: exportMediaType(name, file.bytes), bytes: file.bytes },
+            };
+          }
           const mode = parameters.mode === undefined ? "workspace-write" : parameters.mode;
           if (typeof mode !== "string" || !modes.has(mode as LocalBashMode)) {
             return {
@@ -93,7 +220,7 @@ export function localBashToolsPlugin(options: {
   };
 }
 
-export { localBash as localBashToolDefinition };
+export { localBash as localBashToolDefinition, exportLocalFile as exportLocalFileToolDefinition };
 
 // Budget the escaped envelope in bytes, including truncation metadata. Keep
 // both channels useful when a verbose command also emits diagnostics.

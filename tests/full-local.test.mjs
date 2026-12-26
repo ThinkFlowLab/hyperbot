@@ -34,7 +34,7 @@ test("full-local profile offers local_bash without a Docker sandbox image", asyn
   t.after(() => host.close());
   const local = host.collect(toolServices.scoped).find(({ owner }) => owner.id === "local-bash-tools");
   assert.ok(local, "local_bash plugin should load without Docker");
-  assert.deepEqual(local.value.definitions({}).map(({ definition }) => definition.name), ["local_bash"]);
+  assert.deepEqual(local.value.definitions({}).map(({ definition }) => definition.name), ["local_bash", "export_local_file"]);
 });
 
 test("the full-local profile loads the bundled extension module", async () => {
