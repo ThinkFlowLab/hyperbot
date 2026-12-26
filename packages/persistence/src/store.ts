@@ -2437,7 +2437,9 @@ export class Store implements MemoryStore {
           : targets?.bots.some(({ id: targetId }) => targetId === recipient));
       const allowedFiles = available ? new Set([...this.tools.artifacts(id, true), ...this.authorizedInputArtifacts(id)].map(({ id }) => id)) : new Set<string>();
       if (!run?.groupId || !available || delegation.artifactIds.some((file) => !allowedFiles.has(file))) {
-        this.tools.finishCall(callId, "failed", "Delegation target or selected artifact is unavailable to this task.");
+        this.tools.finishCall(callId, "failed", creating && !staged && !delegation.role
+          ? "No assignment was made. For bot_id=new supply role inline with name, description, instructions and capabilities. Keep the same project and task. Do not select an unrelated Bot."
+          : "Delegation target or selected artifact is unavailable to this task.");
         return false;
       }
       if (!this.db.get("SELECT 1 FROM tool_calls WHERE id = ? AND run_id = ? AND attempt = ? AND name = 'delegate'",

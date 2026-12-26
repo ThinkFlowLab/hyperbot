@@ -9,6 +9,7 @@ test("native automatic work decisions bind one real recipient, project and reply
   const role = { name: "Verifier", instructions: "Verify calculations.", description: "Independent verification", capabilities: ["checking"] };
   const judgments = [], answers = [], children = [];
   let decision, project, omitTool, recipient;
+  const corrections = [];
   const name = "routing-fixture";
   const model = await startFakeModel(t, (body, response) => {
     const system = body.messages.filter(m => m.role === "system").map(m => m.content).join(" ");
@@ -23,7 +24,7 @@ test("native automatic work decisions bind one real recipient, project and reply
     if (system.includes('"decision":"ignore|respond|intervene"')) {
       return reply(JSON.stringify({decision:"respond", effort:"quick", reason:"assigned"}));
     }
-    if (system.includes("Verify calculations.")) {
+    if (system.includes("Verify calculations.") || system.includes("Restore textiles.")) {
       children.push(body.messages);
       return reply("verified-" + project + "-" + children.length);
     }
@@ -31,6 +32,15 @@ test("native automatic work decisions bind one real recipient, project and reply
     if (omitTool || !tools.includes("delegate")) return reply("43");
     const args = { bot_id:recipient ?? "new", ...(!recipient && {role}), project,
       instruction:"Check totals", summary:"Check only this project", artifact_ids:[] };
+    if (project === "Textiles") {
+      const feedback = body.messages.filter(m => m.role === "tool").at(-1)?.content;
+      corrections.push(feedback);
+      if (!feedback) delete args.role;
+      else if (feedback.includes("role") && feedback.includes("capabilities")) {
+        args.role = { name:"Conservator", instructions:"Restore textiles.", description:"Textile care", capabilities:["weaving"] };
+        args.instruction = "Review the proposed textile repair";
+      } else return reply("Could not assign");
+    }
     return reply(null, { tool_calls:[{ id:randomUUID(), type:"function",
       function:{ name:"delegate", arguments:JSON.stringify(args) } }] });
   });
@@ -84,4 +94,13 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.doesNotMatch(JSON.stringify(children[2]), /verified-Beta-2/);
   await ask("Only report status, no further work", direct);
   assert.equal((await client.listBots()).length, 2);
+  const former = recipient;
+  recipient = undefined;
+  await ask("Independently review a silk repair", delegate, "Textiles");
+  assert.notEqual(recipient, former);
+  assert.equal(corrections.length, 2);
+  assert.equal(corrections[0], undefined);
+  assert.match(corrections[1], /role.*capabilities/);
+  assert.equal(children.length, 4);
+  assert.equal((await client.listBots()).length, 3);
 });

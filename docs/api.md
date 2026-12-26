@@ -397,7 +397,10 @@ still checks the grant, assignment and recipient inside the transaction.
 Other runtimes can answer directly or choose a specialist by comparing the available roles.
 The model can use `search_bots` to rank the eligible roster and `ensure_bot` to
 resolve a proposed role. It can also pass a role inline to `delegate` with
-`bot_id=new`. Only an accepted handoff commits a new Bot. Managed roles
+`bot_id=new`. Without a staged role, selecting
+`new` requires the inline name, description, instructions and capabilities.
+A missing profile returns a correction to the coordinator and creates no
+assignment. Only an accepted handoff commits a new Bot. Managed roles
 belong to one owner and Home and can be reused across groups. Each group retains its own history.
 
 In an automatic team, an address in a message cannot schedule another
