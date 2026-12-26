@@ -426,6 +426,12 @@ its authorized group history. Each contains the public author and up to
 happened outside that window. Staging a role, seeing
 an address or receiving a draft proves neither.
 
+While an automatic Home waits for an answer to a single `ask_user` question,
+the owner may post a separate message to Home. That turn uses its own
+checkpoint while the question is open. The question stays bound to its
+original run. Only an action response answers it. Approval requests still
+hold the queue, as do pending questions in ordinary groups and private chats.
+
 For automatic delegation, the model supplies a short `project` label. It sees
 up to 16 recent labels per eligible Bot and can reuse a matching label or
 describe a new project. Labels are scoped to one group and Bot. Normalized

@@ -66,6 +66,27 @@ function publicRunEvent({ id, type, runId, state, at, referenceId, payload }: Ru
 
 const pendingUserAction = `EXISTS (SELECT 1 FROM tool_pauses p JOIN tool_calls c
   ON c.run_id = p.run_id AND c.continuation = p.continuation WHERE p.run_id = runs.id AND c.status = 'pending')`;
+// Only a separate owner post may pass a parked Home question. A pending
+// approval, handoff, scheduled speaker or leased turn still holds the queue.
+const parkedHomeQuestion = `EXISTS (
+  SELECT 1 FROM automatic_teams team
+  JOIN messages input ON input.id = runs.origin_message_id AND input.conversation_id = team.group_id
+  JOIN tool_pauses pause ON pause.run_id = prior.id
+  JOIN tool_calls call ON call.run_id = prior.id AND call.continuation = pause.continuation
+  JOIN action_requests question ON question.id = call.id
+  WHERE team.group_id = runs.group_id AND prior.group_id = runs.group_id
+    AND team.home_id = runs.bot_id AND team.owner_id = runs.owner_id AND prior.owner_id = team.owner_id
+    AND runs.application_id IS NULL AND prior.application_id IS NULL
+    AND runs.parent_run_id IS NULL AND prior.parent_run_id IS NULL
+    AND runs.handoff_bot_id IS NULL AND prior.handoff_bot_id IS NULL
+    AND runs.request_key GLOB 'group:*' AND prior.request_key GLOB 'group:*'
+    AND input.author_kind = 'user' AND input.author_id = team.owner_id AND input.source = 'chat'
+    AND input.group_route IS NULL AND prior.origin_message_id <> runs.origin_message_id
+    AND call.name = 'ask_user' AND call.effect = 'user_input' AND call.status = 'pending'
+    AND question.kind = 'clarification' AND question.status = 'pending'
+    AND NOT EXISTS (SELECT 1 FROM tool_calls other WHERE other.run_id = prior.id
+      AND other.status = 'pending' AND other.id <> call.id)
+)`;
 const activeWait = "EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = s.wait_call AND c.status = 'executing')";
 const pendingSpecialist = `EXISTS (SELECT 1 FROM subagent_tasks s WHERE s.root_id = runs.id
   AND s.attempt = runs.execution_attempt AND ${activeWait})`;
@@ -1579,7 +1600,8 @@ export class Store implements MemoryStore {
           SELECT 1 FROM runs prior WHERE prior.bot_id = runs.bot_id
           AND prior.conversation_id = runs.conversation_id
           AND ((prior.state = 'queued' AND (prior.queue_order, prior.rowid) < (runs.queue_order, runs.rowid))
-            OR (prior.state = 'running' AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = prior.id AND child.group_id IS NOT NULL))
+            OR (prior.state = 'running' AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = prior.id AND child.group_id IS NOT NULL)
+              AND NOT ${parkedHomeQuestion})
             OR EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = prior.id))
         ) ORDER BY queue_order, rowid LIMIT 1
       `);
@@ -3830,7 +3852,17 @@ export class Store implements MemoryStore {
       }
       const conversationId = run.groupId ?? run.conversationId;
       let sessionId: string | null = null;
-      if (conversationId) {
+      // A paused turn owns its persistent checkpoint until it finishes. A
+      // concurrent root uses the existing per-run fallback (null session_id).
+      // Capture this in the snapshot so resumption never switches sessions.
+      const overlappingHome = run.groupId && !run.parentRunId && this.db.get(`
+        SELECT 1 FROM automatic_teams team JOIN runs prior ON prior.group_id = team.group_id
+        WHERE team.group_id = ? AND team.home_id = ? AND prior.bot_id = team.home_id
+          AND prior.id <> ? AND prior.state = 'running' AND prior.parent_run_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = prior.id AND child.group_id IS NOT NULL)
+          AND EXISTS (SELECT 1 FROM agent_requests snapshot WHERE snapshot.run_id = prior.id
+            AND snapshot.attempt = prior.execution_attempt AND snapshot.session_id IS NOT NULL)`, run.groupId, run.botId, run.id);
+      if (conversationId && !overlappingHome) {
         sessionId = ((run.parentRunId && run.groupId) || (run.conversationId && this.privateBotSender(run.id))
           ? this.db.get<{ id: string }>("SELECT session_id AS id FROM project_turns WHERE run_id = ?", run.id)?.id
           : undefined) ?? this.botSession(conversationId, run.botId);
