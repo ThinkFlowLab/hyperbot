@@ -106,8 +106,11 @@ export class HandoffTools implements ScopedToolProvider {
       parameters: { type: "object", additionalProperties: false, required: ["bot_id", "instruction", "summary", "artifact_ids", ...(targets.automatic ? ["project"] : [])],
         properties: {
           bot_id: { type: "string", ...recipient },
-          ...(targets.automatic && { role: roleSchema, project: { type: "string", minLength: 1, maxLength: 100, pattern: "\\S",
-            description: "Choose an existing project label from this Bot for follow-ups. For unrelated work create a distinct concise topic label. No secrets, IDs or user text. Only summarize this project." } }),
+          ...(targets.automatic && { role: roleSchema,
+            resume_from: { type: "string", minLength: 1, maxLength: 160,
+              description: "Only to resume a prior public delivery, copy its resume_from value, bot_id and project. Omit for new work." },
+            project: { type: "string", minLength: 1, maxLength: 100, pattern: "\\S",
+            description: "Choose a new concise label unless resuming a verified delivery. No secrets, IDs or user text. Only summarize this project." } }),
           instruction: { type: "string", minLength: 1, maxLength: 4_000, pattern: "\\S" },
           summary: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S" },
           artifact_ids: { type: "array", maxItems: 8, uniqueItems: true, items: artifactId },
@@ -148,6 +151,7 @@ export class HandoffTools implements ScopedToolProvider {
     if (parameters.role !== undefined && !role) throw Error("Invalid role");
     return { content: "Delegation requested.", delegation: {
       ...(role && { role }),
+      ...(typeof parameters.resume_from === "string" && { resumeFrom: parameters.resume_from }),
       ...(typeof parameters.project === "string" && { project: parameters.project }),
       botId: parameters.bot_id as string,
       instruction: (parameters.instruction as string).trim(), summary: (parameters.summary as string).trim(),

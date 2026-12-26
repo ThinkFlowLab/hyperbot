@@ -2500,7 +2500,7 @@ export class Store implements MemoryStore {
             AND name = 'send_bot_message' AND effect = 'handoff' AND status = 'executing'`, callId, root.id, sender.attempt ?? 0)) {
         throw new Error("Message call closed");
       }
-      if (sender.groupId && this.agentState.roomMode(sender) !== "message") throw new Error("Message not selected");
+      if (sender.groupId && this.agentState.roomMode(sender) !== "native") throw new Error("Message not selected");
       const target = this.privateBotTargets(root.id).find(b => b.id === message.botId);
       const text = message.instruction.trim();
       if (!target || !text || text.length > 12000 || message.artifactIds.length > (sender.groupId ? 0 : 8)) throw new Error("Message unavailable");
@@ -2555,17 +2555,22 @@ export class Store implements MemoryStore {
     return this.db.transaction(() => {
       const run = this.runRecord(id);
       // Keep the tool inventory stable across pauses, but enforce the decision at commit.
-      if (run && ["direct", "message"].includes(String(this.agentState.roomMode(run)))) return false;
+      if (run && this.agentState.roomMode(run) === "direct") return false;
       const requiredSpeaker = run && this.speakerFor(run);
       const targets = run && this.handoffTargets(id);
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
       const automatic = run?.groupId && targets?.automatic ? this.automaticTargets(run, run.groupId) : undefined;
-      const continuation = run && this.agentState.roomMode(run, ":continue");
+      const native = run && this.agentState.roomMode(run) === "native";
+      const continuation = native ? delegation.resumeFrom : run && this.agentState.roomMode(run, ":continue");
+      if (!native && delegation.resumeFrom !== undefined) return false;
       const project = automatic && typeof delegation.project === "string" ? roleKey(delegation.project) : "";
       // A delivery selection and the actual tool call must agree. Neither may
       // silently retarget the other, even when both projects use the same Bot.
       if (run && continuation !== undefined && (!project ||
-          project !== this.continuationProject(run, delegation.botId, continuation))) return false;
+          project !== this.continuationProject(run, delegation.botId, continuation))) {
+        this.tools.finishCall(callId, "failed", "No handoff. Use the same delivery, Bot and project from this conversation.");
+        return false;
+      }
       const creating = automatic && delegation.botId === "new";
       const staged = creating && !delegation.role && this.db.get<{ parameters: string }>(
         "SELECT parameters FROM tool_calls WHERE run_id = ? AND attempt = ? AND name = 'ensure_bot' AND status = 'complete' ORDER BY rowid DESC LIMIT 1",
@@ -2573,6 +2578,13 @@ export class Store implements MemoryStore {
       const profile = creating ? parseRole(delegation.role ?? (staged && JSON.parse(staged.parameters).role)) : undefined;
       const known = profile && automatic?.find(b => !b.archived && sameRole(b, profile));
       const recipient = profile ? known?.id ?? randomUUID() : delegation.botId;
+      if (native && automatic && run?.groupId && continuation === undefined && targets?.bots.some(b => b.id === recipient)
+          && this.db.get("SELECT 1 FROM bot_sessions WHERE conversation_id = ? AND bot_id = ? AND project = ?",
+            run.groupId, recipient, project)) {
+        this.tools.finishCall(callId, "failed",
+          "No handoff. Use resume_from for a matching delivery or choose a distinct project label for new work.");
+        return false;
+      }
       const available = run?.groupId && (!requiredSpeaker || requiredSpeaker === recipient)
         && (continuation === undefined || !!automatic)
         && (!automatic || !!project && project.length <= 100 && !/[\x00-\x1f]/u.test(project))
@@ -2813,10 +2825,6 @@ export class Store implements MemoryStore {
   }
 
   private unconfirmedReply(run: RunRecord, text: string): boolean {
-    if (run.groupId && this.agentState.roomMode(run) === "message") {
-      return !this.db.get(`SELECT 1 FROM runs WHERE parent_run_id = ?
-        AND conversation_id IS NOT NULL AND group_id IS NULL`, run.id);
-    }
     return !!run.groupId && !run.parentRunId && !run.childRunId && !run.handoffBotId
       && this.automaticTeam(run.groupId)?.homeId === run.botId
       && (this.agentState.roomMode(run) === "delegate" || unconfirmedHandoff(text));

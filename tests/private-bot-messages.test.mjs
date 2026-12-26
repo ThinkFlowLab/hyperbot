@@ -112,16 +112,13 @@ test("automatic Home can message a delivered teammate without publishing its pri
   const label = randomUUID().slice(0,8), name = "Peer " + label;
   const text = randomUUID(), reply = randomUUID();
   const role = {name, description:"Task " + label, instructions:"Examine " + label, capabilities:[label]};
-  let target, decision, action;
+  let target, action;
   const calls = [], peers = [];
   const model = await startFakeModel(t,(body,res)=>{
     const system = body.messages.filter(m=>m.role==="system").map(m=>m.content).join(" ");
     const respond = (content,extra={})=>modelReply(res,body,{role:"assistant",content,...extra},{id:randomUUID(),model:"peer"});
     const call=(name,args)=>respond(null,{tool_calls:[{type:"function",id:randomUUID(),function:{name,arguments:JSON.stringify(args)}}]});
-    let data;
-    try{data=JSON.parse(body.messages.at(-1).content);}catch{}
     if (system.includes("Write a brief opening line")) return respond("");
-    if (typeof data?.has_files==="boolean" && data.history) return respond(JSON.stringify(decision));
     if (system.includes('"decision":"ignore|respond|intervene"')) return respond('{"decision":"respond","effort":"quick","reason":"assigned"}');
     if (system.includes(role.instructions)) {
       if (JSON.stringify(body.messages).includes(text)) {
@@ -139,24 +136,23 @@ test("automatic Home can message a delivered teammate without publishing its pri
     if (action==="delegate") return call("delegate",{bot_id:"new",role,project:label,instruction:"Public task",summary:"Initial",artifact_ids:[]});
     if (action==="send") return call("send_bot_message",{bot_id:target,project:label,message:text,artifact_ids:[]});
     if (action==="read") return call("read_bot_reply",{});
-    return respond("no tool");
+    return respond(action==="fake" ? "I delegated this to the reviewer." : "no tool");
   });
   const {client}=await launchStack(t,{model:{name:"peer",url:model.url},profile:"application"});
   const home=await client.createBot("Home","Coordinate.");
   const group=await client.createAutomaticTeam("Owner",home.id,randomUUID());
-  const ask=async(input,team,route,mode,key=randomUUID())=>{
-    decision={team,route};
+  const ask=async(input,mode,key=randomUUID())=>{
     action=mode;
     const {runs:[r]}=await client.postGroupMessage(group.id,{input,mentionedBotIds:[home.id]},key);
     const done=await client.waitForRun(r.id,undefined,AbortSignal.timeout(10000));
     return {done,...await client.groupRunContext(group.id,r.id)};
   };
-  const pub=await ask("Get an independent result","requested","delegate","delegate");
+  const pub=await ask("Get an independent result","delegate");
   assert.equal(pub.reply?.text,"public result",JSON.stringify(pub.done));
   target=pub.reply.authorId;
   assert.notEqual(target,home.id);
   const key=randomUUID();
-  const send=()=>ask("Send a private message","requested","message","send",key);
+  const send=()=>ask("Send a private message","send",key);
   const one=await send();
   assert.equal(one.reply?.text,"queued",JSON.stringify({done:one.done,calls}));
   assert.equal(one.runs.length,1);
@@ -170,12 +166,12 @@ test("automatic Home can message a delivered teammate without publishing its pri
   assert.ok((peers[0].tools ?? []).every(t=>t.function.name==="search_session_history"));
   assert.ok(!JSON.stringify(peers).includes("public result"));
   assert.ok(!JSON.stringify(await client.groupChat(group.id)).includes(reply));
-  const read=await ask("Was there a reply?","open","direct","read");
+  const read=await ask("Was there a reply?","read");
   assert.equal(read.reply?.text,"confirmed reply");
-  const denied=await ask("Don't send anything","solo","message","none");
+  const denied=await ask("Don't send anything","none");
   assert.equal(denied.reply?.text,"no tool");
-  assert.ok(!calls.at(-1).includes("send_bot_message"));
-  const fake=await ask("Send this privately","requested","message","none");
+  assert.equal(denied.runs.length,1);
+  const fake=await ask("Send this privately","fake");
   assert.equal(fake.done.error,"handoff_invalid");
   assert.equal((await client.listConversations(target)).length,1);
 });
