@@ -155,6 +155,27 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
   await page.locator("#chat-log .turn").first().waitFor();
   await page.waitForTimeout(150);
 
+  const previews = await page.evaluate(async () => {
+    const input = document.querySelector("#message-text");
+    const label = document.querySelector('[aria-label="Alpha"] .nav-label');
+    const observer = new MutationObserver(() => {});
+    observer.observe(label, { attributes: true, attributeFilter: ["data-preview"] });
+    const edit = value => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    for (let i = 1; i <= 25; i++) edit("Example " + i);
+    const writes = observer.takeRecords().length;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const last = label.dataset.preview;
+    edit("");
+    observer.disconnect();
+    return { writes, last, cleared: label.dataset.preview };
+  });
+  assert.equal(previews.writes, 1);
+  assert.equal(previews.last, "Draft: Example 25");
+  assert.equal(previews.cleared, "Seeded reply");
+
   // Measure streaming in 1:1 chat
   await page.evaluate(() => { window.__perfCounters = { chatLogInnerHtmlSets: 0, streamOutputInnerHtmlSets: 0 }; });
   await page.locator("#message-text").fill("Stream test");
@@ -233,9 +254,13 @@ test("initial load defers modal/sheet JS modules until opened and thread switche
   page.setDefaultTimeout(10_000);
 
   const loadedJs = new Set();
+  const initialReads = [];
   page.on("request", (req) => {
     const pathname = new URL(req.url()).pathname;
     if (pathname.endsWith(".js")) loadedJs.add(pathname);
+    if (pathname.startsWith(`/api/conversations/${convA.id}/`) && /\/(chat|runs)$/.test(pathname)) {
+      initialReads.push(new URL(req.url()));
+    }
   });
 
   await page.goto(website);
@@ -243,6 +268,13 @@ test("initial load defers modal/sheet JS modules until opened and thread switche
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator("#chat-log .turn").first().waitFor();
   await page.waitForTimeout(100);
+
+  assert.equal(initialReads.length, 1, "initial history and run cursor use one browser request");
+  assert.equal(initialReads[0].searchParams.get("includeEventCursor"), "1");
+  assert.equal(initialReads[0].searchParams.get("includeChat"), "1");
+  const legacy = await page.request.get(website + `/api/conversations/${convA.id}/runs?includeEventCursor=1`);
+  assert.equal(legacy.status(), 200);
+  assert.equal("page" in await legacy.json(), false);
 
   // Deferred modal/sheet modules must not be eagerly loaded on startup
   const deferred = [
@@ -457,6 +489,7 @@ test("initial load defers /shared/desktop.js, preloads critical modules, throttl
   page.setDefaultTimeout(10_000);
 
   const loadedJs = new Set();
+  const initialReads = [];
   let inFlightSidebar = 0;
   let maxConcurrentSidebar = 0;
   page.on("request", (req) => {

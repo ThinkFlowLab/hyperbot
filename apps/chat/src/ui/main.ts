@@ -209,7 +209,6 @@ async function start() {
   navStructureKey = "";
   navUtilitiesKey = "";
   loadRowPreferences();
-  if (has("app-connections")) void loadSettingsModule().then(m => m.loadConnectorCatalog()).catch(() => {});
   root.innerHTML = `<div class="layout">
     <aside class="navigation" id="navigation" aria-label="Workspace navigation">
       <div class="nav-brand">${brand}
@@ -1109,12 +1108,24 @@ function drawWorkspace(current: Thread) {
     if (!$<HTMLButtonElement>("#send-message", composer).disabled) void runComposerOperation(
       () => send(current, event.submitter?.id === "steer-message"));
   };
+  let snippetFrame: number | undefined;
   input.oninput = () => {
     updateSendButton(current);
     if (thread === current) {
+      const hadDraft = drafts.has(draftId(current));
       if (input.value || current.references.size || current.quote) saveDraft(current, input.value);
       else drafts.delete(draftId(current));
-      showSnippet(current.id);
+      // Show a new draft and restore the last reply immediately. Batch edits within a draft.
+      if (!hadDraft || !input.value) {
+        if (snippetFrame !== undefined) cancelAnimationFrame(snippetFrame);
+        snippetFrame = undefined;
+        showSnippet(current.id);
+        return;
+      }
+      snippetFrame ??= requestAnimationFrame(() => {
+        snippetFrame = undefined;
+        showSnippet(current.id);
+      });
     }
   };
   const picker = composer.querySelector<HTMLInputElement>("#attachment-picker");
@@ -1629,12 +1640,14 @@ async function refreshPrivate(current: Thread, includeEventCursor = false) {
   if (!current.conversationId) return;
   const request = ++current.privateRefresh;
   const path = `/api/conversations/${segment(current.conversationId)}`;
+  const withMessages = has("message-quotes");
   const snapshot = includeEventCursor && has("conversation-run-snapshot")
-    ? await api<ConversationRunSnapshot>(`${path}/runs?includeEventCursor=1`) : undefined;
+    ? await api<ConversationRunSnapshot & { page?: ConversationPage }>(
+      `${path}/runs?includeEventCursor=1${withMessages ? "&includeChat=1" : ""}`) : undefined;
   // The message view must be read at or after the run watermark.
   const [runs, messages] = await Promise.all([
     snapshot?.runs ?? api<Run[]>(`${path}/runs`),
-    has("message-quotes") ? api<ConversationPage>(`${path}/chat`) : undefined,
+    withMessages ? snapshot?.page ?? api<ConversationPage>(`${path}/chat`) : undefined,
   ]);
   if (thread !== current || request !== current.privateRefresh) return;
   const existing = current.runs;
@@ -2213,19 +2226,21 @@ function updateOutputPreview(current: Thread, run: Run) {
   }
   if (current.previewFrame !== undefined || current.previewTimer !== undefined) return;
   const elapsed = performance.now() - current.lastPreviewFlush;
+  // Long previews parse the growing Markdown document on every flush.
+  const interval = (run.outputPreview?.length ?? 0) > 6000 ? 100 : STREAM_PREVIEW_MIN_INTERVAL_MS;
   const scheduleFrame = () => {
     current.previewFrame = requestAnimationFrame(() => {
       current.previewFrame = undefined;
       flushOutputPreviews(current);
     });
   };
-  if (elapsed >= STREAM_PREVIEW_MIN_INTERVAL_MS) {
+  if (elapsed >= interval) {
     scheduleFrame();
   } else {
     current.previewTimer = setTimeout(() => {
       current.previewTimer = undefined;
       if (thread === current && current.pendingPreviewRuns.size) scheduleFrame();
-    }, STREAM_PREVIEW_MIN_INTERVAL_MS - elapsed);
+    }, interval - elapsed);
   }
 }
 

@@ -250,9 +250,14 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
       await client.deleteMemory(params.id, params.memoryId, expected === undefined ? undefined : Number(expected));
       return reply.code(204).send();
     });
-  app.get<Id & { Querystring: { includeEventCursor?: string } }>("/api/conversations/:id/runs",
-    ({ params, query, localClient: client }) => query.includeEventCursor === "1"
-      ? client.conversationRunSnapshot(params.id) : client.listRuns(params.id));
+  app.get<Id & { Querystring: { includeEventCursor?: string; includeChat?: string } }>("/api/conversations/:id/runs",
+    async ({ params, query, localClient: client }) => {
+      if (query.includeEventCursor !== "1") return client.listRuns(params.id);
+      const snapshot = await client.conversationRunSnapshot(params.id);
+      // Read messages after the watermark so the event subscription can replay intervening changes.
+      if (query.includeChat !== "1") return snapshot;
+      return { ...snapshot, page: await client.conversationChat(params.id) };
+    });
   app.get<Id & { Querystring: { before?: string } }>("/api/conversations/:id/chat",
     ({ params, query, localClient: client }) => client.conversationChat(params.id, query.before));
   app.post<WithBody<Key & GroupMessageInput>>("/api/conversations/:id/dispatch",
