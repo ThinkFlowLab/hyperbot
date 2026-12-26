@@ -137,11 +137,23 @@ test("sandbox tools stage only authorized input, and file delivery uses a write 
   const local = await tools.execute("sandbox_python", { code: "save()", intermediate_filename: "crop.png" }, scope);
   assert.equal(local.artifact.intermediate, true);
   assert.equal(local.artifact.name, "crop.png");
+  assert.equal(JSON.parse(local.content).delivery, "task");
+  assert.match(JSON.parse(local.content).next, /not downloadable/);
+  assert.match(JSON.parse(local.content).next, /sandbox_python_file/);
+  assert.equal(JSON.parse(result.content).delivery, undefined);
   assert.equal(JSON.parse((await tools.execute("sandbox_python", { code: "save()", intermediate_filename: "../bad" }, scope)).content).status, "invalid_request");
   assert.equal(tools.definitions().find(tool => tool.name === "sandbox_python_file").effect, "write");
   const exported = await tools.execute("sandbox_python_file", { code: "save()", filename: "result.txt" }, scope);
   assert.equal(exported.artifact.name, "result.txt");
   assert.equal(exported.artifact.intermediate, true);
+  assert.equal(JSON.parse(exported.content).delivery, "task");
+  assert.match(JSON.parse(exported.content).next, /conversation/);
+  const approved = await tools.execute("sandbox_python_file", {
+    code: "save()", filename: "result.txt", delivery: "conversation",
+  }, scope);
+  assert.equal(approved.artifact.intermediate, undefined);
+  assert.equal(JSON.parse(approved.content).delivery, "conversation");
+  assert.equal(JSON.parse(approved.content).next, undefined);
   assert.equal(tools.producesIntermediate("sandbox_python_file", {}), true);
   assert.equal(tools.producesIntermediate("sandbox_python_file", { delivery: "conversation" }), false);
   assert.equal(Buffer.from(exported.artifact.bytes).toString(), "answer");

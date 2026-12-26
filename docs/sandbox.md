@@ -4,7 +4,8 @@ When local tools are enabled and the installed Docker image `hyperbot-sandbox:py
 
 - Use `sandbox_python` for calculations over explicitly attached files. Results include bounded stdout, stderr, an exit code, and the staged filenames.
 - Use `sandbox_bash` for command-line processing over the same scoped inputs. The default image includes curl. For example, `curl --silent --show-error "file://$PWD/inputs/1-values.csv"` reads a staged file. Use `set -o pipefail` when a pipeline must report a curl error. When offline, use a web tool or an authorized Bot computer shell for public URLs.
-- Use `sandbox_python_file` to deliver one generated file after approval. The resulting file appears in the original run.
+- For a requested download, enable `sandbox_python_file` and set `delivery` to `conversation`. The user can approve delivery in the original run. For text, Markdown or HTML, `save_text_artifact` can also request delivery.
+- A successful calculation with `intermediate_filename` or a file call with omitted or `task` delivery creates a private task artifact. Its receipt includes `"delivery":"task"`. The Bot can reuse its ID within the task. Users cannot download it from the conversation.
 
 ## Docker sandbox networking
 
