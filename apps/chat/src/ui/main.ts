@@ -36,7 +36,7 @@ import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOp
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent, RunOutputChange } from "@hyperbot/contracts";
 
-type Overview = { hosted?: boolean; user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; localHarnesses?: LocalHarness[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
+type Overview = { groupDirectory?: boolean; hosted?: boolean; user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; localHarnesses?: LocalHarness[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean; personal?: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
 type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
@@ -2979,11 +2979,34 @@ function showMembers(current: Thread) {
     ${owner ? `<section class="settings-section panel-section"><h3>Add members</h3>
       ${remaining.length ? `<form id="add-bot" class="inline-form"><label>Add Bot<select name="memberId" required>
         ${choiceOptions(remaining, '<option value="">Select a Bot</option>')}</select></label><button type="submit">Add</button></form>` : ""}
-      <form id="add-human" class="inline-form"><label>Person or service principal ID<input name="memberId" required maxlength="64" autocomplete="off"></label><button type="submit">Add</button></form></section>` : ""}
+      <form id="add-human" class="inline-form">${overview.groupDirectory
+        ? '<label>Team member<select name="memberId" required disabled><option>Loading members…</option></select></label><button type="submit" disabled>Add</button>'
+        : '<label>Person or service principal ID<input name="memberId" required maxlength="64" autocomplete="off"></label><button type="submit">Add</button>'}</form></section>` : ""}
     ${owner && has("group-disband") ? `<section class="settings-section panel-section danger-zone"><h3>Disband group</h3>
       <p class="muted">Disband this group chat for all members. Active group tasks will be stopped and group automations disabled. Member Bots stay intact.</p>
       <div class="panel-actions"><button type="button" class="danger" id="disband-group">Disband group</button></div></section>` : ""}
   </div>`);
+  const picker = dialog.querySelector<HTMLSelectElement>("#add-human select");
+  if (picker) {
+    void api<{ id: string; name: string }[]>(`/api/groups/${segment(current.id)}/candidates`).then(people => {
+      if (!dialog.open || thread !== current) return;
+      if (!people.length) {
+        picker.form!.replaceChildren("No more members available. Teammates must sign in to Chat first.");
+        return;
+      }
+      const names = new Set<string>();
+      const duplicate = new Set<string>();
+      for (const { name } of people) {
+        if (names.has(name)) duplicate.add(name);
+        names.add(name);
+      }
+      picker.innerHTML = choiceOptions(people.map(({ id, name }) => ({
+        id, name: duplicate.has(name) ? name + " · " + id.slice(-8) : name,
+      })), '<option value="">Select a teammate</option>');
+      picker.disabled = false;
+      picker.form!.querySelector("button")!.disabled = false;
+    }).catch(() => { if (picker.form) picker.form.replaceChildren("Could not load members. Reopen to retry."); });
+  }
   const path = `/api/groups/${segment(current.id)}/members`;
   async function updated() {
     current.members = await api(path);

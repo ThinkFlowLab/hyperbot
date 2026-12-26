@@ -16,7 +16,15 @@ function availableStarterTools(botTools: readonly string[] | undefined): string[
     (order.get(a) ?? starterOrder.length) - (order.get(b) ?? starterOrder.length));
 }
 
-export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; projectKeyOwnerId?: string; hasProjectKey?: () => boolean; saveProjectKey?: (key: string) => Promise<void | "rejected" | "unavailable"> }): LocalApp {
+type SaveResult = Promise<void | "rejected" | "unavailable">;
+type Person = { id: string; name: string };
+export function createChatApp(options: LocalAppOptions & {
+  preselectTools?: boolean;
+  groupDirectory?: (userId: string) => Promise<Person[]>;
+  userProjectKeys?: { has(userId: string): boolean; save(userId: string, key: string): SaveResult };
+  hasProjectKey?: () => boolean;
+  saveProjectKey?: (key: string) => SaveResult;
+}): LocalApp {
   const preselectTools = options.preselectTools ?? true;
   const { app } = openLocalApp(options, "hyperbot_chat_session");
   mountAssets(app, {
@@ -63,26 +71,24 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     return localClient.runTrajectory(params.id, attempt);
   });
 
-  const saveKey = "accounts" in options && options.accounts.length !== 1 ? undefined : options.saveProjectKey;
-  const canManageKey = (userId: string) => !("hosted" in options) || options.projectKeyOwnerId === userId;
-  let saving = false;
-  if (saveKey) app.post<{ Body: { key: string } }>("/api/local/composio-key", { bodyLimit: 1024 }, async ({ body, localClient }, reply) => {
-    if ("hosted" in options && !canManageKey((await localClient.currentUser()).id)) {
-      return reply.code(403).send({ error: "project_owner_required" });
-    }
+  const { userProjectKeys, groupDirectory } = options;
+  const saveKey = "hosted" in options || ("accounts" in options && options.accounts.length !== 1) ? undefined : options.saveProjectKey;
+  const saving = new Set<string>();
+  if (userProjectKeys || saveKey) app.post<{ Body: { key: string } }>("/api/local/composio-key", { bodyLimit: 1024 }, async ({ body, localClient }, reply) => {
     const key = typeof body?.key === "string" ? body.key.trim() : "";
     if (!/^[!-~]{12,512}$/.test(key)) return reply.code(400).send({ error: "invalid_project_key" });
     if (!(await localClient.capabilities()).features.includes("connection-settings")) {
       return reply.code(403).send({ error: "connections_unavailable" });
     }
-    if (saving) return reply.code(409).send({ error: "key_update_pending" });
-    saving = true;
+    const userId = userProjectKeys ? (await localClient.currentUser()).id : "local";
+    if (saving.has(userId)) return reply.code(409).send({ error: "key_update_pending" });
+    saving.add(userId);
     try {
-      const result = await saveKey(key);
+      const result = userProjectKeys ? await userProjectKeys.save(userId, key) : await saveKey!(key);
       if (result === "rejected") return reply.code(400).send({ error: "invalid_project_key" });
       if (result === "unavailable") return reply.code(502).send({ error: "verification_unavailable" });
       return { configured: true };
-    } finally { saving = false; }
+    } finally { saving.delete(userId); }
   });
 
   app.get("/api/workspace", async ({ localClient: client }) => {
@@ -132,7 +138,10 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     const starterTools = availableStarterTools(botTools);
     return { user, features, bots, groups, starterTools, localHarnesses, preselectTools,
       hosted: "hosted" in options || undefined,
-      projectKeySetup: saveKey && canManageKey(user.id) && features.includes("connection-settings") ? { configured: options.hasProjectKey?.() ?? features.includes("app-connections") } : undefined };
+      groupDirectory: groupDirectory ? true : undefined,
+      projectKeySetup: !features.includes("connection-settings") ? undefined
+        : userProjectKeys ? { personal: true, configured: userProjectKeys.has(user.id) }
+        : saveKey ? { configured: options.hasProjectKey?.() ?? features.includes("app-connections") } : undefined };
   });
   app.post<{ Body: { name: string; instructions?: string; key?: string; harnessId?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });
@@ -271,11 +280,22 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
 
   app.post<{ Body: { name: string } }>("/api/groups", ({ body, localClient: client }) => client.createGroup(body.name));
   app.delete<Id>("/api/groups/:id", ({ params, localClient }) => localClient.deleteGroup(params.id));
+  if (groupDirectory) app.get<Id>("/api/groups/:id/candidates", async ({ params, localClient: client }, reply) => {
+    const [user, groups] = await Promise.all([client.currentUser(), client.listGroups()]);
+    if (!groups.some(g => g.id === params.id && g.ownerId === user.id)) return reply.code(403).send({ error: "group_owner_required" });
+    const [people, members] = await Promise.all([groupDirectory(user.id), client.listGroupMembers(params.id)]);
+    const existing = new Set(members.map(member => member.id));
+    return people.filter(person => person.id !== user.id && !existing.has(person.id)).map(({ id, name }) => ({ id, name }));
+  });
   app.get<Id>("/api/groups/:id/members", ({ params, localClient: client }) => client.listGroupMembers(params.id));
   app.get<{ Params: { id: string; botId: string } }>("/api/groups/:id/bots/:botId/avatar",
     async ({ params, localClient: client }, reply) => bytes(reply, await client.botAvatar(params.botId, params.id)));
   app.post<WithBody<{ kind: MemberKind; memberId: string }>>("/api/groups/:id/members", async ({ params, body, localClient: client }, reply) => {
     if (!memberKind(body?.kind) || !resourceId(body?.memberId)) return reply.code(400).send({ error: "invalid_request" });
+    if (groupDirectory && body.kind === "user") {
+      const people = await groupDirectory((await client.currentUser()).id);
+      if (!people.some(person => person.id === body.memberId)) return reply.code(404).send({ error: "member_not_found" });
+    }
     await client.addGroupMember(params.id, body.kind, body.memberId);
     return reply.code(204).send();
   });

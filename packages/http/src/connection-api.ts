@@ -38,6 +38,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     devices.clear();
   });
   const remoteRevocations = new Map<string, Promise<void>>();
+  const transportFor = (id: string) => connector.transportFor ? connector.transportFor(id) : connector.transport;
   const canAccess = (request: FastifyRequest) => request.principal.scopes.includes("connections");
   function owned(request: FastifyRequest, id: string) {
     const account = canAccess(request) && connections.account(id);
@@ -64,7 +65,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     const active = accounts.filter(account => account.status === "active");
     return accounts.map(account => {
       if (account.status !== "active") return account;
-      const readTools = connector.readTools?.(account.toolkit);
+      const readTools = connector.readTools?.(account.toolkit, request.principal.userId);
       return { ...account, ...(readTools?.length ? { readTools } : {}),
         ...(connector.automaticAccount?.(account.toolkit, active) === account.id ? { automaticTools: true } : {}) };
     });
@@ -150,7 +151,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
         if (!pending || !connections.activateLink(pending, undefined, label)) return issue(reply, 409, "connector_account_unavailable");
         return reply.code(201).send({ id, url: "", expiresAt: new Date(expiry).toISOString() });
       }
-      const result = await connector.transport.link(request.principal.userId, authConfigId, callback.href);
+      const result = await transportFor(request.principal.userId).link(request.principal.userId, authConfigId, callback.href);
       const link = new URL(result.url);
       if (link.protocol !== "https:" || link.username || link.password || !result.remoteId) throw new Error("Invalid Connect Link");
       if (!store.access.canUsePrincipal(request.principal, "connections")) return issue(reply, 403, "scope_revoked");
@@ -170,13 +171,13 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
       const link = typeof state === "string" && /^[A-Za-z0-9_-]{43}$/.test(state) ? connections.link(state) : undefined;
       if (status !== "success" || !link || link.expiresAt <= Date.now() || remoteId !== link.remoteId
         || !store.access.canUsePrincipal(link, "connections") || isLocalConnectorAuth(link.authConfigId)
-        || !(connector.acceptsToolkitAuth?.(link.toolkit, link.authConfigId) ?? (connector.policy.get(link.toolkit)?.authConfigId === link.authConfigId))) {
+        || !(connector.acceptsToolkitAuth?.(link.toolkit, link.authConfigId, link.userId) ?? (connector.policy.get(link.toolkit)?.authConfigId === link.authConfigId))) {
         return issue(reply, 400, "invalid_connection_callback");
       }
       if (!link.completedAt) {
         let label: string | undefined;
         try {
-          if (!await connector.transport.isActive(link, value => { label = value; })) return issue(reply, 409, "connector_account_not_active");
+          if (!await transportFor(link.userId).isActive(link, value => { label = value; })) return issue(reply, 409, "connector_account_not_active");
         } catch {
           return issue(reply, 502, "connector_account_unavailable");
         }
@@ -202,7 +203,7 @@ export function registerConnectionApi(app: FastifyInstance, store: RuntimeStore,
     let pending = remoteRevocations.get(account.id);
     if (!pending) {
       pending = Promise.resolve()
-        .then(() => connector.transport.disableAccount(account.remoteId))
+        .then(() => transportFor(account.userId).disableAccount(account.remoteId))
         .then(() => connections.confirmRemoteRevocation(account.id))
         .finally(() => remoteRevocations.delete(account.id));
       remoteRevocations.set(account.id, pending);
