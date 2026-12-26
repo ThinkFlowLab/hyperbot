@@ -783,7 +783,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             await window.set(room_key + ":continue", choice["id"])
                             context.system_prompt_addendum += (
                                 " This is a continuation. Use existing bot_id " + json.dumps(choice["authorId"]) +
-                                ". The host retains the selected project. Do not define a new role.")
+                                ". Use the exact roster label matching the user's project. "
+                                "Never substitute a similar project or define a new role.")
                         elif mode == "direct":
                             query = with_team_deliveries(request, snapshot, query)
                     elif (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource

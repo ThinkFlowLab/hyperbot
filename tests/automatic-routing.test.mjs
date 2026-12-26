@@ -37,10 +37,10 @@ test("native automatic work decisions bind one real recipient, project and reply
       return reply("verified-" + project + "-" + children.length);
     }
     answers.push({tools, system, prompt:body.messages.at(-1).content});
-    if (project === "Wrong recipient" && body.messages.some(m => m.role === "tool")) return reply("Unavailable");
+    if (["Wrong recipient", "Wrong project"].includes(project) && body.messages.some(m => m.role === "tool")) return reply("Unavailable");
     if (omitTool || !tools.includes("delegate")) return reply("43");
     const args = { bot_id:recipient ?? "new", ...(!recipient && {role}),
-      project:decision.includes("continue:") ? "Revised scope with changed duration" : project,
+      project:project === "Wrong project" ? beta : project === "Wrong recipient" ? "Textiles" : project.toUpperCase(),
       instruction:"Check totals", summary:"Check only this project", artifact_ids:[] };
     if (project === "Textiles") {
       args.public_reply = "";
@@ -71,9 +71,10 @@ test("native automatic work decisions bind one real recipient, project and reply
     assert.equal(judgments.at(-1).data.current_request, input);
     assert.doesNotMatch(answers.at(-1).system, /invite.*separate line: @Name/);
     const context = await client.groupRunContext(team.id, r.id);
-    if (!topic || refuse || topic === "Wrong recipient") {
+    const refused = refuse || topic === "Wrong recipient" || topic === "Wrong project";
+    if (!topic || refused) {
       assert.equal(context.runs.length, 1);
-      if (refuse || topic === "Wrong recipient") {
+      if (refused) {
         assert.equal(result.error, "handoff_invalid");
         assert.ok(!context.reply);
       } else {
@@ -113,6 +114,8 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.match(answers.at(-1).system, /preserve each conditional rule/i);
   await ask("Continue the first review", '{"route":"continue:2"}', alpha);
   assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.excerpt), ["verified-" + beta + "-2", "verified-" + alpha + "-1"]);
+  assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.project),
+    [beta.toLowerCase(), alpha.toLowerCase()]);
   assert.equal(children.length, 3);
   assert.doesNotMatch(JSON.stringify(children[1]), new RegExp("verified-" + alpha + "-1"));
   assert.match(JSON.stringify(children[2]), new RegExp("verified-" + alpha + "-1"));
@@ -120,7 +123,10 @@ test("native automatic work decisions bind one real recipient, project and reply
   await ask("Only report status, no further work", direct);
   const evidence = JSON.parse(answers.at(-1).prompt).deliveries;
   assert.deepEqual(evidence, ["verified-" + alpha + "-1", "verified-" + beta + "-2", "verified-" + alpha + "-3"].map(excerpt =>
-    ({teammate:role.name, excerpt})));
+    ({teammate:role.name, excerpt, project:(excerpt.includes(beta) ? beta : alpha).toLowerCase()})));
+  // A selected delivery cannot silently override the tool's different project.
+  await ask("Keep working on the second topic", '{"route":"continue:1"}', "Wrong project");
+  assert.equal(children.length, 3);
   assert.equal((await client.listBots()).length, 2);
   const original = team;
   team = await client.createAutomaticTeam("Second", home.id, randomUUID());
