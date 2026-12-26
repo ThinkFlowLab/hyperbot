@@ -48,10 +48,9 @@ export class RunSteeringStore {
       run.id, run.attempt ?? 0).map(({ received, ...entry }) => ({ ...entry, received: received === 1 }));
   }
 
-  offer(run: RunAttempt, ids: string[]): null {
-    this.db.prepare(`UPDATE run_steering SET offered_at = ? WHERE run_id = ? AND attempt = ?
-      AND offered_at IS NULL AND id IN (SELECT value FROM json_each(?))`).run(new Date().toISOString(), run.id, run.attempt ?? 0, JSON.stringify(ids));
-    return null;
+  offer(run: RunAttempt, ids: string[]): boolean {
+    return this.db.prepare(`UPDATE run_steering SET offered_at = ? WHERE run_id = ? AND attempt = ?
+      AND offered_at IS NULL AND id IN (SELECT value FROM json_each(?))`).run(new Date().toISOString(), run.id, run.attempt ?? 0, JSON.stringify(ids)).changes > 0;
   }
 
   acknowledge(run: RunAttempt, ids: string[]): null {

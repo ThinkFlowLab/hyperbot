@@ -1,5 +1,6 @@
 import { persistenceServices } from "@hyperbot/persistence/ports";
-import { ScheduleChecks, parseReads, type CheckSource } from "@hyperbot/persistence/schedule-checks";
+import { ScheduleChecks, parseReads } from "@hyperbot/persistence/schedule-checks";
+import type { CheckSource } from "@hyperbot/persistence/check-source";
 import { automationServices } from "@hyperbot/core";
 import type { BackgroundRunner, HyperbotPlugin } from "@hyperbot/runtime";
 import { nativeWebhookIngress } from "./webhook.js";
@@ -45,7 +46,7 @@ export function automationPlugins({ schedules, webhooks }: {
   return plugins;
 }
 
-export type { CheckSource } from "@hyperbot/persistence/schedule-checks";
+export type { CheckSource } from "@hyperbot/persistence/check-source";
 
 export function scheduleChecksPlugin(sources: ReadonlyMap<string, CheckSource>): HyperbotPlugin {
   const snapshot = new Map(sources);

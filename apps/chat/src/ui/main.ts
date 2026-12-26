@@ -1744,17 +1744,26 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       if (next) {
         const drained = drainPendingOutput(current, next);
         if (drained !== run) {
-          current.runs.set(drained.id, drained);
           // Private settlement clears the preview before the final message is fetched.
           // Keep the last frame on screen until the snapshot replaces it. Still apply
           // the clear to the model immediately so subsequent chunks start fresh.
           if (current.kind === "bot" && run?.outputPreview && drained.outputPreview === null) {
+            // The newest preview may still be waiting for its scheduled flush. Render it
+            // before holding the frame, otherwise the cleared pending update leaves older text on screen.
+            if (current.lastRenderedPreview.get(drained.id) !== run.outputPreview) {
+              current.pendingPreviewRuns.add(drained.id);
+              flushOutputPreviews(current);
+            }
+            current.runs.set(drained.id, drained);
             current.pendingPreviewRuns.delete(drained.id);
             reload();
             setTimeout(() => {
               if (thread === current && current.runs.get(drained.id) === drained) updateOutputPreview(current, drained);
             }, 3000);
-          } else updateOutputPreview(current, drained);
+          } else {
+            current.runs.set(drained.id, drained);
+            updateOutputPreview(current, drained);
+          }
         }
         return;
       }

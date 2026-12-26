@@ -165,7 +165,7 @@ const executionColumns = `request_key GLOB 'room-reply:*' AS roomReply,
   desktop_input_started AS desktopInputStarted`;
 const executionCheckColumns = `id, bot_id AS botId,
   CASE WHEN group_id IS NULL THEN conversation_id END AS conversationId, group_id AS groupId,
-  state, parent_run_id AS parentRunId, execution_attempt AS attempt,
+  state, CASE WHEN group_id IS NOT NULL THEN parent_run_id END AS parentRunId, execution_attempt AS attempt,
   request_key GLOB 'room-reply:*' AS roomReply, request_key GLOB 'room-reply:*:selected:*' AS roomSelected,
   owner_id AS ownerId, application_id AS appId, origin_message_id AS originMessageId,
   origin_connection_id AS originConnectionId, handoff_bot_id AS handoffBotId`;
@@ -2024,7 +2024,9 @@ export class Store implements MemoryStore {
   }
 
   private blockedExecution(run: ExecutionCheckRecord) {
-    if (!run.conversationId && this.specialist(run.id) && (!this.features.enabled("subagents") || !this.features.enabled("local-tools"))) return "subagents";
+    if (!run.conversationId && this.specialist(run.id)) {
+      return !this.features.enabled("subagents") || !this.features.enabled("local-tools") ? "subagents" : undefined;
+    }
     if (run.originConnectionId && !this.features.enabled("app-connections")) return "app-connections";
     return this.features.destination(run.groupId, run.handoffBotId ?? (run.parentRunId || run.roomReply ? run.botId : null));
   }
@@ -3465,7 +3467,7 @@ export class Store implements MemoryStore {
       if (isSteering && !steering) return undefined;
       const result = body.operation === "admit" || body.operation === "report" ? this.applyModelBudget(run, claim.leaseId, "agent", body)
         : body.operation === "steeringPull" ? this.steering.instructions(run)
-        : body.operation === "steeringOffer" ? this.steering.offer(run, body.ids)
+        : body.operation === "steeringOffer" ? this.offerSteering(run, claim.leaseId, body.ids)
         : body.operation === "steeringAck" ? this.steering.acknowledge(run, body.ids)
         : body.operation === "toolImage" ? this.tools.image(run.id, run.attempt ?? 0, body.digest)
         : body.operation === "toolSchemas" ? toolSchemas?.(body.names)
@@ -3615,6 +3617,9 @@ export class Store implements MemoryStore {
   // Once a stream flattens a tool call, later chunks can contain its arguments.
   // Never publish the tail, even when it arrives without the opening marker.
   private readonly withheldPreviews = new WeakSet<ClaimedRun>();
+  // A steering update offered to the model supersedes whatever draft is currently previewed.
+  // The next visible output of that lease replaces the preview instead of appending to it.
+  private readonly supersededPreviews = new Map<string, string>();
 
   appendRunOutput(claim: ClaimedRun, text: string, phase?: "opening" | "replace"): void {
     if (this.withheldPreviews.has(claim)) return;
@@ -3625,7 +3630,9 @@ export class Store implements MemoryStore {
           AND NOT EXISTS (SELECT 1 FROM agent_pause_receipts WHERE execution_id = run_leases.id)`, claim.id, claim.leaseId)) return;
       if (phase === "opening" && run.outputPreview) return;
       if (run.groupId && !run.parentRunId && wantsSilentTransfer(run.input) && this.speakerFor(run)) return;
-      const preview = phase === "replace" ? "" : run.outputPreview ?? "";
+      const superseded = phase !== "opening" && this.supersededPreviews.get(claim.id) === claim.leaseId;
+      const replacing = phase === "replace" || superseded;
+      const preview = replacing ? "" : run.outputPreview ?? "";
       const delta = text.slice(0, phase === "opening" ? 220 : 64_000 - preview.length).toWellFormed();
       if (!delta) return;
       if (run.groupId && containsRoomProtocol(preview + delta)) {
@@ -3633,12 +3640,19 @@ export class Store implements MemoryStore {
         this.clearRunOutput(run.id);
         return;
       }
-      const replace = phase === "replace" && !!run.outputPreview;
+      const replace = replacing && !!run.outputPreview;
+      if (superseded) this.supersededPreviews.delete(claim.id);
       this.writeRunOutput(run.id, run, (run.outputRevision ?? 0) + 1, preview + delta, delta, replace);
     });
   }
 
+  private offerSteering(run: Run, leaseId: string, ids: string[]): null {
+    if (this.steering.offer(run, ids)) this.supersededPreviews.set(run.id, leaseId);
+    return null;
+  }
+
   private clearRunOutput(runId: string): void {
+    this.supersededPreviews.delete(runId);
     const existing = this.db.get<Pick<Run, "groupId" | "conversationId" | "attempt"> & { revision: number }>(`
       SELECT group_id AS groupId, conversation_id AS conversationId, execution_attempt AS attempt, output_revision AS revision
       FROM runs WHERE id = ? AND output_preview IS NOT NULL
