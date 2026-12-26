@@ -529,7 +529,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         with patch("model_budget.MeteredModel") as factory:
             invoke = factory.return_value.invoke = AsyncMock(side_effect=[
                 TimeoutError(), SimpleNamespace(content='{"route":"direct","route":"delegate"}'),
-                SimpleNamespace(content='{"route":"delegate"}', tool_calls=[{}]), asyncio.CancelledError()])
+                SimpleNamespace(content='{"team":"open","route":"delegate"}', tool_calls=[{}]), asyncio.CancelledError()])
             for _ in range(3):
                 self.assertEqual(await work_route(request, {"messages": []}, model, None), "direct")
             self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "room_routing"})
@@ -546,11 +546,21 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             for length in (7999, 8000, 8001, 64000):
                 for route, suffix in (("direct", "Handle alone"), ("delegate", "Request independent work")):
                     request.input = "x" * (length - len(suffix)) + suffix
-                    invoke.side_effect = [SimpleNamespace(content=json.dumps({"route": route}))]
+                    invoke.side_effect = [SimpleNamespace(content=json.dumps({"team": "open", "route": route}))]
                     self.assertEqual(await work_route(request, {"messages": []}, model, None), route)
                     sent = json.loads(invoke.call_args.args[0][-1]["content"])
                     self.assertEqual(sent["current_request"], request.input)
             self.assertEqual(invoke.await_count, 12)
+            request.input = "Check my revision"
+            for invalid in (
+                '{"team":"solo","route":"delegate"}', '{"team":"solo","route":"multi_step"}',
+                '{"team":"requested","route":"continue:1"}', '{"team":"requested","route":"unknown"}',
+                '{"team":"open","team":"requested","route":"direct"}', '{"team":"open","route":"delegate","route":"direct"}',
+                '{"route":"delegate"}', '{"team":"open","route":"delegate","bot_id":"external"}',
+                '[["team","open"],["route","delegate"]]', '{"team":"invalid","route":"delegate"}',
+            ):
+                invoke.side_effect = [SimpleNamespace(content=invalid)]
+                self.assertEqual(await work_route(request, {"messages": []}, model, None), "direct", invalid)
 
     async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
         from types import SimpleNamespace

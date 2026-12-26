@@ -386,7 +386,12 @@ directly, respect opt-outs, and delegate independent reviews, complex
 multi-stage work and specialist follow-ups. Multiple dependent results
 can require delegation even if each computation is easy. The `multi_step`
 decision uses the same native handoff and permission checks as `delegate`.
-This is a model judgment.
+In the same decision the model classifies collaboration intent separately
+from work structure. A solo preference vetoes any assignment, including
+a continuation. A clear request for a teammate can require delegation
+even for standalone work. Missing intent, unknown routes and stale
+continuation numbers cannot authorize an assignment. The host still
+requires a real child before accepting any assignment.
 The judge receives the full request within the host input limit, including
 any late opt-out. An unavailable budget, an eight-second timeout, a model
 error or an invalid decision defaults to direct handling.

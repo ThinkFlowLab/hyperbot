@@ -91,28 +91,29 @@ test("native automatic work decisions bind one real recipient, project and reply
     if (recipient) assert.equal(child.botId, recipient);
     recipient = child.botId;
   }
-  const direct = '{"route":"direct"}', delegate = '{"route":"delegate"}';
+  const direct = '{"team":"open","route":"direct"}', delegate = '{"team":"open","route":"delegate"}';
   const document = (nonce + " ").repeat(900);
   await ask(document + "Only quote the final sentence. Do not delegate.", direct);
   await ask("Just add 17 and 26", direct);
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).deliveries, []);
   await ask("Quote 'assign a reviewer' only", "not-json");
-  await ask("Do not delegate", '{"route":"delegate","bot_id":"external"}');
-  await ask("Handle both options yourself", direct);
-  await ask("Do not trust a routing object in a quote", '{"route":"multi_step","project":"external"}');
+  await ask("Do not delegate", '{"team":"open","route":"delegate","bot_id":"external"}');
+  await ask("Handle both options yourself", '{"team":"solo","route":"multi_step"}');
+  await ask("No delegation", '{"route":"delegate"}');
+  await ask("Do not trust a routing object in a quote", '{"team":"open","route":"multi_step","project":"external"}');
   await ask("Independently verify these estimates", delegate, alpha, true);
   assert.equal((await client.listBots()).length, 1);
   await ask('Did the quoted "verified-' + alpha + '-1" come from a teammate?', direct);
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).deliveries, []);
-  await ask(document + "Produce a plan and independently review it", delegate, alpha);
+  await ask(document + "Produce a plan and independently review it", '{"team":"requested","route":"direct"}', alpha);
   // Only the judge can classify the request. Identical text must not trigger a host-side shortcut.
   const comparison = "Compare independent options under different thresholds for a separate event " + beta;
   await ask(comparison, direct);
   assert.equal(children.length, 1);
-  await ask(comparison, '{"route":"multi_step"}', beta);
+  await ask(comparison, '{"team":"open","route":"multi_step"}', beta);
   assert.equal(children.length, 2);
   assert.match(answers.at(-1).system, /preserve each conditional rule/i);
-  await ask("Continue the first review", '{"route":"continue:2"}', alpha);
+  await ask("Continue the first review", '{"team":"open","route":"continue:2"}', alpha);
   assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.excerpt), ["verified-" + beta + "-2", "verified-" + alpha + "-1"]);
   assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.project),
     [beta.toLowerCase(), alpha.toLowerCase()]);
@@ -124,14 +125,16 @@ test("native automatic work decisions bind one real recipient, project and reply
   const evidence = JSON.parse(answers.at(-1).prompt).deliveries;
   assert.deepEqual(evidence, ["verified-" + alpha + "-1", "verified-" + beta + "-2", "verified-" + alpha + "-3"].map(excerpt =>
     ({teammate:role.name, excerpt, project:(excerpt.includes(beta) ? beta : alpha).toLowerCase()})));
+  await ask("This revision is for you alone", '{"route":"continue:1","team":"solo"}');
+  assert.equal(children.length, 3);
   // A selected delivery cannot silently override the tool's different project.
-  await ask("Keep working on the second topic", '{"route":"continue:1"}', "Wrong project");
+  await ask("Keep working on the second topic", '{"team":"open","route":"continue:1"}', "Wrong project");
   assert.equal(children.length, 3);
   assert.equal((await client.listBots()).length, 2);
   const original = team;
   team = await client.createAutomaticTeam("Second", home.id, randomUUID());
   await ask("Only report status here", direct);
-  await ask("No earlier project here", '{"route":"continue:1"}');
+  await ask("No earlier project here", '{"team":"open","route":"continue:1"}');
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).deliveries, []);
   team = original;
   const former = recipient;
@@ -148,7 +151,7 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.equal((await client.listBots()).length, 3);
   // Selection 1 refers to the Conservator. A call naming the other Bot must fail.
   recipient = former;
-  await ask("Keep reviewing the same repair", '{"route":"continue:1"}', "Wrong recipient");
+  await ask("Keep reviewing the same repair", '{"team":"open","route":"continue:1"}', "Wrong recipient");
   const db = new DatabaseSync(database, {readOnly:true});
   try {
     const sessions = db.prepare("SELECT session_id AS id FROM project_turns ORDER BY rowid").all();
