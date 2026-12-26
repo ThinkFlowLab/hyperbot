@@ -15,7 +15,7 @@ import { nativeIdentity, type Principal } from "@hyperbot/persistence/access";
 import { registerAdminApi } from "./admin-api.js";
 import { administrativeWorkspace, registerWorkspaceApi } from "./workspace-api.js";
 import { registerBotApi } from "./bot-api.js";
-import { attachmentMessageInput, isConversationResourceId, readArtifactIds, registerGroupApi, submitGroupMessage } from "./group-api.js";
+import { attachmentMessageInput, isConversationResourceId, readArtifactIds, registerGroupApi, submitGroupMessage, supportsAutomaticTeams } from "./group-api.js";
 import { registerUsageApi } from "./usage-api.js";
 import { registerTrajectoryApi } from "./trajectory-api.js";
 import { registerSteeringApi, steerMessage } from "./steering-api.js";
@@ -277,6 +277,7 @@ export function createApi(options: Options) {
       ...(capturesMemory && principal.scopes.includes("bots") ? ["bot-memory-capture"] : []),
       ...(principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))
         ? ["conversation-messages", "conversation-run-events", "message-quotes"] : []),
+      ...(supportsAutomaticTeams(store, principal) ? ["automatic-teams"] : []),
       ...(principal.scopes.includes("groups") && features.enabled("group-chat") ? ["group-run-context"] : []),
       ...(principal.scopes.includes("bots") || principal.scopes.includes("groups")
         ? ["run-list", "run-context", ...(canReadExecutionEvents && executionEventPage ? ["execution-events"] : [])] : []),

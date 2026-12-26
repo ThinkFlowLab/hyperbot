@@ -373,6 +373,17 @@ Set `steerIfActive: true` on an eligible text dispatch to adjust the active task
 
 ## Groups and handoffs
 
+When capabilities include `automatic-teams`, a human owner with bots and groups scopes
+can use `POST /v1/groups/automatic` with `{ name, homeBotId }` and a required
+`Idempotency-Key`. Replay returns the same group. Changing name or Home with
+the same key returns 409. This requires group chat, handoff and bot creation.
+The owner and Home are the only initial members. Mention Home on each message.
+Home may answer directly or delegate to a capability. The server creates a
+specialist only at an accepted handoff, reusing it for the same owner, Home
+and capability across groups. Each group retains its own history. Read
+`listGroupMembers` and `groupRunContext` for actual recipients. Manual additions
+and Home removal are blocked. Removing a specialist excludes it from this group.
+
 ```ts
 const group = await client.createGroup("Release");
 const scout = await client.createBot("Scout", "Organize the facts and sources.");

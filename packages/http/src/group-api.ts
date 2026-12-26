@@ -32,6 +32,13 @@ function isKind(kind: string): kind is MemberKind {
   return kind === "user" || kind === "bot";
 }
 
+export function supportsAutomaticTeams(store: RuntimeStore, principal: Principal): boolean {
+  return !!store.createAutomaticTeam && !!store.automaticTeam && principal.appId === null
+    && store.features.enabled("group-chat") && store.features.enabled("bot-handoff") && store.features.enabled("bot-creation")
+    && principal.scopes.includes("bots") && principal.scopes.includes("groups") && store.access.isHuman(principal.userId)
+    && store.access.canUsePrincipal(principal, "groups") && store.access.canUsePrincipal(principal, "bots");
+}
+
 export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake: () => void,
                                  authorize: (request: FastifyRequest) => Principal | undefined,
                                  stop: (id: string, pause?: ToolPause) => void,
@@ -52,6 +59,17 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     if (botId !== undefined && (!isConversationResourceId(botId) || !principal.scopes.includes("bots")
       || !store.ownsBot(botId, principal.userId))) return issue(reply, 404, "bot_not_found");
     return groups.list(principal.userId, botId);
+  });
+  app.post("/v1/groups/automatic", async ({ principal, headers, body }, reply) => {
+    if (!supportsAutomaticTeams(store, principal)) return issue(reply, 403, "automatic_team_unavailable");
+    const name = field(body, "name", 100);
+    const home = value(body, "homeBotId");
+    const key = headers["idempotency-key"];
+    if (!name || !isConversationResourceId(home) || !requestKey(key)) return issue(reply, 400, "invalid_automatic_team");
+    const group = store.createAutomaticTeam?.(name, home, key, principal);
+    if (!group) return issue(reply, 404, "bot_not_found");
+    if (group === "conflict") return issue(reply, 409, "idempotency_conflict");
+    return reply.code(201).send(group);
   });
   app.post("/v1/groups", async (request, reply) => {
     if (!request.principal.scopes.includes("groups")) return issue(reply, 403, "scope_required");
@@ -84,6 +102,7 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     const { id, kind, memberId } = request.params;
     if (!isOwner(id, request)) return issue(reply, 404, "group_not_found");
     if (!isKind(kind)) return issue(reply, 400, "invalid_member_kind");
+    if (store.automaticTeam?.(id)) return issue(reply, 403, "automatic_team_managed");
     const workspace = store.access.workspaceOf(request.principal.userId);
     const exists = kind === "bot" ? store.ownsBot(memberId, request.principal.userId)
       : workspace && store.access.workspaceOf(memberId) === workspace;
@@ -96,6 +115,7 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     if (!isOwner(id, request)) return issue(reply, 404, "group_not_found");
     if (!isKind(kind)) return issue(reply, 400, "invalid_member_kind");
     if (kind === "user" && memberId === request.principal.userId) return issue(reply, 409, "cannot_remove_group_owner");
+    if (kind === "bot" && store.automaticTeam?.(id)?.homeId === memberId) return issue(reply, 409, "cannot_remove_home");
     const runs = store.removeGroupMember(id, kind, memberId);
     if (!runs) return issue(reply, 404, "member_not_found");
     for (const { runId, pause } of runs) stop(runId, pause);
