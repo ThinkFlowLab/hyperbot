@@ -514,6 +514,8 @@ test("two real Linux desktops isolate files and login through host restart, slee
 
   await aInput({ type: "open_url", url: `${fixtureUrl}/set` });
   await saw(first, "/set [empty]");
+  // The HTTP request precedes focus. Wait for the page's actual input readiness.
+  await saw(first, "/ready fixture=alpha");
   const text = "Desktop input";
   await aInput({ type: "text", text });
   await saw(first, `/typed?value=${encodeURIComponent(text)} fixture=alpha`);
