@@ -1235,6 +1235,11 @@
           "const": "group",
           "title": "Operation",
           "type": "string"
+        },
+        "includeDeliveries": {
+          "default": false,
+          "title": "Includedeliveries",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1246,6 +1251,15 @@
     "HostGroupContext": {
       "additionalProperties": false,
       "properties": {
+        "deliveredMessageIds": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Deliveredmessageids",
+          "type": "array"
+        },
         "openFloor": {
           "anyOf": [
             {

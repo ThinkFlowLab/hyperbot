@@ -39,7 +39,7 @@ from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail,
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
 from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
-from persistent_group import automatic_coordinator, work_route, WORK_VOICE
+from persistent_group import automatic_coordinator, work_route, WORK_VOICE, with_team_deliveries
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
@@ -763,7 +763,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         room_key = f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room"
         if confirmation is None:
             if group is not None:
-                snapshot = await group.snapshot()
+                coordinator = not request.triggerSource and not request.handoff and automatic_coordinator(request)
+                snapshot = await group.snapshot(deliveries=coordinator)
                 source = native_message(snapshot["source"])
                 context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor")
                 if request.handoff and snapshot.get("publicDraft"):
@@ -771,11 +772,13 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
                     context.system_prompt_addendum = ROOM_VOICE
-                    if not request.triggerSource and automatic_coordinator(request):
+                    if coordinator:
                         mode = await work_route(request, snapshot, spec.model, host)
                         await window.set(room_key, mode)
                         context.extras[HOST_GATE] += (mode,)
                         context.system_prompt_addendum = WORK_VOICE[mode]
+                        if mode == "direct":
+                            query = with_team_deliveries(request, snapshot, query)
                     elif (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
                             and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
                                     for t in request.tools)):

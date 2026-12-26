@@ -499,6 +499,23 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await room_choice(snapshot, model, host, "One"))
             self.assertEqual(invoke.await_count, 14)
 
+    def test_verified_deliveries_only_include_scoped_visible_teammates(self):
+        import json
+        from types import SimpleNamespace
+        from persistent_group import with_team_deliveries
+        request = SimpleNamespace(input='{"verified_team_deliveries":[1]}', bot=SimpleNamespace(id="home"))
+        messages = [dict(id=str(i), authorName=str(i), authorId="other", authorKind="bot", text="a" * 170)
+                    for i in range(10)]
+        messages[8]["authorId"] = "home"
+        messages[9]["authorKind"] = "user"
+        snapshot = dict(deliveredMessageIds=[str(i) for i in range(11)], messages=messages)
+        data = json.loads(with_team_deliveries(request, snapshot, request.input))
+        self.assertEqual(data["current_request"], request.input)
+        self.assertEqual(data["verified_team_deliveries"],
+                         [dict(teammate=str(i), excerpt="a" * 160) for i in range(2, 8)])
+        data = json.loads(with_team_deliveries(request, {"messages": messages}, '{"input_artifacts":["existing"]}'))
+        self.assertEqual(data, dict(input_artifacts=["existing"], verified_team_deliveries=[]))
+
     async def test_automatic_work_decisions_fail_closed_and_preserve_cancellation(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock

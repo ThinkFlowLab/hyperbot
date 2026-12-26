@@ -41,7 +41,7 @@ export type AgentHostRequest =
   | { operation: "report"; modelCallId: string; usage:
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
-  | { operation: "group" }
+  | { operation: "group"; includeDeliveries?: boolean }
   | { operation: "selectSpeakers"; names: string[] }
   | { operation: "toolImage"; digest: string }
   | { operation: "toolSchemas"; names: string[] }

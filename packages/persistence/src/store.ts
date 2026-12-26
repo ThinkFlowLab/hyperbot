@@ -3481,7 +3481,7 @@ export class Store implements MemoryStore {
         : body.operation === "steeringAck" ? this.steering.acknowledge(run, body.ids)
         : body.operation === "toolImage" ? this.tools.image(run.id, run.attempt ?? 0, body.digest)
         : body.operation === "toolSchemas" ? toolSchemas?.(body.names)
-        : body.operation === "group" ? this.agentGroupContext(run)
+        : body.operation === "group" ? this.agentGroupContext(run, body.includeDeliveries)
         : body.operation === "selectSpeakers" ? this.selectSpeakers(run, body.names)
         : body.operation === "pause" ? this.recordAgentPause(claim, body, preparePause) : this.agentState.apply(claim, body);
       if (result !== undefined && !isWorkerMessage(agentHostReplySchemas[body.operation], { value: result })) {
@@ -3509,7 +3509,7 @@ export class Store implements MemoryStore {
     return null;
   }
 
-  private agentGroupContext(run: RunRecord) {
+  private agentGroupContext(run: RunRecord, includeDeliveries = false) {
     if (!run.groupId || !run.originMessageId) return undefined;
     const group = this.groups.get(run.groupId);
     const entry = this.groups.message(run.groupId, run.originMessageId);
@@ -3545,7 +3545,20 @@ export class Store implements MemoryStore {
     // A delegate summary can omit the draft. Only attach text already published
     // by this parent in this group, never its pending delivery or another turn.
     const published = run.parentRunId && this.groups.replyForRun(group.id, run.parentRunId);
+    // Only mark already visible replies. A draft, an invitation or a private
+    // summary does not prove that a different Bot accepted and delivered.
+    const deliveredMessageIds = includeDeliveries && !run.parentRunId && this.automaticTeam(group.id)?.homeId === run.botId
+      ? this.db.all<{ id: string }>(`
+        SELECT m.id FROM messages m JOIN runs child ON child.id = m.run_id
+        JOIN runs parent ON parent.id = child.parent_run_id
+        WHERE m.id IN (SELECT value FROM json_each(?)) AND m.conversation_id = ?
+          AND child.group_id = m.conversation_id AND parent.group_id = m.conversation_id
+          AND child.state = 'succeeded' AND m.author_kind = 'bot' AND m.author_id = child.bot_id
+          AND parent.bot_id = ? AND child.bot_id <> parent.bot_id
+          AND parent.owner_id = ? AND child.owner_id = parent.owner_id
+      `, JSON.stringify(messages.map(m => m.id)), group.id, run.botId, run.ownerId).map(row => row.id) : [];
     return { groupId: group.id, name: group.name, source, messages,
+      ...(deliveredMessageIds.length ? { deliveredMessageIds } : {}),
       ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, members: members.map(m => m.name) } } : {}),
       ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
       ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };

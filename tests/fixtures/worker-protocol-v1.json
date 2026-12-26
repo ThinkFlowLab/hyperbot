@@ -1401,6 +1401,8 @@
     },
     "valid": true
   },
+  {"name":"ask for verified group deliveries","schema":"HostRequest","value":{"operation":"group","includeDeliveries":true},"valid":true},
+  {"name":"invalid delivery request flag","schema":"HostRequest","value":{"operation":"group","includeDeliveries":"true"},"valid":false},
   {
     "name": "ordered public speakers",
     "schema": "HostGroupReply",
