@@ -20,6 +20,88 @@ import { start, stop } from "../support/process.mjs";
 
 const runCommand = promisify(execFile);
 
+// The consumer directories have no lockfile, so pnpm add resolves external dependencies from
+// registry ranges. Once the metadata cache learns about a newer release that still satisfies a
+// range (for example ajv's fast-deep-equal ^3.1.3), an offline install asks for a tarball that
+// the workspace install never stored. Pin each external package reachable from the installed
+// tarballs to the exact version the workspace lockfile resolved, so offline installs reuse the
+// versions already in the store.
+async function lockedExternalOverrides(roots) {
+  const lockfile = await readFile(new URL("../../pnpm-lock.yaml", import.meta.url), "utf8");
+  const unquote = (value) => value.trim().replace(/^'(.*)'$/, "$1");
+  const splitKey = (key) => {
+    const bare = key.replace(/\(.*$/, "");
+    const at = bare.lastIndexOf("@");
+    return at <= 0 ? null : { name: bare.slice(0, at), version: bare.slice(at + 1) };
+  };
+  const sections = {};
+  let current;
+  for (const line of lockfile.split("\n")) {
+    const top = line.match(/^([a-zA-Z]+):\s*$/);
+    if (top) current = sections[top[1]] = [];
+    else if (current) current.push(line);
+  }
+  const importers = new Map();
+  let importer;
+  let dependency;
+  let group;
+  for (const line of sections.importers ?? []) {
+    let match;
+    if ((match = line.match(/^  (\S.*?):(?: \{\})?$/))) importers.set(importer = unquote(match[1]), []);
+    else if (/^    \S/.test(line)) group = line.trim().replace(/:$/, "");
+    else if (importer && (match = line.match(/^      (\S.*?):\s*$/))) dependency = unquote(match[1]);
+    else if (importer && dependency && (match = line.match(/^        version: (.+)$/))) {
+      const version = unquote(match[1]);
+      if (group !== "devDependencies") {
+        const link = version.match(/^link:(.*)$/);
+        importers.get(importer).push(link
+          ? { link: link[1].replace(/^(?:\.\.\/)+/, "").replace(/^(?!packages\/)/, "packages/") }
+          : { name: dependency, version: version.replace(/\(.*$/, "") });
+      }
+      dependency = undefined;
+    }
+  }
+  const snapshots = new Map();
+  let snapshot;
+  let inDependencies = false;
+  for (const line of sections.snapshots ?? []) {
+    let match;
+    if ((match = line.match(/^  (\S.*?):(?: \{\})?$/))) snapshots.set(snapshot = unquote(match[1]), []);
+    else if (snapshot && /^    \S/.test(line)) inDependencies = /^    (dependencies|optionalDependencies):/.test(line);
+    else if (snapshot && inDependencies && (match = line.match(/^      (\S.*?): (.+)$/))) {
+      const version = unquote(match[2]);
+      if (!/^(link|file):/.test(version)) snapshots.get(snapshot).push({ name: unquote(match[1]), version: version.replace(/\(.*$/, "") });
+    }
+  }
+  const versions = new Map();
+  const seenImporters = new Set();
+  const seenSnapshots = new Set();
+  const visitSnapshot = (name, version) => {
+    if (!versions.has(name)) versions.set(name, new Set());
+    versions.get(name).add(version);
+    for (const [key, dependencies] of snapshots) {
+      const parsed = splitKey(key);
+      if (!parsed || parsed.name !== name || parsed.version !== version || seenSnapshots.has(key)) continue;
+      seenSnapshots.add(key);
+      for (const next of dependencies) visitSnapshot(next.name, next.version);
+    }
+  };
+  const visitImporter = (name) => {
+    if (seenImporters.has(name)) return;
+    seenImporters.add(name);
+    assert(importers.has(name), `${name} is missing from pnpm-lock.yaml`);
+    for (const next of importers.get(name)) {
+      if (next.link) visitImporter(next.link);
+      else if (!next.name.startsWith("@hyperbot/")) visitSnapshot(next.name, next.version);
+    }
+  };
+  for (const root of roots) visitImporter(root);
+  const pinned = [...versions].filter(([, resolved]) => resolved.size === 1)
+    .map(([name, resolved]) => [name, [...resolved][0]]).sort(([a], [b]) => a.localeCompare(b));
+  assert(pinned.some(([name]) => name === "fast-deep-equal"), "Expected locked external dependency versions");
+  return Object.fromEntries(pinned);
+}
+
 test("previous and installed SDKs and independently built extensions work with the packaged headless server", { timeout: 80_000 }, async (t) => {
   assert(process.env.HYPERBOT_HEADLESS_DIR && process.env.HYPERBOT_PREVIOUS_SDK && process.env.HYPERBOT_SDK_PACKS_DIR,
     "Provide the headless distribution, previous SDK entrypoint and current SDK and core tarballs");
@@ -71,11 +153,14 @@ test("previous and installed SDKs and independently built extensions work with t
   };
   const [contracts, sdk, core, runtime, eventPack, automation, skills, hooks, mcp, steering, usage] =
     ["contracts", "sdk", "core", "runtime", "events", "automation", "skills", "hooks", "mcp", "steering", "usage"].map(packedTarball);
+  const lockedOverrides = await lockedExternalOverrides(
+    ["contracts", "sdk", "core", "runtime", "events", "automation", "skills", "hooks", "mcp", "steering", "usage",
+      "persistence", "agent-core", "computer-protocol", "memory", "memory-sqlite"].map((name) => `packages/${name}`));
   const consumer = join(directory, "consumer");
   await mkdir(consumer);
   await writeFile(join(consumer, "package.json"), '{"name":"hyperbot-sdk-consumer","private":true}');
   await writeFile(join(consumer, "pnpm-workspace.yaml"),
-    `overrides:\n  "@hyperbot/sdk>@hyperbot/contracts": "file:./${contracts}"\n`);
+    `overrides: ${JSON.stringify({ ...lockedOverrides, "@hyperbot/sdk>@hyperbot/contracts": `file:./${contracts}` })}\n`);
   await Promise.all([contracts, sdk].map((file) => copyFile(join(packs, file), join(consumer, file))));
   await runCommand("pnpm", ["add", "--offline", "--ignore-scripts", `./${contracts}`, `./${sdk}`], {
     cwd: consumer, timeout: 15_000,
@@ -131,7 +216,7 @@ test("previous and installed SDKs and independently built extensions work with t
     }
   }
   const overrides = Object.fromEntries(pluginManifests.map(({ name, file }) => [name, `file:./${file}`]));
-  await writeFile(join(extensionDirectory, "pnpm-workspace.yaml"), `overrides: ${JSON.stringify(overrides)}\n`);
+  await writeFile(join(extensionDirectory, "pnpm-workspace.yaml"), `overrides: ${JSON.stringify({ ...lockedOverrides, ...overrides })}\n`);
   await Promise.all(pluginPacks.map((file) => copyFile(join(packs, file), join(extensionDirectory, file))));
   await runCommand("pnpm", ["add", "--offline", "--ignore-scripts", ...pluginPacks.map((file) => `./${file}`)], {
     cwd: extensionDirectory, timeout: 15_000,
@@ -203,7 +288,7 @@ test("previous and installed SDKs and independently built extensions work with t
   }));
   await runCommand("pnpm", ["pack", "--pack-destination", consumer], { cwd: extensionDirectory, timeout: 10_000 });
   await Promise.all(pluginPacks.filter((file) => file !== contracts).map((file) => copyFile(join(packs, file), join(consumer, file))));
-  await writeFile(join(consumer, "pnpm-workspace.yaml"), `overrides: ${JSON.stringify(overrides)}\n`);
+  await writeFile(join(consumer, "pnpm-workspace.yaml"), `overrides: ${JSON.stringify({ ...lockedOverrides, ...overrides })}\n`);
   await runCommand("pnpm", ["add", "--offline", "--ignore-scripts", `./${extensionName}-${extensionVersion}.tgz`], {
     cwd: consumer, timeout: 15_000,
   });
