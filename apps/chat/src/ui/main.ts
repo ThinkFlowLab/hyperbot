@@ -1750,7 +1750,11 @@ function subscribe(current: Thread, path: string, cursor = 0) {
           if (current.kind === "bot" && run?.outputPreview && drained.outputPreview === null) {
             // The newest preview may still be waiting for its scheduled flush. Render it
             // before holding the frame, otherwise the cleared pending update leaves older text on screen.
-            if (current.lastRenderedPreview.get(drained.id) !== run.outputPreview) {
+            // Only catch up a frame that is already on screen. When nothing has been
+            // rendered yet (for example replayed events while the snapshot is still
+            // loading), flushing here would paint a preview that is being cleared.
+            const rendered = current.lastRenderedPreview.get(drained.id);
+            if (rendered && rendered !== run.outputPreview) {
               current.pendingPreviewRuns.add(drained.id);
               flushOutputPreviews(current);
             }
