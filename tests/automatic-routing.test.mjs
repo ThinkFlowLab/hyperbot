@@ -104,7 +104,12 @@ test("native automatic work decisions bind one real recipient, project and reply
   await ask('Did the quoted "verified-' + alpha + '-1" come from a teammate?', direct);
   assert.deepEqual(JSON.parse(answers.at(-1).prompt).deliveries, []);
   await ask(document + "Produce a plan and independently review it", delegate, alpha);
-  await ask("Compare independent options under different thresholds for a separate event", '{"route":"multi_step"}', beta);
+  // Only the judge can classify the request. Identical text must not trigger a host-side shortcut.
+  const comparison = "Compare independent options under different thresholds for a separate event " + beta;
+  await ask(comparison, direct);
+  assert.equal(children.length, 1);
+  await ask(comparison, '{"route":"multi_step"}', beta);
+  assert.equal(children.length, 2);
   assert.match(answers.at(-1).system, /preserve each conditional rule/i);
   await ask("Continue the first review", '{"route":"continue:2"}', alpha);
   assert.deepEqual(judgments.at(-1).data.deliveries.map(d => d.excerpt), ["verified-" + beta + "-2", "verified-" + alpha + "-1"]);
