@@ -90,6 +90,9 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
   const store = new Store(":memory:");
   const chunks = Array.from({ length: 40 }, (_, i) => `Chunk ${i + 1} with **bold** text. `);
   const fullReply = chunks.join("");
+  const finalRead = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
 
   const base = createApi({
     store,
@@ -101,10 +104,8 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
     runtime: {
       async execute(request, target) {
         if (request.input === "Stream test") {
-          let acc = "";
           for (const chunk of chunks) {
-            acc += chunk;
-            target?.onOutput?.(acc);
+            target?.onOutput?.(chunk);
             await new Promise((r) => setTimeout(r, 8));
           }
           return { protocol: 1, runId: request.runId, output: fullReply };
@@ -127,6 +128,13 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
   await sdk.addGroupMember(group.id, "bot", botA.id);
 
   const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  chat.addHook("onSend", async (req, _reply, payload) => {
+    if (req.url.endsWith("/runs") && typeof payload === "string" && payload.includes('"output":"Chunk 1')) {
+      finalRead.resolve();
+      await release.promise;
+    }
+    return payload;
+  });
   t.after(() => chat.close());
   const website = await chat.listen({ port: 0, host: "127.0.0.1" });
 
@@ -180,7 +188,17 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
   await page.evaluate(() => { window.__perfCounters = { chatLogInnerHtmlSets: 0, streamOutputInnerHtmlSets: 0 }; });
   await page.locator("#message-text").fill("Stream test");
   await page.locator("#send-message").click();
-  await page.locator("#chat-log .turn").nth(1).locator(".message-text.markdown").filter({ hasText: "Chunk 40 with bold text." }).waitFor();
+  try {
+    await Promise.race([finalRead.promise, new Promise((_, reject) => {
+      setTimeout(() => reject(new Error("Missing final snapshot")), 10000).unref();
+    })]);
+    // Simulate the final snapshot travelling over a slow connection after the stream was cleared.
+    await page.waitForTimeout(200);
+    const preview = page.locator("#chat-log .turn").nth(1).locator("[data-stream-output]");
+    assert.ok(await preview.isVisible(), "the streamed reply disappeared before the final snapshot arrived");
+    assert.match(await preview.textContent(), /Chunk 1 /);
+  } finally { release.resolve(); }
+  await page.locator("#chat-log .turn").nth(1).locator(".message-text.markdown:not([data-stream-output])").filter({ hasText: "Chunk 40 with bold text." }).waitFor();
   await page.waitForTimeout(150);
   const streamCounts = await page.evaluate(() => window.__perfCounters);
   assert.ok(streamCounts.chatLogInnerHtmlSets <= 5,
