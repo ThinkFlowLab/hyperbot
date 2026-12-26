@@ -1680,3 +1680,18 @@ button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :fo
   .device-auth-actions .device-auth-open { flex: 1 1 100%; }
   .device-auth-actions .device-auth-cancel { margin-left: 0; }
 }
+
+/* Group settings share the Bot settings navigation and controls. */
+#group-general { gap: 18px; }
+#group-general .preference-user > div { min-width: 0; overflow-wrap: anywhere; }
+#group-profile label { font-weight: 600; }
+#group-profile input { width: 100%; font-weight: 400; }
+.group-save { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+#group-memory .memory-toggle { flex-direction: row-reverse; justify-content: space-between; font-size: .9rem; font-weight: 600; }
+#group-memory h3:not(:first-child) { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 6px; }
+#group-memory [data-decisions] { font-size: .87rem; overflow-wrap: anywhere; }
+#group-memory li:last-child { border-bottom: 0; }
+#group-members .panel-section { border: 0; padding: 8px 0 0; }
+#group-members .inline-form { flex-wrap: wrap; }
+#group-members .inline-form label { flex-basis: 145px; }
+#group-members :is(input, select) { width: 100%; }

@@ -259,6 +259,10 @@ export function createApi(options: Options) {
       }) } : {}),
     apiVersion: 1, execution: "openjiuwen", features: [
       ...(store.archiveChat && store.canArchiveChat?.(principal) ? ["private-chat-archive"] : []),
+      ...(features.enabled("group-chat") && principal.scopes.includes("groups") && store.groupSettings && store.updateGroupSettings
+        ? ["group-settings"] : []),
+      ...(features.enabled("group-chat") && principal.scopes.includes("groups") && memoryEnabled && memories?.groupDecisions
+        && memories.deleteMemoryIfVersion && store.access.isHuman(principal.userId) ? ["group-decisions"] : []),
       ...(features.enabled("group-chat") && store.disbandGroup && store.canDisbandGroup?.(principal) ? ["group-disband"] : []),
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",

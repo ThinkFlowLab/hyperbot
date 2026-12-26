@@ -78,6 +78,28 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     if (!name) return issue(reply, 400, "invalid_group");
     return reply.code(201).send(groups.create(name, request.principal.userId));
   });
+  app.get<{ Params: { id: string } }>("/v1/groups/:id/settings", async (request, reply) => {
+    const { id } = request.params;
+    if (!canRead(id, request)) return issue(reply, 404, "group_not_found");
+    if (!store.groupSettings) return issue(reply, 503, "capability_unavailable");
+    return reply.header("Cache-Control", "no-store").send(store.groupSettings(id));
+  });
+  app.patch<{ Params: { id: string } }>("/v1/groups/:id/settings", async (request, reply) => {
+    const { id } = request.params;
+    if (!isOwner(id, request)) return issue(reply, 404, "group_not_found");
+    if (!store.updateGroupSettings || !store.groupSettings) return issue(reply, 503, "capability_unavailable");
+    const name = field(request.body, "name", 100);
+    const learningEnabled = value(request.body, "learningEnabled");
+    if ((!name && value(request.body, "name") !== undefined) || (!name && learningEnabled === undefined)
+        || (learningEnabled !== undefined && typeof learningEnabled !== "boolean")) return issue(reply, 400, "invalid_group");
+    if (learningEnabled !== undefined && store.groupSettings(id)?.learningEnabled === undefined) {
+      return issue(reply, 503, "capability_unavailable");
+    }
+    const result = store.updateGroupSettings(id, request.principal.userId, {
+      ...(name && { name }), ...(learningEnabled !== undefined && { learningEnabled }),
+    });
+    return result ?? issue(reply, 404, "group_not_found");
+  });
   app.delete<{ Params: { id: string } }>("/v1/groups/:id", async ({ params, principal }, reply) => {
     if (!store.disbandGroup || !store.canDisbandGroup) return issue(reply, 503, "capability_unavailable");
     if (!store.canDisbandGroup(principal)) return issue(reply, 403, "scope_required");
@@ -138,8 +160,9 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     if (!canRead(id, request)) return issue(reply, 404, "group_not_found");
     const before = request.query.before;
     if (before !== undefined && !isConversationResourceId(before)) return issue(reply, 400, "invalid_message_cursor");
-    return store.groupChatPage(id, before, request.query.pendingDeliveries === "1" ? request.principal : undefined)
-      ?? issue(reply, 400, "invalid_message_cursor");
+    const page = store.groupChatPage(id, before, request.query.pendingDeliveries === "1" ? request.principal : undefined);
+    if (!page) return issue(reply, 400, "invalid_message_cursor");
+    return before ? page : { ...page, groupName: groups.get(id)?.name };
   });
   app.get<{ Params: { id: string; runId: string } }>("/v1/groups/:id/runs/:runId/context", async (request, reply) => {
     const { id, runId } = request.params;
@@ -147,7 +170,7 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     if (!isConversationResourceId(runId)) return issue(reply, 404, "run_not_found");
     return store.groupRunContext(id, runId, request.principal) ?? issue(reply, 404, "run_not_found");
   });
-  app.get<{ Params: { id: string }; Querystring: { include?: string; deliveries?: string } }>("/v1/groups/:id/events", async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { include?: string; deliveries?: string; settings?: string } }>("/v1/groups/:id/events", async (request, reply) => {
     const { id } = request.params;
     if (!canRead(id, request)) return issue(reply, 404, "group_not_found");
     const userId = request.principal.userId;
@@ -155,7 +178,7 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     return serveEvents(reply, request.headers["last-event-id"], { updates: store.eventUpdates, topic: `group:${id}` }, () => {
       const principal = authorize(request);
       return principal?.userId === userId && principal.scopes.includes("groups") && groups.hasMember(id, "user", userId);
-    }, (cursor) => ({ events: groups.eventsAfter(id, cursor, request.query.include === "members", deliveryOwner) }));
+    }, (cursor) => ({ events: groups.eventsAfter(id, cursor, request.query.include === "members", deliveryOwner, request.query.settings === "1") }));
   });
   app.post<{ Params: { id: string } }>("/v1/groups/:id/messages", async (request, reply) => {
     const { id } = request.params;

@@ -1,7 +1,7 @@
 import { confirmDialog } from "./confirm.js";
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
-  GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
+  GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupSettings, GroupSettingsEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
@@ -1244,6 +1244,23 @@ function drawWorkspace(current: Thread) {
   };
 }
 
+function applyGroupName(current: Thread, name: string) {
+  const group = overview.groups.find(g => g.id === current.id);
+  if (!group || thread !== current || current.kind !== "group") return;
+  if (group.name === name && current.name === name) return;
+  group.name = current.name = name;
+  drawNav();
+  const heading = $(".workspace-name h1");
+  heading.textContent = heading.title = name;
+  $(".workspace-name .avatar").outerHTML = threadAvatar(current);
+  const input = document.querySelector<HTMLInputElement>("#group-profile input");
+  if (input) {
+    if (input.value === input.defaultValue) input.value = name;
+    input.defaultValue = name;
+  }
+  if (!current.messages.size) drawLog(current);
+}
+
 function drawHeader(current: Thread) {
   const node = $("#workspace-controls");
   const shared = overview.bots.find(({ id }) => id === current.id)?.shared;
@@ -1252,18 +1269,20 @@ function drawHeader(current: Thread) {
     const label = title.length > 54 ? title.slice(0, 54).toWellFormed() + "…" : title;
     return `<option value="${h(id)}" ${id === current.conversationId ? "selected" : ""}>${h(label)}</option>`;
   }).join("") : "";
+  const settingsButton = `<button type="button" data-cmd="${current.kind}-settings" title="Settings" aria-label="Settings">${navIcon("M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M10 3h4l.7 2.4 2 .9 2.3-1.1 2 3.5-2 1.8v3l2 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 2-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z")}<span class="ctrl-label">Settings</span></button>`;
   const memberCount = current.members.length ? ` · ${current.members.length}` : "";
   const markup = current.kind === "group"
     ? `<button type="button" data-cmd="group-files" title="Group files" aria-label="Group files">
         ${navIcon("M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z")}<span class="ctrl-label">Files</span></button>
       <button type="button" data-cmd="members" title="Members" aria-label="Members${memberCount}">
         ${navIcon("M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1 M16 4.5a3.7 3.7 0 0 1 0 7 M18 14.5a5 5 0 0 1 4 5V20")}
-        <span class="ctrl-label">Members</span>${current.members.length ? `<span class="ctrl-count">${current.members.length}</span>` : ""}</button>`
+        <span class="ctrl-label">Members</span>${current.members.length ? `<span class="ctrl-count">${current.members.length}</span>` : ""}</button>
+      ${has("group-settings") ? settingsButton : ""}`
     : `${history ? `<select id="conversation-picker" aria-label="Private chat history">${history}</select>` : ""}
       <button type="button" data-cmd="new-conversation" title="New conversation" aria-label="New conversation"${current.conversationId ? "" : " disabled"}>
         ${navIcon("M12 5v14 M5 12h14")}<span class="ctrl-label">New chat</span></button>
       ${!shared && !harnessOf(current.id) && has("bot-computer") ? desktopButton(current.id, current.name) : ""}
-      ${shared ? '<span class="status">Shared Bot</span>' : `<button type="button" data-cmd="bot-settings" title="Settings" aria-label="Settings">${navIcon("M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M10 3h4l.7 2.4 2 .9 2.3-1.1 2 3.5-2 1.8v3l2 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 2-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z")}<span class="ctrl-label">Settings</span></button>`}
+      ${shared ? '<span class="status">Shared Bot</span>' : settingsButton}
       ${!shared && has("workspace-admin") ? `<button type="button" data-share-bot title="Share" aria-label="Share">${navIcon("M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7 M16 6l-4-4-4 4 M12 2v13")}<span class="ctrl-label">Share</span></button>` : ""}
       ${inspectorButton(!!shared)}`;
   if (workspaceHeaders.get(node) === markup) return;
@@ -1620,6 +1639,7 @@ function loadDispatch(current: Thread, message: Message | GroupMessage, runs: Ru
 }
 
 function loadPage(current: Thread, page: GroupChatPage | ConversationPage, prepend = false) {
+  if (!prepend && "groupName" in page && page.groupName) applyGroupName(current, page.groupName);
   const first = current.messages.keys().next().value;
   if (prepend) current.messages = new Map([...page.messages.map((message) => [message.id, message] as const), ...current.messages]);
   else for (const message of page.messages) current.messages.set(message.id, message);
@@ -1715,8 +1735,14 @@ function subscribe(current: Thread, path: string, cursor = 0) {
   pendingOldEvents = undefined;
   current.events?.close();
   current.events = undefined;
-  current.events = observeEvents<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent | RunEvent>(path, cursor, (event) => {
+  current.events = observeEvents<GroupEvent | GroupMembershipEvent | GroupSettingsEvent | GroupDeliveryEvent | RunEvent>(path, cursor, (event) => {
     if (thread !== current) return;
+    if (event.type === "group.settings.changed") {
+      applyGroupName(current, event.name);
+      const toggle = document.querySelector<HTMLInputElement>("#group-memory input");
+      if (toggle && event.learningEnabled !== undefined) toggle.checked = event.learningEnabled;
+      return;
+    }
     if (event.type === "group.members.changed") {
       void refreshMembers();
       return;
@@ -3023,11 +3049,13 @@ async function newEntry(kind: "bot" | "group", example?: typeof botExamples[numb
   };
 }
 
-function showMembers(current: Thread) {
+function showMembers(current: Thread, panel?: HTMLElement) {
   const ownerId = overview.groups.find(({ id }) => id === current.id)?.ownerId;
   const owner = ownerId === overview.user.id;
   const remaining = ownedBots().filter((bot) => !current.members.some(({ id }) => id === bot.id));
-  const dialog = controls("Group members", `<div class="sheet-body">
+  const dialog = panel?.closest("dialog") ?? controls("Group members", '<div class="sheet-body"></div>');
+  const container = panel ?? $(".sheet-body", dialog);
+  container.innerHTML = `
     <ul class="member-list panel-list">${current.members.map((member) => `<li>${avatar(member.name, member.kind, memberAvatarUrl(current, member.id))}<div><strong>${h(member.name)}</strong>
       <small>${member.kind === "bot" ? "Bot" : `${member.subjectKind ? "Service principal" : "Person"}${member.id === ownerId ? " · Group owner" : ""}`}</small></div>
       ${owner && member.id !== ownerId ? `<button type="button" data-member-id="${h(member.id)}" data-kind="${member.kind}" aria-label="Remove ${h(member.name)}">Remove</button>` : ""}</li>`).join("")}</ul>
@@ -3037,14 +3065,14 @@ function showMembers(current: Thread) {
       <form id="add-human" class="inline-form">${overview.groupDirectory
         ? '<label>Team member<select name="memberId" required disabled><option>Loading members…</option></select></label><button type="submit" disabled>Add</button>'
         : '<label>Person or service principal ID<input name="memberId" required maxlength="64" autocomplete="off"></label><button type="submit">Add</button>'}</form></section>` : ""}
-    ${owner && has("group-disband") ? `<div class="danger-zone">
+    ${!panel && owner && has("group-disband") ? `<div class="danger-zone">
       <p class="muted">Close this group for everyone and stop its tasks and automations. Member Bots stay intact.</p>
       <button type="button" class="danger" id="disband-group">Disband group</button></div>` : ""}
-  </div>`);
-  const picker = dialog.querySelector<HTMLSelectElement>("#add-human select");
+  `;
+  const picker = container.querySelector<HTMLSelectElement>("#add-human select");
   if (picker) {
     void api<{ id: string; name: string }[]>(`/api/groups/${segment(current.id)}/candidates`).then(people => {
-      if (!dialog.open || thread !== current) return;
+      if (!dialog.open || thread !== current || !picker.isConnected) return;
       if (!people.length) {
         picker.form!.replaceChildren("No more members available. Teammates must sign in to Chat first.");
         return;
@@ -3065,11 +3093,11 @@ function showMembers(current: Thread) {
   const path = `/api/groups/${segment(current.id)}/members`;
   async function updated() {
     current.members = await api(path);
-    if (thread === current && dialog.open) {
+    if (thread === current && dialog.open && container.isConnected) {
       pruneMentions(current);
       drawHeader(current);
       drawMentions(current);
-      showMembers(current);
+      showMembers(current, panel);
     }
   }
   for (const [selector, kind] of [["#add-bot", "bot"], ["#add-human", "user"]] as const) {
@@ -3082,7 +3110,7 @@ function showMembers(current: Thread) {
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("button[data-member-id]")) button.onclick = () => {
     void api(`${path}/${segment(button.dataset.kind!)}/${segment(button.dataset.memberId!)}`, undefined, "DELETE").then(updated).catch(noticeError);
   };
-  const disbandButton = dialog.querySelector<HTMLButtonElement>("#disband-group");
+  const disbandButton = container.querySelector<HTMLButtonElement>("#disband-group");
   if (disbandButton) disbandButton.onclick = async () => {
     disbandButton.disabled = true;
     try { await disbandGroup(current.id); }
@@ -3368,6 +3396,23 @@ async function perform(button: HTMLButtonElement) {
     case "open-private-conversation":
       $<HTMLDialogElement>("#sheet").close();
       return select({ kind: "bot", id, conversationId: button.dataset.conversation }, "push");
+    case "group-settings":
+      if (current?.kind === "group" && has("group-settings")) {
+        const path = `/api/groups/${segment(current.id)}`;
+        const [{ groupSettings }, group, members] = await Promise.all([
+          import("./group-settings.js"), api<GroupSettings>(path + "/settings"), api<GroupMember[]>(path + "/members"),
+        ]);
+        if (thread !== current) return;
+        current.members = members;
+        applyGroupName(current, group.name);
+        pruneMentions(current);
+        drawHeader(current);
+        drawMentions(current);
+        groupSettings(group, overview.user.id, members, has("group-decisions"),
+          panel => showMembers(current, panel), name => applyGroupName(current, name),
+          has("group-disband") ? () => disbandGroup(current.id) : undefined);
+      }
+      break;
     case "members":
       if (current) {
         current.members = await api(`/api/groups/${segment(current.id)}/members`);

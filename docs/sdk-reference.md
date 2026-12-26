@@ -88,6 +88,8 @@ runScheduleNow(id: string, key: string): Promise<ScheduleOccurrence>;
 listGroups(options?: { botId?: string; }): Promise<Group[]>;
 createAutomaticTeam(name: string, homeBotId: string, key: string): Promise<Group>;
 createGroup(name: string): Promise<Group>;
+groupSettings(id: string): Promise<GroupSettings>;
+updateGroupSettings(id: string, edit: GroupSettingsEdit): Promise<GroupSettings>;
 deleteGroup(id: string): Promise<ChatArchive>;
 listGroupMembers(groupId: string): Promise<GroupMember[]>;
 addGroupMember(groupId: string, kind: MemberKind, memberId: string): Promise<void>;
@@ -261,6 +263,7 @@ hostExecutionEvents(externalId: string, cursor?: number, signal?: AbortSignal): 
 groupEvents(groupId: string, cursor?: number, signal?: AbortSignal): AsyncGenerator<GroupEvent>;
 groupEvents(groupId: string, cursor: number, signal: AbortSignal | undefined, includeMembers: true): AsyncGenerator<GroupEvent | GroupMembershipEvent>;
 groupEvents(groupId: string, cursor: number, signal: AbortSignal | undefined, options: { includeMembers?: boolean; includeDeliveries: true; }): AsyncGenerator<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent>;
+groupEvents(groupId: string, cursor: number, signal: AbortSignal | undefined, options: { includeMembers?: boolean; includeDeliveries?: boolean; includeSettings: true; }): AsyncGenerator<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent | GroupSettingsEvent>;
 conversationEvents(conversationId: string, cursor?: number, signal?: AbortSignal): AsyncGenerator<RunEvent>;
 waitForRun(runId: string, onEvent?: (event: RunEvent) => void, signal?: AbortSignal, cursor?: number): Promise<Run>;
 ```

@@ -1,6 +1,6 @@
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
-import type { ExpiredApprovalSummary, SavedLocation } from "@hyperbot/contracts";
+import type { ExpiredApprovalSummary, SavedLocation, GroupSettings, GroupSettingsEdit } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
 import { memoryIndexTerms, type SubagentCommand } from "@hyperbot/core";
@@ -8,7 +8,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings } from "./database.js";
 import { automaticTeam, parseRole, projectHistory, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -236,7 +236,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -2359,6 +2359,33 @@ export class Store implements MemoryStore {
     }
   }
 
+  groupSettings(id: string): GroupSettings | undefined {
+    const group = this.groups.get(id);
+    if (!group || !this.groupCapture || !this.features.enabled("bot-memory")) return group;
+    const row = this.db.get<{ enabled: number }>("SELECT learning_enabled AS enabled FROM group_settings WHERE group_id = ?", id);
+    return { ...group, learningEnabled: row?.enabled !== 0 };
+  }
+
+  updateGroupSettings(id: string, ownerId: string, edit: GroupSettingsEdit): GroupSettings | undefined {
+    return this.db.transaction(() => {
+      const current = this.groupSettings(id);
+      if (!current || current.ownerId !== ownerId || !this.groups.hasMember(id, "user", ownerId)) return;
+      const name = edit.name ?? current.name;
+      const learningEnabled = edit.learningEnabled ?? current.learningEnabled;
+      if (name === current.name && learningEnabled === current.learningEnabled) return current;
+      this.db.cached("INSERT OR IGNORE INTO group_settings (group_id, original_name) VALUES (?, ?)").run(id, current.name);
+      if (name !== current.name) this.db.cached("UPDATE conversations SET name = ? WHERE id = ? AND kind = 'group'").run(name, id);
+      if (current.learningEnabled !== undefined && learningEnabled !== current.learningEnabled) {
+        this.db.cached(`UPDATE group_settings SET learning_enabled = ?,
+          resume_after = (SELECT COALESCE(MAX(sequence), 0) FROM messages WHERE conversation_id = ?)
+          WHERE group_id = ?`).run(Number(learningEnabled), id, id);
+        if (!learningEnabled) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE group_id = ?)").run(id);
+      }
+      this.groups.addEvent(id, { type: "group.settings.changed", name, learningEnabled }, new Date().toISOString());
+      return this.groupSettings(id);
+    });
+  }
+
   createAutomaticTeam(name: string, homeId: string, key: string, principal: Principal): Group | "conflict" | undefined {
     const owner = principal.userId;
     if (!this.features.enabled("bot-handoff") || !this.features.enabled("bot-creation")
@@ -2369,7 +2396,9 @@ export class Store implements MemoryStore {
       "SELECT group_id AS id, home_id AS home FROM automatic_teams WHERE owner_id = ? AND request_key = ?", owner, key);
     if (!existing) return this.conversations.createGroup(name, owner, { homeId, key });
     const group = this.groups.get(existing.id);
-    return group && existing.home === homeId && group.name === name ? group : "conflict";
+    // An idempotency key compares the creation request, even after the owner renames the team.
+    const original = this.db.get<{ name: string }>("SELECT original_name AS name FROM group_settings WHERE group_id = ?", existing.id);
+    return group && existing.home === homeId && (original?.name ?? group.name) === name ? group : "conflict";
   }
 
   automaticTeam(groupId: string) {
@@ -2907,13 +2936,19 @@ export class Store implements MemoryStore {
         || !this.groups.hasMember(groupId, "user", run.ownerId) || !this.groups.hasMember(groupId, "bot", run.botId)
         || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", runId)
         || this.db.get("SELECT 1 FROM runs WHERE id = ? AND memory_command = 1", runId)) return undefined;
+      // Rechecked at enqueue and before committing. Never backfill turns from a pause.
+      const policy = this.db.get<{ enabled: number; after: number; sequence: number }>(
+        `SELECT learning_enabled AS enabled, resume_after AS "after", sequence FROM group_settings
+         JOIN messages ON messages.conversation_id = group_settings.group_id WHERE group_id = ? AND messages.id = ?`,
+        groupId, run.originMessageId);
+      if (policy && (!policy.enabled || policy.sequence <= policy.after)) return;
       const message = this.groups.message(groupId, run.originMessageId);
       if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.artifacts?.length
         || message.replyTo || message.mentionedBotIds[0] !== run.botId) return undefined;
       const roomOwner = this.groups.get(groupId)?.ownerId === run.ownerId;
       // Anchor history at the triggering turn. Never use later messages, generated replies
       // or unconfirmed proposals as instructions to the extractor.
-      const adopted = roomOwner && confirmedProposal(message, () => this.groups.before(groupId, message.id),
+      const adopted = roomOwner && confirmedProposal(message, () => this.groups.before(groupId, message.id, policy?.after),
         id => this.access.isHuman(id) && this.groups.hasMember(groupId, "user", id));
       return { botId: run.botId, userId: run.ownerId, message: adopted ? adopted.text : message.text, groupId,
         roomOwner, evidenceIds: adopted ? adopted.evidenceIds : undefined };

@@ -8,7 +8,7 @@ import type { ApprovalSettings, ApprovalRule, ActionInboxEvent, ActionInboxSnaps
   Artifact, ArtifactPreview, ArtifactShare, BotComputer, BotCreateOptions, BotModelCatalog, BotShare, BotPermissions, BotTool,
   ComputerInput, ComputerLease, ComputerTakeoverTarget, ConnectionGrant, ConnectionGrantSpec, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec,
   ConversationDetails, ConversationMember, ConversationPage, ConversationRunSnapshot, Group,
-  GroupChatPage, GroupDeliveryEvent, GroupDispatch, GroupEvent, GroupMember, GroupRunContext, GroupMembershipEvent, GroupMessage, GroupMessageInput, IssuedApplicationCredential, LocalUser,
+  GroupSettings, GroupSettingsEdit, GroupSettingsEvent, GroupChatPage, GroupDeliveryEvent, GroupDispatch, GroupEvent, GroupMember, GroupRunContext, GroupMembershipEvent, GroupMessage, GroupMessageInput, IssuedApplicationCredential, LocalUser,
   MemberKind, Message, MessageDispatch, MessageEvent, ServicePrincipal } from "@hyperbot/contracts";
 import type { AutomationDelivery, AutomationDestinations, AutomationRegistrations, AutomationSource, AutomationSpecs, WebhookCreation, WebhookRegistration, WebhookRotation, WebhookRule, WebhookSpec } from "@hyperbot/contracts";
 import type { AcceptedWorkspaceInvitation, IssuedWorkspaceInvitation, Schedule, ScheduleEdit, ScheduleOccurrence, ScheduleSpec,
@@ -333,6 +333,18 @@ export class HyperbotClient {
 
   createGroup(name: string): Promise<Group> {
     return this.request("/v1/groups", { name });
+  }
+
+  /** Read the current group name and available learning setting as a member. */
+  groupSettings(id: string): Promise<GroupSettings> {
+    return this.request(`/v1/groups/${encodeURIComponent(id)}/settings`);
+  }
+
+  /** Rename a group or change its learning policy as the owner. */
+  async updateGroupSettings(id: string, edit: GroupSettingsEdit): Promise<GroupSettings> {
+    return this.readJson(await this.fetch(`/v1/groups/${encodeURIComponent(id)}/settings`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(edit),
+    }));
   }
 
   async deleteGroup(id: string): Promise<ChatArchive> {
@@ -935,11 +947,14 @@ export class HyperbotClient {
     AsyncGenerator<GroupEvent | GroupMembershipEvent>;
   groupEvents(groupId: string, cursor: number, signal: AbortSignal | undefined, options: { includeMembers?: boolean; includeDeliveries: true }):
     AsyncGenerator<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent>;
+  groupEvents(groupId: string, cursor: number, signal: AbortSignal | undefined, options: { includeMembers?: boolean; includeDeliveries?: boolean; includeSettings: true }):
+    AsyncGenerator<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent | GroupSettingsEvent>;
   groupEvents(groupId: string, cursor = 0, signal?: AbortSignal,
-              options: true | { includeMembers?: boolean; includeDeliveries: true } | undefined = undefined):
-    AsyncGenerator<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent> {
+              options: true | { includeMembers?: boolean; includeDeliveries?: boolean; includeSettings?: boolean } | undefined = undefined):
+    AsyncGenerator<GroupEvent | GroupMembershipEvent | GroupDeliveryEvent | GroupSettingsEvent> {
     const query = new URLSearchParams();
     if (options === true || options?.includeMembers) query.set("include", "members");
+    if (options !== true && options?.includeSettings) query.set("settings", "1");
     if (options !== true && options?.includeDeliveries) query.set("deliveries", "1");
     return this.stream(`/v1/groups/${encodeURIComponent(groupId)}/events${query.size ? "?" + query : ""}`, cursor, signal);
   }

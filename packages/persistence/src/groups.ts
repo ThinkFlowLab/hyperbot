@@ -1,4 +1,4 @@
-import type { ArtifactReference, Group, GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRouteDecision, MemberKind, Message } from "@hyperbot/contracts";
+import type { ArtifactReference, Group, GroupSettingsEvent, GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupMessage, GroupRouteDecision, MemberKind, Message } from "@hyperbot/contracts";
 import type { ConversationStore } from "./conversations.js";
 import type { Sqlite } from "./database.js";
 
@@ -6,6 +6,7 @@ type EventContent = Pick<Extract<GroupEvent, { type: "group.message.created" }>,
   | Pick<Extract<GroupEvent, { type: "group.run.state_changed" }>, "type" | "run" | "sourceMessageId" | "invitationMessageId">
   | Pick<Extract<GroupEvent, { type: "group.run.output_changed" }>, "type" | "runId" | "attempt" | "change">
   | Pick<Extract<GroupEvent, { type: "group.artifact.published" }>, "type" | "artifact">
+  | Pick<GroupSettingsEvent, "type" | "name" | "learningEnabled">
   | Pick<GroupMembershipEvent, "type">
   | Pick<GroupDeliveryEvent, "type" | "runId" | "delivery">;
 
@@ -111,8 +112,8 @@ export class GroupStore {
     return [...history, ...this.conversations.roundReplies(groupId, messageId).map(groupMessage)];
   }
 
-  before(groupId: string, messageId: string): GroupMessage[] {
-    return this.conversations.before(groupId, messageId).map(groupMessage);
+  before(groupId: string, messageId: string, afterSequence = 0): GroupMessage[] {
+    return this.conversations.before(groupId, messageId, afterSequence).map(groupMessage);
   }
 
   insert(groupId: string, authorKind: MemberKind, authorId: string, authorName: string, text: string,
@@ -129,16 +130,17 @@ export class GroupStore {
     this.db.eventChanged(`group:${groupId}`);
   }
 
-  eventsAfter(groupId: string, cursor: number, includeMembers = false, deliveryOwner?: string):
-  (GroupEvent | GroupMembershipEvent | GroupDeliveryEvent)[] {
+  eventsAfter(groupId: string, cursor: number, includeMembers = false, deliveryOwner?: string, includeSettings = false):
+  (GroupEvent | GroupMembershipEvent | GroupDeliveryEvent | GroupSettingsEvent)[] {
     return this.db.all<{ id: number; at: string; data: string }>(
       `SELECT id, at, data FROM group_events WHERE group_id = ? AND id > ?
        AND (? OR json_extract(data, '$.type') <> 'group.members.changed')
+       AND (? OR json_extract(data, '$.type') <> 'group.settings.changed')
        AND (json_extract(data, '$.type') <> 'group.run.delivery_changed' OR EXISTS (
          SELECT 1 FROM runs WHERE id = json_extract(group_events.data, '$.runId')
            AND group_id = group_events.group_id AND owner_id = ?
        )) ORDER BY id LIMIT 100`,
-      groupId, cursor, Number(includeMembers), deliveryOwner ?? null,
+      groupId, cursor, Number(includeMembers), Number(includeSettings), deliveryOwner ?? null,
     ).map(({ id, at, data }) => ({ id, at, groupId, ...JSON.parse(data) as EventContent }));
   }
 }
