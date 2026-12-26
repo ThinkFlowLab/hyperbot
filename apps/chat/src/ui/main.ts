@@ -2104,6 +2104,11 @@ function syncLiveSteps(current: Thread) {
   current.liveStepTimer = polling ? setTimeout(() => syncLiveSteps(current), 1000) : undefined;
 }
 
+function groupFileLink(file: Artifact, owned: boolean, pending: readonly PendingDelivery[]) {
+  return artifactLink(file, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === file.id),
+    compactShare: true, canPreview: has("artifact-preview") });
+}
+
 function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly ArtifactReference[] = []) {
   const waiting = current.kind === "bot" && run.state === "waiting_child";
   const progress = waiting ? current.specialists?.get(run.id)?.map(s => `${s.name} (${s.role}) · ${labels[s.state]}`).join(" · ") : "";
@@ -2156,7 +2161,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     ${run.output && pending.some(({ artifactId }) => artifactId === null)
       ? `<div class="message-text markdown" data-pending-reply>${renderMarkdown(run.output)}</div>` : ""}
     ${pending.map(({ id, artifactId }) => {
-      const file = artifacts.find((item) => item.id === artifactId);
+      const file = current.artifacts.get(run.id)?.find((item) => item.id === artifactId);
       const label = artifactId ? file?.name ?? "Group file" : "Group reply";
       return `<div class="actions"><span class="muted">${h(label)} · pending delivery</span>
         <button type="button" data-cmd="retry-delivery" data-id="${h(id)}" data-run="${h(run.id)}"
@@ -2183,8 +2188,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     })()}
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(), availableTools: overview.starterTools ?? [], allowPersonalCapture: has("bot-memory-capture") })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
-      : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
-        compactShare: true, canPreview: has("artifact-preview") })).join("")}</section>`;
+      : groupFileLink(item, owned, pending)).join("")}</section>`;
 }
 
 function outputPreview(run: Run, botName?: string) {
@@ -2743,6 +2747,15 @@ function highlightMentions(root: HTMLElement, members: GroupMember[]) {
 }
 
 function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupMessage> = current.messages.values()): { key: string; html: string }[] {
+  const timeline = [...messages].filter(message => !isHidden(message)).sort((a, b) => a.at.localeCompare(b.at));
+  // Files can arrive before the reply or after a later user message. Only move them
+  // off the task card when this slice contains the corresponding visible reply.
+  const replyFiles = new Map<string, Artifact[]>();
+  for (const message of timeline) {
+    if (message.authorKind !== "bot" || !message.runId) continue;
+    const files = current.artifacts.get(message.runId);
+    if (files?.length) replyFiles.set(message.runId, files);
+  }
   const byMessage = new Map<string, Run[]>();
   for (const run of current.runs.values()) {
     const source = current.source.get(run.id);
@@ -2754,19 +2767,21 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
   const inboxRunIds = inbox.length ? new Set(inbox.map((item) => item.runId)) : undefined;
   let latestUser: string | undefined;
   const entries: { key: string; html: string }[] = [];
-  for (const message of [...messages].sort((a, b) => a.at.localeCompare(b.at))) {
+  for (const message of timeline) {
     const mine = message.authorKind === "user" && message.authorId === overview.user.id;
     const mentions = message.mentionedBotIds.map((id) => `@${h(nameOf(id))}`).join(" ");
     const runs = byMessage.get(message.id) ?? [];
     const origin = message.authorKind === "bot" && message.runId
       ? threadMessage(current, current.source.get(message.runId) ?? "") : undefined;
-    if (isHidden(message)) continue;
     if (message.authorKind === "user") latestUser = message.id;
     const reference = message.replyTo ?? (origin && { messageId: origin.id, authorName: origin.authorName, text: origin.text });
     const quote = message.authorKind === "bot" && reference?.messageId === latestUser ? undefined : reference;
-    const cards = runs.map(run => runCard(current, run, mine)).join("");
+    const owned = origin?.authorKind === "user" && origin.authorId === overview.user.id;
+    const files = message.authorKind === "bot" && message.runId ? replyFiles.get(message.runId) : undefined;
+    const pending = owned && message.runId ? current.pendingDeliveries.get(message.runId) ?? [] : [];
+    const cards = runs.map(run => runCard(current, run, mine, replyFiles.get(run.id))).join("");
     const compact = runs.length && runs.every(run => run.state === "succeeded"
-      && !current.artifacts.get(run.id)?.length && !current.pendingDeliveries.get(run.id)?.length
+      && (!current.artifacts.get(run.id)?.length || replyFiles.has(run.id)) && !current.pendingDeliveries.get(run.id)?.length
       && !run.teamProgress && !inboxRunIds?.has(run.id));
     const timestamp = `<time datetime="${h(message.at)}">${time(message.at)}</time>`;
     const avatarName = message.authorKind === "bot" ? nameOf(message.authorId, message.authorName) : message.authorName;
@@ -2780,6 +2795,8 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
         ${renderQuote(current, quote)}
         ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${mentions ? `<span class="mentioned">${mentions}</span>` : ""}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
+        ${files?.filter(file => !message.artifacts?.some(ref => ref.id === file.id))
+          .map(file => groupFileLink(file, owned, pending)).join("") ?? ""}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
         ${quoteAction(message, mine, copyAction(`message:${message.id}`, shownText(message, message.text)))}

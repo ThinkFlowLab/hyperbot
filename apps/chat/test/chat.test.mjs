@@ -13,6 +13,7 @@ import { ComposioProvider, readConnectorPolicy } from "../../../packages/composi
 import { ComposioSdkTransport } from "../../../packages/composio/dist/index.js";
 import { ComputerManager } from "../../../packages/execution/dist/computers.js";
 import { WorkerRuntime } from "../../../packages/agent-core/dist/index.js";
+import { MemoryArtifactStore } from "../../../packages/persistence/dist/artifacts.js";
 import { Store } from "../../../packages/persistence/dist/store.js";
 import { FeatureSwitches } from "../../../packages/persistence/dist/features.js";
 import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
@@ -26,6 +27,8 @@ const adminToken = "hyperbot-browser-owner-fixture";
 const workerToken = "hyperbot-browser-worker-fixture";
 const accessKey = "hyperbot-browser-access-fixture";
 const output = "test-results/chat";
+const samplePng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKz0AAAAASUVORK5CYII=", "base64");
 
 function tool(id, name, args) {
   return { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] };
@@ -240,8 +243,7 @@ test("the chat composer uploads files and shows images in the sent message", { t
   await page.getByRole("button", { name: "Attach files" }).click();
   await (await choose).setFiles([
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Review this note.") },
-    { name: "sample.png", mimeType: "image/png", buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKz0AAAAASUVORK5CYII=", "base64") },
+    { name: "sample.png", mimeType: "image/png", buffer: samplePng },
   ]);
   await page.getByRole("button", { name: "Remove reference sample.png" }).waitFor();
   await page.getByRole("button", { name: "Send", exact: false }).click();
@@ -268,6 +270,77 @@ test("the chat composer uploads files and shows images in the sent message", { t
   const [conversation] = await admin.listConversations(bot.id);
   const [userMessage] = await admin.conversationMessages(conversation.id);
   assert.deepEqual(new Set(userMessage.artifacts.map(({ name }) => name)), new Set(["sample.png", "notes.txt"]));
+});
+
+test("group files follow the matching Bot reply after an intervening message and reload", { timeout: 30_000 }, async t => {
+  const store = new Store(":memory:");
+  const artifacts = new MemoryArtifactStore();
+  const gates = new Map();
+  const started = Promise.withResolvers();
+  const base = createApi({ store, artifacts, token: adminToken, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    runtime: { async execute({ runId }) {
+      const gate = Promise.withResolvers();
+      gates.set(runId, gate);
+      if (gates.size === 2) started.resolve();
+      const name = await gate.promise;
+      const id = randomUUID();
+      const image = name.endsWith(".png");
+      const bytes = image ? samplePng : Buffer.from("Report");
+      artifacts.put(id, bytes);
+      store.tools.registerArtifact({ id, runId, name, size: bytes.length, mediaType: image ? "image/png" : "text/plain",
+        createdAt: new Date().toISOString() });
+      return { protocol: 1, runId, output: `Finished ${name}` };
+    } } });
+  t.after(async () => {
+    for (const gate of gates.values()) gate.resolve("cleanup.txt");
+    await base.close();
+  });
+  const baseUrl = await base.listen({ host: "127.0.0.1", port: 0 });
+  const client = new HyperbotClient(baseUrl, adminToken);
+  const group = await client.createGroup("Reports");
+  const bots = await Promise.all(["Atlas", "Ivy"].map(name => client.createBot(name, "Prepare a report.")));
+  for (const bot of bots) await client.addGroupMember(group.id, "bot", bot.id);
+  const chat = createChatApp({ baseUrl, credential: adminToken, accessKey });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(await chat.listen({ host: "127.0.0.1", port: 0 }) + `/#group/${group.id}`);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#message-text").waitFor();
+  const { runs } = await client.postGroupMessage(group.id, { input: "Make reports", mentionedBotIds: bots.map(b => b.id) }, randomUUID());
+  await started.promise;
+  await client.postGroupMessage(group.id, { input: "Use the updated figures" }, randomUUID());
+  const turns = page.locator("#chat-log .room-turn");
+  await turns.nth(1).getByText("Use the updated figures", { exact: true }).waitFor();
+  const files = ["second.png", "first.txt"];
+  for (const [i, name] of files.entries()) {
+    gates.get(runs[1 - i].id).resolve(name);
+    await turns.nth(i + 2).getByText(`Finished ${name}`, { exact: true }).waitFor();
+  }
+  async function checkFiles() {
+    for (const [i, name] of files.entries()) {
+      const action = page.getByLabel(`File actions for ${name}`);
+      await action.waitFor();
+      assert.equal(await turns.nth(i + 2).getByLabel(`File actions for ${name}`).count(), 1);
+    }
+    await turns.nth(2).getByRole("img", { name: "second.png" }).evaluate(img => img.decode());
+    assert.equal(await turns.locator(".artifact").count(), 2);
+    assert.equal(await turns.first().locator(".artifact").count(), 0);
+  }
+  await checkFiles();
+  await page.reload();
+  await checkFiles();
+
+  // Hiding one reply locally must leave its file accessible on the original task.
+  const reply = turns.nth(2);
+  await reply.getByRole("button", { name: "More message actions" }).click();
+  await reply.getByRole("menuitem", { name: /More actions/ }).click();
+  await reply.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("dialog", { name: "Delete message" }).getByRole("button", { name: "Delete", exact: true }).click();
+  await turns.first().getByLabel("File actions for second.png").waitFor();
+  assert.equal(await turns.locator(".artifact").count(), 2);
 });
 
 test("an application group answers without a mention and hands off to a teammate named in chat", { timeout: 35_000 }, async (t) => {
