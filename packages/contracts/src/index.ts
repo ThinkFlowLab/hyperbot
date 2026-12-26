@@ -694,6 +694,7 @@ export interface ManagedRole {
 
 export interface Delegation {
   role?: ManagedRole;
+  project?: string;
   botId: string;
   instruction: string;
   summary: string;

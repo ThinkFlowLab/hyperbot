@@ -382,7 +382,16 @@ Home can answer directly or choose a specialist by comparing the available roles
 The model can use `search_bots` to rank the eligible roster and `ensure_bot` to
 resolve a proposed role. It can also pass a role inline to `delegate` with
 `bot_id=new`. Only an accepted handoff commits a new Bot. Managed roles
-belong to one owner and Home and can be reused across groups. Each group retains its own history. Read
+belong to one owner and Home and can be reused across groups. Each group retains its own history.
+
+For automatic delegation, the model supplies a short `project` label. It sees
+up to 16 recent labels per eligible Bot and can reuse a matching label or
+describe a new project. Labels are scoped to one group and Bot. Normalized
+spelling, whitespace and case resolve to the same native session. A new group
+starts fresh even with the same Bot and label. A specialist receives up to 32
+previously completed turns in that project, subject to the context budget.
+Home still sees the shared conversation and can summarize relevant facts.
+Use separate groups for distinct audiences. Read
 `listGroupMembers` and `groupRunContext` for actual recipients. Manual additions
 and Home removal are blocked. Removing a specialist excludes it from this group.
 

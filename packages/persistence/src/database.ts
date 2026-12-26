@@ -375,3 +375,30 @@ export function migrateManagedRoles(db: Sqlite): void {
     PRAGMA user_version = 91;
   `));
 }
+
+export function migrateProjectSessions(db: Sqlite): void {
+  // agent_requests references these IDs. Preserve every legacy binding and
+  // validate references before committing the replacement uniqueness constraint.
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      if (!db.get("SELECT 1 FROM pragma_table_info('bot_sessions') WHERE name = 'project'")) {
+        db.exec(`CREATE TABLE scoped_sessions (
+          id TEXT PRIMARY KEY NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+          bot_id TEXT NOT NULL REFERENCES bots(id), project TEXT NOT NULL DEFAULT '',
+          UNIQUE (conversation_id, bot_id, project)
+        ) STRICT;
+        INSERT INTO scoped_sessions (id, conversation_id, bot_id) SELECT id, conversation_id, bot_id FROM bot_sessions;
+        DROP TABLE bot_sessions;
+        ALTER TABLE scoped_sessions RENAME TO bot_sessions;`);
+      }
+      db.exec(`CREATE TABLE IF NOT EXISTS project_turns (
+        run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id),
+        session_id TEXT NOT NULL REFERENCES bot_sessions(id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS project_history ON project_turns(session_id);`);
+      if (db.get("PRAGMA foreign_key_check")) throw new Error("Broken references during project session upgrade");
+      db.exec("PRAGMA user_version = 92");
+    });
+  } finally { db.exec("PRAGMA foreign_keys = ON"); }
+}

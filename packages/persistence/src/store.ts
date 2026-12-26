@@ -8,8 +8,8 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles } from "./database.js";
-import { automaticTeam, parseRole, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions } from "./database.js";
+import { automaticTeam, parseRole, projectHistory, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -236,7 +236,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -2405,7 +2405,7 @@ export class Store implements MemoryStore {
       const eligible = automatic.filter(b => !b.removed && !b.archived && !alreadyAssigned.has(b.id)
         && this.handoffAllowed(subject, groupId, run.botId, b.id));
       return { automatic: true, assigned: false, bots: eligible.map(({ id, name, description, capabilities }) =>
-        ({ id, name, description, capabilities, tools: [...this.tools.enabled(id)] })) };
+        ({ id, name, description, capabilities, tools: [...this.tools.enabled(id)], projects: recentProjects(this.db, groupId, id) })) };
     }
     return { assigned: !!run.handoffBotId, bots: bots.map(({ id, name }) => ({ id, name })) };
   }
@@ -2417,6 +2417,7 @@ export class Store implements MemoryStore {
       const targets = run && this.handoffTargets(id);
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
       const automatic = run?.groupId && targets?.automatic ? this.automaticTargets(run, run.groupId) : undefined;
+      const project = automatic && typeof delegation.project === "string" ? roleKey(delegation.project) : "";
       const creating = automatic && delegation.botId === "new";
       const staged = creating && !delegation.role && this.db.get<{ parameters: string }>(
         "SELECT parameters FROM tool_calls WHERE run_id = ? AND attempt = ? AND name = 'ensure_bot' AND status = 'complete' ORDER BY rowid DESC LIMIT 1",
@@ -2425,6 +2426,7 @@ export class Store implements MemoryStore {
       const known = profile && automatic?.find(b => !b.archived && sameRole(b, profile));
       const recipient = profile ? known?.id ?? randomUUID() : delegation.botId;
       const available = run?.groupId && (!requiredSpeaker || requiredSpeaker === recipient)
+        && (!automatic || !!project && project.length <= 100 && !/[\x00-\x1f]/u.test(project))
         && (!creating || !!profile) && (!delegation.role || creating)
         && (profile && !known ? automatic && automatic.filter(b => !b.archived).length < 32
           && this.handoffAllowed({ userId: run.ownerId, appId: run.appId }, run.groupId, run.botId, recipient)
@@ -2453,7 +2455,11 @@ export class Store implements MemoryStore {
           && !requiredSpeaker) {
         this.deliverReply(this.deliveries.prepare(id, run.groupId, null), delegation.publicReply);
       }
-      this.startHandoff(run, { ...delegation, botId: recipient });
+      const child = this.startHandoff(run, { ...delegation, botId: recipient });
+      if (automatic) {
+        const session = this.botSession(run.groupId, recipient, project);
+        this.db.run("INSERT INTO project_turns VALUES (?, ?)", child.id, session);
+      }
       this.interruptTools(id);
       return true;
     });
@@ -2545,8 +2551,15 @@ export class Store implements MemoryStore {
     });
   }
 
-  private startHandoff(run: RunRecord, delegation: Omit<Delegation, "instruction"> & { instruction?: string }): void {
-    this.insertRun({
+  private botSession(conversation: string, bot: string, project = "") {
+    this.db.cached("INSERT INTO bot_sessions VALUES (?, ?, ?, ?) ON CONFLICT (conversation_id, bot_id, project) DO NOTHING")
+      .run(randomUUID(), conversation, bot, project);
+    return this.db.get<{ id: string }>(
+      "SELECT id FROM bot_sessions WHERE conversation_id = ? AND bot_id = ? AND project = ?", conversation, bot, project)!.id;
+  }
+
+  private startHandoff(run: RunRecord, delegation: Omit<Delegation, "instruction"> & { instruction?: string }) {
+    const child = this.insertRun({
       groupId: run.groupId, originMessageId: run.originMessageId, originConnectionId: run.originConnectionId,
       botId: delegation.botId, input: run.input, parentRunId: run.id, key: `handoff:${run.id}`,
       handoffText: delegation.summary, handoffInstruction: delegation.instruction, artifactIds: delegation.artifactIds,
@@ -2555,6 +2568,7 @@ export class Store implements MemoryStore {
     });
     this.clearRunOutput(run.id);
     this.addEvent(run.id, "waiting_child");
+    return child;
   }
 
   executionContext(id: string): Pick<ExecutionRequest, "handoff" | "inputArtifacts" | "quotedMessage" | "teamDrafts">
@@ -3033,7 +3047,8 @@ export class Store implements MemoryStore {
     if (hosted) return hosted.context.history.map(({ id, input, output }) => ({ kind: "turn", id, value: { input, output } }));
     if (run.groupId) {
       const record = this.runRecord(run.id);
-      if (!record?.originMessageId || run.parentRunId) return [];
+      if (!record?.originMessageId) return [];
+      if (run.parentRunId) return projectHistory(this.db, run.id);
       return this.groups.turnHistory(run.groupId, record.originMessageId).map(agentGroupMessage).map(({ id, authorKind, authorName, text }) => ({
         kind: "group_message", id, value: { authorKind, authorName, text },
       }));
@@ -3567,10 +3582,9 @@ export class Store implements MemoryStore {
       const conversationId = run.groupId ?? run.conversationId;
       let sessionId: string | null = null;
       if (conversationId) {
-        this.db.cached("INSERT INTO bot_sessions VALUES (?, ?, ?) ON CONFLICT (conversation_id, bot_id) DO NOTHING")
-          .run(randomUUID(), conversationId, run.botId);
-        sessionId = this.db.get<{ id: string }>("SELECT id FROM bot_sessions WHERE conversation_id = ? AND bot_id = ?",
-          conversationId, run.botId)!.id;
+        sessionId = (run.parentRunId && run.groupId
+          ? this.db.get<{ id: string }>("SELECT session_id AS id FROM project_turns WHERE run_id = ?", run.id)?.id
+          : undefined) ?? this.botSession(conversationId, run.botId);
       }
       this.db.cached(`INSERT INTO agent_requests (run_id, attempt, body, context_execution_id, session_id, tool_bindings, memory_ids)
         VALUES (?, ?, ?, ?, ?, ?, ?)`)

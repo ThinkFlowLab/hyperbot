@@ -17,21 +17,29 @@ function call(runId, name, parameters) {
   return { protocol: 1, runId, continuation: name, tools: [{ name, callId: name, interruptId: name, parameters }] };
 }
 
-async function open(store, resumable = true) {
+async function open(store, resumable = true, observe = () => {}) {
   const token = randomUUID();
   const api = createApi({ store, token, memories: store, logger: false, retriever: new KeywordMemories(),
     compressor: new RecentTurns(), runtime: {
-      async execute({ runId, tools, input }) {
+      async execute(request) {
+        observe(request);
+        const { runId, tools, input } = request;
         const ids = tools?.find(t => t.name === "delegate")?.parameters.properties.bot_id.enum;
+        if (input.startsWith("project:") && ids) {
+          const [, project, instruction] = input.split(":");
+          const bot_id = ids[0];
+          return call(runId, "delegate", {bot_id, project, ...(bot_id === "new" && {role}),
+            instruction, summary: "internal-only", artifact_ids: []});
+        }
         if (input === "stage" && ids) return call(runId, "search_bots", {query: "釉面"});
-        if (input === "duplicate" && ids) return call(runId, "delegate", {bot_id:"new",
+        if (input === "duplicate" && ids) return call(runId, "delegate", {bot_id:"new", project:"museum",
           role:{ ...role, name:"另一名称", capabilities:[...role.capabilities].reverse() },
           instruction:"verify", summary:"brief", artifact_ids:[]});
         if (input === "check" && ids) {
           const bot_id = ids.find(id => id !== "new") ?? "new";
           return { protocol: 1, runId, continuation: "handoff", tools: [{
             name: "delegate", callId: "call", interruptId: "call",
-            parameters: { bot_id, ...(bot_id === "new" && { role }), instruction: "calculate", summary: "review", artifact_ids: [] },
+            parameters: { bot_id, project:"museum", ...(bot_id === "new" && { role }), instruction: "calculate", summary: "review", artifact_ids: [] },
           }] };
         }
         return { protocol: 1, runId, output: ids ? "direct" : "verified" };
@@ -42,7 +50,7 @@ async function open(store, resumable = true) {
           return call(runId, "ensure_bot", {role});
         }
         if (step === "ensure_bot") return call(runId, "delegate", {
-          bot_id: JSON.parse(result.content).bot_id, instruction: "repair", summary: "brief", artifact_ids: [],
+          bot_id: JSON.parse(result.content).bot_id, project:"museum", instruction: "repair", summary: "brief", artifact_ids: [],
         });
         return { protocol: 1, runId, output: "unavailable" };
       } }),
@@ -197,4 +205,71 @@ test("v90 managed identities remain eligible without adopting unrelated Bots", a
   const group = await api.client.createAutomaticTeam("Owner", home.id, randomUUID());
   assert.equal((await api.ask(group, home, "check")).runs[1].botId, old.id);
   assert.equal((await api.client.listBots()).length, 2);
+});
+
+test("one managed Bot resumes a project after switching, restart and replay, with isolated native session IDs", async t => {
+  const path = join(await testDirectory(t, "project-"), "projects.sqlite");
+  let store = new Store(path);
+  const home = store.createBot("Home", "Answer");
+  const requests = new Map();
+  const start = () => open(store, true, request => requests.set(request.runId, request));
+  let api = await start();
+  t.after(() => api.close());
+  const team = () => api.client.createAutomaticTeam("Owner", home.id, randomUUID());
+  const group = await team();
+  const ask = async (target, topic, key = randomUUID()) => {
+    const { runs } = await api.ask(target, home, "project:" + topic, key);
+    const child = runs.find(r => r.parentRunId);
+    assert.ok(child);
+    const request = requests.get(child.id);
+    // Exercise the same native request binding used by the persistent Worker.
+    const run = store.getRun(child.id);
+    const { execution_id: leaseId } = store.db.get("SELECT execution_id FROM context_snapshots WHERE run_id = ?", child.id);
+    store.rememberNativeRequest({...run, leaseId}, {request, toolBindings:{}});
+    return { id: child.id, bot: child.botId, session: store.nativeAgentSessionId(run), history: request.history };
+  };
+  const key = randomUUID();
+  const a = await ask(group, "Gallery A:first", key);
+  assert.deepEqual(a.history, []);
+  assert.deepEqual(await ask(group, "Gallery A:first", key), a);
+  const b = await ask(group, "Gallery B:second");
+  assert.equal(a.bot, b.bot);
+  assert.notEqual(a.session, b.session);
+  assert.deepEqual(b.history, []);
+  await api.close();
+  store = new Store(path);
+  api = await start();
+  const next = await ask(group, "  GALLERY   a :third");
+  assert.equal(next.session, a.session);
+  assert.deepEqual(next.history, [{input:"first",output:"verified"}]);
+  const reset = await ask(await team(), "Gallery A:fourth");
+  assert.equal(reset.bot, a.bot);
+  assert.notEqual(reset.session, a.session);
+  assert.deepEqual(reset.history, []);
+  assert.equal(store.db.get("SELECT count(*) AS n FROM project_turns").n, 4);
+  assert.equal(store.db.get("PRAGMA foreign_key_check"), undefined);
+});
+
+test("v91 upgrade preserves session IDs and references for prior native turns", async t => {
+  const path = join(await testDirectory(t, "session-upgrade-"), "old.sqlite");
+  let store = new Store(path);
+  const home = store.createBot("Home", "Answer");
+  const api = await open(store);
+  const group = await api.client.createAutomaticTeam("Owner", home.id, randomUUID());
+  const [run] = (await api.ask(group, home, "hello")).runs;
+  store.db.exec(`PRAGMA foreign_keys=OFF;
+    DROP TABLE project_turns;
+    DROP TABLE bot_sessions;
+    CREATE TABLE bot_sessions (id TEXT PRIMARY KEY NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+      bot_id TEXT NOT NULL REFERENCES bots(id), UNIQUE (conversation_id, bot_id)) STRICT;
+    PRAGMA foreign_keys=ON;
+    PRAGMA user_version=91;`);
+  store.db.run("INSERT INTO bot_sessions VALUES (?, ?, ?)", "original", group.id, home.id);
+  store.db.run("INSERT INTO agent_requests(run_id,attempt,body,session_id) VALUES (?,0,'{}','original')",run.id);
+  await api.close();
+  store = new Store(path);
+  t.after(() => store.close());
+  assert.equal(store.nativeAgentSessionId(run), "original");
+  assert.equal(store.db.get("PRAGMA foreign_key_check"), undefined);
+  assert.equal(store.db.get("PRAGMA foreign_keys").foreign_keys, 1);
 });
