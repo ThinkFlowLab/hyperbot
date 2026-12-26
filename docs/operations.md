@@ -124,6 +124,35 @@ Use the deployment administrator to create users, service principals, workspaces
 
 For bot profile edits, supply the previous `profileVersion` as `expectedVersion`. PNG avatars support up to 256 pixels on the longest side and 40 KiB. For memory changes, use the current entry version to avoid overwriting a concurrent edit.
 
+### Hosted Chat sessions
+
+A trusted Node host can put Chat behind an existing HTTPS sign-in gateway. Register an application with the exact Chat origin and the scopes your users need. Include `connections` for Connected apps. Give each user a separate application credential. Keep the deployment administrator token outside the Chat process.
+
+Pass a session adapter to `createChatApp` from the built Chat server module. The following example assumes your host implements `portal` and `accounts`.
+
+```js
+const chat = createChatApp({
+  baseUrl: "http://127.0.0.1:8701",
+  applicationOrigin: "https://chat.example.org",
+  hosted: {
+    cookieName: "__Host-session",
+    async resolve(value) {
+      const session = await portal.verifyMember(value);
+      if (!session) return;
+      const { userId, credential } = await accounts.forSubject(session.subject);
+      return { userId, credential, signal: session.signal };
+    },
+    async signOut(value) { await portal.revoke(value); },
+  },
+});
+await chat.listen({ host: "127.0.0.1", port: 8710 });
+```
+
+- Terminate TLS at the gateway, preserve the original Host and Origin and protect the root page. Use a Secure, HttpOnly cookie. Chat passes only the named cookie value to the adapter. Verify expiry and current membership on every resolution. Use stable subject IDs and store mappings securely. Abort the session signal on expiry, revocation and logout to close live streams.
+- Hosted Chat disables local key sign-in. Missing or expired sessions show a prompt to sign in through the organization. The standard launcher keeps its loopback and access-key requirements.
+- Configure the connector provider separately. For hosted OAuth set `HYPERBOT_PUBLIC_URL` and route only the callback path `/v1/connections/callback` to the API. Keep administrator routes private. Verify that two members see separate linked accounts.
+- Prefer server-managed project credentials. A host that implements `saveProjectKey` and `hasProjectKey` must also set `projectKeyOwnerId` to the designated Hyperbot user ID to expose project configuration in hosted Chat. A project change affects the whole deployment. Verify the key before persisting it and never log it.
+
 ## Diagnose and recover
 
 Start with `GET /v1/health` and `GET /v1/capabilities`. Check worker readiness and configured features. Use `runSummary` for the current failure stage, run events for prior attempts, and `listResultDeliveries` for delivery problems. Structured server logs include run, bot, attempt, and execution identifiers.

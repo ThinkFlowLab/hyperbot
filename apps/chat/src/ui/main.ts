@@ -36,7 +36,7 @@ import { $, api, applyOutputChange, automationLabel, avatar, ChatError, choiceOp
   PendingSubmissions, segment, submitted, time, type EventFeed } from "@hyperbot/local-app/view";
 import type { RunEvent, RunOutputChange } from "@hyperbot/contracts";
 
-type Overview = { user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; localHarnesses?: LocalHarness[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
+type Overview = { hosted?: boolean; user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; localHarnesses?: LocalHarness[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
 type Draft = { row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
@@ -200,6 +200,12 @@ function signIn() {
 async function start() {
   try { overview = await api<Overview>("/api/overview"); }
   catch (error) {
+    if (error instanceof ChatError && error.code === "hosted_session_required") {
+      root.innerHTML = `<main class="sign-in"><section>${brand}<h1>Sign in with your organization</h1>
+        <p>After signing in, reload this page to open Chat.</p><button data-cmd="reload" type="button">Reload</button></section></main>`;
+      root.setAttribute("aria-busy", "false");
+      return;
+    }
     if (error instanceof ChatError && error.code === "sign_in_required") return signIn();
     root.innerHTML = `<main class="sign-in"><section>${brand}
       <h1>Could not open chat</h1><p>${h(errorMessage(error))}</p><button data-cmd="reload" type="button">Retry</button></section></main>`;
@@ -3247,6 +3253,7 @@ async function perform(button: HTMLButtonElement) {
       pendingDispatches.clear();
       pendingBotCreations.clear();
       steeringModule?.clearSteeringSubmissions();
+      if (overview.hosted) return location.reload();
       return signIn();
     case "select": return select(button.dataset.kind === "group" ? { kind: "group", id }
       : { kind: "bot", id, conversationId: rowDraft(id)?.[0] ?? snippets.get(id)?.conversationId }, "push");

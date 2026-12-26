@@ -16,7 +16,7 @@ function availableStarterTools(botTools: readonly string[] | undefined): string[
     (order.get(a) ?? starterOrder.length) - (order.get(b) ?? starterOrder.length));
 }
 
-export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; hasProjectKey?: () => boolean; saveProjectKey?: (key: string) => Promise<void | "rejected" | "unavailable"> }): LocalApp {
+export function createChatApp(options: LocalAppOptions & { preselectTools?: boolean; projectKeyOwnerId?: string; hasProjectKey?: () => boolean; saveProjectKey?: (key: string) => Promise<void | "rejected" | "unavailable"> }): LocalApp {
   const preselectTools = options.preselectTools ?? true;
   const { app } = openLocalApp(options, "hyperbot_chat_session");
   mountAssets(app, {
@@ -64,8 +64,12 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
   });
 
   const saveKey = "accounts" in options && options.accounts.length !== 1 ? undefined : options.saveProjectKey;
+  const canManageKey = (userId: string) => !("hosted" in options) || options.projectKeyOwnerId === userId;
   let saving = false;
   if (saveKey) app.post<{ Body: { key: string } }>("/api/local/composio-key", { bodyLimit: 1024 }, async ({ body, localClient }, reply) => {
+    if ("hosted" in options && !canManageKey((await localClient.currentUser()).id)) {
+      return reply.code(403).send({ error: "project_owner_required" });
+    }
     const key = typeof body?.key === "string" ? body.key.trim() : "";
     if (!/^[!-~]{12,512}$/.test(key)) return reply.code(400).send({ error: "invalid_project_key" });
     if (!(await localClient.capabilities()).features.includes("connection-settings")) {
@@ -127,7 +131,8 @@ export function createChatApp(options: LocalAppOptions & { preselectTools?: bool
     ]);
     const starterTools = availableStarterTools(botTools);
     return { user, features, bots, groups, starterTools, localHarnesses, preselectTools,
-      projectKeySetup: saveKey && features.includes("connection-settings") ? { configured: options.hasProjectKey?.() ?? features.includes("app-connections") } : undefined };
+      hosted: "hosted" in options || undefined,
+      projectKeySetup: saveKey && canManageKey(user.id) && features.includes("connection-settings") ? { configured: options.hasProjectKey?.() ?? features.includes("app-connections") } : undefined };
   });
   app.post<{ Body: { name: string; instructions?: string; key?: string; harnessId?: string; personalCapture?: boolean; enabledTools?: string[] } }>("/api/bots", ({ body, localClient: client }, reply) => {
     if (body.key !== undefined && !validKey(body.key)) return reply.code(400).send({ error: "invalid_idempotency_key" });

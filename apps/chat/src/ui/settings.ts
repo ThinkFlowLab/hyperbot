@@ -737,7 +737,7 @@ function projectSetup(local: boolean, configured: boolean) {
     ${local ? `<form method="post" data-project-key>
       <label>Project API key<input type="password" autocomplete="new-password" spellcheck="false" required
         minlength="12" maxlength="512" placeholder="Paste your Composio key"></label>
-      <small>Verified with Composio before saving on this computer.</small>
+      <small>Verified with Composio before saving on the server.</small>
       <button class="primary" type="submit">Verify and save</button>
       <p role="status" hidden></p></form>`
     : `<p>Ask your server administrator to set <code>HYPERBOT_COMPOSIO_API_KEY</code> and restart the API.</p>
