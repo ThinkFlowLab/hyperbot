@@ -6,6 +6,7 @@ import type { FeatureSwitches } from "@hyperbot/persistence/features";
 import type { RuntimeStore } from "@hyperbot/persistence";
 import type { ComputerService } from "./computers.js";
 import { DesktopTools, type DesktopToolProvider } from "./computer-tools.js";
+import { BotCreationTools } from "./bot-creation.js";
 import { BotMemorySearch } from "./memory-search.js";
 import { AttachmentTools, HandoffTools } from "./task-materials.js";
 import { ToolResultPages } from "./tool-results.js";
@@ -34,7 +35,7 @@ export const executionToolServices = Object.freeze({ desktop: pluginService<Desk
 const createDesktopTools: DesktopToolFactory = (store, computers, artifacts) => builtIn(new DesktopTools(store, computers, artifacts));
 
 export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] {
-  const { local, memorySearch, handoff, attachments, attachmentReader } = toolServices;
+  const { local, memorySearch, handoff, botCreation, attachments, attachmentReader } = toolServices;
   const { desktop } = executionToolServices;
   const { store, memories, artifacts } = persistenceServices;
   const plugins: HyperbotPlugin[] = [{
@@ -63,6 +64,10 @@ export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] 
     id: handoff.id, version: "1", requires: [store], provides: [handoff],
     activate(host) { host.provide(handoff, builtIn(new HandoffTools(host.require(store)))); },
   });
+  if (features.enabled("bot-creation")) plugins.push({
+    id: botCreation.id, version: "1", requires: [store], provides: [botCreation],
+    activate(host) { host.provide(botCreation, builtIn(new BotCreationTools(host.require(store)))); },
+  });
   if (features.enabled("desktop-cua")) plugins.push({
     id: desktop.id, version: "1", optional: [platformServices.computerShell, vaultServices.secrets], provides: [desktop],
     activate(host) {
@@ -80,6 +85,7 @@ export interface ProfileToolProviders {
   local?: ToolProvider;
   memorySearch?: ScopedToolProvider;
   handoff?: ScopedToolProvider;
+  botCreation?: ScopedToolProvider;
   attachments?: ScopedToolProvider;
   desktop?: DesktopToolFactory;
 }
@@ -139,7 +145,7 @@ export function toolsFromPlugins(host: Awaited<ReturnType<typeof activatePlugins
   } : undefined;
   return {
     ...(profile ? { profileToolProviders: {
-      local, memorySearch: single(toolServices.memorySearch), handoff: single(toolServices.handoff), attachments: single(toolServices.attachments),
+      local, memorySearch: single(toolServices.memorySearch), handoff: single(toolServices.handoff), botCreation: single(toolServices.botCreation), attachments: single(toolServices.attachments),
       desktop: desktopFactory,
     } } : { localTools: local, attachmentTextReader: validateAttachmentReader(host.get(toolServices.attachmentReader)) }),
     toolProviders: host.collect(toolServices.registered).map(({ value, owner }) => bind(value, owner)),
@@ -158,6 +164,7 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
     local: localTools ?? new LocalTextTools(),
     memorySearch: features.enabled("bot-memory") ? new BotMemorySearch(store, memories, retriever) : undefined,
     handoff: features.enabled("bot-handoff") ? new HandoffTools(store) : undefined,
+    botCreation: features.enabled("bot-creation") ? new BotCreationTools(store) : undefined,
     attachments: new AttachmentTools(store, artifacts, attachmentTextReader),
     desktop: createDesktopTools,
   };
@@ -175,7 +182,8 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
     desktopTools,
   ].filter((provider) => provider !== undefined), [
     features.enabled("bot-memory") ? selected.memorySearch : undefined,
-    features.enabled("bot-handoff") ? selected.handoff : undefined, selected.attachments, connector, submitted,
+    features.enabled("bot-handoff") ? selected.handoff : undefined,
+    features.enabled("bot-creation") ? selected.botCreation : undefined, selected.attachments, connector, submitted,
     ...(enabledLocal ? scopedToolProviders : []),
   ].filter((provider) => provider !== undefined), bindings, connector);
   return { registry, desktopTools, desktopBinding: (desktopTools && bindings.get(desktopTools)) ?? null };

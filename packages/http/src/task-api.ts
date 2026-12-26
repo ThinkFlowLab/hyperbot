@@ -2,7 +2,9 @@ import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
 import type { BotPermissions } from "@hyperbot/contracts";
 import { canGrant } from "./connection-api.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { gmailSearchTool, requestConnectorTool, isArtifactImage, maxUploadBytes } from "@hyperbot/contracts";
+import { canProposeBot } from "@hyperbot/execution/bot-creation";
+import { gmailSearchTool, proposeBotTool, requestConnectorTool, isArtifactImage, maxUploadBytes } from "@hyperbot/contracts";
+import { validateBotCreationFields } from "./bot-api.js";
 import type { ActionRequest, ActionResolution, Artifact, ArtifactPreview } from "@hyperbot/contracts";
 import type { ArtifactStore } from "@hyperbot/core";
 import { field, issue, requestKey, validExpectedAttempt, value } from "./http.js";
@@ -228,6 +230,41 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
       } finally {
         gmailInFlight.delete(action.id);
       }
+    }
+    if (action.toolName === proposeBotTool) {
+      const { principal } = request;
+      const decision = value(request.body, "decision");
+      const declineText = "The user declined creating this Bot.";
+      const isDecline = decision === "deny" || (decision === "answer" && field(request.body, "text", 32) === "Decline");
+      if (action.status !== "pending") {
+        if (isDecline && JSON.stringify(action.resolution) === JSON.stringify({ decision: "answer", text: declineText })) return action;
+        return issue(reply, 409, "action_already_closed");
+      }
+      const scope = store.toolScope(action.runId);
+      const authorized = !!scope
+        && scope.userId === principal.userId
+        && scope.appId === principal.appId
+        && principal.scopes.includes("bots")
+        && store.access.canUsePrincipal(principal, "bots")
+        && canProposeBot(store, scope);
+      if (Date.parse(action.expiresAt) <= Date.now() || !store.canExecute(action.runId) || !authorized) {
+        wake();
+        return issue(reply, 409, "action_unavailable");
+      }
+      if (isDecline) {
+        const updated = store.resolveAction(action, { decision: "answer", text: declineText }, { id: principal.userId });
+        wake();
+        return updated;
+      }
+      if (decision !== "create_bot") return issue(reply, 400, "invalid_action_response");
+      const botBody = value(request.body, "bot");
+      if (!botBody || typeof botBody !== "object" || Array.isArray(botBody)) return issue(reply, 400, "invalid_bot");
+      const validated = validateBotCreationFields(botBody, registry, store.access.isHuman(principal.userId));
+      if (!validated.ok) return issue(reply, 400, validated.code);
+      const resolved = store.resolveBotProposal(action, validated, principal.userId);
+      if (!resolved) return issue(reply, 409, "action_already_closed");
+      wake();
+      return { ...resolved.action, createdBot: resolved.bot };
     }
     const resolution = getResolution(action, request.body);
     if (!resolution) return issue(reply, 400, "invalid_action_response");

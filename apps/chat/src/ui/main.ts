@@ -2100,7 +2100,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     ${current.kind === "bot" && !run.triggerSource && run.input && ["failed", "cancelled", "interrupted"].includes(run.state)
       && !isHidden(threadMessage(current, current.source.get(run.id) ?? ""))
       ? `<button type="button" class="step-toggle" data-cmd="reuse-prompt" data-id="${h(run.id)}">Edit and retry</button>` : ""}
-    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
+    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(), availableTools: overview.starterTools ?? [], allowPersonalCapture: has("bot-memory-capture") })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : artifactLink(item, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === item.id),
         compactShare: true, canPreview: has("artifact-preview") })).join("")}</section>`;
@@ -2300,12 +2300,12 @@ function drawLog(current: Thread, forceScroll = false) {
   const oldHeight = log.scrollHeight;
   const oldTop = log.scrollTop;
   const focused = log.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
-  if (focused instanceof HTMLInputElement) {
-    // Defer through focus transfer so the submit button can receive its click.
+  if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+    // Defer through focus transfer so the submit button or another field in the same form can receive focus/click.
     focused.onblur = event => {
       const next = event.relatedTarget;
       const flush = () => { if (log.isConnected) drawLog(current); };
-      if (next instanceof HTMLButtonElement && next.form === focused.form) {
+      if ((next instanceof HTMLButtonElement || next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) && next.form === focused.form) {
         next.addEventListener("blur", flush, { once: true });
       } else setTimeout(flush, 0);
     };
@@ -2314,6 +2314,11 @@ function drawLog(current: Thread, forceScroll = false) {
   const answers = () => log.querySelectorAll<HTMLInputElement>(".answer-form input");
   const drafts = new Map<string | undefined, string>();
   for (const input of answers()) drafts.set(input.form?.dataset.id, input.value);
+  const botProposalDrafts = new Map<string, ProposeBotDraft>();
+  for (const form of log.querySelectorAll<HTMLFormElement>(".propose-bot-form")) {
+    const draft = readProposeBotForm(form);
+    if (form.dataset.id && draft) botProposalDrafts.set(form.dataset.id, draft);
+  }
   let anchor: HTMLElement | undefined;
   let offset = 0;
   if (!nearBottom && !forceScroll) {
@@ -2458,6 +2463,11 @@ function drawLog(current: Thread, forceScroll = false) {
   }
   if (drafts.size > 0) {
     for (const input of answers()) input.value = drafts.get(input.form?.dataset.id) ?? "";
+  }
+  for (const form of log.querySelectorAll<HTMLFormElement>(".propose-bot-form")) {
+    const id = form.dataset.id;
+    const saved = id ? (botProposalDrafts.get(id) ?? proposeBotDrafts.get(id)) : undefined;
+    if (saved) applyProposeBotDraft(form, saved);
   }
   if (openMenuState) restoreOpenMessageMenu(openMenuState);
   else if (focusKey?.cmd) [...log.querySelectorAll<HTMLButtonElement>("button[data-cmd]")]
@@ -3026,7 +3036,7 @@ async function openAction(id: string) {
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
       ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(runFailure(current))}</p>` : ""}
       </section>
-      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps() })).join("")}
+      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(), availableTools: overview.starterTools ?? [], allowPersonalCapture: has("bot-memory-capture") })).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}
       ${files.length ? `<section class="panel-section settings-section"><h3>Files</h3>
         ${files.map((item) => artifactLink(item, { canPreview: has("artifact-preview") })).join("")}</section>` : ""}`;
@@ -3072,7 +3082,32 @@ async function openAction(id: string) {
   dialog.addEventListener("close", close, { once: true });
 }
 
+type ProposeBotDraft = { name: string; instructions: string; enabledTools: string[]; personalCapture?: boolean };
+const proposeBotDrafts = new Map<string, ProposeBotDraft>();
+
+function readProposeBotForm(form: HTMLFormElement): ProposeBotDraft {
+  const name = form.querySelector<HTMLInputElement>("input[name=name]")?.value ?? "";
+  const instructions = form.querySelector<HTMLTextAreaElement>("textarea[name=instructions]")?.value ?? "";
+  const enabledTools = [...form.querySelectorAll<HTMLInputElement>("input[name=enabledTools]:checked")].map((box) => box.value);
+  const captureInput = form.querySelector<HTMLInputElement>("input[name=personalCapture]");
+  return { name, instructions, enabledTools, ...(captureInput ? { personalCapture: captureInput.checked } : {}) };
+}
+
+function applyProposeBotDraft(form: HTMLFormElement, draft: ProposeBotDraft) {
+  const nameInput = form.querySelector<HTMLInputElement>("input[name=name]");
+  const instructionsInput = form.querySelector<HTMLTextAreaElement>("textarea[name=instructions]");
+  if (nameInput) nameInput.value = draft.name;
+  if (instructionsInput) instructionsInput.value = draft.instructions;
+  const selected = new Set(draft.enabledTools);
+  for (const box of form.querySelectorAll<HTMLInputElement>("input[name=enabledTools]")) {
+    box.checked = selected.has(box.value);
+  }
+  const captureInput = form.querySelector<HTMLInputElement>("input[name=personalCapture]");
+  if (captureInput && draft.personalCapture !== undefined) captureInput.checked = draft.personalCapture;
+}
+
 async function resolveAction(id: string, decision: string, text?: string) {
+  proposeBotDrafts.delete(id);
   await api(`/api/actions/${segment(id)}`, { decision, text });
   await refreshActions();
 }
@@ -3948,6 +3983,16 @@ document.addEventListener("input", (event) => {
     const send = event.target.form?.querySelector<HTMLButtonElement>("button[type=submit]");
     if (send) send.disabled = !event.target.value.trim();
   }
+  if (event.target instanceof HTMLElement) {
+    const form = event.target.closest<HTMLFormElement>(".propose-bot-form");
+    if (form?.dataset.id) proposeBotDrafts.set(form.dataset.id, readProposeBotForm(form));
+  }
+});
+document.addEventListener("change", (event) => {
+  if (event.target instanceof HTMLElement) {
+    const form = event.target.closest<HTMLFormElement>(".propose-bot-form");
+    if (form?.dataset.id) proposeBotDrafts.set(form.dataset.id, readProposeBotForm(form));
+  }
 });
 document.addEventListener("submit", (event) => {
   if (event.target instanceof HTMLFormElement && event.target.matches("[data-onboarding-other]")) {
@@ -3956,6 +4001,36 @@ document.addEventListener("submit", (event) => {
     const current = thread;
     const text = formValues(form)("other");
     if (current && text) void submitted(form, () => startOnboarding(current, text));
+    return;
+  }
+  if (event.target instanceof HTMLFormElement && event.target.matches(".propose-bot-form")) {
+    event.preventDefault();
+    const form = event.target;
+    const actionId = form.dataset.id;
+    if (!actionId) return;
+    const name = formValues(form)("name");
+    if (!name) return;
+    const instructions = formValues(form)("instructions") || undefined;
+    const enabledTools = [...form.querySelectorAll<HTMLInputElement>("input[name=enabledTools]:checked")].map((box) => box.value);
+    const captureInput = form.querySelector<HTMLInputElement>("input[name=personalCapture]");
+    const personalCapture = captureInput ? captureInput.checked : undefined;
+    void submitted(form, async () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      const resolved = await api<ActionRequest>(`/api/actions/${segment(actionId)}`, {
+        decision: "create_bot",
+        bot: { name, instructions, enabledTools, ...(personalCapture === undefined ? {} : { personalCapture }) },
+      });
+      proposeBotDrafts.delete(actionId);
+      if (resolved.createdBot) {
+        const entry = resolved.createdBot;
+        const index = overview.bots.findIndex(({ id }) => id === entry.id);
+        if (index === -1) overview.bots.push(entry);
+        else overview.bots[index] = entry;
+        drawNav();
+        notice(`Created Bot "${entry.name}".`);
+      }
+      await refreshActions();
+    });
     return;
   }
   if (!(event.target instanceof HTMLFormElement) || !event.target.matches(".answer-form")) return;
