@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { HandoffTools } from "../packages/execution/dist/task-materials.js";
+import { ToolRegistry } from "../packages/execution/dist/tools.js";
 import { launchStack, testDirectory } from "./support/process.mjs";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 
@@ -36,6 +38,7 @@ test("native automatic work decisions bind one real recipient, project and reply
       project:decision.includes("continue:") ? "Revised scope with changed duration" : project,
       instruction:"Check totals", summary:"Check only this project", artifact_ids:[] };
     if (project === "Textiles") {
+      args.public_reply = "";
       const feedback = body.messages.filter(m => m.role === "tool").at(-1)?.content;
       corrections.push(feedback);
       if (!feedback) delete args.role;
@@ -121,6 +124,9 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.equal(corrections[0], undefined);
   assert.match(corrections[1], /role.*capabilities/);
   assert.equal(children.length, 4);
+  const published = (await client.groupChat(team.id)).messages.filter(m => m.authorKind === "bot");
+  assert.ok(published.every(m => m.text.trim()));
+  assert.equal(published.filter(m => m.authorId === recipient).length, 1);
   assert.equal((await client.listBots()).length, 3);
   // Selection 1 refers to the Conservator. A call naming the other Bot must fail.
   recipient = former;
@@ -132,4 +138,22 @@ test("native automatic work decisions bind one real recipient, project and reply
     assert.equal(sessions[0].id, sessions[2].id);
     assert.equal(new Set(sessions.map(s => s.id)).size, 3);
   } finally { db.close(); }
+});
+
+test("only automatic transfers accept an empty optional public draft", async () => {
+  const registry = new ToolRegistry([]);
+  for (const automatic of [false, true]) {
+    const provider = new HandoffTools({ handoffTargets: () => ({ automatic, bots:[{id:"peer", name:"Peer"}] }) });
+    const offer = {kind:"scoped", provider, ...provider.definitions({groupId:"room", runId:"run"}).at(-1)};
+    const args = {bot_id:"peer", instruction:"Review", summary:"Draft", artifact_ids:[], ...(automatic && {project:"Alpha"})};
+    assert.ok(registry.valid(offer, args));
+    assert.equal(registry.valid(offer, {...args, public_reply:""}), automatic);
+    for (const value of ["   ", "\n", null, 3]) assert.ok(!registry.valid(offer, {...args, public_reply:value}));
+    assert.ok(!registry.valid(offer, {...args, instruction:""}));
+    assert.ok(registry.valid(offer, {...args, public_reply:"Draft"}));
+    const send = async public_reply => (await provider.execute(offer, {...args, public_reply},
+      {signal:new AbortController().signal})).delegation;
+    if (automatic) assert.ok(!("publicReply" in await send("")));
+    assert.equal((await send("Draft")).publicReply, "Draft");
+  }
 });
