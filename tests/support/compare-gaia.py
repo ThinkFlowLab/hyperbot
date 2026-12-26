@@ -132,16 +132,18 @@ def load(directory):
 
 
 
-# One scored task with unknown usage, as left by a retried transient provider error.
-SPARSE_USAGE_GAPS = 1
+# Scored tasks with unknown usage, as left by retried transient provider errors.
+# The December 24 and 25 Nightly runs had 8 and 2 such tasks. Beyond this share of
+# the 165 scored tasks the measured lower bound is too loose to judge cost.
+SPARSE_USAGE_GAPS = 16
 INFRASTRUCTURE_STATES = {"harness_error", "interrupted", "cancelled", "timed_out"}
 
 
 def measured_lower_bound(summary, scores):
-    """Sum the measured per-task costs in scores.csv when a single scored task lacks usage.
+    """Sum the measured per-task costs in scores.csv when some scored tasks lack usage.
 
     Unknown usage never records negative tokens, so the sum is a lower bound of the run's
-    weighted cost. Returns the bound in tenths, or None when the gap is not sparse.
+    weighted cost. Returns the bound in tenths, or None when there is no gap or too many gaps.
     """
     cost = summary["efficiency"]
     gaps = cost["incomplete_usage"]

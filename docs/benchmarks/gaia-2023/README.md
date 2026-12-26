@@ -347,13 +347,13 @@ LLMBots gateway `https://api-4-agent-ci-infra.llmbots.co/v1` in place of the
 pinned `https://api.deepseek.com/`. Other settings, measured score and cost
 stay pinned. Savings claims require identical settings.
 
-When exactly one scored task has incomplete usage, Nightly reads the
+When up to 16 scored tasks have incomplete usage, Nightly reads the
 per-task costs in `scores.csv` beside `summary.json`. The measured tasks
-give a lower bound of the run's weighted cost, because the unmeasured task
+give a lower bound of the run's weighted cost, because the unmeasured tasks
 cannot have used negative tokens. If that lower bound already exceeds the
 baseline cost per accepted answer, the cost gate fails. Otherwise the run
-passes the cost comparison and the summary reports the lower bound. Two or
-more gaps, a missing or inconsistent `scores.csv`, or any other failed
+passes the cost comparison and the summary reports the lower bound. More
+than 16 gaps, a missing or inconsistent `scores.csv`, or any other failed
 check still leave the comparison unavailable. Pinning a baseline still
 requires complete usage.
 

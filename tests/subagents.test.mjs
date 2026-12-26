@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
-import { auditHandoff } from "./support/specialist-receipt.mjs";
+import { auditHandoff, handoffDiagnostics } from "./support/specialist-receipt.mjs";
 import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 
 test("a correct parent reply alone cannot verify a private reviewer handoff", { timeout: 45_000 }, async t => {
@@ -52,6 +52,19 @@ test("a correct parent reply alone cannot verify a private reviewer handoff", { 
       const stale = await auditHandoff(client, db, { ...report, attempt: 1 }, code);
       assert.equal(stale.matchingWait, false);
     }
+    // Failure diagnostics describe the handoff without copying the private code,
+    // assignments, replies or tool arguments.
+    const diagnostics = handoffDiagnostics(db, report);
+    assert.equal(diagnostics.parentState, report.state, mode);
+    assert.equal(diagnostics.specialists.length, 1, mode);
+    assert.equal(diagnostics.specialists[0].name, "audit", mode);
+    assert.equal(diagnostics.specialists[0].state === "succeeded", checks.specialistSucceeded, mode);
+    assert(diagnostics.parentCalls.some(call => ["spawn_agent", "fork_agent"].includes(call.name)), mode);
+    assert.equal(diagnostics.specialistModelCalls.length, 1, mode);
+    assert(diagnostics.specialistModelCalls[0].calls >= 1, mode);
+    const serialized = JSON.stringify(diagnostics);
+    assert(!serialized.includes(code), mode);
+    assert(!serialized.includes("Repeat"), mode);
   }
 });
 

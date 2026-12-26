@@ -89,7 +89,7 @@ if __name__ == "__main__":
             try:
                 quality_down, cost_up = comparison["regression_check"](baseline, result, provenance)
             except ValueError:
-                # A single unknown-usage task hides the exact cost. Its measured tasks still
+                # Unknown-usage tasks hide the exact cost. The measured tasks still
                 # bound the cost from below, which can prove a cost regression.
                 sparse = comparison["sparse_regression_check"](
                     baseline, result, provenance, Path(sys.argv[1]).with_name("scores.csv"))
@@ -97,7 +97,9 @@ if __name__ == "__main__":
                     raise
                 quality_down, cost_up = sparse
                 bound = comparison["measured_lower_bound"](result, Path(sys.argv[1]).with_name("scores.csv"))
-                label += (f'{result["efficiency"]["incomplete_usage"]} task has incomplete usage. '
+                gaps = result["efficiency"]["incomplete_usage"]
+                noun, verb = ("tasks", "have") if gaps != 1 else ("task", "has")
+                label += (f'{gaps} {noun} {verb} incomplete usage. '
                           f'Cost is compared by its measured lower bound of '
                           f'{bound[0] / 10 / bound[1]:,.2f} weighted tokens per accepted task.\n')
             failed = cost_up

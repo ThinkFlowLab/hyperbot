@@ -31,3 +31,27 @@ export async function auditHandoff(client, database, parent, code) {
     exactParentReply: parent.output?.trim() === code,
   };
 }
+
+// Failure diagnostics only. Records states, error codes and tool names, never
+// assignment text, replies or tool arguments, so a failed live handoff shows
+// whether the specialist failed, was interrupted, or was never waited for.
+export function handoffDiagnostics(database, parent) {
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    const specialists = db.prepare(`
+      SELECT s.name, s.mode, s.role, r.state, r.error FROM subagent_tasks s JOIN runs r ON r.id = s.child_id
+      WHERE s.root_id = ? AND s.attempt = ? ORDER BY s.rowid
+    `).all(parent.id, parent.attempt ?? 0).map(row => ({ ...row }));
+    const parentCalls = db.prepare(`
+      SELECT name, status FROM tool_calls WHERE run_id = ? AND attempt = ?
+        AND name IN ('spawn_agent', 'fork_agent', 'wait_agent', 'message_agent', 'interrupt_agent') ORDER BY rowid
+    `).all(parent.id, parent.attempt ?? 0).map(row => ({ ...row }));
+    const childIds = db.prepare("SELECT child_id AS id FROM subagent_tasks WHERE root_id = ? AND attempt = ?")
+      .all(parent.id, parent.attempt ?? 0);
+    const specialistModelCalls = childIds.map(({ id }) => ({ ...db.prepare(`
+      SELECT COUNT(*) AS calls, COUNT(CASE WHEN json_extract(usage, '$.status') = 'unknown' THEN 1 END) AS unknown
+      FROM agent_model_calls WHERE run_id = ? AND denied = 0
+    `).get(id) }));
+    return { parentState: parent.state, parentError: parent.error ?? null, specialists, parentCalls, specialistModelCalls };
+  } finally { db.close(); }
+}
