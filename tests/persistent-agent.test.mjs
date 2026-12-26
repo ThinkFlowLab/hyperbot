@@ -458,7 +458,8 @@ test("native group handoff keeps scoped context and resumes after both processes
   const scoutCalls = requests.filter(({ stage }) => stage === "scout");
   const writerCalls = requests.filter(({ stage }) => stage === "writer");
   assert.equal(requests.filter(({ stage }) => stage === "compaction").length, 0);
-  assert.equal(judging.length, 2);
+  // The assigned Scout goes straight to work. Only the handoff recipient is judged.
+  assert.equal(judging.length, 1);
   const contents = ({ body }) => body.messages.map(({ content }) => content).join("\n");
   assert(contents(scoutCalls[0]).includes(before));
   assert(contents(scoutCalls[0]).includes("[Service] Briefing feed"));
@@ -470,9 +471,9 @@ test("native group handoff keeps scoped context and resumes after both processes
   assert.match(scoutCalls.at(-1).results.get("foreign-group"), /forbidden|outside/i);
   assert(contents(writerCalls[0]).includes(handoff));
   assert(contents(writerCalls[0]).includes(summary));
-  assert(!contents(judging[1]).includes(original));
-  assert([...writerCalls, judging[1]].every((call) => !contents(call).includes(quoteText)));
-  for (const call of [...writerCalls, judging[1]]) assert(!contents(call).includes(before));
+  assert(!contents(judging[0]).includes(original));
+  assert([...writerCalls, judging[0]].every((call) => !contents(call).includes(quoteText)));
+  for (const call of [...writerCalls, judging[0]]) assert(!contents(call).includes(before));
   for (const call of requests) {
     assert(!contents(call).includes(foreign));
     assert(!contents(call).includes(late));
