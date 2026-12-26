@@ -1,0 +1,19 @@
+{
+  "name": "@hyperbot/xlsx",
+  "version": "0.0.4",
+  "private": true,
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist",
+    "skills"
+  ],
+  "dependencies": {
+    "@hyperbot/core": "workspace:*",
+    "@hyperbot/runtime": "workspace:*",
+    "@hyperbot/persistence": "workspace:*",
+    "@hyperbot/skills": "workspace:*",
+    "write-excel-file": "4.1.23"
+  }
+}

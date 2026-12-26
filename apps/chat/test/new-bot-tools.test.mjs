@@ -15,6 +15,7 @@ test("New Bot enables all available tools by default and supports explicit opt-o
   assert.ok(availableTools.includes("web_search"));
   assert.ok(availableTools.includes("get_utc_time"));
   assert.ok(availableTools.includes("generate_pptx"));
+  assert.ok(availableTools.includes("generate_xlsx"));
   const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
   t.after(() => browser.close());
 
@@ -61,6 +62,7 @@ test("New Bot enables all available tools by default and supports explicit opt-o
     assert.equal(await form.getByLabel("Search the web").isChecked(), expectChecked);
     assert.equal(await form.getByLabel("Read public webpages").isChecked(), expectChecked);
     assert.equal(await form.getByLabel("Create a PowerPoint file").isChecked(), expectChecked);
+    assert.equal(await form.getByLabel("Create an Excel workbook").isChecked(), expectChecked);
     const preset = label => form.getByRole("button", { name: label, exact: true });
     await preset("Basics").click();
     assert.deepEqual(await form.locator('[name=tool]:checked').evaluateAll(nodes => nodes.map(n => n.value)),

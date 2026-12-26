@@ -98,6 +98,9 @@
       "path": "./packages/pptx"
     },
     {
+      "path": "./packages/xlsx"
+    },
+    {
       "path": "packages/memory"
     },
     {

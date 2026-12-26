@@ -4,7 +4,7 @@ import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, 
 
 const starterOrder = [
   "web_search", "fetch_webpage", "ask_user", "save_text_artifact", "get_utc_time",
-  "schedule_follow_up", "generate_pptx", "sandbox_python_file", "sandbox_python", "sandbox_bash",
+  "schedule_follow_up", "generate_pptx", "generate_xlsx", "sandbox_python_file", "sandbox_python", "sandbox_bash",
   "computer_shell", "computer_use", "computer_export_file", "computer_stage_artifact",
   "computer_read_task_file", "computer_request_takeover", "computer_use_reset", "computer_browser_fill_secret",
 ];
