@@ -10,22 +10,42 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { testDirectory } from "./support/process.mjs";
 
+const role = { name: "陶瓷修复师", instructions: "评估釉面并比较修复工艺。", description: "陶瓷保护与修复",
+  capabilities: ["釉面检测", "修复工艺"], required_tools: ["get_utc_time", "save_text_artifact", "sandbox_bash"] };
+
+function call(runId, name, parameters) {
+  return { protocol: 1, runId, continuation: name, tools: [{ name, callId: name, interruptId: name, parameters }] };
+}
+
 async function open(store, resumable = true) {
   const token = randomUUID();
   const api = createApi({ store, token, memories: store, logger: false, retriever: new KeywordMemories(),
     compressor: new RecentTurns(), runtime: {
       async execute({ runId, tools, input }) {
         const ids = tools?.find(t => t.name === "delegate")?.parameters.properties.bot_id.enum;
+        if (input === "stage" && ids) return call(runId, "search_bots", {query: "釉面"});
+        if (input === "duplicate" && ids) return call(runId, "delegate", {bot_id:"new",
+          role:{ ...role, name:"另一名称", capabilities:[...role.capabilities].reverse() },
+          instruction:"verify", summary:"brief", artifact_ids:[]});
         if (input === "check" && ids) {
-          const bot_id = ids.includes("auto-statistics") ? "auto-statistics" : ids.find(id => !id.startsWith("auto-"));
+          const bot_id = ids.find(id => id !== "new") ?? "new";
           return { protocol: 1, runId, continuation: "handoff", tools: [{
             name: "delegate", callId: "call", interruptId: "call",
-            parameters: { bot_id, instruction: "calculate", summary: "review", artifact_ids: [] },
+            parameters: { bot_id, ...(bot_id === "new" && { role }), instruction: "calculate", summary: "review", artifact_ids: [] },
           }] };
         }
         return { protocol: 1, runId, output: ids ? "direct" : "verified" };
       },
-      ...(resumable && { async resume(runId) { return { protocol: 1, runId, output: "unavailable" }; } }),
+      ...(resumable && { async resume(runId, step, [result]) {
+        if (step === "search_bots") {
+          assert(Array.isArray(JSON.parse(result.content)));
+          return call(runId, "ensure_bot", {role});
+        }
+        if (step === "ensure_bot") return call(runId, "delegate", {
+          bot_id: JSON.parse(result.content).bot_id, instruction: "repair", summary: "brief", artifact_ids: [],
+        });
+        return { protocol: 1, runId, output: "unavailable" };
+      } }),
     } });
   const client = new HyperbotClient(await api.listen({ host: "127.0.0.1", port: 0 }), token);
   const ask = async (group, home, input, key = randomUUID()) => {
@@ -41,7 +61,8 @@ test("automatic delegation resolves one persistent Bot on demand across sessions
   const path = join(await testDirectory(t, "auto-team-"), "test.sqlite");
   let store = new Store(path);
   const home = store.createBot("Home", "Answer");
-  const unrelated = store.createBot("Statistics", "Private");
+  store.tools.setEnabled(home.id, "get_utc_time", true);
+  const unrelated = store.createBot(role.name, "Private");
   const team = () => store.createAutomaticTeam("Owner", home.id, randomUUID(), localAdmin);
   const first = team();
   const second = team();
@@ -55,6 +76,8 @@ test("automatic delegation resolves one persistent Bot on demand across sessions
   assert.equal(a.runs.length, 2);
   const child = a.runs.find(r => r.parentRunId);
   assert.notEqual(child.botId, unrelated.id);
+  assert.equal(store.getBot(child.botId).instructions, role.instructions);
+  assert.deepEqual([...store.tools.enabled(child.botId)], ["get_utc_time"]);
   assert.equal(b.runs.find(r => r.parentRunId).botId, child.botId);
   assert.equal((await api.client.listBots()).length, 3);
   assert.equal(a.reply.text, "verified");
@@ -143,4 +166,35 @@ test("a runtime without tool continuation cannot advertise or provision automati
   assert(!(await client.capabilities()).features.includes("automatic-teams"));
   await assert.rejects(client.createAutomaticTeam("Owner", home.id, "key"), /403|automatic_team_unavailable/);
   assert.deepEqual(await client.listGroups(), []);
+});
+
+test("search and ensure stage a novel role, with role reuse and removal respected", async t => {
+  const store = new Store(":memory:");
+  const home = store.createBot("Home", "Answer");
+  const api = await open(store);
+  t.after(() => api.close());
+  const group = await api.client.createAutomaticTeam("Owner", home.id, randomUUID());
+  const first = (await api.ask(group, home, "stage")).runs[1];
+  assert.ok(first);
+  assert.equal((await api.ask(group, home, "stage")).runs[1].botId, first.botId);
+  assert.equal((await api.ask(group, home, "duplicate")).runs[1].botId, first.botId);
+  await api.client.removeGroupMember(group.id, "bot", first.botId);
+  assert.equal((await api.ask(group, home, "duplicate")).runs.length, 1);
+  assert.equal((await api.client.listBots()).length, 2);
+});
+
+test("v90 managed identities remain eligible without adopting unrelated Bots", async t => {
+  const path = join(await testDirectory(t, "roles-"), "upgrade.sqlite");
+  let store = new Store(path);
+  const home = store.createBot("Home", "Answer");
+  const old = store.createBot("Preservation", "Conserve");
+  store.db.run("INSERT INTO automatic_teammates VALUES (?, ?, ?, ?)", localAdmin.userId, home.id, "legacy", old.id);
+  store.db.exec("DROP TABLE managed_roles; PRAGMA user_version=90");
+  store.close();
+  store = new Store(path);
+  const api = await open(store);
+  t.after(() => api.close());
+  const group = await api.client.createAutomaticTeam("Owner", home.id, randomUUID());
+  assert.equal((await api.ask(group, home, "check")).runs[1].botId, old.id);
+  assert.equal((await api.client.listBots()).length, 2);
 });

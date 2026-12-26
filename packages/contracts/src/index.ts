@@ -684,7 +684,16 @@ export interface ResultDelivery {
   createdAt: string;
   publishedAt: string | null;
 }
+export interface ManagedRole {
+  name: string;
+  description: string;
+  instructions: string;
+  capabilities: string[];
+  required_tools?: string[];
+}
+
 export interface Delegation {
+  role?: ManagedRole;
   botId: string;
   instruction: string;
   summary: string;

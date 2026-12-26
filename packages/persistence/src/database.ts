@@ -365,3 +365,13 @@ export function migrateAutomaticTeams(db: Sqlite): void {
     PRAGMA user_version = 90;
   `));
 }
+
+export function migrateManagedRoles(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS managed_roles (
+      bot_id TEXT PRIMARY KEY NOT NULL REFERENCES automatic_teammates(bot_id),
+      description TEXT NOT NULL, capabilities TEXT NOT NULL, requested_tools TEXT NOT NULL
+    ) STRICT;
+    PRAGMA user_version = 91;
+  `));
+}

@@ -10,6 +10,7 @@ import { sqliteStatePlugins as sqliteTransactionPlugins } from "./state-plugins.
 import { sqliteRuntimeStorePlugin } from "./sqlite-store-plugin.js";
 import { persistenceServices } from "./ports.js";
 
+export { parseRole, roleKey, sameRole } from "./automatic-teams.js";
 export { Store } from "./store.js";
 export { defaultGroupRouterPlugin } from "./group-router.js";
 export { connectorServices, publicConnectorAuthConfigId, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "./connector-gateway.js";
