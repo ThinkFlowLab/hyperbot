@@ -1,4 +1,4 @@
-import { inAudience } from "@hyperbot/memory";
+import { inMemoryScope } from "@hyperbot/memory";
 import { agentServices, type CapturedMemoryChange, type MemoryCapture, type MemoryStore, type ModelBudgetGrant } from "@hyperbot/core";
 import { pluginService, withDeadline, type BackgroundRunner, type HyperbotPlugin } from "@hyperbot/runtime";
 import { isContextStrategy } from "./context.js";
@@ -136,7 +136,7 @@ class MemoryCaptureQueue implements BackgroundRunner {
               for (const text of exact) {
                 signal.throwIfAborted();
                 if (!mayWrite()) break;
-                if (this.memories.findMemories(source.botId, text).some(note => inAudience(note, groupId) && note.createdFrom.groupId === groupId)) continue;
+                if (this.memories.findMemories(source.botId, text).some(note => inMemoryScope(note, groupId, this.store.scopedGroupMemory) && note.createdFrom.groupId === groupId)) continue;
                 const shared = room ? this.memories.groupDecisions!(room, text) : [];
                 if (shared.some(note => note.text === text)) continue;
                 const own = this.memories.recallCandidates?.(source.botId, text, 4, visibility, groupId)
@@ -144,7 +144,7 @@ class MemoryCaptureQueue implements BackgroundRunner {
                 const notes = [...new Map([...shared, ...own].map(note => [note.id, note])).values()]
                   .filter(note => (note.botId === source.botId || (room && note.createdFrom.ownership === "group"
                     && note.createdFrom.userId === source.userId)) && note.visibility === visibility
-                    && note.createdFrom.groupId === groupId && inAudience(note, groupId) && !note.createdFrom.fact
+                    && note.createdFrom.groupId === groupId && inMemoryScope(note, groupId, this.store.scopedGroupMemory) && !note.createdFrom.fact
                     && note.text.length <= 400 && safeMemoryReviewText(note.text)).slice(0, 8);
                 if (!notes.length) {
                   changes.push({ text, tags: tags.get(text) });

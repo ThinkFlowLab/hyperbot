@@ -63,7 +63,7 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
     if (plugins.has(plugin.id)) throw new Error(`Duplicate profile plugin: ${plugin.id}`);
     plugins.set(plugin.id, plugin);
   }
-  const builtins = [...sqliteStatePlugins, runtimePersistencePlugin(database, features)];
+  const builtins = [...sqliteStatePlugins, runtimePersistencePlugin(database, features, env.HYPERBOT_SCOPED_GROUP_MEMORY === "1")];
   const sources: SkillSource[] = [];
   const replaceable = run ? builtinToolPlugins(features) : [];
   const external = new Set(plugins.keys());

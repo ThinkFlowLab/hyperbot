@@ -22,7 +22,7 @@ export { Sqlite } from "./database.js";
 export { storageSelection } from "./data-storage.js";
 export const sqliteStatePlugins = [...sqliteTransactionPlugins, sqliteRuntimeStorePlugin] as const;
 
-export function runtimePersistencePlugin(configuredPath: string, features: FeatureSwitches): HyperbotPlugin {
+export function runtimePersistencePlugin(configuredPath: string, features: FeatureSwitches, scopedGroupMemory = false): HyperbotPlugin {
   const { storeFactory, store, artifacts, memories } = persistenceServices;
   const optional = [accessServices.authorization, groupServices.router, groupServices.team, groupServices.handoff, groupServices.publisher,
     storageServices.memoryAdapter, storageServices.artifactAdapter, usageServices.policy, eventServices.transport, hostExecutionProfiles];
@@ -43,6 +43,7 @@ export function runtimePersistencePlugin(configuredPath: string, features: Featu
       }
       const storage = await host.require(storeFactory)({
         path, features, publisher, adapters: storageSelection(host), policies: {
+          scopedGroupMemory,
           authorization: host.get(accessServices.authorization),
           messageRouter: host.get(groupServices.router),
           teamPlanner: host.get(groupServices.team),

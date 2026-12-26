@@ -248,7 +248,7 @@ export class Store implements MemoryStore {
       this.db.cached("DELETE FROM history_progress WHERE expires_at <= ?").run(Date.now());
       this.approvalRules = new ApprovalRules(this.db, (bot, user) => this.ownsBot(bot, user) && this.access.isHuman(user));
       backfillMemories(this.db);
-      this.memories = new SqliteMemories(this.db);
+      this.memories = new SqliteMemories(this.db, this.scopedGroupMemory);
       this.agentState = factories.agentSession(this.db);
       this.steering = new RunSteeringStore(this.db);
       this.modelUsage = new ModelUsageStore(this.db, policies.usagePolicy);
@@ -2826,13 +2826,25 @@ export class Store implements MemoryStore {
     return policy.preference || undefined;
   }
 
+  get scopedGroupMemory() { return this.policies.scopedGroupMemory === true; }
+
+  groupMemoryCaptureEnabled(botId: string, appId: string | null): boolean {
+    return this.groupCapture && this.features.enabled("group-chat") && this.captureAllowed(botId, appId, "group");
+  }
+
   memoryCaptureEnabled(botId: string, appId: string | null = null, explicitOnly = false): boolean {
+    return this.captureAllowed(botId, appId, explicitOnly ? "explicit" : "private");
+  }
+
+  private captureAllowed(botId: string, appId: string | null, mode: "private" | "group" | "explicit") {
+    const explicitOnly = mode !== "private";
     const user = this.db.get<{ id: string; harnessId: string | null }>(
       "SELECT owner_id AS id, harness_id AS harnessId FROM bots WHERE id = ?", botId);
     // Local adapters opt into extraction separately. Never extract their group or hosted turns.
     if (!user || (user.harnessId && explicitOnly) || !this.memoryEnabled(botId)) return false;
     const { capture } = this.ownerMemory(user.id, appId);
     if (capture === false || this.db.get("SELECT 1 FROM bot_capture_exclusions WHERE bot_id = ?", botId)) return false;
+    if (mode === "group" && this.scopedGroupMemory) return this.access.isHuman(user.id);
     return !!this.db.get("SELECT 1 FROM bot_memory_capture WHERE bot_id = ?", botId)
       || (!explicitOnly && ((!user.harnessId && capture === true) || !!this.db.get(
         "SELECT 1 FROM bot_memory_policy WHERE bot_id = ? AND personal = 1", botId)) && this.personalBot(botId, user.id));
@@ -2890,7 +2902,7 @@ export class Store implements MemoryStore {
     if (run?.groupId && this.groupCapture) {
       const groupId = run.groupId;
       if (run.state !== "succeeded" || !run.originMessageId || run.parentRunId || hosted || run.triggerSource
-        || !this.memoryCaptureEnabled(run.botId, run.appId, true) || !this.access.isHuman(run.ownerId)
+        || !this.groupMemoryCaptureEnabled(run.botId, run.appId) || !this.access.isHuman(run.ownerId)
         || !this.ownsBot(run.botId, run.ownerId) || !this.authorized(run)
         || !this.groups.hasMember(groupId, "user", run.ownerId) || !this.groups.hasMember(groupId, "bot", run.botId)
         || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", runId)

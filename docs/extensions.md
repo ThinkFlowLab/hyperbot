@@ -617,7 +617,7 @@ This replaces only `agent-context`. The chosen helper receives older conversatio
 
 Replace the `agent-context` plugin to supply a `ContextCompressor`. Declare `agentServices.nativeContext` to reuse the policy or `agentServices.runtime` to invoke native compaction with your authorized sources, model and usage grant. A custom policy can implement `forModel(model, signal, limit, frame?)` to return a per-run compressor. The optional private frame is a copy of fixed request inputs without execution grants or conversation history. Keep it local to this run. Default custom limits are 12,000 bytes and 32 private turns. The fifth argument to `RollingSummary` sets the minimum recent turns from 1 to 4. Change the strategy version when its summary semantics change. See [context and memory](architecture.md#context-and-memory).
 
-Enable automatic capture for a Bot in its settings or through `client.setMemoryCapture(botId, true)`. Fresh personal and full-local launchers enable automatic capture for private Bots. Existing installations and standalone servers retain their previous opt-in settings. Under **Settings → Memory → My private Bots**, pause capture globally or save a preference explicitly for your private Bots. The bundled worker uses Agent Core’s `LongTermMemoryExtractor` for qualifying owner messages after their runs succeed. The host screens the message for likely credentials before sending candidates, uses validated evidence indices to retain the owner’s original text and checks authorization again before writing, and records the source run. Group messages, automations, attachment and quote messages, and existing history stay outside capture. The SQLite adapter deduplicates captured preferences and keeps a fingerprint when one is deleted. A custom memory store must implement `captureMemories` with its own idempotency receipt to run capture.
+Enable automatic capture for a Bot in its settings or through `client.setMemoryCapture(botId, true)`. Fresh personal and full-local launchers enable automatic capture for private Bots. Existing installations and standalone servers retain their previous opt-in settings. Under **Settings → Memory → My private Bots**, pause capture globally or save a preference explicitly for your private Bots. The bundled worker uses Agent Core’s `LongTermMemoryExtractor` for qualifying owner messages after their runs succeed. The host screens the message for likely credentials before sending candidates, uses validated evidence indices to retain the owner’s original text and checks authorization again before writing, and records the source run. Automations, attachments, quoted replies and existing history stay outside capture. Group messages follow the separate [group policy](api.md#scoped-group-memory). The SQLite adapter deduplicates captured preferences and keeps a fingerprint when one is deleted. A custom memory store must implement `captureMemories` with its own idempotency receipt to run capture.
 
 ## HTML downloads
 
@@ -1175,8 +1175,12 @@ decisions. A replacement can request lexical candidates by setting
 order comes from `MemoryStore.searchGroupMemories`. Other adapters fall
 back to the bounded recent candidate window. Providers receive only
 authorized peer text, tags and author Bot IDs. They return positions for
-the host to resolve. Group extraction requires an explicit capture grant,
-a group-aware Worker and transactional reconciliation. The optional
+the host to resolve. Group extraction requires a group-aware Worker
+and transactional reconciliation. It requires explicit capture permission by
+default. Servers can enable [scoped group memory](api.md#scoped-group-memory)
+to learn eligible decisions by default. Semantic providers receive
+`scopedGroupMemory: true` in this mode and should exclude unscoped shared
+notes before ranking. The host rechecks returned references. The optional
 [team profile](../examples/jiuwen-memory/team.json) replaces just the
 group extractor and review logic while keeping native retrieval.
 
@@ -1184,7 +1188,7 @@ group extractor and review logic while keeping native retrieval.
 
 The [full profile](../examples/jiuwen-memory/README.md) independently selects
 native or Jiuwen capture, persistent indexing and retrieval for personal
-and group notes. Group capture is opt-in. A provider implements
+and group notes. Group capture follows the server policy. A provider implements
 `MemoryCapture.extractGroup` and `reviewGroup` together. The host checks
 the author's grant and commits only host-supplied evidence to the scoped
 revision journal. A memory adapter implementing `groupDecisions` opts into

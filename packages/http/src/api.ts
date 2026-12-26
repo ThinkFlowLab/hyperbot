@@ -274,6 +274,7 @@ export function createApi(options: Options) {
       ...(store.access.isHuman(principal.userId)
         && (principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat")))
         ? ["artifact-uploads"] : []),
+      ...(memoryEnabled && store.scopedGroupMemory && principal.scopes.includes("bots") ? ["scoped-group-memory"] : []),
       ...(capturesMemory && principal.scopes.includes("bots") ? ["bot-memory-capture"] : []),
       ...(principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))
         ? ["conversation-messages", "conversation-run-events", "message-quotes"] : []),

@@ -65,8 +65,12 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     return { enabled };
   });
   if (captureAvailable) {
+    const status = (id: string, appId: string | null) => ({
+      enabled: store.memoryCaptureEnabled(id, appId),
+      ...(store.scopedGroupMemory && { groupEnabled: store.groupMemoryCaptureEnabled(id, appId) }),
+    });
     app.get<{ Params: BotParams }>("/v1/bots/:id/memory-capture", async (request, reply) =>
-      owner(request, request.params.id) ? { enabled: store.memoryCaptureEnabled(request.params.id, request.principal.appId) }
+      owner(request, request.params.id) ? status(request.params.id, request.principal.appId)
         : issue(reply, 404, "bot_not_found"));
     app.put<{ Params: BotParams }>("/v1/bots/:id/memory-capture", async (request, reply) => {
       if (!owner(request, request.params.id)) return issue(reply, 404, "bot_not_found");
@@ -74,7 +78,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
       const enabled = value(request.body, "enabled");
       if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_memory_capture_setting");
       store.setMemoryCapture(request.params.id, enabled);
-      return { enabled: store.memoryCaptureEnabled(request.params.id, request.principal.appId) };
+      return status(request.params.id, request.principal.appId);
     });
   }
 
@@ -85,7 +89,9 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     && principal.scopes.includes("groups") && store.access.isHuman(principal.userId)
     && store.groups.get(id)?.ownerId === principal.userId && store.groups.hasMember(id, "user", principal.userId);
   const mayManage = (request: FastifyRequest, source: MemorySource) =>
-    source.ownership !== "group" || (!!source.groupId && roomOwner(request, source.groupId));
+    source.ownership === "group" ? !!source.groupId && roomOwner(request, source.groupId)
+      : !store.scopedGroupMemory || !source.groupId || (request.principal.scopes.includes("groups")
+        && store.groups.hasMember(source.groupId, "user", request.principal.userId));
 
   if (store.features.enabled("group-chat") && memories?.groupDecisions && memories.deleteMemoryIfVersion) {
     const list = memories.groupDecisions.bind(memories);
@@ -151,7 +157,8 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     for (const note of notes) {
       const text = field(note, "text", 1000);
       const options = settings(note);
-      if (!text || !options || Object.keys(note).some(k => !["text", "tags", "pinned", "visibility"].includes(k))) {
+      if (!text || !options || (store.scopedGroupMemory && options.visibility === "shared")
+        || Object.keys(note).some(k => !["text", "tags", "pinned", "visibility"].includes(k))) {
         return issue(reply, 400, "invalid_memory");
       }
       rows.push({ text, ...options });
@@ -168,6 +175,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     const source = provenance(request, id);
     if (!text || !options || !source) return issue(reply, 400, "invalid_memory");
     const group = value(body, "groupId");
+    if (store.scopedGroupMemory && !group && options.visibility === "shared") return issue(reply, 400, "invalid_memory");
     const fact = value(body, "fact");
     if ((group !== undefined || fact !== undefined) && !memories.supportsScopedFacts) return issue(reply, 501, "memory_scope_unavailable");
     if (group !== undefined) {
@@ -216,6 +224,7 @@ export function registerMemoryApi(app: FastifyInstance, store: RuntimeStore, mem
     if (!note) return issue(reply, 404, "memory_not_found");
     if (!mayManage(request, note.createdFrom)) return issue(reply, 404, "memory_not_found");
     const group = note.createdFrom.groupId;
+    if (store.scopedGroupMemory && !group && options.visibility === "shared") return issue(reply, 400, "invalid_memory");
     if (group && (!member(request, id, group) || options.visibility === "private" || source.runId)) return issue(reply, 400, "invalid_memory");
     const previous = note.updatedFrom.fact ?? note.createdFrom.fact;
     if (previous || value(body, "fact") !== undefined) {

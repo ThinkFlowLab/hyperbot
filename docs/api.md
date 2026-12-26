@@ -765,6 +765,33 @@ partial export and restart. A memory provider without pagination returns
 `501 memory_export_unavailable`. The existing list endpoint keeps its default
 limit of 500 notes with SQLite.
 
+### Scoped group memory
+
+Set `HYPERBOT_SCOPED_GROUP_MEMORY=1` on the server to enable this policy.
+Chat advertises `scoped-group-memory` in the feature list. Leaving the variable
+unset preserves explicit group capture and the existing all-groups sharing option.
+
+- `client.memoryCapture(botId)` and `client.setMemoryCapture(botId, enabled)`
+  also return `groupEnabled` in scoped mode. The existing `enabled` field
+  reports private learning. A Bot can have private learning off and group
+  learning on. Setting capture to false excludes this Bot from both. Setting
+  it to true opts into both, subject to owner settings and memory use.
+- Eligible native Bots learn group decisions by default. From a group you
+  belong to, mention your own Bot first and state a standing agreement.
+  Extraction runs after a successful turn. The host checks membership and
+  authorization again before writing. It skips replies, attachments,
+  steered turns and historical messages. An owner pause or explicit Bot
+  exclusion still wins. Private, hosted and local harness defaults stay unchanged.
+- Private notes stay with their owner and Bot. Group notes and decisions
+  stay in the originating group. To share, call
+  `client.addMemory(botId, text, { groupId })` as a member with the Bot in
+  that group. The server rejects unscoped shared writes and mixed imports
+  containing them with `400 invalid_memory`. A former member loses access to
+  the group's notes, including their history and export.
+- Existing unscoped shared notes remain manageable but inactive. No rows
+  are rewritten. Disabling the policy restores their previous visibility.
+  Review those notes before switching back.
+
 ### Owner memory
 
 Human owners with the Bots scope can read `GET /v1/me/memory` with

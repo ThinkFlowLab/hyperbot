@@ -169,3 +169,44 @@ test("private settings grant one saved location and isolate shared preferences",
   assert.deepEqual((await client.ownerMemory()).preferenceBotIds, [bot.id]);
   assert.equal((await peer.ownerMemory()).preferenceBotIds, undefined);
 });
+
+test("scoped group learning is visible and revocable while private capture is off", { timeout: 60000 }, async t => {
+  const { client, server } = await launchStack(t, {
+    database: ":memory:", profile: "application", model: { name: "fixture", url: "http://127.0.0.1:1/v1", key: "fixture" },
+    env: { server: { HYPERBOT_SCOPED_GROUP_MEMORY: "1" } },
+  });
+  const user = await client.createUser("Planner");
+  const application = await client.createApplication("Chat", ["bots", "groups"]);
+  const credential = await client.issueAppCredential(application.id, user.id);
+  const owner = new HyperbotClient(server.address, credential);
+  const bot = await owner.createBot("Guide", "Assist.");
+  const room = await owner.createGroup("One");
+  await owner.addGroupMember(room.id, "bot", bot.id);
+  const conv = await owner.createConversation(bot.id);
+  const accessKey = randomUUID();
+  const app = createChatApp({ baseUrl: server.address, accessKey, credential });
+  t.after(() => app.close());
+  const website = await app.listen({ host: "127.0.0.1", port: 0 });
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(website + "/#bot/" + bot.id + "/" + conv.id);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Memory" }).click();
+  const state = page.locator("#group-memory-state");
+  assert.equal(await state.innerText(), "on");
+  assert.equal(await page.locator("#memory-capture").isChecked(), false);
+  await page.getByText("+ Add memory", { exact: true }).click();
+  const select = page.locator('#memory-form [name="visibility"]');
+  await select.selectOption("group:" + room.id);
+  assert.equal(await select.locator('option[value="shared"]').count(), 0);
+  await page.getByRole("button", { name: "Stop learning for this Bot" }).click();
+  await state.filter({ hasText: "off" }).waitFor();
+  assert.deepEqual(await owner.memoryCapture(bot.id), { enabled: false, groupEnabled: false });
+  await page.locator("#memory-capture").check();
+  await state.filter({ hasText: "on" }).waitFor();
+  assert.deepEqual(await owner.memoryCapture(bot.id), { enabled: true, groupEnabled: true });
+});
