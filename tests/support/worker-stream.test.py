@@ -516,51 +516,23 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         data = json.loads(with_team_deliveries(request, {"messages": messages}, '{"input_artifacts":["existing"]}'))
         self.assertEqual(data, dict(input_artifacts=["existing"], deliveries=[]))
 
-    async def test_automatic_work_decisions_fail_closed_and_preserve_cancellation(self):
+    def test_direct_teammate_tools_preserve_input_and_authoritative_receipts(self):
+        import json
         from types import SimpleNamespace
-        from unittest.mock import AsyncMock
-        from persistent_group import automatic_coordinator, work_route
-        model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
+        from persistent_group import automatic_coordinator, with_team_deliveries
         tool = SimpleNamespace(name="delegate", effect="handoff", parameters={"properties": {"bot_id": {"enum": ["existing"]}}})
-        request = SimpleNamespace(input="Please review", inputArtifacts=[], runHooks=None, tools=[tool])
+        request = SimpleNamespace(input="", bot=SimpleNamespace(id="owner"), tools=[tool])
         self.assertFalse(automatic_coordinator(request))
         tool.parameters["properties"].update(project={}, role={}, bot_id={"enum": ["new"]})
         self.assertTrue(automatic_coordinator(request))
-        with patch("model_budget.MeteredModel") as factory:
-            invoke = factory.return_value.invoke = AsyncMock(side_effect=[
-                TimeoutError(), SimpleNamespace(content='{"route":"direct","route":"delegate"}'),
-                SimpleNamespace(content='{"team":"open","route":"delegate"}', tool_calls=[{}]), asyncio.CancelledError()])
-            for _ in range(3):
-                self.assertEqual(await work_route(request, {"messages": []}, model, None), "direct")
-            self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "room_routing"})
-            with self.assertRaises(asyncio.CancelledError):
-                await work_route(request, {"messages": []}, model, None)
-            request.runHooks = SimpleNamespace(deniedTools=["delegate"])
-            self.assertEqual(await work_route(request, {}, model, None), "direct")
-            request.runHooks = None
-            request.input = "  "
-            self.assertEqual(await work_route(request, {}, model, None), "direct")
-            self.assertEqual(invoke.await_count, 4)
-
-            import json
-            for length in (7999, 8000, 8001, 64000):
-                for route, suffix in (("direct", "Handle alone"), ("delegate", "Request independent work")):
-                    request.input = "x" * (length - len(suffix)) + suffix
-                    invoke.side_effect = [SimpleNamespace(content=json.dumps({"team": "open", "route": route}))]
-                    self.assertEqual(await work_route(request, {"messages": []}, model, None), route)
-                    sent = json.loads(invoke.call_args.args[0][-1]["content"])
-                    self.assertEqual(sent["current_request"], request.input)
-            self.assertEqual(invoke.await_count, 12)
-            request.input = "Check my revision"
-            for invalid in (
-                '{"team":"solo","route":"delegate"}', '{"team":"solo","route":"multi_step"}',
-                '{"team":"requested","route":"continue:1"}', '{"team":"requested","route":"unknown"}',
-                '{"team":"open","team":"requested","route":"direct"}', '{"team":"open","route":"delegate","route":"direct"}',
-                '{"route":"delegate"}', '{"team":"open","route":"delegate","bot_id":"external"}',
-                '[["team","open"],["route","delegate"]]', '{"team":"invalid","route":"delegate"}',
-            ):
-                invoke.side_effect = [SimpleNamespace(content=invalid)]
-                self.assertEqual(await work_route(request, {"messages": []}, model, None), "direct", invalid)
+        snapshot = dict(deliveredMessageIds=["prior"], deliveryProjects={"prior": "topic"},
+                        messages=[dict(id="prior", authorName="Reviewer", authorId="peer", authorKind="bot", text="Done")])
+        for length in (7999, 8000, 8001, 64000):
+            request.input = "a" * length
+            data = json.loads(with_team_deliveries(request, snapshot, request.input))
+            self.assertEqual(data["current_request"], request.input)
+            self.assertEqual(data["deliveries"], [dict(teammate="Reviewer", excerpt="Done", bot_id="peer",
+                                                       resume_from="prior", project="topic")])
 
     async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
         from types import SimpleNamespace

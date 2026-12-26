@@ -703,6 +703,7 @@ export interface ManagedRole {
 }
 
 export interface Delegation {
+  resumeFrom?: string;
   role?: ManagedRole;
   project?: string;
   botId: string;

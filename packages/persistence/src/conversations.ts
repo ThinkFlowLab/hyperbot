@@ -50,20 +50,24 @@ export class ConversationStore {
       }
       const existing = reuseExisting
         ? this.db.get<Conversation>(`${privateConversations} LIMIT 1`, botId, ownerId, applicationId) : undefined;
-      const id = existing?.id ?? randomUUID();
-      if (!existing) {
-        this.db.cached(`INSERT INTO conversations (id, kind, bot_id, owner_id, application_id, workspace_id)
-          VALUES (?, 'private', ?, ?, ?, (SELECT workspace_id FROM users WHERE id = ?))`)
-          .run(id, botId, ownerId, applicationId, ownerId);
-        this.addMember(id, "user", ownerId, "owner");
-        this.addMember(id, "bot", botId);
-      }
+      const id = existing?.id ?? this.insertPrivate(botId, ownerId, applicationId);
       if (key !== undefined) {
         this.db.cached(`INSERT INTO conversation_creation_requests (owner_id, bot_id, application_scope, request_key, conversation_id)
           VALUES (?, ?, ?, ?, ?)`).run(ownerId, botId, scope, key, id);
       }
       return { id, botId };
     });
+  }
+
+  // The caller owns the transaction, including membership and any initial message.
+  insertPrivate(botId: string, ownerId: string, applicationId: string | null): string {
+    const id = randomUUID();
+    this.db.cached(`INSERT INTO conversations (id, kind, bot_id, owner_id, application_id, workspace_id)
+      VALUES (?, 'private', ?, ?, ?, (SELECT workspace_id FROM users WHERE id = ?))`)
+      .run(id, botId, ownerId, applicationId, ownerId);
+    this.addMember(id, "user", ownerId, "owner");
+    this.addMember(id, "bot", botId);
+    return id;
   }
 
   createGroup(name: string, ownerId: string, team?: { homeId: string; key: string }): Group {

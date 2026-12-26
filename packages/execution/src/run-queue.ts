@@ -17,7 +17,7 @@ import { isContextStrategy, type ContextBuilder } from "./context.js";
 import { steeringRevision, type AgentStatePort } from "./agent-state.js";
 import type { ClaimedRun, NativeAgentSnapshot, RuntimeStore } from "@hyperbot/persistence";
 import type { SavedArtifact, ToolCallRecord, ToolPause } from "@hyperbot/persistence/tool-store";
-import { ArtifactOutOfScope, AttachmentTools, hostedAttachmentToolName } from "./task-materials.js";
+import { ArtifactOutOfScope, AttachmentTools, HandoffTools, hostedAttachmentToolName } from "./task-materials.js";
 import { invocationDefinition, sameToolContract, type ToolOffer, type ToolRegistry } from "./tools.js";
 import { validComputerFrame } from "@hyperbot/computer-protocol";
 import { imageMediaType } from "@hyperbot/persistence/artifact-media";
@@ -324,11 +324,12 @@ export class Queue {
       }
       const scope = this.store.toolScope(run.id);
       const harnessId = this.store.botHarness(run.botId);
-      if (harnessId && (!scope || !this.store.ownsBot(run.botId, scope.userId) || scope.hostExecution || scope.triggerSource
+      const peerMessage = run.conversationId && this.store.privateBotSender?.(run.id);
+      if (harnessId && (peerMessage || !scope || !this.store.ownsBot(run.botId, scope.userId) || scope.hostExecution || scope.triggerSource
         || pause || !this.localHarnesses?.list(scope)?.some(h => h.id === harnessId && h.available))) {
         throw new HarnessFailure("local_harness_unavailable");
       }
-      const answer = !pause && scope && !this.store.specialist(run.id) && !this.store.isTeamDraft(run.id) && !this.store.hostExecutionRequest?.(run.id)
+      const answer = !pause && !peerMessage && scope && !this.store.specialist(run.id) && !this.store.isTeamDraft(run.id) && !this.store.hostExecutionRequest?.(run.id)
         ? runMemoryCommand(this.store.memoryEnabled(scope.botId) ? this.memories : undefined, scope, run.input, this.store.ownsBot(scope.botId, scope.userId),
           () => this.store.beginRunDispatch(run)) : undefined;
       if (answer !== undefined) {
@@ -661,6 +662,7 @@ export class Queue {
     if (model && !this.store.bindRunModel(run, model)) throw new Error("Execution lease was removed");
     const { delegatedInput, missingInputArtifacts, ...context } = this.store.executionContext(run.id);
     if (missingInputArtifacts) throw new InputArtifactContextUnavailable();
+    const peer = run.conversationId && this.store.privateBotSender?.(run.id);
     const specialist = !run.conversationId && this.store.specialist(run.id);
     const input = specialist
       ? `You are the private ${specialist.role} specialist. ${specialist.role === "review"
@@ -672,7 +674,7 @@ export class Queue {
     // A hosted caller owns the choice to import history into a native window.
     const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
     const teamDraft = this.store.isTeamDraft(run.id);
-    const { notes, memoryRecall } = await this.recall(run, scope, input, signal, !!specialist);
+    const { notes, memoryRecall } = await this.recall(run, scope, input, signal, !!specialist || !!peer);
     const offers = this.runtime.resume ? this.currentTools(run)
       .filter(({ definition }) => !teamDraft || this.store.teamDraftToolAllowed(run.id, definition.name, definition.effect)) : [];
     const tools = offers.map(({ definition }) => definition);
@@ -795,6 +797,10 @@ export class Queue {
   private currentTools(run: Run): ToolOffer[] {
     const scope = this.store.toolScope(run.id);
     const offers = scope ? this.registry.available(scope, this.store.tools.enabled(run.botId)) : [];
+    if (run.conversationId && this.store.privateBotSender?.(run.id)) {
+      // Peer messages are not human instructions. Permit only the scoped attachment reader.
+      return offers.filter(t => t.provider instanceof AttachmentTools && t.definition.name === "read_artifact");
+    }
     const child = !run.conversationId && this.store.specialist(run.id);
     if (child) {
       const parent = this.store.nativeAgentSnapshot(this.store.getRun(child.rootId)!);
@@ -1087,6 +1093,12 @@ export class Queue {
         if (!context.hostExecution || !this.store.parkHostTool) throw new Error("Host tool waits require a trusted execution");
         this.store.parkHostTool(run, call.id, parseHostWait(result.wait));
         return "waiting";
+      }
+      if (result.delegation && offer.definition.effect === "handoff" && call.name === "send_bot_message"
+          && offer.provider instanceof HandoffTools && this.store.sendPrivateBotMessage) {
+        this.store.sendPrivateBotMessage(run, call.id, result.delegation);
+        this.wake();
+        return "complete";
       }
       if (result.delegation && offer.definition.effect === "handoff" && call.name === "delegate") {
         return this.store.completeDelegation(run.id, call.id, result.delegation) ? "delegated" : "complete";
