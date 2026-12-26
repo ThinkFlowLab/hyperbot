@@ -1,13 +1,9 @@
 import type { ScheduleRecord } from "./schedules.js";
+import type { CheckObservation, CheckSource, CheckResult } from "./check-source.js";
 
-type Subject = Pick<ScheduleRecord, "userId" | "appId" | "botId" | "groupId" | "conversationId" | "handoffBotId">;
-type Observation = boolean | string | null | undefined | { wake?: boolean; prompt?: string; summary?: string; key?: string };
-export type CheckSource = {
-  effect: "read";
-  granted(scope: Readonly<Subject>): boolean;
-  snapshot(scope: Readonly<Subject>): Observation;
-};
-export type CheckResult = { cursor: string[]; summary: string; prompt?: string };
+export type { CheckSubject, CheckObservation, CheckSource, CheckResult } from "./check-source.js";
+
+type Observation = CheckObservation;
 
 function invalid(): never { throw new Error("Schedule check unavailable"); }
 export function parseReads(input: unknown): string[] {
