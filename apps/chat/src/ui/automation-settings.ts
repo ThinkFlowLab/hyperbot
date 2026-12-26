@@ -102,12 +102,9 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       ...(connectorsEnabled ? [{ id: "app-events-panel", label: "App events" }] : []),
     ])}
     <div data-webhook-receipt ${issued ? "" : "hidden"}>${issued ? webhookReceipt(issued) : ""}</div>
-    ${schedulesEnabled ? `<section class="settings-section panel-section" id="schedule-panel"><h3>Schedules</h3>
+    ${schedulesEnabled ? `<section class="settings-section panel-section" id="schedule-panel">${!webhooksEnabled && !connectorsEnabled ? "<h3>Schedules</h3>" : ""}
     ${bots.length ? `<div class="schedule-chat-setup" data-schedule-chat-setup>
-      <div class="schedule-chat-setup-copy">
-        <strong>Set up in chat</strong>
-        <small>Describe what should run and when, and let a Bot configure it with your approval.</small>
-      </div>
+      <p class="muted">Tell a Bot what to run and when. You approve the schedule before it starts.</p>
       <div class="schedule-chat-setup-controls">
         ${bots.length > 1 ? `<select name="chatSetupBotId" aria-label="Bot for chat setup">${choiceOptions(bots)}</select>` : ""}
         <button type="button" class="primary" data-setup-schedule-in-chat>Set up in chat</button>
@@ -615,7 +612,7 @@ type HistoryRow = {
 const historyPageSize = 10;
 
 function recentResult(at: string, label: string): string {
-  return `Latest result · ${label} · ${new Date(at).toLocaleString()}`;
+  return `Latest result · ${label} · ${new Date(at).toLocaleString("en-US")}`;
 }
 
 function runOutcome(state: RunState, replyDeliveryStatus?: ResultDelivery["status"]): string {
@@ -651,7 +648,7 @@ async function showAutomationHistory(button: HTMLButtonElement, load: () => Prom
   const append = (pageSize: number) => {
     for (const row of rows.slice(list.childElementCount, list.childElementCount + pageSize)) {
       const { runId, runAttempt: expectedAttempt } = row;
-      list.insertAdjacentHTML("beforeend", `<p tabindex="-1">${h(new Date(row.at).toLocaleString())} · ${h(row.label)}
+      list.insertAdjacentHTML("beforeend", `<p tabindex="-1">${h(new Date(row.at).toLocaleString("en-US"))} · ${h(row.label)}
         ${row.eventId ? `<code>${h(row.eventId)}</code>` : ""}
         ${runId ? `<button type="button" data-cmd="open-action" data-id="${h(runId)}">Open task</button>` : ""}
         ${row.canRetry && runId ? '<button type="button" data-retry-run>Retry task</button>' : ""}

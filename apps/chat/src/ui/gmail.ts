@@ -17,7 +17,7 @@ export async function reviewGmail(actionId: string, query: string, refresh: () =
     view.innerHTML = `<section class="settings-section panel-section"><h3>Search query</h3><pre class="panel-code">${h(query)}</pre></section>
       ${gmail.length ? `<form class="inline-form" data-gmail-search>
         <label>Gmail account<select name="connectionId" required>${choiceOptions(gmail.map(({ id, connectedAt }, i) => ({
-          id, name: `Gmail account ${i + 1} · ${new Date(connectedAt).toLocaleString()}`,
+          id, name: `Gmail account ${i + 1} · ${new Date(connectedAt).toLocaleString("en-US")}`,
         })))}</select></label><button type="submit" class="primary">Search once</button></form>` : ""}
       ${url?.protocol === "https:" ? `<p role="status">Waiting for Gmail authorization.</p><div class="actions">
         <a class="button primary" href="${h(url.href)}" target="_blank" rel="noopener noreferrer">Open Gmail authorization</a>

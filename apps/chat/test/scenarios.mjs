@@ -536,6 +536,11 @@ scenario("44-delete-memory", "Delete memory and restore its empty state", async 
   const settings = await setting(page);
   await tab(settings, "Memory").click();
   await button(settings, "Delete").click();
+  const confirm = dialog(page, "Delete memory");
+  await button(confirm, "Cancel").click();
+  assert.equal((await sdk.listMemories(atlas.id)).length, 1);
+  await button(settings, "Delete").click();
+  await button(confirm, "Delete").click();
   await text(settings, "No saved memories yet.").waitFor();
 });
 scenario("45-memory-isolation", "A different Bot's settings do not expose private memory", async (page, { sdk, atlas }) => {
@@ -548,7 +553,7 @@ scenario("45-memory-isolation", "A different Bot's settings do not expose privat
 scenario("46-memory-feature-disabled", "Settings remains usable without the memory plugin", async (page) => {
   const settings = await setting(page);
   await tab(settings, "Tools").click();
-  await settings.getByRole("heading", { name: "Tools" }).waitFor();
+  await settings.getByRole("tabpanel", { name: "Tools" }).getByLabel("Find a tool").waitFor();
   assert.equal(await tab(settings, "Memory").count(), 0);
 }, { disable: "bot-memory" });
 
@@ -964,9 +969,12 @@ scenario("77-settings-tabs", "Settings keeps an edited draft while switching tab
   const settings = await setting(page);
   const name = settings.getByLabel("Display name");
   await name.fill("Draft display name");
+  const tabTop = () => tab(settings, "Profile").evaluate(node => node.getBoundingClientRect().top);
+  const top = await tabTop();
   await tab(settings, "Profile").focus();
   await page.keyboard.press("ArrowRight");
   await settings.getByLabel("Find a tool").waitFor();
+  assert.equal(await tabTop(), top);
   assert.equal(await tab(settings, "Tools").getAttribute("aria-selected"), "true");
   assert.equal(await tab(settings, "Tools").evaluate((node) => node === document.activeElement), true);
   await settings.getByLabel("Find a tool").fill("ask");

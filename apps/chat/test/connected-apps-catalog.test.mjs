@@ -243,7 +243,7 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   assert.equal(await panel.getByText("Authorization complete. Account connected.", { exact: true }).isVisible(), false);
   await panel.locator('[data-toolkit="github"][data-account]').getByText("a***@example.test").waitFor();
   assert.doesNotMatch(await panel.innerText(), /alice@example/);
-  const githubAccount = panel.locator("[data-account]").filter({ has: page.getByRole("heading", { name: "github", exact: true }) });
+  const githubAccount = panel.locator("[data-account]").filter({ has: page.getByRole("heading", { name: "GitHub", exact: true }) });
 
   // Grant Bot tool access fetches /tools only after expanding, then Revoke tool.
   assert.equal(toolRequests, 0);
@@ -363,7 +363,7 @@ test("Connected apps catalog: two-column browse, search, categories, direct OAut
   assert.equal(await again.getByRole("combobox", { name: "Bot", exact: true }).inputValue(), bot.id);
   assert.equal(await again.getByRole("button", { name: "Allow group reads" }).count(), 0);
   await again.getByLabel("Scope").selectOption("");
-  await again.getByText(/All tools are available in your own Bots/).waitFor();
+  await again.getByText(/All tools follow your restrictions in private chats with your own Bots/).waitFor();
   assert.equal(await again.getByRole("button", { name: "Grant suggested tools" }).count(), 0);
   await again.getByText("Advanced", { exact: true }).click();
   await again.getByRole("button", { name: "Grant suggested tools" }).waitFor();

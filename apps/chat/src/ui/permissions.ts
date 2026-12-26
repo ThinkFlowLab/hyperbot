@@ -1,8 +1,10 @@
+import { connectorActionName } from "@hyperbot/local-app/actions";
+import { toolTitle } from "./settings.js";
 import { confirmDialog } from "./confirm.js";
 import type { Bot, BotPermissions } from "@hyperbot/contracts";
 import { $, api, choiceOptions, controls, h, noticeError, segment } from "@hyperbot/local-app/view";
 
-type Grant = { name: string; detail: string; revoke?: () => Promise<unknown> };
+type Grant = { name: string; label?: string; detail: string; revoke?: () => Promise<unknown> };
 
 function grants(snapshot: BotPermissions) {
   const automatic: Grant[] = [], review: Grant[] = [], restricted: Grant[] = [];
@@ -15,13 +17,13 @@ function grants(snapshot: BotPermissions) {
     (denied.has(item.name) ? restricted : effect === "read" || effect === "handoff" ? automatic : review).push(item);
   }
   for (const { name, effect } of snapshot.tools) {
-    grant({ name, detail: "Bot tool · " + effect,
+    grant({ name, label: toolTitle(name), detail: "Bot tool · " + effect.replaceAll("_", " "),
       revoke: () => api(path + "/tools", { name, enabled: false }, "PUT") }, effect);
   }
   if (snapshot.location) automatic.push({ name: "Saved location", detail: "Private · current app", revoke: remove(path + "/location") });
   for (const c of snapshot.connections ?? []) {
     const scope = c.groupId ? "Group " + c.groupId : "Private";
-    grant({ name: c.tool, detail: [c.toolkit, c.effect, scope, c.constrained && "Fixed arguments"].filter(Boolean).join(" · "),
+    grant({ name: c.tool, label: connectorActionName(c.toolkit, c.tool), detail: [c.toolkit, c.effect, scope, c.constrained && "Fixed arguments"].filter(Boolean).join(" · "),
       revoke: remove("/api/connections/" + segment(c.connectionId) + "/grants/" + segment(c.id)) }, c.effect);
   }
   for (const rule of rules) {
@@ -41,7 +43,7 @@ function grants(snapshot: BotPermissions) {
 export function permissions(bots: Bot[]) {
   const dialog = controls("Permissions", `<div class="sheet-body">
     <label>Bot<select>${choiceOptions(bots)}</select></label>
-    <p class="muted">Current grants and review policies. Providers check access again on every call.</p>
+    <p class="muted">Providers check permissions each time a tool runs.</p>
     <div class="settings-section" data-grants aria-live="polite"></div></div>`);
   const select = $<HTMLSelectElement>("select", dialog);
   const list = $("[data-grants]", dialog);
@@ -81,23 +83,29 @@ export function permissions(bots: Bot[]) {
         section.append(item);
       }
     }
-    for (const [heading, items] of Object.entries(grants(row))) {
+    const groups = Object.entries(grants(row)).filter(([, items]) => items.length);
+    if (!groups.length) list.insertAdjacentHTML("beforeend", '<p class="panel-empty">No tool permissions yet.</p>');
+    for (const [heading, items] of groups) {
       const title = document.createElement("h3");
       title.textContent = heading + " · " + items.length;
       list.append(title);
-      for (const { name, detail, revoke } of items) {
+      for (const { name, label = name, detail, revoke } of items) {
         const item = document.createElement("div");
         item.className = "permission-item";
-        item.innerHTML = `<div><strong>${h(name)}</strong><p class="muted">${h(detail)}</p></div>`;
+        item.innerHTML = `<div><strong title="${h(name)}">${h(label)}</strong><p class="muted">${h(detail)}</p></div>`;
         list.append(item);
         if (!revoke) continue;
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = "Revoke";
-        button.setAttribute("aria-label", "Revoke " + name);
+        button.setAttribute("aria-label", "Revoke " + label);
         item.append(button);
         button.onclick = async () => {
-          if (!(await confirmDialog({ title: "Revoke permission", body: "Revoke " + name + " for " + select.selectedOptions[0]!.text + "?", confirmLabel: "Revoke", danger: true }))) return;
+          const target = label === name ? name : `${label} (${name})`;
+          if (!(await confirmDialog({
+            title: "Revoke permission", body: `Revoke ${target} for ${select.selectedOptions[0]!.text}?`,
+            confirmLabel: "Revoke", danger: true,
+          }))) return;
           select.disabled = list.inert = true;
           try { await revoke(); if (active()) await refresh(); }
           catch (error) { if (active()) noticeError(error); }

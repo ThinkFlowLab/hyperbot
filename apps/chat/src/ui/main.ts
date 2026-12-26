@@ -2321,11 +2321,10 @@ function botOnboarding(current: Thread) {
   const bot = overview.bots.find(({ id }) => id === current.id);
   if (current.kind !== "bot" || !needsOnboarding(bot, !current.messages.size && !current.runs.size && !current.before)) return "";
   refreshConnectedApps();
-  const locale = navigator.languages?.[0] ?? navigator.language;
-  const copy = onboardingCopy(locale);
+  const copy = onboardingCopy;
   const owner = overview.user.kind === "service" ? "" : overview.user.name;
   const letters = ["A", "B", "C", "D", "E"];
-  const suggestions = onboardingOptions(current.name, connectedApps, locale);
+  const suggestions = onboardingOptions(current.name, connectedApps);
   const options = suggestions.map(({ label }, index) =>
     '<button type="button" class="onboarding-option" data-cmd="onboarding-choice" data-id="' + index + '">'
     + '<span class="onboarding-letter" aria-hidden="true">' + letters[index] + '</span><span>' + h(label) + '</span></button>').join("");
@@ -2339,7 +2338,7 @@ function botOnboarding(current: Thread) {
     + '<form class="onboarding-other" data-onboarding-other>'
     + '<span class="onboarding-letter" aria-hidden="true">' + letters[suggestions.length] + '</span>'
     + '<input name="other" maxlength="' + hostExecutionInputLimit + '" autocomplete="off" aria-label="' + h(copy.somethingElse) + '"'
-    + ' placeholder="' + h(copy.somethingElse + " · " + copy.placeholder) + '" value="' + h(onboardingDrafts.get(current.id) ?? "") + '">'
+    + ' placeholder="' + h(copy.placeholder) + '" value="' + h(onboardingDrafts.get(current.id) ?? "") + '">'
     + '<button type="submit" class="onboarding-send"' + ((onboardingDrafts.get(current.id) ?? "").trim() ? "" : " disabled") + '>' + h(copy.send) + '</button>'
     + '</form></section></div>';
 }
@@ -3038,9 +3037,9 @@ function showMembers(current: Thread) {
       <form id="add-human" class="inline-form">${overview.groupDirectory
         ? '<label>Team member<select name="memberId" required disabled><option>Loading members…</option></select></label><button type="submit" disabled>Add</button>'
         : '<label>Person or service principal ID<input name="memberId" required maxlength="64" autocomplete="off"></label><button type="submit">Add</button>'}</form></section>` : ""}
-    ${owner && has("group-disband") ? `<section class="settings-section panel-section danger-zone"><h3>Disband group</h3>
-      <p class="muted">Disband this group chat for all members. Active group tasks will be stopped and group automations disabled. Member Bots stay intact.</p>
-      <div class="panel-actions"><button type="button" class="danger" id="disband-group">Disband group</button></div></section>` : ""}
+    ${owner && has("group-disband") ? `<div class="danger-zone">
+      <p class="muted">Close this group for everyone and stop its tasks and automations. Member Bots stay intact.</p>
+      <button type="button" class="danger" id="disband-group">Disband group</button></div>` : ""}
   </div>`);
   const picker = dialog.querySelector<HTMLSelectElement>("#add-human select");
   if (picker) {
@@ -3341,8 +3340,7 @@ async function perform(button: HTMLButtonElement) {
     case "new-group": return newEntry("group");
     case "onboarding-choice": {
       if (current?.kind !== "bot") return;
-      const locale = navigator.languages?.[0] ?? navigator.language;
-      const option = onboardingOptions(current.name, connectedApps, locale)[Number(id)];
+      const option = onboardingOptions(current.name, connectedApps)[Number(id)];
       if (option) await startOnboarding(current, option.message);
       return;
     }
