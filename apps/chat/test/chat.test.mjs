@@ -1380,6 +1380,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await assert.rejects(peerClient.memoryHistory(atlas.id, note.id), { status: 404 });
   const revised = await userClient.updateMemory(atlas.id, note.id, { text: "Lead with findings and sources", expectedVersion: note.version });
   await settings.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog", { name: "Delete memory" }).getByRole("button", { name: "Delete", exact: true }).click();
   await settings.getByText(revised.text, { exact: true }).waitFor();
   await settings.getByText("This memory was updated elsewhere. Review the latest version and try again.", { exact: true }).waitFor();
   assert.equal((await userClient.listMemories(atlas.id))[0]?.version, revised.version);
@@ -1387,6 +1388,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await settings.getByText("Create · Manual", { exact: true }).waitFor();
   assert.equal(await settings.getByText("Update · Manual", { exact: true }).count(), 2);
   await settings.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog", { name: "Delete memory" }).getByRole("button", { name: "Delete", exact: true }).click();
   await settings.getByText("No saved memories yet.", { exact: true }).waitFor();
   await settings.getByRole("button", { name: "Close" }).click();
   await message(page, "Generate a briefing");

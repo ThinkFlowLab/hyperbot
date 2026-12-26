@@ -42,7 +42,7 @@ export function workspacePanel(dialog: HTMLDialogElement, nav: HTMLElement, user
     if (!live()) return;
     const apps = data.apps;
     const pending = data.invitations.map(i => `<li><span>${h(i.name)}<small>${h(data.apps.find(a => a.id === i.applicationId)?.name)}
-      · Expires ${h(new Date(i.expiresAt).toLocaleString())}</small></span><button data-revoke="${h(i.id)}">Revoke</button></li>`);
+      · Expires ${h(new Date(i.expiresAt).toLocaleString("en-US"))}</small></span><button data-revoke="${h(i.id)}">Revoke</button></li>`);
     view.innerHTML = `<h3>${h(data.name)}</h3>
       ${apps.length ? `<details><summary>Invite a teammate</summary><form method="post">
         <label>Teammate name<input name="name" required maxlength="100" autocomplete="off"></label>

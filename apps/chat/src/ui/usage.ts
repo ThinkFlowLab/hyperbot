@@ -5,7 +5,7 @@ import { bindPanelTabs, panelTabBar } from "./panel-tabs.js";
 const tabs = ["Bot", "Source", "Routine", "Model"].map(name => ({ id: "usage-" + name.toLowerCase(), label: "By " + name }));
 const colors = ["user", "bot", "bot-mint", "bot-amber", "bot-rose", "muted"];
 const color = (i: number) => `var(--${colors[i % colors.length]})`;
-const number = (value: number) => h(value.toLocaleString());
+const number = (value: number) => h(value.toLocaleString("en-US"));
 const tokens = (row: UsageCounts) => row.inputTokens + row.outputTokens;
 const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 

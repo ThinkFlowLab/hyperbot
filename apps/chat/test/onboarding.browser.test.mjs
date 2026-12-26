@@ -37,7 +37,7 @@ test("a Bot created with only a name greets the owner and starts from an onboard
   const website = await chat.listen({ port: 0, host: "127.0.0.1" });
   const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined, headless: true });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 }, locale: "en-US" });
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 }, locale: "zh-CN" });
   page.setDefaultTimeout(10_000);
   await page.goto(website);
   await page.getByLabel("Access key").fill(accessKey);
@@ -58,9 +58,11 @@ test("a Bot created with only a name greets the owner and starts from an onboard
 
   const card = page.locator("[data-onboarding]");
   await card.waitFor();
+  assert.equal(await page.evaluate(() => navigator.language), "zh-CN");
+  assert.doesNotMatch(await card.innerText(), /\p{Script=Han}/u);
   const owner = (await admin.currentUser()).name;
   assert.equal(await card.locator("[data-onboarding-greeting]").innerText(),
-    `Hi ${owner}! I'm Research buddy. What would you like me to help you with? Pick a starting point, or tell me in your own words.`);
+    `Hi ${owner}! I'm Research buddy. How can I help?`);
   const letters = await card.locator(".onboarding-option .onboarding-letter").allInnerTexts();
   assert(letters.length >= 3 && letters.length <= 4, "expected 3–4 options, got " + letters.length);
   assert.deepEqual(letters, ["A", "B", "C", "D"].slice(0, letters.length));
@@ -69,7 +71,7 @@ test("a Bot created with only a name greets the owner and starts from an onboard
   const badges = await card.locator(".onboarding-letter").allInnerTexts();
   assert.deepEqual(badges, ["A", "B", "C", "D", "E"].slice(0, letters.length + 1));
   assert.equal(badges.at(-1), String.fromCharCode("A".charCodeAt(0) + letters.length));
-  assert.equal(await card.locator(".onboarding-other input").getAttribute("placeholder"), "Something else · Describe how you'd like me to help");
+  assert.equal(await card.locator(".onboarding-other input").getAttribute("placeholder"), "Describe your task");
   assert.equal(await card.getByRole("textbox", { name: "Something else" }).count(), 1);
   assert.equal(await page.locator(".draft-starters [data-cmd=start-draft]").count(), 0);
   await page.waitForTimeout(500);

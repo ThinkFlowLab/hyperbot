@@ -375,7 +375,16 @@ export interface GroupMessageInput {
   replyToMessageId?: string;
   steerIfActive?: boolean;
 }
+export interface GroupSettings extends Group {
+  /** Whether this group permits eligible Bots to learn new decisions. Omitted without a group extractor. */
+  learningEnabled?: boolean;
+}
+export interface GroupSettingsEdit { name?: string; learningEnabled?: boolean }
+export type GroupSettingsEvent = Pick<GroupEvent, "id" | "groupId" | "at"> & {
+  type: "group.settings.changed"; name: string; learningEnabled?: boolean;
+};
 export interface GroupChatPage {
+  groupName?: string;
   messages: GroupMessage[];
   runs: { sourceMessageId: string; invitationMessageId?: string; run: Run }[];
   pendingDeliveries?: ResultDelivery[];

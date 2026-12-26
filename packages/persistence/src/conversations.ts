@@ -255,12 +255,12 @@ export class ConversationStore {
     `, conversationId, originId).map(decode).reverse();
   }
 
-  before(conversationId: string, messageId: string): Message[] {
+  before(conversationId: string, messageId: string, afterSequence = 0): Message[] {
     return this.db.all<MessageRow>(`
       SELECT ${messageColumns} FROM messages WHERE conversation_id = ? AND text != ''
-      AND sequence < (SELECT sequence FROM messages WHERE id = ? AND conversation_id = ?)
+      AND sequence > ? AND sequence < (SELECT sequence FROM messages WHERE id = ? AND conversation_id = ?)
       ORDER BY sequence DESC LIMIT 32
-    `, conversationId, messageId, conversationId).map(decode);
+    `, conversationId, afterSequence, messageId, conversationId).map(decode);
   }
 
   eventsAfter(conversationId: string, cursor: number): MessageEvent[] {

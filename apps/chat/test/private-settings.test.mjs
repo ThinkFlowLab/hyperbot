@@ -29,7 +29,7 @@ test("private settings grant one saved location and isolate shared preferences",
   const website = await app.listen({ host: "127.0.0.1", port: 0 });
   const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
   t.after(() => browser.close());
-  const page = await browser.newPage({ geolocation: { latitude: 12, longitude: 34, accuracy: 80 } });
+  const page = await browser.newPage({ locale: "zh-CN", geolocation: { latitude: 12, longitude: 34, accuracy: 80 } });
   page.setDefaultTimeout(7500);
   await page.goto(website + "/#bot/" + bot.id + "/" + conv.id);
   await page.getByLabel("Access key").fill(accessKey);
@@ -42,14 +42,16 @@ test("private settings grant one saved location and isolate shared preferences",
   const panel = page.getByRole("dialog", { name: "Permissions" });
   await panel.getByText("Saved location", { exact: true }).waitFor();
   assert(!((await panel.innerText()).includes("private-place")));
+  await panel.getByText("Ask for clarification", { exact: true }).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /\p{Script=Han}/u);
   const revoke = name => panel.getByRole("button", { name: "Revoke " + name, exact: true });
   const confirm = page.locator("#confirm-dialog");
-  await revoke("ask_user").click();
+  await revoke("Ask for clarification").click();
   await confirm.waitFor();
   await confirm.locator("[data-cancel]").click();
   await confirm.waitFor({ state: "hidden" });
   assert((await client.listBotTools(bot.id)).find(tool => tool.name === "ask_user").enabled);
-  for (const name of ["ask_user", "Saved location"]) {
+  for (const name of ["Ask for clarification", "Saved location"]) {
     await revoke(name).click();
     await confirm.waitFor();
     await confirm.locator("[data-confirm]").click();
@@ -101,7 +103,15 @@ test("private settings grant one saved location and isolate shared preferences",
   await page.getByText(/Location unavailable/).waitFor();
   await page.getByRole("tab", { name: "Memory" }).click();
   await page.getByText(/units · current · 2024/).waitFor();
+  assert.equal(await page.locator("#memory-paused").isVisible(), false);
+  assert(await page.getByLabel("Learn from private chats").isEnabled());
   assert.equal(await page.locator('#bot-tools-panel [data-tool$="_bot_memory"]').count(), 0);
+  await page.getByText("+ Add memory", { exact: true }).click();
+  assert(await page.getByText("Prefer trains", { exact: true }).isHidden());
+  await page.getByLabel("New memory").fill("Unsaved note");
+  await page.locator("#memory-form").getByRole("button", { name: "Cancel" }).click();
+  assert(await page.getByText("Prefer trains", { exact: true }).isVisible());
+  assert.equal((await client.listMemories(bot.id)).length, 2);
   await page.getByLabel("Filter notes").selectOption({ label: "units" });
   assert.equal(await page.getByText("Prefer trains", { exact: true }).isVisible(), false);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -113,6 +123,9 @@ test("private settings grant one saved location and isolate shared preferences",
   const restored = (await client.listMemories(bot.id)).find(m => m.id === prior.id);
   assert.equal(restored.version, 3);
   assert.deepEqual(restored.updatedFrom.fact, fact);
+  const more = page.getByText("More options", { exact: true });
+  assert(await page.getByText("Import memories", { exact: true }).isHidden());
+  await more.click();
   await page.getByText("Import memories", { exact: true }).click();
   const importer = page.locator("#import-notes");
   const source = importer.getByLabel("Paste notes or a Hyperbot JSON array");
@@ -137,6 +150,7 @@ test("private settings grant one saved location and isolate shared preferences",
   const added = notes.find(n => n.text === "Prefer libraries");
   assert.deepEqual([added.pinned, added.visibility, added.tags], [true, "shared", ["places", "reading"]]);
   assert.equal(notes.length, 3);
+  await more.click();
   await page.getByText("Import memories", { exact: true }).click();
   await source.fill(JSON.stringify([added]));
   await preview.click();
@@ -155,7 +169,8 @@ test("private settings grant one saved location and isolate shared preferences",
   assert.deepEqual(await client.memoryUse(bot.id), { enabled: false });
   await page.locator("#memory-use").check();
   await page.locator("#memory-capture:enabled").waitFor();
-  await page.locator("#bot-memory-panel > details.panel-section").getByText("My private Bots", { exact: true }).click();
+  await more.click();
+  await page.getByText("My private Bots", { exact: true }).click();
   await page.locator("#owner-capture").check();
   await page.getByLabel("Preference shared with my private Bots").fill("Use metric units.");
   await page.getByText("Save shared preference").click();
@@ -168,6 +183,9 @@ test("private settings grant one saved location and isolate shared preferences",
     page.getByText("Save shared preference").click()]);
   assert.deepEqual((await client.ownerMemory()).preferenceBotIds, [bot.id]);
   assert.equal((await peer.ownerMemory()).preferenceBotIds, undefined);
+  await page.locator("#owner-capture").uncheck();
+  await page.locator("#memory-paused").waitFor();
+  assert(await page.getByLabel("Learn from private chats").isDisabled());
 });
 
 test("scoped group learning is visible and revocable while private capture is off", { timeout: 60000 }, async t => {
