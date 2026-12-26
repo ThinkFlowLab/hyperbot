@@ -93,3 +93,46 @@ test("fallback compaction preserves teammate attribution without converting it t
   ] });
   assert.deepEqual(messages, [{ role: "user", text: "[bot] bot-b: I am bot-b" }]);
 });
+
+test("host-assigned group replies skip redundant participation calls", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    if (system.startsWith("Choose the audience")) {
+      calls.push("audience");
+      return answer("invalid decision");
+    }
+    if (system.includes('"decision":"ignore|respond|intervene"')) {
+      calls.push("participation");
+      return answer(JSON.stringify({ decision: "ignore", effort: "quick", reason: "fixture" }));
+    }
+    calls.push("answer");
+    return answer("Ready.");
+  });
+  const a = await client.createBot("Atlas", "Help.");
+  const b = await client.createBot("Reviewer", "Help.");
+  const group = await client.createGroup("Routing");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+
+  async function ask(message, speakers) {
+    const key = randomUUID();
+    const { runs } = await client.postGroupMessage(group.id, message, key);
+    assert.deepEqual(runs.map(run => run.botId).sort(), speakers.map(bot => bot.id).sort());
+    for (const run of runs) {
+      const result = await client.waitForRun(run.id, undefined, t.signal);
+      assert.equal(result.output, "Ready.", result.error);
+    }
+    const replay = await client.postGroupMessage(group.id, message, key);
+    assert.deepEqual(replay.runs.map(run => run.id).sort(), runs.map(run => run.id).sort());
+    return calls.splice(0);
+  }
+
+  const addressed = await ask({ input: "@Atlas report" }, [a]);
+  const quote = (await client.listGroupMessages(group.id)).find(m => m.authorId === a.id);
+  const multiple = await ask({ input: "Review", mentionedBotIds: [a.id, b.id] }, [a, b]);
+  const quoted = await ask({ input: "Continue", replyToMessageId: quote.id }, [a]);
+  const open = await ask({ input: "What next?" }, [a]);
+  assert.deepEqual({ addressed, multiple, quoted, open }, {
+    addressed: ["answer"], multiple: ["answer", "answer"], quoted: ["answer"], open: ["audience", "answer"],
+  });
+});

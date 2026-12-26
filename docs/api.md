@@ -420,6 +420,8 @@ For an unaddressed message, the router prefers the Bot whose reply was quoted, t
 
 In the default application profile, a human can ask for a different speaker, a subset of the room or a contribution from everyone without a direct address. For an unaddressed, unquoted message in a group with two to eight Bots and an eligible handoff roster, the initial speaker can make one additional, metered model call. The decision uses the room name, public Bot names, up to eight recent public messages and the current request with quoted text and code removed. It does not use private Bot instructions or notes. Requests over 8,000 characters after filtering skip the decision.
 
+Once the host assigns a Bot to a human message, the default Worker records the participation decision and starts the reply. It skips a second model check for each assigned Bot, so these turns omit the optional waiting notice from that check. Bot invitations, handoffs to another Bot and automated triggers retain their participation checks.
+
 A four-second timeout, an invalid decision, low confidence or insufficient model budget keeps the initial speaker. The host checks the original roster against current permissions and suppresses automatic scheduling after steering or a delegation attempt.
 
 - **Selected speakers** take turns in the requested order. The host commits the schedule before the initial Bot starts its answer. The initial routing run succeeds without publishing a message. The selected Bots answer the human directly and cannot expand the schedule. Messages with attachments cannot switch speakers this way.

@@ -39,7 +39,7 @@ from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail,
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
 from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
-from persistent_group import HostGroupChat, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
+from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
@@ -352,6 +352,7 @@ register_rail_provider(RUN_STEERING, build_host_steering)
 
 ensure_patched()
 ensure_pressure_relief_patched()
+install_host_participation()
 
 
 class HostPorts:
@@ -777,6 +778,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             if not request.inputArtifacts:
                                 context.extras[HOST_GATE] += (True,)
                         context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
+                    if not request.triggerSource:
+                        group.assigned_message_id = source.message_id
                     if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:
                         position = source.mention_ids.index(request.bot.id) + 1
                         names = json.dumps(snapshot.get("speakerNames", []), ensure_ascii=False)

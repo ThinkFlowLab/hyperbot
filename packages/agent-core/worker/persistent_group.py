@@ -28,6 +28,7 @@ class HostGroupChat:
         self.host = host
         self.group_id = group_id
         self.background = None
+        self.assigned_message_id = None
 
     def attribute_dialogue(self, session, bot_id):
         """Project the current Bot's own public turns into Core's temporary window."""
@@ -126,8 +127,35 @@ class HostGroupChat:
         return GroupMessageSearchResult(**invocation, status="found" if hits else "empty", hits=hits, query_complete=True)
 
 
-# Decide the audience independently of Agent Core's per-Bot participation
-# check, where a host-assigned first speaker is always marked as mentioned.
+def install_host_participation():
+    """Bridge host assignments to Core until it exposes a participation hook."""
+    from openjiuwen.harness.persistent_agent.execution import entries, participation
+    from openjiuwen.harness.persistent_agent.schema.events import EventType
+
+    # Core 0.1.23 imports the judge into entries. Leave other adapters intact.
+    if getattr(entries, "judge_participation", None) is not participation.judge_participation:
+        return
+
+    async def judge(spec, context, request, emitter):
+        group = context.ports.group_chat
+        if not (isinstance(group, HostGroupChat) and request.kind == "group_message"
+                and request.reply_target == group.group_id and request.source.sender_kind == "human"
+                and group.assigned_message_id == request.source.message_id
+                and context.execution.agent_id in request.source.mention_ids):
+            return await participation.judge_participation(spec, context, request, emitter)
+
+        # A mention always resolves to respond. Keep Core's event linkage without
+        # a model call for an optional waiting notice or a second history scan.
+        decided = await emitter.emit(EventType.PARTICIPATION_DECIDED, {
+            "decision": "respond", "reason": "The host assigned this Bot to the turn.",
+            "evidence_refs": (request.source.message_id,),
+        })
+        return participation.ParticipationOutcome(terminal=False, event_id=decided.event_id)
+
+    entries.judge_participation = judge
+
+
+# Resolve the audience before marking the provisional speaker as assigned.
 ROOM_CHOICE = (
     "Choose the audience of new_message, the latest human turn. Use only the public conversation. "
     "Addressing the room does not by itself request multiple replies. First decide what kind of outcome "

@@ -412,6 +412,44 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Cite research sources.", old.system_prompt)
         self.assertIn("Use the quoted message", old.system_prompt)
 
+    async def test_participation_requires_the_same_assigned_room_message_and_bot(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from openjiuwen.harness.persistent_agent.execution import entries, participation
+        from openjiuwen.harness.persistent_agent.schema.events import EventType
+        from persistent_group import HostGroupChat, install_host_participation
+
+        group = HostGroupChat(None, "room")
+        context = SimpleNamespace(ports=SimpleNamespace(group_chat=group), execution=SimpleNamespace(agent_id="a"))
+        source = SimpleNamespace(message_id="m", sender_kind="human", mention_ids=("a",))
+        task = SimpleNamespace(kind="group_message", source=source, reply_target="room")
+        emitter = AsyncMock()
+        emitter.emit.return_value = SimpleNamespace(event_id="decision")
+        installed = entries.judge_participation
+        install_host_participation()
+        self.assertIs(entries.judge_participation, installed)
+        with patch.object(participation, "judge_participation", new_callable=AsyncMock) as native:
+            for assignment, target, sender, bot in [
+                (None, "room", "human", "a"), ("other", "room", "human", "a"),
+                ("m", "other", "human", "a"), ("m", "room", "agent", "a"), ("m", "room", "human", "b"),
+            ]:
+                group.assigned_message_id, task.reply_target = assignment, target
+                source.sender_kind, context.execution.agent_id = sender, bot
+                self.assertIs(await installed(None, context, task, emitter), native.return_value)
+                native.assert_awaited_once_with(None, context, task, emitter)
+                native.reset_mock()
+            emitter.emit.assert_not_awaited()
+            context.execution.agent_id = "a"
+            result = await installed(None, context, task, emitter)
+            native.assert_not_awaited()
+        self.assertFalse(result.terminal)
+        self.assertEqual(result.event_id, "decision")
+        event, payload = emitter.emit.await_args.args
+        self.assertEqual(event, EventType.PARTICIPATION_DECIDED)
+        self.assertEqual(payload["decision"], "respond")
+        self.assertEqual(payload["evidence_refs"], ("m",))
+        self.assertNotIn("model_call_id", payload)
+
     async def test_open_room_choice_limits_and_failure_fallback(self):
         import json
         from types import SimpleNamespace
