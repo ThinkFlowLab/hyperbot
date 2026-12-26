@@ -403,7 +403,9 @@ resolve a proposed role. It can also pass a role inline to `delegate` with
 `bot_id=new`. Without a staged role, selecting
 `new` requires the inline name, description, instructions and capabilities.
 A missing profile returns a correction to the coordinator and creates no
-assignment. Only an accepted handoff commits a new Bot. Managed roles
+assignment. For an automatic handoff, an empty string in the optional
+`public_reply` field means no public draft. Whitespace-only drafts remain
+invalid. Only an accepted handoff commits a new Bot. Managed roles
 belong to one owner and Home and can be reused across groups. Each group retains its own history.
 
 In an automatic team, an address in a message cannot schedule another

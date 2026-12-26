@@ -74,7 +74,9 @@ export class HandoffTools implements ScopedToolProvider {
           instruction: { type: "string", minLength: 1, maxLength: 4_000, pattern: "\\S" },
           summary: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S" },
           artifact_ids: { type: "array", maxItems: 8, uniqueItems: true, items: artifactId },
-          ...(!targets.assigned ? { public_reply: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S",
+          ...(!targets.assigned ? { public_reply: { type: "string", maxLength: 12_000,
+            // Some providers serialize absent optional strings as "". Never publish an empty draft.
+            ...(targets.automatic ? { pattern: "^$|\\S" } : { minLength: 1, pattern: "\\S" }),
             description: "Your user-visible contribution, such as the complete draft the user asked you to write before a teammate reviews it." } } : {}),
         } },
     } }];
@@ -104,7 +106,7 @@ export class HandoffTools implements ScopedToolProvider {
       botId: parameters.bot_id as string,
       instruction: (parameters.instruction as string).trim(), summary: (parameters.summary as string).trim(),
       artifactIds: parameters.artifact_ids as string[],
-      ...(typeof parameters.public_reply === "string" && { publicReply: parameters.public_reply.trim().toWellFormed() }),
+      ...(typeof parameters.public_reply === "string" && parameters.public_reply !== "" && { publicReply: parameters.public_reply.trim().toWellFormed() }),
     } };
   }
 }
