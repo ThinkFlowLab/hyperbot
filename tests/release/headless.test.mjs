@@ -113,12 +113,23 @@ test("previous and installed SDKs and independently built extensions work with t
   await mkdir(extensionDirectory);
   await writeFile(join(extensionDirectory, "package.json"), '{"name":"hyperbot-external-extension","private":true}');
   const pluginPacks = [contracts, core, runtime, eventPack, automation, skills, hooks, mcp, steering, usage,
-    ...["persistence", "agent-core", "computer-protocol", "memory-sqlite"].map(packedTarball)];
+    ...["persistence", "agent-core", "computer-protocol", "memory", "memory-sqlite"].map(packedTarball)];
   const pluginManifests = await Promise.all(pluginPacks.map(async (file) => {
     const { stdout } = await runCommand("tar", ["-xOf", join(packs, file), "package/package.json"]);
-    const { name, version } = JSON.parse(stdout);
-    return { file, name, version };
+    const manifest = JSON.parse(stdout);
+    const { name, version } = manifest;
+    const dependencies = Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies,
+      ...manifest.optionalDependencies }).filter((dependency) => dependency.startsWith("@hyperbot/"));
+    return { file, name, version, dependencies };
   }));
+  // The offline install below can only resolve @hyperbot/* packages that are copied alongside,
+  // so every transitive workspace dependency of the installed extension ports must be listed.
+  const pluginNames = new Set(pluginManifests.map(({ name }) => name));
+  for (const { name, dependencies } of pluginManifests) {
+    for (const dependency of dependencies) {
+      assert(pluginNames.has(dependency), `${name} requires ${dependency}, which is missing from the extension tarballs`);
+    }
+  }
   const overrides = Object.fromEntries(pluginManifests.map(({ name, file }) => [name, `file:./${file}`]));
   await writeFile(join(extensionDirectory, "pnpm-workspace.yaml"), `overrides: ${JSON.stringify(overrides)}\n`);
   await Promise.all(pluginPacks.map((file) => copyFile(join(packs, file), join(extensionDirectory, file))));
