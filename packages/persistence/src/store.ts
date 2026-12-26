@@ -23,7 +23,7 @@ import { confirmedProposal, eligibleStatements } from "./memory-eligibility.js";
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
-import { quotedAddress, roomAddresses, routingText } from "./room-address.js";
+import { quotedAddress, roomAddresses, routingText, unconfirmedHandoff } from "./room-address.js";
 import { containsRoomProtocol, requestedSpeaker, wantsSilentTransfer } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
@@ -1947,7 +1947,7 @@ export class Store implements MemoryStore {
         return this.deliverArtifact(delivery, artifact, principal.userId);
       }
       const text = this.tools.delegationPublicReply(run.id) ?? (run.state === "succeeded" ? run.output : null);
-      if (!text || !this.authorized(run)) return "unavailable";
+      if (!text || !this.authorized(run) || this.unconfirmedReply(run, text)) return "unavailable";
       const result = this.deliverReply(delivery, text);
       if (result.status === "published" && !run.childRunId) this.inviteSpeakers(run, text);
       return result;
@@ -2334,7 +2334,7 @@ export class Store implements MemoryStore {
   // identity. Never import private task state, tool permissions or files.
   private inviteSpeakers(run: RunRecord, text: string): void {
     const { groupId, originMessageId, ownerId: userId, appId } = run;
-    if (!groupId || !originMessageId || run.roomSelected || run.triggerSource || run.originConnectionId
+    if (!groupId || !originMessageId || this.automaticTeam(groupId) || run.roomSelected || run.triggerSource || run.originConnectionId
       || !this.features.enabled("bot-handoff") || !this.access.isHuman(userId)) return;
     const members = this.groups.members(groupId).filter(m => m.kind === "bot");
     let invited: readonly string[];
@@ -2648,11 +2648,16 @@ export class Store implements MemoryStore {
     } else this.groupTeam.decide(run.id, "rejected");
   }
 
+  private unconfirmedReply(run: RunRecord, text: string): boolean {
+    return !!run.groupId && !run.parentRunId && !run.childRunId && !run.handoffBotId
+      && unconfirmedHandoff(text) && this.automaticTeam(run.groupId)?.homeId === run.botId;
+  }
+
   private speakerFor(run: RunRecord): string | undefined {
     if (!run.groupId || !run.originMessageId || run.handoffBotId || run.parentRunId || run.roomReply
       || run.triggerSource || run.originConnectionId || !this.access.isHuman(run.ownerId)
       || this.policies.messageRouter?.addresses !== roomAddresses
-      || !this.features.enabled("bot-handoff") || !wantsSilentTransfer(run.input)) return;
+      || !this.features.enabled("bot-handoff") || !wantsSilentTransfer(run.input) || this.automaticTeam(run.groupId)) return;
     const source = this.groups.message(run.groupId, run.originMessageId);
     if (source?.authorKind !== "user" || source.authorId !== run.ownerId || source.text !== run.input
       || source.artifacts?.length || source.replyTo || this.roundSpeakers(run).size !== 1
@@ -2663,7 +2668,7 @@ export class Store implements MemoryStore {
 
   private conclude(run: RunRecord, state: "succeeded" | "failed" | "interrupted", output: string | null, error: string | null,
                    stage?: RunFailureStage): void {
-    if (state === "succeeded" && output && run.groupId && containsRoomProtocol(output)) {
+    if (state === "succeeded" && output && run.groupId && (containsRoomProtocol(output) || this.unconfirmedReply(run, output))) {
       this.settle(run, "failed", null, "handoff_invalid");
       return;
     }
@@ -3635,7 +3640,7 @@ export class Store implements MemoryStore {
       const preview = replacing ? "" : run.outputPreview ?? "";
       const delta = text.slice(0, phase === "opening" ? 220 : 64_000 - preview.length).toWellFormed();
       if (!delta) return;
-      if (run.groupId && containsRoomProtocol(preview + delta)) {
+      if (run.groupId && (containsRoomProtocol(preview + delta) || this.unconfirmedReply(run, preview + delta))) {
         this.withheldPreviews.add(claim);
         this.clearRunOutput(run.id);
         return;

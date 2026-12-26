@@ -384,6 +384,13 @@ resolve a proposed role. It can also pass a role inline to `delegate` with
 `bot_id=new`. Only an accepted handoff commits a new Bot. Managed roles
 belong to one owner and Home and can be reused across groups. Each group retains its own history.
 
+In an automatic team, an address in a message cannot schedule another
+speaker. Home must use `delegate`. Unsupported assignment claims and standalone
+invitations detected in a direct Home reply fail with `handoff_invalid`.
+Use the child run linked to the parent as the assignment receipt. Use the
+recipient's published reply to establish delivery. Staging a role, seeing
+an address or receiving a draft proves neither.
+
 For automatic delegation, the model supplies a short `project` label. It sees
 up to 16 recent labels per eligible Bot and can reuse a matching label or
 describe a new project. Labels are scoped to one group and Bot. Normalized
