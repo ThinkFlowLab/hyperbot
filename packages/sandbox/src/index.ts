@@ -59,7 +59,7 @@ function sandboxFailure(status: keyof typeof sandboxRecovery, error?: unknown) {
 }
 const calculate = {
   name: "sandbox_python", version: "3", effect: "read",
-  description: "Run Python in an isolated task sandbox to verify a calculation. Pass up to eight attached or same-task generated artifact IDs (16 MiB total). Read staged files in inputs/ and print the verified result. To inspect a derived file in a later step, set intermediate_filename and write output/<that name>. The artifact ID is private to this task. PNG, JPEG and WebP files can be up to 8 MiB. For larger images crop to the relevant region or reduce the image size.",
+  description: "Run Python in an isolated task sandbox to verify a calculation. Pass up to eight attached or same-task generated artifact IDs (16 MiB total). Read staged files in inputs/ and print the verified result. To inspect a derived file in a later step, set intermediate_filename and write output/<that name>. This does not deliver a download. Use sandbox_python_file with conversation delivery for a requested download. PNG, JPEG and WebP files can be up to 8 MiB. For larger images crop to the relevant region or reduce the image size.",
   parameters: { type: "object", properties: { code, artifact_ids: inputs, intermediate_filename: { type: "string", pattern: "^" + filename + "$" } }, required: ["code"], additionalProperties: false },
 } satisfies ToolDefinition;
 const shell = {
@@ -171,8 +171,16 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
               next: "Create a smaller file in output/. For a photo, crop the region of interest or save it as JPEG and set the matching filename." }) };
             if (!data) return { content: JSON.stringify({ ...receipt, status: "output_unavailable",
               next: "Write a regular file under output/ with the exact requested filename." }) };
-            return { content, artifact: { name: output, mediaType: image || "application/octet-stream", bytes: data,
-              ...((name === calculate.name || parameters.delivery !== "conversation") && { intermediate: true }) } };
+            const intermediate = name === calculate.name || parameters.delivery !== "conversation";
+            const delivery = intermediate ? {
+              delivery: "task",
+              next: "This file is private to the task and not downloadable. Do not claim it was sent. "
+                + "If the user requested a download, use sandbox_python_file with delivery set to conversation "
+                + "or save_text_artifact for text. If unavailable, ask the user to enable file delivery in Bot settings.",
+            } : { delivery: "conversation" };
+            return { content: JSON.stringify({ ...receipt, ...delivery }),
+              artifact: { name: output, mediaType: image || "application/octet-stream", bytes: data,
+                ...(intermediate && { intermediate: true }) } };
           } catch (error) {
             signal.throwIfAborted();
             return sandboxFailure("sandbox_unavailable", error);
