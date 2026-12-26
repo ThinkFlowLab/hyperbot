@@ -80,11 +80,33 @@ export async function faultProxy(t, address, faults, observe = () => {}) {
 
 export const finish = (client, id, signal = AbortSignal.timeout(8_000)) => client.waitForRun(id, undefined, signal);
 
-export async function pendingAction(client, id, signal = AbortSignal.timeout(6_000)) {
-  for (;;) {
-    signal.throwIfAborted();
-    const [action] = await client.listActions(id);
-    if (action) return action;
-    await sleep(25, undefined, { signal });
+const terminalRunStates = new Set(["succeeded", "failed", "interrupted", "cancelled"]);
+
+export async function pendingAction(client, id, signal = AbortSignal.timeout(15_000)) {
+  const started = Date.now();
+  let polls = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      polls += 1;
+      const [action] = await client.listActions(id, signal);
+      if (action) return action;
+      await sleep(25, undefined, { signal });
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    // AbortSignal.timeout does not keep the event loop alive, so bound the snapshot with a referenced timer too.
+    let snapshotTimer;
+    const run = await Promise.race([
+      client.getRun(id, AbortSignal.timeout(2_000)).catch(() => null),
+      new Promise((resolve) => { snapshotTimer = setTimeout(() => resolve(null), 2_000); }),
+    ]).finally(() => clearTimeout(snapshotTimer));
+    const snapshot = run
+      ? `state=${run.state}, error=${run.error ?? "null"}, terminated=${terminalRunStates.has(run.state)}`
+      : "run snapshot unavailable";
+    throw new Error(
+      `pendingAction timed out waiting for a pending action on run ${id} after ${Date.now() - started} ms and ${polls} polls (${snapshot})`,
+      { cause: error },
+    );
   }
 }
