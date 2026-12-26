@@ -9,13 +9,19 @@ import { startFakeModel, modelReply } from "./support/openai.mjs";
 
 test("an independent Home message can finish while a choice stays open", {timeout: 60000}, async t => {
   const request = randomUUID(), separate = randomUUID(), answer = randomUUID();
+  const completed = randomUUID(), later = randomUUID();
+  const windows = new Map();
   const model = await startFakeModel(t, (body, res) => {
     const reply = (content, extra = {}) => modelReply(res, body, {role:"assistant",content,...extra},
       {id:randomUUID(),model:"choices"});
     if (body.messages.some(m => m.role === "system" && m.content.includes("Write a brief opening line"))) return reply("");
     const last = body.messages.at(-1);
     if (last.role === "tool") return reply(last.content.includes(answer) ? "answered" : "wrong answer");
-    if (last.content.includes(separate)) return reply("separate result");
+    for (const id of [separate, later]) {
+      if (!last.content.includes(id)) continue;
+      windows.set(id, JSON.stringify(body.messages));
+      return reply(id === separate ? "separate result" : "later result");
+    }
     if (last.content.includes(request)) return reply(null, {tool_calls:[{id:randomUUID(),type:"function",
       function:{name:"ask_user",arguments:JSON.stringify({question:"Choose",options:[answer,"other"]})}}]});
     return reply("done");
@@ -26,6 +32,8 @@ test("an independent Home message can finish while a choice stays open", {timeou
   const team = await client.createAutomaticTeam("Owner",home.id,randomUUID());
   const post = async (input, key = randomUUID()) => (await client.postGroupMessage(team.id,
     {input,mentionedBotIds:[home.id]},key)).runs[0];
+  const previous = await post(completed);
+  assert.equal((await client.waitForRun(previous.id,undefined,t.signal)).output,"done");
   const waiting = await post(request);
   for (let i=0; i<100 && (await client.getRun(waiting.id)).state !== "waiting_user"; i++) await sleep(50);
   const [pending] = await client.listActions(waiting.id);
@@ -37,6 +45,8 @@ test("an independent Home message can finish while a choice stays open", {timeou
   const progress = await client.getRun(next.id);
   assert.equal(progress.state, "succeeded");
   assert.equal(progress.output, "separate result");
+  assert.ok(windows.get(separate).includes(completed));
+  assert.ok(!windows.get(separate).includes(request), "a parked card must not replay its triggering instruction");
   const db = new DatabaseSync(database, {readOnly: true});
   const session = db.prepare("SELECT session_id FROM agent_requests WHERE run_id = ?");
   try {
@@ -49,7 +59,11 @@ test("an independent Home message can finish while a choice stays open", {timeou
   const resumed = await client.waitForRun(waiting.id,undefined,AbortSignal.timeout(7000));
   assert.equal(resumed.output,"answered");
   assert.deepEqual((await client.listGroupMessages(team.id)).filter(m => m.authorKind==="bot")
-    .map(m => [m.runId,m.text]),[[next.id,"separate result"],[waiting.id,"answered"]]);
+    .map(m => [m.runId,m.text]),[[previous.id,"done"],[next.id,"separate result"],[waiting.id,"answered"]]);
+  const after = await post(later);
+  assert.equal((await client.waitForRun(after.id,undefined,t.signal)).output,"later result");
+  assert.ok(windows.get(later).includes(request));
+  assert.ok(windows.get(later).includes(separate));
 });
 
 test("approvals and ordinary chats keep their queue while a different Home makes progress", {timeout:60000}, async t => {

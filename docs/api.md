@@ -412,7 +412,9 @@ an address or receiving a draft proves neither.
 
 While an automatic Home waits for an answer to a single `ask_user` question,
 the owner may post a separate message to Home. That turn uses its own
-checkpoint while the question is open. The question stays bound to its
+checkpoint while the question is open. Its history skips the message
+that opened the pending question. The message remains visible in the
+group and eligible for history after resolution. The question stays bound to its
 original run. Only an action response answers it. Approval requests still
 hold the queue, as do pending questions in ordinary groups and private chats.
 
