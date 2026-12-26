@@ -160,7 +160,7 @@ export function createApi(options: Options) {
   registerAdminApi(app, store, (id, pause) => queue.cancel(id, pause));
   registerWorkspaceApi(app, store, (id, pause) => queue.cancel(id, pause));
   const canSteerConversation = steeringPolicy && resumable ? queue.canSteerConversation.bind(queue) : undefined;
-  if (features.enabled("group-chat")) registerGroupApi(app, store, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), canSteerConversation);
+  if (features.enabled("group-chat")) registerGroupApi(app, store, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), !!options.runtime.resume, canSteerConversation);
   else registerUnavailable(app, "group-chat", "/v1/groups");
   registerTaskApi(app, store, tools, artifacts, () => queue.wake(), authorize, (id, pause) => queue.cancel(id, pause), connector,
     options.permissionSources, options.reviewPlans, options.localHarnesses);
@@ -277,7 +277,7 @@ export function createApi(options: Options) {
       ...(capturesMemory && principal.scopes.includes("bots") ? ["bot-memory-capture"] : []),
       ...(principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))
         ? ["conversation-messages", "conversation-run-events", "message-quotes"] : []),
-      ...(supportsAutomaticTeams(store, principal) ? ["automatic-teams"] : []),
+      ...(options.runtime.resume && supportsAutomaticTeams(store, principal) ? ["automatic-teams"] : []),
       ...(principal.scopes.includes("groups") && features.enabled("group-chat") ? ["group-run-context"] : []),
       ...(principal.scopes.includes("bots") || principal.scopes.includes("groups")
         ? ["run-list", "run-context", ...(canReadExecutionEvents && executionEventPage ? ["execution-events"] : [])] : []),

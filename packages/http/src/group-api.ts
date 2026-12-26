@@ -42,6 +42,7 @@ export function supportsAutomaticTeams(store: RuntimeStore, principal: Principal
 export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake: () => void,
                                  authorize: (request: FastifyRequest) => Principal | undefined,
                                  stop: (id: string, pause?: ToolPause) => void,
+                                 toolContinuation: boolean,
                                  canSteer?: Parameters<typeof steerMessage>[1]) {
   const { groups } = store;
 
@@ -61,7 +62,7 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     return groups.list(principal.userId, botId);
   });
   app.post("/v1/groups/automatic", async ({ principal, headers, body }, reply) => {
-    if (!supportsAutomaticTeams(store, principal)) return issue(reply, 403, "automatic_team_unavailable");
+    if (!toolContinuation || !supportsAutomaticTeams(store, principal)) return issue(reply, 403, "automatic_team_unavailable");
     const name = field(body, "name", 100);
     const home = value(body, "homeBotId");
     const key = headers["idempotency-key"];

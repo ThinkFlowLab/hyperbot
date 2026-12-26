@@ -10,7 +10,7 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { testDirectory } from "./support/process.mjs";
 
-async function open(store) {
+async function open(store, resumable = true) {
   const token = randomUUID();
   const api = createApi({ store, token, memories: store, logger: false, retriever: new KeywordMemories(),
     compressor: new RecentTurns(), runtime: {
@@ -25,7 +25,7 @@ async function open(store) {
         }
         return { protocol: 1, runId, output: ids ? "direct" : "verified" };
       },
-      async resume(runId) { return { protocol: 1, runId, output: "unavailable" }; },
+      ...(resumable && { async resume(runId) { return { protocol: 1, runId, output: "unavailable" }; } }),
     } });
   const client = new HyperbotClient(await api.listen({ host: "127.0.0.1", port: 0 }), token);
   const ask = async (group, home, input, key = randomUUID()) => {
@@ -133,4 +133,14 @@ test("disabled creation hides and rejects automatic teams", async t => {
   t.after(close);
   assert(!(await client.capabilities()).features.includes("automatic-teams"));
   await assert.rejects(client.createAutomaticTeam("Owner", home.id, "key"), /403|automatic_team_unavailable/);
+});
+
+test("a runtime without tool continuation cannot advertise or provision automatic teams", async t => {
+  const store = new Store(":memory:");
+  const home = store.createBot("Home", "Answer");
+  const { client, close } = await open(store, false);
+  t.after(close);
+  assert(!(await client.capabilities()).features.includes("automatic-teams"));
+  await assert.rejects(client.createAutomaticTeam("Owner", home.id, "key"), /403|automatic_team_unavailable/);
+  assert.deepEqual(await client.listGroups(), []);
 });
