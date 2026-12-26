@@ -32,6 +32,7 @@ export interface ManagedCandidate {
   description: string;
   capabilities: string[];
   tools: string[];
+  projects?: string[];
 }
 
 export function teammates(db: Sqlite, owner: string, home: string, group: string) {
@@ -52,4 +53,25 @@ export function sameRole(candidate: Pick<ManagedCandidate, "name" | "capabilitie
   if (roleKey(candidate.name) === roleKey(role.name)) return true;
   const tags = (items: string[]) => JSON.stringify([...new Set(items.map(roleKey))].sort());
   return new Set(role.capabilities.map(roleKey)).size > 1 && tags(candidate.capabilities) === tags(role.capabilities);
+}
+
+export function recentProjects(db: Sqlite, groupId: string, botId: string) {
+  return db.all<{ project: string }>(`
+    SELECT s.project FROM bot_sessions s JOIN project_turns p ON p.session_id = s.id
+    WHERE s.conversation_id = ? AND s.bot_id = ? AND s.project <> ''
+    GROUP BY s.id ORDER BY max(p.rowid) DESC LIMIT 16`, groupId, botId).map(row => row.project);
+}
+
+export function projectHistory(db: Sqlite, runId: string) {
+  // Only previously delivered work in this Bot's project. Never feed back
+  // private summaries, failed attempts or unrelated room messages.
+  return db.all<{ id: string; input: string; output: string }>(`
+    SELECT r.id, r.handoff_instruction AS input, m.text AS output
+    FROM project_turns current
+    JOIN project_turns past ON past.session_id = current.session_id AND past.rowid < current.rowid
+    JOIN runs r ON r.id = past.run_id
+    JOIN messages m ON m.run_id = r.id AND m.conversation_id = r.group_id AND m.author_id = r.bot_id
+    WHERE current.run_id = ? AND r.state = 'succeeded' AND r.handoff_instruction IS NOT NULL
+    ORDER BY past.rowid DESC LIMIT 32`, runId).reverse().map(({ id, input, output }) =>
+      ({ kind: "turn" as const, id, value: { input, output } }));
 }

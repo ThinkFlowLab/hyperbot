@@ -16,6 +16,10 @@ A mapping belongs to one owner, Home Bot and role. Different groups can reuse th
 
 The application profile can use this mechanism. Private chats, ordinary groups, unattended Runs and service principals have no provisioning path through this tool. At most 32 active managed roles are allowed per Home to bound growth and discovery cost. New Bots can request the Home Bot's enabled time, clarification and text artifact tools. Other requests confer no grants. Reuse never changes a profile or expands privileges. Personal capture is disabled initially. Active room members can read public room content.
 
+## Project sessions
+
+The owner-visible group remains the delivery address. Managed child Runs use a native Bot session per group, Bot and normalized project label. A stable Run binding survives retries. Unmanaged and private conversations keep the original default session. Only previous delegated instructions and published answers from that project enter the child history. Project labels guide context selection within one shared group and do not narrow its membership or file grants.
+
 ## Evidence
 
 See [automatic teammate tests](../../tests/automatic-teams.test.mjs) and [schema migration tests](../../tests/sqlite-baseline.test.mjs).
