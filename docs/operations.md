@@ -28,6 +28,8 @@ The execution plugin opens its own ephemeral loopback listener for Agent Core ca
 
 ## Container image
 
+The isolated HTML reader needs writable temporary storage. It uses a private temporary home for each parser process and can run under a numeric UID without a home directory or write access to the application tree.
+
 The root [Dockerfile](../Dockerfile) builds a generic single-instance server image that runs the Node API and the Python Worker in one container. It runs as the non-root user `10001`, uses `tini` as PID 1, declares an empty `CMD`, and reads its configuration only from environment variables and mounted files. It does not need a Docker socket; Docker sandboxes and desktops stay optional and are unavailable without one.
 
 ```sh

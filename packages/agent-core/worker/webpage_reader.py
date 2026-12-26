@@ -277,7 +277,7 @@ html_parsers = HtmlParsers()
 
 
 def serve_parser():
-    for line in sys.stdin.buffer:
+    for index, line in enumerate(sys.stdin.buffer):
         size, content_type, url, status, extended = json.loads(line)
         if not 0 <= size <= _LIMIT:
             return
@@ -286,6 +286,10 @@ def serve_parser():
             return
         try:
             with redirect_stdout(sys.stderr):
+                if index == 0:
+                    # Match the Worker before the first Agent Core import. The install tree can be read-only.
+                    from openjiuwen.core.common.logging.log_config import configure_log_config
+                    configure_log_config({"level": 51, "output": [], "interface_output": [], "performance_output": []})
                 reply = bounded_text(body, content_type, url, status, extended)
         except (ValueError, RecursionError):
             reply = None
@@ -451,4 +455,9 @@ async def download_public_file(url):
 
 
 if __name__ == "__main__":
-    serve_parser()
+    from tempfile import TemporaryDirectory
+
+    # The isolated child receives no HOME and a numeric container UID may have no passwd entry.
+    with TemporaryDirectory(prefix="hyperbot-parser-") as home:
+        os.environ["HOME"] = home
+        serve_parser()

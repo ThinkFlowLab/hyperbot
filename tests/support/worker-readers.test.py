@@ -1,6 +1,7 @@
 """Unit tests for native-reader boundaries without networking or credentials."""
 
 import asyncio
+import json
 import os
 from io import BytesIO
 from pathlib import Path
@@ -72,6 +73,26 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
             (dependency / "abc.py").write_text("class AbstractResolver: pass\n", encoding="utf-8")
             result = subprocess.run([sys.executable, "-I", "-S", str(script)], input=b"", capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
+
+    def test_isolated_parser_needs_no_writable_installation_or_user_home(self):
+        with TemporaryDirectory() as directory:
+            worker = Path(directory)
+            # Even a privileged test runner cannot create logs/run below a regular file.
+            (worker / "logs").write_text("reserved", encoding="utf-8")
+            body = b"<html><title>Fixture</title><body><p>Hosted reader content for a test.</p></body></html>"
+            header = json.dumps([len(body), "text/html", "https://example.org/", 200, False]).encode()
+            frames = (header + b"\n" + body) * 2
+            result = subprocess.run(
+                [sys.executable, "-I", str(Path(webpage_reader.__file__).resolve())],
+                input=frames, capture_output=True, timeout=60, cwd=worker,
+                env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "TMPDIR": directory},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            replies = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual(len(replies), 2)
+            for _, text, _ in replies:
+                self.assertIn("Hosted reader content", text)
+            self.assertEqual(list(worker.iterdir()), [worker / "logs"])
 
     async def test_public_download_keeps_binary_bytes_and_checks_redirects_and_size(self):
         body = b"%PDF-1.6\n" + b"\0" * (9 * 1024 * 1024)
