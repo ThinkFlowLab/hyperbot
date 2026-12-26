@@ -39,7 +39,7 @@ from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail,
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
 from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
-from persistent_group import automatic_coordinator, TEAM_VOICE, with_team_deliveries
+from persistent_group import automatic_coordinator, with_team_deliveries
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
@@ -776,7 +776,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         # One normal Bot turn chooses its own tools. The marker lets
                         # the host distinguish receipt-aware turns from older clients.
                         await window.set(room_key, "native")
-                        context.system_prompt_addendum = TEAM_VOICE
+                        context.system_prompt_addendum = None
                         query = with_team_deliveries(request, snapshot, query)
                     elif (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
                             and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
@@ -828,11 +828,9 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         else:
             if group is not None:
                 mode = await window.get(room_key)
-                if mode in ("native", "direct", "delegate") and automatic_coordinator(request):
+                if mode in ("direct", "delegate") and automatic_coordinator(request):
                     # Honor the restrictions on already paused turns.
-                    if mode != "native":
-                        context.extras[HOST_GATE] += (mode,)
-                    context.system_prompt_addendum = TEAM_VOICE
+                    context.extras[HOST_GATE] += (mode,)
                 elif mode == "all" and not request.inputArtifacts:
                     context.extras[HOST_GATE] += ("all",)
             events = resume_persistent_request(spec, context, confirmation)

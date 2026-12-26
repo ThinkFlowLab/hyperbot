@@ -77,6 +77,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     assert.deepEqual(unexpectedJudgments, []);
     const first = answers[before];
     assert.ok(first.tools.includes("delegate"));
+    assert.equal(first.system.split("You coordinate a persistent team").length, 2);
+    assert.ok(!first.system.includes("When the host has scheduled speakers"));
     assert.doesNotMatch(first.system, /invite.*separate line: @Name/);
     const data = JSON.parse(first.prompt);
     assert.equal(data.current_request, input);

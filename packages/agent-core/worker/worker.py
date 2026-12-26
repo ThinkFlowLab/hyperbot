@@ -27,7 +27,7 @@ from openjiuwen.core.common.logging.log_config import configure_log_config
 configure_log_config({"level": logging.CRITICAL + 1, "output": [], "interface_output": [], "performance_output": []})
 
 from openjiuwen.core.runner.callback import decorator as callback_decorator, framework as callback_framework
-from persistent_group import automatic_coordinator
+from persistent_group import automatic_coordinator, TEAM_VOICE
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
 from visible_reply import VisibleReply, visible_text
 from model_window import effective_window, model_window
@@ -483,7 +483,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         sections = [request.bot.instructions, (
@@ -528,7 +528,13 @@ class JiuwenRuntime:
             policy.append("Honor explicit delegation even for a simple task. Use the specified tool, name and role."
                           " Start independent assignments together, wait for each result, check the evidence and"
                           " give one answer. Report failures. Specialists cannot perform external writes.")
-        if "delegate" in offered and (prior_room or prior_format):
+        coordinator = (native_group and not prior_team and not prior_coordinator
+                       and "delegate" in offered and automatic_coordinator(request))
+        if coordinator:
+            # One coordination policy. Instructions for an ordinary open room
+            # refer to scheduled speakers and would compete with these duties.
+            policy.append(TEAM_VOICE)
+        elif "delegate" in offered and (prior_room or prior_format):
             policy.append("Writing an @name in your answer does not start a handoff. Keep coordination notes private.")
         elif "delegate" in offered:
             recipient = next(t for t in request.tools if t.name == "delegate").parameters.get("properties", {}).get("bot_id", {})
@@ -715,6 +721,8 @@ class JiuwenRuntime:
         # Reconstruct exact earlier system prompts for paused checkpoints.
         prior_inputs = partial(self.agent_inputs, native.request, prior_dialogue=True, prior_memory=True, prior_team=True)
         if native.agentHost.groupId and automatic_coordinator(native.request):
+            system, _ = self.agent_inputs(native.request, True, prior_coordinator=True)
+            yield self.native_spec(native.request, system, native.agentHost)
             system, _ = self.agent_inputs(native.request, True, prior_team=True)
             yield self.native_spec(native.request, system, native.agentHost)
         if any(tool.name == "search_bot_memory" for tool in native.request.tools or []):
