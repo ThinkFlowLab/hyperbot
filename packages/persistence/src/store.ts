@@ -3283,7 +3283,14 @@ export class Store implements MemoryStore {
       const record = this.runRecord(run.id);
       if (!record?.originMessageId) return [];
       if (run.parentRunId) return projectHistory(this.db, run.id);
-      return this.groups.turnHistory(run.groupId, record.originMessageId).map(agentGroupMessage).map(({ id, authorKind, authorName, text }) => ({
+      // A question still belongs to the parked run. Do not replay the request
+      // that opened it as an unanswered instruction in a concurrent turn.
+      const parked = new Set(this.db.all<{ origin: string }>(`
+        SELECT prior.origin_message_id AS origin FROM runs
+        JOIN runs prior ON prior.bot_id = runs.bot_id AND prior.group_id = runs.group_id
+        WHERE runs.id = ? AND prior.state = 'running' AND ${parkedHomeQuestion}`, run.id).map(row => row.origin));
+      const history = this.groups.turnHistory(run.groupId, record.originMessageId).filter(m => !parked.has(m.id));
+      return history.map(agentGroupMessage).map(({ id, authorKind, authorName, text }) => ({
         kind: "group_message", id, value: { authorKind, authorName, text },
       }));
     }
