@@ -37,6 +37,8 @@ export class HandoffTools implements ScopedToolProvider {
       name: "delegate", version: "1", effect: "handoff",
       description: targets.assigned
         ? `Hand off once to the authorized Bot ${first.name} (ID ${first.id}). Finish your stage first. Provide the next task, a brief summary, and the IDs of the exact files to pass. A successful handoff ends your stage.`
+        : targets.automatic
+        ? "Answer simple questions directly. For multi-step work or independent review, call delegate once with the best matching roster ID. An auto- ID creates or reuses a specialist. Use public_reply only for requested work before transfer. Never display IDs."
         : "Ask one eligible teammate to speak or take over in this group when the user requests it or the task calls for that teammate. Use public_reply for work the user asked you to show before the teammate takes over. The teammate receives the instruction and replies as itself. Use an empty file list when no files are needed. A successful handoff ends your stage.",
       parameters: { type: "object", additionalProperties: false, required: ["bot_id", "instruction", "summary", "artifact_ids"],
         properties: {
