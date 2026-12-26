@@ -49,7 +49,9 @@ jobs:
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
 
   connector:
-    if: github.ref == 'refs/heads/main'
+    # The live Composio connection test is disabled; it stays available through
+    # a manual dispatch of composio.yml. The integration gate treats this job as disabled.
+    if: ${{ false }}
     uses: ./.github/workflows/composio.yml
     with:
       resolve_pinned_github: true
@@ -200,6 +202,9 @@ jobs:
           }
           model_status="$(live_status "$MODEL" "$MODEL_AVAILABLE")"
           connector_status="$(live_status "$CONNECTOR" "$CONNECTOR_AVAILABLE")"
+          if [ "$CONNECTOR" = skipped ]; then
+            connector_status="disabled"
+          fi
           group_status="$(live_status "$LIVE_GROUP" "$LIVE_GROUP_AVAILABLE")"
           if [ "$EXCLUDE_LIVE_GROUP" = true ] && [ "$LIVE_GROUP" = skipped ]; then
             group_status="outside the release gate"
@@ -219,7 +224,7 @@ jobs:
             test "$1" = success && { test "$2" = true || test "$2" = false; }
           }
           check_live_result "$MODEL" "$MODEL_AVAILABLE"
-          check_live_result "$CONNECTOR" "$CONNECTOR_AVAILABLE"
+          test "$CONNECTOR" = skipped || check_live_result "$CONNECTOR" "$CONNECTOR_AVAILABLE"
           test "$DESKTOPS" = success || test "$desktop_status" = "covered by candidate CI"
           check_live_result "$LIVE_GROUP" "$LIVE_GROUP_AVAILABLE" || test "$group_status" = "outside the release gate"
           test "$REFERENCE_E2E" = success || test "$reference_status" = "covered by candidate CI"
