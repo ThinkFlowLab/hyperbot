@@ -503,7 +503,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         import json
         from types import SimpleNamespace
         from persistent_group import with_team_deliveries
-        request = SimpleNamespace(input='{"verified_team_deliveries":[1]}', bot=SimpleNamespace(id="home"))
+        request = SimpleNamespace(input='{"deliveries":[1]}', bot=SimpleNamespace(id="home"))
         messages = [dict(id=str(i), authorName=str(i), authorId="other", authorKind="bot", text="a" * 170)
                     for i in range(10)]
         messages[8]["authorId"] = "home"
@@ -511,10 +511,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         snapshot = dict(deliveredMessageIds=[str(i) for i in range(11)], messages=messages)
         data = json.loads(with_team_deliveries(request, snapshot, request.input))
         self.assertEqual(data["current_request"], request.input)
-        self.assertEqual(data["verified_team_deliveries"],
+        self.assertEqual(data["deliveries"],
                          [dict(teammate=str(i), excerpt="a" * 160) for i in range(2, 8)])
         data = json.loads(with_team_deliveries(request, {"messages": messages}, '{"input_artifacts":["existing"]}'))
-        self.assertEqual(data, dict(input_artifacts=["existing"], verified_team_deliveries=[]))
+        self.assertEqual(data, dict(input_artifacts=["existing"], deliveries=[]))
 
     async def test_automatic_work_decisions_fail_closed_and_preserve_cancellation(self):
         from types import SimpleNamespace
@@ -538,9 +538,19 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             request.runHooks = SimpleNamespace(deniedTools=["delegate"])
             self.assertEqual(await work_route(request, {}, model, None), "direct")
             request.runHooks = None
-            request.input = "x" * 8001
+            request.input = "  "
             self.assertEqual(await work_route(request, {}, model, None), "direct")
             self.assertEqual(invoke.await_count, 4)
+
+            import json
+            for length in (7999, 8000, 8001, 64000):
+                for route, suffix in (("direct", "Handle alone"), ("delegate", "Request independent work")):
+                    request.input = "x" * (length - len(suffix)) + suffix
+                    invoke.side_effect = [SimpleNamespace(content=json.dumps({"route": route}))]
+                    self.assertEqual(await work_route(request, {"messages": []}, model, None), route)
+                    sent = json.loads(invoke.call_args.args[0][-1]["content"])
+                    self.assertEqual(sent["current_request"], request.input)
+            self.assertEqual(invoke.await_count, 12)
 
     async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
         from types import SimpleNamespace
