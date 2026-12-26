@@ -42,6 +42,16 @@ test("native automatic work decisions bind one real recipient, project and reply
     const args = { bot_id:recipient ?? "new", ...(!recipient && {role}),
       project:project === "Wrong project" ? beta : project === "Wrong recipient" ? "Textiles" : project.toUpperCase(),
       instruction:"Check totals", summary:"Check only this project", artifact_ids:[] };
+    if (project === "Retry collision") {
+      const feedback = body.messages.findLast(m => m.role === "tool")?.content;
+      if (!feedback) {
+        args.bot_id = "new";
+        args.role = role;
+        args.project = "  " + alpha.toUpperCase() + "  ";
+      } else {
+        assert.match(feedback, /distinct project label/);
+      }
+    }
     if (project === "Textiles") {
       args.public_reply = "";
       const feedback = body.messages.filter(m => m.role === "tool").at(-1)?.content;
@@ -131,6 +141,9 @@ test("native automatic work decisions bind one real recipient, project and reply
   await ask("Keep working on the second topic", '{"team":"open","route":"continue:1"}', "Wrong project");
   assert.equal(children.length, 3);
   assert.equal((await client.listBots()).length, 2);
+  // A fresh decision must not resume a previous delivery by copying its label.
+  await ask("Start an unrelated project with this reviewer", delegate, "Wrong project");
+  assert.equal(children.length, 3);
   const original = team;
   team = await client.createAutomaticTeam("Second", home.id, randomUUID());
   await ask("Only report status here", direct);
@@ -152,12 +165,16 @@ test("native automatic work decisions bind one real recipient, project and reply
   // Selection 1 refers to the Conservator. A call naming the other Bot must fail.
   recipient = former;
   await ask("Keep reviewing the same repair", '{"team":"open","route":"continue:1"}', "Wrong recipient");
+  await ask("Start separate work with a duplicate role", delegate, "Retry collision");
+  assert.equal(children.length, 5);
+  assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));
+  assert.equal((await client.listBots()).length, 3);
   const db = new DatabaseSync(database, {readOnly:true});
   try {
     const sessions = db.prepare("SELECT session_id AS id FROM project_turns ORDER BY rowid").all();
-    assert.equal(sessions.length, 4);
+    assert.equal(sessions.length, 5);
     assert.equal(sessions[0].id, sessions[2].id);
-    assert.equal(new Set(sessions.map(s => s.id)).size, 3);
+    assert.equal(new Set(sessions.map(s => s.id)).size, 4);
   } finally { db.close(); }
 });
 

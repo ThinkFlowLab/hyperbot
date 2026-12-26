@@ -2463,6 +2463,16 @@ export class Store implements MemoryStore {
       const profile = creating ? parseRole(delegation.role ?? (staged && JSON.parse(staged.parameters).role)) : undefined;
       const known = profile && automatic?.find(b => !b.archived && sameRole(b, profile));
       const recipient = profile ? known?.id ?? randomUUID() : delegation.botId;
+      // The native judge chose new work. A copied label alone cannot grant
+      // access to an existing project, even through role deduplication.
+      if (automatic && run?.groupId && continuation === undefined && this.agentState.roomMode(run) === "delegate"
+          && targets?.bots.some(b => b.id === recipient) && this.db.get(
+            "SELECT 1 FROM bot_sessions WHERE conversation_id = ? AND bot_id = ? AND project = ?",
+            run.groupId, recipient, project)) {
+        this.tools.finishCall(callId, "failed",
+          "No assignment was made. This is new work. Choose a distinct project label for this Bot and include the relevant facts.");
+        return false;
+      }
       const available = run?.groupId && (!requiredSpeaker || requiredSpeaker === recipient)
         && (continuation === undefined || !!automatic)
         && (!automatic || !!project && project.length <= 100 && !/[\x00-\x1f]/u.test(project))
