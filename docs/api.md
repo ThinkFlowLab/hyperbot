@@ -379,32 +379,16 @@ can use `POST /v1/groups/automatic` with `{ name, homeBotId }` and a required
 `Idempotency-Key`. Replay returns the same group. Changing name or Home with
 the same key returns 409. This requires tool continuation, group chat, handoff and bot creation.
 The owner and Home are the only initial members. Mention Home on each message.
-For human turns with automatic delegation enabled, the native Worker uses
-one optional metered model decision before answering. It sees the current
-request and up to six short public messages. It has no tools and cannot
-choose a recipient. It should answer simple requests and status questions
-directly, respect opt-outs, and delegate independent reviews, complex
-multi-stage work and specialist follow-ups. Multiple dependent results
-can require delegation even if each computation is easy. The `multi_step`
-decision uses the same native handoff and permission checks as `delegate`.
-In the same decision the model classifies collaboration intent separately
-from work structure. A solo preference vetoes any assignment, including
-a continuation. A clear request for a teammate can require delegation
-even for standalone work. Missing intent, unknown routes and stale
-continuation numbers cannot authorize an assignment. The host still
-requires a real child before accepting any assignment.
-The judge receives the full request within the host input limit, including
-any late opt-out. An unavailable budget, an eight-second timeout, a model
-error or an invalid decision defaults to direct handling.
+For human turns with automatic delegation enabled, the native coordinator
+chooses an action in its regular model turn. It sees the current request
+and recent public delivery receipts. It can answer directly, hand off
+public work with `delegate`, or use private messaging tools when available.
+The coordinator is instructed to handle simple questions, status requests
+and work reserved for it directly, and to delegate multi-step work and
+requested reviews. These are instructions to the model. There is no
+separate classification call or guaranteed routing outcome. The host
+checks authorization, recipient and project when committing a handoff.
 
-The decision belongs to one run attempt and survives tool pauses. A direct
-decision hides team tools and blocks a handoff at commit. A delegation
-decision exposes only the native `delegate` tool for the assignment. A
-plain answer in its place fails with `handoff_invalid`. The coordinator
-uses the eligible roster and sends an inline role when necessary. The host
-still checks the grant, assignment and recipient inside the transaction.
-
-Other runtimes can answer directly or choose a specialist by comparing the available roles.
 The model can use `search_bots` to rank the eligible roster and `ensure_bot` to
 resolve a proposed role. It can also pass a role inline to `delegate` with
 `bot_id=new`. Without a staged role, selecting
@@ -432,19 +416,17 @@ checkpoint while the question is open. The question stays bound to its
 original run. Only an action response answers it. Approval requests still
 hold the queue, as do pending questions in ordinary groups and private chats.
 
-For automatic delegation, the model supplies a short `project` label. It sees
-up to 16 recent labels per eligible Bot and can reuse a matching label or
-describe a new project. Labels are scoped to one group and Bot. Normalized
-spelling, whitespace and case resolve to the same native session. A new group
-starts fresh even with the same Bot and label. A specialist receives up to 32
-previously completed turns in that project, subject to the context budget.
-On follow-ups the native decision can select a previous public delivery
-from the last six eligible teammate replies. The coordinator sees the
-project label associated with each visible delivery. The host verifies
-that the selected message is still visible and belongs to the requested
-Bot in this group. Its normalized project label must match the tool call.
-A conflicting label or recipient cannot inherit the selected session.
-New work without a selection follows the normal project label rules.
+For a new public project, the native coordinator chooses a distinct
+`project` label for the selected Bot in this group. A label that resolves
+to an existing session for an eligible teammate requires a delivery
+reference, even when spelling differs only by case or whitespace.
+For a revision, copy `resume_from`, `bot_id` and `project` together from
+the matching public delivery. The host verifies that the delivery is
+still visible in this group and matches the recipient and normalized
+project. A conflict creates no assignment. The coordinator can correct
+the call. A new group starts fresh even with the same Bot and label.
+A specialist receives up to 32 previously completed turns in that
+project, subject to the context budget.
 Home still sees the shared conversation and can summarize relevant facts.
 Use separate groups for distinct audiences. Read
 `listGroupMembers` and `groupRunContext` for actual recipients. Manual additions
@@ -490,8 +472,6 @@ A Bot can ask a teammate to join by starting a new line in its public reply with
 When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
 
 A profile extension can replace the policy through `groupServices.router`. Its optional `addresses(text, members, author)` hook returns member IDs for directed steering and public invitations. A router without the hook receives no automatic Bot invitations. Service principals use explicit IDs to request a reply.
-
-The native automatic coordinator chooses its tools in its regular turn. To continue public work, pass the matching delivery’s `resume_from`, Bot and project to `delegate`. Unrelated work with the same Bot needs a distinct project. The host checks visible deliveries, current authorization and project scope when it commits a handoff.
 
 With Bot handoffs enabled, a personal Bot can use `send_bot_message` to contact another owned Bot asynchronously. An automatic team's coordinator can also use it for an explicit private message to an existing active teammate. That route does not create teammates or forward group attachments. The recipient works in a separate chat under its own identity, without forwarding tools. The originating conversation can use `read_bot_reply` with a receipt, recipient or project filter. Without a filter it checks the latest message. A queued receipt confirms submission only. A successful reply stays in the recipient chat until explicitly retrieved.
 
