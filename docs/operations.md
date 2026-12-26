@@ -126,6 +126,37 @@ Use the deployment administrator to create users, service principals, workspaces
 
 For bot profile edits, supply the previous `profileVersion` as `expectedVersion`. PNG avatars support up to 256 pixels on the longest side and 40 KiB. For memory changes, use the current entry version to avoid overwriting a concurrent edit.
 
+### Hosted Chat sessions
+
+A trusted Node host can put Chat behind an existing HTTPS sign-in gateway. Register an application with the exact Chat origin and the scopes your users need. Include `connections` for Connected apps. Give each user a separate application credential. Keep the deployment administrator token outside the Chat process.
+
+Pass a session adapter to `createChatApp` from the built Chat server module. The following example assumes your host implements `portal` and `accounts`.
+
+```js
+const chat = createChatApp({
+  baseUrl: "http://127.0.0.1:8701",
+  applicationOrigin: "https://chat.example.org",
+  hosted: {
+    cookieName: "__Host-session",
+    async resolve(value) {
+      const session = await portal.verifyMember(value);
+      if (!session) return;
+      const { userId, credential } = await accounts.forSubject(session.subject);
+      return { userId, credential, signal: session.signal };
+    },
+    async signOut(value) { await portal.revoke(value); },
+  },
+});
+await chat.listen({ host: "127.0.0.1", port: 8710 });
+```
+
+- Terminate TLS at the gateway, preserve the original Host and Origin and protect the root page. Use a Secure, HttpOnly cookie. Chat passes only the named cookie value to the adapter. Verify expiry and current membership on every resolution. Use stable subject IDs and store mappings securely. Abort the session signal on expiry, revocation and logout to close live streams.
+- Hosted Chat disables local key sign-in. Missing or expired sessions show a prompt to sign in through the organization. The standard launcher keeps its loopback and access-key requirements.
+- Configure the connector provider separately. For hosted OAuth set `HYPERBOT_PUBLIC_URL` and route only the callback path `/v1/connections/callback` to the API. Keep administrator routes private. Verify that two members see separate linked accounts.
+- For a member picker, give the application the `groups` scope and pass `groupDirectory: async userId => ...` to Chat. Return eligible people in that user's tenant as `{ id, name }` pairs with stable Hyperbot user IDs. Only the group owner can load the picker. Chat checks the directory again on add. The API still enforces ownership and workspace membership.
+- For personal Composio projects, set `HYPERBOT_COMPOSIO_USER_DIR` on the API. Import `userProjectKeys` from `@hyperbot/composio/gateway` and pass `userProjectKeys: userProjectKeys(directory)` to Chat, using the same private directory. Protect the volume and backups. Verified keys are plaintext files with mode 0600. Keep this directory outside user workspaces. Hosted Chat ignores the single-user launcher's shared key writer.
+- Start with a clean connector configuration. Disconnect old accounts before changing projects. Each user supplies a project key in Connected apps and then authorizes individual apps. Native GitHub sign-in is independent. Personal projects use discovery and cannot be combined with a global Composio key, a local project file, an explicit policy, a custom transport or shared webhook triggers.
+
 ## Diagnose and recover
 
 Start with `GET /v1/health` and `GET /v1/capabilities`. Check worker readiness and configured features. Use `runSummary` for the current failure stage, run events for prior attempts, and `listResultDeliveries` for delivery problems. Structured server logs include run, bot, attempt, and execution identifiers.

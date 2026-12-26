@@ -729,7 +729,7 @@ function appName(item: CatalogApp) {
 
 const normalizeAppText = (value: string) => value.toLowerCase().replace(/[_-]+/g, " ").trim();
 
-function projectSetup(local: boolean, configured: boolean) {
+function projectSetup(local: boolean, configured: boolean, personal = false) {
   return `<section class="settings-section panel-section project-setup">
     <h3>${configured ? "Replace project key" : "Connect Composio"}</h3>
     <p>Get a project API key from <a href="https://platform.composio.dev" target="_blank" rel="noopener noreferrer">the Composio dashboard</a>.
@@ -737,7 +737,7 @@ function projectSetup(local: boolean, configured: boolean) {
     ${local ? `<form method="post" data-project-key>
       <label>Project API key<input type="password" autocomplete="new-password" spellcheck="false" required
         minlength="12" maxlength="512" placeholder="Paste your Composio key"></label>
-      <small>Verified with Composio before saving on this computer.</small>
+      <small>${personal ? "Verified and saved on the server for your account only. Each member uses their own key." : "Verified with Composio before saving on this computer."}</small>
       <button class="primary" type="submit">Verify and save</button>
       <p role="status" hidden></p></form>`
     : `<p>Ask your server administrator to set <code>HYPERBOT_COMPOSIO_API_KEY</code> and restart the API.</p>
@@ -745,7 +745,7 @@ function projectSetup(local: boolean, configured: boolean) {
     </section>`;
 }
 
-function bindProjectSetup(dialog: HTMLDialogElement, refresh: () => void, setup?: { configured: boolean }) {
+function bindProjectSetup(dialog: HTMLDialogElement, refresh: () => void, setup?: { configured: boolean; personal?: boolean }) {
   const copy = dialog.querySelector<HTMLButtonElement>("[data-copy-variable]");
   if (copy) copy.onclick = async () => showCopyFeedback(copy, await copyText("HYPERBOT_COMPOSIO_API_KEY"), "Copy variable name");
   const form = dialog.querySelector<HTMLFormElement>("[data-project-key]");
@@ -781,16 +781,16 @@ function bindProjectSetup(dialog: HTMLDialogElement, refresh: () => void, setup?
 }
 
 export function connections(bots: Bot[], groups: Group[], activeBotId?: string, configured = true,
-                            setup?: { configured: boolean }, request?: { toolkit: string; resume(): Promise<void> },
+                            setup?: { configured: boolean; personal?: boolean }, request?: { toolkit: string; resume(): Promise<void> },
                             activeGroupId?: string) {
   const refresh = () => connections(bots, groups, activeBotId, true, setup, request, activeGroupId);
   if (!configured && !setup?.configured) {
-    const dialog = controls("Connected apps", `<div class="sheet-body">${projectSetup(!!setup, false)}</div>`);
+    const dialog = controls("Connected apps", `<div class="sheet-body">${projectSetup(!!setup, false, setup?.personal)}</div>`);
     bindProjectSetup(dialog, refresh, setup);
     return;
   }
   const dialog = controls("Connected apps", '<div class="sheet-body apps-sheet" data-connection-view>'
-    + (setup ? `<details><summary>Composio project key</summary>${projectSetup(true, setup.configured)}</details>` : "")
+    + (setup ? `<details><summary>Composio project key</summary>${projectSetup(true, setup.configured, setup.personal)}</details>` : "")
     + '<div data-authorization hidden></div>'
     + (request ? '<div data-return-to-chat hidden></div>' : "")
     + '<section class="apps-browse" data-apps-browse aria-label="App catalog">'

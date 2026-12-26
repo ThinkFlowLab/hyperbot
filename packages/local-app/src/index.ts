@@ -8,8 +8,16 @@ import { maxUploadBytes } from "@hyperbot/contracts";
 import { HyperbotClient, HyperbotHttpError } from "@hyperbot/sdk";
 
 type LocalAppAccount = { credential: string; accessKey: string };
-export type LocalAppOptions = { baseUrl: string; applicationOrigin?: string } & (
-  LocalAppAccount | { accounts: readonly LocalAppAccount[] }
+export interface HostedSessions {
+  cookieName: string;
+  /** Validate the session and membership, then return a scoped application credential.
+   *  Abort the signal when the session expires or the user loses access. */
+  resolve(value: string): Promise<{ credential: string; userId: string; signal: AbortSignal } | undefined>;
+  signOut(value: string): Promise<void>;
+}
+export type LocalAppOptions = { baseUrl: string } & (
+  ({ applicationOrigin?: string } & (LocalAppAccount | { accounts: readonly LocalAppAccount[] }))
+  | { applicationOrigin: string; hosted: HostedSessions }
 );
 export type LocalApp = FastifyInstance;
 export type Id = { Params: { id: string } };
@@ -39,13 +47,20 @@ export function openLocalApp(options: LocalAppOptions, cookie: string) {
   const { baseUrl, applicationOrigin } = options;
   // Default JSON bodies must fit a 64k-char Unicode message (hostExecutionInputLimit) as UTF-8.
   const app = Fastify({ bodyLimit: 1_048_576, forceCloseConnections: true });
+  const hosted = "hosted" in options ? options.hosted : undefined;
+  const site = applicationOrigin && URL.parse(applicationOrigin);
+  if (hosted && (!site || site.protocol !== "https:" || site.origin !== applicationOrigin
+    || !/^[a-zA-Z0-9_-]+$/.test(hosted.cookieName))) {
+    throw new Error("Hosted sessions require an exact HTTPS application origin and a cookie name");
+  }
+  const shutdown = new AbortController();
   const accounts = new Map<string, HyperbotClient>();
-  for (const { credential, accessKey } of "accounts" in options ? options.accounts : [options]) {
+  for (const { credential, accessKey } of "hosted" in options ? [] : "accounts" in options ? options.accounts : [options]) {
     const key = digest(accessKey);
     if (accounts.has(key)) throw new Error("Each local app account requires a distinct access key");
     accounts.set(key, new HyperbotClient(baseUrl, credential, { origin: applicationOrigin }));
   }
-  if (!accounts.size) throw new Error("Configure at least one local app account");
+  if (!hosted && !accounts.size) throw new Error("Configure at least one local app account");
 
   type Session = { client: HyperbotClient; controller: AbortController; timer: ReturnType<typeof setTimeout>; expiresAt: number };
   const sessions = new Map<string, Session>();
@@ -63,11 +78,15 @@ export function openLocalApp(options: LocalAppOptions, cookie: string) {
   const clearCookie = `${cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
   app.decorateRequest("localClient");
   app.decorateRequest("localSessionSignal");
-  app.addHook("preClose", async () => { for (const id of sessions.keys()) endSession(id); });
+  app.addHook("preClose", async () => {
+    shutdown.abort();
+    for (const id of sessions.keys()) endSession(id);
+  });
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof HyperbotHttpError) {
       if (error.status === 401 && request.localClient) {
+        if (hosted) return reply.code(401).send({ error: "hosted_session_required" });
         endSession(sessionId(request));
         return reply.header("Set-Cookie", clearCookie).code(401).send({ error: "sign_in_required" });
       }
@@ -94,6 +113,36 @@ export function openLocalApp(options: LocalAppOptions, cookie: string) {
       .header("Content-Security-Policy",
         `default-src 'none'; script-src 'self' 'sha256-${importsHash}'; style-src 'self'; img-src 'self' blob:; `
         + "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    if (hosted && site) {
+      const safe = request.method === "GET" || request.method === "HEAD";
+      const checkOrigin = !safe || request.headers.origin !== undefined;
+      if (request.headers.host !== site.host || (checkOrigin && request.headers.origin !== site.origin)) {
+        return reply.code(403).send({ error: "same_origin_required" });
+      }
+      const route = request.routeOptions.url;
+      if (safe && (route === "/" || /^\/(?:shared\/)?[a-zA-Z0-9._-]+\.(js|css|png)$/.test(route ?? ""))) return;
+      if (route === "/api/sign-in" || request.headers["sec-fetch-site"] === "cross-site") {
+        return reply.code(403).send({ error: "same_origin_required" });
+      }
+      const prefix = hosted.cookieName + "=";
+      const cookies = request.headers.cookie?.split(/;\s*/).filter(value => value.startsWith(prefix));
+      const value = cookies?.length === 1 && cookies[0].slice(prefix.length);
+      const session = value && await hosted.resolve(value);
+      if (!session || session.signal.aborted) return reply.code(401).send({ error: "hosted_session_required" });
+      if (route === "/api/sign-out") {
+        await hosted.signOut(value);
+        return reply.code(204).send();
+      }
+      if (!/^hb_[a-zA-Z0-9_-]{43}$/.test(session.credential)) return reply.code(403).send({ error: "human_session_required" });
+      const client = new HyperbotClient(baseUrl, session.credential, { origin: site.origin });
+      request.localClient = client;
+      const user = await client.currentUser();
+      if (user.kind === "service" || user.id !== session.userId || session.signal.aborted) {
+        return reply.code(403).send({ error: "human_session_required" });
+      }
+      request.localSessionSignal = AbortSignal.any([shutdown.signal, session.signal]);
+      return;
+    }
     const expected = `127.0.0.1:${request.raw.socket.localPort}`;
     if (request.headers.host !== expected) return reply.code(403).send({ error: "local_address_required" });
     if (request.method !== "GET" && request.method !== "HEAD" && request.headers.origin !== `http://${expected}`) {

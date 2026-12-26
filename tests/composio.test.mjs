@@ -816,3 +816,67 @@ test("Gmail identity comes only from the active account in the owner's filtered 
   assert.equal(await check(), true);
   assert.deepEqual(labels, ["alice@example.test", "Work"]);
 });
+
+test("user projects isolate catalogs, callbacks and revocation without a shared fallback", async t => {
+  const store = new Store(":memory:");
+  const transports = new Map();
+  const connector = new ComposioProvider(store, id => transports.get(id), new Map(),
+    new URL("https://chat.example"), undefined, undefined, true);
+  const api = createApi({ store, connector, token: ownerToken, memories: store, logger: false, runtime: {},
+    retriever: new KeywordMemories(), compressor: new RecentTurns() });
+  t.after(() => api.close());
+  const base = await api.listen({ host: "127.0.0.1", port: 0 });
+  const owner = new HyperbotClient(base, ownerToken);
+  const app = await owner.createApplication("Hosted", ["connections"]);
+  const bob = await owner.createUser("Bob");
+  const peer = new HyperbotClient(base, await owner.issueAppCredential(app.id, bob.id));
+  const pending = new Map();
+  const revoked = [];
+  function project(id, slug) {
+    transports.set(id, {
+      async listToolkits() { return [{ slug, name: slug }]; },
+      async resolveToolkitAuth() { return "auth_" + slug; },
+      async link(userId, authId, callback) {
+        assert.equal(userId, id);
+        assert.equal(authId, "auth_" + slug);
+        const remoteId = "ca_" + slug;
+        const url = new URL(callback);
+        url.searchParams.set("connected_account_id", remoteId);
+        url.searchParams.set("status", "success");
+        pending.set(id, new URL(url.pathname + url.search, base));
+        return { remoteId, url: "https://connect.example/" + remoteId };
+      },
+      async isActive(link) { return link.userId === id && link.remoteId === "ca_" + slug; },
+      async disableAccount(remoteId) { revoked.push([id, remoteId]); },
+    });
+  }
+  project((await owner.currentUser()).id, "alpha");
+  assert.deepEqual(await peer.connectorToolkits(), []);
+  assert.ok(!(await peer.capabilities()).features.includes("app-connections"));
+  project(bob.id, "beta");
+  const catalogs = await Promise.all([owner.connectorToolkits(), peer.connectorToolkits()]);
+  assert.deepEqual(catalogs.map(items => items.map(item => item.slug)), [["alpha"], ["beta"]]);
+  await Promise.all([owner.connectToolkit("alpha"), peer.connectToolkit("beta")]);
+  for (const url of [...pending.values()].reverse()) assert.equal((await fetch(url)).status, 200);
+  const [account] = await peer.listConnections();
+  await assert.rejects(owner.revokeConnection(account.id), { status: 404 });
+  await peer.revokeConnection(account.id);
+  assert.deepEqual(revoked, [[bob.id, "ca_beta"]]);
+  assert.equal((await owner.listConnections())[0].status, "active");
+});
+
+test("personal key verification and failed rotation leave other projects untouched", async t => {
+  const { userProjectKeys, userProjectPath } = await import("../packages/composio/dist/user-projects.js");
+  const dir = await testDirectory(t, "personal-projects-");
+  const projects = userProjectKeys(dir);
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    assert.equal(init.redirect, "error");
+    return Response.json({ items: [] }, { status: init.headers["x-api-key"] === "invalid-project" ? 401 : 200 });
+  });
+  assert.equal(projects.has("bob"), false);
+  await Promise.all([projects.save("alice", "project-alice"), projects.save("bob", "project-bobby")]);
+  assert.equal(await projects.save("alice", "invalid-project"), "rejected");
+  assert.equal(await readFile(userProjectPath(dir, "alice"), "utf8"), "project-alice");
+  assert.equal(await readFile(userProjectPath(dir, "bob"), "utf8"), "project-bobby");
+  if (process.platform !== "win32") assert.equal((await stat(userProjectPath(dir, "alice"))).mode & 0o777, 0o600);
+});
