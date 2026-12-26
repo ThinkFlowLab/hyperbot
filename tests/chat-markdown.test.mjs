@@ -135,3 +135,37 @@ test("streamed bare URLs stay plain text until the host arrives", () => {
     assert.match(renderMarkdown("Source " + prefix + "example.org/doc"), /<a /);
   }
 });
+
+test("Chat renders inline and display math, preserving pipes inside table formulas", () => {
+  const html = renderMarkdown([
+    String.raw`行内 $x_1^2$ 和 \(\sqrt{2}\) 与 **加粗**`,
+    "$$", String.raw`\frac{a}{b}`, "$$",
+    String.raw`\[\sum_{k=1}^n k\]`,
+    "| 指标 | 数值 |", "| :--- | ---: |",
+    String.raw`| $|x|$ | $\frac{1}{2}$ |`,
+    String.raw`| a\|b | 3 |`,
+  ].join("\n"));
+  assert.equal((html.match(/<math\b/g) ?? []).length, 6);
+  assert.equal((html.match(/display="block"/g) ?? []).length, 2);
+  assert.match(html, /<msqrt>/);
+  assert.match(html, /<mfrac>/);
+  assert.match(html, /<strong>加粗<\/strong>/);
+  assert.match(html, /<td align="left">a\|b<\/td>/);
+  assert.equal((html.match(/<td align="right">/g) ?? []).length, 2);
+});
+
+test("math delimiters leave code, currency, incomplete streams and unsafe commands inert", () => {
+  const literal = renderMarkdown(["Price $5 and $10", String.raw`\$5 plus \$7`, "`$x$`", "```tex", "$$x$$", "```", "$$",
+    String.raw`\frac{1}`].join("\n"));
+  assert.doesNotMatch(literal, /<math\b/);
+  assert.match(literal, /<code>\$x\$<\/code>/);
+  assert.match(renderMarkdown("Price $5, code `$x$`"), /Price \$5, code <code>\$x\$<\/code>/);
+  assert.match(renderMarkdown("|Price|Formula|\n|---|---|\n|$5|$x$|"), /<td>\$5<\/td><td><span class="md-math">/);
+  assert.match(literal, /Price \$5 and \$10/);
+  assert.match(literal, /\$5 plus \$7/);
+  assert.doesNotMatch(renderMarkdown(String.raw`$\unknown{<img src=x>}$`), /<img|<math/);
+  assert.doesNotMatch(renderMarkdown("$" + "x".repeat(4097) + "$"), /<math/);
+  assert.match(renderMarkdown("$$\nx^2\n$$。"), /<msup>.*<\/span>。/s);
+  const hostile = renderMarkdown(String.raw`$\href{javascript:alert(1)}{link}$ $\includegraphics{https://example.com/image}$ $\htmlClass{x}{y}$`);
+  assert.doesNotMatch(hostile, /<a\b|\shref=|<img|<script|class="x"/i);
+});

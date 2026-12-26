@@ -908,7 +908,11 @@ dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
 pre, code, kbd, samp { text-autospace: no-autospace; text-spacing-trim: space-all; }
 .badge, time, [role="timer"] { font-variant-numeric: tabular-nums; }
 .message-text.markdown { white-space: normal; }
-.line.answer .message-text.markdown:has(.md-table-wrap, .md-code-block) { width: 100%; }
+.line.answer .message-text.markdown:has(.md-table-wrap, .md-code-block, .md-equation) { width: 100%; }
+.md-equation { display: block; max-width: 100%; margin: .85em 0; overflow-x: auto; padding: .2em 0; }
+.md-equation .katex { display: block; width: max-content; min-width: 100%; }
+.md-math { display: inline-block; vertical-align: middle; max-width: 100%; overflow-x: auto; }
+.md math { font-size: 1.08em; color: inherit; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 .7em; }
@@ -954,6 +958,8 @@ pre, code, kbd, samp { text-autospace: no-autospace; text-spacing-trim: space-al
 .md-table-wrap table:has(thead th:nth-child(-n+3):last-child) td {
   white-space: normal; overflow-wrap: anywhere;
 }
+.md-table-wrap [align="center"] { text-align: center; }
+.md-table-wrap [align="right"] { text-align: right; font-variant-numeric: tabular-nums; }
 .md-table-wrap th { background: var(--soft); font-weight: 650; }
 .md-table-wrap tbody tr:last-child td { border-bottom: 0; }
 .md-table-wrap th + th, .md-table-wrap td + td { border-left: 1px solid var(--border); }

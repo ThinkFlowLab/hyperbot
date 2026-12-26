@@ -32,6 +32,7 @@ Each Bot has its own instructions, memory, tools, and Computer. In chat it can s
 
 - **Strong results on public benchmarks.** 89.1% on GAIA 2023 Validation with `deepseek-flash`. See [Benchmarks](#benchmarks).
 - **Persistent Bots with memory.** Each Bot keeps its own instructions, versioned memory and scoped retrieval, with Chinese-aware full-text search across conversations. This works out of the box with no BGE or other external or local embedding model required.
+- **Chat formatting.** Bot replies render Markdown tables, code blocks and inline or display LaTeX locally. Wide tables and equations scroll within the reply.
 - **Tools, files and approvals.** Web search, webpage fetch, local PDF, Word and Excel reading, editable Word, Excel and PowerPoint generation, and file delivery in chat. Write and desktop actions ask for approval.
 - **Local sandbox and Computers.** `local_bash` runs under DeepSeek Harness OS confinement (bubblewrap/Seatbelt) without Docker. Docker sandbox tools and persistent per-Bot desktops are optional.
 - **Local agent harnesses.** A Bot can run an installed CLI such as Codex, Claude Code, Cursor Agent, Gemini CLI, OpenCode, Pi or GitHub Copilot through the bundled native runner, with Hyperbot-owned sessions and scoped memory.

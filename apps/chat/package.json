@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@hyperbot/contracts": "workspace:*",
-    "@hyperbot/local-app": "workspace:*"
+    "@hyperbot/local-app": "workspace:*",
+    "katex": "0.19.2"
   },
   "devDependencies": {
     "playwright": "1.65.1"
