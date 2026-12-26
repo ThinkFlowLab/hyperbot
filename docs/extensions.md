@@ -623,6 +623,12 @@ Enable automatic capture for a Bot in its settings or through `client.setMemoryC
 
 Enable `save_text_artifact` and ask the Bot to save an HTML report. The tool accepts `format: "html"` with up to 24,000 characters and requests approval before saving. Chat offers a UTF-8 `.html` download as `application/octet-stream` with no inline preview. Review the source before opening a downloaded file in a browser.
 
+## Word document generation
+
+The full-local profile loads `docxPlugin()` from `@hyperbot/docx`. Enable **Create a Word document** (`generate_docx`) in an existing Bot's tools. In private or group chat, ask for a new Word document. Review the content and approve the request to attach the file. The Bot can verify the returned artifact ID with Agent Core's document reader.
+
+The `docx` skill describes the input format. Supply a plain `.docx` filename, an optional title and up to 300 ordered blocks. Each paragraph, heading, subheading or bullet takes plain text. A table takes rectangular rows of strings and repeats its first row as the header. Each document can contain up to 2,000 table cells and 100,000 characters, subject to the model’s tool-call budget.
+
 ## Excel workbook generation
 
 The full-local profile loads `xlsxPlugin()` from `@hyperbot/xlsx`. Enable **Create an Excel workbook** (`generate_xlsx`) in an existing Bot's tools. The plugin also provides the `xlsx` skill. In a private or group conversation, ask for a workbook, review the proposed data and approve the attachment. No shell, Docker image or Python spreadsheet library is needed for writing. To verify the workbook in the same run, pass the returned artifact ID to `read_artifact`. Agent Core reads the worksheet data.

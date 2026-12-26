@@ -79,7 +79,7 @@ test("full-local startup enables web research tools on the launcher Bot", { time
   assert.equal(again.id, bot.id);
 
   const enabled = new Set((await client.listBotTools(bot.id)).filter((tool) => tool.enabled).map((tool) => tool.name));
-  for (const name of ["web_search", "fetch_webpage", "generate_pptx", "generate_xlsx", "ask_user"]) {
+  for (const name of ["web_search", "fetch_webpage", "generate_pptx", "generate_xlsx", "generate_docx", "ask_user"]) {
     assert.ok(enabled.has(name), `expected ${name} enabled`);
   }
   for (const name of fullLocalTools) {

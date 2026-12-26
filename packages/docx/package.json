@@ -1,0 +1,19 @@
+{
+  "name": "@hyperbot/docx",
+  "version": "0.0.4",
+  "private": true,
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist",
+    "skills"
+  ],
+  "dependencies": {
+    "@hyperbot/core": "workspace:*",
+    "@hyperbot/runtime": "workspace:*",
+    "@hyperbot/persistence": "workspace:*",
+    "@hyperbot/skills": "workspace:*",
+    "docx": "9.21.0"
+  }
+}

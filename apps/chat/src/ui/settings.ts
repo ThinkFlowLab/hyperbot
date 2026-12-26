@@ -427,7 +427,8 @@ export function toolTitle(tool: string) {
     computer_read_task_file: "Read files from the Bot computer", computer_browser_fill_secret: "Fill saved logins in the browser",
     harness_connectors: "Connected apps and MCP tools", ask_user: "Ask for clarification", save_text_artifact: "Save text files", get_utc_time: "Get UTC time",
     web_search: "Search the web", fetch_webpage: "Read public webpages", schedule_follow_up: "Schedule a follow-up",
-    generate_pptx: "Create a PowerPoint file", generate_xlsx: "Create an Excel workbook", sandbox_python_file: "Generate files with Python",
+    generate_pptx: "Create a PowerPoint file", generate_xlsx: "Create an Excel workbook",
+    generate_docx: "Create a Word document", sandbox_python_file: "Generate files with Python",
     sandbox_python: "Run sandboxed Python", sandbox_bash: "Run sandboxed Bash", computer_shell: "Run commands on the Bot computer",
   };
   return Object.hasOwn(names, tool) ? names[tool]! : tool.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());

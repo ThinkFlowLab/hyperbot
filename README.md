@@ -32,7 +32,7 @@ Each Bot has its own instructions, memory, tools, and Computer. In chat it can s
 
 - **Strong results on public benchmarks.** 89.1% on GAIA 2023 Validation with `deepseek-flash`. See [Benchmarks](#benchmarks).
 - **Persistent Bots with memory.** Each Bot keeps its own instructions, versioned memory and scoped retrieval, with Chinese-aware full-text search across conversations. This works out of the box with no BGE or other external or local embedding model required.
-- **Tools, files and approvals.** Web search, webpage fetch, local PDF, Word and Excel reading, editable Excel and PowerPoint generation, and file delivery in chat. Write and desktop actions ask for approval.
+- **Tools, files and approvals.** Web search, webpage fetch, local PDF, Word and Excel reading, editable Word, Excel and PowerPoint generation, and file delivery in chat. Write and desktop actions ask for approval.
 - **Local sandbox and Computers.** `local_bash` runs under DeepSeek Harness OS confinement (bubblewrap/Seatbelt) without Docker. Docker sandbox tools and persistent per-Bot desktops are optional.
 - **Local agent harnesses.** A Bot can run an installed CLI such as Codex, Claude Code, Cursor Agent, Gemini CLI, OpenCode, Pi or GitHub Copilot through the bundled native runner, with Hyperbot-owned sessions and scoped memory.
 - **Plugin architecture.** `@hyperbot/runtime` manages plugin lifecycle, and profiles assemble the packages an application needs. TypeScript SDK, HTTP API and resumable SSE.
@@ -131,6 +131,7 @@ A TypeScript host manages identity, conversations, files and delivery. The Pytho
 | Package | Plugin | Responsibility |
 | --- | --- | --- |
 | `@hyperbot/computer-shell` | `computerShellPlugin` | Discover an authorized command shell on the Bot's persistent Computer. [Setup](docs/computers.md#optional-computer-shell) |
+| `@hyperbot/docx` | `docxPlugin` | Word skill, editable documents and approved downloads. [Setup](docs/extensions.md#word-document-generation) |
 | `@hyperbot/xlsx` | `xlsxPlugin` | Excel skill, editable workbooks and approved downloads. [Setup](docs/extensions.md#excel-workbook-generation) |
 | `@hyperbot/pptx` | `pptxPlugin` | Agent Core presentation Skill, editable PowerPoint generation, optional render validation, and Chat downloads. [Setup](docs/extensions.md#powerpoint-file-generation) |
 | `@hyperbot/mcp` | `mcpPlugin` | Tools and resources from configured MCP servers |
