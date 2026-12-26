@@ -383,6 +383,8 @@ export function toolSchemaDigest(schema: ToolDefinition["parameters"]): string {
 }
 
 export interface ScopedToolProvider {
+  /** Metadata only. Discovery has no active run and must not invoke a tool. */
+  skillSummaries?(scope: ToolScope): readonly { name: string; description: string; revision: string }[];
   /** Explicitly scoped MCP grants eligible for the local harness bridge. */
   readonly harnessMcp?: boolean;
   /** Synchronous, side-effect-free check before a write approval is recorded. Revalidate at dispatch. */

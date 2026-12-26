@@ -122,6 +122,25 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
     });
   });
 
+  app.get<{ Params: { id: string }; Querystring: { conversationId?: string; groupId?: string } }>(
+    "/v1/bots/:id/skills", async ({ params, query, principal }, reply) => {
+      const { id: botId } = params;
+      const { userId, appId, scopes } = principal;
+      const { groupId, conversationId } = query;
+      const target = groupId ?? conversationId;
+      if (Object.keys(query).length !== 1 || typeof target !== "string" || !target.trim()) {
+        return issue(reply, 400, "invalid_skill_target");
+      }
+      if (!scopes.includes("bots") || !store.ownsBot(botId, userId) || !store.canUseBot(botId, principal)
+          || (groupId ? !scopes.includes("groups") || !store.groups.hasMember(groupId, "user", userId)
+            || !store.groups.hasMember(groupId, "bot", botId)
+            : store.getConversation(target, userId, appId)?.botId !== botId)) {
+        return issue(reply, 404, "skill_target_not_found");
+      }
+      if (store.botHarness(botId)) return [];
+      return registry.skillSummaries({ botId, userId, appId, conversationId: conversationId ?? null, groupId: groupId ?? null });
+    });
+
   app.get<{ Params: { id: string } }>("/v1/bots/:id/tools", async ({ params, principal }, reply) => {
     if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
     const enabled = tools.enabled(params.id);
