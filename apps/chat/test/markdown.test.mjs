@@ -44,9 +44,10 @@ const reply = [
 const userText = "Show **issues** | a | b | https://example.com <b>mine</b>";
 
 test("Chat renders Markdown tables, links, code and lists in assistant replies while keeping HTML escaped", { timeout: 60_000 }, async (t) => {
+  let output = reply;
   const store = new Store(":memory:");
   const base = createApi({ store, token: adminToken, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
-    runtime: { async execute({ runId }) { return { protocol: 1, runId, output: reply }; } } });
+    runtime: { async execute({ runId }) { return { protocol: 1, runId, output }; } } });
   t.after(() => base.close());
   const address = await base.listen({ port: 0, host: "127.0.0.1" });
   const admin = new HyperbotClient(address, adminToken);
@@ -182,5 +183,36 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
   const reloaded = page.locator(".line.answer .message-text.markdown .md-table-wrap table").last();
   await reloaded.waitFor();
   assert.equal(await page.evaluate(() => window.xssFlag), undefined);
+  output = [
+    "计算结果", "", "| 指标 | 表达式 | 数值 |", "| --- | :---: | ---: |",
+    String.raw`| 绝对值 | $|x|$ | 3 |`,
+    String.raw`| 平均值 | $\frac{a+b}{2}$ | 5 |`, "",
+    String.raw`当 \(x = 3\) 时，$x^2 = 9$。`,
+    "$$", String.raw`\sum_{i=1}^{n} i = \frac{n(n+1)}{2}`, "$$",
+    String.raw`\[\sqrt{a^2 + b^2} = c\]`,
+  ].join("\n");
+  await page.getByRole("textbox", { name: "Message" }).fill("Show $x^2$");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const math = page.locator(".line.answer .message-text.markdown").filter({ has: page.locator("math") }).last();
+  await math.waitFor();
+  assert.equal(await math.locator("math").count(), 6);
+  assert.equal(await math.locator("math[display=block]").count(), 2);
+  assert.equal(await math.locator("td math").count(), 2);
+  assert.equal(await math.locator("td").count(), 6);
+  assert.equal(await math.locator("td").nth(2).evaluate(cell => getComputedStyle(cell).textAlign), "right");
+  assert.equal(await math.locator("td").nth(1).evaluate(cell => getComputedStyle(cell).textAlign), "center");
+  assert.equal(await page.locator(".line.own math").count(), 0);
+  for (const width of [1100, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const dimensions = await math.evaluate(node => ({
+      overflow: Math.max(document.documentElement.scrollWidth - innerWidth, node.scrollWidth - node.clientWidth),
+      equations: [...node.querySelectorAll("math")].every(el => el.getBoundingClientRect().height > 0),
+      fraction: node.querySelector(".md-equation mfrac").getBoundingClientRect().height,
+    }));
+    assert(dimensions.overflow <= 1 && dimensions.equations && dimensions.fraction > 18, JSON.stringify(dimensions));
+  }
+  await page.reload();
+  await math.locator(".md-equation msqrt").waitFor();
+  assert.equal(await math.locator("td math").count(), 2);
   assert.deepEqual(pageErrors, []);
 });

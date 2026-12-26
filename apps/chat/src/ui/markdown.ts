@@ -1,7 +1,6 @@
-// A small, dependency-free Markdown renderer for assistant messages.
-// Every piece of message text is HTML-escaped before it is placed into the output, and the only
-// attributes emitted are fixed class names, a sanitized code language, table alignment, and
-// http(s) link targets, so raw HTML or script payloads in a reply always stay inert text.
+// Assistant text is escaped by default. Only delimited formulas go through
+// KaTeX's untrusted MathML renderer. Code and human messages stay literal.
+import katex from "katex";
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -79,13 +78,51 @@ function trimBareUrl(url: string): string {
   return url.slice(0, end);
 }
 
+const maxMathLength = 4096;
+
+function mathAt(text: string, start: number) {
+  const pair = text.slice(start, start + 2);
+  const close = pair === "\\(" ? "\\)" : pair === "\\[" ? "\\]" : pair === "$$" ? "$$"
+    : text[start] === "$" && text[start - 1] !== "$" ? "$" : undefined;
+  if (!close) return;
+  const from = start + close.length;
+  if (close === "$" && /\s/.test(text[from] ?? "")) return;
+  const end = findClosing(text.slice(0, from + maxMathLength + close.length), close, from);
+  if (end <= from) return;
+  const expression = text.slice(from, end);
+  // Prices must not consume the next price, a code span or a neighboring table cell.
+  if (close === "$" && (/\s/.test(text[end - 1]!) || /[0-9$]/.test(text[end + 1] ?? "")
+    || expression.includes("\x60") || /^\d[\d,.]*\s*\|$/.test(expression))) return;
+  return { expression, end: end + close.length, display: close === "$$" || close === "\\]" };
+}
+
+function formula(expression: string, displayMode: boolean, source: string): string {
+  try {
+    const math = katex.renderToString(expression, {
+      output: "mathml", displayMode, trust: false, throwOnError: true, strict: "ignore",
+      maxExpand: 200, maxSize: 10,
+    });
+    return '<span class="' + (displayMode ? "md-equation" : "md-math") + '">' + math + "</span>";
+  } catch {
+    return escapeHtml(source);
+  }
+}
+
 export function renderInline(text: string, depth = 0): string {
   let out = "";
   let i = 0;
   const push = (value: string) => { out += escapeHtml(value); };
   while (i < text.length) {
     const char = text[i]!;
-    if (char === "\\" && i + 1 < text.length && /[\\!\x60*_{}\[\]()#+\-.|<>~]/.test(text[i + 1]!)) {
+    if (char === "$" || char === "\\") {
+      const match = mathAt(text, i);
+      if (match) {
+        out += formula(match.expression, match.display, text.slice(i, match.end));
+        i = match.end;
+        continue;
+      }
+    }
+    if (char === "\\" && i + 1 < text.length && /[\\!$\x60*_{}\[\]()#+\-.|<>~]/.test(text[i + 1]!)) {
       push(text[i + 1]!);
       i += 2;
       continue;
@@ -190,6 +227,15 @@ function splitRow(line: string): string[] {
   let inCode = false;
   for (let i = 0; i < row.length; i++) {
     const char = row[i]!;
+    if (!inCode && (char === "$" || char === "\\")) {
+      const match = mathAt(row, i);
+      if (match) {
+        cell += row.slice(i, match.end);
+        i = match.end - 1;
+        continue;
+      }
+    }
+    if (char === "\\" && row[i + 1] === "$") { cell += "\\$"; i++; continue; }
     if (char === "\\" && row[i + 1] === "|") { cell += "|"; i++; continue; }
     if (char === "\x60") inCode = !inCode;
     if (char === "|" && !inCode) { cells.push(cell.trim()); cell = ""; continue; }
@@ -224,10 +270,14 @@ function isTableStart(lines: string[], index: number): boolean {
   return aligns !== undefined && splitRow(line).length === aligns.length;
 }
 
+function equationStart(line: string) {
+  return /^ {0,3}(?:\$\$|\\\[)/.test(line);
+}
+
 function startsBlock(lines: string[], index: number): boolean {
   const line = lines[index]!;
   return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || LIST_ITEM.test(line)
-    || isTableStart(lines, index);
+    || equationStart(line) || isTableStart(lines, index);
 }
 
 function renderBlocks(lines: string[]): string {
@@ -263,6 +313,25 @@ function renderBlocks(lines: string[]): string {
       continue;
     }
 
+    if (equationStart(line)) {
+      const first = line.trim();
+      const close = first.startsWith("$$") ? "$$" : "\\]";
+      let j = i;
+      let source = first;
+      let from = 2;
+      while (source.length <= maxMathLength + 2 && findClosing(source, close, from) === -1
+        && j + 1 < lines.length && lines[j + 1]!.trim() && !FENCE.test(lines[j + 1]!)) {
+        from = source.length + 1;
+        source += "\n" + lines[++j]!.trim();
+      }
+      const match = mathAt(source, 0);
+      if (match) {
+        out.push(formula(match.expression, true, source.slice(0, match.end)) + renderInline(source.slice(match.end)));
+        i = j + 1;
+        continue;
+      }
+    }
+
     const heading = HEADING.exec(line);
     if (heading) {
       const level = heading[1]!.length;
@@ -288,7 +357,7 @@ function renderBlocks(lines: string[]): string {
       const aligns = tableAlignments(lines[i + 1]!)!;
       i += 2;
       const rows: string[][] = [];
-      while (i < lines.length && lines[i]!.trim() && lines[i]!.includes("|") && !FENCE.test(lines[i]!)) {
+      while (i < lines.length && lines[i]!.trim() && lines[i]!.includes("|") && !FENCE.test(lines[i]!) && !equationStart(lines[i]!)) {
         rows.push(splitRow(lines[i]!));
         i++;
       }
@@ -389,6 +458,7 @@ export function renderMarkdown(source: string): string {
     return cached;
   }
   const rendered = renderMarkdownUncached(source);
+  if (rendered.length > MARKDOWN_CACHE_MAX_CHARS) return rendered;
   if (markdownCache.size >= MARKDOWN_CACHE_LIMIT) {
     const oldest = markdownCache.keys().next().value;
     if (oldest !== undefined) markdownCache.delete(oldest);

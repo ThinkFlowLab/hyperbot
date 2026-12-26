@@ -31,6 +31,7 @@ export const memberKind = (value: unknown): value is MemberKind => value === "us
 const maxAge = 12 * 60 * 60;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const imports = JSON.stringify({ imports: {
+  "katex": "/katex.js",
   "@hyperbot/local-app/view": "/shared/view.js", "@hyperbot/local-app/desktop": "/shared/desktop.js",
   "@hyperbot/local-app/actions": "/shared/actions.js", "@hyperbot/contracts": "/shared/contracts.js",
 } });
