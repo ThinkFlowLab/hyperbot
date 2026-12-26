@@ -49,7 +49,10 @@ export function teammates(db: Sqlite, owner: string, home: string, group: string
     .map(({skills, ...row}) => ({...row, capabilities: skills ? JSON.parse(skills) as string[] : [row.name]}));
 }
 
-export function sameRole(candidate: Pick<ManagedCandidate, "name" | "capabilities">, role: ManagedRole) {
+export function sameRole(candidate: Pick<ManagedCandidate, "name" | "description" | "capabilities">, role: ManagedRole) {
+  // A shared tag set or display name alone cannot authorize an implicit
+  // match. Home can explicitly select an eligible ID for semantic reuse.
+  if (roleKey(candidate.description) !== roleKey(role.description)) return false;
   if (roleKey(candidate.name) === roleKey(role.name)) return true;
   const tags = (items: string[]) => JSON.stringify([...new Set(items.map(roleKey))].sort());
   return new Set(role.capabilities.map(roleKey)).size > 1 && tags(candidate.capabilities) === tags(role.capabilities);

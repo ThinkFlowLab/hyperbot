@@ -93,7 +93,7 @@ export class HandoffTools implements ScopedToolProvider {
       }
       const role = parseRole(parameters.role);
       if (!role) throw Error("Invalid role");
-      const match = current.bots.find(b => sameRole({name: b.name, capabilities: b.capabilities ?? []}, role));
+      const match = current.bots.find(b => sameRole({name: b.name, description: b.description ?? b.name, capabilities: b.capabilities ?? []}, role));
       return { content: JSON.stringify({ bot_id: match?.id ?? "new", staged: !match }) };
     }
     const role = parseRole(parameters.role);

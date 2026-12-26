@@ -25,6 +25,12 @@ async function open(store, resumable = true, observe = () => {}) {
         observe(request);
         const { runId, tools, input } = request;
         const ids = tools?.find(t => t.name === "delegate")?.parameters.properties.bot_id.enum;
+        if (input.startsWith("role:") && ids) {
+          const [, name, purpose, project] = input.split(":");
+          return call(runId, "delegate", {bot_id:"new", project, instruction:purpose, summary:"internal-only",
+            role:{name, description:purpose, instructions:"Work on " + purpose,
+              capabilities:["analysis", "reporting"]}, artifact_ids:[]});
+        }
         if (input.startsWith("project:") && ids) {
           const [, project, instruction] = input.split(":");
           const bot_id = ids[0];
@@ -272,4 +278,42 @@ test("v91 upgrade preserves session IDs and references for prior native turns", 
   assert.equal(store.nativeAgentSessionId(run), "original");
   assert.equal(store.db.get("PRAGMA foreign_key_check"), undefined);
   assert.equal(store.db.get("PRAGMA foreign_keys").foreign_keys, 1);
+});
+
+test("shared generic skills and project names cannot merge different occupations", async t => {
+  const store = new Store(":memory:");
+  const home = store.createBot("Home", "Answer");
+  const history = new Map();
+  const api = await open(store, true, req => history.set(req.runId, req.history));
+  t.after(() => api.close());
+  const group = await api.client.createAutomaticTeam("Owner", home.id, randomUUID());
+  const ask = async role => (await api.ask(group, home, "role:" + role + ":Annual report")).runs[1];
+  const a = await ask("Archivist:Museum collections");
+  const b = await ask("Analyst:Maritime traffic");
+  const c = await ask("Analyst:Weather forecasts");
+  assert.equal(new Set([a.botId, b.botId, c.botId]).size, 3);
+  assert.deepEqual(history.get(b.id), []);
+  assert.deepEqual(history.get(c.id), []);
+  assert.equal((await ask(" ARCHIVIST :museum   collections")).botId, a.botId);
+  assert.equal((await ask("Marine analyst:Maritime traffic")).botId, b.botId);
+  assert.equal((await api.client.listBots()).length, 4);
+});
+
+test("concurrent groups share a role, isolate sessions and replay duplicate submissions once", async t => {
+  const store = new Store(":memory:");
+  const home = store.createBot("Home", "Answer");
+  const api = await open(store);
+  t.after(() => api.close());
+  const calls = Array.from({length: 12}, async () => {
+    const group = await api.client.createAutomaticTeam("Owner", home.id, randomUUID());
+    const key = randomUUID();
+    const send = () => api.ask(group, home, "role:Archivist:Museum:Restoration", key);
+    const [first, replay] = await Promise.all([send(), send()]);
+    assert.equal(first.runs[1].id, replay.runs[1].id);
+    return first.runs[1].botId;
+  });
+  assert.equal(new Set(await Promise.all(calls)).size, 1);
+  assert.equal(store.db.get("SELECT count(DISTINCT session_id) AS n FROM project_turns").n, 12);
+  assert.equal(store.db.get("SELECT count(*) AS n FROM runs").n, 24);
+  assert.equal(store.db.get("PRAGMA foreign_key_check"), undefined);
 });
