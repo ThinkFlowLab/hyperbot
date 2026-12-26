@@ -8,6 +8,8 @@ export const fullLocalTools = [
   "web_search",
   "fetch_webpage",
   "generate_pptx",
+  "generate_xlsx",
+  "generate_docx",
   "sandbox_python_file",
   "computer_shell",
   "schedule_follow_up",

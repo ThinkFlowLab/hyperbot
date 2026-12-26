@@ -1599,6 +1599,6 @@ scenario("97-composer-actions", "The mobile composer offers uploads and eligible
   await plus.click();
   await menu.waitFor();
   await page.evaluate(id => { location.hash = "#bot/" + id; }, atlas.id);
-  await page.getByRole("heading", { name: "Atlas", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Atlas", level: 1, exact: true }).waitFor();
   await menu.waitFor({ state: "detached" });
 }, { ...members, viewport: { width: 320, height: 780 } });

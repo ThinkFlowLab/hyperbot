@@ -130,9 +130,10 @@ export class AttachmentTools implements ScopedToolProvider {
     const submitted = scope.hostExecution?.toolCatalog ? this.store.hostSubmittedTools?.(scope.runId) ?? [] : [];
     const hostOwnsReaderName = submitted.some(tool => tool.name === readArtifact.name);
     if (hostOwnsReaderName && submitted.some(tool => tool.name === hostedAttachmentToolName)) return [];
-    // Both ordinary and hosted runs freeze offers before a page batch or public download creates its file.
-    const webAttachments = enabled.has("fetch_webpage") || enabled.has("web_search");
-    if (!hostOwnsReaderName && !webAttachments && !this.store.authorizedInputArtifacts(scope.runId).length
+    // Freeze the reader alongside producers so Agent Core can verify a file in the same run.
+    const createsReadableFile = enabled.has("fetch_webpage") || enabled.has("web_search")
+      || (this.reader && (enabled.has("generate_xlsx") || enabled.has("generate_docx")));
+    if (!hostOwnsReaderName && !createsReadableFile && !this.store.authorizedInputArtifacts(scope.runId).length
         && !tools.artifacts(scope.runId, true, true).length
         && !enabled.has("sandbox_python") && !enabled.has("computer_read_task_file")
         && !this.store.authorizedConversationUploads?.(scope.runId).length) return [];

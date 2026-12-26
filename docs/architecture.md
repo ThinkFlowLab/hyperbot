@@ -57,6 +57,8 @@ flowchart TB
 | [`@hyperbot/computer-shell`](../packages/computer-shell) | Opt-in command execution on a Bot's persistent Computer |
 | [`@hyperbot/sandbox`](../packages/sandbox) | Docker computation and file output, with bridge networking by default |
 | [`@hyperbot/web-search`](../packages/web-search) | Configurable DSH web search and public evidence retrieval |
+| [`@hyperbot/docx`](../packages/docx) | Generate and attach editable Word documents after approval |
+| [`@hyperbot/xlsx`](../packages/xlsx) | Generate and attach editable Excel workbooks after approval |
 | [`@hyperbot/pptx`](../packages/pptx) | Generate, validate and deliver editable slide decks |
 | [`@hyperbot/local-app`](../packages/local-app) | Shared local-app sessions, credentials and proxy helpers |
 | [apps/server](../apps/server/src) | Public API, desktop, and maintenance launchers |
