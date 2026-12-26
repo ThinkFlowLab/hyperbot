@@ -13,6 +13,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Composer actions | `HYPERBOT_BROWSER_CASE=97- node --test apps/chat/test/scenarios.test.mjs` | Check upload, handoff eligibility, keyboard navigation, dismissal and focus at 320px. |
 | Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Force a late initial scroll, verify a stable visible anchor before paging and check 4px drift across delayed images and streaming. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
+| Chat startup | `node --test apps/chat/test/{frontend-perf,connected-apps-catalog}.test.mjs` | Check the initial history request count, lazy app catalog, draft updates and stream rendering. |
 | Sidebar previews | `HYPERBOT_BROWSER_CASE='18-\|19-\|93-' node --test apps/chat/test/scenarios.test.mjs` | Check conversation selection, file drafts, local edits and deletion after reload, and group truncation. |
 | Sidebar organization | `HYPERBOT_BROWSER_CASE=94- node --test apps/chat/test/scenarios.test.mjs` | Check keyboard focus after pin and hide, pinned order, section persistence, restoring hidden items via search and unavailable storage. |
 | Compact header | `HYPERBOT_BROWSER_CASE="07-\|09-\|47-\|71-\|95-" node --test apps/chat/test/scenarios.test.mjs` | Check search focus, creation with omitted groups and mobile navigation. |

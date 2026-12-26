@@ -106,7 +106,7 @@ To copy notes, choose **Settings → Memory → Import memories**. Paste one not
 
 Open **Settings → Tools → Manage apps** to configure Composio and connect accounts without leaving the Bot’s settings. The current Bot is selected for grants. Close the app panel to return to your filters and drafts.
 
-In **Connected apps**, typing a new search clears the category filter. Select **Connect** and authorize your account. Return to Chat. If the account is still pending, choose **Refresh after authorizing**.
+Chat loads the app catalog when you open **Connected apps**. Typing a new search clears the category filter. Select **Connect** and authorize your account. Return to Chat. If the account is still pending, choose **Refresh after authorizing**.
 
 When a Bot asks you to connect an app, choose **Open Connected apps** to find that app. Once the requested account is active, choose **Continue chat** to return to the pending request.
 

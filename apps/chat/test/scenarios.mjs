@@ -803,10 +803,12 @@ scenario("67-accounts-before-catalog", "Slow app catalog never blocks connected 
     await route.continue();
   });
   await submitLogin(page, accessKey);
-  await entered.promise;
+  await page.getByLabel("Chat settings").waitFor();
+  assert.equal(calls, 0);
   let panel;
   try {
     panel = await sheet(page, "Connected apps");
+    await entered.promise;
     await text(panel, "Loading the app catalog…").waitFor();
     await connectedAccounts(panel);
     await button(panel, "Disconnect account").waitFor();

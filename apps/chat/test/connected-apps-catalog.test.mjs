@@ -441,6 +441,7 @@ test("Connected apps catalog: slow catalog never blocks accounts and ?fresh=1 ke
   await page.getByLabel("Access key").fill(accessKey);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator("#workspace").waitFor();
+  assert.equal(catalogCalls, 0, "starting Chat does not load the app catalog");
   const panel = await openDialog(page);
   await panel.getByText("Loading the app catalog…", { exact: true }).waitFor();
   await panel.locator("[data-show-accounts]").click();
