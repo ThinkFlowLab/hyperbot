@@ -28,7 +28,7 @@ test("native automatic work decisions bind one real recipient, project and reply
       children.push(body.messages);
       return reply("verified-" + project + "-" + children.length);
     }
-    answers.push({tools, system});
+    answers.push({tools, system, prompt:body.messages.at(-1).content});
     if (omitTool || !tools.includes("delegate")) return reply("43");
     const args = { bot_id:recipient ?? "new", ...(!recipient && {role}), project,
       instruction:"Check totals", summary:"Check only this project", artifact_ids:[] };
@@ -47,7 +47,7 @@ test("native automatic work decisions bind one real recipient, project and reply
   const {client} = await launchStack(t, { model:{name,url:model.url}, profile:"application",
     database:join(await testDirectory(t, "routing-"), "test.sqlite") });
   const home = await client.createBot("Home", "Coordinate");
-  const team = await client.createAutomaticTeam("Owner", home.id, randomUUID());
+  let team = await client.createAutomaticTeam("Owner", home.id, randomUUID());
   async function ask(input, route, topic, refuse = false) {
     decision = route;
     project = topic;
@@ -81,10 +81,13 @@ test("native automatic work decisions bind one real recipient, project and reply
   }
   const direct = '{"route":"direct"}', delegate = '{"route":"delegate"}';
   await ask("Just add 17 and 26", direct);
+  assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
   await ask("Quote 'assign a reviewer' only", "not-json");
   await ask("Do not delegate", '{"route":"delegate","bot_id":"external"}');
   await ask("Independently verify these estimates", delegate, "Alpha", true);
   assert.equal((await client.listBots()).length, 1);
+  await ask('Did the quoted "verified-Alpha-1" come from a teammate?', direct);
+  assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
   await ask("Produce a plan and independently review it", delegate, "Alpha");
   await ask("Audit the totals for a separate event", delegate, "Beta");
   await ask("Continue the first review", delegate, "Alpha");
@@ -93,7 +96,15 @@ test("native automatic work decisions bind one real recipient, project and reply
   assert.match(JSON.stringify(children[2]), /verified-Alpha-1/);
   assert.doesNotMatch(JSON.stringify(children[2]), /verified-Beta-2/);
   await ask("Only report status, no further work", direct);
+  const evidence = JSON.parse(answers.at(-1).prompt).verified_team_deliveries;
+  assert.deepEqual(evidence, ["verified-Alpha-1", "verified-Beta-2", "verified-Alpha-3"].map(excerpt =>
+    ({teammate:role.name, excerpt})));
   assert.equal((await client.listBots()).length, 2);
+  const original = team;
+  team = await client.createAutomaticTeam("Second", home.id, randomUUID());
+  await ask("Only report status here", direct);
+  assert.deepEqual(JSON.parse(answers.at(-1).prompt).verified_team_deliveries, []);
+  team = original;
   const former = recipient;
   recipient = undefined;
   await ask("Independently review a silk repair", delegate, "Textiles");

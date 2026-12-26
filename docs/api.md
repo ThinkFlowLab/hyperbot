@@ -407,7 +407,11 @@ In an automatic team, an address in a message cannot schedule another
 speaker. Home must use `delegate`. Unsupported assignment claims and standalone
 invitations detected in a direct Home reply fail with `handoff_invalid`.
 Use the child run linked to the parent as the assignment receipt. Use the
-recipient's published reply to establish delivery. Staging a role, seeing
+recipient's published reply to establish delivery. On a direct turn the
+native coordinator can see up to six recent verified teammate replies from
+its authorized group history. Each contains the public author and up to
+160 characters of the reply. A missing entry cannot prove that no work
+happened outside that window. Staging a role, seeing
 an address or receiving a draft proves neither.
 
 For automatic delegation, the model supplies a short `project` label. It sees

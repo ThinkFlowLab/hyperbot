@@ -578,6 +578,7 @@ class HostSelectSpeakers(ProtocolModel):
 
 class HostGroup(ProtocolModel):
     operation: Literal["group"]
+    includeDeliveries: bool = False
 
 
 class HostToolImage(ProtocolModel):
@@ -691,6 +692,7 @@ class HostOpenFloor(ProtocolModel):
 
 
 class HostGroupContext(ProtocolModel):
+    deliveredMessageIds: list[HostIdentifier] = Field(default_factory=list, max_length=32)
     openFloor: HostOpenFloor | None = None
     speakerNames: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=8)
     publicDraft: str | None = Field(default=None, max_length=12_000)
