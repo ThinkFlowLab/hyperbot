@@ -2421,7 +2421,10 @@ export class Store implements MemoryStore {
       const targets = run && this.handoffTargets(id);
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
       const automatic = run?.groupId && targets?.automatic ? this.automaticTargets(run, run.groupId) : undefined;
-      const project = automatic && typeof delegation.project === "string" ? roleKey(delegation.project) : "";
+      const continuation = run && this.agentState.roomMode(run, ":continue");
+      const project = run && continuation !== undefined
+        ? this.continuationProject(run, delegation.botId, continuation)
+        : automatic && typeof delegation.project === "string" ? roleKey(delegation.project) : "";
       const creating = automatic && delegation.botId === "new";
       const staged = creating && !delegation.role && this.db.get<{ parameters: string }>(
         "SELECT parameters FROM tool_calls WHERE run_id = ? AND attempt = ? AND name = 'ensure_bot' AND status = 'complete' ORDER BY rowid DESC LIMIT 1",
@@ -2430,6 +2433,7 @@ export class Store implements MemoryStore {
       const known = profile && automatic?.find(b => !b.archived && sameRole(b, profile));
       const recipient = profile ? known?.id ?? randomUUID() : delegation.botId;
       const available = run?.groupId && (!requiredSpeaker || requiredSpeaker === recipient)
+        && (continuation === undefined || !!automatic)
         && (!automatic || !!project && project.length <= 100 && !/[\x00-\x1f]/u.test(project))
         && (!creating || !!profile) && (!delegation.role || creating)
         && (profile && !known ? automatic && automatic.filter(b => !b.archived).length < 32
@@ -2555,6 +2559,19 @@ export class Store implements MemoryStore {
       this.addEvent(runId, "queued");
       return { run: this.getRun(runId)!, created: true };
     });
+  }
+
+  private continuationProject(run: RunRecord, recipient: string, messageId: unknown): string {
+    if (typeof messageId !== "string" || !run.groupId) return "";
+    const context = this.agentGroupContext(run, true);
+    if (!context || !("deliveredMessageIds" in context) || !context.deliveredMessageIds?.includes(messageId)) return "";
+    // The delegate call still has to pass the normal current-grant checks.
+    // A changed label cannot create a session or retarget another Bot here.
+    return this.db.get<{ project: string }>(`
+      SELECT s.project FROM messages m JOIN project_turns p ON p.run_id = m.run_id
+      JOIN bot_sessions s ON s.id = p.session_id
+      WHERE m.id = ? AND s.bot_id = ? AND s.conversation_id = ?
+    `, messageId, recipient, run.groupId)?.project ?? "";
   }
 
   private botSession(conversation: string, bot: string, project = "") {

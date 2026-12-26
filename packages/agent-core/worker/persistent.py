@@ -773,11 +773,18 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 if source.sender_kind == "human" and not request.handoff:
                     context.system_prompt_addendum = ROOM_VOICE
                     if coordinator:
-                        mode = await work_route(request, snapshot, spec.model, host)
+                        choice = await work_route(request, snapshot, spec.model, host)
+                        mode = "delegate" if isinstance(choice, dict) else choice
                         await window.set(room_key, mode)
                         context.extras[HOST_GATE] += (mode,)
                         context.system_prompt_addendum = WORK_VOICE[mode]
-                        if mode == "direct":
+                        if isinstance(choice, dict):
+                            # Only the host can resolve the earlier delivery to a session.
+                            await window.set(room_key + ":continue", choice["id"])
+                            context.system_prompt_addendum += (
+                                " This is a continuation. Use existing bot_id " + json.dumps(choice["authorId"]) +
+                                ". The host retains the selected project. Do not define a new role.")
+                        elif mode == "direct":
                             query = with_team_deliveries(request, snapshot, query)
                     elif (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
                             and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
