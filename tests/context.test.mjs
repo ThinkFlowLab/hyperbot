@@ -443,6 +443,23 @@ test("a short private reply follows the preceding assistant turn across a native
   }
 });
 
+async function restartWithHistory(t, path) {
+  const calls = [];
+  const model = await startFakeModel(t, (body, response) => {
+    calls.push(body.messages);
+    modelReply(response, body, { role: "assistant", content: "Noted." }, { id: randomUUID(), model: "fixture" });
+  });
+  const workerToken = "interruption-worker-token-local";
+  const worker = await spawnWorker(t, workerToken, { name: "fixture", url: model.url, key: "loopback-fixture" });
+  const token = "interruption-owner-token-local";
+  const store = new Store(path);
+  const api = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    runtime: new WorkerRuntime(new URL(worker.address), workerToken), logger: false });
+  t.after(() => api.close());
+  const client = new HyperbotClient(await api.listen({ port: 0, host: "127.0.0.1" }), token);
+  return { calls, worker, store, client };
+}
+
 test("private confirmations keep the interrupted request ahead of older offers across restart", { timeout: 40_000 }, async t => {
   const path = join(await testDirectory(t, "private-interruption-"), "state.sqlite");
   const seed = new Store(path);
@@ -465,19 +482,7 @@ test("private confirmations keep the interrupted request ahead of older offers a
   turn(unrelated, "Private elsewhere", "worker_disconnected");
   seed.close();
 
-  const calls = [];
-  const model = await startFakeModel(t, (body, response) => {
-    calls.push(body.messages);
-    modelReply(response, body, { role: "assistant", content: "Noted." }, { id: randomUUID(), model: "fixture" });
-  });
-  const workerToken = "interruption-worker-token-local";
-  const worker = await spawnWorker(t, workerToken, { name: "fixture", url: model.url, key: "loopback-fixture" });
-  const token = "interruption-owner-token-local";
-  const store = new Store(path);
-  const api = createApi({ store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
-    runtime: new WorkerRuntime(new URL(worker.address), workerToken), logger: false });
-  t.after(() => api.close());
-  const client = new HyperbotClient(await api.listen({ port: 0, host: "127.0.0.1" }), token);
+  const { calls, worker, store, client } = await restartWithHistory(t, path);
   for (const [room, text, request] of [[first, "ok", "Check the shipment"], [second, "继续", "Summarize the report"]]) {
     const run = await client.sendMessage(room.id, text, randomUUID());
     const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(12_000));
@@ -503,4 +508,50 @@ test("private confirmations keep the interrupted request ahead of older offers a
     }
   }
   assert.equal((await client.getRun(stopped)).state, "interrupted");
+});
+
+test("private follow-ups identify expired approvals and clarifications after restart", { timeout: 30_000 }, async t => {
+  const path = join(await testDirectory(t, "expired-history-"), "state.sqlite");
+  const seed = new Store(path);
+  const bot = seed.createBot("Guide", "Explain interrupted tasks.");
+  const expired = seed.createConversation(bot.id, localAdmin.userId);
+  const enqueue = input => seed.enqueue(bot.id, expired.id, input, randomUUID(), localAdmin).run;
+  const write = enqueue("Schedule a reminder");
+  const question = enqueue("Choose a format");
+  const deadline = Date.now() + 60_000;
+  function pause(id, name, effect) {
+    seed.startToolPause(id, randomUUID(), [{
+      name, interruptId: randomUUID(), callId: randomUUID(), parameters: { text: "private tool payload" },
+      definition: { name, version: "1", description: name, effect, parameters: {} },
+    }], deadline);
+  }
+  for (const run of [write, question]) {
+    const claim = seed.claim();
+    assert.equal(claim.id, run.id);
+    pause(run.id, "ask_user", "user_input");
+    if (run === write) {
+      // Only the subsequent approval expires. The earlier question was answered.
+      const [action] = seed.actions.pending(localAdmin.userId, Date.now(), () => true, run.id);
+      seed.resolveAction(action, { decision: "answer", text: "private answer" });
+      pause(run.id, "schedule_follow_up", "write");
+    }
+    seed.releaseRunLease(claim);
+    seed.expireToolPauses(deadline + 1);
+    assert.equal(seed.getRun(run.id).error, "action_expired");
+  }
+  seed.close();
+
+  const { calls, store, client } = await restartWithHistory(t, path);
+  const followUp = await client.sendMessage(expired.id, "Why did those tasks stop?", randomUUID());
+  assert.equal((await client.waitForRun(followUp.id, undefined, t.signal)).state, "succeeded");
+  const prior = historyOf(calls.at(-1)).prior_turns;
+  assert.deepEqual(prior.map(turn => turn.input), ["Schedule a reminder", "Choose a format"]);
+  assert.match(prior[0].output, /action_expired.*schedule_follow_up \(approval expired\)/);
+  assert.doesNotMatch(prior[0].output, /ask_user/);
+  assert.match(prior[1].output, /action_expired.*ask_user \(clarification expired\)/);
+  assert.doesNotMatch(prior[1].output, /schedule_follow_up/);
+  assert.doesNotMatch(JSON.stringify(calls), /private tool payload|private answer/);
+  assert.deepEqual((await client.runContext(followUp.id)).modelHistory.history, prior);
+  assert.deepEqual(store.rollingHistoryBefore(followUp, { id: "rolling-summary", version: "1" })
+    .history.map(source => source.value), prior);
 });

@@ -3292,6 +3292,26 @@ export class Store implements MemoryStore {
     }));
   }
 
+  private interruptionNotice(runId: string, error: string | null): string {
+    if (error === "tool_outcome_unknown") {
+      return "[Task interrupted before a final reply. A tool's outcome is unknown. Neither success nor failure is confirmed. Verify the destination before repeating any action.]";
+    }
+    if (error !== "action_expired") return "[Task interrupted before a final reply.]";
+
+    // A resumable approval keeps a pending tool call, while an expired clarification
+    // leaves a denied call. Only the action records distinguish expiry from a user decision.
+    const limit = 4;
+    const actions = this.db.all<{ name: string; kind: ActionRequest["kind"] }>(`
+      SELECT c.name, CASE WHEN c.name = 'computer_request_takeover' THEN 'takeover' ELSE a.kind END AS kind
+      FROM tool_calls c JOIN action_requests a ON a.id = c.id
+      JOIN runs r ON r.id = c.run_id AND r.execution_attempt = c.attempt
+      WHERE c.run_id = ? AND a.status = 'expired' ORDER BY a.rowid LIMIT ?
+    `, runId, limit + 1);
+    const details = actions.slice(0, limit).map(({ name, kind }) => `${name} (${kind} expired)`);
+    if (actions.length > limit) details.push("more expired actions");
+    return `[Task interrupted before a final reply. Error code action_expired.${details.length ? " " + details.join(", ") + "." : ""}]`;
+  }
+
   private privateHistoryBefore(run: Run, { sourceIds, count = 32, completedOnly = false }: {
     sourceIds?: readonly string[]; count?: number; completedOnly?: boolean;
   } = {}): ContextSource[] {
@@ -3301,9 +3321,9 @@ export class Store implements MemoryStore {
     const limit = sourceIds ? "" : "LIMIT ?";
     // Keep an interruption in its conversational position. Never replay a partial
     // answer, tool payload or raw diagnostic as a completed assistant response.
-    const rows = this.db.all<Turn & { id: string; interrupted: number; uncertain: number }>(`
+    const rows = this.db.all<Turn & { id: string; interrupted: number; error: string | null }>(`
       SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output,
-        r.state = 'interrupted' AS interrupted, r.error IS 'tool_outcome_unknown' AS uncertain
+        r.state = 'interrupted' AS interrupted, r.error
       FROM runs current JOIN runs r ON r.conversation_id = current.conversation_id
         AND r.bot_id = current.bot_id AND r.owner_id = current.owner_id AND r.application_id IS current.application_id
       JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
@@ -3312,10 +3332,8 @@ export class Store implements MemoryStore {
           OR (? AND r.state = 'interrupted' AND r.error IS NOT 'cancelled' AND r.trigger_source IS NULL))
         AND r.rowid < current.rowid ${selection} ORDER BY r.rowid DESC ${limit}
     `, run.id, run.conversationId, run.botId, Number(!completedOnly && !run.triggerSource), sourceIds ? JSON.stringify(sourceIds) : count);
-    return rows.reverse().map(({ id, input, output, interrupted, uncertain }) => {
-      if (interrupted) output = uncertain
-        ? "[Task interrupted before a final reply. A tool's outcome is unknown. Neither success nor failure is confirmed. Verify the destination before repeating any action.]"
-        : "[Task interrupted before a final reply.]";
+    return rows.reverse().map(({ id, input, output, interrupted, error }) => {
+      if (interrupted) output = this.interruptionNotice(id, error);
       return { kind: "turn", id, value: { input, output } };
     });
   }
