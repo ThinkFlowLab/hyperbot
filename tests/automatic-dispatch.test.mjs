@@ -6,6 +6,7 @@ import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { defaultGroupRouterPlugin } from "../packages/persistence/dist/index.js";
 import { localAdmin } from "../packages/persistence/dist/access.js";
 import { Store } from "../packages/persistence/dist/store.js";
+import { visibleReferences } from "../packages/persistence/dist/visible-references.js";
 import { createApi } from "../packages/http/dist/api.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 
@@ -128,12 +129,30 @@ test("owner replies hide only verified peer receipts across chunk boundaries", a
     assert.ok(!store.getRun(run.id).outputPreview?.includes(prefix));
     store.appendRunOutput(run, receipt.slice(cut));
     assert.ok(!store.getRun(run.id).outputPreview?.includes(prefix));
-    const text = "Queued " + receipt + " (" + prefix.toUpperCase() + ") " + userCode;
+    const similar = prefix + "-catalog";
+    const text = "Queued " + receipt + " (" + prefix.toUpperCase() + ") " + userCode
+      + " " + receipt.toUpperCase() + " " + similar + " x" + prefix;
     store.finish(run.id, "succeeded", text, null);
     store.releaseRunLease(run);
-    const answer = "Queued … (…) " + userCode;
+    const answer = "Queued … (…) " + userCode + " … " + similar + " x" + prefix;
     assert.equal(store.getRun(run.id).output, answer);
     assert.equal(store.groups.replyForRun(team.id,run.id).text, answer);
     assert.equal(JSON.parse(store.db.prepare("SELECT content FROM tool_calls WHERE id=?").get(id).content).receipt, receipt);
   }
+});
+
+test("the ledger supplies literal reference values and their display aliases", () => {
+  const receipt = "opaqueKey42";
+  const alias = receipt.slice(0, 8);
+  const control = randomUUID();
+  const refs = new Set([receipt]);
+  const answer = "回执（" + receipt + "） " + alias + " " + control;
+  assert.equal(visibleReferences(answer, "", refs), "回执（…） … " + control);
+  assert.equal(visibleReferences(answer, receipt, refs), answer);
+  assert.equal(visibleReferences(answer, "", new Set()), answer);
+  for (let split = 0; split < receipt.length; split++) {
+    assert.equal(visibleReferences(receipt.slice(split), "", refs, "Queued " + receipt.slice(0, split)), "");
+  }
+  refs.add(alias + "Other");
+  assert.equal(visibleReferences(answer, "", refs), "回执（…） " + alias + " " + control);
 });
