@@ -59,7 +59,9 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 With one active task, use the square stop button in the empty message box. Start typing to adjust the task or send a follow-up. If several tasks are active, open **Task details** on the one you want to stop.
 
-Open **Task details** (•••) beside a task for its trajectory, computer, instructions and files when available. Files generated in a group appear with the matching Bot reply. If the reply is missing or hidden, look on the original task card. Group files stay private until you choose **Share with the group** under **File actions** (•••) or the Bot delivers them.
+Open **Task details** (•••) beside a task for its trajectory, computer, instructions and files when available. Files generated in a group appear with the matching Bot reply. If the reply is missing or hidden, look on the original task card. To let the group use a private file in follow-ups, choose **Not shared ▾** next to the file, then **Share with the group**.
+
+With context history enabled, you can ask for changes to an earlier file in the same chat. Quote the original message or include the filename to select a specific version. The Bot can inspect up to eight earlier files, including uploads and generated files. In a group with several people, only shared files are available for follow-ups.
 
 In group chat, Chat highlights `@Name` for member Bots. When a Bot invites a teammate, the teammate’s progress appears below the inviting reply. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 

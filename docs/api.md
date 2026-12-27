@@ -532,7 +532,7 @@ The handing-off Bot can send a user-visible draft through `public_reply` before 
 
 Private Bot replies may include `sourceArtifactIds`, a subset of the message's attachment IDs produced by batch webpage reads. Chat groups these under **Sources**. Downloads, references and access checks are unchanged. Clients can display all attachments when this field is absent.
 
-Use `replyToMessageId` to quote a message in the same conversation. Use `artifactIds` to reference files the current caller can access. In a private chat, an immediate follow-up retains the previous Bot deliverables but omits supporting sources. Quoting that Bot reply can restore its sources. All files still require the caller’s existing access.
+Use `replyToMessageId` to quote a message in the same conversation. Use `artifactIds` to reference files the current caller can access. In a private chat, an immediate follow-up retains the previous Bot deliverables but omits supporting sources. Quoting that Bot reply can restore its sources. With context history enabled, the [attachment reader](extensions.md) can also look up earlier uploads and delivered files in the same chat. This lookup gives the reader access on demand without adding those files to the new task inputs. All files still require the caller’s existing access.
 
 ## Events and actions
 

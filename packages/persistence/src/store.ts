@@ -2318,27 +2318,68 @@ export class Store implements MemoryStore {
   authorizedConversationUploads(id: string): Artifact[] {
     if (!this.features.enabled("context-history")) return [];
     const run = this.runRecord(id);
-    if (run?.groupId) return this.namedHomeFiles(run);
-    if (!run?.conversationId || run.triggerSource || run.parentRunId || !run.originMessageId
-        || this.hostExecutionRequest(id)) return [];
-    const uploads = this.db.all<{ id: string }>(`
-      SELECT u.artifact_id AS id
-      FROM runs current JOIN messages source ON source.id = current.origin_message_id
-      JOIN runs prior ON prior.conversation_id = current.conversation_id AND prior.bot_id = current.bot_id
-        AND prior.owner_id = current.owner_id AND prior.application_id IS current.application_id
-      JOIN messages request ON request.id = prior.origin_message_id AND request.conversation_id = current.conversation_id
-      JOIN run_artifact_inputs i ON i.run_id = prior.id
-      JOIN artifact_uploads u ON u.artifact_id = i.artifact_id AND u.owner_id = current.owner_id
-        AND u.application_id = COALESCE(current.application_id, '') AND u.group_id IS NULL
-      WHERE current.id = ? AND source.source = 'chat' AND source.author_kind = 'user' AND source.author_id = current.owner_id
-        AND request.source = 'chat' AND request.author_kind = 'user' AND request.author_id = current.owner_id
-        AND request.sequence < source.sequence AND prior.trigger_source IS NULL AND prior.group_id IS NULL
-        AND EXISTS (SELECT 1 FROM json_each(request.attachments) WHERE json_extract(value, '$.id') = u.artifact_id)
-        AND NOT EXISTS (SELECT 1 FROM run_artifact_inputs active WHERE active.run_id = current.id AND active.artifact_id = u.artifact_id)
-      GROUP BY u.artifact_id
-      ORDER BY MAX(request.id IS source.reply_to_id) DESC, MAX(request.sequence) DESC, u.artifact_id LIMIT 8
-    `, id);
-    return this.filterInputArtifacts(run, uploads.flatMap(({ id }) => this.tools.artifact(id) ?? []));
+    if (!run || !(run.conversationId || run.groupId) || !run.originMessageId || run.triggerSource || run.parentRunId
+        || this.hostExecutionRequest(id) || !this.authorized(run)) return [];
+    if (run.groupId && (run.originConnectionId || !this.features.enabled("group-chat"))) return [];
+
+    const team = run.groupId && this.automaticTeam(run.groupId);
+    const namedIds = team ? this.namedHomeFiles(run).map(file => file.id) : [];
+    // A task card in a group can show the owner files that were never shared.
+    // Reopen these only for the same owner and Bot in a single-human room.
+    const ownOutputs = !run.groupId || (!team && !run.roomReply && this.access.isHuman(run.ownerId)
+      && this.ownsBot(run.botId, run.ownerId)
+      && !this.groups.members(run.groupId).some(m => m.kind === "user" && m.id !== run.ownerId));
+    const rows = this.db.all<{ id: string }>(`
+      WITH source AS (
+        SELECT m.conversation_id, m.sequence, m.reply_to_id, r.group_id, r.bot_id, r.owner_id, r.application_id
+        FROM runs r JOIN messages m ON m.id = r.origin_message_id AND m.conversation_id = r.conversation_id
+        WHERE r.id = ? AND m.source = 'chat' AND m.author_kind = 'user' AND m.author_id = r.owner_id
+      ), history AS (
+        -- Keep the original private upload grant and message attachment checks.
+        SELECT i.artifact_id AS id, m.sequence, m.id IS s.reply_to_id AS quoted
+        FROM source s JOIN runs prior ON prior.conversation_id = s.conversation_id
+          AND prior.bot_id = s.bot_id AND prior.owner_id = s.owner_id AND prior.application_id IS s.application_id
+        JOIN messages m ON m.id = prior.origin_message_id AND m.conversation_id = s.conversation_id
+        JOIN run_artifact_inputs i ON i.run_id = prior.id
+        WHERE s.group_id IS NULL AND prior.group_id IS NULL AND prior.trigger_source IS NULL
+          AND m.source = 'chat' AND m.author_kind = 'user' AND m.author_id = s.owner_id AND m.sequence < s.sequence
+          AND EXISTS (SELECT 1 FROM artifact_uploads u WHERE u.artifact_id = i.artifact_id AND u.owner_id = s.owner_id
+            AND u.application_id = COALESCE(s.application_id, '') AND u.group_id IS NULL)
+          AND EXISTS (SELECT 1 FROM json_each(m.attachments) WHERE json_extract(value, '$.id') = i.artifact_id)
+        UNION ALL
+        -- Count publication from the share message, never from file creation.
+        SELECT a.id, m.sequence, m.id IS s.reply_to_id OR (r.id IS NOT NULL AND r.id IS quoted.run_id)
+        FROM source s JOIN messages m ON m.conversation_id = s.group_id AND m.sequence < s.sequence
+        JOIN json_each(m.attachments) ref JOIN artifacts a ON a.id = json_extract(ref.value, '$.id')
+        LEFT JOIN artifact_uploads u ON u.artifact_id = a.id
+        LEFT JOIN runs r ON r.id = a.run_id
+        LEFT JOIN messages quoted ON quoted.id = s.reply_to_id AND quoted.conversation_id = s.group_id
+        WHERE m.source IN ('chat', 'artifact') AND m.attachments <> '[]' AND a.published = 1
+          AND COALESCE(r.group_id, u.group_id) = s.group_id
+        UNION ALL
+        -- Private replies carry attachments. Group replies display the run's
+        -- deliverables alongside the reply without attaching them to it.
+        SELECT a.id, m.sequence, m.id IS s.reply_to_id
+        FROM source s JOIN messages m ON m.conversation_id = s.conversation_id AND m.sequence < s.sequence
+        JOIN runs prior ON prior.id = m.run_id AND prior.conversation_id = s.conversation_id AND prior.group_id IS s.group_id
+        JOIN artifacts a ON a.run_id = prior.id
+        WHERE (? OR a.id IN (SELECT value FROM json_each(?)))
+          AND m.source = 'chat' AND m.author_kind = 'bot' AND m.author_id = s.bot_id
+          AND prior.bot_id = s.bot_id AND prior.owner_id = s.owner_id AND prior.application_id IS s.application_id
+          AND prior.state = 'succeeded' AND prior.trigger_source IS NULL AND prior.origin_connection_id IS NULL
+          AND prior.parent_run_id IS NULL AND NOT EXISTS (
+            SELECT 1 FROM tool_calls c WHERE c.id = a.id AND c.run_id = prior.id AND c.name = 'fetch_webpage')
+          AND (s.group_id IS NOT NULL OR EXISTS (
+            SELECT 1 FROM json_each(m.attachments) WHERE json_extract(value, '$.id') = a.id))
+      )
+      SELECT a.id FROM history h JOIN artifacts a ON a.id = h.id
+      WHERE a.intermediate = 0 AND NOT EXISTS (
+        SELECT 1 FROM run_artifact_inputs i WHERE i.run_id = ? AND i.artifact_id = a.id)
+      GROUP BY a.id ORDER BY MAX(h.quoted) DESC, (instr(?, a.name) > 0) DESC,
+        MAX(h.sequence) DESC, a.rowid DESC LIMIT 8
+    `, id, Number(ownOutputs), JSON.stringify(namedIds), id, run.input);
+    const files = rows.flatMap(({ id }) => this.tools.artifact(id) ?? []);
+    return run.groupId ? files : this.filterInputArtifacts(run, files);
   }
 
   private filterInputArtifacts(run: RunRecord, files: Artifact[]): Artifact[] {

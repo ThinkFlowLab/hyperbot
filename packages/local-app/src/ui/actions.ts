@@ -205,7 +205,7 @@ export function artifactLink(artifact: Artifact, { canPublish = false, canStartT
   return `<div class="artifact">${artifactThumbnail(artifact)}<a href="/api/artifacts/${segment(artifact.id)}/download" download><span aria-hidden="true">↓</span> ${h(artifact.name)}</a>
     ${artifactPreviewButton(artifact, canPreview)}
     ${artifact.published ? '<span class="muted">Shared</span>' : share && compactShare ? `<details class="file-actions" data-sources="share-${h(artifact.id)}">
-      <summary aria-label="File actions for ${h(artifact.name)}" title="File actions">•••</summary>
+      <summary aria-label="File actions for ${h(artifact.name)}" title="Share this file for group follow-ups">Not shared ▾</summary>
       ${share}
     </details>` : share}
     ${canStartTask ? `<button type="button" data-cmd="task-from-artifact" data-id="${h(artifact.id)}"
