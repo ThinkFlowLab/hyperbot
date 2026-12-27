@@ -2193,7 +2193,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
   const liveStep = run.state === "running" ? currentSteps(current, run)?.activeStep ?? undefined : undefined;
   const displaySteps = owned && has("run-trajectory") && run.state !== "queued";
   const liveMeta = liveStep ? formatActiveStepMeta(liveStep) : "";
-  const status = transferred ? "Handed off" : waiting ? "Waiting for specialist"
+  const status = transferred ? "Handed off" : waiting ? (progress ? "Waiting for specialist" : "Waiting for reply")
     : run.state === "running" ? formatActiveStepBadge(liveStep) : labels[run.state];
   const badge = `<span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(status)}</span>`;
   const more = `

@@ -390,6 +390,8 @@ export function toolSchemaDigest(schema: ToolDefinition["parameters"]): string {
 }
 
 export interface ScopedToolProvider {
+  /** Opt in only for read-only recipient history or memory lookups on same-owner private turns. */
+  readonly privatePeerRecall?: true;
   /** Metadata only. Discovery has no active run and must not invoke a tool. */
   skillSummaries?(scope: ToolScope): readonly { name: string; description: string; revision: string }[];
   /** Explicitly scoped MCP grants eligible for the local harness bridge. */
