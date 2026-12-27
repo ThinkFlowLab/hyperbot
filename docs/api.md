@@ -479,9 +479,9 @@ Use member kind `user` for human accounts and service principals. Explicitly men
 
 #### Group turns
 
-In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Use `@everyone` to ask the room to take turns. The default router also recognizes direct requests such as `大家各自说一下` and `Reviewer，怎么看？`. A round includes up to eight distinct Bots. In larger rooms, use explicit IDs to choose the participants.
+In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Use `@everyone` to ask the room to take turns. The default router recognizes a direct address such as `Reviewer，怎么看？`. Agent Core interprets collective requests such as `大家各自说一下` in eligible rooms. A round includes up to eight distinct Bots. In larger rooms, use explicit IDs to choose the participants.
 
-For a sequence of three or more named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` The default router can schedule those speakers at submission. Each receives the preceding public work when their turn starts. In SDK clients, omit explicit IDs for a routed sequence. Use explicit IDs for independent responses. Names in examples and ambiguous names do not establish assignments.
+For a sequence of named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` Agent Core can select those speakers in one metered routing call before the first reply. The host checks the original roster, names and handoff policy. A directed turn cannot expand to everyone implicitly. Each receives the preceding public work when their turn starts. In SDK clients, omit explicit IDs for a routed sequence. Use explicit IDs for independent responses. Names in examples and ambiguous names do not establish assignments.
 
 For an unaddressed message, the router prefers the Bot whose reply was quoted, then the most recent active Bot that replied, then the first remaining Bot. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
 
@@ -831,7 +831,9 @@ unset preserves explicit group capture and the existing all-groups sharing optio
   recorder, or let group routing select it as described under Group settings.
   Extraction runs after a successful turn. The host checks membership and
   authorization again before writing. It skips replies, attachments,
-  steered turns and historical messages. An owner pause or explicit Bot
+  steered turns and retrospective imports. If the owner adopts an earlier
+  proposal, Agent Core may review up to four previous human messages from
+  the past fifteen minutes in this group. A learning pause or explicit Bot
   exclusion still wins. Private, hosted and local harness defaults stay unchanged.
 - Private notes stay with their owner and Bot. Group notes and decisions
   stay in the originating group. To share, call

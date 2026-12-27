@@ -79,7 +79,7 @@ test("the replacement plugin processes each pending source once via the installe
   assert.equal(store.listMemories(bot.id)[0].createdFrom.runId, run.id);
 });
 
-test("missed durable changes get one scoped recheck and still require conflict review", async t => {
+test("Agent Core receives the full turn and a rejection cannot be retried out of context", async t => {
   const { createMemoryCaptureRunner } = await import("../packages/execution/dist/index.js");
   const { setTimeout: wait } = await import("node:timers/promises");
   const store = new Store(":memory:");
@@ -94,7 +94,8 @@ test("missed durable changes get one scoped recheck and still require conflict r
     id: "capture", version: "1",
     async extract(text, signal, model, grant) {
       extracted.push(text);
-      if (text === initial || text === change) return [text, "invented"];
+      if (text === initial) return [text, "invented"];
+      if (text.startsWith(change)) return [change, "invented"];
       return [];
     },
     async review(text, existing) {
@@ -114,12 +115,12 @@ test("missed durable changes get one scoped recheck and still require conflict r
   }
   send(initial);
   const correction = send(change + "我喜欢散步。这次改为晚上。");
-  const unresolved = send(ignored);
+  send(ignored);
   runner.start();
   for (let i = 0; i < 100 && closed < 3; i++) await wait(10);
   assert.equal(closed, 3);
-  assert.deepEqual(extracted, [initial, change + "\n我喜欢散步。", change, ignored, ignored]);
-  assert.deepEqual(reports, [unresolved]);
+  assert.deepEqual(extracted, [initial, change + "\n我喜欢散步。\n这次改为晚上。", ignored]);
+  assert.deepEqual(reports, []);
   assert.equal(reviewed, 1);
   const notes = store.listMemories(bot.id);
   assert.deepEqual(notes.map(m => [m.text, m.version, m.updatedFrom.runId]), [[change, 2, correction]]);
@@ -220,11 +221,14 @@ test("resuming capture never backfills paused or in-flight turns in private chat
     toggle(false);
     assert.equal(finish(send(true, "Proposal: our team should use UTC.")), undefined);
     toggle(true);
-    assert.equal(finish(send(true, "Approved.")), undefined);
-    assert.equal(finish(send(true, "Proposal: our team should use UTC.")), undefined);
+    const isolated = send(true, "Approved.");
+    assert.equal(finish(isolated), isolated.id);
+    assert.deepEqual(store.memoryCaptureSource(isolated.id).evidence.history, []);
+    const proposal = send(true, "Proposal: our team should use UTC.");
+    assert.equal(finish(proposal), proposal.id);
     const approval = send(true, "@Guide Approved.");
     assert.equal(finish(approval), approval.id);
-    assert.equal(store.memoryCaptureSource(approval.id).evidenceIds.length, 2);
+    assert.equal(store.memoryCaptureSource(approval.id).evidence.history[0].text, "Proposal: our team should use UTC.");
   }
 });
 

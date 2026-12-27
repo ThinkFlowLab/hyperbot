@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { eligibleStatements } from "../packages/persistence/dist/memory-eligibility.js";
 import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/memory-recall.js";
 
-test("durable instructions reach extraction without retaining temporary exceptions", () => {
+test("evidence preserves context and rejects sensitive or incomplete turns", () => {
   for (const text of ["以后请默认用中文回复。", "之前说错了，改用英文。", "我不吃香菜。", "我对花生过敏。",
     "以后都用 TypeScript。", "别再用表格了。", "Please always use SI units.", "We agreed to use ISO dates."]) {
     assert.deepEqual(eligibleStatements(text), [text]);
   }
-  for (const text of ["我喜欢中文，这次用英文。", "我喜欢什么？", "I prefer this for today only.",
-    "I prefer sk-000000000000", "这次用英文。", "我喜欢 [HX-1]", "假如我喜欢红色。"]) {
+  assert.deepEqual(eligibleStatements("Thanks. Metric units suit me best."), ["Thanks.", "Metric units suit me best."]);
+  assert.deepEqual(eligibleStatements("我的默认单位是米。这次用英尺。"), ["我的默认单位是米。", "这次用英尺。"]);
+  for (const text of ["I prefer sk-000000000000", "我喜欢 [HX-1]", "a\nb\nc\nd\ne\nf", "好".repeat(401)]) {
     assert.deepEqual(eligibleStatements(text), []);
   }
 });

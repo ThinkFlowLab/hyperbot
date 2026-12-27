@@ -20,7 +20,7 @@ import { agentHostReplySchemas, isWorkerMessage, type AgentHostRequest } from "@
 import { packSnapshot, readSnapshot } from "./agent-snapshot.js";
 import { AgentStateConflict, InvalidAgentState } from "./agent-state.js";
 import { ConnectionStore } from "./connections.js";
-import { confirmedProposal, eligibleStatements, groupStatement } from "./memory-eligibility.js";
+import { eligibleStatements, groupEvidence, groupStatement } from "./memory-eligibility.js";
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
@@ -3222,10 +3222,12 @@ export class Store implements MemoryStore {
       // Anchor history at the triggering turn. Never use later messages, generated replies
       // or unconfirmed proposals as instructions to the extractor.
       const text = groupStatement(message.text, this.runBot(runId)?.name ?? "");
-      const adopted = roomOwner && confirmedProposal({ ...message, text }, () => this.groups.before(groupId, message.id, boundary.after),
-        id => this.access.isHuman(id) && this.groups.hasMember(groupId, "user", id));
-      return { botId: run.botId, userId: run.ownerId, message: adopted ? adopted.text : text, groupId,
-        roomOwner, evidenceIds: adopted ? adopted.evidenceIds : undefined };
+      const history = roomOwner && eligibleStatements(text, true).length === 1
+        ? groupEvidence(message, this.groups.before(groupId, message.id, boundary.after),
+          id => this.access.isHuman(id) && this.groups.hasMember(groupId, "user", id))
+        : [];
+      return { botId: run.botId, userId: run.ownerId, message: text, groupId, roomOwner,
+        evidence: { current: message.id, history } };
     }
     if ((!hosted && (!run.conversationId || !run.originMessageId)) || run.groupId
       || !this.memoryCaptureEnabled(run.botId, run.appId, !!hosted)

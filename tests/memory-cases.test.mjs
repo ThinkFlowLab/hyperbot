@@ -201,7 +201,8 @@ test("a stalled memory provider can recover within one Worker extraction deadlin
       response.once("close", closed.resolve);
       return;
     }
-    modelReply(response, body, { role: "assistant", content: '{"user_profile":["[HX-1] | drink | tea"]}' },
+    assert.deepEqual(JSON.parse(body.messages.at(-1).content), ["I prefer tea."]);
+    modelReply(response, body, { role: "assistant", content: '{"labels":["FACT"]}' },
       { id: "tea", model: "fixture" });
   });
   const token = crypto.randomUUID();

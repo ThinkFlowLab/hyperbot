@@ -17,10 +17,15 @@ import { launchStack } from "./support/process.mjs";
 
 test("scoped server learns standing decisions by default without enabling private or hosted capture", { timeout: 60000 }, async t => {
   const extracted = [];
+  const decision = "发布窗口固定在周三。";
   const model = await startFakeModel(t, (body, response) => {
     const classify = body.messages.some(m => m.role === "system" && m.content.includes("standing decisions"));
+    if (body.messages.some(m => m.role === "system" && m.content.includes("Verify group memory"))) {
+      return modelReply(response, body, { role: "assistant", content: '{"approved":true}' }, { id: randomUUID(), model: "fixture" });
+    }
     if (classify) extracted.push(JSON.parse(body.messages.findLast(m => m.role === "user").content));
-    modelReply(response, body, { role: "assistant", content: classify ? '{"indices":[0]}' : "OK" },
+    const labels = classify && extracted.at(-1).map(text => text === decision ? "RULE" : "SKIP");
+    modelReply(response, body, { role: "assistant", content: classify ? JSON.stringify({ labels }) : "OK" },
       { id: randomUUID(), model: "fixture" });
   });
   const { client, server } = await launchStack(t, { profile: "application", database: ":memory:", model: { ...model, name: "fixture" },
@@ -55,12 +60,16 @@ test("scoped server learns standing decisions by default without enabling privat
   await post(bot, "Quick update. Proposal: our team should meet on Monday.");
   await post(bot, "@Planner 我建议团队周四讨论。");
   await post(bot, "We agreed.");
-  const decision = "我们决定每周三进行清水项目复盘。";
-  await post(bot, "＠Planner：" + decision);
+  await post(bot, "＠Planner：收到。" + decision);
   for (let i = 0; i < 200 && !(await client.listGroupDecisions(room)).length; i++) await sleep(30);
   const saved = await client.listGroupDecisions(room);
   assert.deepEqual(saved.map(n => [n.text, n.createdFrom.groupId]), [[decision, room]]);
-  assert.deepEqual(extracted, [[decision]]);
+  assert.deepEqual(extracted, [
+    ["我们决定每周五复盘。", "请勿保存这条消息。"],
+    ["We decided to use UTC for releases.", "Please don't store this."],
+    ["Quick update.", "Proposal: our team should meet on Monday."],
+    ["我建议团队周四讨论。"], ["We agreed."], ["收到。", decision],
+  ]);
   await client.updateOwnerMemory({ capture: false });
   assert.deepEqual(await client.memoryCapture(bot), off);
   await client.updateOwnerMemory({ capture: true });

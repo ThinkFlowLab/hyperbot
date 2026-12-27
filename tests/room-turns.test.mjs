@@ -398,7 +398,7 @@ test("ordered speakers keep the original recorder's consent and cannot learn ret
     store.configureMemoryCapture({ id: "fixture", version: "1" }, true);
     store.setMemoryCapture(a.id, enabled);
     store.setMemoryCapture(b.id, true);
-    post("@Atlas We agreed to require signatures for all builds with Reviewer.");
+    post("@Atlas All builds need signatures. Reviewer, explain the process.");
     const lead = store.claim();
     chooseRoom(store, lead, [b.id], false);
     store.setMemoryCapture(a.id, true);

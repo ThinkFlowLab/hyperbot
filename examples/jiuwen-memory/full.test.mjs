@@ -100,6 +100,7 @@ test("collective capture grounds statements, scopes corrections and rechecks acc
     id: "fixture", version: "1",
     extract() { throw new Error("Personal capture called for a group"); },
     extractGroup(text) {
+      if (text === "我喜欢喝咖啡。" || text === "团队的安排是什么？") return [];
       calls++;
       if (revoked) store.groups.removeMember(one, "bot", a);
       return [text, "invented"];
@@ -120,11 +121,15 @@ test("collective capture grounds statements, scopes corrections and rechecks acc
   post(one, decision);
   assert.equal(store.claimMemoryCapture(), undefined);
   store.setMemoryCapture(a, true);
-  for (const text of ["我喜欢喝咖啡。", "本群的口令是测试。", "本群正式约定不保存，这句保密。", "团队的安排是什么？"]) {
+  for (const text of ["本群的口令是测试。", "本群正式约定不保存，这句保密。"]) {
     assert.deepEqual(eligibleStatements(text, true), []);
     post(one, text);
   }
   assert.equal(store.claimMemoryCapture(), undefined);
+  for (const text of ["我喜欢喝咖啡。", "团队的安排是什么？"]) {
+    assert.deepEqual(eligibleStatements(text, true), [text]);
+    post(one, text);
+  }
   const key = randomUUID();
   post(one, decision, key);
   post(one, decision, key);

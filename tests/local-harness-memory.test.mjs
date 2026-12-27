@@ -122,7 +122,7 @@ test("automatic capture requires local Bot opt-in and excludes group messages an
   const extracted = [];
   const { client, bot, store } = await embedded(t, turn => JSON.stringify(turn.memories), {
     memoryCapture: { id: "fixture", version: "1",
-      async extract(text) { extracted.push(text); return [text]; },
+      async extract(text) { extracted.push(text); return text === preference ? [text] : []; },
       async extractGroup(text) { extracted.push(text); return [text]; },
       async reviewGroup() { return []; } },
   });
@@ -140,6 +140,7 @@ test("automatic capture requires local Bot opt-in and excludes group messages an
   assert.equal(note.createdFrom.runId, source.id);
   assert.equal(note.visibility, "private");
   assert.deepEqual(await probe(client, bot), [preference]);
+  while (store.db.get("SELECT 1 FROM memory_capture_jobs")) await sleep(20, undefined, { signal: until });
   await send(client, bot, "remember: I always prefer tea.");
   const group = await client.createGroup("Room");
   await client.addGroupMember(group.id, "bot", bot.id);
@@ -148,7 +149,8 @@ test("automatic capture requires local Bot opt-in and excludes group messages an
   assert.equal(store.memoryCaptureSource(groupRun.id), undefined);
   await client.updateOwnerMemory({ capture: false });
   assert.equal((await client.memoryCapture(bot.id)).enabled, false);
-  assert.deepEqual(extracted, [preference]);
+  assert.deepEqual(extracted, [preference, "probe Orion"]);
+  assert.ok(!store.listMemories(bot.id).some(note => note.text === "probe Orion"));
 });
 
 test("a withdrawn note cannot reach the local CLI after ranking or a reply after dispatch", { timeout: 20000 }, async t => {
@@ -200,7 +202,7 @@ test("the native memory Worker extracts a local preference and ranks it for a ne
   const model = await startFakeModel(t, (body, response) => {
     const input = body.messages.findLast(message => message.role === "user")?.content ?? "";
     requests.push(input);
-    const result = input.includes("[HX-1]") ? { user_profile: ["[HX-1] {Orion}"] }
+    const result = input.includes("[HX-1]") ? { user_profile: input.includes(preference) ? ["[HX-1] {Orion}"] : [] }
       : [{ info_id: "new", info_text: preference, result: "none", related_infos: {} }];
     modelReply(response, body, { role: "assistant", content: JSON.stringify(result) },
       { id: randomUUID(), model: "memory-fixture" });
@@ -219,5 +221,8 @@ test("the native memory Worker extracts a local preference and ranks it for a ne
   assert.equal(memoryRecall.strategy.id, "agent-core-bm25");
   assert.equal(memoryRecall.fallback, undefined);
   assert.ok(requests.some(input => input.includes("[HX-1]") && input.includes(preference)));
-  assert.ok(requests.every(input => !input.includes("probe Orion")));
+  while (!requests.some(input => input.includes("[HX-1]") && input.includes("probe Orion"))) {
+    await sleep(50, undefined, { signal: until });
+  }
+  assert.deepEqual((await client.listMemories(bot.id)).map(note => note.text), [preference]);
 });

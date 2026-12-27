@@ -91,3 +91,12 @@ For a paired experiment using the same sample, see the
 The optional history ranker changes the ordering of scoped previews for
 `search_sessions`. It leaves the transcript import and the judge unchanged.
 The separate note retrieval diagnostic measures evidence session coverage.
+
+## Same-turn updates
+
+Run `node --test tests/live/memory-updates.mjs` with the same Worker and
+DeepSeek configuration to check which statements survive an immediate
+correction. The nine synthetic cases include independent facts, temporary
+exceptions and refusals in private and group messages. They compare exact
+source positions at the capture boundary. They run separately from the
+200-case suite and require live provider access.
