@@ -79,6 +79,7 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
     replaceable.push(nativeReplyPacingPlugin);
     if (features.enabled("context-history")) replaceable.push(nativeWindowPlugin("auto"));
     if (features.enabled("local-tools")) {
+      if (features.enabled("desktop-cua")) replaceable.push(desktopGuide);
       replaceable.push(skillCatalogPlugin(sources));
       if (features.enabled("context-history") && features.enabled("session-search")) replaceable.push(sessionSearchPlugin);
     }
@@ -199,6 +200,23 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
   sources.push(...host.collect(skillSources).map(({ value }) => value));
   return { host, connectorGateway, external, modules };
 }
+
+const desktopGuide: HyperbotPlugin = {
+  id: "desktop-guide", version: "1", requires: [persistenceServices.store, computerServices.manager],
+  contributes: [skillSources],
+  activate(host) {
+    const store = host.require(persistenceServices.store);
+    const manager = host.require(computerServices.manager);
+    host.contribute(skillSources, scope => {
+      if (!manager?.canUseComputerUse || !store.tools.enabled(scope.botId).has("computer_use")) return [];
+      return [{ name: "computer-use", file: new URL("../skills/computer-use/SKILL.md", import.meta.url),
+        readLimits: { documentBytes: 24576 }, grants: [{
+          botId: scope.botId, userId: scope.userId, applicationId: scope.appId ?? undefined,
+          groupId: scope.groupId ?? undefined, automationSource: scope.triggerSource ?? undefined,
+        }] }];
+    });
+  },
+};
 
 export async function migrateHyperbotProfile(options: ProfileConfiguration): Promise<void> {
   const { host } = await assemble(options);

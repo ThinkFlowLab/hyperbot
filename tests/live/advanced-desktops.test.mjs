@@ -531,6 +531,9 @@ test("HX-24 a real desktop export, Chat reconnect and Host/Worker restart preser
     const context = contextTurns.find(({ input_artifacts }) => input_artifacts?.length === 2);
     assert(context);
     const input = (name) => context.input_artifacts.find((file) => file.name === name).id;
+    if (!byId.has("discover-desktop") && body.tools?.some(t => t.function.name === "tool_search")) {
+      return call("discover-desktop", "tool_search", { query: "select:computer_use" });
+    }
     const browser = (id, operation, args) => call(id, "computer_use", { title: `Browser ${operation}`, code: browserCode({ operation, ...args }) });
     const output = (id, name, spec, fail = false) => call(id, "generate_office_file", { name, spec, ...(fail && { fail }) });
 

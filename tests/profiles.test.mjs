@@ -46,11 +46,22 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
     host.provide(computerBackend, { backend: {
       width: 900, height: 600, async running() { return [...running]; },
       async start(id) { running.add(id); }, async stop(id) { running.delete(id); },
+      async computerUse() { throw new Error("The guide cannot start the desktop"); },
       async snapshot() { throw new Error("Unused in this fixture"); }, async input() {}, async clearClipboard() {},
     } });
   },
 }] };`);
+  const calls = [];
   const model = await startFakeModel(t, (body, response) => {
+    calls.push(body);
+    if (JSON.stringify(body.messages).includes("Inspect UI controls")) {
+      const completed = new Set(body.messages.filter(m => m.role === "tool").map(m => m.tool_call_id));
+      const next = !completed.has("discover") ? ["discover", "tool_search", { query: "select:computer_use,read_skill" }]
+        : !completed.has("guide") ? ["guide", "read_skill", { name: "computer-use" }] : null;
+      if (next) return modelReply(response, body, { role: "assistant", content: null, tool_calls: [{
+        id: next[0], type: "function", function: { name: next[1], arguments: JSON.stringify(next[2]) },
+      }] }, { id: randomUUID(), model: "profile-fixture" });
+    }
     modelReply(response, body, { role: "assistant", content: "Profile ready." }, { id: randomUUID(), model: "profile-fixture" });
   });
   const workerToken = "profile-fixture-worker-credential";
@@ -99,6 +110,15 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
   assert.equal(awake.id, computer.id);
   assert.equal(awake.width, 900);
   assert.equal((await full.getRun(run.id)).output, "Profile ready.");
+  assert(!JSON.stringify(calls).includes("computer-use: Drive"));
+  await full.setBotTool(bot.id, "computer_use", true);
+  const review = await full.createRun(bot.id, "Inspect UI controls", randomUUID());
+  assert.equal((await full.waitForRun(review.id, undefined, AbortSignal.timeout(10000))).output, "Profile ready.");
+  const steps = calls.filter(b => JSON.stringify(b.messages).includes("Inspect UI controls"));
+  assert.equal(steps.length, 3);
+  assert(!JSON.stringify(steps[0]).includes("class Computer:"));
+  assert(steps[1].tools.some(t => t.function.name === "computer_use"));
+  assert(steps[2].messages.some(m => m.role === "tool" && m.content.includes("class Computer:")));
   const room = await full.createGroup("Explicit application profile");
   await stop(application.child);
 
