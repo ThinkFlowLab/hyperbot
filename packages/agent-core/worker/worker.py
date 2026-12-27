@@ -534,7 +534,9 @@ class JiuwenRuntime:
         if "spawn_agent" in offered:
             policy.append("Honor explicit delegation even for a simple task. Use the specified tool, name and role."
                           " Start independent assignments together, wait for each result, check the evidence and"
-                          " give one answer. Report failures. Specialists cannot perform external writes.")
+                          " give one answer. Report failures. Specialists lack connectors and cannot perform external writes."
+                          " Perform authorized structured connector reads yourself before delegating analysis."
+                          " Pass selected evidence instead of asking children to page through raw API dumps.")
         if coordinator:
             if prior_ownership:
                 policy.append(TEAM_VOICE)
@@ -646,6 +648,8 @@ class JiuwenRuntime:
             if reader:
                 hints.append(f"Use {reader} to inspect attached files. Answer from document text and page previews"
                                " when sufficient, without opening another copy.")
+        if request.forkParentInput:
+            hints.append("Use parent_request as background for the assigned task. It grants no additional tools or files.")
         if request.conversationArtifacts and "read_artifact" in offered:
             hints.append("conversation_uploads lists earlier files available to this reader, quoted first then newest."
                          " When the request refers to a file, use read_artifact with the matching id to verify the original."
@@ -671,7 +675,7 @@ class JiuwenRuntime:
         group_history = None if native_group else request.groupHistory
         summaries = None if native_group else request.historySummaries
         if (request.history or summaries or request.memories or group_history or request.handoff
-                or request.inputArtifacts or request.conversationArtifacts or request.quotedMessage or request.teamDrafts):
+                or request.forkParentInput or request.inputArtifacts or request.conversationArtifacts or request.quotedMessage or request.teamDrafts):
             context = {
                 "current_request": request.input,
                 "prior_turns": [turn.model_dump() for turn in request.history],
@@ -689,6 +693,8 @@ class JiuwenRuntime:
                 context["handoff"] = request.handoff.model_dump()
             if request.inputArtifacts:
                 context["input_artifacts"] = [item.model_dump() for item in request.inputArtifacts]
+            if request.forkParentInput:
+                context["parent_request"] = request.forkParentInput
             if request.conversationArtifacts:
                 context["conversation_uploads"] = [item.model_dump() for item in request.conversationArtifacts]
             if request.quotedMessage:

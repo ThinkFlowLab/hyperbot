@@ -84,6 +84,8 @@ test("private specialists fork completed history, wait on one slot and return on
     if (input.includes("private research") || input.includes("private review")) {
       const fork = input.includes("private review");
       assert.equal(JSON.stringify(body.messages).includes("K87"), fork);
+      assert.equal(context.parent_request, fork ? "Research and check" : undefined);
+      assert(!body.tools?.some(({ function: tool }) => tool.name === "read_github_tool"));
       assert(!body.tools?.some(({ function: tool }) => ["spawn_agent", "propose_bot_memory", "send_message"].includes(tool.name)));
       seen.push(input);
       return answer(fork ? "Reviewed K87" : "Fact 42");
@@ -109,6 +111,7 @@ test("private specialists fork completed history, wait on one slot and return on
   const final = await send("Research and check");
   assert.equal(final.output, "Final K87 and 42", JSON.stringify(final));
   assert.equal(seen.length, 2);
+  assert.match(assignmentGuidance, /lack connector access/);
   assert.match(assignmentGuidance, /exact identifiers.*output format/);
   assert(seen.every(input => input.includes("Preserve exact identifiers")));
   assert(seen.some(input => input.endsWith("Check prior fact.")));
