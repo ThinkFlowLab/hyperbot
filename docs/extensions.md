@@ -368,7 +368,10 @@ When the optional `@hyperbot/sandbox` package, Docker and the local `hyperbot-sa
 
 In private conversations, files delivered in the Bot's immediately preceding reply or quoted Bot reply are in scope for the follow-up. Jiuwen Agent Core reads PDFs up to 32 MiB in that path.
 
-With context history enabled, the built-in attachment reader also receives up to eight distinct earlier uploads from the same user, application, Bot and private chat. Quoting an upload gives it priority over newer files. The model sees file references and can call `read_artifact` to inspect the original on demand. These references do not stage files in the sandbox or on the Bot computer. Attach a file explicitly to use it as a new task input. Group and automated runs do not inherit private uploads.
+With context history enabled, the built-in attachment reader can reopen up to eight distinct earlier files. Quoted and named files take priority over recent ones. The model sees references and can call `read_artifact` to inspect the original on demand. These references do not stage files in the sandbox or on the Bot computer. Attach a file explicitly to use it as a new task input.
+
+- In a private chat, the reader can use earlier personal uploads and delivered Bot outputs from the same user, application, Bot and conversation. Group and automated runs do not inherit private chat files.
+- In a group, the reader can use files shared in that group before the current message. Sharing a file later does not give pending tasks access to it. In a regular group with one human, the same Bot owned by that person can also reopen its own delivered files for that owner in the same application. Adding another human removes this access to unshared files.
 
 In an automatic team with one human owner, the owner can name a file that Home created with their approval in a previous successful turn. Once that reply has been delivered, the same Home reader can reopen the named file in that group. The reader checks the owner, application, group, Bot and approval again at read time. This uses the same eight-reference limit and requires context history. These references do not publish files to the group or grant access to teammates.
 
