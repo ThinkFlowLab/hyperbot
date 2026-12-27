@@ -370,6 +370,8 @@ In private conversations, files delivered in the Bot's immediately preceding rep
 
 With context history enabled, the built-in attachment reader also receives up to eight distinct earlier uploads from the same user, application, Bot and private chat. Quoting an upload gives it priority over newer files. The model sees file references and can call `read_artifact` to inspect the original on demand. These references do not stage files in the sandbox or on the Bot computer. Attach a file explicitly to use it as a new task input. Group and automated runs do not inherit private uploads.
 
+In an automatic team with one human owner, the owner can name a file that Home created with their approval in a previous successful turn. Once that reply has been delivered, the same Home reader can reopen the named file in that group. The reader checks the owner, application, group, Bot and approval again at read time. This uses the same eight-reference limit and requires context history. These references do not publish files to the group or grant access to teammates.
+
 ## Capability packs
 
 An embedded host can use `CapabilityPacks` from `@hyperbot/platform` to

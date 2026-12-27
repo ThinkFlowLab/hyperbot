@@ -317,3 +317,50 @@ test("concurrent groups share a role, isolate sessions and replay duplicate subm
   assert.equal(store.db.get("SELECT count(*) AS n FROM runs").n, 24);
   assert.equal(store.db.get("PRAGMA foreign_key_check"), undefined);
 });
+
+test("owner can reopen an approved Home delivery by name only in the original automatic group", async t => {
+  const path = join(await testDirectory(t, "home-files-"), "db.sqlite");
+  let store = new Store(path);
+  t.after(() => store.close());
+  const home = store.createBot("Reader", "Verify any referenced documents.");
+  const group = () => store.createAutomaticTeam("Owner", home.id, randomUUID(), localAdmin);
+  const a = group(), b = group();
+  const post = (room, input) => store.postGroup(room.id, input, [home.id], null, randomUUID(), localAdmin).dispatch.runs[0];
+  const refs = run => store.authorizedConversationUploads(run.id).map(file => file.id);
+  const source = post(a, "Create two files");
+  assert.equal(store.claim().id, source.id);
+  const add = (name, approved = true) => {
+    const id = randomUUID();
+    store.tools.registerArtifact({id, name, size: 12, runId: source.id, groupId: a.id,
+      mediaType: "text/plain", published: false, createdAt: new Date().toISOString()});
+    if (approved) {
+      store.db.prepare(`INSERT INTO tool_calls (id,run_id,continuation,interrupt_id,model_call_id,name,version,parameters,status,attempt)
+        VALUES (?,?,'pause',?,?,'writer','1','{}','complete',?)`).run(id,source.id,id,id,source.attempt??0);
+      store.db.prepare(`INSERT INTO action_requests(id,kind,status,expires_at,resolved_by)
+        VALUES (?,'approval','approved',1,?)`).run(id, localAdmin.userId);
+    }
+    return id;
+  };
+  const id = add("report.txt");
+  add("unrelated.csv");
+  add("scratch.txt",false);
+  const early = post(a,"report.txt");
+  store.finish(source.id, "succeeded", "Ready", null);
+  const next = post(a,"Open report.txt and scratch.txt");
+  assert.deepEqual(refs(next),[id]);
+  assert.deepEqual(refs(early),[]);
+  assert.deepEqual(refs(post(a,"What about it?")),[]);
+  assert.deepEqual(refs(post(a,"old-report.txt or report.txt.zip")),[]);
+  assert.deepEqual(refs(post(a,"打开report.txt。")),[id]);
+  assert.deepEqual(refs(post(b,"report.txt")),[]);
+  assert.deepEqual(store.authorizedInputArtifacts(next.id),[]);
+  assert.equal(store.tools.artifact(id).published,false);
+  store.close();
+  store = new Store(path, new FeatureSwitches("context-history"));
+  assert.deepEqual(refs(next),[]);
+  store.close();
+  store = new Store(path);
+  assert.deepEqual(refs(next),[id]);
+  store.db.prepare("UPDATE action_requests SET resolved_by=NULL WHERE id=?").run(id);
+  assert.deepEqual(refs(next),[]);
+});
