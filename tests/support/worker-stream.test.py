@@ -956,6 +956,46 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         spec = runtime.native_spec(request, "fixture", Record(groupId="group", modelConnection=other))
         self.assertEqual(spec.context_engine_config["context_window_tokens"], 24576)
 
+    def test_vision_catalog_and_override(self):
+        for name in ("deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v10"):
+            settings = {"DEEPSEEK_API_KEY": "fixture", "HYPERBOT_MODEL": name}
+            self.assertTrue(worker.model_settings(settings)[3])
+            self.assertFalse(worker.model_settings({**settings, "HYPERBOT_MODEL_ACCEPTS_IMAGES": "0"})[3])
+            self.assertTrue(worker.catalog_vision({"id": name}, True))
+            self.assertFalse(worker.catalog_vision({"id": name, "input_modalities": ["text"]}, True))
+            self.assertIsNone(worker.catalog_vision({"id": name}, False))
+        self.assertTrue(worker.catalog_vision({"id": "custom", "capabilities": {"vision": True}}, False))
+        self.assertFalse(worker.catalog_vision({"id": "deepseek-v3"}, True))
+
+    async def test_host_image_normalization_and_original_receipt(self):
+        from base64 import b64encode, b64decode
+        from hashlib import sha256
+        from io import BytesIO
+        from unittest.mock import AsyncMock
+        from PIL import Image
+        from persistent import HostWindowStore
+
+        for size in ((1920, 1080), (144, 12000), (10000, 50), (4000, 3000)):
+            file = BytesIO()
+            Image.new("RGB", size, "red").save(file, format="PNG")
+            data = b64encode(file.getvalue()).decode("ascii")
+            digest = sha256(data.encode("ascii")).hexdigest()
+            host = AsyncMock()
+            host.call.return_value = data
+            window = HostWindowStore(host, "test")
+            url = await window.image_url(digest)
+            self.assertEqual(window.references[url], "hyperbot-tool-image:test:" + digest)
+            self.assertEqual(await window.image_url(digest), url)
+            host.call.assert_awaited_once()
+            if size == (1920, 1080):
+                self.assertEqual(url, "data:image/png;base64," + data)
+            raw = b64decode(url.split(",")[1])
+            self.assertLessEqual(len(raw), 8 * 1024 * 1024)
+            with Image.open(BytesIO(raw)) as preview:
+                self.assertLessEqual(max(preview.size), 4096)
+                self.assertLessEqual(max(preview.size), 8 * min(preview.size))
+                self.assertLessEqual(preview.width * preview.height, 8_000_000)
+
     def test_deepseek_defaults_and_credential_scope(self):
         self.assertEqual(worker.model_settings({"DEEPSEEK_API_KEY": "official"}),
                          ("deepseek-flash", "https://api.deepseek.com", "official", True))

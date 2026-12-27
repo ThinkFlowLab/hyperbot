@@ -1,6 +1,6 @@
 """Agent Core PersistentAgent adapter for executions backed by the Hyperbot host."""
 
-from asyncio import CancelledError
+from asyncio import CancelledError, to_thread
 from base64 import b64decode, b64encode
 from contextlib import aclosing
 from dataclasses import replace
@@ -118,10 +118,16 @@ class HostToolGate(BaseInterruptRail):
         output = content
         if result.ok and result.imageRef:
             if self.accepts_images:
-                output = ToolOutput(success=True, data={"content": content, "multimodal": [{
-                    "type": "image", "data_url": await self.window.image_url(result.imageRef),
-                    "source": "Hyperbot", "source_path": tool_call.name, "keep_in_context": False,
-                }]})
+                try:
+                    url = await self.window.image_url(result.imageRef)
+                except ValueError:
+                    content += " Image preview unavailable. Request a smaller crop or a valid image."
+                    output = content
+                else:
+                    output = ToolOutput(success=True, data={"content": content, "multimodal": [{
+                        "type": "image", "data_url": url,
+                        "source": "Hyperbot", "source_path": tool_call.name, "keep_in_context": False,
+                    }]})
             else:
                 content += " The selected model cannot view images."
                 output = content
@@ -433,8 +439,8 @@ class HostWindowStore(BaseKVStore):
             data = await self.host.call("toolImage", digest=digest)
             if data is None or sha256(data.encode("ascii")).hexdigest() != digest:
                 raise CheckpointUnavailable()
-            mime = "jpeg" if data.startswith("/9j/") else "webp" if data.startswith("UklGR") else "png"
-            url = f"data:image/{mime};base64,{data}"
+            from vision_payload import image_data_url
+            url = await to_thread(image_data_url, data)
             self.images[digest] = url
             self.references[url] = f"hyperbot-tool-image:{self.run_id}:{digest}"
         return self.images[digest]
