@@ -699,3 +699,87 @@ test("long private previews append literal text and render Markdown on completio
     finish.resolve();
   }
 });
+
+test("long history keeps its height while scrolling and streaming respects a small scroll up", { timeout: 45_000 }, async t => {
+  const token = "scroll-fixture-token", accessKey = "scroll-fixture-key";
+  const append = Promise.withResolvers(), finish = Promise.withResolvers();
+  const first = "Reading this response. ".repeat(110);
+  const next = "\n\nMore results. ".repeat(12);
+  const store = new Store(":memory:");
+  const base = createApi({
+    store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(), logger: false,
+    runtime: {
+      async execute({ runId, input }, target) {
+        if (input === "Continue") {
+          target.onOutput(first);
+          await append.promise;
+          target.onOutput(next);
+          await finish.promise;
+          return { protocol: 1, runId, output: first + next };
+        }
+        return { protocol: 1, runId, output: "A paragraph of history. ".repeat(120) };
+      },
+    },
+  });
+  const baseUrl = await base.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => base.close());
+  const sdk = new HyperbotClient(baseUrl, token);
+  const bot = await sdk.createBot("Reader", "Answer.");
+  const chatId = (await sdk.createConversation(bot.id)).id;
+  for (let i = 0; i < 18; i++) {
+    const run = await sdk.sendMessage(chatId, "Long question " + i, "scroll-seed-" + i);
+    assert.equal((await sdk.waitForRun(run.id)).state, "succeeded");
+  }
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  const website = await chat.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+  page.setDefaultTimeout(8000);
+  try {
+    await page.goto(website);
+    await page.getByLabel("Access key").fill(accessKey);
+    await page.getByRole("button", { name: "Continue" }).click();
+    const log = page.locator("#chat-log");
+    await log.locator("article.turn").nth(17).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const measureHeights = () => log.evaluate(async node => {
+      const sizes = [];
+      for (const fraction of [1, 0.6, 0.2, 0, 1]) {
+        node.scrollTop = node.scrollHeight * fraction;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        sizes.push(node.scrollHeight);
+      }
+      return sizes;
+    });
+    const heights = await measureHeights();
+    await page.setViewportSize({ width: 390, height: 800 });
+    const mobile = await measureHeights();
+    assert.ok(Math.max(...mobile) - Math.min(...mobile) <= 2, JSON.stringify(mobile));
+    await page.setViewportSize({ width: 1100, height: 760 });
+    await page.locator("#message-text").fill("Continue");
+    await page.locator("#send-message").click();
+    const preview = log.locator("[data-stream-output]").filter({ hasText: "Reading this response" });
+    await preview.waitFor();
+    const gap = () => log.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
+    assert.ok(await gap() <= 2);
+    const before = await log.evaluate(node => { node.scrollTop -= 48; return node.scrollTop; });
+    append.resolve();
+    await preview.filter({ hasText: "More results" }).waitFor();
+    const drift = await log.evaluate(node => node.scrollTop) - before;
+    assert.ok(Math.abs(drift) <= 2, JSON.stringify({ heights, drift }));
+    assert.ok(Math.max(...heights) - Math.min(...heights) <= 2, JSON.stringify(heights));
+    await page.locator("#jump-to-bottom").click();
+    await page.waitForFunction(() => {
+      const log = document.querySelector("#chat-log");
+      return log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
+    });
+    finish.resolve();
+    await log.locator(".markdown").filter({ hasText: "More results" }).waitFor();
+    assert.ok(await gap() <= 2);
+  } finally {
+    append.resolve();
+    finish.resolve();
+  }
+});
