@@ -7,7 +7,7 @@ type MessageRow = Omit<Message, "mentionedBotIds" | "artifacts" | "authorSubject
   mentionedBotIds: string; attachments: string; sourceIds: string | null; authorIsService: number; quote: string | null; routeDecision: string | null;
 };
 type MessageInput = Pick<Message, "conversationId" | "authorKind" | "authorId" | "authorName" | "text">
-  & { mentionedBotIds?: string[]; key?: string | null; runId?: string | null;
+  & { id?: string; mentionedBotIds?: string[]; key?: string | null; runId?: string | null;
     source?: Message["source"]; artifacts?: ArtifactReference[]; replyToMessageId?: string; routing?: GroupRouteDecision };
 
 const messageColumns = `id, conversation_id AS conversationId, author_kind AS authorKind, author_id AS authorId,
@@ -186,12 +186,12 @@ export class ConversationStore {
     }));
   }
 
-  insert({ conversationId, authorKind, authorId, authorName, text, mentionedBotIds = [], key = null, runId = null,
+  insert({ id = randomUUID(), conversationId, authorKind, authorId, authorName, text, mentionedBotIds = [], key = null, runId = null,
     source = "chat", artifacts = [], replyToMessageId, routing }: MessageInput): Message {
     const row = this.db.get<MessageRow>(`
       INSERT INTO messages (id, conversation_id, author_kind, author_id, author_name, text, mentions, at, request_key, run_id, source, attachments, reply_to_id, group_route)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${messageColumns}
-    `, randomUUID(), conversationId, authorKind, authorId, authorName, text, JSON.stringify(mentionedBotIds), new Date().toISOString(),
+    `, id, conversationId, authorKind, authorId, authorName, text, JSON.stringify(mentionedBotIds), new Date().toISOString(),
     key, runId, source, JSON.stringify(artifacts), replyToMessageId ?? null, routing ? JSON.stringify(routing) : null)!;
     this.db.eventChanged(`messages:${conversationId}`);
     return decode(row);

@@ -808,6 +808,40 @@ export class Store implements MemoryStore {
     return last?.stage ?? failureStage(error);
   }
 
+  answerChatQuestion(botId: string, conversationId: string, input: string, key: string, principal: Principal) {
+    const text = input.trim();
+    if (!text || text.length > 2000 || !this.access.isHuman(principal.userId)) return;
+    return this.db.transaction(() => {
+      // An answer has a one-to-one relationship with the server-generated action.
+      // Reuse that ID as the message receipt, including after the run has finished.
+      const prior = this.conversations.messageForKey(conversationId, principal.userId, key);
+      if (prior) {
+        const action = this.actions.get(prior.id);
+        const run = action && this.visibleRun(action.runId, principal);
+        if (!run || run.botId !== botId || run.conversationId !== conversationId || prior.text !== input) return;
+        return { message: prior, run, created: false };
+      }
+      const pending = this.db.all<{ id: string }>(`SELECT a.id FROM runs r
+        JOIN tool_pauses p ON p.run_id = r.id
+        JOIN tool_calls c ON c.run_id = r.id AND c.continuation = p.continuation
+        JOIN action_requests a ON a.id = c.id
+        WHERE r.conversation_id = ? AND r.bot_id = ? AND r.group_id IS NULL AND r.state = 'running'
+          AND r.owner_id = ? AND r.application_id IS ? AND r.trigger_source IS NULL
+          AND c.status = 'pending' AND a.status = 'pending' LIMIT 2`, conversationId, botId, principal.userId, principal.appId);
+      if (pending.length !== 1) return;
+      const action = this.actions.get(pending[0]!.id);
+      if (!action || action.kind !== "clarification" || action.toolName !== "ask_user"
+        || action.parameters.allowOther === false || Date.parse(action.expiresAt) <= Date.now()
+        || !this.visibleRun(action.runId, principal) || !this.canManageRun(action.runId, principal.userId)
+        || !this.canExecute(action.runId)) return;
+      if (!this.writeActionResolution(action, { decision: "answer", text }, principal.userId)) return;
+      const author = this.access.getUser(principal.userId)!;
+      const message = this.conversations.insert({ id: action.id, conversationId, authorKind: "user",
+        authorId: author.id, authorName: author.name, text: input, key });
+      return { message, run: this.getRun(action.runId)!, created: true };
+    });
+  }
+
   enqueue(botId: string, conversationId: string | null, input: string, key: string, principal = localAdmin,
           { messageScoped = false, artifactIds = [], replyToMessageId }:
           { messageScoped?: boolean; artifactIds?: string[]; replyToMessageId?: string } = {}) {
@@ -835,6 +869,7 @@ export class Store implements MemoryStore {
           || JSON.stringify(savedFiles.map(({ id }) => id)) !== JSON.stringify(artifactIds)) return undefined;
         return { run: existing, created: false };
       }
+      if (conversationId && this.conversations.messageForKey(conversationId, principal.userId, key)) return undefined;
       const artifacts = artifactIds.map((id) => this.tools.artifact(id)).filter((file): file is Artifact =>
         !!file && this.canReferencePrivateArtifact(file, principal));
       if (artifacts.length !== artifactIds.length) return "artifact_not_found" as const;
