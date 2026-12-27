@@ -149,7 +149,8 @@ async def summarize_batch(run_id, messages, model, limit, directive):
     return summary
 
 
-async def compact_history(request, model_name: str, api_base: str, api_key: str, *, custom_headers=None, capacity=None) -> str:
+async def compact_history(request, model_name: str, api_base: str, api_key: str, *, custom_headers=None, capacity=None,
+                          fallback_capacity=None, rolling=False) -> str:
     connection = request.usageHost.modelConnection if request.usageHost else None
     client_config = ModelClientConfig(client_id="hyperbot-context-compaction", client_provider="OpenAI",
                                       api_key=connection.apiKey if connection else api_key,
@@ -178,16 +179,31 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
         if reasoning_route:
             output = max(output, min(2048, window // 4))
         limit = window - output - window // 32
+    # Match the actual primary prompt before choosing a cheaper route. A
+    # fallback re-enters once to size every batch for its own context window.
+    aligned = summary_prefix(request, window, directive) if request.usageHost and not rolling else None
+    if aligned and summary_cost(*aligned[:2]) > limit:
+        aligned = None
+    helpers = getattr(request.usageHost, "auxiliaryModels", None)
+    fallback = helpers.compactionFallback if helpers and not connection else None
+
+    async def on_fallback():
+        return await compact_history(request, fallback, api_base, api_key, custom_headers=custom_headers,
+                                     capacity=fallback_capacity, rolling=True)
+
+    if not rolling and not aligned and fallback and fallback != model_name:
+        return await on_fallback()
     request_config = fast_model_config(model_name, max_tokens=output)
     summary = ""
     async with helper_model(client_config, request_config, request.usageHost) as model:
         # A matched full prefix can be used once. Never replay it in place of
         # a partial batch. Every batch goes through the same admission port.
-        aligned = summary_prefix(request, window, directive) if request.usageHost else None
+        if rolling:
+            model.admission_options = {"auxiliary": "compaction_fallback"}
         port = (model.budget if request.layout and private_layout(request.layout)
                 and request.usageHost and not connection else None)
         messages = pending
-        if aligned and summary_cost(*aligned[:2]) <= limit:
+        if aligned:
             model.summary_prefix = aligned
         elif port and not batch_fits(pending, limit, directive):
             pending, summary = await history_progress.resume(port, messages, model_name)
@@ -208,6 +224,8 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
                     raise
                 # Restart at the last complete cursor, through normal admission.
                 # Never reuse the aligned full prefix for a smaller batch.
+                if model.summary_prefix and fallback and fallback != model_name:
+                    return await on_fallback()
                 can_retry = False
                 model.summary_prefix = None
                 batch_limit = limit // 2

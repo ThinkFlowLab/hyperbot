@@ -135,6 +135,44 @@ test("weekly call and token caps survive restart and reset at Monday UTC in all 
   }
 });
 
+test("the state bridge attributes each helper without trusting a worker model ID", async t => {
+  const { AgentStateBridge } = await import("../packages/execution/dist/agent-state.js");
+  const { localAdmin } = await import("../packages/persistence/dist/access.js");
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "native", version: "1" });
+  const bot = store.createBot("Analyst", "Help.");
+  store.setMemoryCapture(bot.id, true);
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  const { run } = store.enqueue(bot.id, chat.id, "I always prefer numbered lists.", randomUUID());
+  const lease = store.claim();
+  const routes = { replyOpening: "fast", roomRouting: "judge", memoryExtraction: "memory", compactionFallback: "short" };
+  const bridge = new AgentStateBridge(store, () => ({ port: 4321 }), undefined, routes);
+  const agent = bridge.open(lease, localAdmin.userId, () => []);
+  assert.deepEqual(agent.grant.auxiliaryModels, routes);
+  const admit = (handle, modelCallId, auxiliary) => bridge.apply("Bearer " + handle.grant.token,
+    { operation: "admit", modelCallId, ...(auxiliary && { auxiliary }) });
+  assert.equal(admit(agent, "opening", "reply_opening"), true);
+  assert.equal(admit(agent, "judge", "room_routing"), true);
+  assert.equal(admit(agent, "wrong", "compaction_fallback"), false);
+  assert.equal(admit(agent, "response"), true);
+  const checkpoint = bridge.openBudget({ claim: lease, summaryModelId: "main" });
+  assert.equal(admit(checkpoint, "aligned"), true);
+  assert.equal(admit(checkpoint, "rolling", "compaction_fallback"), true);
+  checkpoint.close();
+  agent.close();
+  store.finish(run.id, "succeeded", "OK", null);
+  store.releaseRunLease(lease);
+  const memory = bridge.openBudget({ job: store.claimMemoryCapture() });
+  assert.equal(admit(memory, "extract"), true);
+  assert.equal(admit(memory, "review"), true);
+  memory.close();
+  const calls = store.db.prepare("SELECT call_id, model_id FROM agent_model_calls").all();
+  assert.deepEqual(Object.fromEntries(calls.map(r => [r.call_id, r.model_id])), {
+    opening: "fast", judge: "judge", response: null, aligned: "main", rolling: "short", extract: "memory", review: "memory",
+  });
+});
+
 test("optional room routing leaves room for participation and the response", async t => {
   const path = join(await testDirectory(t, "room-budget-"), "state.sqlite");
   const store = new Store(path);

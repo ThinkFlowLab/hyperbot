@@ -68,7 +68,8 @@ class ReplyPacingRail(DeepAgentRail):
         from model_budget import MeteredModel
 
         self.opened = True
-        route = self.model.model_request_config.model_name
+        helpers = getattr(self.host, "auxiliary_models", None)
+        route = (helpers and helpers.replyOpening) or self.model.model_request_config.model_name
         # Gateways can charge hidden reasoning against the visible output allowance.
         # Keep the four-second deadline and the single-line display limit independent.
         short = MeteredModel(self.model.model_client_config, fast_model_config(route, max_tokens=512), self.host,

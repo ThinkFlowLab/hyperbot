@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { SteeringPolicy } from "@hyperbot/core";
+import type { AuxiliaryModels } from "@hyperbot/contracts";
+import { agentServices, type SteeringPolicy } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import { AgentStateConflict, InvalidAgentState } from "@hyperbot/persistence/agent-state";
 import type { RuntimeStore } from "@hyperbot/persistence";
@@ -17,21 +18,43 @@ export interface AgentStateChannel {
 export type AgentStateChannelFactory = (steering?: SteeringPolicy) => AgentStateChannel;
 export const agentStateChannelService = pluginService<AgentStateChannelFactory>("agent-state-channel");
 
+const auxiliaryRoutes = pluginService<Readonly<AuxiliaryModels>>("auxiliary-models");
+
+/** Resolve only profile-owned IDs from the active model catalog at startup. */
+export function auxiliaryModelsPlugin(models: AuxiliaryModels): HyperbotPlugin {
+  return {
+    id: auxiliaryRoutes.id, version: "1", requires: [agentServices.models], provides: [auxiliaryRoutes],
+    async activate(host) {
+      const routes: AuxiliaryModels = {};
+      const catalog = host.require(agentServices.models);
+      try {
+        const { models: available } = await catalog.list(AbortSignal.timeout(4000));
+        for (const role of ["replyOpening", "roomRouting", "memoryExtraction", "compactionFallback"] as const) {
+          const id = models[role];
+          if (id && /^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,127}$/.test(id) && available.some(m => m.id === id)) routes[role] = id;
+        }
+      } catch { /* Missing catalog retains the primary routes. */ }
+      host.provide(auxiliaryRoutes, Object.freeze(routes));
+    },
+  };
+}
+
 export const agentStateChannelPlugin: HyperbotPlugin = {
-  id: agentStateChannelService.id, version: "1", provides: [agentStateChannelService], requires: [persistenceServices.store],
+  id: agentStateChannelService.id, version: "1", provides: [agentStateChannelService], requires: [persistenceServices.store], optional: [auxiliaryRoutes],
   activate(host) {
     const store = host.require(persistenceServices.store);
+    const models = host.get(auxiliaryRoutes);
     let channel: AgentStateChannel | undefined;
     host.onDispose(() => channel?.stop());
     host.provide(agentStateChannelService, (steering) => {
       if (channel) throw new Error("The profile already has an Agent Core state channel");
-      return channel = createAgentStateChannel(store, steering);
+      return channel = createAgentStateChannel(store, steering, models);
     });
   },
 };
 
-export function createAgentStateChannel(store: RuntimeStore, steering?: SteeringPolicy): AgentStateChannel {
-  const bridge = new AgentStateBridge(store, () => server.address(), steering);
+export function createAgentStateChannel(store: RuntimeStore, steering?: SteeringPolicy, models?: AuxiliaryModels): AgentStateChannel {
+  const bridge = new AgentStateBridge(store, () => server.address(), steering, models);
   const server = createServer({
     headersTimeout: 5_000, requestTimeout: 10_000, connectionsCheckingInterval: 1_000,
   }, (request, response) => {

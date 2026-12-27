@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { ModelBudgetGrant, SteeringPolicy, ToolScope } from "@hyperbot/core";
-import type { AgentHostGrant, ToolDefinition, WorkerToolCall } from "@hyperbot/contracts";
+import type { AuxiliaryModels, AgentHostGrant, ToolDefinition, WorkerToolCall } from "@hyperbot/contracts";
 import type { PreparedCall } from "@hyperbot/persistence/tool-store";
 import type { ClaimedRun, RuntimeStore } from "@hyperbot/persistence";
 
@@ -25,7 +25,13 @@ export class AgentStateBridge {
 
   private readonly budgets = new Map<string, BudgetTarget>();
 
-  constructor(private store: RuntimeStore, private address: () => AddressInfo | string | null, private steeringPolicy?: SteeringPolicy) {}
+  constructor(private store: RuntimeStore, private address: () => AddressInfo | string | null, private steeringPolicy?: SteeringPolicy,
+              private models?: AuxiliaryModels) {}
+
+  private routes(runId: string) {
+    return this.models && Object.keys(this.models).length && !this.store.hostExecutionRequest?.(runId)
+      ? this.models : undefined;
+  }
 
   ready(): boolean { return this.address() !== null; }
 
@@ -36,7 +42,8 @@ export class AgentStateBridge {
     this.budgets.set(token, target);
     const runId = "claim" in target ? target.claim.id : target.job.runId;
     const modelConnection = this.store.hostModelConnection?.(runId);
-    return { grant: { url: `http://127.0.0.1:${address.port}${agentStateEndpoint}`, token, ...(modelConnection && { modelConnection }) },
+    const auxiliaryModels = this.routes(runId);
+    return { grant: { ...(auxiliaryModels && { auxiliaryModels }), url: `http://127.0.0.1:${address.port}${agentStateEndpoint}`, token, ...(modelConnection && { modelConnection }) },
       close: () => { this.budgets.delete(token); } };
   }
 
@@ -50,7 +57,8 @@ export class AgentStateBridge {
     const token = randomBytes(32).toString("hex");
     this.grants.set(token, { run, prepare, steering, toolSchemas });
     const url = `http://127.0.0.1:${address.port}${agentStateEndpoint}`;
-    const grant = { url, token, executionId: run.leaseId, sessionId: this.store.nativeAgentSessionId(run), principalId,
+    const auxiliaryModels = this.routes(run.id);
+    const grant = { ...(auxiliaryModels && { auxiliaryModels }), url, token, executionId: run.leaseId, sessionId: this.store.nativeAgentSessionId(run), principalId,
       principalName: principal.name, receivedAt,
       ...(run.groupId ? { groupId: run.groupId } : {}) };
     return { grant, close: () => { this.grants.delete(token); } };
@@ -64,7 +72,7 @@ export class AgentStateBridge {
     if (!authorization?.startsWith("Bearer ")) return;
     const token = authorization.slice(7);
     const budget = this.budgets.get(token);
-    if (budget) return this.store.helperBudgetOperation(budget, body);
+    if (budget) return this.store.helperBudgetOperation(budget, body, this.models);
     const grant = this.grants.get(token);
     if (!grant) return;
     const operation: unknown = body && typeof body === "object" ? Reflect.get(body, "operation") : undefined;
@@ -72,6 +80,6 @@ export class AgentStateBridge {
       const scope = this.store.toolScope(grant.run.id);
       if (!grant.steering || steeringRevision(this.steeringPolicy, scope) !== grant.steering) return;
     }
-    return this.store.agentStateOperation(grant.run, body, grant.prepare, !!grant.steering, grant.toolSchemas);
+    return this.store.agentStateOperation(grant.run, body, grant.prepare, !!grant.steering, grant.toolSchemas, this.models);
   }
 }

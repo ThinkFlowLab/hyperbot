@@ -1007,8 +1007,12 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 return
             if isinstance(request, CompactContextRequest):
                 from context_compaction import PROCESSOR, compact_history
+                routes = request.usageHost.auxiliaryModels if request.usageHost else None
+                fallback = routes.compactionFallback if routes else None
+                target = ModelSelection(id=fallback, acceptsImages=False) if fallback else None
                 native = compact_history(request, self.runtime.selected_name(request.model), self.runtime.api_base,
-                                         self.runtime.api_key, capacity=self.runtime.rollover_window(request.model))
+                                         self.runtime.api_key, capacity=self.runtime.rollover_window(request.model),
+                                         fallback_capacity=self.runtime.rollover_window(target) if target else None)
                 # The inner processor limits each batch to 21 seconds.
                 # Keep the overall deadline independent of the call allowance.
                 timeout = 255 if request.layout and request.usageHost and not request.usageHost.modelConnection else 21

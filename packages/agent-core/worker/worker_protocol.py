@@ -116,10 +116,18 @@ class HostModelConnection(ProtocolModel):
     apiKey: str = Field(min_length=1, max_length=2048, repr=False)
 
 
+class AuxiliaryModels(ProtocolModel):
+    replyOpening: ModelId | None = None
+    roomRouting: ModelId | None = None
+    memoryExtraction: ModelId | None = None
+    compactionFallback: ModelId | None = None
+
+
 class ModelBudgetGrant(ProtocolModel):
     url: str = Field(min_length=1, max_length=256)
     token: str = Field(pattern=r"^[a-f0-9]{64}$")
     modelConnection: HostModelConnection | None = None
+    auxiliaryModels: AuxiliaryModels | None = None
 
 
 class HistoryCostReply(RunRequest):
@@ -325,6 +333,7 @@ class AgentHostGrant(ProtocolModel):
     receivedAt: str = Field(min_length=1, max_length=64)
     groupId: str | None = Field(default=None, min_length=1, max_length=64)
     modelConnection: HostModelConnection | None = None
+    auxiliaryModels: AuxiliaryModels | None = None
 
 
 class RunHooks(ProtocolModel):
@@ -545,7 +554,7 @@ class HostRead(ProtocolModel):
 class HostAdmit(ProtocolModel):
     operation: Literal["admit"]
     modelCallId: HostIdentifier
-    auxiliary: Literal["reply_opening", "room_routing"] | None = None
+    auxiliary: Literal["reply_opening", "room_routing", "compaction_fallback"] | None = None
 
 
 class PrefixShape(ProtocolModel):
