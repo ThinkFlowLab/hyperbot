@@ -270,7 +270,29 @@ A semantic provider is optional. The default lexical path can miss paraphrases w
 
 For prior-chat text search, the store selects up to 100 recent literal matches within the authorized history and checks for overflow. The session search plugin ranks only those previews in a request-local SQLite FTS5 index. It favors repeated phrase matches and short excerpts, then surfaces one match per conversation before repeats. Literal substrings remain available even when token boundaries differ or FTS5 is unavailable. Each page rechecks scope. The index is discarded after ranking and requires no embedding model or additional service.
 
-When an owner opts into automatic preference capture, Agent Core checks a bounded set of that Bot's private notes for semantic duplicates and conflicts. A clear conflict can revise one previously auto-captured note in place. The store records the source run and checks the previous version before writing. Notes edited or pinned by a person, shared notes, and notes approved in older versions are protected from automatic revision. New notes and revisions retain the owner's original wording.
+### Incremental consolidation
+
+The capture runner checks each selected statement against up to eight
+candidates in the same scope. Earlier selections from the same turn take
+part before any writes. Agent Core's `MemUpdateChecker` identifies repeats
+and corrections. Invalid or incomplete evidence fails closed. When two
+or more records conflict, a second metered classification must agree on
+every target, including the records to keep. Only original evidence can
+supply the new text.
+
+SQLite checks the version, author, audience, provenance, source order and
+pin state of every target in one transaction. One failed check cancels
+the entire proposed merge. One record retains its ID. Superseded records
+expire immediately, with revisions linked by the correcting run. A
+manual change or pin protects a note from automatic replacement. Room
+ownership permits a different authorized recorder in that room. Private
+capture stays with the original Bot.
+
+This is incremental. Untouched historical duplicates, candidates outside
+the review window and ambiguous corrections may remain. The design draws
+on [Mem0 batch deduplication](https://github.com/mem0ai/mem0/blob/01e71093f862b7a76d83384433f7be3a955da06e/mem0/memory/main.py#L1016)
+and [Hindsight per-facet comparison](https://github.com/vectorize-io/hindsight/blob/fc7ea87f381ddba852e4038da6d8fb1539415ec7/hindsight-api-slim/hindsight_api/engine/consolidation/prompts.py#L139).
+Neither service receives memory data.
 
 When SQLite applies a correction, it keeps the old normalized text fingerprint
 reserved for that Bot. A delayed extraction cannot add the old preference as

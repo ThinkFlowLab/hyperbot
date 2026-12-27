@@ -34,7 +34,7 @@ export const executionPlugin: HyperbotPlugin = {
 export { builtinToolPlugins, createRunTools, executionToolServices, toolsFromPlugins, type DesktopToolFactory, type RunToolOptions } from "./tool-plugins.js";
 
 export { runHooksFromPlugins } from "./run-hooks.js";
-export { idleMemoryCapturePlugin, createMemoryCaptureRunner, memoryCaptureRunnerPlugin, type MemoryCaptureRunner } from "./memory-capture.js";
+export { idleMemoryCapturePlugin, createMemoryCaptureRunner, memoryCaptureRunnerPlugin, retainedMemoryCapturePlugin, type MemoryCaptureRunner } from "./memory-capture.js";
 export { agentStateChannelPlugin, createAgentStateChannel, type AgentStateChannelFactory } from "./agent-channel.js";
 
 export { approvalReviewer } from "./approval-review.js";

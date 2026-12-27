@@ -1241,6 +1241,27 @@ The group profile uses the optional `MemoryRetriever.rankGroup` port to share
 only notes explicitly scoped to the current group across its member Bots.
 Storage, capture controls and revision checks remain with Hyperbot.
 
+### Automatic capture retention
+
+The built-in capture runner keeps new notes indefinitely by default. Set
+`HYPERBOT_CAPTURE_RETENTION_DAYS` to an integer from 1 through 36500 on
+the server, or register `retainedMemoryCapturePlugin(days)` from
+`@hyperbot/execution`. This applies only to newly captured private and
+room notes. The clock starts on insertion. Corrections keep the original
+deadline and merges retain the earliest deadline. Editing or pinning a
+captured note manually before expiry removes its automatic deadline.
+
+Expiry removes notes from active recall, search and normal exports.
+Backups, source messages, revision metadata and anti-replay fingerprints
+can remain. Use explicit deletion for removal of stored note text.
+A repeated identical message does not renew or recreate an expired note.
+
+Custom adapters can set `supportsCaptureMerge` to accept atomic
+`replace` and `retire` targets, and `supportsCaptureExpiry` to enforce
+`expiresAt`. The built-in runner skips multi-record merges without the
+first capability and refuses to start configured retention without the
+second. Both depend on `reconcileCapturedMemories`.
+
 ### Incremental idle memory capture
 
 A host can replace the default memory capture runner with

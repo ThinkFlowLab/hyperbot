@@ -22,7 +22,13 @@ export function idleMemoryCapturePlugin(idleMs = 60_000): HyperbotPlugin {
   return runnerPlugin(idleMs);
 }
 
-function runnerPlugin(idleMs: number): HyperbotPlugin {
+/** Fixed retention from first capture. Manual and imported notes are outside this policy. */
+export function retainedMemoryCapturePlugin(days: number): HyperbotPlugin {
+  if (!Number.isSafeInteger(days) || days < 1 || days > 36500) throw new RangeError("Invalid memory retention in days");
+  return runnerPlugin(0, days * 86_400_000);
+}
+
+function runnerPlugin(idleMs: number, retentionMs?: number): HyperbotPlugin {
   return {
     id: memoryCaptureRunnerService.id, version: "1", provides: [memoryCaptureRunnerService],
     requires: [persistenceServices.store, persistenceServices.memories], optional: [agentServices.memoryCapture, agentStateChannelService],
@@ -35,14 +41,14 @@ function runnerPlugin(idleMs: number): HyperbotPlugin {
       host.onDispose(() => runner?.stop());
       host.provide(memoryCaptureRunnerService, (options) => {
         if (runner) throw new Error("The profile already has a Bot memory capture runner");
-        return runner = createMemoryCaptureRunner(store, memories, capture, idleMs)(options);
+        return runner = createMemoryCaptureRunner(store, memories, capture, idleMs, retentionMs)(options);
       });
     },
   };
 }
 
-export function createMemoryCaptureRunner(store: RuntimeStore, memories: MemoryStore, capture: MemoryCapture, idleMs = 0): MemoryCaptureRunner {
-  return (options) => new MemoryCaptureQueue(store, memories, capture, options, idleMs);
+export function createMemoryCaptureRunner(store: RuntimeStore, memories: MemoryStore, capture: MemoryCapture, idleMs = 0, retentionMs?: number): MemoryCaptureRunner {
+  return (options) => new MemoryCaptureQueue(store, memories, capture, options, idleMs, retentionMs);
 }
 
 class MemoryCaptureQueue implements BackgroundRunner {
@@ -50,12 +56,16 @@ class MemoryCaptureQueue implements BackgroundRunner {
   private readonly shutdown = new AbortController();
 
   constructor(private store: RuntimeStore, private memories: MemoryStore, private capture: MemoryCapture,
-              private options: Parameters<MemoryCaptureRunner>[0], private idleMs: number) {
+              private options: Parameters<MemoryCaptureRunner>[0], private idleMs: number, private retentionMs?: number) {
     if (!isContextStrategy(capture) || typeof capture.extract !== "function" || !memories.captureMemories) {
       throw new Error("Memory capture requires a versioned extractor and an idempotent memory adapter");
     }
     if (capture.extractGroup && !capture.reviewGroup) {
       throw new Error("Group capture requires scoped review and reconciliation");
+    }
+    if (retentionMs !== undefined && (!capture.review || !memories.reconcileCapturedMemories || !memories.supportsCaptureExpiry
+      || !Number.isSafeInteger(retentionMs) || retentionMs < 1 || retentionMs > 36500 * 86_400_000)) {
+      throw new Error("Capture retention requires a valid interval and an expiry-aware memory adapter");
     }
     store.configureMemoryCapture(capture, !!capture.extractGroup && !!memories.reconcileCapturedMemories);
   }
@@ -148,24 +158,40 @@ class MemoryCaptureQueue implements BackgroundRunner {
                 if (shared.some(note => note.text === text)) continue;
                 const own = this.memories.recallCandidates?.(source.botId, text, 4, visibility, groupId)
                   ?? this.memories.listMemories(source.botId, 8, visibility);
+                // Treat earlier selections as candidates, without assigning fake IDs.
+                // Hide old values already superseded by those staged changes.
+                const staged = changes.flatMap(c => c.replace ? [c.replace, ...(c.retire ?? [])] : []);
                 const notes = [...new Map([...shared, ...own].map(note => [note.id, note])).values()]
                   .filter(note => (note.botId === source.botId || (room && note.createdFrom.ownership === "group"
                     && note.createdFrom.userId === source.userId)) && note.visibility === visibility
                     && note.createdFrom.groupId === groupId && inMemoryScope(note, groupId, this.store.scopedGroupMemory) && !note.createdFrom.fact
-                    && note.text.length <= 400 && safeMemoryReviewText(note.text)).slice(0, 8);
-                if (!notes.length) {
-                  changes.push({ text, tags: tags.get(text) });
-                  continue;
-                }
-                const result = await withDeadline(review(text, notes.map((note) => note.text), signal, model, budget?.grant), signal);
+                    && !staged.some(target => target.id === note.id)
+                    && note.text.length <= 400 && safeMemoryReviewText(note.text)).slice(0, 8 - changes.length);
+                const candidates = [...changes, ...notes];
+                const result = candidates.length
+                  ? await withDeadline(review(text, candidates.map(note => note.text), signal, model, budget?.grant), signal)
+                  : { kind: "add" as const };
                 if (result.kind === "add") changes.push({ text, tags: tags.get(text) });
                 if (result.kind === "replace") {
-                  const candidate = notes[result.index];
-                  if (!candidate) throw new Error("Invalid memory review target");
-                  changes.push({ text, tags: tags.get(text), replace: { id: candidate.id, version: candidate.version } });
+                  const indices = [result.index, ...(result.also ?? [])];
+                  if (new Set(indices).size !== indices.length || indices.some(i => !Number.isInteger(i) || !candidates[i]))
+                    throw new Error("Invalid memory review target");
+                  const targets = indices.flatMap(i => {
+                    const row = candidates[i];
+                    if ("id" in row) return [{ id: row.id, version: row.version }];
+                    return row.replace ? [row.replace, ...(row.retire ?? [])] : [];
+                  });
+                  if (targets.length > 8 || (targets.length > 1 && !this.memories.supportsCaptureMerge)) continue;
+                  for (const i of indices.sort((a, b) => b - a)) if (i < changes.length) changes.splice(i, 1);
+                  const [replace, ...retire] = targets;
+                  changes.push({ text, tags: tags.get(text), ...(replace && { replace }), ...(retire.length && { retire }) });
                 }
               }
               signal.throwIfAborted();
+              if (this.retentionMs) {
+                const expiresAt = new Date(Date.now() + this.retentionMs).toISOString();
+                for (const item of changes) if (!item.replace) item.expiresAt = expiresAt;
+              }
               if (changes.length && mayWrite()) this.memories.reconcileCapturedMemories(source.botId, changes, provenance);
             } else if (!groupId) {
               signal.throwIfAborted();

@@ -3377,6 +3377,16 @@
           ],
           "default": null,
           "title": "Index"
+        },
+        "also": {
+          "items": {
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 7,
+          "title": "Also",
+          "type": "array"
         }
       },
       "required": [
