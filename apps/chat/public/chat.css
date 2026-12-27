@@ -991,6 +991,7 @@ dialog.apps-dialog .sheet-heading h2 { flex: 1; min-width: 0; }
 pre, code, kbd, samp { text-autospace: no-autospace; text-spacing-trim: space-all; }
 .badge, time, [role="timer"] { font-variant-numeric: tabular-nums; }
 .message-text.markdown { white-space: normal; }
+.message-text.markdown[data-plain-preview] { white-space: pre-wrap; }
 .line.answer .message-text.markdown:has(.md-table-wrap, .md-code-block, .md-equation) { width: 100%; }
 .md-equation { display: block; max-width: 100%; margin: .85em 0; overflow-x: auto; padding: .2em 0; }
 .md-equation .katex { display: block; width: max-content; min-width: 100%; }

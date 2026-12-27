@@ -197,6 +197,7 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
     const preview = page.locator("#chat-log .turn").nth(1).locator("[data-stream-output]");
     assert.ok(await preview.isVisible(), "the streamed reply disappeared before the final snapshot arrived");
     assert.match(await preview.textContent(), /Chunk 1 /);
+    assert.equal(await preview.locator("strong").first().textContent(), "bold");
   } finally { release.resolve(); }
   await page.locator("#chat-log .turn").nth(1).locator(".message-text.markdown:not([data-stream-output])").filter({ hasText: "Chunk 40 with bold text." }).waitFor();
   await page.waitForTimeout(150);
@@ -574,4 +575,74 @@ test("initial load defers /shared/desktop.js, preloads critical modules, throttl
   assert.equal(inboxCheck.preserved, true, "expected #nav-items DOM nodes to be preserved across inbox count updates");
   assert.equal(inboxCheck.badge, "1", "expected #nav-utilities inbox badge to update to 1");
   assert.equal(inboxCheck.cachedConv, true, "expected last conversation hint to be stored in sessionStorage");
+});
+
+test("long private previews append literal text and render Markdown on completion", { timeout: 30_000 }, async t => {
+  const token = "long-stream-test", accessKey = "long-stream-key";
+  const first = "**Report**\n\n" + "evidence ".repeat(1400) + "\n<em>literal</em>";
+  const next = "\n\n**Conclusion**";
+  const append = Promise.withResolvers(), finish = Promise.withResolvers();
+  const store = new Store(":memory:");
+  const base = createApi({
+    store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(), logger: false,
+    runtime: {
+      async execute({ runId }, target) {
+        target.onOutput(first);
+        await append.promise;
+        target.onOutput(next);
+        await finish.promise;
+        return { protocol: 1, runId, output: first + next };
+      },
+    },
+  });
+  const baseUrl = await base.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => base.close());
+  const sdk = new HyperbotClient(baseUrl, token);
+  const bot = await sdk.createBot("Writer", "Write reports.");
+  await sdk.createConversation(bot.id);
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  const website = await chat.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  try {
+    await page.goto(website);
+    await page.getByLabel("Access key").fill(accessKey);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.locator("#message-text").fill("Write a report");
+    await page.locator("#send-message").click();
+    const preview = page.locator("[data-stream-output]").filter({ hasText: "literal" });
+    await preview.waitFor();
+    assert.equal(await preview.evaluate(el => el.firstChild.nodeType), 3);
+    // A concurrent history snapshot can remount the turn. Test one synchronous
+    // renderer update on a detached copy, then check the full stream separately.
+    const reuse = await preview.evaluate(async (el, suffix) => {
+      const { updateStreamPreview } = await import("/markdown.js");
+      const copy = el.cloneNode(true);
+      const original = copy.firstChild;
+      const extended = copy.textContent + suffix;
+      updateStreamPreview(copy, extended, true);
+      const appended = copy.firstChild === original && copy.childNodes.length === 1 && copy.textContent === extended;
+      const replacement = "replacement <em>text</em>".repeat(600);
+      updateStreamPreview(copy, replacement, true);
+      const replaced = copy.textContent === replacement && !copy.querySelector("em");
+      updateStreamPreview(copy, "**short**", true);
+      return { appended, replaced, short: !copy.hasAttribute("data-plain-preview") && !!copy.querySelector("strong") };
+    }, next);
+    assert.deepEqual(reuse, { appended: true, replaced: true, short: true });
+    append.resolve();
+    await preview.filter({ hasText: "Conclusion" }).waitFor();
+    assert.equal(await preview.evaluate(el => el.childNodes.length), 1);
+    assert.equal(await preview.textContent(), first + next);
+    finish.resolve();
+    const final = page.locator(".line.answer .message-text.markdown:not([data-stream-output])");
+    await final.locator("strong").filter({ hasText: "Conclusion" }).waitFor();
+    assert.equal(await final.locator("em").count(), 0);
+    assert.deepEqual(await final.locator("strong").allTextContents(), ["Report", "Conclusion"]);
+  } finally {
+    append.resolve();
+    finish.resolve();
+  }
 });

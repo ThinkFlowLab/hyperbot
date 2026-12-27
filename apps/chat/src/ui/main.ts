@@ -8,7 +8,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, exp
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { navIcon } from "./navigation.js";
 import { preferences, sendsMessage } from "./preferences.js";
-import { renderMarkdown } from "./markdown.js";
+import { renderMarkdown, renderStreamPreview, updateStreamPreview } from "./markdown.js";
 import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import type { automations } from "./automation-settings.js";
@@ -2222,7 +2222,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
 function outputPreview(run: Run, botName?: string) {
   return `<div data-stream-preview="${h(run.id)}"${run.outputPreview ? "" : " hidden"}>
     ${botName ? `<div class="byline">${h(botName)}</div>` : ""}
-    <div class="message-text markdown" data-stream-output>${renderMarkdown(run.outputPreview ?? "")}</div></div>`;
+    ${renderStreamPreview(run.outputPreview ?? "", botName !== undefined)}</div>`;
 }
 
 const STREAM_PREVIEW_MIN_INTERVAL_MS = 40;
@@ -2256,7 +2256,7 @@ function flushOutputPreviews(current: Thread) {
     for (const preview of previews) {
       const text = preview.querySelector<HTMLElement>("[data-stream-output]");
       if (text) {
-        text.innerHTML = renderMarkdown(run.outputPreview ?? "");
+        updateStreamPreview(text, raw, current.kind === "bot");
         if (current.kind === "group") highlightMentions(text, current.members);
       }
       const nextHidden = !raw;
@@ -2286,7 +2286,7 @@ function updateOutputPreview(current: Thread, run: Run) {
   }
   if (current.previewFrame !== undefined || current.previewTimer !== undefined) return;
   const elapsed = performance.now() - current.lastPreviewFlush;
-  // Long previews parse the growing Markdown document on every flush.
+  // Limit layout work for large previews even when rendering plain text.
   const interval = (run.outputPreview?.length ?? 0) > 6000 ? 100 : STREAM_PREVIEW_MIN_INTERVAL_MS;
   const scheduleFrame = () => {
     current.previewFrame = requestAnimationFrame(() => {

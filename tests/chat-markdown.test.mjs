@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { renderMarkdown, safeHref } from "../apps/chat/src/ui/markdown.ts";
+import { renderMarkdown, renderStreamPreview, safeHref } from "../apps/chat/src/ui/markdown.ts";
 
 const LINK = 'target="_blank" rel="noopener noreferrer"';
 
@@ -120,9 +120,22 @@ test("Chat serves the Markdown renderer and renders pending and streaming replie
   const server = await readFile(new URL("../apps/chat/src/server.ts", import.meta.url), "utf8");
   assert.match(server, /"\/markdown\.js": \[new URL\("\.\/ui\/markdown\.js"/);
   assert.match(main, /data-pending-reply>\$\{renderMarkdown\(run\.output\)\}/);
-  assert.match(main, /data-stream-output>\$\{renderMarkdown\(run\.outputPreview \?\? ""\)\}/);
-  assert.match(main, /text\.innerHTML = renderMarkdown\(run\.outputPreview \?\? ""\)/);
-  // Persisted content is checked in Chromium by markdown.test.mjs and message-actions.test.mjs.
+  assert.match(main, /renderStreamPreview\(run\.outputPreview/);
+  assert.match(main, /updateStreamPreview\(text, raw,/);
+});
+
+test("only long private stream previews switch from Markdown to escaped text", () => {
+  const short = "**bold** <em>literal</em>".padEnd(12_000, "a");
+  for (const [raw, privateChat] of [[short, true], [short + "b", false]]) {
+    const html = renderStreamPreview(raw, privateChat);
+    assert.match(html, /data-stream-output>/);
+    assert.ok(html.includes(renderMarkdown(raw)));
+    assert.match(html, /<strong>bold<\/strong>/);
+  }
+  const long = renderStreamPreview(short + "b", true);
+  assert.match(long, /data-stream-output data-plain-preview>/);
+  assert.ok(long.includes("**bold** &lt;em&gt;literal&lt;/em&gt;"));
+  assert.doesNotMatch(long, /<em>|<strong>/);
 });
 
 test("streamed bare URLs stay plain text until the host arrives", () => {
