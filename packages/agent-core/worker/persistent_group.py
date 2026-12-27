@@ -63,7 +63,7 @@ class HostGroupChat:
         }}})
 
     async def snapshot(self, *, deliveries=False):
-        data = await self.host.call("group", includeDeliveries=True) if deliveries else await self.host.call("group")
+        data = await self.host.call("group", includeDeliveries=True, includeProjectRefs=True) if deliveries else await self.host.call("group")
         if data["groupId"] != self.group_id:
             raise ValueError("Group context does not match the active execution")
         return data
@@ -293,4 +293,11 @@ def with_team_deliveries(request, snapshot, query):
                     if m["id"] in projects else {})} for m in snapshot["messages"]
                 if m["id"] in delivered and m["authorKind"] == "bot" and m["authorId"] != request.bot.id]
     data = {"current_request": request.input} if query == request.input else json.loads(query)
-    return json.dumps({**data, "deliveries": receipts[-6:]}, ensure_ascii=False)
+    recent = receipts[-6:]
+    visible = {r.get("resume_from") for r in recent}
+    # Send older metadata first. The most recent visible delivery stays last.
+    earlier = [{"bot_id": ref["botId"], "teammate": ref["name"],
+                "project": ref["project"], "resume_from": ref["messageId"]}
+               for ref in reversed(snapshot.get("projectRefs", ()))
+               if ref["messageId"] not in visible and ref["botId"] != request.bot.id]
+    return json.dumps({**data, "deliveries": earlier + recent}, ensure_ascii=False)

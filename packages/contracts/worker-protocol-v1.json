@@ -1240,6 +1240,11 @@
           "default": false,
           "title": "Includedeliveries",
           "type": "boolean"
+        },
+        "includeProjectRefs": {
+          "default": false,
+          "title": "Includeprojectrefs",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1251,6 +1256,14 @@
     "HostGroupContext": {
       "additionalProperties": false,
       "properties": {
+        "projectRefs": {
+          "items": {
+            "$ref": "#/$defs/HostProjectRef"
+          },
+          "maxItems": 16,
+          "title": "Projectrefs",
+          "type": "array"
+        },
         "deliveryProjects": {
           "maxProperties": 32,
           "patternProperties": {
@@ -2085,6 +2098,41 @@
         "payload"
       ],
       "title": "HostProgressEvent",
+      "type": "object"
+    },
+    "HostProjectRef": {
+      "additionalProperties": false,
+      "properties": {
+        "botId": {
+          "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
+          "title": "Botid",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "messageId": {
+          "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
+          "title": "Messageid",
+          "type": "string"
+        },
+        "project": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Project",
+          "type": "string"
+        }
+      },
+      "required": [
+        "botId",
+        "name",
+        "messageId",
+        "project"
+      ],
+      "title": "HostProjectRef",
       "type": "object"
     },
     "HostRead": {

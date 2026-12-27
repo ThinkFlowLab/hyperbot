@@ -579,6 +579,7 @@ class HostSelectSpeakers(ProtocolModel):
 class HostGroup(ProtocolModel):
     operation: Literal["group"]
     includeDeliveries: bool = False
+    includeProjectRefs: bool = False
 
 
 class HostToolImage(ProtocolModel):
@@ -691,7 +692,15 @@ class HostOpenFloor(ProtocolModel):
     text: str = Field(min_length=1, max_length=8000)
 
 
+class HostProjectRef(ProtocolModel):
+    botId: HostIdentifier
+    name: str = Field(min_length=1, max_length=100)
+    messageId: HostIdentifier
+    project: str = Field(min_length=1, max_length=100)
+
+
 class HostGroupContext(ProtocolModel):
+    projectRefs: list[HostProjectRef] = Field(default_factory=list, max_length=16)
     deliveryProjects: dict[HostIdentifier, Annotated[str, Field(max_length=100)]] = Field(default_factory=dict, max_length=32)
     deliveredMessageIds: list[HostIdentifier] = Field(default_factory=list, max_length=32)
     openFloor: HostOpenFloor | None = None

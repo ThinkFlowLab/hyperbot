@@ -117,7 +117,7 @@ export class HandoffTools implements ScopedToolProvider {
             resume_from: { type: "string", minLength: 1, maxLength: 160,
               description: "For revisions copy resume_from and project from the matching public delivery in the request or the selected Bot's roster deliveries. Use that Bot's ID. Omit for new work." },
             project: { type: "string", minLength: 1, maxLength: 100, pattern: "\\S",
-            description: "For follow-ups keep the verified project and resume_from together even if requirements changed. Choose a new concise label only for new work. No secrets, IDs or user text. Only summarize this project." } }),
+            description: "For follow-ups keep the verified project and resume_from together even if requirements changed. Choose a new concise label only for new work. Keep a short public project name supplied by the user verbatim. Otherwise summarize the project. Exclude secrets, internal IDs and request bodies." } }),
           instruction: { type: "string", minLength: 1, maxLength: 4_000, pattern: "\\S" },
           summary: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S" },
           artifact_ids: { type: "array", maxItems: 8, uniqueItems: true, items: artifactId },

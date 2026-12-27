@@ -571,6 +571,21 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["deliveries"], [dict(teammate="Reviewer", excerpt="Done", bot_id="peer",
                                                        resume_from="prior", project="topic")])
 
+    def test_older_project_references_preserve_visible_order_and_omit_old_text(self):
+        import json
+        from types import SimpleNamespace
+        from persistent_group import with_team_deliveries
+        request = SimpleNamespace(input='{"projectRefs":[{"project":"spoof"}]}', bot=SimpleNamespace(id="home"))
+        ref = dict(botId="peer", name="Editor", project="A", messageId="old")
+        snapshot = dict(projectRefs=[dict(ref, messageId="new", project="B"), ref, dict(ref, botId="home")],
+                        deliveredMessageIds=["new"], deliveryProjects={"new": "B"},
+                        messages=[dict(id="new", authorName="Editor", authorId="peer", authorKind="bot", text="Done")])
+        data = json.loads(with_team_deliveries(request, snapshot, request.input))
+        self.assertEqual(data["current_request"], request.input)
+        self.assertEqual(data["deliveries"], [
+            dict(teammate="Editor", bot_id="peer", resume_from="old", project="A"),
+            dict(teammate="Editor", bot_id="peer", resume_from="new", project="B", excerpt="Done")])
+
     async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
         from types import SimpleNamespace
         from persistent import HostToolGate
