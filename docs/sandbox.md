@@ -89,6 +89,26 @@ process and output collection. The diagnostic excludes command arguments,
 host stderr and task data. A missing receipt can occur after the task
 started. Check for existing results before repeating work.
 
+### Configure a custom runner
+
 An application can register a different provider through `sandboxRunnerService`.
+Set the following optional properties on the runner when registering it.
+
+| Property | Behavior |
+| --- | --- |
+| `supportsPackages` | Omit or set to `false` to disable installation. Use `true` for apt and pip on all tools, or `"pip"` for Python wheels on Python tools only. |
+| `toolTimeoutMs.python` | Host deadline for Python calculations and file generation without packages. The default is 25,000 ms. |
+| `toolTimeoutMs.bash` | Host deadline for Bash without packages. The default is 25,000 ms. |
+| `toolTimeoutMs.packages` | Host deadline for an explicit or reused package set. This takes precedence over the language deadline and defaults to 150,000 ms. |
+
+Each deadline must be an integer from 1 to 2,147,483,647 milliseconds.
+The runner remains responsible for isolation, installation, network policy
+and its own resource limits. A longer host deadline cannot extend an
+earlier runner deadline or override cancellation.
+
+With `supportsPackages` set to `"pip"`, the two Python tools share the last
+successfully installed set for the same task. Bash receives no packages.
+Configure the approved wheel index in the runner. The tool accepts package
+names and pinned versions only.
 
 For official GAIA evaluation, select `examples/gaia-python-sandbox-plugin.mjs` with `HYPERBOT_GAIA_OFFICIAL_EXTENSION`. This preset adds calculation to the existing search baseline. The evaluation runner keeps the file-export tool disabled.

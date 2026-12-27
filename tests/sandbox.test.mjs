@@ -475,3 +475,67 @@ test("a real sandbox returns a large private photo and reports the decoded limit
   assert.equal(receipt.limit_bytes, 8*1024*1024);
   assert(receipt.size_bytes > receipt.limit_bytes);
 });
+
+test("pip-only runners keep package reuse on Python calls and expose per-tool deadlines", async t => {
+  const scope = { runId: "run", signal: t.signal };
+  const calls = [], receipts = [];
+  const host = await activatePlugins([
+    storageWithHistory(id => id === scope.runId ? receipts : []),
+    { id: "pip-only", version: "1", provides: [sandboxRunnerService], activate(host) {
+      host.provide(sandboxRunnerService, {
+        id: "pip-only", supportsBash: true, supportsPackages: "pip",
+        toolTimeoutMs: { python: 60_000, bash: 48_000, packages: 120_000 },
+        async run(request) {
+          calls.push(request);
+          return { status: request.code === "slow" ? "timed_out" : "completed", exitCode: 0, stdout: "", stderr: "" };
+        },
+      });
+    } },
+    sandboxToolsPlugin({ defaultReadTools: true }),
+  ]);
+  t.after(() => host.close());
+  const [{ value: scoped }] = host.collect(toolServices.scoped);
+  const [{ value: files }] = host.collect(toolServices.registered);
+  const [python, bash] = scoped.definitions(scope);
+  const [file] = files.definitions();
+  for (const tool of [python.definition, file]) {
+    assert.deepEqual(Object.keys(tool.parameters.properties.packages.properties), ["pip"]);
+    assert.doesNotMatch(tool.parameters.properties.packages.description, /apt|Debian/);
+  }
+  assert.equal(bash.definition.parameters.properties.packages, undefined);
+  const timeout = (tool, args = {}, id = scope.runId) => scoped.timeoutMs(tool.definition.name, args, id);
+  const packages = { pip: ["six==1.17.0"] };
+  assert.equal(timeout(python), 60_000);
+  assert.equal(timeout(python, { packages }), 120_000);
+  assert.equal(timeout(bash), 48_000);
+  for (const [offer, requested] of [[python, { apt: ["tree"] }], [python, { apt: [] }], [bash, packages]]) {
+    const reply = await scoped.execute(offer, { code: "ok", packages: requested }, scope);
+    assert.equal(JSON.parse(reply.content).status, "invalid_packages");
+  }
+  assert.equal(calls.length, 0);
+  const slow = await scoped.execute(python, { code: "slow", packages }, scope);
+  assert.equal(JSON.parse(slow.content).installedPackages, undefined);
+  const ok = await scoped.execute(python, { code: "ok", packages }, scope);
+  receipts.push(ok.content);
+  assert.equal(timeout(python), 120_000);
+  assert.equal(timeout(python, {}, "other"), 60_000);
+  assert.equal(timeout(bash), 48_000);
+  assert.equal(files.timeoutMs(file.name, {}, scope.runId), 120_000);
+  await scoped.execute(bash, { code: "ok" }, scope);
+  assert.equal(calls.at(-1).packages, undefined);
+  await files.execute(file.name, { code: "ok", filename: "result.txt" }, scope);
+  assert.deepEqual(calls.at(-1).packages, { apt: [], ...packages });
+  receipts.unshift(JSON.stringify({ status: "timed_out", installedPackages: { pip: ["slow"] } }));
+  receipts.unshift(JSON.stringify({ installedPackages: { apt: ["tree"], pip: ["other"] } }));
+  await scoped.execute(python, { code: "ok" }, scope);
+  assert.deepEqual(calls.at(-1).packages, { apt: [], ...packages });
+});
+
+test("sandbox rejects invalid tool deadlines before accepting tasks", async t => {
+  for (const python of [0, -1, 0.1, Infinity, 2 ** 31]) {
+    await assert.rejects(provider(t, {
+      id: "invalid-timeout", version: "1", provides: [sandboxRunnerService],
+      activate(host) { host.provide(sandboxRunnerService, { id: "invalid-timeout", toolTimeoutMs: { python } }); },
+    }), /timeout/i);
+  }
+});
