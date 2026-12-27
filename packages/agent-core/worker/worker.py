@@ -85,6 +85,13 @@ class StepOutput:
             self.length += len(piece)
             self.updated.set()
 
+    def supersede(self):
+        # Preserve offsets for attached and reconnecting readers. No buffered
+        # bytes or partial visibility markers may cross into the new reply.
+        self.parts[:] = [("", False)] * len(self.parts)
+        self.visible = VisibleReply()
+        self.length = 0
+
     def opening(self, text: str):
         text = visible_text(text)
         if text and not self.parts:

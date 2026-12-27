@@ -221,9 +221,12 @@ test("a host restart resumes a parked parent once after interrupted child work",
 
 test("specialist controls list, steer and interrupt within one parent", { timeout: 36_000 }, async t => {
   const block = Promise.withResolvers();
+  const revised = Promise.withResolvers();
   const { client } = await nativeProduct(t, async body => {
-    const { context, call, results } = modelTurn(body);
-    if (context.current_request.includes("private research")) {
+    const { contextTurns, call, results } = modelTurn(body);
+    // The most recent user message can now be an update to the specialist.
+    if (contextTurns.some(turn => turn.current_request.includes("private research"))) {
+      if (contextTurns.some(turn => turn.current_request.includes("Only check public documentation."))) revised.resolve();
       await block.promise;
       return answer("Late finding");
     }
@@ -236,6 +239,7 @@ test("specialist controls list, steer and interrupt within one parent", { timeou
     }
     if (results.length === 3) {
       assert.doesNotMatch(results[2].content, /error|unavailable|denied/);
+      await revised.promise;
       return call("d", "interrupt_agent", { name });
     }
     if (results.length === 4) return call("e", "wait_agent", { name });
@@ -249,7 +253,7 @@ test("specialist controls list, steer and interrupt within one parent", { timeou
     const final = await client.waitForRun(run.id, undefined, AbortSignal.timeout(20_000));
     assert.equal(final.output, "Research stopped", JSON.stringify(final));
     assert.equal((await client.listSubagents(run.id))[0].state, "cancelled");
-  } finally { block.resolve(); }
+  } finally { block.resolve(); revised.resolve(); }
 });
 
 test("spawn_agent passes only selected current outputs and authorized inputs to a real specialist", { timeout: 60000 }, async t => {

@@ -34,6 +34,7 @@ export class RunSteeringStore {
     if ((count?.count ?? 0) >= 8) return "steering_limit";
     const row: RecordFields = { id: randomUUID(), runId: run.id, attempt, text, createdAt: new Date().toISOString(), offeredAt: null, receivedAt: null };
     this.db.prepare("INSERT INTO run_steering VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)").run(row.id, run.id, attempt, key, text, row.createdAt);
+    this.db.eventChanged(`steering:${run.id}`);
     return { receipt: this.receipt(row, run), replayed: false };
   }
 

@@ -1843,6 +1843,18 @@
     "valid": true
   },
   {
+    "name": "wait for another instruction during generation",
+    "schema": "HostRequest",
+    "value": { "operation": "steeringPull", "afterCount": 0 },
+    "valid": true
+  },
+  {
+    "name": "cannot wait beyond the last steering slot",
+    "schema": "HostRequest",
+    "value": { "operation": "steeringPull", "afterCount": 8 },
+    "valid": false
+  },
+  {
     "name": "acknowledge a steering receipt",
     "schema": "HostRequest",
     "value": {

@@ -143,7 +143,7 @@ Generate an idempotency key once per user action and persist it before submittin
 
 Chat uses **Send follow-up** or Enter to queue a separate turn for the same Bot. Use `postMessage` with `steerIfActive: false` for that behavior. **Remove from queue** calls `cancelRun(run.id, run.attempt, { onlyIfQueued: true })`. **Edit queued message** withdraws it and restores the draft for resubmission. Cancelled runs remain in history.
 
-For **Steer**, pass `steerIfActive: true` on a text message. The service checks the active conversation, eligibility, grants, quotes and attachments. A returned steering receipt belongs to the original run. If the response contains new runs, track those IDs instead. A `pending` receipt records submission; query `runSteering(run.id)` to check subsequent receipt by the Worker.
+For **Steer**, pass `steerIfActive: true` on a text message. The service checks the active conversation, eligibility, grants, quotes and attachments. A returned steering receipt belongs to the original run. When steering interrupts a model request, keep observing that run. Clear the previous preview on a `run.output_changed` event with a null delta and render the revised reply as it arrives. If the response contains new runs, track those IDs instead. A `pending` receipt records submission; query `runSteering(run.id)` to check subsequent receipt by the Worker.
 
 ## Stream progress, reconnect and finish
 

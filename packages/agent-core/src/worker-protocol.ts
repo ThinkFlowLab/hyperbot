@@ -45,7 +45,7 @@ export type AgentHostRequest =
   | { operation: "selectSpeakers"; names: string[] }
   | { operation: "toolImage"; digest: string }
   | { operation: "toolSchemas"; names: string[] }
-  | { operation: "steeringPull" }
+  | { operation: "steeringPull"; afterCount?: number | null }
   | { operation: "steeringOffer"; ids: string[] }
   | { operation: "steeringAck"; ids: string[] }
   | AgentHostWindowRequest;

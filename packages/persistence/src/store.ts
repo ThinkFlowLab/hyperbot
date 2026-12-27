@@ -4203,7 +4203,10 @@ export class Store implements MemoryStore {
   }
 
   private offerSteering(run: Run, leaseId: string, ids: string[]): null {
-    if (this.steering.offer(run, ids)) this.supersededPreviews.set(run.id, leaseId);
+    if (this.steering.offer(run, ids)) {
+      this.clearRunOutput(run.id);
+      this.supersededPreviews.set(run.id, leaseId);
+    }
     return null;
   }
 

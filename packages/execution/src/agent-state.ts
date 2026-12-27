@@ -68,6 +68,18 @@ export class AgentStateBridge {
     return !!authorization?.startsWith("Bearer ") && this.grants.has(authorization.slice(7));
   }
 
+  // Instructions are append-only for the attempt. Subscribe synchronously after
+  // the first authorized read, then recheck the lease and policy on every wake.
+  async waitForSteering(authorization: string | undefined, body: unknown, signal: AbortSignal): Promise<unknown> {
+    const current = this.apply(authorization, body);
+    if (!authorization || !Array.isArray(current) || !body || typeof body !== "object"
+        || Reflect.get(body, "operation") !== "steeringPull" || Reflect.get(body, "afterCount") !== current.length) return current;
+    const grant = this.grants.get(authorization.slice(7));
+    if (!grant) return;
+    await this.store.eventUpdates.wait(`steering:${grant.run.id}`, signal, 2000, { unref: true });
+    return signal.aborted ? undefined : this.apply(authorization, body);
+  }
+
   apply(authorization: string | undefined, body: unknown): unknown {
     if (!authorization?.startsWith("Bearer ")) return;
     const token = authorization.slice(7);

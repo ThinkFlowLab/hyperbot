@@ -729,6 +729,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
     async with host_client(grant) as http:
         host = HostPorts(http, grant.url, spec)
         host.auxiliary_models = grant.auxiliaryModels if not grant.modelConnection else None
+        host.steerable = bool(request.steeringRevision)
         window = HostWindowStore(host, request.runId)
         group = HostGroupChat(host, grant.groupId) if grant.groupId else None
         results = {}
@@ -757,7 +758,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             execution=execution,
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),
             ports=PersistentPorts(commit=host, budget=host, window_backend=window, group_chat=group),
-            extras={CACHE_USAGE: prefix, HOST_GATE: (results, window, accepts_images, read_tool_names(request)), RUN_STEERING: (host, request.input),
+            extras={CACHE_USAGE: prefix, HOST_GATE: (results, window, accepts_images, read_tool_names(request)), RUN_STEERING: (host, request.input, progress),
                     # Presentation is runtime-only. Keep published rail parameters
                     # stable so existing tool approvals can still resume.
                     DISCOVERY_RAIL: {

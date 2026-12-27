@@ -111,7 +111,17 @@ async function receive(bridge: AgentStateBridge, request: IncomingMessage, respo
   let body: unknown;
   try { body = JSON.parse(Buffer.concat(chunks, size).toString("utf8")); }
   catch { throw new InvalidAgentState(); }
-  const value = bridge.apply(request.headers.authorization, body);
+  const authorization = request.headers.authorization;
+  let value: unknown;
+  if (body && typeof body === "object" && Reflect.get(body, "operation") === "steeringPull" && "afterCount" in body) {
+    const controller = new AbortController();
+    const close = () => controller.abort();
+    response.once("close", close);
+    try {
+      value = await bridge.waitForSteering(authorization, body, controller.signal);
+      if (response.destroyed) return;
+    } finally { response.off("close", close); }
+  } else value = bridge.apply(authorization, body);
   if (value === undefined) return send(response, 401, { error: "invalid_execution_grant" });
   send(response, 200, { value });
 }
