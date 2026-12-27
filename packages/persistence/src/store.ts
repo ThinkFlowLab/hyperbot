@@ -2567,6 +2567,15 @@ export class Store implements MemoryStore {
       const prior = this.db.get<{ id: string }>(`SELECT id FROM runs WHERE parent_run_id = ?
         AND conversation_id IS NOT NULL AND group_id IS NULL`, root.id);
       if (prior) return finish({ error: "already_sent", receipt: prior.id });
+      // A rejected public continuation must not silently open a private chat.
+      // Check the durable turn, including retries and calls in the same batch.
+      if (sender.groupId && this.db.get("SELECT 1 FROM tool_calls WHERE run_id = ? AND name = 'delegate' LIMIT 1", root.id)) {
+        if (!this.tools.finishCall(callId, "failed",
+          "No private message was sent. Correct the public delegation using a matching delivery, start a new public project if appropriate, or ask for clarification.")) {
+          throw new Error("Message call closed");
+        }
+        return;
+      }
       const available = this.authorizedInputArtifacts(root.id);
       const attachments = available.filter(x => message.artifactIds.includes(x.id)).map(artifactReference);
       if (attachments.length !== message.artifactIds.length) throw new Error("File not in this request");

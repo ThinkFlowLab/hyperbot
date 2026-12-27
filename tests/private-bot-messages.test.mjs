@@ -130,6 +130,15 @@ test("automatic Home can message a delivered teammate without publishing its pri
     const names=body.tools?.map(x=>x.function.name)??[];
     calls.push(names);
     const feedback=body.messages.findLast(m=>m.role==="tool");
+    if (action==="fallback") {
+      const delegate = project => call("delegate", {bot_id:target, project, resume_from:publicRef,
+        instruction:"Public revision", summary:"Keep this in the group", artifact_ids:[]});
+      if (!feedback || body.messages.at(-1).role!=="tool") return delegate("wrong-" + label);
+      if (feedback.content.includes("No handoff"))
+        return call("send_bot_message",{bot_id:target,project:label,message:text,artifact_ids:[]});
+      if (feedback.content.includes("No private message")) return delegate(label);
+      return respond("Unexpected fallback");
+    }
     if (feedback && body.messages.at(-1).role==="tool") {
       if (action==="read" && feedback.content.includes(reply))
         return respond("confirmed reply (" + JSON.parse(feedback.content).receipt + ")");
@@ -158,6 +167,12 @@ test("automatic Home can message a delivered teammate without publishing its pri
     "Reviewed (" + publicRef.slice(0,8) + ")");
   target=pub.reply.authorId;
   assert.notEqual(target,home.id);
+  const corrected=await ask("Continue the earlier public assignment","fallback");
+  assert.deepEqual(await client.listConversations(target), []);
+  assert.equal(corrected.runs.length,2);
+  assert.equal(corrected.reply?.authorId,target);
+  assert.equal(corrected.reply?.text,"public result");
+  assert.equal(peers.length,0);
   const key=randomUUID();
   const send=()=>ask("Send a private message","send",key);
   const one=await send();
