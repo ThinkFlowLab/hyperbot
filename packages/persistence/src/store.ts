@@ -2941,7 +2941,7 @@ export class Store implements MemoryStore {
     if (!run.groupId || run.parentRunId || !run.originMessageId || !text
         || this.automaticTeam(run.groupId)?.homeId !== run.botId) return text;
     const refs = new Set(recentDeliveries(this.db, run.groupId, run.originMessageId, run.botId, run.ownerId)
-      .map(row => row.resume_from));
+      .flatMap(row => [row.resume_from, row.bot]));
     const calls = this.db.all<{ receipt: string | null }>(`
       SELECT CASE WHEN json_valid(content) THEN json_extract(content, '$.receipt') END AS receipt
       FROM tool_calls WHERE run_id = ? AND attempt = ? AND status = 'complete' AND

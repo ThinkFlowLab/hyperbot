@@ -364,3 +364,37 @@ test("owner can reopen an approved Home delivery by name only in the original au
   store.db.prepare("UPDATE action_requests SET resolved_by=NULL WHERE id=?").run(id);
   assert.deepEqual(refs(next),[]);
 });
+
+test("delivery status keeps teammate routing identifiers private in the original group", async t => {
+  const path = join(await testDirectory(t, "delivery-author-"), "test.sqlite");
+  const original = new Store(path);
+  const home = original.createBot("Home", "Answer");
+  const team = original.createAutomaticTeam("Owner", home.id, randomUUID(), localAdmin);
+  const api = await open(original);
+  let delivery;
+  try {
+    delivery = await api.ask(team, home, "check");
+  } finally { await api.close(); }
+  const author = delivery.runs.find(r => r.parentRunId).botId;
+  const store = new Store(path);
+  t.after(() => store.close());
+  const other = store.createAutomaticTeam("Owner", home.id, randomUUID(), localAdmin);
+  const code = randomUUID();
+  const status = role.name + " (" + author + ") " + delivery.reply.id + " " + code;
+  const report = (group, input, expected, withheld) => {
+    store.postGroup(group.id, input, [home.id], null, randomUUID(), localAdmin);
+    const run = store.claim();
+    store.appendRunOutput(run, role.name + " (" + author.slice(0, 7));
+    store.appendRunOutput(run, author.slice(7) + ")");
+    assert.equal(!!store.getRun(run.id).outputPreview?.includes(author), !withheld);
+    store.finish(run.id, "succeeded", status, null);
+    store.releaseRunLease(run);
+    assert.equal(store.getRun(run.id).output, expected);
+    assert.equal(store.groups.replyForRun(group.id, run.id).text, expected);
+  };
+  report(team, "Who delivered?", role.name + " (…) … " + code, true);
+  report(team, "Repeat " + author, role.name + " (" + author + ") … " + code, false);
+  report(other, "Check these labels", status, false);
+  assert.equal(store.getBot(author).name, role.name);
+  assert.equal(store.groups.replyForRun(team.id, delivery.runs.find(r => r.parentRunId).id).id, delivery.reply.id);
+});
