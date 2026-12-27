@@ -57,7 +57,8 @@ function hasPackage(specifier: string): boolean {
 }
 
 async function assemble({ database, profile, env = {}, plugins: additional = [] }: ProfileConfiguration, run?: HyperbotProfileOptions) {
-  const { preset, features, extensions } = await loadProfile({ HYPERBOT_PROFILE: profile ?? env.HYPERBOT_PROFILE });
+  const { preset, features, extensions } = await loadProfile({ HYPERBOT_PROFILE: profile ?? env.HYPERBOT_PROFILE,
+    HYPERBOT_PRIVATE_SPECIALISTS: env.HYPERBOT_PRIVATE_SPECIALISTS });
   const { modules, plugins } = await loadServerExtensions(extensions);
   for (const plugin of additional) {
     if (plugins.has(plugin.id)) throw new Error(`Duplicate profile plugin: ${plugin.id}`);
@@ -171,7 +172,8 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
     ...(!features.enabled("local-tools") ? [toolServices.local.id, toolServices.attachmentReader.id] : []),
     ...(!features.enabled("bot-memory") ? [storageServices.memoryAdapter.id, executionServices.memoryCaptureRunner.id] : []),
     ...(!features.enabled("group-chat") ? [groupServices.router.id, groupServices.team.id, groupServices.publisher.id] : []),
-    ...(!features.enabled("bot-handoff") ? [groupServices.handoff.id, toolServices.handoff.id] : []),
+    ...(!features.enabled("bot-handoff") ? [groupServices.handoff.id] : []),
+    ...(!features.privateMessaging ? [toolServices.handoff.id] : []),
     ...(!features.enabled("desktop-cua") ? [executionToolServices.desktop.id, computerServices.manager.id] : []),
     ...(!features.enabled("desktop-cua") || env.HYPERBOT_DESKTOP_SOCKET ? [platformServices.computerBackend.id] : []),
     ...(!features.enabled("app-connections") ? [platformServices.connectorTransport.id, connectorGateway.id] : []),

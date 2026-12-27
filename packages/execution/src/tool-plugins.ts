@@ -60,7 +60,7 @@ export function builtinToolPlugins(features: FeatureSwitches): HyperbotPlugin[] 
       host.provide(memorySearch, builtIn(search));
     },
   });
-  if (features.enabled("bot-handoff")) plugins.push({
+  if (features.privateMessaging) plugins.push({
     id: handoff.id, version: "1", requires: [store], provides: [handoff],
     activate(host) { host.provide(handoff, builtIn(new HandoffTools(host.require(store)))); },
   });
@@ -163,7 +163,7 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
   const selected = profileToolProviders ?? {
     local: localTools ?? new LocalTextTools(),
     memorySearch: features.enabled("bot-memory") ? new BotMemorySearch(store, memories, retriever) : undefined,
-    handoff: features.enabled("bot-handoff") ? new HandoffTools(store) : undefined,
+    handoff: features.privateMessaging ? new HandoffTools(store) : undefined,
     botCreation: features.enabled("bot-creation") ? new BotCreationTools(store) : undefined,
     attachments: new AttachmentTools(store, artifacts, attachmentTextReader),
     desktop: createDesktopTools,
@@ -182,7 +182,7 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
     desktopTools,
   ].filter((provider) => provider !== undefined), [
     features.enabled("bot-memory") ? selected.memorySearch : undefined,
-    features.enabled("bot-handoff") ? selected.handoff : undefined,
+    features.privateMessaging ? selected.handoff : undefined,
     features.enabled("bot-creation") ? selected.botCreation : undefined, selected.attachments, connector, submitted,
     ...(enabledLocal ? scopedToolProviders : []),
   ].filter((provider) => provider !== undefined), bindings, connector);

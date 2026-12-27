@@ -300,3 +300,71 @@ test("recipient availability follows ownership, archive and the handoff switch",
     } finally { store.close(); }
   }
 });
+
+test("opt-in private specialists create atomically and reuse an owned role across isolated projects without groups", async t => {
+  const features = new FeatureSwitches("group-chat", true);
+  assert.equal(features.enabled("group-chat"), false);
+  const store = new Store(":memory:", features);
+  const sender = store.createBot("Owner assistant","Coordinate");
+  const token = randomUUID();
+  const role = {name:"Reviewer",description:"Compare costs",instructions:"Check arithmetic",
+    capabilities:["verification"],required_tools:["save_text_artifact"]};
+  const calls = [];
+  const api = createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute(r) {
+        const {bot,runId,input} = r;
+        if (bot.id !== sender.id) {
+          calls.push(r);
+          assert.ok(!r.tools?.some(t=>["send_bot_message","save_text_artifact"].includes(t.name)));
+          return {protocol:1,runId,output:"confirmed"};
+        }
+        const spec = r.tools.find(t=>t.name==="send_bot_message").parameters.properties;
+        assert.ok(spec.bot_id.enum.includes("new") && spec.role);
+        assert.ok(!r.tools.some(t=>t.name==="delegate"));
+        const recipient = input==="B" ? {bot_id:calls[0].bot.id} : {bot_id:"new", role};
+        return tool(runId,"send_bot_message",{...recipient,message:"Review "+input,project:input,artifact_ids:[]});
+      },
+      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+    }});
+  t.after(()=>api.close());
+  const client = new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}), token);
+  const chat = await client.createConversation(sender.id);
+  const post = async (c,input,key=randomUUID()) => {
+    const run = await client.sendMessage(c.id,input,key);
+    const parent = await client.waitForRun(run.id,undefined,AbortSignal.timeout(6000));
+    assert.equal(parent.state,"succeeded",JSON.stringify(parent));
+    const receipt = JSON.parse(parent.output);
+    assert.equal(receipt.reply,"confirmed");
+    const child = await client.getRun(receipt.receipt);
+    assert.equal(child.parentRunId,run.id);
+    assert.ok(!child.groupId && !parent.groupId && child.conversationId!==c.id);
+    return child;
+  };
+  const key = randomUUID();
+  const a = await post(chat,"A",key);
+  assert.equal((await post(chat,"A",key)).id,a.id);
+  const b = await post(chat,"B");
+  assert.notEqual(b.conversationId,a.conversationId);
+  assert.equal((await post(chat,"A")).conversationId,a.conversationId);
+  const other = await client.createConversation(sender.id);
+  assert.notEqual((await post(other,"A")).conversationId,a.conversationId);
+  assert.equal((await client.listBots()).length,2);
+  assert.deepEqual(calls.map(r=>r.bot.id),Array(4).fill(a.botId));
+  assert.deepEqual(calls.map(r=>r.history.length),[0,0,1,0]);
+  assert.equal(store.memoryCaptureEnabled(a.botId),false);
+  assert.equal(store.tools.enabled(a.botId).size,0);
+});
+
+test("private role creation requires explicit enablement, a personal owner and both features", () => {
+  for (const [disabled,optIn,expected] of [["group-chat",false,false],["group-chat,bot-handoff",true,false],
+    ["group-chat,bot-creation",true,false],["group-chat",true,true]]) {
+    const store = new Store(":memory:",new FeatureSwitches(disabled,optIn));
+    try {
+      const sender = store.createBot("Sender","Coordinate");
+      const chat = store.createConversation(sender.id,localAdmin.userId);
+      store.enqueue(sender.id,chat.id,"Help",randomUUID());
+      assert.equal(store.canCreatePrivatePeer(store.claim().id),expected);
+    } finally {store.close();}
+  }
+});

@@ -703,7 +703,11 @@ export class Store implements MemoryStore {
 
   // Internally parentRunId drives group handoff settlement. Expose the private
   // parent to clients without routing specialist output through that path.
-  private presentedRun(run: Run): Run {
+  private presentedRun(run: Run, principal: Principal): Run {
+    if (this.features.privateSpecialists && run.conversationId && !run.groupId) {
+      const sender = this.privateBotSender(run.id);
+      if (sender?.personal && this.isRunVisible(sender.runId, principal)) return { ...run, parentRunId: sender.runId };
+    }
     const parent = !run.conversationId && !run.groupId && this.specialist(run.id);
     return parent ? { ...run, parentRunId: parent.rootId } : run;
   }
@@ -714,7 +718,7 @@ export class Store implements MemoryStore {
 
   visibleRun(id: string, principal: Principal): Run | undefined {
     const run = this.db.get<Run>(`SELECT ${runColumns} FROM runs WHERE id = ? AND ${visibleRunFilter}`, id, ...visibility(principal));
-    return run && this.presentedRun(this.modelUsage.withFailure(this.withTeamProgress(run), principal));
+    return run && this.presentedRun(this.modelUsage.withFailure(this.withTeamProgress(run), principal), principal);
   }
 
   visibleRunSummary(id: string, principal: Principal): RunSummary | undefined {
@@ -800,7 +804,7 @@ export class Store implements MemoryStore {
     const runWithFailure = failureReasons
       ? (failureReasons.has(summary.run.id) ? { ...summary.run, lastModelFailure: failureReasons.get(summary.run.id) } : summary.run)
       : this.modelUsage.withFailure(summary.run, principal);
-    summary.run = this.presentedRun(runWithFailure);
+    summary.run = this.presentedRun(runWithFailure, principal);
     if (row.ownerId === principal.userId && row.conversationId && !row.groupId) {
       const tasks = subagentsByRoot ? subagentsByRoot.get(`${row.id}\0${row.attempt ?? 0}`) : this.subagents(row);
       if (tasks?.length) summary.subagents = tasks;
@@ -2658,10 +2662,22 @@ export class Store implements MemoryStore {
       GROUP BY s.id ORDER BY max(r.rowid) DESC`, sender.groupId ?? sender.conversationId, sender.botId, sender.ownerId);
   }
 
-  privateBotTargets(id: string) {
+  canCreatePrivatePeer(id: string) {
+    const run = this.runRecord(id);
+    if (!this.features.privateSpecialists || !this.features.privateMessaging || !this.features.enabled("bot-creation")
+        || !run || run.state !== "running" || run.groupId || !run.conversationId || !run.originMessageId
+        || run.parentRunId || run.roomSelected || run.appId !== null || run.originConnectionId || run.triggerSource
+        || this.policies.handoffPolicy || !this.personalBot(run.botId, run.ownerId) || this.botHarness(run.botId)
+        || !this.authorized(run) || !this.access.canUse({ userId: run.ownerId, appId: null }, "bots")
+        || this.db.get("SELECT 1 FROM automatic_teammates WHERE bot_id = ?", run.botId)) return false;
+    const source = this.conversations.message(run.conversationId, run.originMessageId);
+    return source?.authorKind === "user" && source.authorId === run.ownerId && source.source === "chat";
+  }
+
+  privateBotTargets(id: string): Array<{id: string; name: string; projects: string[]; description?: string; capabilities?: string[]}> {
     const run = this.runRecord(id);
     if (!run || run.parentRunId || run.roomSelected || (run.state !== "running" && !this.waitingPeer(id))
-        || !this.features.enabled("bot-handoff")
+        || !(run.groupId ? this.features.enabled("bot-handoff") : this.features.privateMessaging)
         || !this.access.isHuman(run.ownerId) || !this.authorized(run)) return [];
     const projects = this.peerProjects(run);
     const withProjects = ({id, name}: {id:string; name:string}) => ({
@@ -2681,9 +2697,32 @@ export class Store implements MemoryStore {
         || !run.originMessageId || this.policies.handoffPolicy || !this.ownsBot(run.botId, run.ownerId)) return [];
     const source = this.conversations.message(run.conversationId, run.originMessageId);
     if (source?.authorKind !== "user" || source.authorId !== run.ownerId || source.source !== "chat") return [];
-    return this.db.all<{ id: string; name: string }>(
-      "SELECT id, name FROM bots WHERE owner_id = ? AND archived_at IS NULL AND harness_id IS NULL AND id <> ? ORDER BY rowid",
-      run.ownerId, run.botId).map(withProjects);
+    return this.db.all<{ id: string; name: string; description: string | null; capabilities: string | null }>(`
+      SELECT b.id, b.name, r.description, r.capabilities FROM bots b
+      LEFT JOIN automatic_teammates t ON t.bot_id = b.id AND t.home_id = ? AND t.owner_id = b.owner_id
+      LEFT JOIN managed_roles r ON r.bot_id = t.bot_id
+      WHERE b.owner_id = ? AND b.archived_at IS NULL AND b.harness_id IS NULL AND b.id <> ? ORDER BY b.rowid`,
+      run.botId, run.ownerId, run.botId).map(b => ({ ...withProjects(b),
+        ...(b.description && b.capabilities ? { description: b.description, capabilities: JSON.parse(b.capabilities) as string[] } : {}) }));
+  }
+
+  private createPrivatePeer(sender: RunRecord, message: Delegation) {
+    const role = parseRole(message.role);
+    if (!role || !this.canCreatePrivatePeer(sender.id)) throw new Error("Private role unavailable");
+    const peers = this.privateBotTargets(sender.id);
+    for (const peer of peers) {
+      if (peer.description && peer.capabilities &&
+          sameRole({ name: peer.name, description: peer.description, capabilities: peer.capabilities }, role)) return peer;
+    }
+    const count = this.db.get<{ n: number }>(`SELECT count(*) AS n FROM automatic_teammates t JOIN bots b ON b.id = t.bot_id
+      WHERE t.home_id = ? AND t.owner_id = ? AND b.archived_at IS NULL`, sender.botId, sender.ownerId);
+    if (!count || count.n >= 32) throw new Error("Private specialist limit reached");
+    // A role describes expertise. Creation cannot grant tools, files or private learning.
+    const peer = this.insertBot(role.name, role.instructions, sender.ownerId, null, [], false);
+    this.db.run("INSERT INTO automatic_teammates VALUES (?, ?, ?, ?)", sender.ownerId, sender.botId, "role:" + peer.id, peer.id);
+    this.db.run("INSERT INTO managed_roles VALUES (?, ?, ?, ?)", peer.id, role.description,
+      JSON.stringify(role.capabilities), JSON.stringify(role.required_tools ?? []));
+    return peer;
   }
 
   privateBotReply(id: string, receipt?: string, topic?: string, recipient?: string) {
@@ -2719,9 +2758,8 @@ export class Store implements MemoryStore {
         throw new Error("Message call closed");
       }
       if (sender.groupId && this.agentState.roomMode(sender) !== "native") throw new Error("Message not selected");
-      const target = this.privateBotTargets(root.id).find(b => b.id === message.botId);
       const text = message.instruction.trim();
-      if (!target || !text || text.length > 12000 || message.artifactIds.length > (sender.groupId ? 0 : 8)) throw new Error("Message unavailable");
+      if (!text || text.length > 12000 || message.artifactIds.length > (sender.groupId ? 0 : 8)) throw new Error("Message unavailable");
       const finish = (receipt: object) => {
         if (!this.tools.finishCall(callId, "complete", JSON.stringify(receipt))) throw new Error("Message call closed");
       };
@@ -2743,6 +2781,10 @@ export class Store implements MemoryStore {
       if (attachments.length !== message.artifactIds.length) throw new Error("File not in this request");
       const project = roleKey(message.project ?? "");
       if (!project || project.length > 100 || /[\x00-\x1f]/u.test(project)) throw new Error("Invalid project");
+      if (message.role && message.botId !== "new") throw new Error("Specify a role only for a new recipient");
+      const target = message.botId === "new" ? this.createPrivatePeer(sender, message)
+        : this.privateBotTargets(root.id).find(b => b.id === message.botId);
+      if (!target) throw new Error("Message unavailable");
       const priorChat = this.peerProjects(sender).find(p => p.bot === target.id && p.project === project);
       const chat = priorChat?.chat ?? this.conversations.insertPrivate(target.id, sender.ownerId, null);
       const source = this.conversations.insert({ conversationId: chat, authorKind: "bot",
@@ -3523,7 +3565,7 @@ export class Store implements MemoryStore {
       const sender = this.privateBotSender(run.id);
       if (sender) {
         const parent = this.executionRecord(sender.runId);
-        if (!parent || !this.features.enabled("bot-handoff") || !this.ownsBot(sender.id, run.ownerId)
+        if (!parent || !(parent.groupId ? this.features.enabled("bot-handoff") : this.features.privateMessaging) || !this.ownsBot(sender.id, run.ownerId)
             || !this.authorized(parent) || this.botHarness(run.botId)) return false;
         if (parent.groupId ? !this.groups.hasMember(parent.groupId, "bot", run.botId)
             || !this.handoffAllowed(subject, parent.groupId, sender.id, run.botId) : this.policies.handoffPolicy) return false;
