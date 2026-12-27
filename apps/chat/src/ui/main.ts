@@ -8,7 +8,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, exp
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { navIcon } from "./navigation.js";
 import { preferences, sendsMessage } from "./preferences.js";
-import { renderMarkdown } from "./markdown.js";
+import { renderMarkdown, renderStreamPreview, updateStreamPreview } from "./markdown.js";
 import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import type { automations } from "./automation-settings.js";
@@ -2217,16 +2217,10 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
       : groupFileLink(item, owned, pending)).join("")}</section>`;
 }
 
-// Keep growing private replies in a single text node once full Markdown reparses get expensive.
-// The completed message still goes through the normal Markdown renderer.
-const LONG_PREVIEW_LENGTH = 12_000;
-
 function outputPreview(run: Run, botName?: string) {
-  const raw = run.outputPreview ?? "";
-  const plain = botName !== undefined && raw.length > LONG_PREVIEW_LENGTH;
   return `<div data-stream-preview="${h(run.id)}"${run.outputPreview ? "" : " hidden"}>
     ${botName ? `<div class="byline">${h(botName)}</div>` : ""}
-    <div class="message-text markdown" data-stream-output${plain ? " data-plain-preview" : ""}>${plain ? h(raw) : renderMarkdown(raw)}</div></div>`;
+    ${renderStreamPreview(run.outputPreview ?? "", botName !== undefined)}</div>`;
 }
 
 const STREAM_PREVIEW_MIN_INTERVAL_MS = 40;
@@ -2260,19 +2254,8 @@ function flushOutputPreviews(current: Thread) {
     for (const preview of previews) {
       const text = preview.querySelector<HTMLElement>("[data-stream-output]");
       if (text) {
-        const plain = current.kind === "bot" && raw.length > LONG_PREVIEW_LENGTH;
-        text.toggleAttribute("data-plain-preview", plain);
-        if (plain) {
-          const node = text.firstChild;
-          if (node instanceof Text && !node.nextSibling && raw.startsWith(node.data)) {
-            node.appendData(raw.slice(node.length));
-          } else {
-            text.textContent = raw;
-          }
-        } else {
-          text.innerHTML = renderMarkdown(raw);
-          if (current.kind === "group") highlightMentions(text, current.members);
-        }
+        updateStreamPreview(text, raw, current.kind === "bot");
+        if (current.kind === "group") highlightMentions(text, current.members);
       }
       const nextHidden = !raw;
       if (preview.hidden !== nextHidden) preview.hidden = nextHidden;

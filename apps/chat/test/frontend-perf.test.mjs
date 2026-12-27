@@ -197,6 +197,7 @@ test("streaming deltas avoid full #chat-log reload storms and thread switches co
     const preview = page.locator("#chat-log .turn").nth(1).locator("[data-stream-output]");
     assert.ok(await preview.isVisible(), "the streamed reply disappeared before the final snapshot arrived");
     assert.match(await preview.textContent(), /Chunk 1 /);
+    assert.equal(await preview.locator("strong").first().textContent(), "bold");
   } finally { release.resolve(); }
   await page.locator("#chat-log .turn").nth(1).locator(".message-text.markdown:not([data-stream-output])").filter({ hasText: "Chunk 40 with bold text." }).waitFor();
   await page.waitForTimeout(150);
@@ -615,10 +616,25 @@ test("long private previews append literal text and render Markdown on completio
     const preview = page.locator("[data-stream-output]").filter({ hasText: "literal" });
     await preview.waitFor();
     assert.equal(await preview.evaluate(el => el.firstChild.nodeType), 3);
-    const original = await preview.evaluateHandle(el => el.firstChild);
+    // A concurrent history snapshot can remount the turn. Test one synchronous
+    // renderer update on a detached copy, then check the full stream separately.
+    const reuse = await preview.evaluate(async (el, suffix) => {
+      const { updateStreamPreview } = await import("/markdown.js");
+      const copy = el.cloneNode(true);
+      const original = copy.firstChild;
+      const extended = copy.textContent + suffix;
+      updateStreamPreview(copy, extended, true);
+      const appended = copy.firstChild === original && copy.childNodes.length === 1 && copy.textContent === extended;
+      const replacement = "replacement <em>text</em>".repeat(600);
+      updateStreamPreview(copy, replacement, true);
+      const replaced = copy.textContent === replacement && !copy.querySelector("em");
+      updateStreamPreview(copy, "**short**", true);
+      return { appended, replaced, short: !copy.hasAttribute("data-plain-preview") && !!copy.querySelector("strong") };
+    }, next);
+    assert.deepEqual(reuse, { appended: true, replaced: true, short: true });
     append.resolve();
     await preview.filter({ hasText: "Conclusion" }).waitFor();
-    assert.ok(await preview.evaluate((el, node) => el.firstChild === node && el.childNodes.length === 1, original));
+    assert.equal(await preview.evaluate(el => el.childNodes.length), 1);
     assert.equal(await preview.textContent(), first + next);
     finish.resolve();
     const final = page.locator(".line.answer .message-text.markdown:not([data-stream-output])");

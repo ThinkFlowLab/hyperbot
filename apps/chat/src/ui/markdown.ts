@@ -466,3 +466,30 @@ export function renderMarkdown(source: string): string {
   markdownCache.set(source, rendered);
   return rendered;
 }
+
+// Long private previews avoid reparsing the entire document at each flush.
+// Completed messages still go through renderMarkdown, regardless of length.
+function plainPreview(raw: string, privateChat: boolean) {
+  return privateChat && raw.length > 12_000;
+}
+
+export function renderStreamPreview(raw: string, privateChat: boolean): string {
+  const plain = plainPreview(raw, privateChat);
+  const content = plain ? escapeHtml(raw) : renderMarkdown(raw);
+  return `<div class="message-text markdown" data-stream-output${plain ? " data-plain-preview" : ""}>${content}</div>`;
+}
+
+export function updateStreamPreview(text: HTMLElement, raw: string, privateChat: boolean) {
+  const plain = plainPreview(raw, privateChat);
+  text.toggleAttribute("data-plain-preview", plain);
+  if (!plain) {
+    text.innerHTML = renderMarkdown(raw);
+    return;
+  }
+  const node = text.firstChild;
+  if (node instanceof Text && !node.nextSibling && raw.startsWith(node.data)) {
+    node.appendData(raw.slice(node.length));
+  } else {
+    text.textContent = raw;
+  }
+}
