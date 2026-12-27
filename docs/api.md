@@ -430,7 +430,11 @@ Use the child run linked to the parent as the assignment receipt. Use the
 recipient's published reply to establish delivery. On a direct turn the
 native coordinator can see up to six recent verified teammate replies from
 its authorized group history. Each contains the public author and up to
-160 characters of the reply. A missing entry cannot prove that no work
+160 characters of the reply. Home keeps the routing identifiers of verified
+project deliveries out of its public status text, including the delivering
+Bot ID and continuation reference. The typed records remain intact. A value
+provided in the current request can still be quoted.
+A missing entry cannot prove that no work
 happened outside that window. Staging a role, seeing
 an address or receiving a draft proves neither.
 
