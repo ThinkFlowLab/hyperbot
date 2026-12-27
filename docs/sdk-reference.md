@@ -188,6 +188,7 @@ listConversations(botId: string, options?: { includePreview?: boolean; }): Promi
 createRun(botId: string, input: string, key: string, destination?: string | RunOptions, signal?: AbortSignal): Promise<Run>;
 sendMessage(conversationId: string, input: string, key: string): Promise<Run>;
 conversation(conversationId: string): Promise<ConversationDetails>;
+searchConversations(query: string, limit?: number): Promise<ConversationSearchHit[]>;
 conversationMembers(conversationId: string): Promise<ConversationMember[]>;
 conversationChat(conversationId: string, before?: string): Promise<ConversationPage>;
 conversationMessages(conversationId: string, after?: string): Promise<Message[]>;
