@@ -2227,6 +2227,17 @@ function outputPreview(run: Run, botName?: string) {
 
 const STREAM_PREVIEW_MIN_INTERVAL_MS = 40;
 
+// Allow only layout rounding. Even a short scroll up should pause following.
+function atLogEnd(log: HTMLElement) {
+  return log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
+}
+
+function followLogEnd(log: HTMLElement) {
+  log.scrollTop = log.scrollHeight;
+  const button = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
+  if (button && !button.hidden) button.hidden = true;
+}
+
 function flushOutputPreviews(current: Thread) {
   if (current.previewFrame !== undefined) {
     cancelAnimationFrame(current.previewFrame);
@@ -2241,7 +2252,7 @@ function flushOutputPreviews(current: Thread) {
   current.pendingPreviewRuns.clear();
   const log = document.querySelector<HTMLElement>("#chat-log");
   if (!log) return;
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+  const nearBottom = atLogEnd(log);
   let updated = false;
   for (const id of ids) {
     const run = current.runs.get(id);
@@ -2267,13 +2278,8 @@ function flushOutputPreviews(current: Thread) {
   }
   current.lastPreviewFlush = performance.now();
   if (!updated) return;
-  if (nearBottom) {
-    log.scrollTop = log.scrollHeight;
-    const button = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
-    if (button && !button.hidden) button.hidden = true;
-  } else {
-    updateJumpToBottom();
-  }
+  if (nearBottom) followLogEnd(log);
+  else updateJumpToBottom();
 }
 
 function updateOutputPreview(current: Thread, run: Run) {
@@ -2304,6 +2310,7 @@ function updateOutputPreview(current: Thread, run: Run) {
   }
 }
 
+// Keep button hysteresis separate from the decision to follow new content.
 function updateJumpToBottom() {
   const log = document.querySelector<HTMLElement>("#chat-log");
   const button = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
@@ -2410,8 +2417,7 @@ function drawLog(current: Thread, forceScroll = false) {
   previewThread(current);
   for (const run of current.runs.values()) trackRun(run);
   const log = $("#chat-log");
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
-  const oldHeight = log.scrollHeight;
+  const nearBottom = atLogEnd(log);
   const oldTop = log.scrollTop;
   const focused = log.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
   if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
@@ -2558,20 +2564,17 @@ function drawLog(current: Thread, forceScroll = false) {
       }
     }
   }
-  if (forceScroll || nearBottom || oldHeight === 0) {
-    log.scrollTop = log.scrollHeight;
-    if (log.scrollTop < log.scrollHeight - log.clientHeight) log.scrollTop = log.scrollHeight;
-    const jump = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
-    if (jump && !jump.hidden) jump.hidden = true;
+  if (forceScroll || nearBottom) {
+    followLogEnd(log);
   } else {
-    log.scrollTop = oldTop;
-    const restored = anchor && messageElement(anchor.dataset.messageId!);
+    // Native anchoring may already have compensated for a prepend. Apply
+    // only the remaining drift, without resetting an ongoing gesture.
+    const restored = anchor && (log.contains(anchor) ? anchor : messageElement(anchor.dataset.messageId!));
     if (restored) {
-      for (let pass = 0; pass < 3; pass++) {
-        const drift = restored.getBoundingClientRect().top - offset;
-        if (Math.abs(drift) < 0.5) break;
-        log.scrollTop += drift;
-      }
+      const drift = restored.getBoundingClientRect().top - offset;
+      if (Math.abs(drift) >= 1) log.scrollTop += drift;
+    } else if (log.scrollTop !== oldTop) {
+      log.scrollTop = oldTop;
     }
     updateJumpToBottom();
   }
@@ -3723,7 +3726,6 @@ async function perform(button: HTMLButtonElement) {
         const page = await api<GroupChatPage | ConversationPage>(`/api/${conversation}/chat?before=${segment(current.before)}`);
         if (thread !== current) return;
         loadPage(current, page, true);
-        $("#chat-log").classList.add("history-loaded");
         drawLog(current);
         const legacyRuns = page.runs.filter(({ run }) => !current.artifacts.has(run.id));
         if (legacyRuns.length) void refreshArtifacts(current, legacyRuns.map(({ run }) => run.id));
