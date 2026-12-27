@@ -98,9 +98,10 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     const data = JSON.parse(first.prompt);
     assert.equal(data.current_request, input);
     assert.deepEqual(data.coordination, {
-      multi_step: {tool:"delegate", create_with:"new", can_reuse:!starting},
-      private_message: first.tools.includes("send_bot_message"),
-      private_reply: first.tools.includes("read_bot_reply"),
+      direct: ["simple_answer", "conversation", "status", "clarification", "solo_request"],
+      multi_step: {tool:"delegate", channel:"public", create_with:"new", can_reuse:!starting},
+      private_message: first.tools.includes("send_bot_message") ? {tool:"send_bot_message", explicit_private_request_only:true} : false,
+      private_reply: first.tools.includes("read_bot_reply") ? {tool:"read_bot_reply", channel:"private"} : false,
     });
     const context = await client.groupRunContext(team.id, r.id);
     lastReply = context.reply?.id;
@@ -142,6 +143,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   const receipts = JSON.parse(answers.at(-1).prompt).deliveries;
   assert.deepEqual(receipts.map(d => d.project), [alpha.toLowerCase(), beta.toLowerCase()]);
   assert.deepEqual(receipts.map(d => d.resume_from), [a,b]);
+  assert.ok(receipts.every(d => d.channel === "public" && d.continue_with === "delegate"));
   assert.ok(a && b && a !== b);
   assert.ok(receipts.every(d => d.bot_id === recipient && d.teammate === role.name));
   assert.equal(children.length, 3);
@@ -194,7 +196,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   const recent = await ask("Which projects have visible delivery text?");
   assert.ok(recent.every(r => !("excerpt" in r)), "old body recovered");
   const restored = recent.find(r => r.project === beta.toLowerCase());
-  assert.deepEqual(restored, {teammate:role.name, bot_id:recipient, project:beta.toLowerCase(), resume_from:b});
+  assert.deepEqual(restored, {teammate:role.name, bot_id:recipient, project:beta.toLowerCase(), resume_from:b,
+    channel:"public", continue_with:"delegate"});
   assert.equal(recent.filter(r => r.resume_from === b).length, 1);
   assert.ok(!recent.some(r => r.resume_from === a));
   const roster = answers.at(-1).roster;

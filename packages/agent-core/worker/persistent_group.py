@@ -326,9 +326,11 @@ def coordinator_actions(request):
         return None
     choices = offered["delegate"].parameters["properties"]["bot_id"]["enum"]
     return {
-        "multi_step": {"tool": "delegate", "create_with": "new", "can_reuse": len(choices) > 1},
-        "private_message": "send_bot_message" in offered,
-        "private_reply": "read_bot_reply" in offered,
+        "direct": ["simple_answer", "conversation", "status", "clarification", "solo_request"],
+        "multi_step": {"tool": "delegate", "channel": "public", "create_with": "new", "can_reuse": len(choices) > 1},
+        "private_message": ({"tool": "send_bot_message", "explicit_private_request_only": True}
+                            if "send_bot_message" in offered else False),
+        "private_reply": {"tool": "read_bot_reply", "channel": "private"} if "read_bot_reply" in offered else False,
     }
 
 
@@ -340,8 +342,6 @@ def with_team_deliveries(request, snapshot, query, actions=None):
                     if m["id"] in projects else {})} for m in snapshot["messages"]
                 if m["id"] in delivered and m["authorKind"] == "bot" and m["authorId"] != request.bot.id]
     data = {"current_request": request.input} if query == request.input else json.loads(query)
-    if actions:
-        data["coordination"] = actions
     recent = receipts[-6:]
     visible = {r.get("resume_from") for r in recent}
     # Send older metadata first. The most recent visible delivery stays last.
@@ -349,4 +349,14 @@ def with_team_deliveries(request, snapshot, query, actions=None):
                 "project": ref["project"], "resume_from": ref["messageId"]}
                for ref in reversed(snapshot.get("projectRefs", ()))
                if ref["messageId"] not in visible and ref["botId"] != request.bot.id]
-    return json.dumps({**data, "deliveries": earlier + recent}, ensure_ascii=False)
+    deliveries = earlier + recent
+    if actions:
+        data["coordination"] = actions
+        # A visible author need not be an eligible delegate on this turn.
+        delegate = next(t for t in request.tools if t.name == "delegate")
+        eligible = set(delegate.parameters["properties"]["bot_id"]["enum"]) - {"new"}
+        for item in deliveries:
+            item["channel"] = "public"
+            if item.get("resume_from") and item.get("bot_id") in eligible:
+                item["continue_with"] = "delegate"
+    return json.dumps({**data, "deliveries": deliveries}, ensure_ascii=False)

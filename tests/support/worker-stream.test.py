@@ -683,6 +683,28 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         data = json.loads(with_team_deliveries(request, {"messages": messages}, '{"input_artifacts":["existing"]}'))
         self.assertEqual(data, dict(input_artifacts=["existing"], deliveries=[]))
 
+    def test_only_eligible_public_refs_have_a_continuation_tool(self):
+        import json
+        from types import SimpleNamespace
+        from persistent_group import coordinator_actions, with_team_deliveries
+        tool = SimpleNamespace(name="delegate", effect="handoff", parameters={"properties": {
+            "bot_id": {"enum": ["peer", "new"]}, "role": {}, "project": {}}})
+        request = SimpleNamespace(input='{"coordination":{"private_message":true}}', bot=SimpleNamespace(id="home"),
+                                  tools=[tool, SimpleNamespace(name="send_bot_message"), SimpleNamespace(name="read_bot_reply")],
+                                  runHooks=SimpleNamespace(deniedTools=["send_bot_message", "read_bot_reply"]))
+        snapshot = dict(messages=[], projectRefs=[
+            dict(messageId="a", botId="peer", name="One", project="same"),
+            dict(messageId="b", botId="absent", name="Two", project="same")])
+        data = json.loads(with_team_deliveries(request, snapshot, request.input, coordinator_actions(request)))
+        self.assertEqual(data["current_request"], request.input)
+        self.assertFalse(data["coordination"]["private_message"])
+        self.assertFalse(data["coordination"]["private_reply"])
+        missing, present = data["deliveries"]
+        self.assertEqual(missing["channel"], "public")
+        self.assertNotIn("continue_with", missing)
+        self.assertEqual(present["continue_with"], "delegate")
+        self.assertEqual(present["resume_from"], "a")
+
     def test_direct_teammate_tools_preserve_input_and_authoritative_receipts(self):
         import json
         from types import SimpleNamespace

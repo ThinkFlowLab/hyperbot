@@ -418,6 +418,13 @@ does not assign the work to Home. The coordinator can answer simple questions
 directly and respects requests to work alone. More complex work can go to a
 teammate even on an empty roster. Only a committed child proves delegation.
 
+The coordinator sees direct answers alongside the available team actions.
+Public delivery references identify their channel. An eligible teammate's
+project reference points to `delegate` for continuation, even after the
+reply leaves the recent history window. Only an explicit private request
+calls for a separate message. The host checks the recipient and session
+again when the model calls the tool.
+
 In an automatic team, an address in a message cannot schedule another
 speaker. Home must use `delegate`. Omitting `artifact_ids` in an automatic
 delegation passes no files. The host checks each explicitly selected file
