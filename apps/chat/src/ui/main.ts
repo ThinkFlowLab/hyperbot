@@ -2217,10 +2217,16 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
       : groupFileLink(item, owned, pending)).join("")}</section>`;
 }
 
+// Keep growing private replies in a single text node once full Markdown reparses get expensive.
+// The completed message still goes through the normal Markdown renderer.
+const LONG_PREVIEW_LENGTH = 12_000;
+
 function outputPreview(run: Run, botName?: string) {
+  const raw = run.outputPreview ?? "";
+  const plain = botName !== undefined && raw.length > LONG_PREVIEW_LENGTH;
   return `<div data-stream-preview="${h(run.id)}"${run.outputPreview ? "" : " hidden"}>
     ${botName ? `<div class="byline">${h(botName)}</div>` : ""}
-    <div class="message-text markdown" data-stream-output>${renderMarkdown(run.outputPreview ?? "")}</div></div>`;
+    <div class="message-text markdown" data-stream-output${plain ? " data-plain-preview" : ""}>${plain ? h(raw) : renderMarkdown(raw)}</div></div>`;
 }
 
 const STREAM_PREVIEW_MIN_INTERVAL_MS = 40;
@@ -2254,8 +2260,19 @@ function flushOutputPreviews(current: Thread) {
     for (const preview of previews) {
       const text = preview.querySelector<HTMLElement>("[data-stream-output]");
       if (text) {
-        text.innerHTML = renderMarkdown(run.outputPreview ?? "");
-        if (current.kind === "group") highlightMentions(text, current.members);
+        const plain = current.kind === "bot" && raw.length > LONG_PREVIEW_LENGTH;
+        text.toggleAttribute("data-plain-preview", plain);
+        if (plain) {
+          const node = text.firstChild;
+          if (node instanceof Text && !node.nextSibling && raw.startsWith(node.data)) {
+            node.appendData(raw.slice(node.length));
+          } else {
+            text.textContent = raw;
+          }
+        } else {
+          text.innerHTML = renderMarkdown(raw);
+          if (current.kind === "group") highlightMentions(text, current.members);
+        }
       }
       const nextHidden = !raw;
       if (preview.hidden !== nextHidden) preview.hidden = nextHidden;
@@ -2284,7 +2301,7 @@ function updateOutputPreview(current: Thread, run: Run) {
   }
   if (current.previewFrame !== undefined || current.previewTimer !== undefined) return;
   const elapsed = performance.now() - current.lastPreviewFlush;
-  // Long previews parse the growing Markdown document on every flush.
+  // Limit layout work for large previews even when rendering plain text.
   const interval = (run.outputPreview?.length ?? 0) > 6000 ? 100 : STREAM_PREVIEW_MIN_INTERVAL_MS;
   const scheduleFrame = () => {
     current.previewFrame = requestAnimationFrame(() => {

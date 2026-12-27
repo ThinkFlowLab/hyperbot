@@ -575,3 +575,58 @@ test("initial load defers /shared/desktop.js, preloads critical modules, throttl
   assert.equal(inboxCheck.badge, "1", "expected #nav-utilities inbox badge to update to 1");
   assert.equal(inboxCheck.cachedConv, true, "expected last conversation hint to be stored in sessionStorage");
 });
+
+test("long private previews append literal text and render Markdown on completion", { timeout: 30_000 }, async t => {
+  const token = "long-stream-test", accessKey = "long-stream-key";
+  const first = "**Report**\n\n" + "evidence ".repeat(1400) + "\n<em>literal</em>";
+  const next = "\n\n**Conclusion**";
+  const append = Promise.withResolvers(), finish = Promise.withResolvers();
+  const store = new Store(":memory:");
+  const base = createApi({
+    store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(), logger: false,
+    runtime: {
+      async execute({ runId }, target) {
+        target.onOutput(first);
+        await append.promise;
+        target.onOutput(next);
+        await finish.promise;
+        return { protocol: 1, runId, output: first + next };
+      },
+    },
+  });
+  const baseUrl = await base.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => base.close());
+  const sdk = new HyperbotClient(baseUrl, token);
+  const bot = await sdk.createBot("Writer", "Write reports.");
+  await sdk.createConversation(bot.id);
+  const chat = createChatApp({ baseUrl, credential: token, accessKey });
+  const website = await chat.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  try {
+    await page.goto(website);
+    await page.getByLabel("Access key").fill(accessKey);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.locator("#message-text").fill("Write a report");
+    await page.locator("#send-message").click();
+    const preview = page.locator("[data-stream-output]").filter({ hasText: "literal" });
+    await preview.waitFor();
+    assert.equal(await preview.evaluate(el => el.firstChild.nodeType), 3);
+    const original = await preview.evaluateHandle(el => el.firstChild);
+    append.resolve();
+    await preview.filter({ hasText: "Conclusion" }).waitFor();
+    assert.ok(await preview.evaluate((el, node) => el.firstChild === node && el.childNodes.length === 1, original));
+    assert.equal(await preview.textContent(), first + next);
+    finish.resolve();
+    const final = page.locator(".line.answer .message-text.markdown:not([data-stream-output])");
+    await final.locator("strong").filter({ hasText: "Conclusion" }).waitFor();
+    assert.equal(await final.locator("em").count(), 0);
+    assert.deepEqual(await final.locator("strong").allTextContents(), ["Report", "Conclusion"]);
+  } finally {
+    append.resolve();
+    finish.resolve();
+  }
+});
