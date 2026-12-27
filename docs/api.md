@@ -392,7 +392,9 @@ the same key returns 409. This requires tool continuation, group chat, handoff a
 The owner and Home are the only initial members. Mention Home on each message.
 For human turns with automatic delegation enabled, the native coordinator
 chooses an action in its regular model turn. It sees the current request
-and recent public delivery receipts. It can answer directly, hand off
+and recent public delivery receipts. Even when the receipt list is empty,
+the request describes the current grant for creation, reuse and private
+messaging. It can answer directly, hand off
 public work with `delegate`, or use private messaging tools when available.
 The coordinator is instructed to handle simple questions, status requests
 and work reserved for it directly, and to delegate multi-step work and
@@ -409,6 +411,12 @@ assignment. For an automatic handoff, an empty string in the optional
 `public_reply` field means no public draft. Whitespace-only drafts remain
 invalid. Only an accepted handoff commits a new Bot. Managed roles
 belong to one owner and Home and can be reused across groups. Each group retains its own history.
+
+An automatic coordinator decides who owns the current request in the same model
+turn that can call `delegate`. Having all the facts limits history search and
+does not assign the work to Home. The coordinator can answer simple questions
+directly and respects requests to work alone. More complex work can go to a
+teammate even on an empty roster. Only a committed child proves delegation.
 
 In an automatic team, an address in a message cannot schedule another
 speaker. Home must use `delegate`. Omitting `artifact_ids` in an automatic
