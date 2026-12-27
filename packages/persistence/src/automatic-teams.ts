@@ -33,6 +33,7 @@ export interface ManagedCandidate {
   capabilities: string[];
   tools: string[];
   projects?: string[];
+  deliveries?: { project: string; resume_from: string }[];
 }
 
 export function teammates(db: Sqlite, owner: string, home: string, group: string) {
@@ -63,6 +64,28 @@ export function recentProjects(db: Sqlite, groupId: string, botId: string) {
     SELECT s.project FROM bot_sessions s JOIN project_turns p ON p.session_id = s.id
     WHERE s.conversation_id = ? AND s.bot_id = ? AND s.project <> ''
     GROUP BY s.id ORDER BY max(p.rowid) DESC LIMIT 16`, groupId, botId).map(row => row.project);
+}
+
+// Keep short references independent of context compaction. Only the last
+// published answer per project before this request can extend the window.
+// Never copy old bodies, private chats or draft instructions into the roster.
+export function recentDeliveries(db: Sqlite, group: string, origin: string, home: string, owner: string) {
+  return db.all<{ bot: string; project: string; resume_from: string }>(`
+    SELECT bot, project, resume_from FROM (
+      SELECT s.bot_id AS bot, s.project, m.id AS resume_from, m.sequence,
+        row_number() OVER (PARTITION BY s.id ORDER BY m.sequence DESC) AS position
+      FROM messages m JOIN runs child ON child.id = m.run_id
+      JOIN runs parent ON parent.id = child.parent_run_id
+      JOIN project_turns pt ON pt.run_id = child.id
+      JOIN bot_sessions s ON s.id = pt.session_id AND s.bot_id = child.bot_id AND s.conversation_id = m.conversation_id
+      WHERE m.conversation_id = ? AND m.sequence < (SELECT sequence FROM messages WHERE id = ? AND conversation_id = ?)
+        AND m.author_kind = 'bot' AND m.author_id = child.bot_id AND m.source = 'chat' AND m.text <> ''
+        AND child.group_id = m.conversation_id AND parent.group_id = m.conversation_id
+        AND child.state = 'succeeded' AND child.bot_id <> parent.bot_id AND s.project <> ''
+        AND parent.bot_id = ? AND parent.owner_id = ? AND child.owner_id = parent.owner_id
+        AND child.application_id IS NULL AND parent.application_id IS NULL
+    ) WHERE position = 1 ORDER BY sequence DESC LIMIT 16
+  `, group, origin, group, home, owner);
 }
 
 export function projectHistory(db: Sqlite, runId: string) {
