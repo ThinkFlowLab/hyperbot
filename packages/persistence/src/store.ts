@@ -3777,7 +3777,7 @@ export class Store implements MemoryStore {
         : body.operation === "steeringAck" ? this.steering.acknowledge(run, body.ids)
         : body.operation === "toolImage" ? this.tools.image(run.id, run.attempt ?? 0, body.digest)
         : body.operation === "toolSchemas" ? toolSchemas?.(body.names)
-        : body.operation === "group" ? this.agentGroupContext(run, body.includeDeliveries)
+        : body.operation === "group" ? this.agentGroupContext(run, body.includeDeliveries, body.includeProjectRefs)
         : body.operation === "selectSpeakers" ? this.selectSpeakers(run, body.names)
         : body.operation === "pause" ? this.recordAgentPause(claim, body, preparePause) : this.agentState.apply(claim, body);
       if (result !== undefined && !isWorkerMessage(agentHostReplySchemas[body.operation], { value: result })) {
@@ -3805,7 +3805,7 @@ export class Store implements MemoryStore {
     return null;
   }
 
-  private agentGroupContext(run: RunRecord, includeDeliveries = false) {
+  private agentGroupContext(run: RunRecord, includeDeliveries = false, includeProjectRefs = false) {
     if (!run.groupId || !run.originMessageId) return undefined;
     const group = this.groups.get(run.groupId);
     const entry = this.groups.message(run.groupId, run.originMessageId);
@@ -3855,7 +3855,13 @@ export class Store implements MemoryStore {
           AND parent.bot_id = ? AND child.bot_id <> parent.bot_id
           AND parent.owner_id = ? AND child.owner_id = parent.owner_id
       `, JSON.stringify(messages.map(m => m.id)), group.id, run.botId, run.ownerId) : [];
+    // Keep the worker's request in sync with delegate's authorized roster even
+    // when short history has already dropped an entire project.
+    const projectRefs = includeDeliveries && includeProjectRefs && !run.parentRunId
+      ? this.handoffTargets(run.id)?.bots.flatMap(bot => (bot.deliveries ?? []).map(ref =>
+          ({ botId: bot.id, name: bot.name, messageId: ref.resume_from, project: ref.project }))) : undefined;
     return { groupId: group.id, name: group.name, source, messages,
+      ...(projectRefs?.length ? { projectRefs } : {}),
       ...(deliveries.length ? {
         deliveredMessageIds: deliveries.map(row => row.id),
         deliveryProjects: Object.fromEntries(deliveries.map(row => [row.id, row.project])),

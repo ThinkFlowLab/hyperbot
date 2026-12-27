@@ -159,13 +159,17 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   // Recovery must work without restoring the missing reply text to the prompt.
   for (let i = 0; i < 17; i++) await ask("Just chat " + i);
   const recent = await ask("Which projects have visible delivery text?");
-  assert.deepEqual(recent, []);
+  assert.ok(recent.every(r => !("excerpt" in r)), "old body recovered");
+  const restored = recent.find(r => r.project === beta.toLowerCase());
+  assert.deepEqual(restored, {teammate:role.name, bot_id:recipient, project:beta.toLowerCase(), resume_from:b});
+  assert.equal(recent.filter(r => r.resume_from === b).length, 1);
+  assert.ok(!recent.some(r => r.resume_from === a));
   const roster = answers.at(-1).roster;
   assert.ok(roster.includes(b), "missing verified reference after eviction");
   assert.ok(!roster.includes(a), "superseded reference");
   assert.ok(!roster.includes("verified-"), "old answer in tool description");
   await ask("Wrong project after eviction", alpha, {receipt:b, reject:true});
-  await ask("Continue the earlier comparison", beta, {receipt:b});
+  await ask("Continue the earlier comparison", beta, {receipt:restored.resume_from});
   assert.equal(children.length, 6);
   assert.match(JSON.stringify(children.at(-1)), new RegExp("verified-" + beta + "-2"));
   assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));

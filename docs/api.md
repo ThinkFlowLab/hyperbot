@@ -437,8 +437,10 @@ For a revision, copy `resume_from`, `bot_id` and `project` together from
 the matching public delivery. If the reply has left the short conversation
 window, the eligible Bot's roster entry can still supply its reference.
 The roster includes the latest successful public reply per project for up
-to 16 recently delivered projects in this team before the request. It
-carries the project and reference without the earlier reply text.
+to 16 recently delivered projects in this team before the request. The
+coordinator also sees these references in its current request, without
+the earlier reply text. Preserve a short public project name if the
+user provided one.
 The host verifies that the delivery is
 still visible in this group and matches the recipient and normalized
 project. A conflict creates no assignment. The coordinator can correct

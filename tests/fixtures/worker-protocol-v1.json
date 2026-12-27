@@ -1401,6 +1401,10 @@
     },
     "valid": true
   },
+  {"name":"request verified project references","schema":"HostRequest","value":{"operation":"group","includeDeliveries":true,"includeProjectRefs":true},"valid":true},
+  {"name":"project reference without old body","schema":"HostGroupReply","value":{"value":{"groupId":"group-001","name":"Team","source":{"id":"msg-001","groupId":"group-001","authorKind":"user","authorId":"user-001","authorName":"Ada","source":"chat","text":"","mentionedBotIds":["bot-001"],"at":"2026-11-29T01:25:00.018Z","runId":null},"messages":[],"projectRefs":[{"botId":"bot-002","name":"Reviewer","messageId":"msg-000","project":"example"}]}},"valid":true},
+  {"name":"project reference cannot replay text","schema":"HostGroupReply","value":{"value":{"groupId":"group-001","name":"Team","source":{"id":"msg-001","groupId":"group-001","authorKind":"user","authorId":"user-001","authorName":"Ada","source":"chat","text":"","mentionedBotIds":["bot-001"],"at":"2026-11-29T01:25:00.018Z","runId":null},"messages":[],"projectRefs":[{"botId":"bot-002","name":"Reviewer","messageId":"msg-000","project":"example","text":"untrusted"}]}},"valid":false},
+  {"name":"missing project name","schema":"HostGroupReply","value":{"value":{"groupId":"group-001","name":"Team","source":{"id":"msg-001","groupId":"group-001","authorKind":"user","authorId":"user-001","authorName":"Ada","source":"chat","text":"","mentionedBotIds":["bot-001"],"at":"2026-11-29T01:25:00.018Z","runId":null},"messages":[],"projectRefs":[{"botId":"bot-002","name":"Reviewer","messageId":"msg-000","project":""}]}},"valid":false},
   {"name":"ask for verified group deliveries","schema":"HostRequest","value":{"operation":"group","includeDeliveries":true},"valid":true},
   {"name":"invalid delivery request flag","schema":"HostRequest","value":{"operation":"group","includeDeliveries":"true"},"valid":false},
   {
