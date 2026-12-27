@@ -1,3 +1,4 @@
+import { visibleReferences } from "./visible-references.js";
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
 import type { ExpiredApprovalSummary, SavedLocation, GroupSettings, GroupSettingsEdit } from "@hyperbot/contracts";
@@ -2907,8 +2908,8 @@ export class Store implements MemoryStore {
   // Keep the machine receipt in the tool ledger. Only the automatic
   // coordinator's public presentation is filtered. Do not mask arbitrary
   // UUIDs, numbers or codes the owner supplied in this request.
-  private publicTeamText(run: RunRecord, text: string): string {
-    if (!run.groupId || run.parentRunId || !run.originMessageId || !/[a-f0-9]{8}/i.test(text)
+  private publicTeamText(run: RunRecord, text: string, previous?: string): string {
+    if (!run.groupId || run.parentRunId || !run.originMessageId || !text
         || this.automaticTeam(run.groupId)?.homeId !== run.botId) return text;
     const refs = new Set(recentDeliveries(this.db, run.groupId, run.originMessageId, run.botId, run.ownerId)
       .map(row => row.resume_from));
@@ -2919,14 +2920,7 @@ export class Store implements MemoryStore {
          (name = 'read_bot_reply' AND binding = 'peer:reply'))
     `, run.id, run.attempt ?? 0);
     for (const {receipt} of calls) if (typeof receipt === "string") refs.add(receipt);
-    if (!refs.size) return text;
-    const input = run.input.toLowerCase();
-    return text.replace(/\b[a-f0-9]{8}(?:-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?\b/gi, value => {
-      const key = value.toLowerCase();
-      if (input.includes(key)) return value;
-      const matches = key.length === 8 ? [...refs].filter(ref => ref.startsWith(key + "-")).length === 1 : refs.has(key);
-      return matches ? "…" : value;
-    });
+    return visibleReferences(text, run.input, refs, previous);
   }
 
   private unconfirmedReply(run: RunRecord, text: string): boolean {
@@ -4023,9 +4017,7 @@ export class Store implements MemoryStore {
         this.clearRunOutput(run.id);
         return;
       }
-      // Only a UUID (36 characters) plus a boundary can span the last chunk.
-      const tail = preview.slice(-37) + delta;
-      if (run.groupId && this.publicTeamText(run, tail) !== tail) {
+      if (run.groupId && this.publicTeamText(run, delta, preview) !== delta) {
         // Withhold the rest of this draft. Replacing just this delta can
         // expose a split reference or corrupt the stream's revision cursor.
         this.withheldPreviews.add(claim);
