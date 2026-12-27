@@ -14,7 +14,7 @@ const FILTERS: { id: TrajectoryFilterId; label: string; test: (run: TrajectoryRu
   { id: "loops", label: "Loops (>6 tools)", test: (run) => run.toolCalls > 6 },
   { id: "compaction", label: "Compaction", test: (run) => run.compactionCalls > 0 },
   { id: "steering", label: "Steering", test: (run) => run.steeringCount > 0 },
-  { id: "subagents", label: "Subagents", test: (run) => run.subagentCount > 0 || run.parentRunId !== null },
+  { id: "subagents", label: "Runs with subagents", test: (run) => run.subagentCount > 0 || run.parentRunId !== null },
 ];
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -239,8 +239,9 @@ export async function showTrajectory(options: {
         <div><dt>Tokens</dt><dd>${h(numFmt.format(summary.totalTokens))}</dd></div>
       </dl>
 
-      ${summary.categories.length ? `<section class="trajectory-section" aria-label="Time by category">
-        <h3>Time by category</h3>
+      ${summary.categories.length ? `<section class="trajectory-section" aria-label="Cumulative step time by category">
+        <h3>Cumulative step time by category</h3>
+        <small class="muted">Parallel steps and waits overlap. Percentages use total step time.</small>
         <div class="trajectory-categories">
           ${summary.categories.slice(0, 8).map((cat) => {
             const pct = Math.max(0, Math.min(100, cat.share * 100));
@@ -339,6 +340,9 @@ export async function showTrajectory(options: {
     }
     for (const btn of body.querySelectorAll<HTMLButtonElement>("[data-span-id]")) {
       btn.onclick = () => {
+        const owner = btn.closest<HTMLElement>("[data-traj-run]")?.dataset.trajRun;
+        if (!owner) return;
+        selectedRunId = owner;
         selectedSpanId = btn.dataset.spanId!;
         render();
       };
