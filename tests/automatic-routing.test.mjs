@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { projectConflict, recentDeliveries } from "../packages/persistence/dist/automatic-teams.js";
+import { matchesReplySession, recentDeliveries } from "../packages/persistence/dist/automatic-teams.js";
 import { HandoffTools } from "../packages/execution/dist/task-materials.js";
 import { ToolRegistry } from "../packages/execution/dist/tools.js";
 import { launchStack, testDirectory } from "./support/process.mjs";
@@ -15,7 +15,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     description: "Independent verification", capabilities: ["checking " + nonce] };
   const alpha = "Alpha-" + nonce, beta = "Beta-" + randomUUID().slice(0, 8);
   const unexpectedJudgments = [], answers = [], children = [];
-  let project, recipient, resume, rejected, retry, assignment;
+  let project, recipient, resume, rejected, retry, assignment, lastReply;
   const corrections = [];
   const name = "routing-fixture";
   const model = await startFakeModel(t, (body, response) => {
@@ -78,7 +78,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     retry = options.retry;
     assignment = options.assignment;
     const before = answers.length;
-    const { runs:[r] } = await client.postGroupMessage(team.id, {input, mentionedBotIds:[home.id]}, randomUUID());
+    const { runs:[r] } = await client.postGroupMessage(team.id, {input, mentionedBotIds:[home.id], replyToMessageId:options.quote}, randomUUID());
     const result = await client.waitForRun(r.id, undefined, AbortSignal.timeout(15000));
     assert.deepEqual(unexpectedJudgments, []);
     const first = answers[before];
@@ -95,6 +95,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     const data = JSON.parse(first.prompt);
     assert.equal(data.current_request, input);
     const context = await client.groupRunContext(team.id, r.id);
+    lastReply = context.reply?.id;
     if (!topic || rejected) {
       assert.equal(context.runs.length, 1, JSON.stringify(result));
       if (rejected) {
@@ -121,12 +122,15 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   assert.equal(children.length, 0);
   const solo = "Unassigned-" + randomUUID().slice(0, 6);
   await ask("First compare 「" + solo + "」 yourself");
+  const soloReply = lastReply;
+  assert.ok(soloReply);
   const a = await ask(document + "Produce a plan and independently review it", alpha);
   const comparison = "Compare independent options for an event " + beta;
   await ask(comparison);
   assert.equal(children.length, 1);
   const b = await ask(comparison + " 「" + beta + "」", beta);
-  await ask("Continue the first review", alpha, {receipt:a});
+  const originalB = (await client.groupChat(team.id)).messages.find(m => m.text === comparison + " 「" + beta + "」").id;
+  const nextA = await ask("Continue the first review", alpha, {receipt:a, quote:a});
   const receipts = JSON.parse(answers.at(-1).prompt).deliveries;
   assert.deepEqual(receipts.map(d => d.project), [alpha.toLowerCase(), beta.toLowerCase()]);
   assert.deepEqual(receipts.map(d => d.resume_from), [a,b]);
@@ -141,9 +145,11 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   // A consistent triple for B must not run a revision explicitly tied
   // to a different project, even when that project never got a child.
   await ask("Continue 「" + solo + "」", beta, {
-    receipt:b, assignment:"Recalculate 「" + solo + "」", reject:true,
+    receipt:b, quote:soloReply, assignment:"Recalculate 「" + solo + "」", reject:true,
   });
   assert.equal(children.length, 3);
+  await ask("Continue", beta, {receipt:b, quote:nextA, reject:true});
+  await ask("Continue", alpha, {receipt:nextA, quote:originalB, reject:true});
   await ask("This revision is for you alone");
   await ask("Only use authorized files", "Unrelated file", {reject:true});
   await ask("Wrong project", beta, {receipt:a,reject:true});
@@ -188,8 +194,9 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   assert.ok(!roster.includes(a), "superseded reference");
   assert.ok(!roster.includes("verified-"), "old answer in tool description");
   await ask("Wrong project after eviction", alpha, {receipt:b, reject:true});
-  await ask("Continue the earlier comparison “" + beta + "”", beta,
-    {receipt:restored.resume_from, assignment:"Recalculate 「" + beta + "」"});
+  // A repeated caption is plain content. It must not override a valid grant.
+  await ask("Use this caption in the earlier comparison “" + solo + "”", beta,
+    {receipt:restored.resume_from, assignment:"Use the caption 「" + solo + "」"});
   assert.equal(children.length, 6);
   assert.match(JSON.stringify(children.at(-1)), new RegExp("verified-" + beta + "-2"));
   assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));
@@ -205,13 +212,18 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     const sql = { all: (text, ...params) => db.prepare(text).all(...params),
       get: (text, ...params) => db.prepare(text).get(...params) };
     // Read the persisted evidence on a freshly opened database connection.
-    const conflict = (label, assignment, account = owner) => projectConflict(sql, original.id,
-      origin, account, label, assignment, beta.toLowerCase() + " review", b);
-    assert.ok(conflict("Continue “" + solo + "”", "Review «" + solo + "»"));
-    assert.ok(!conflict("Continue “" + solo + "”", "Review «" + solo + "»", randomUUID()));
-    assert.ok(!conflict('Use "a new caption"', 'Add "a new caption"'));
-    assert.ok(!conflict("Continue", "Review «" + solo + "»"));
-    assert.ok(!conflict("Use “" + beta + "”", "Review «" + beta + "»"));
+    const quotedOrigin = id => db.prepare("SELECT id FROM messages WHERE reply_to_id = ? AND author_kind = 'user'").get(id).id;
+    const matches = (quote, ref, account = owner) => matchesReplySession(sql, original.id, quotedOrigin(quote), account, ref);
+    // Compare session IDs even across a restart and different delivery IDs.
+    assert.ok(matches(nextA, a));
+    assert.ok(matches(originalB, b));
+    assert.ok(!matches(originalB, a));
+    assert.ok(!matches(nextA, b));
+    assert.ok(!matches(soloReply, b));
+    assert.ok(!matches(nextA, a, randomUUID()));
+    assert.ok(!matches(a, nextA), "future reference");
+    assert.ok(!matchesReplySession(sql, team.id, quotedOrigin(nextA), owner, a));
+    assert.ok(matchesReplySession(sql, original.id, origin, owner, a));
     const earlier = recentDeliveries(sql, original.id, origin, home.id, owner);
     assert.deepEqual(earlier.map(row => row.resume_from), [a]);
     assert.deepEqual(recentDeliveries(sql, original.id, origin, home.id, randomUUID()), []);
