@@ -208,3 +208,25 @@ test("only automatic transfers accept an empty optional public draft", async () 
     assert.equal((await send("Draft")).publicReply, "Draft");
   }
 });
+
+test("an empty automatic roster describes how to start work without an existing ID", () => {
+  const definitions = (automatic, bots) => new HandoffTools({
+    handoffTargets: () => ({ automatic, bots }),
+  }).definitions({groupId:"team", runId:"home"});
+  const delegate = (automatic, bots) => definitions(automatic, bots).find(t => t.definition.name === "delegate")?.definition;
+  const first = delegate(true, []);
+  const recipient = first.parameters.properties.bot_id;
+  assert.deepEqual(recipient.enum, ["new"]);
+  assert.match(recipient.description, /bot_id=new.*role/);
+  assert.doesNotMatch(recipient.description, /roster: \[\]/);
+  assert.match(first.description, /explicit.*teammate/);
+  assert.match(first.description, /directly/);
+  assert.equal(delegate(false, []), undefined);
+  const peer = {id:randomUUID(), name:"Reviewer"};
+  const later = delegate(true, [peer]).parameters.properties.bot_id;
+  assert.deepEqual(later.enum, [peer.id, "new"]);
+  assert.ok(later.description.includes(peer.id));
+  const ordinary = delegate(false, [peer]).parameters.properties.bot_id;
+  assert.deepEqual(ordinary.enum, [peer.id]);
+  assert.doesNotMatch(ordinary.description, /bot_id=new/);
+});
