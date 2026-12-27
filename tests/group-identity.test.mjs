@@ -136,3 +136,44 @@ test("host-assigned group replies skip redundant participation calls", { timeout
     addressed: ["answer"], multiple: ["answer", "answer"], quoted: ["answer"], open: ["audience", "answer"],
   });
 });
+
+test("Agent Core resolves natural assignments before any Bot publishes and never expands explicit SDK recipients", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    if (system.startsWith("Choose the audience")) {
+      const turn = JSON.parse(body.messages.findLast(m => m.role === "user").content);
+      calls.push(turn);
+      return answer(JSON.stringify({ intent: "three independent parts", participation: "collective",
+        audience: "SELECT", names: ["Atlas", "Editor", "Reviewer"], confidence: "high" }));
+    }
+    if (system.startsWith("Write a brief opening line")) return answer("");
+    return answer("Ready.");
+  });
+  const group = await client.createGroup("Routing");
+  const bots = [];
+  for (const name of ["Atlas", "Reviewer", "Editor"]) {
+    const bot = await client.createBot(name, "Reply in the group.");
+    await client.addGroupMember(group.id, "bot", bot.id);
+    bots.push(bot.id);
+  }
+  const input = "@Atlas inicia el informe. Editor lo adapta. Reviewer cierra con su valoración.";
+  const key = randomUUID();
+  const post = () => client.postGroupMessage(group.id, { input }, key);
+  const initial = await post();
+  assert.equal(initial.runs.length, 1);
+  const run = await client.waitForRun(initial.runs[0].id, undefined, t.signal);
+  assert.equal(run.state, "succeeded", run.error);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].directed, true);
+  let speakers = [];
+  for (let i = 0; i < 160 && speakers.length < 3; i++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    speakers = (await client.listGroupMessages(group.id)).filter(m => m.authorKind === "bot").map(m => m.authorId);
+  }
+  assert.deepEqual(speakers, [bots[0], bots[2], bots[1]]);
+  assert.equal((await post()).runs[0].id, run.id);
+  const explicit = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bots[0]] }, randomUUID());
+  await client.waitForRun(explicit.runs[0].id, undefined, t.signal);
+  assert.equal(calls.length, 1);
+});

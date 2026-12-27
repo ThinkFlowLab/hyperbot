@@ -168,7 +168,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("only the revised result" in updates[0], group)
                 self.assertTrue(updates[0].endswith("Replace the topic."))
 
-    def test_only_authenticated_whole_task_replacement_drops_current_group_draft(self):
+    def test_authenticated_steering_preserves_original_and_only_drops_an_unpublished_draft(self):
         from run_steering import HostSteeringRail, OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA
         from openjiuwen.core.foundation.llm import UserMessage, AssistantMessage, ToolMessage
         from unittest.mock import Mock
@@ -178,21 +178,22 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         before = UserMessage(content="Earlier task")
         updated = UserMessage(content=rail.marker("a") + correction,
                               metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "steering"})
-        for text, last, draft in (
-            ("Change the tone", updated, AssistantMessage(content="draft")),
-            (correction, UserMessage(content=updated.content), AssistantMessage(content="draft")),
-            (correction, updated, ToolMessage(content="result", tool_call_id="t")),
-            (correction, updated, AssistantMessage(content="draft")),
+        for text, last, draft, dropped in (
+            ("Change the tone", updated, AssistantMessage(content="draft"), True),
+            (correction, UserMessage(content=updated.content), AssistantMessage(content="draft"), False),
+            (correction, updated, ToolMessage(content="result", tool_call_id="t"), False),
+            (correction, updated, AssistantMessage(content="draft"), True),
         ):
             rail.instructions = {"a": {"received": False, "text": text}}
             context = Mock()
-            context.get_messages.return_value = [before, UserMessage(content=original), draft, last]
-            rail.drop_replaced_draft(context)
-            if rail.original is not None:
-                context.set_messages.assert_not_called()
+            request = UserMessage(content=original)
+            context.get_messages.return_value = [before, request, draft, last]
+            rail.drop_unpublished_draft(context)
+            if dropped:
+                context.set_messages.assert_called_once_with([before, request, updated], with_history=False)
             else:
-                context.set_messages.assert_called_once_with([before, updated], with_history=False)
-        self.assertIsNone(rail.original)
+                context.set_messages.assert_not_called()
+        self.assertEqual(rail.original, original)
 
     def test_split_markers_keep_visible_text(self):
         self.assertEqual(worker.visible_text("ok</DS"), "ok")

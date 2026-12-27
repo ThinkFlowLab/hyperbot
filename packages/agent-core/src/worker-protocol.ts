@@ -85,8 +85,8 @@ export interface WorkerMessages {
   ModelCatalogReply: BotModelCatalog;
   HistoryCostReply: RunEnvelope & { tokens: number };
   CompactContextRequest: RunEnvelope & { layout?: ExecutionRequest; model?: BotModel; usageHost?: ModelBudgetGrant; budget: number; messages: { role: "user" | "assistant"; text: string }[] };
-  MemoryExtractionRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; group?: boolean; statements: string[] };
-  MemoryExtractionReply: RunEnvelope & { indices: number[]; aliases?: string[][] };
+  MemoryExtractionRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; group?: boolean; history?: string[]; statements: string[] };
+  MemoryExtractionReply: RunEnvelope & { indices: number[]; aliases?: string[][]; adoptFrom?: number | null };
   MemoryReviewRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; text: string; existing: string[] };
   MemoryReviewReply: RunEnvelope & { kind: "add" | "skip" | "replace"; index?: number };
   MemoryRecallRequest: RunEnvelope & { query: string; documents: string[] };
@@ -127,7 +127,7 @@ export interface WorkerMessages {
   HostGroupReply: { value: { groupId: string; name: string; source: GroupMessage; messages: GroupMessage[];
     deliveredMessageIds?: string[]; deliveryProjects?: Record<string, string>;
     projectRefs?: {botId: string; name: string; messageId: string; project: string}[];
-    openFloor?: { members: string[]; text: string } | null; speakerNames?: string[]; publicDraft?: string | null } };
+    openFloor?: { members: string[]; text: string; directed?: boolean } | null; speakerNames?: string[]; publicDraft?: string | null } };
   HostError: { error: "not_found" | "invalid_execution_grant" | "invalid_agent_state" | "agent_state_conflict" };
 }
 

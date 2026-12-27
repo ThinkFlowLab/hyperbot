@@ -1589,6 +1589,11 @@
     "HostOpenFloor": {
       "additionalProperties": false,
       "properties": {
+        "directed": {
+          "default": false,
+          "title": "Directed",
+          "type": "boolean"
+        },
         "members": {
           "items": {
             "maxLength": 100,
@@ -3146,6 +3151,20 @@
           "title": "Runid",
           "type": "string"
         },
+        "adoptFrom": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Adoptfrom"
+        },
         "aliases": {
           "items": {
             "items": {
@@ -3192,6 +3211,16 @@
           "minLength": 1,
           "title": "Runid",
           "type": "string"
+        },
+        "history": {
+          "items": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "title": "History",
+          "type": "array"
         },
         "group": {
           "default": false,

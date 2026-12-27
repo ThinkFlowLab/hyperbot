@@ -39,8 +39,8 @@ test("room addresses respect explicit scope, quoted speech, names, email and amb
   assert.deepEqual(addresses("＠Reviewer，@Atlas @Atlas", bots, "user"), [b, a]);
   assert.deepEqual(addresses("Editor：你觉得呢？", bots, "user"), [c]);
   assert.deepEqual(addresses("@everyone 说两句", bots, "user"), [a, b, c]);
-  assert.deepEqual(addresses("大家各自说一下", bots, "user"), [a, b, c]);
-  assert.deepEqual(addresses("Could each of you share a thought?", bots, "user"), [a, b, c]);
+  assert.deepEqual(addresses("大家各自说一下", bots, "user"), []);
+  assert.deepEqual(addresses("Could each of you share a thought?", bots, "user"), []);
   assert.deepEqual(addresses("大家好", bots, "user"), []);
   assert.deepEqual(addresses("@Atlas 用 @Reviewer 开头问他", bots, "user"), [a]);
   assert.deepEqual(addresses("@Atlas", [...bots, { id: "another", name: "atlas" }], "user"), []);
@@ -129,14 +129,20 @@ test("direct invitations in natural speech accept exact member identifiers but n
   ]) assert.deepEqual(addresses(text, bots, "bot"), [], text);
 });
 
-test("the human can assign ordered contributions without relying on model-generated mentions", async t => {
+test("Agent Core schedules named speakers in order after the human addresses the lead", async t => {
   const { bots: [a, b, c], post, store, finish } = await room(t);
   const input = "@Atlas 起草一份公告，请 Editor 改写，最后让 Reviewer 检查日期。";
   const round = post(input);
-  assert.deepEqual(round.runs.map(r => r.botId), [a.id, c.id, b.id]);
-  for (const [index, run] of round.runs.entries()) {
+  assert.deepEqual(round.runs.map(r => r.botId), [a.id]);
+  const lead = store.claim();
+  assert.equal(chooseRoom(store, lead, [b.id, c.id], false).openFloor.directed, true);
+  const select = names => store.agentStateOperation(lead, { operation: "selectSpeakers", names });
+  assert.equal(select([c.name, a.name]), false);
+  assert.equal(select([a.name, c.name, b.name]), true);
+  store.releaseRunLease(lead);
+  for (const [index, bot] of [a, c, b].entries()) {
     const next = store.claim();
-    assert.equal(next.id, run.id);
+    assert.equal(next.botId, bot.id);
     assert.equal(store.claim(), undefined);
     assert.equal(store.historyBefore(next).length, index);
     finish(next, "Contribution " + index);
@@ -172,16 +178,18 @@ test("flattened handoffs are not receipts, replies or invitations, including spl
   assert.ok(store.groupChatPage(id).messages.every(m => m.authorKind === "user"));
 });
 
-test("only the requested speaker delivers a silent transfer even if the first Bot wrote a proxy draft", async t => {
+test("a silent selection binds the named peer before a proxy draft or tool call", async t => {
   const { store, bots, post, finish, id } = await room(t);
   const input = "@Atlas 请让 Editor 亲自回答，你不用代写。";
   const initial = post(input);
   const sender = store.claim();
-  store.appendRunOutput(sender, "private draft");
-  assert.ok(!store.getRun(sender.id).outputPreview);
-  finish(sender, "An unnecessary proxy response");
+  assert.equal(chooseRoom(store, sender, [bots[1].id, bots[2].id], false).openFloor.directed, true);
+  const select = name => store.agentStateOperation(sender, { operation: "selectSpeakers", names: [name] });
+  assert.equal(select("Reviewer"), false);
+  assert.equal(select("Editor"), true);
+  store.releaseRunLease(sender);
+  assert.equal(store.groups.replyForRun(id, sender.id), undefined);
   const receiver = store.claim();
-  assert.equal(receiver.parentRunId, sender.id);
   assert.equal(receiver.botId, bots[2].id);
   assert.deepEqual(store.executionContext(receiver.id).inputArtifacts, undefined);
   assert.equal(post(input).runs[0].id, initial.runs[0].id);
@@ -191,14 +199,16 @@ test("only the requested speaker delivers a silent transfer even if the first Bo
 });
 
 test("no text fallback can bypass denied handoff policy or activate an example", async t => {
-  const { store, post, finish } = await room(t, { allows: () => false });
+  const { store, post, finish, bots } = await room(t, { allows: () => false });
   post("@Atlas 请让 Editor 亲自回答，你不用代写。");
   const first = store.claim();
-  finish(first, "已转交");
-  assert.equal(store.getRun(first.id).state, "failed");
+  chooseRoom(store, first, [bots[2].id], false);
+  assert.equal(store.agentStateOperation(first, { operation: "selectSpeakers", names: ["Editor"] }), false);
+  finish(first, "Unavailable.");
   assert.equal(store.claim(), undefined);
-  post("@Atlas 例如请让 Editor 亲自回答，你不用代写。");
+  post("@Atlas 例如“请让 Editor 亲自回答，你不用代写。”");
   const next = store.claim();
+  assert.equal(chooseRoom(store, next, [bots[2].id], false).openFloor, undefined);
   finish(next, "Here is an explanation");
   assert.equal(store.getRun(next.id).state, "succeeded");
   assert.equal(store.claim(), undefined);
@@ -219,7 +229,7 @@ test("reordered natural assignments use exact members, never examples or duplica
   const { bots, addresses } = await room(t);
   const [a, b, c] = bots.map(bot => bot.id);
   const english = "@Atlas Plan the trip. Ask Editor to review it, then have Reviewer give the summary.";
-  assert.deepEqual(addresses(english, bots, "user"), [a, c, b]);
+  assert.deepEqual(addresses(english, bots, "user"), [a]);
   assert.deepEqual(addresses(english, [...bots, { id: "another", name: "editor" }], "user"), [a]);
   assert.deepEqual(addresses("@Atlas 解释“开始。@Reviewer 回复。@Editor 定稿。”", bots, "user"), [a]);
   assert.deepEqual(addresses("引用原话「开始。@Reviewer 回复。」", bots, "bot"), []);
@@ -380,4 +390,26 @@ test("the provisional Bot can take its own scheduled turn after another member",
   const replies = store.groupChatPage(id).messages.filter(m => m.replyTo?.messageId === original.message.id);
   assert.deepEqual(replies.map(m => m.authorId), [b.id, a.id]);
   assert.equal(store.claim(), undefined);
+});
+
+test("ordered speakers keep the original recorder's consent and cannot learn retroactively", async t => {
+  for (const enabled of [false, true]) {
+    const { store, post, bots: [a, b], finish } = await room(t);
+    store.configureMemoryCapture({ id: "fixture", version: "1" }, true);
+    store.setMemoryCapture(a.id, enabled);
+    store.setMemoryCapture(b.id, true);
+    post("@Atlas We agreed to require signatures for all builds with Reviewer.");
+    const lead = store.claim();
+    chooseRoom(store, lead, [b.id], false);
+    store.setMemoryCapture(a.id, true);
+    assert.equal(store.agentStateOperation(lead, { operation: "selectSpeakers", names: [a.name, b.name] }), true);
+    store.releaseRunLease(lead);
+    const recorder = store.claim();
+    finish(recorder, "OK");
+    const peer = store.claim();
+    finish(peer, "OK");
+    assert.equal(store.memoryCaptureSource(recorder.id)?.botId, enabled ? a.id : undefined);
+    assert.equal(store.memoryCaptureSource(peer.id), undefined);
+    assert.equal(store.claimMemoryCapture()?.runId, enabled ? recorder.id : undefined);
+  }
 });
