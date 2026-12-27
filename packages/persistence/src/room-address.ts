@@ -1,9 +1,6 @@
-import { orderedSpeakers } from "./room-turn.js";
 import type { MessageRouter } from "@hyperbot/core";
 
 const separator = /^(?:$|[\s,，、:：!?！？。.;；])/u;
-const inviteAll = /^(?:请)?(?:大家|你们|各位|所有人)[，,\s]*(?:都来|各自|分别|轮流|每人|依次)/u;
-const inviteAllEnglish = /^(?:can |could )?(?:each of you|everyone)[,\s]+(?:please |take turns |share |respond |say |give )/iu;
 const invitationStart = /(?:^|[。！？!?；;])\s*(?:(?:有请|请|麻烦|please)\s*)?$/iu;
 const broadcast = /^(?:everyone|all|所有人|全体成员)(?=$|[\s,，、:：!?！？。.;；])/iu;
 
@@ -13,7 +10,7 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
   const ids = new Set<string>();
   const names = members.map(({ id, name }) => ({ id, name: name.trim().toLowerCase() }))
     .filter(({ name }) => name).sort((a, b) => b.name.length - a.name.length);
-  const { prose, addressedText } = roomProse(text);
+  const { addressedText } = roomProse(text);
   for (const line of addressedText.split("\n")) {
     if (/^\s*>|^ {4}/.test(line)) continue;
     const input = line.trim().toLowerCase();
@@ -41,20 +38,10 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
     }
   }
   if (author === "user" && !ids.size) {
-    if (inviteAll.test(text.trim()) || inviteAllEnglish.test(text.trim())) {
-      return members.slice(0, 8).map(({ id }) => id);
-    }
     // A vocative is different from talking about another member in a sentence.
     const input = text.trim().toLowerCase();
     const found = names.filter(({ name }) => input.startsWith(name) && /^[,，:：]/u.test(input.slice(name.length)));
     if (found.length === 1) ids.add(found[0]!.id);
-  }
-  if (author === "user" && ids.size === 1) {
-    const [first] = ids;
-    const leader = names.find(member => member.id === first);
-    if (leader && prose.trimStart().toLowerCase().replace(/^[@＠]/u, "").startsWith(leader.name)) {
-      return orderedSpeakers(addressedText, names, first);
-    }
   }
   return [...ids].slice(0, 8);
 };
@@ -64,7 +51,7 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
 function roomProse(text: string) {
   const prose = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, " ");
   const addressedText = prose.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, " ");
-  return { prose, addressedText };
+  return { addressedText };
 }
 
 export function routingText(text: string): string {

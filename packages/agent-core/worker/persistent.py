@@ -766,7 +766,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 coordinator = not request.triggerSource and not request.handoff and automatic_coordinator(request)
                 snapshot = await group.snapshot(deliveries=coordinator)
                 source = native_message(snapshot["source"])
-                context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor")
+                context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor") or snapshot["openFloor"].get("directed", False)
                 if request.handoff and snapshot.get("publicDraft"):
                     # Keep published work separate from the sender's private summary.
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
@@ -801,7 +801,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             await window.set(room_key, "all")
                             if not request.inputArtifacts:
                                 context.extras[HOST_GATE] += ("all",)
-                        context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
+                        if not snapshot["openFloor"].get("directed"):
+                            context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
                     if not request.triggerSource:
                         group.assigned_message_id = source.message_id
                     if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:

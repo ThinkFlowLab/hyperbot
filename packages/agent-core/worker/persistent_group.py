@@ -172,6 +172,10 @@ ROOM_CHOICE = (
     "Use exact names in requested order in names. A description or conversational reference can "
     "identify the recipient as clearly as a name. For a change of voice, use last_exchange to identify "
     "the remaining or contrasting speakers. Do not select by expertise alone or include excluded people. "
+    "When directed is true, the provisional member was addressed explicitly. Keep ONE unless the human "
+    "assigns other named members their own contributions. In that case SELECT in order with the addressed "
+    "member first. SELECT just one different named member only for an explicit request for that member "
+    "alone to answer without a proxy. Never expand a directed message to ALL. "
     "ALL only for collective participation: the request needs contributions, decisions or commitments "
     "from everyone. One joint plan requires each member to take their share. "
     "A spokesperson cannot substitute for participation. "
@@ -200,6 +204,7 @@ async def room_choice(snapshot, model, host, speaker):
         "last_exchange": {"spoke_in_order": speakers[::-1],
                           "did_not_speak": [m for m in message["members"] if m not in speakers]},
         "room": snapshot["name"], "members": message["members"], "provisional": speaker,
+        "directed": message.get("directed", False),
         "history": [{"from": m["authorName"], "text": m["text"][:500]} for m in recent],
         "new_message": {"from": snapshot["source"]["authorName"], "text": message["text"]},
     }
@@ -219,13 +224,15 @@ async def room_choice(snapshot, model, host, speaker):
         return None
     audience, names = choice.get("audience"), choice.get("names", [])
     if audience == "ALL" and names == [] and choice.get("participation") == "collective":
-        return audience
+        return None if message.get("directed") else audience
     if audience != "SELECT" or not isinstance(names, list) or not names:
         return None
     roster = message["members"]
     if (not all(isinstance(name, str) and roster.count(name) == 1 for name in names)
             or len(set(names)) != len(names) or names == [speaker]):
         return None
+    if message.get("directed"):
+        return names if len(names) == 1 or names[0] == speaker else None
     if len(names) == len(roster):
         return "ALL" if choice.get("participation") == "collective" else None
     return names

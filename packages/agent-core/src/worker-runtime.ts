@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BotModel, BotModelCatalog, ExecutionRequest, ExecutionResult, WorkerToolReply } from "@hyperbot/contracts";
-import type { AgentCoreRuntime, ExecutionTarget, ModelBudgetGrant, McpConnection, McpCatalogTool, McpCatalogResource, McpCallReply, SkillResource, SummarizeContext } from "@hyperbot/core";
+import type { AgentCoreRuntime, ExecutionTarget, GroupMemoryEvidence, ModelBudgetGrant, McpConnection, McpCatalogTool, McpCatalogResource, McpCallReply, SkillResource, SummarizeContext } from "@hyperbot/core";
 import { ContinuationUnavailable, maxDownloadedArtifactBytes, WorkerInterrupted, WorkerUnavailable } from "@hyperbot/core";
 import { isWorkerMessage, type WorkerMessages } from "./worker-protocol.js";
 
@@ -132,17 +132,24 @@ export class WorkerRuntime implements AgentCoreRuntime {
     return this.step("execute", request, target);
   }
 
-  readonly extractGroupMemory: AgentCoreRuntime["extractMemory"] = (statements, signal, model, grant, onTags) =>
-    this.extractMemory(statements, signal, model, grant, onTags, true);
+  readonly extractGroupMemory: AgentCoreRuntime["extractGroupMemory"] = (statements, signal, model, grant, onTags, evidence) =>
+    this.extractMemory(statements, signal, model, grant, onTags, true, evidence);
 
   async extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
-    onTags?: (text: string, tags: string[]) => void, group = false): Promise<number[]> {
+    onTags?: (text: string, tags: string[]) => void, group = false, evidence?: GroupMemoryEvidence): Promise<number[]> {
     const runId = randomUUID();
-    const response = await this.send("extract-memory", { protocol: 1, runId, statements, ...(group && { group }), ...(model && { model }), ...(usageHost && { usageHost }) }, undefined, undefined, false, signal);
+    const response = await this.send("extract-memory", { protocol: 1, runId, statements,
+      ...(group && { group }), ...(group && evidence?.history.length && { history: [...evidence.history] }),
+      ...(model && { model }), ...(usageHost && { usageHost }) }, undefined, undefined, false, signal);
     await this.check(response);
     const result: unknown = await response.json();
     if (!isWorkerMessage("MemoryExtractionReply", result) || result.runId !== runId
       || result.indices.some((index) => index >= statements.length)) throw new Error("Invalid Agent Core memory extraction reply");
+    if (result.adoptFrom != null) {
+      if (!group || !evidence || statements.length !== 1 || result.indices.length || result.adoptFrom >= evidence.history.length)
+        throw new Error("Invalid group adoption evidence");
+      evidence.adopt(result.adoptFrom);
+    }
     for (const index of result.indices) onTags?.(statements[index], result.aliases?.[index] ?? []);
     return result.indices;
   }

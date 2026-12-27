@@ -140,6 +140,7 @@ class CompactContextReply(RunRequest):
 
 
 class MemoryExtractionRequest(RunRequest):
+    history: list[Annotated[str, Field(min_length=1, max_length=400)]] = Field(default_factory=list, max_length=4)
     group: bool = False
     model: ModelSelection | None = None
     usageHost: ModelBudgetGrant | None = None
@@ -147,6 +148,7 @@ class MemoryExtractionRequest(RunRequest):
 
 
 class MemoryExtractionReply(RunRequest):
+    adoptFrom: int | None = Field(default=None, ge=0, le=3)
     aliases: list[Annotated[list[Annotated[str, Field(min_length=1, max_length=32)]], Field(max_length=4)]] = Field(default_factory=list, max_length=5)
     indices: list[Annotated[int, Field(ge=0, le=4)]] = Field(max_length=5)
 
@@ -688,6 +690,7 @@ class HostGroupMessage(ProtocolModel):
 
 
 class HostOpenFloor(ProtocolModel):
+    directed: bool = False
     members: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=2, max_length=8)
     text: str = Field(min_length=1, max_length=8000)
 

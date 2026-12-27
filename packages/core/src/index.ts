@@ -103,6 +103,12 @@ export interface McpCallReply {
 
 export type SkillResource = { path: string; content: string };
 
+/** Recent eligible human turns, newest first. Only the host binds evidence to message IDs. */
+export interface GroupMemoryEvidence {
+  readonly history: readonly string[];
+  adopt(index: number): void;
+}
+
 export interface AgentCoreRuntime extends AgentRuntime {
   contextLimits?(model: BotModel, signal: AbortSignal, resolveCatalog?: boolean): Promise<{ capacity: number; output?: number } | undefined>;
   contextWindow?(model: BotModel, signal: AbortSignal, resolveCatalog?: boolean): Promise<number | undefined>;
@@ -110,7 +116,8 @@ export interface AgentCoreRuntime extends AgentRuntime {
   compactContext: SummarizeContext;
   extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
     onTags?: (text: string, tags: string[]) => void): Promise<number[]>;
-  extractGroupMemory?: AgentCoreRuntime["extractMemory"];
+  extractGroupMemory?(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
+    onTags?: (text: string, tags: string[]) => void, evidence?: GroupMemoryEvidence): Promise<number[]>;
   reviewMemory?(text: string, existing: string[], signal?: AbortSignal, model?: BotModel,
                 usageHost?: ModelBudgetGrant): Promise<MemoryReview>;
   rankMemory?(query: string, documents: string[], signal?: AbortSignal): Promise<number[]>;
@@ -503,7 +510,8 @@ export interface MemoryCapture extends ContextStrategy {
   extract(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
     onTags?: (text: string, tags: string[]) => void): readonly string[] | Promise<readonly string[]>;
   /** Opt in to explicit group decisions. The host always supplies and commits scoped, verbatim evidence. */
-  extractGroup?: MemoryCapture["extract"];
+  extractGroup?(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
+    onTags?: (text: string, tags: string[]) => void, evidence?: GroupMemoryEvidence): readonly string[] | Promise<readonly string[]>;
   reviewGroup?: MemoryCapture["review"];
   /** Review one grounded statement against a bounded list of eligible notes in the same scope. */
   review?(text: string, existing: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant): Promise<MemoryReview>;

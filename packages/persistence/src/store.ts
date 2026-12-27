@@ -25,7 +25,7 @@ import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
 import { quotedAddress, roomAddresses, routingText, unconfirmedHandoff } from "./room-address.js";
-import { containsRoomProtocol, requestedSpeaker, wantsSilentTransfer } from "./room-turn.js";
+import { containsRoomProtocol, namedPeers } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
 import { NativeGroupPublisher, ResultDeliveries } from "./result-deliveries.js";
@@ -2340,23 +2340,29 @@ export class Store implements MemoryStore {
     ).map(({ id }) => id));
   }
 
-  private openRoomTurn(run: RunRecord, entry: GroupMessage, members: { id: string; name: string }[]): boolean {
-    return !run.parentRunId && !run.roomReply && !run.triggerSource && !run.originConnectionId
+  private roomAudience(run: RunRecord, entry: GroupMessage, members: { id: string; name: string }[]) {
+    const eligible = !run.parentRunId && !run.roomReply && !run.triggerSource && !run.originConnectionId
       && !entry.replyTo && !entry.mentionedBotIds.length && entry.routing?.kind === "respond"
       && entry.routing.botIds[0] === run.botId && entry.authorKind === "user" && entry.authorId === run.ownerId
       && this.access.isHuman(run.ownerId) && this.features.enabled("bot-handoff")
-      && members.length > 1 && members.length <= 8 && this.policies.messageRouter?.addresses === roomAddresses
-      && !roomAddresses(entry.text, members, "user").length;
+      && members.length > 1 && members.length <= 8 && this.policies.messageRouter?.addresses === roomAddresses;
+    if (!eligible) return;
+    const addressed = roomAddresses(entry.text, members, "user");
+    if (!addressed.length) return { directed: false };
+    if (addressed.length !== 1 || addressed[0] !== run.botId || entry.artifacts?.length) return;
+    const peers = namedPeers(routingText(entry.text), members, run.botId);
+    if (peers.length) return { directed: true, peers };
   }
 
   private collectiveSpeakers(run: RunRecord, members: { id: string; name: string }[]): string[] {
-    return this.agentState.roomMode(run) === "all" ? this.eligibleRoomPeers(run, members) : [];
+    return this.agentState.roomMode(run) === "all" ? this.eligibleRoomPeers(run, members, true) : [];
   }
 
-  private eligibleRoomPeers(run: RunRecord, members: { id: string; name: string }[]): string[] {
+  private eligibleRoomPeers(run: RunRecord, members: { id: string; name: string }[], collective = false): string[] {
     if (!run.groupId || !run.originMessageId || run.parentRunId || run.roomReply) return [];
     const source = this.groups.message(run.groupId, run.originMessageId);
-    if (!source || !this.openRoomTurn(run, source, members)
+    const audience = source && this.roomAudience(run, source, members);
+    if (!audience || (collective && audience.directed)
       || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", run.id)
       || this.tools.attemptedDelegation(run.id)) return [];
     // Only the roster frozen for this attempt can participate. Joining later
@@ -2366,7 +2372,8 @@ export class Store implements MemoryStore {
     const tool = snapshot.request.tools?.find(t => t.name === "delegate" && t.effect === "handoff");
     const properties = tool?.parameters.properties as { bot_id?: { enum?: unknown } } | undefined;
     const ids = properties?.bot_id?.enum;
-    return Array.isArray(ids) && ids.length <= 7 && ids.every(id => typeof id === "string") ? ids : [];
+    if (!Array.isArray(ids) || ids.length > 7 || !ids.every(id => typeof id === "string")) return [];
+    return ids.filter(id => !audience.peers || audience.peers.includes(id));
   }
 
   // Within the lease-checked host transaction, replace a provisional speaker
@@ -2388,7 +2395,10 @@ export class Store implements MemoryStore {
       if (id !== run.botId && (!peers.includes(id) || !this.handoffAllowed(principal, groupId, run.botId, id))) return false;
       selected.add(id);
     }
-    if (!peers.length || selected.size >= members.length || (selected.size === 1 && selected.has(run.botId))) return false;
+    if (!peers.length || !selected.size || (selected.size === 1 && selected.has(run.botId))) return false;
+    const directed = this.roomAudience(run, source, members)?.directed;
+    if (directed && selected.size > 1 && selected.values().next().value !== run.botId) return false;
+    if (!directed && selected.size >= members.length) return false;
     this.settle(run, "succeeded", null, null);
     for (const botId of selected) {
       this.insertRun({ botId, groupId, originMessageId, principal, input: run.input, key: `room-reply:${run.id}:selected:${botId}` });
@@ -2396,11 +2406,12 @@ export class Store implements MemoryStore {
     return true;
   }
 
-  private selectionSender(run: ExecutionCheckRecord): string | undefined {
-    return this.db.get<{ bot: string }>(`
-      SELECT bot_id AS bot FROM runs WHERE group_id = ? AND origin_message_id = ? AND state = 'succeeded'
+  private selectionOrigin(run: ExecutionCheckRecord) {
+    return this.db.get<{ bot: string; capture: number }>(`
+      SELECT bot_id AS bot, capture_allowed AS capture FROM runs
+      WHERE group_id = ? AND origin_message_id = ? AND state = 'succeeded'
       AND 'room-reply:' || id || ':selected:' || ? = (SELECT request_key FROM runs WHERE id = ?)
-    `, run.groupId, run.originMessageId, run.botId, run.id)?.bot;
+    `, run.groupId, run.originMessageId, run.botId, run.id);
   }
 
   // A published @address continues the human's round under the receiver's
@@ -2641,7 +2652,11 @@ export class Store implements MemoryStore {
       const run = this.runRecord(id);
       // Keep the tool inventory stable across pauses, but enforce the decision at commit.
       if (run && this.agentState.roomMode(run) === "direct") return false;
-      const requiredSpeaker = run && this.speakerFor(run);
+      const source = run?.groupId && run.originMessageId && !run.parentRunId && !this.automaticTeam(run.groupId)
+        ? this.groups.message(run.groupId, run.originMessageId) : undefined;
+      const directed = source && run?.groupId && !this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", id)
+        ? this.roomAudience(run, source, this.groups.members(run.groupId).filter(m => m.kind === "bot"))?.peers
+        : undefined;
       const targets = run && this.handoffTargets(id);
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
       const automatic = run?.groupId && targets?.automatic ? this.automaticTargets(run, run.groupId) : undefined;
@@ -2680,7 +2695,7 @@ export class Store implements MemoryStore {
           "No handoff. Use resume_from for a matching delivery or choose a distinct project label for new work.");
         return false;
       }
-      const available = run?.groupId && (!requiredSpeaker || requiredSpeaker === recipient)
+      const available = run?.groupId && (!directed || directed.includes(recipient))
         && (continuation === undefined || !!automatic)
         && (!automatic || !!project && project.length <= 100 && !/[\x00-\x1f]/u.test(project))
         && (!creating || !!profile) && (!delegation.role || creating)
@@ -2710,7 +2725,7 @@ export class Store implements MemoryStore {
         if (!this.groups.hasMember(run.groupId, "bot", recipient)) this.groups.joinInTransaction(run.groupId, "bot", recipient);
       }
       if (!run.handoffBotId && delegation.publicReply && !containsRoomProtocol(delegation.publicReply)
-          && !requiredSpeaker) {
+          && !directed) {
         this.deliverReply(this.deliveries.prepare(id, run.groupId, null), this.publicTeamText(run, delegation.publicReply));
       }
       const child = this.startHandoff(run, { ...delegation, botId: recipient });
@@ -2943,42 +2958,13 @@ export class Store implements MemoryStore {
       && (this.agentState.roomMode(run) === "delegate" || unconfirmedHandoff(text));
   }
 
-  private speakerFor(run: RunRecord): string | undefined {
-    if (!run.groupId || !run.originMessageId || run.handoffBotId || run.parentRunId || run.roomReply
-      || run.triggerSource || run.originConnectionId || !this.access.isHuman(run.ownerId)
-      || this.policies.messageRouter?.addresses !== roomAddresses
-      || !this.features.enabled("bot-handoff") || !wantsSilentTransfer(run.input) || this.automaticTeam(run.groupId)) return;
-    const source = this.groups.message(run.groupId, run.originMessageId);
-    if (source?.authorKind !== "user" || source.authorId !== run.ownerId || source.text !== run.input
-      || source.artifacts?.length || source.replyTo || this.roundSpeakers(run).size !== 1
-      || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", run.id)) return;
-    const member = requestedSpeaker(source.text, this.groups.members(run.groupId).filter(m => m.kind === "bot"));
-    return member === run.botId ? undefined : member;
-  }
-
   private conclude(run: RunRecord, state: "succeeded" | "failed" | "interrupted", output: string | null, error: string | null,
                    stage?: RunFailureStage): void {
     if (state === "succeeded" && output && run.groupId && (containsRoomProtocol(output) || this.unconfirmedReply(run, output))) {
       this.settle(run, "failed", null, "handoff_invalid");
       return;
     }
-    if (state === "succeeded" && output && run.groupId) {
-      output = this.publicTeamText(run, output);
-      // If the model drafted a proxy response or only wrote an invitation,
-      // preserve the same authorized child and delivery semantics as delegate.
-      const recipient = this.speakerFor(run);
-      if (recipient) {
-        if (this.tools.attemptedDelegation(run.id) || !this.handoffTargets(run.id)?.bots.some(b => b.id === recipient)) {
-          this.settle(run, "failed", null, "handoff_invalid");
-          return;
-        }
-        this.startHandoff(run, {
-          botId: recipient, instruction: run.input.slice(0, 4_000).toWellFormed(), artifactIds: [],
-          summary: output.slice(0, 12_000).toWellFormed(),
-        });
-        return;
-      }
-    }
+    if (state === "succeeded" && output && run.groupId) output = this.publicTeamText(run, output);
     if (state === "succeeded" && output && !run.groupId) this.reviewTeamDraft(run, output);
     if (state === "succeeded" && output && run.groupId && run.handoffBotId) {
       if (!this.groups.hasMember(run.groupId, "bot", run.handoffBotId)) {
@@ -3226,7 +3212,13 @@ export class Store implements MemoryStore {
       // Use the original routing decision, never the current roster or a follow-up speaker.
       // Only a group owner's own Bot may learn from a turn without explicit mentions.
       const recorder = message.mentionedBotIds[0] ?? (roomOwner ? message.routing?.botIds[0] : undefined);
-      if (recorder !== run.botId || run.roomReply) return undefined;
+      if (recorder !== run.botId) return undefined;
+      // Selection restarts even the original recorder under a fresh lease.
+      // Both submissions must have consent. Other speakers never inherit it.
+      if (run.roomReply) {
+        const original = run.roomSelected && this.selectionOrigin(run);
+        if (!original || original.bot !== recorder || !original.capture) return undefined;
+      }
       // Anchor history at the triggering turn. Never use later messages, generated replies
       // or unconfirmed proposals as instructions to the extractor.
       const text = groupStatement(message.text, this.runBot(runId)?.name ?? "");
@@ -3383,7 +3375,7 @@ export class Store implements MemoryStore {
     if (!run.groupId) return this.hasBotGrant(run.botId, subject)
       && (!run.conversationId || this.getConversation(run.conversationId, run.ownerId, run.appId)?.botId === run.botId);
     if (run.roomReply) {
-      const sender = run.roomSelected ? this.selectionSender(run) : this.invitation(run)?.authorId;
+      const sender = run.roomSelected ? this.selectionOrigin(run)?.bot : this.invitation(run)?.authorId;
       if (!sender || !this.features.enabled("bot-handoff") || !this.groups.hasMember(run.groupId, "bot", sender)
         || (sender !== run.botId && !this.handoffAllowed(subject, run.groupId, sender, run.botId))) return false;
     }
@@ -3924,7 +3916,8 @@ export class Store implements MemoryStore {
     const mentionedBotIds = [...new Set([...assigned, run.botId])];
     const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds }
       : { ...message, ...(collective ? { artifacts: [] } : {}), mentionedBotIds };
-    const openFloor = this.openRoomTurn(run, entry, members) && routingText(entry.text);
+    const audience = this.roomAudience(run, entry, members);
+    const openFloor = audience && routingText(entry.text);
     const speakerNames = assigned.flatMap(id => members.filter(m => m.id === id).map(m => m.name));
     // A delegate summary can omit the draft. Only attach text already published
     // by this parent in this group, never its pending delivery or another turn.
@@ -3954,7 +3947,7 @@ export class Store implements MemoryStore {
         deliveredMessageIds: deliveries.map(row => row.id),
         deliveryProjects: Object.fromEntries(deliveries.map(row => [row.id, row.project])),
       } : {}),
-      ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, members: members.map(m => m.name) } } : {}),
+      ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, ...(audience?.directed && { directed: true }), members: members.map(m => m.name) } } : {}),
       ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
       ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };
   }
@@ -4057,7 +4050,6 @@ export class Store implements MemoryStore {
         || !this.db.get(`SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?
           AND NOT EXISTS (SELECT 1 FROM agent_pause_receipts WHERE execution_id = run_leases.id)`, claim.id, claim.leaseId)) return;
       if (phase === "opening" && run.outputPreview) return;
-      if (run.groupId && !run.parentRunId && wantsSilentTransfer(run.input) && this.speakerFor(run)) return;
       const superseded = phase !== "opening" && this.supersededPreviews.get(claim.id) === claim.leaseId;
       const replacing = phase === "replace" || superseded;
       const preview = replacing ? "" : run.outputPreview ?? "";

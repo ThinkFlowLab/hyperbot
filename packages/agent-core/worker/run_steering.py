@@ -1,7 +1,6 @@
 """Bridge the host's durable run updates into the Agent Core steering queue."""
 
 import asyncio
-import re
 
 from openjiuwen.core.foundation.llm import (
     OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA,
@@ -15,14 +14,6 @@ from openjiuwen.harness.prompts.prompt_attachment_manager import PROMPT_ATTACHME
 
 RUN_STEERING = "hyperbot_run_steering"
 SUPERSEDED = "hyperbot_tool_plan_superseded"
-
-
-_REPLACE_TASK = re.compile(
-    r"^(?:更正[，,：:。\s]*)?(?:(?:之前|前面|原来|刚才)的?(?:内容|任务|要求)(?:都|全部)?不要了|"
-    r"(?:忽略|取消|放弃)(?:之前|前面|原来|刚才)的?(?:内容|任务|要求)|"
-    r"(?:forget|discard|ignore|cancel) (?:the |my )?(?:previous|earlier|original) (?:task|request|draft))"
-    r"[。！.!，,：:\s]+(?:改为|改成|现在|请|instead\b|now\b|write\b).+", re.I | re.S,
-)
 
 
 class HostSteeringRail(DeepAgentRail):
@@ -75,33 +66,28 @@ class HostSteeringRail(DeepAgentRail):
         ctx.bind_steering_queue(asyncio.Queue())
         await self.pull(ctx, window_messages(ctx.session))
 
-    def drop_replaced_draft(self, context):
-        # Remove only this invocation's uncommitted plain-text exchange. The
-        # durable conversation, prior turns and tool/approval history stay intact.
+    def drop_unpublished_draft(self, context):
+        # Only the pending assistant draft is superseded. Leave the authenticated
+        # update and original request together for Core to interpret, in any language.
         if not self.group or not self.original:
             return
-        for key, entry in self.instructions.items():
-            if entry["received"] or not _REPLACE_TASK.match(entry["text"].strip()):
+        messages = context.get_messages(with_history=False)
+        for index in range(len(messages) - 1, 1, -1):
+            if not any(not entry["received"] and self.matches(messages[index], key)
+                       for key, entry in self.instructions.items()):
                 continue
-            messages = context.get_messages(with_history=False)
-            for index in range(len(messages) - 1, 0, -1):
-                if not self.matches(messages[index], key):
-                    continue
-                start = index - 1
-                draft = messages[start]
-                if isinstance(draft, AssistantMessage) and not draft.tool_calls:
-                    start -= 1
-                if start >= 0 and messages[start].role == "user" and messages[start].content == self.original:
-                    context.set_messages(messages[:start] + messages[index:], with_history=False)
-                    self.original = None
-                return
+            original, draft = messages[index - 2:index]
+            if (isinstance(draft, AssistantMessage) and not draft.tool_calls
+                    and original.role == "user" and original.content == self.original):
+                context.set_messages(messages[:index - 1] + messages[index:], with_history=False)
+            return
 
     async def before_model_call(self, ctx):
         ctx.extra.pop(SUPERSEDED, None)
         # Core keeps prompt attachments through rollover, including recovery
         # from a saved window. Only mark authenticated owner updates.
         if self.instructions:
-            self.drop_replaced_draft(ctx.context)
+            self.drop_unpublished_draft(ctx.context)
             for message in ctx.context.get_messages():
                 if any(self.matches(message, key) for key in self.instructions):
                     message.metadata[PROMPT_ATTACHMENT_HISTORY_METADATA_KEY] = True

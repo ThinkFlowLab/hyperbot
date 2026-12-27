@@ -13,9 +13,9 @@ export class AgentCoreMemoryCapture implements MemoryCapture {
     this.review = runtime.reviewMemory?.bind(runtime);
     const group = runtime.extractGroupMemory?.bind(runtime);
     if (group && this.review) {
-      this.extractGroup = async (message, signal, model, grant, onTags) => {
+      this.extractGroup = async (message, signal, model, grant, onTags, evidence) => {
         const statements = message.split("\n");
-        return (await group(statements, signal, model, grant, onTags)).map(index => statements[index]);
+        return (await group(statements, signal, model, grant, onTags, evidence)).map(index => statements[index]);
       };
       this.reviewGroup = this.review;
     }
