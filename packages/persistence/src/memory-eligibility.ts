@@ -19,12 +19,35 @@ const agreement = /^(?:我们(?:已经|已)?(?:一致)?(?:决定|同意|确定)|
 const groupException = /(?:临时|仅此一次|这一次|\b(?:one[- ]off|just once|this week only)\b)/iu;
 const confidential = /(?:口令|保密|私密|不要.{0,8}(?:记|保存|分享)|别记|禁止.{0,6}(?:保存|分享)|\b(?:confidential|private|passcode|do not (?:save|share|remember)|don't (?:save|share|remember))\b)/iu;
 
+// Strip only a leading address of the selected recorder, never a mention
+// inside the statement. The conversation keeps the original message.
+export function groupStatement(text: string, recorderName: string): string {
+  const input = text.trimStart();
+  const name = recorderName.trim();
+  if (!name || !(input.startsWith("@") || input.startsWith("＠"))
+    || input.slice(1, name.length + 1).toLowerCase() !== name.toLowerCase()) return text;
+  const tail = input.slice(name.length + 1);
+  const rest = tail.trimStart();
+  if (rest && ",，、:：".includes(rest[0])) return rest.slice(1).trimStart();
+  return rest === tail ? text : rest;
+}
+
 export function eligibleStatements(message: string, group = false): string[] {
-  if (message.length > 2_000 || !safeMemoryReviewText(message) || (group && (confidential.test(message) || proposal.test(message.trim())))) return [];
-  return message.split(/(?<=[。！？.!?])(?:\s+|(?=[\p{Script=Han}]))|\r?\n/u).map((text) => text.trim())
-    .filter((text) => text.length <= 400 && !temporary.test(text) && (group
-      ? !groupException.test(text) && (decision.test(text) || agreement.test(text)) && !/^(?:我(?!们)|本人|I\b|my\b)/iu.test(text)
-      : personal.test(text) || ongoing.test(text))).slice(0, 5);
+  if (message.length > 2_000 || !safeMemoryReviewText(message) || (group && confidential.test(message))) return [];
+  const statements = message.split(/(?<=[。！？.!?])(?:\s+|(?=[\p{Script=Han}]))|\r?\n/u).map((text) => text.trim()).filter(Boolean);
+  // Never silently strip unknown context from a candidate. A surrounding
+  // instruction can qualify or withdraw consent for the entire turn.
+  const candidates: string[] = [];
+  for (const text of statements) {
+    if (group && (proposal.test(text) || approval.test(text))) return [];
+    if (temporary.test(text) || (group && groupException.test(text))) continue;
+    if (text.length > 400) return [];
+    if (group) {
+      if (!(decision.test(text) || agreement.test(text)) || /^(?:我(?!们)|本人|I\b|my\b)/iu.test(text)) return [];
+    } else if (!personal.test(text) && !ongoing.test(text)) return [];
+    candidates.push(text);
+  }
+  return candidates.slice(0, 5);
 }
 
 // Only a final, affirmative adoption can lift a recent, explicitly public proposal.

@@ -188,6 +188,9 @@ test("explicit group decisions reach review in Chinese and English while proposa
     assert.deepEqual(eligibleStatements(text, true), [text]);
   }
   for (const text of ["We decided to use UTC today.", "We decided to use UTC. Do not save this.",
+    "We decided to use UTC. Don’t remember this.", "We agreed.", "我们同意。",
+    "We agreed to meet weekly. Please do not retain this.", "大家好。建议团队周五开会。",
+    "我们决定每周三复盘。别保存。", "我们决定每周三复盘。请勿记录。", "We agreed the proposal.",
     "Proposal: we decided to use UTC.", "Have we decided to use UTC?", "我们决定临时改为周三。",
     "我建议我们决定以后每周五复盘。", "我们决定保密，不要保存。", "我们决定每周五复盘吗？"]) {
     assert.deepEqual(eligibleStatements(text, true), []);
@@ -400,4 +403,31 @@ test("search_bot_memory alternates RRF fuses bilingual paraphrases and enforces 
   const staleTool = new BotMemorySearch(store, store, mutating);
   const stale = await staleTool.execute(offer, { query: "封版", alternates: ["版本冻结"] }, { ...scope, signal: t.signal });
   assert.deepEqual(JSON.parse(stale.content).matches, []);
+});
+
+test("the recorder uses its original name and only adopts proposals made after group opt-in", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "capture", version: "1" }, true);
+  const bot = store.createBot("Release Guide", "Assist").id;
+  const room = store.groups.create("Team", userId).id;
+  store.groups.addMember(room, "bot", bot);
+  function post(input, beforeFinish) {
+    store.postGroup(room, input, [bot], null, randomUUID(), localAdmin);
+    const lease = store.claim();
+    beforeFinish?.();
+    store.finish(lease.id, "succeeded", "OK", null);
+    store.releaseRunLease(lease);
+    const job = store.claimMemoryCapture();
+    if (!job) return;
+    store.finishMemoryCapture(job);
+    return store.memoryCaptureSource(job.runId)?.message;
+  }
+  assert.equal(post("Proposal: our team should move releases to Thursday."), undefined);
+  store.setMemoryCapture(bot, true);
+  assert.equal(post("@Release Guide Approved."), undefined);
+  const decision = "We decided to use UTC for releases.";
+  assert.equal(post("@release guide, " + decision, () => store.updateBot(bot, userId, { name: "Guide" })), decision);
+  assert.equal(post("@Guidebook We decided to use GMT."), undefined);
+  assert.equal(post("We decided to consult @Guide on releases."), "We decided to consult @Guide on releases.");
 });

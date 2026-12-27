@@ -132,6 +132,15 @@ test("group settings sync renames, restrict edits to the owner and isolate decis
   await list.getByText("Revoke").click();
   await page.locator("#confirm-dialog [data-cancel]").click();
   await list.getByText("Revoke").click();
+  // A second client edits the decision while the owner is confirming the old revision.
+  const [original] = await client.listGroupDecisions(room.id);
+  const revised = "Use UTC for deployment windows.";
+  store.updateMemory(bot.id, original.id, { text: revised, expectedVersion: original.version },
+    { kind: "manual", groupId: room.id, userId: owner.id, runId: null, actionId: null });
+  await page.locator("#confirm-dialog [data-confirm]").click();
+  await list.getByText(revised).waitFor();
+  assert.equal((await client.listGroupDecisions(room.id))[0].version, original.version + 1);
+  await list.getByText("Revoke").click();
   await page.locator("#confirm-dialog [data-confirm]").click();
   await list.getByText("No saved decisions yet.").waitFor();
   assert.deepEqual(await client.listGroupDecisions(room.id), []);

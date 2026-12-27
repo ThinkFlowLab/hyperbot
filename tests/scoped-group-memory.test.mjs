@@ -50,8 +50,13 @@ test("scoped server learns standing decisions by default without enabling privat
   assert.deepEqual(await client.memoryCapture(bot), off);
   await client.setMemoryUse(bot, true);
   await post(bot, "本群正式约定保密，不要保存。");
-  const decision = "团队正式约定每周三进行清水项目复盘。";
-  await post(bot, decision);
+  await post(bot, "我们决定每周五复盘。请勿保存这条消息。");
+  await post(bot, "We decided to use UTC for releases. Please don't store this.");
+  await post(bot, "Quick update. Proposal: our team should meet on Monday.");
+  await post(bot, "@Planner 我建议团队周四讨论。");
+  await post(bot, "We agreed.");
+  const decision = "我们决定每周三进行清水项目复盘。";
+  await post(bot, "＠Planner：" + decision);
   for (let i = 0; i < 200 && !(await client.listGroupDecisions(room)).length; i++) await sleep(30);
   const saved = await client.listGroupDecisions(room);
   assert.deepEqual(saved.map(n => [n.text, n.createdFrom.groupId]), [[decision, room]]);

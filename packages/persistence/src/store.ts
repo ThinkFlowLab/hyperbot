@@ -9,7 +9,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings } from "./database.js";
+import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -20,7 +20,7 @@ import { agentHostReplySchemas, isWorkerMessage, type AgentHostRequest } from "@
 import { packSnapshot, readSnapshot } from "./agent-snapshot.js";
 import { AgentStateConflict, InvalidAgentState } from "./agent-state.js";
 import { ConnectionStore } from "./connections.js";
-import { confirmedProposal, eligibleStatements } from "./memory-eligibility.js";
+import { confirmedProposal, eligibleStatements, groupStatement } from "./memory-eligibility.js";
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
@@ -94,6 +94,17 @@ const pendingSpecialist = `EXISTS (SELECT 1 FROM subagent_tasks s WHERE s.root_i
 const pendingHostWait = "w.run_id = runs.id AND w.attempt = runs.execution_attempt AND w.resolution_hash IS NULL AND w.cancelled = 0";
 const hasHandoffChild = "EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
 const isLeased = "EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = runs.id)";
+// Queued/running turns and completed captures must respect the same opt-in
+// boundary. A run from before a pause must not hold up the new queue.
+const captureAfter = "MAX(COALESCE(b.capture_after, 0), COALESCE(o.capture_after, 0), COALESCE(g.resume_after, 0))";
+const captureWindow = `FROM runs r LEFT JOIN messages m ON m.id = r.origin_message_id
+  LEFT JOIN group_settings g ON g.group_id = r.group_id
+  LEFT JOIN bot_memory_policy b ON b.bot_id = r.bot_id
+  LEFT JOIN owner_memory o ON o.user_id = r.owner_id AND o.app = COALESCE(r.application_id, '')
+  WHERE r.capture_allowed = 1 AND r.memory_command = 0 AND COALESCE(g.learning_enabled, 1) = 1
+    AND CASE WHEN r.group_id IS NOT NULL THEN m.sequence > ${captureAfter}
+      ELSE (SELECT MIN(id) FROM events WHERE run_id = r.id) >
+        MAX(COALESCE(b.capture_after_event, 0), COALESCE(o.capture_after_event, 0)) END`;
 const automationFeature = { schedule: "schedules", webhook: "webhooks", composio: "connector-triggers" } as const;
 type RunEventRow = { id: number; type: RunEvent["type"]; runId: string; state: RunState; at: string;
   referenceId: string; payload: string | null };
@@ -258,7 +269,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -1456,15 +1467,20 @@ export class Store implements MemoryStore {
         key: options.messageKey, artifacts: options.attachments, source: options.triggerSource ?? "chat",
         replyToMessageId: options.replyToMessageId }).id;
     }
+    // A later opt-in cannot grant retroactive consent. This snapshot can
+    // only disqualify a turn; the live policy is still checked at commit.
+    const mode = options.groupId ? "group" : options.conversationId ? "private" : "explicit";
+    const captureAllowed = !options.triggerSource && !options.parentRunId
+      && this.captureAllowed(options.botId, options.principal.appId, mode);
     this.db.cached(`
       INSERT INTO runs (id, bot_id, conversation_id, input, state, request_key, owner_id, application_id,
         group_id, origin_message_id, parent_run_id, handoff_bot_id, handoff_text, origin_connection_id, handoff_instruction,
-        trigger_source, trigger_name, bot_profile_version)
-      VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT profile_version FROM bots WHERE id = ?))
+        trigger_source, trigger_name, capture_allowed, bot_profile_version)
+      VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT profile_version FROM bots WHERE id = ?))
     `).run(id, options.botId, options.conversationId ?? options.groupId ?? null, options.input, options.key, options.principal.userId,
       options.principal.appId, options.groupId ?? null, originMessageId, options.parentRunId ?? null,
       options.handoffBotId ?? null, options.handoffText ?? null, options.originConnectionId ?? null, options.handoffInstruction ?? null,
-      options.triggerSource ?? null, options.triggerName ?? null, options.botId);
+      options.triggerSource ?? null, options.triggerName ?? null, Number(captureAllowed), options.botId);
     if (options.artifactIds?.length) {
       const grant = this.db.cached("INSERT INTO run_artifact_inputs (run_id, artifact_id) VALUES (?, ?)");
       for (const artifactId of options.artifactIds) grant.run(id, artifactId);
@@ -3043,6 +3059,11 @@ export class Store implements MemoryStore {
       if (patch.preference !== undefined) this.db.cached("UPDATE owner_memory SET preference = ? WHERE user_id = ? AND app = ?")
         .run(patch.preference, userId, appId ?? "");
       if (patch.capture !== undefined) {
+        if (patch.capture) {
+          this.db.cached(`UPDATE owner_memory SET capture_after = (SELECT COALESCE(MAX(sequence), 0) FROM messages),
+            capture_after_event = (SELECT COALESCE(MAX(id), 0) FROM events)
+            WHERE user_id = ? AND app = ? AND capture = 0`).run(userId, appId ?? "");
+        }
         this.db.cached("UPDATE owner_memory SET capture = ? WHERE user_id = ? AND app = ?").run(Number(patch.capture), userId, appId ?? "");
         if (!patch.capture) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE owner_id = ? AND application_id IS ?)").run(userId, appId);
       }
@@ -3062,8 +3083,18 @@ export class Store implements MemoryStore {
       WHERE b.id = ? AND COALESCE(p.paused, 0) = 0`, botId);
   }
 
+  // Group history uses message sequences. Other runs use the first event, including hosted runs without a message.
+  // Completion time is insufficient: an old run can finish after learning resumes.
+  private resumeBotCapture(botId: string, groupOnly = false) {
+    this.db.cached(`INSERT INTO bot_memory_policy (bot_id, capture_after, capture_after_event)
+      VALUES (?, (SELECT COALESCE(MAX(sequence), 0) FROM messages), CASE WHEN ? THEN 0 ELSE (SELECT COALESCE(MAX(id), 0) FROM events) END)
+      ON CONFLICT(bot_id) DO UPDATE SET capture_after = excluded.capture_after,
+        capture_after_event = MAX(capture_after_event, excluded.capture_after_event)`).run(botId, Number(groupOnly));
+  }
+
   setMemoryEnabled(botId: string, enabled: boolean) {
     this.db.transaction(() => {
+      if (enabled && !this.memoryEnabled(botId)) this.resumeBotCapture(botId);
       this.db.cached(`INSERT INTO bot_memory_policy (bot_id, paused) VALUES (?, ?)
         ON CONFLICT(bot_id) DO UPDATE SET paused = excluded.paused`).run(botId, Number(!enabled));
       if (!enabled) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
@@ -3106,8 +3137,10 @@ export class Store implements MemoryStore {
   setMemoryCapture(botId: string, enabled: boolean): void {
     this.db.transaction(() => {
       if (enabled) {
-        this.db.cached("DELETE FROM bot_capture_exclusions WHERE bot_id = ?").run(botId);
-        this.db.cached("INSERT OR IGNORE INTO bot_memory_capture VALUES (?)").run(botId);
+        const resumed = this.db.cached("DELETE FROM bot_capture_exclusions WHERE bot_id = ?").run(botId).changes;
+        const optedIn = this.db.cached("INSERT OR IGNORE INTO bot_memory_capture VALUES (?)").run(botId).changes;
+        if (resumed) this.resumeBotCapture(botId);
+        else if (optedIn && !this.scopedGroupMemory) this.resumeBotCapture(botId, true);
       } else {
         this.db.cached("INSERT OR IGNORE INTO bot_capture_exclusions VALUES (?)").run(botId);
         this.db.cached("DELETE FROM bot_memory_capture WHERE bot_id = ?").run(botId);
@@ -3125,6 +3158,17 @@ export class Store implements MemoryStore {
     if (!this.memoryCaptureImplementation) return undefined;
     const now = Date.now();
     return this.db.get<MemoryCaptureJob>(`
+      -- Capture jobs appear only at completion. Materialize the small active
+      -- set once instead of scanning the Bot's entire private history per job.
+      WITH pending AS MATERIALIZED (
+        SELECT r.rowid AS run_order, r.bot_id, r.group_id, r.owner_id, m.sequence ${captureWindow}
+          AND r.state IN ('queued', 'running')
+          AND COALESCE(b.paused, 0) = 0 AND COALESCE(o.capture, 1) = 1
+          AND NOT EXISTS (SELECT 1 FROM bot_capture_exclusions WHERE bot_id = r.bot_id)
+          AND (m.id IS NULL OR (m.author_kind = 'user' AND m.author_id = r.owner_id
+            AND m.reply_to_id IS NULL AND m.attachments = '[]'))
+          AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = r.id)
+      )
       UPDATE memory_capture_jobs SET lease = ?, attempts = attempts + 1, available_at = ?
       WHERE run_id = (
         SELECT candidate.run_id FROM memory_capture_jobs candidate JOIN runs run ON run.id = candidate.run_id
@@ -3134,9 +3178,21 @@ export class Store implements MemoryStore {
             AND active.lease IS NOT NULL AND active.available_at > ?
         )
         AND NOT EXISTS (
+          SELECT 1 FROM pending p WHERE p.owner_id = run.owner_id AND p.group_id IS run.group_id
+            AND ((run.group_id IS NULL AND p.bot_id = run.bot_id AND p.run_order < run.rowid)
+              OR (run.group_id IS NOT NULL AND p.sequence < (SELECT sequence FROM messages WHERE id = run.origin_message_id)))
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM memory_capture_jobs older CROSS JOIN runs prior ON prior.id = older.run_id
+          WHERE run.group_id IS NULL AND prior.group_id IS NULL AND prior.bot_id = run.bot_id
+            AND prior.rowid < run.rowid AND older.implementation = candidate.implementation
+            AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = prior.id)
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM memory_capture_jobs older JOIN runs prior ON prior.id = older.run_id
           JOIN messages a ON a.id = prior.origin_message_id JOIN messages b ON b.id = run.origin_message_id
           WHERE prior.group_id = run.group_id AND older.implementation = candidate.implementation AND a.sequence < b.sequence
+            AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = prior.id)
         )
         AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = candidate.run_id)
         AND (? = 0 OR NOT EXISTS (
@@ -3151,21 +3207,18 @@ export class Store implements MemoryStore {
 
   memoryCaptureSource(runId: string) {
     const run = this.runRecord(runId);
+    if (run?.state !== "succeeded") return;
     const hosted = this.hostExecutionRequest(runId);
-    if (run?.groupId && this.groupCapture) {
+    const boundary = this.db.get<{ after: number }>(
+      `SELECT ${captureAfter} AS "after" ${captureWindow} AND r.id = ?`, runId);
+    if (!boundary) return;
+    if (run.groupId && this.groupCapture) {
       const groupId = run.groupId;
-      if (run.state !== "succeeded" || !run.originMessageId || run.parentRunId || hosted || run.triggerSource
+      if (!run.originMessageId || run.parentRunId || hosted || run.triggerSource
         || !this.groupMemoryCaptureEnabled(run.botId, run.appId) || !this.access.isHuman(run.ownerId)
         || !this.ownsBot(run.botId, run.ownerId) || !this.authorized(run)
         || !this.groups.hasMember(groupId, "user", run.ownerId) || !this.groups.hasMember(groupId, "bot", run.botId)
-        || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", runId)
-        || this.db.get("SELECT 1 FROM runs WHERE id = ? AND memory_command = 1", runId)) return undefined;
-      // Rechecked at enqueue and before committing. Never backfill turns from a pause.
-      const policy = this.db.get<{ enabled: number; after: number; sequence: number }>(
-        `SELECT learning_enabled AS enabled, resume_after AS "after", sequence FROM group_settings
-         JOIN messages ON messages.conversation_id = group_settings.group_id WHERE group_id = ? AND messages.id = ?`,
-        groupId, run.originMessageId);
-      if (policy && (!policy.enabled || policy.sequence <= policy.after)) return;
+        || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", runId)) return undefined;
       const message = this.groups.message(groupId, run.originMessageId);
       if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.artifacts?.length
         || message.replyTo || (message.source && message.source !== "chat")) return undefined;
@@ -3176,16 +3229,16 @@ export class Store implements MemoryStore {
       if (recorder !== run.botId || run.roomReply) return undefined;
       // Anchor history at the triggering turn. Never use later messages, generated replies
       // or unconfirmed proposals as instructions to the extractor.
-      const adopted = roomOwner && confirmedProposal(message, () => this.groups.before(groupId, message.id, policy?.after),
+      const text = groupStatement(message.text, this.runBot(runId)?.name ?? "");
+      const adopted = roomOwner && confirmedProposal({ ...message, text }, () => this.groups.before(groupId, message.id, boundary.after),
         id => this.access.isHuman(id) && this.groups.hasMember(groupId, "user", id));
-      return { botId: run.botId, userId: run.ownerId, message: adopted ? adopted.text : message.text, groupId,
+      return { botId: run.botId, userId: run.ownerId, message: adopted ? adopted.text : text, groupId,
         roomOwner, evidenceIds: adopted ? adopted.evidenceIds : undefined };
     }
-    if (!run || run.state !== "succeeded" || (!hosted && (!run.conversationId || !run.originMessageId)) || run.groupId
+    if ((!hosted && (!run.conversationId || !run.originMessageId)) || run.groupId
       || !this.memoryCaptureEnabled(run.botId, run.appId, !!hosted)
       || run.triggerSource || (!hosted && !this.access.isHuman(run.ownerId))
       || !this.ownsBot(run.botId, run.ownerId) || !this.authorized(run)) return undefined;
-    if (this.db.get("SELECT 1 FROM runs WHERE id = ? AND memory_command = 1", runId)) return undefined;
     if (hosted) return { botId: run.botId, userId: run.ownerId, message: hosted.input };
     if (!run.conversationId || !run.originMessageId) return undefined;
     // A correction on any attempt can supersede the entire original request.

@@ -414,3 +414,18 @@ export function migrateGroupSettings(db: Sqlite): void {
     PRAGMA user_version = 93;
   `));
 }
+
+export function migrateCaptureBoundaries(db: Sqlite): void {
+  db.transaction(() => {
+    for (const table of ["bot_memory_policy", "owner_memory"]) {
+      if (!db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = 'capture_after'`)) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN capture_after INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE ${table} ADD COLUMN capture_after_event INTEGER NOT NULL DEFAULT 0;`);
+      }
+    }
+    if (!db.get("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'capture_allowed'")) {
+      db.exec("ALTER TABLE runs ADD COLUMN capture_allowed INTEGER NOT NULL DEFAULT 1 CHECK(capture_allowed IN (0, 1))");
+    }
+    db.exec("PRAGMA user_version = 94");
+  });
+}

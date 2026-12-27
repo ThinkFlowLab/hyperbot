@@ -69,3 +69,16 @@ test("generic preference questions retain the query when only punctuation or aux
   assert.equal(calls.length, 10);
   for (const query of calls) assert.match(query, /\bprefer(?:ences?)?\b/i);
 });
+
+test("specific preference matches suppress generic-only hits but preserve pins and broad searches", async () => {
+  const recall = new AgentCoreMemoryRecall({ rankMemory: async () => [0, 1] });
+  const notes = [
+    { id: "pin", text: "Pinned", tags: [], pinned: true },
+    { id: "temperature", text: "I prefer Kelvin for temperature.", tags: [] },
+    { id: "editor", text: "My preferred editor is Vim.", tags: ["IDE"] },
+  ];
+  assert.deepEqual(await recall.retrieveIds("preferred editor", notes), ["pin", "editor"]);
+  assert.deepEqual(await recall.retrieveIds("preferred IDE", notes), ["pin", "editor"]);
+  assert.deepEqual(await recall.retrieveIds("my preferences", notes), ["pin", "temperature", "editor"]);
+  assert.deepEqual(await recall.retrieveIds("what do I prefer?", notes), ["pin", "temperature", "editor"]);
+});

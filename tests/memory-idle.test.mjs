@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { testDirectory } from "./support/process.mjs";
 import { localAdmin } from "../packages/persistence/dist/access.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { idleMemoryCapturePlugin, memoryCaptureRunnerPlugin } from "../packages/execution/dist/index.js";
@@ -173,4 +175,213 @@ test("idle capture excludes the entire steered run, stale retries and quoted cor
   const group = store.groups.create("Team", localAdmin.userId);
   store.groups.addMember(group.id, "bot", bot.id);
   excluded(store.postGroup(group.id, "I always prefer walking.", [bot.id], null, randomUUID(), localAdmin).dispatch.runs[0]);
+});
+
+test("resuming capture never backfills paused or in-flight turns in private chats and groups", t => {
+  const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory: true });
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "native", version: "1" }, true);
+  const bot = store.createBot("Guide", "Assist.").id;
+  store.setMemoryCapture(bot, true);
+  const chat = store.createConversation(bot, localAdmin.userId);
+  const room = store.groups.create("Team", localAdmin.userId).id;
+  store.groups.addMember(room, "bot", bot);
+  const send = (group, text) => {
+    if (group) store.postGroup(room, text, [bot], null, randomUUID(), localAdmin);
+    else store.enqueue(bot, chat.id, text, randomUUID(), localAdmin);
+    return store.claim();
+  };
+  const finish = lease => {
+    store.finish(lease.id, "succeeded", "OK", null);
+    store.releaseRunLease(lease);
+    const job = store.claimMemoryCapture();
+    if (job) store.finishMemoryCapture(job);
+    return job?.runId;
+  };
+  for (const toggle of [
+    enabled => store.updateOwnerMemory(localAdmin.userId, { capture: enabled }),
+    enabled => store.setMemoryCapture(bot, enabled),
+    enabled => store.setMemoryEnabled(bot, enabled),
+  ]) {
+    for (const group of [false, true]) {
+      const text = group ? "We decided to use UTC for releases." : "I always prefer UTC for releases.";
+      const pending = send(group, text);
+      toggle(false);
+      toggle(true);
+      assert.equal(finish(pending), undefined);
+      toggle(false);
+      const paused = send(group, text);
+      toggle(true);
+      assert.equal(finish(paused), undefined);
+      const fresh = send(group, text);
+      toggle(true); // Saving an unchanged setting must not drop a valid message.
+      assert.equal(finish(fresh), fresh.id);
+    }
+    toggle(false);
+    assert.equal(finish(send(true, "Proposal: our team should use UTC.")), undefined);
+    toggle(true);
+    assert.equal(finish(send(true, "Approved.")), undefined);
+    assert.equal(finish(send(true, "Proposal: our team should use UTC.")), undefined);
+    const approval = send(true, "@Guide Approved.");
+    assert.equal(finish(approval), approval.id);
+    assert.equal(store.memoryCaptureSource(approval.id).evidenceIds.length, 2);
+  }
+});
+
+test("first opt-in cannot backfill a pending message or interrupt already enabled group learning", t => {
+  for (const scopedGroupMemory of [false, true]) {
+    const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory });
+    t.after(() => store.close());
+    store.configureMemoryCapture({ id: "native", version: "1" }, true);
+    const bot = store.createBot("Guide", "Assist.").id;
+    const chat = store.createConversation(bot, localAdmin.userId);
+    const room = store.groups.create("Team", localAdmin.userId).id;
+    store.groups.addMember(room, "bot", bot);
+    const { run } = store.enqueue(bot, chat.id, "I prefer UTC.", randomUUID(), localAdmin);
+    const group = store.postGroup(room, "We decided to use UTC.", [bot], null, randomUUID(), localAdmin);
+    store.setMemoryCapture(bot, true);
+    for (const id of [run.id, group.dispatch.runs[0].id]) {
+      const lease = store.claim();
+      assert.equal(lease.id, id);
+      store.finish(id, "succeeded", "OK", null);
+      store.releaseRunLease(lease);
+      assert.equal(store.claimMemoryCapture()?.runId, id !== run.id && scopedGroupMemory ? id : undefined);
+    }
+  }
+});
+
+test("a private correction waits for the earlier turn's retry across chats without blocking other Bots", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const file = join(await testDirectory(t, "memory-retry-"), "db");
+  let store = new Store(file);
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "native", version: "1" });
+  const bot = store.createBot("Guide", "Assist.").id;
+  const peer = store.createBot("Peer", "Assist.").id;
+  for (const id of [bot, peer]) store.setMemoryCapture(id, true);
+  function complete(id, text) {
+    const chat = store.createConversation(id, localAdmin.userId);
+    const { run } = store.enqueue(id, chat.id, text, randomUUID(), localAdmin);
+    const lease = store.claim();
+    store.finish(run.id, "succeeded", "OK", null);
+    store.releaseRunLease(lease);
+    return run.id;
+  }
+  const first = complete(bot, "My preferred editor is Vim.");
+  const retry = store.claimMemoryCapture();
+  assert.equal(retry.runId, first);
+  store.finishMemoryCapture(retry, 5000);
+  const correction = complete(bot, "My preferred editor is Emacs.");
+  store.close();
+  store = new Store(file);
+  store.configureMemoryCapture({ id: "native", version: "1" });
+  const separate = complete(peer, "I bike to work.");
+  const unrelated = store.claimMemoryCapture();
+  assert.equal(unrelated.runId, separate);
+  store.finishMemoryCapture(unrelated);
+  assert.equal(store.claimMemoryCapture(), undefined);
+  t.mock.timers.tick(5001);
+  const resumed = store.claimMemoryCapture();
+  assert.equal(resumed.runId, first);
+  store.finishMemoryCapture(resumed);
+  assert.equal(store.claimMemoryCapture().runId, correction);
+});
+
+for (const group of [false, true]) {
+  test("out-of-order completion preserves the final repeated value in " + (group ? "a group" : "private chats"), async t => {
+    const { createMemoryCaptureRunner } = await import("../packages/execution/dist/index.js");
+    const { setTimeout: wait } = await import("node:timers/promises");
+    const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory: true });
+    const first = store.createBot("Guide", "Assist.").id;
+    const second = group ? store.createBot("Reviewer", "Assist.").id : first;
+    const room = store.groups.create("Plans", localAdmin.userId).id;
+    for (const id of new Set([first, second])) {
+      store.groups.addMember(room, "bot", id);
+      store.setMemoryCapture(id, true);
+    }
+    const original = group ? "We agreed to meet on Monday." : "My editor is Vim.";
+    const changed = group ? "We agreed to meet on Friday." : "My editor is Emacs.";
+    const extract = async text => [text];
+    const review = async () => ({ kind: "replace", index: 0 });
+    const failures = [];
+    const runner = createMemoryCaptureRunner(store, store, {
+      id: "capture", version: "1", extract, extractGroup: extract, review, reviewGroup: review,
+    })({ report: id => failures.push(id) });
+    t.after(async () => { await runner.stop(); store.close(); });
+    function start(bot, text) {
+      if (group) store.postGroup(room, text, [bot], null, randomUUID(), localAdmin);
+      else store.enqueue(bot, store.createConversation(bot, localAdmin.userId).id, text, randomUUID(), localAdmin);
+      const run = store.claim();
+      assert.equal(run.botId, bot);
+      return run;
+    }
+    function finish(run) {
+      store.finish(run.id, "succeeded", "OK", null);
+      store.releaseRunLease(run);
+    }
+    async function drain() {
+      for (let i = 0; i < 100 && store.db.get("SELECT 1 FROM memory_capture_jobs"); i++) await wait(10);
+      assert.equal(store.db.get("SELECT 1 FROM memory_capture_jobs"), undefined);
+    }
+    runner.start();
+    finish(start(first, original));
+    await drain();
+    const earlier = start(first, changed);
+    const latest = start(second, original);
+    finish(latest);
+    assert.equal(store.claimMemoryCapture(), undefined);
+    finish(earlier);
+    await drain();
+    const notes = group ? store.groupDecisions(room) : store.listMemories(first);
+    assert.deepEqual(failures, []);
+    assert.deepEqual(notes.map(n => n.text), [original]);
+    assert.equal(notes[0].updatedFrom.runId, latest.id);
+  });
+}
+
+test("unfinished runs block only their own capture scope and cannot cross a pause", t => {
+  const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory: true });
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "native", version: "1" }, true);
+  const a = store.createBot("Guide", "Assist.").id;
+  const b = store.createBot("Other", "Assist.").id;
+  const [room, other] = ["North", "South"].map(name => store.groups.create(name, localAdmin.userId).id);
+  for (const bot of [a, b]) {
+    store.setMemoryCapture(bot, true);
+    for (const id of [room, other]) store.groups.addMember(id, "bot", bot);
+  }
+  function begin(bot, group) {
+    if (group) store.postGroup(group, "We decided to use UTC.", [bot], null, randomUUID(), localAdmin);
+    else store.enqueue(bot, store.createConversation(bot, localAdmin.userId).id, "I prefer UTC.", randomUUID(), localAdmin);
+    return store.claim();
+  }
+  function finish(run, failed = false) {
+    if (failed) store.finish(run.id, "failed", null, "execution_failed");
+    else store.finish(run.id, "succeeded", "OK", null);
+    store.releaseRunLease(run);
+    return run.id;
+  }
+  function take(id) {
+    const job = store.claimMemoryCapture();
+    assert.equal(job?.runId, id);
+    store.finishMemoryCapture(job);
+  }
+  const slow = begin(a, room);
+  const blocked = finish(begin(b, room));
+  assert.equal(store.claimMemoryCapture(), undefined);
+  take(finish(begin(a, other)));
+  take(finish(begin(a)));
+  finish(slow, true);
+  take(blocked);
+
+  const prePause = begin(a);
+  const prePauseRoom = begin(a, room);
+  store.setMemoryCapture(a, false);
+  take(finish(begin(b, room)));
+  store.setMemoryCapture(a, true);
+  take(finish(begin(a)));
+  take(finish(begin(b, room)));
+  finish(prePause);
+  finish(prePauseRoom);
+  assert.equal(store.claimMemoryCapture(), undefined);
 });
