@@ -3569,10 +3569,13 @@ export class Store implements MemoryStore {
     return !!run && (openForSteering(run.state) || !!this.waitingSpecialist(run.id));
   }
 
-  submitSteering(runId: string, principal: Principal, expectedAttempt: number | undefined, key: string, text: string, available: () => boolean) {
+  submitSteering(runId: string, principal: Principal, expectedAttempt: number | undefined, key: string, text: string, available: () => boolean, onlyIfQueued = false) {
     return this.db.transaction(() => {
       const run = this.steerableOwnedRun(runId, principal);
       if (!run) return;
+      // Check pickup inside the writer transaction. The steering store checks
+      // an existing receipt before availability, so a retry survives pickup.
+      if (onlyIfQueued) return this.steering.submit(run, expectedAttempt, key, text, run.state === "queued" && available(), true);
       const wait = this.waitingSpecialist(run.id);
       const result = this.steering.submit(wait ? { ...run, state: "running" } : run, expectedAttempt, key, text, available());
       if (wait && typeof result !== "string" && !result.replayed) this.resolveSpecialistWait(wait.id, true);

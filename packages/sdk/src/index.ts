@@ -778,8 +778,8 @@ export class HyperbotClient {
     return this.request(`/v1/runs/${encodeURIComponent(id)}/trajectory${query}`);
   }
 
-  steerRun(runId: string, text: string, key: string, expectedAttempt?: number): Promise<RunSteeringReceipt> {
-    return this.request(`/v1/runs/${encodeURIComponent(runId)}/steering`, { text, expectedAttempt }, key);
+  steerRun(runId: string, text: string, key: string, expectedAttempt?: number, options?: { onlyIfQueued?: boolean }): Promise<RunSteeringReceipt> {
+    return this.request(`/v1/runs/${encodeURIComponent(runId)}/steering`, { text, expectedAttempt, onlyIfQueued: options?.onlyIfQueued }, key);
   }
 
   runSteering(runId: string, attempt?: number): Promise<RunSteeringReceipt[]> {

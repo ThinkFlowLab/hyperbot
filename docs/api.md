@@ -922,3 +922,7 @@ With the administration plugin installed, a direct human owner can use the follo
 - `GET /v1/vault/entries` (`listVaultEntries`) returns metadata. There is no secret read endpoint.
 - `POST /v1/vault/entries/:id/rotate` (`rotateVaultEntry`) takes the revision and replacement value. `POST /v1/vault/entries/:id/bind` (`bindVaultEntry`) takes the revision and new Bot ID. Both return the new revision.
 - `DELETE /v1/vault/entries/:id` (`deleteVaultEntry`) requires the current revision in `X-Vault-Revision`. An unavailable or stale revision returns `409 credential_unavailable`. Read metadata again before deciding whether to update.
+
+### Queue-only steering
+
+When capabilities include `queue-only-steering`, `POST /v1/runs/{id}/steering` accepts an optional boolean `onlyIfQueued` alongside `text` and `expectedAttempt`. In the SDK use `steerRun(id, text, key, attempt, { onlyIfQueued: true })`. The owner check, steering policy and attempt limit still apply. The service admits a new queue-only instruction only while the attempt is queued. A lost pickup race returns HTTP 409 with `steering_unavailable`. Replaying an accepted key with the same text and attempt returns the original receipt even after pickup. Read `runSteering` for actual consumption. Omitting the flag preserves active-run steering.

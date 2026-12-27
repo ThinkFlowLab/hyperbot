@@ -69,6 +69,7 @@ test("PersistentAgent steers the current attempt without replaying a stale tool 
   const finished = (client, run) => client.waitForRun(run.id, undefined, AbortSignal.timeout(10_000));
   let { client, server, worker } = await launch();
   assert((await client.capabilities()).features.includes("run-steering"));
+  assert((await client.capabilities()).features.includes("queue-only-steering"));
   const app = await client.createApplication("Secondary app", ["bots"]);
   const owner = await client.currentUser();
   const anotherApp = new HyperbotClient(server.address, await client.issueAppCredential(app.id, owner.id));
@@ -155,8 +156,47 @@ test("PersistentAgent steers the current attempt without replaying a stale tool 
   await stop(worker.child);
   ({ client, server, worker } = await launch(await writeProfile(folder, [], ["run-steering"])));
   assert(!(await client.capabilities()).features.includes("run-steering"));
+  assert(!(await client.capabilities()).features.includes("queue-only-steering"));
   assert.deepEqual(await client.listActions(disabled.id), []);
   const interrupted = await finished(client, disabled);
   assert.deepEqual([interrupted.state, interrupted.error], ["interrupted", "steering_unavailable"]);
   assert.equal(calls.length, beforeRestart);
+});
+
+test("queue-only steering rejects late pickup and replays the original receipt", {timeout: 45000}, async t=>{
+  const dir=await testDirectory(t,"queued-steering-");
+  const {allowed,excluded,database,profile}=await steeringFixture(dir);
+  const started=Promise.withResolvers(),release=Promise.withResolvers();
+  const note="Include revised totals.";
+  const model=await startFakeModel(t,async(body,res)=>{
+    const text=body.messages.filter(m=>m.role==="user").map(m=>m.content).join(" ");
+    if (text.includes("Hold first")) {
+      started.resolve();
+      await release.promise;
+    }
+    modelReply(res,body,{role:"assistant",content:text.includes(note)?"Updated":"Original"},{id:randomUUID(),model:"queue"});
+  });
+  t.after(()=>release.resolve());
+  const {client}=await launchStack(t,{database,profile,model:{url:model.url,name:"queue"},
+    env:{server:{HYPERBOT_MAX_ACTIVE_RUNS:"1"}}});
+  const first=await client.createRun(allowed.id,"Hold first",randomUUID());
+  await started.promise;
+  const queued=await client.createRun(allowed.id,"Summarize",randomUUID());
+  const denied=await client.createRun(excluded.id,"Other",randomUUID());
+  const append=(run,key,attempt=0)=>client.steerRun(run.id,note,key,attempt,{onlyIfQueued:true});
+  assert.equal((await client.getRun(queued.id)).state,"queued");
+  await assert.rejects(append(first,"too-late"),{status:409,code:"steering_unavailable"});
+  await assert.rejects(append(denied,"no-grant"),{status:409,code:"steering_unavailable"});
+  await assert.rejects(client.steerRun(queued.id,note,"normal",0),{status:409,code:"steering_unavailable"});
+  await assert.rejects(append(queued,"wrong",1),{status:409,code:"run_attempt_changed"});
+  const receipt=await append(queued,"edit");
+  assert.equal(receipt.status,"pending");
+  assert.deepEqual(await append(queued,"edit"),receipt);
+  release.resolve();
+  const done=await client.waitForRun(queued.id,undefined,AbortSignal.timeout(10000));
+  assert.equal(done.output,"Updated");
+  const after=await append(queued,"edit");
+  assert.equal(after.id,receipt.id);
+  assert.equal(after.status,"received");
+  await assert.rejects(append(queued,"late"),{status:409,code:"steering_unavailable"});
 });

@@ -167,7 +167,7 @@ export function createApi(options: Options) {
   if (hostExecutions) registerHostExecutionApi(app, hostExecutions, store, authorize);
   if (resumable) registerUsageApi(app, store);
   if (resumable || options.localHarnesses) registerTrajectoryApi(app, store);
-  if (steeringPolicy && resumable) registerSteeringApi(app, store, (run) => queue.canSteer(run));
+  if (steeringPolicy && resumable) registerSteeringApi(app, store, (run, queued) => queued ? queue.canSteerConversation(run) : queue.canSteer(run));
   registerComputerApi(app, store, computers, () => queue.wake());
   if (memoryEnabled) registerMemoryApi(app, store, memories, capturesMemory);
   else registerUnavailable(app, "bot-memory", "/v1/bots/:id/memories");
@@ -271,7 +271,7 @@ export function createApi(options: Options) {
       ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage"] : []),
       ...((resumable || options.localHarnesses) && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["run-trajectory"] : []),
       ...(resumable && steeringPolicy && store.access.isHuman(principal.userId)
-        && (principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))) ? ["run-steering"] : []),
+        && (principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat"))) ? ["run-steering", "queue-only-steering"] : []),
       ...(principal.scopes.includes("bots") || (principal.scopes.includes("groups") && features.enabled("group-chat")) ? ["run-event-feed"] : []),
       ...(store.access.isHuman(principal.userId) ? ["action-inbox-events"] : []),
       ...(principal.scopes.includes("bots") || principal.scopes.includes("groups") ? ["artifact-shares", "artifact-preview"] : []),
