@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
 import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings } from "./database.js";
-import { automaticTeam, parseRole, projectHistory, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
+import { automaticTeam, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -2601,8 +2601,11 @@ export class Store implements MemoryStore {
     if (automatic) {
       const eligible = automatic.filter(b => !b.removed && !b.archived && !alreadyAssigned.has(b.id)
         && this.handoffAllowed(subject, groupId, run.botId, b.id));
+      const receipts = eligible.length && run.originMessageId
+        ? recentDeliveries(this.db, groupId, run.originMessageId, run.botId, run.ownerId) : [];
       return { automatic: true, assigned: false, bots: eligible.map(({ id, name, description, capabilities }) =>
-        ({ id, name, description, capabilities, tools: [...this.tools.enabled(id)], projects: recentProjects(this.db, groupId, id) })) };
+        ({ id, name, description, capabilities, tools: [...this.tools.enabled(id)], projects: recentProjects(this.db, groupId, id),
+           deliveries: receipts.filter(r => r.bot === id).map(({project, resume_from}) => ({project, resume_from})) })) };
     }
     return { assigned: !!run.handoffBotId, bots: bots.map(({ id, name }) => ({ id, name })) };
   }
@@ -2620,10 +2623,14 @@ export class Store implements MemoryStore {
       const continuation = native ? delegation.resumeFrom : run && this.agentState.roomMode(run, ":continue");
       if (!native && delegation.resumeFrom !== undefined) return false;
       const project = automatic && typeof delegation.project === "string" ? roleKey(delegation.project) : "";
+      // These references are recomputed by handoffTargets under the write lock,
+      // never trusted from an earlier tool offer or the model's own roster.
+      const prior = continuation && targets?.bots.find(b => b.id === delegation.botId)
+        ?.deliveries?.find(d => d.resume_from === continuation)?.project;
       // A delivery selection and the actual tool call must agree. Neither may
       // silently retarget the other, even when both projects use the same Bot.
       if (run && continuation !== undefined && (!project ||
-          project !== this.continuationProject(run, delegation.botId, continuation))) {
+          project !== (prior || this.continuationProject(run, delegation.botId, continuation)))) {
         this.tools.finishCall(callId, "failed", "No handoff. Use the same delivery, Bot and project from this conversation.");
         return false;
       }

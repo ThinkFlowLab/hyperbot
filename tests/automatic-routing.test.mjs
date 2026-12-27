@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { recentDeliveries } from "../packages/persistence/dist/automatic-teams.js";
 import { HandoffTools } from "../packages/execution/dist/task-materials.js";
 import { ToolRegistry } from "../packages/execution/dist/tools.js";
 import { launchStack, testDirectory } from "./support/process.mjs";
@@ -36,7 +37,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
       children.push(body.messages);
       return reply("verified-" + project + "-" + children.length);
     }
-    answers.push({tools, system, prompt:body.messages.at(-1).content});
+    const roster = body.tools.find(t => t.function.name === "delegate")?.function.parameters.properties.bot_id.description;
+    answers.push({tools, system, roster, prompt:body.messages.at(-1).content});
     const feedback = body.messages.findLast(m => m.role === "tool")?.content;
     if (rejected && feedback) return reply("I delegated this to the reviewer.");
     if (!project) return reply("43");
@@ -153,10 +155,37 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   assert.equal(children.length, 5);
   assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));
   assert.equal((await client.listBots()).length, 3);
+  // More than 32 messages have now passed since the original public delivery.
+  // Recovery must work without restoring the missing reply text to the prompt.
+  for (let i = 0; i < 17; i++) await ask("Just chat " + i);
+  const recent = await ask("Which projects have visible delivery text?");
+  assert.deepEqual(recent, []);
+  const roster = answers.at(-1).roster;
+  assert.ok(roster.includes(b), "missing verified reference after eviction");
+  assert.ok(!roster.includes(a), "superseded reference");
+  assert.ok(!roster.includes("verified-"), "old answer in tool description");
+  await ask("Wrong project after eviction", alpha, {receipt:b, reject:true});
+  await ask("Continue the earlier comparison", beta, {receipt:b});
+  assert.equal(children.length, 6);
+  assert.match(JSON.stringify(children.at(-1)), new RegExp("verified-" + beta + "-2"));
+  assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));
+  team = await client.createAutomaticTeam("Another", home.id, randomUUID());
+  await ask("No public project in this team");
+  assert.ok(!answers.at(-1).roster.includes(b));
+  await ask("Cross-team reference", beta, {receipt:b, reject:true});
   const db = new DatabaseSync(database, {readOnly:true});
   try {
+    // A queued request must not learn about replies published after its source.
+    const {origin,owner} = db.prepare(`SELECT r.origin_message_id AS origin, r.owner_id AS owner
+      FROM runs r JOIN messages m ON m.run_id = r.id WHERE m.id = ?`).get(b);
+    const sql = { all: (text, ...params) => db.prepare(text).all(...params) };
+    const earlier = recentDeliveries(sql, original.id, origin, home.id, owner);
+    assert.deepEqual(earlier.map(row => row.resume_from), [a]);
+    assert.deepEqual(recentDeliveries(sql, original.id, origin, home.id, randomUUID()), []);
+    assert.deepEqual(recentDeliveries(sql, original.id, origin, former, owner), []);
     const sessions = db.prepare("SELECT session_id AS id FROM project_turns ORDER BY rowid").all();
-    assert.equal(sessions.length, 5);
+    assert.equal(sessions.length, 6);
+    assert.equal(sessions[1].id, sessions[5].id);
     assert.equal(sessions[0].id, sessions[2].id);
     assert.equal(new Set(sessions.map(s => s.id)).size, 4);
   } finally { db.close(); }
