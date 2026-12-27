@@ -155,7 +155,7 @@ The plugin keeps browser sessions in memory. Users sign in again after a plugin 
 
 ## Model providers
 
-With `DEEPSEEK_API_KEY` set, the Worker defaults to `https://api.deepseek.com` and `deepseek-flash`. When migrating an existing deployment, clear any previous `HYPERBOT_MODEL_URL`, `HYPERBOT_MODEL`, and `HYPERBOT_MODEL_KEY` settings so the official defaults take effect. For an explicit OpenAI-compatible endpoint, set all three overrides with a credential for that endpoint. Set `HYPERBOT_MODEL_ACCEPTS_IMAGES=0` for a text-only model or `1` for a vision-capable model. Official `deepseek-flash` supports images. [DeepSeek API documentation](https://api-docs.deepseek.com/)
+With `DEEPSEEK_API_KEY` set, the Worker defaults to `https://api.deepseek.com` and `deepseek-flash`. When migrating an existing deployment, clear any previous `HYPERBOT_MODEL_URL`, `HYPERBOT_MODEL`, and `HYPERBOT_MODEL_KEY` settings so the official defaults take effect. For an explicit OpenAI-compatible endpoint, set all three overrides with a credential for that endpoint. Set `HYPERBOT_MODEL_ACCEPTS_IMAGES=0` for a text-only model or `1` for a vision-capable model. Hyperbot assumes vision for official DeepSeek V4 and later unless the catalog indicates otherwise. Setting `0` disables images across routes. Model previews fit within 4096 pixels per side, 8 MP and 8:1. Uploads remain unchanged. Images above 40 MP require a smaller crop. [DeepSeek API documentation](https://api-docs.deepseek.com/)
 
 ### Save an approval rule
 

@@ -2,3 +2,4 @@ openjiuwen==0.1.23
 mcp==1.30.0
 opentelemetry-exporter-otlp-proto-common==1.45.2
 pydantic==2.14.4
+pillow==13.0.0

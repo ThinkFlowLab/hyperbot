@@ -194,12 +194,33 @@ def is_official_deepseek(api_base: str) -> bool:
             and url.path.rstrip("/") in {"", "/v1"} and not url.query and not url.fragment)
 
 
+def catalog_vision(entry, official):
+    capabilities = entry.get("capabilities")
+    for metadata in (entry, capabilities, entry.get("architecture")):
+        if not isinstance(metadata, dict):
+            continue
+        for key in ("acceptsImages", "supports_vision", "vision"):
+            if isinstance(metadata.get(key), bool):
+                return metadata[key]
+        modes = metadata.get("input_modalities")
+        if isinstance(modes, list) and modes and all(isinstance(m, str) for m in modes):
+            return "image" in modes
+    if isinstance(capabilities, list) and "vision" in capabilities:
+        return True
+    if official:
+        name = entry["id"]
+        return name in {"deepseek-flash", "deepseek-pro"} or bool(
+            re.match(r"^deepseek-v(?:[4-9]|[1-9][0-9]+)(?:[.-]|$)", name))
+    return None
+
+
 class JiuwenRuntime:
-    def __init__(self, model_name: str, api_base: str, api_key: str, accepts_images: bool = True):
+    def __init__(self, model_name: str, api_base: str, api_key: str, accepts_images: bool = True, *, vision_override=None):
         self.model_name = model_name
         self.api_base = api_base
         self.api_key = api_key
         self.official_deepseek = is_official_deepseek(api_base)
+        self.vision_override = vision_override
         self.accepts_images = accepts_images
         try:
             self.default_model = ModelSelection(id=model_name, acceptsImages=accepts_images)
@@ -262,13 +283,17 @@ class JiuwenRuntime:
                 if type(output) is not int or not 0 < output < capacity:
                     output = entry.get("max_completion_tokens")
                 windows[model_id] = (capacity, output if type(output) is int else None)
-            if model_id in models:
+            if model_id in models and model_id != self.model_name:
                 continue
             try:
-                vision = self.official_deepseek and model_id in {
-                    "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp",
-                }
-                models[model_id] = ModelSelection(id=model_id, acceptsImages=vision)
+                vision = catalog_vision(entry, self.official_deepseek)
+                if self.vision_override is False:
+                    vision = False
+                elif model_id == self.model_name:
+                    if self.vision_override is True or vision is None:
+                        continue
+                    self.accepts_images = vision
+                models[model_id] = ModelSelection(id=model_id, acceptsImages=bool(vision))
             except ValueError:
                 continue
             if len(models) >= 128:
@@ -720,6 +745,8 @@ class JiuwenRuntime:
         return name
 
     def supports_images(self, request: ExecutionRequest) -> bool:
+        if self.vision_override is False:
+            return False
         return request.model.acceptsImages if request.model else self.accepts_images
 
     async def execute(self, request: ExecutionRequest, progress: StepOutput | None, control: PersistentControl) -> dict:
@@ -1188,7 +1215,7 @@ def model_settings(env):
         api_key = explicit_key
         if not model_name or not api_key:
             raise SystemExit("Set HYPERBOT_MODEL and HYPERBOT_MODEL_KEY for the configured model endpoint")
-    text_only = model_name == ("deepseek-v4-pro" if official else "deepseek-v4-flash")
+    text_only = not official and model_name == "deepseek-v4-flash"
     accepts_images = env.get("HYPERBOT_MODEL_ACCEPTS_IMAGES", "0" if text_only else "1")
     if accepts_images not in {"0", "1"}:
         raise SystemExit("HYPERBOT_MODEL_ACCEPTS_IMAGES must be 0 or 1")
@@ -1199,7 +1226,8 @@ def main():
     token = os.environ.get("HYPERBOT_WORKER_TOKEN", "")
     if len(token) < 24 or not all(33 <= ord(char) <= 126 for char in token):
         raise SystemExit("HYPERBOT_WORKER_TOKEN requires at least 24 printable characters")
-    runtime = JiuwenRuntime(*model_settings(os.environ))
+    override = os.environ.get("HYPERBOT_MODEL_ACCEPTS_IMAGES")
+    runtime = JiuwenRuntime(*model_settings(os.environ), vision_override=None if override is None else override == "1")
     # Resolve the built-in providers before reporting readiness. This imports
     # their declarations once without creating an agent or contacting a model.
     from openjiuwen.harness.manifest.registration import ensure_builtin_elements_registered
