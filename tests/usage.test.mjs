@@ -259,16 +259,28 @@ test("an interrupted usage report recovers once without repeating inference", { 
   // Forward the original grant to the real host, cutting only the usage report.
   const callback = await serveFixture(t, async (request, response) => {
     const body = Buffer.concat(await Array.fromAsync(request));
-    const reporting = JSON.parse(body).operation === "report";
+    const { operation, afterCount } = JSON.parse(body);
+    const reporting = operation === "report";
     if (reporting) {
       reports.push(body.toString());
       if (fault === "persistent" || (fault === "before" && reports.length === 1)) return response.destroy();
     }
-    const result = await fetch(host, { method: "POST", body,
-      headers: { authorization: request.headers.authorization, "content-type": "application/json" } });
-    const data = await result.text();
-    if (reporting && fault === "after" && reports.length === 1) return response.destroy();
-    response.writeHead(result.status, { "content-type": "application/json" }).end(data);
+    // Forward cancellation of the Worker's steering wait so the proxy never
+    // leaves a long poll behind when the fixture shuts down the real host.
+    const wait = operation === "steeringPull" && afterCount != null ? new AbortController() : undefined;
+    if (wait) {
+      if (response.destroyed) return;
+      response.once("close", () => wait.abort());
+    }
+    try {
+      const result = await fetch(host, { method: "POST", body, signal: wait?.signal,
+        headers: { authorization: request.headers.authorization, "content-type": "application/json" } });
+      const data = await result.text();
+      if (reporting && fault === "after" && reports.length === 1) return response.destroy();
+      response.writeHead(result.status, { "content-type": "application/json" }).end(data);
+    } catch (error) {
+      if (!wait?.signal.aborted || error.name !== "AbortError") throw error;
+    }
   });
   const address = await serveFixture(t, async (request, response) => {
     const headers = new Headers();
