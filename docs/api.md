@@ -411,7 +411,12 @@ invalid. Only an accepted handoff commits a new Bot. Managed roles
 belong to one owner and Home and can be reused across groups. Each group retains its own history.
 
 In an automatic team, an address in a message cannot schedule another
-speaker. Home must use `delegate`. Unsupported assignment claims and standalone
+speaker. Home must use `delegate`. Omitting `artifact_ids` in an automatic
+delegation passes no files. The host checks each explicitly selected file
+against the current run's grants. Ordinary handoffs and private messages
+still require the list, even when empty.
+
+Unsupported assignment claims and standalone
 invitations detected in a direct Home reply fail with `handoff_invalid`.
 Use the child run linked to the parent as the assignment receipt. Use the
 recipient's published reply to establish delivery. On a direct turn the
