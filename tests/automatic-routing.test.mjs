@@ -45,6 +45,9 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     const args = { bot_id:recipient ?? "new", ...(!recipient && {role}),
       project:project.toUpperCase(), ...(resume && {resume_from:resume}),
       instruction:assignment ?? "Check totals", summary:"Check only this project", artifact_ids:[] };
+    // Exercise both the first creation and a verified continuation without attachments.
+    if (project === alpha && !retry && !rejected) delete args.artifact_ids;
+    if (project === "Unrelated file") args.artifact_ids = [randomUUID()];
     if (retry && !feedback) {
       args.bot_id = "new";
       args.role = role;
@@ -142,6 +145,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   });
   assert.equal(children.length, 3);
   await ask("This revision is for you alone");
+  await ask("Only use authorized files", "Unrelated file", {reject:true});
   await ask("Wrong project", beta, {receipt:a,reject:true});
   await ask("Wrong receipt", alpha, {receipt:randomUUID(),reject:true});
   await ask("Copy an old label without a receipt", beta, {reject:true});
@@ -258,4 +262,37 @@ test("an empty automatic roster describes how to start work without an existing 
   const ordinary = delegate(false, [peer]).parameters.properties.bot_id;
   assert.deepEqual(ordinary.enum, [peer.id]);
   assert.doesNotMatch(ordinary.description, /bot_id=new/);
+});
+
+test("only automatic public delegation can omit file selection, and omission passes no files", async () => {
+  const registry = new ToolRegistry([]);
+  const id = randomUUID();
+  for (const automatic of [false, true]) {
+    const peer = { id:"peer", name:"Reviewer" };
+    const provider = new HandoffTools({
+      handoffTargets: () => ({ automatic, bots:[peer] }),
+      privateBotTargets: () => [{...peer, projects:[], receipts:[]}], sendPrivateBotMessage() {}, privateBotReply() {},
+    });
+    const definitions = provider.definitions({groupId:"room", runId:"home"});
+    const tool = name => ({kind:"scoped", provider, ...definitions.find(t => t.definition.name === name)});
+    const offer = tool("delegate");
+    const args = {bot_id:peer.id, instruction:"Review", summary:"Draft", ...(automatic && {project:"Alpha"})};
+    assert.equal(registry.valid(offer, args), automatic);
+    for (const value of [null, "", id, [id, id], ["invalid"], Array.from({length:9}, () => randomUUID())]) {
+      assert.equal(registry.valid(offer, {...args, artifact_ids:value}), false);
+    }
+    const files = async input => (await provider.execute(offer, input, {runId:"home", signal:new AbortController().signal})).delegation.artifactIds;
+    for (const list of [[], [id]]) {
+      const explicit = {...args, artifact_ids:list};
+      assert.ok(registry.valid(offer, explicit));
+      assert.deepEqual(await files(explicit), list);
+    }
+    if (!automatic) continue;
+    assert.deepEqual(await files(args), []);
+    const send = tool("send_bot_message");
+    const message = {bot_id:peer.id, project:"Alpha", message:"Review"};
+    assert.ok(!registry.valid(send, message));
+    assert.ok(!registry.valid(send, {...message, artifact_ids:[id]}));
+    assert.ok(registry.valid(send, {...message, artifact_ids:[]}));
+  }
 });

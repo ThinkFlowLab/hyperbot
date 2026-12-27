@@ -110,7 +110,7 @@ export class HandoffTools implements ScopedToolProvider {
             : "An empty team can accept its first assignment now. Supply bot_id=new with a role that fits the work. No prior search or setup is required.")
           + " Never display IDs."
         : "Ask one eligible teammate to speak or take over in this group when the user requests it or the task calls for that teammate. Use public_reply for work the user asked you to show before the teammate takes over. The teammate receives the instruction and replies as itself. Use an empty file list when no files are needed. A successful handoff ends your stage.",
-      parameters: { type: "object", additionalProperties: false, required: ["bot_id", "instruction", "summary", "artifact_ids", ...(targets.automatic ? ["project"] : [])],
+      parameters: { type: "object", additionalProperties: false, required: ["bot_id", "instruction", "summary", targets.automatic ? "project" : "artifact_ids"],
         properties: {
           bot_id: { type: "string", ...recipient },
           ...(targets.automatic && { role: roleSchema,
@@ -120,7 +120,8 @@ export class HandoffTools implements ScopedToolProvider {
             description: "For follow-ups keep the verified project and resume_from together even if requirements changed. Choose a new concise label only for new work. Keep a short public project name supplied by the user verbatim. Otherwise summarize the project. Exclude secrets, internal IDs and request bodies." } }),
           instruction: { type: "string", minLength: 1, maxLength: 4_000, pattern: "\\S" },
           summary: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S" },
-          artifact_ids: { type: "array", maxItems: 8, uniqueItems: true, items: artifactId },
+          artifact_ids: { type: "array", maxItems: 8, uniqueItems: true, items: artifactId,
+            ...(targets.automatic && { description: "Pass only explicitly selected files. Omit for text-only work to send no files." }) },
           ...(!targets.assigned ? { public_reply: { type: "string", maxLength: 12_000,
             // Some providers serialize absent optional strings as "". Never publish an empty draft.
             ...(targets.automatic ? { pattern: "^$|\\S" } : { minLength: 1, pattern: "\\S" }),
@@ -162,7 +163,8 @@ export class HandoffTools implements ScopedToolProvider {
       ...(typeof parameters.project === "string" && { project: parameters.project }),
       botId: parameters.bot_id as string,
       instruction: (parameters.instruction as string).trim(), summary: (parameters.summary as string).trim(),
-      artifactIds: parameters.artifact_ids as string[],
+      // Only the automatic delegate schema allows omission. Never infer file access.
+      artifactIds: parameters.artifact_ids === undefined ? [] : parameters.artifact_ids as string[],
       ...(typeof parameters.public_reply === "string" && parameters.public_reply !== "" && { publicReply: parameters.public_reply.trim().toWellFormed() }),
     } };
   }
