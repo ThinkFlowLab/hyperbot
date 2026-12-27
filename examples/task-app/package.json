@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node ../../packages/local-app/precompress.mjs",
     "start": "node dist/main.js"
   },
   "dependencies": {

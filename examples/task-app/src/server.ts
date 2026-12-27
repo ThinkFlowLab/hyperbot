@@ -8,7 +8,7 @@ export function createTaskApp(options: LocalAppOptions): LocalApp {
     "/": [new URL("../public/index.html", import.meta.url), "text/html; charset=utf-8"],
     "/tasks.css": [new URL("../public/tasks.css", import.meta.url), "text/css; charset=utf-8"],
     "/tasks.js": [new URL("./ui.js", import.meta.url), "text/javascript; charset=utf-8"],
-  });
+  }, new URL("./encoded/", import.meta.url));
   mountActions(app);
   mountDesktop(app);
   app.get("/api/workspace", async ({ localClient: client }) => {

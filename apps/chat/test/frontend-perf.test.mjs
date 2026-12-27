@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { get as httpGet } from "node:http";
-import { gunzipSync } from "node:zlib";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 
 function rawGet(url, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -82,6 +86,55 @@ test("mountAssets serves ETag, 304 Not Modified, and gzip for compressible chat 
   assert.equal(gzipped.headers["content-encoding"], "gzip");
   assert.ok(gzipped.body.byteLength < plain.body.byteLength);
   assert.equal(gunzipSync(gzipped.body).toString("utf8"), plain.body.toString("utf8"));
+  for (const file of ["/main.js", "/chat.css", "/shared/view.js"]) {
+    const source = await rawGet(website + file);
+    const br = await rawGet(website + file, { "accept-encoding": "gzip, br" });
+    assert.equal(br.headers["content-encoding"], "br");
+    assert.equal(br.headers.etag, source.headers.etag);
+    assert.deepEqual(brotliDecompressSync(br.body), source.body);
+    const cached = await rawGet(website + file, {
+      "accept-encoding": "br", "if-none-match": source.headers.etag,
+    });
+    assert.equal(cached.statusCode, 304);
+    assert.match(cached.headers.vary, /accept-encoding/i);
+  }
+  for (const [header, expected] of [
+    ["br;q=0, gzip", "gzip"], ["br;q=0.3, gzip;q=0.7", "gzip"], ["gzip;q=0, *;q=1", "br"],
+    ["br;q=0.5, identity", undefined], ["gzip;q=0, br;q=0", undefined],
+  ]) {
+    const res = await rawGet(website + "/main.js", { "accept-encoding": header });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers["content-encoding"], expected);
+  }
+  assert.equal((await rawGet(website + "/main.js", { "accept-encoding": "*;q=0" })).statusCode, 406);
+});
+
+test("asset edits invalidate precompressed variants and HTML retains the runtime import map", async t => {
+  const { openLocalApp, mountAssets } = await import("../../../packages/local-app/dist/index.js");
+  const { app } = openLocalApp({ baseUrl: "http://127.0.0.1:1", credential: "fixture", accessKey: "test" }, "test");
+  t.after(() => app.close());
+  const dir = await mkdtemp(join(tmpdir(), "asset-cache-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = pathToFileURL(join(dir, "edit.js"));
+  const original = await readFile(new URL("../dist/ui/main.js", import.meta.url));
+  await writeFile(file, original);
+  mountAssets(app, {
+    "/edit.js": [file, "text/javascript"],
+    "/": [new URL("../public/index.html", import.meta.url), "text/html"],
+  }, new URL("../dist/encoded/", import.meta.url));
+  const website = await app.listen({ port: 0, host: "127.0.0.1" });
+  const get = url => rawGet(website + url, { "accept-encoding": "br, gzip" });
+  const first = await get("/edit.js");
+  assert.equal(first.headers["content-encoding"], "br");
+  const edited = Buffer.concat([original, Buffer.from("\n// new build")]);
+  await writeFile(file, edited);
+  const next = await get("/edit.js");
+  assert.notEqual(first.headers.etag, next.headers.etag);
+  assert.equal(next.headers["content-encoding"], "gzip");
+  assert.deepEqual(gunzipSync(next.body), edited);
+  const html = await rawGet(website + "/", { "accept-encoding": "br" });
+  assert.match(html.body.toString(), /<script type="importmap">/);
+  assert.doesNotMatch(html.body.toString(), /<!-- shared-imports -->/);
 });
 
 test("streaming deltas avoid full #chat-log reload storms and thread switches coalesce SSE reconnects", { timeout: 45_000 }, async (t) => {

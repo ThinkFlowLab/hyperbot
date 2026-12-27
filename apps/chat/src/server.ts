@@ -56,7 +56,7 @@ export function createChatApp(options: LocalAppOptions & {
     "/usage.js": [new URL("./ui/usage.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/trajectory.js": [new URL("./ui/trajectory.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/inspector.js": [new URL("./ui/inspector.js", import.meta.url), "text/javascript; charset=utf-8"],
-  });
+  }, new URL("./encoded/", import.meta.url));
 
   app.get<{ Querystring: UsageQuery }>("/api/usage", ({ query, localClient }) => localClient.usage(query));
   app.get<{ Querystring: TrajectoryQuery & { limit?: string } }>("/api/trajectory", ({ query, localClient }) => {
