@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Ajv, type ValidateFunction } from "ajv";
 import type { HostToolCatalogReference, ToolDefinition } from "@hyperbot/contracts";
-import { toolSchemaDigest, type BoundTool, type BoundToolCatalogEntry, type ScopedToolProvider, type ToolContext,
+import { ToolNotDispatched, toolSchemaDigest, type BoundTool, type BoundToolCatalogEntry, type ScopedToolProvider, type ToolContext,
   type ToolProvider, type ToolResult, type ToolScope } from "@hyperbot/core";
 import { isWorkerMessage } from "@hyperbot/agent-core";
 
@@ -154,7 +154,7 @@ const textTools = [
     },
   },
   {
-    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, Markdown or HTML file. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. When the user asks for a downloadable text file, use this tool rather than only writing the file with local_bash, because files written in the local_bash workspace are not downloadable. Report that it was saved only after this tool confirms success.", effect: "write",
+    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, CSV, Markdown or HTML file. Use format text for UTF-8 CSV. Binary file types require their own writer. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. When the user asks for a downloadable text file, use this tool rather than only writing the file with local_bash, because files written in the local_bash workspace are not downloadable. Report that it was saved only after this tool confirms success.", effect: "write",
     parameters: {
       type: "object", properties: {
         name: { type: "string", minLength: 1, maxLength: 120 },
@@ -171,6 +171,9 @@ export class LocalTextTools implements ToolProvider {
   async execute(name: string, parameters: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     context.signal.throwIfAborted();
     if (name === "get_utc_time") return { content: new Date().toISOString() };
+    if (name === "save_text_artifact" && /\.(pdf|docx|xlsx|pptx)$/i.test(String(parameters.name).trim())) {
+      throw new ToolNotDispatched("This format requires a binary document writer. No file was attached.");
+    }
     if (name === "save_text_artifact" && parameters.format === "html") {
       const stem = (parameters.name as string).trim().replace(/\.html?$/i, "").slice(0, 115).toWellFormed();
       // Keep active content out of the preview and inline image routes.
