@@ -791,6 +791,7 @@ export interface ExecutionRequest extends ContextModelInput {
   memories: string[];
   handoff?: { fromBotId: string; output: string };
   inputArtifacts?: ArtifactReference[];
+  forkParentInput?: string;
   conversationArtifacts?: ArtifactReference[];
   quotedMessage?: MessageQuote;
   tools?: ToolDefinition[];

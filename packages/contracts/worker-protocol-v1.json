@@ -686,6 +686,20 @@
           "title": "Inputartifacts",
           "type": "array"
         },
+        "forkParentInput": {
+          "anyOf": [
+            {
+              "maxLength": 64000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Forkparentinput"
+        },
         "conversationArtifacts": {
           "items": {
             "$ref": "#/$defs/ArtifactReference"
