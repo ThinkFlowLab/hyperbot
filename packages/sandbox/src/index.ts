@@ -28,7 +28,10 @@ export interface SandboxRunner {
   readonly id: string;
   readonly supportsNetwork?: boolean;
   readonly supportsBash?: boolean;
-  readonly supportsPackages?: boolean;
+  /** True enables apt and pip on all tools. "pip" limits installation to Python wheels on Python tools. */
+  readonly supportsPackages?: boolean | "pip";
+  /** Host deadlines in milliseconds. Runner resource limits and cancellation still apply. */
+  readonly toolTimeoutMs?: Readonly<{ python?: number; bash?: number; packages?: number }>;
   run(request: SandboxRequest, signal: AbortSignal): Promise<SandboxResult>;
 }
 
@@ -91,15 +94,28 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
       const state = host.require(store);
       const storage = host.require(artifacts);
       const runner = host.require(sandboxRunnerService);
+      const deadlines = { ...runner.toolTimeoutMs };
+      for (const ms of [deadlines.python, deadlines.bash, deadlines.packages]) {
+        if (ms !== undefined && (!Number.isSafeInteger(ms) || ms < 1 || ms > 2_147_483_647)) {
+          throw new Error("Sandbox tool timeout must be a positive 32-bit integer in milliseconds");
+        }
+      }
+      const pipOnly = runner.supportsPackages === "pip";
+      const canInstall = (name: string) => runner.supportsPackages === true || (pipOnly && name !== shell.name);
       const networkHint = runner.supportsNetwork
         ? " Networking is enabled for public downloads and APIs. Do not send private data or credentials."
         : " Networking is unavailable. Use web tools or a granted computer_shell for remote URLs.";
       const describe = (tool: typeof calculate | typeof shell | typeof exportFile): ToolDefinition => {
         const description = tool.description + networkHint;
-        if (!runner.supportsPackages) return { ...tool, description };
-        return { ...tool, version: "2",
-          description: description + " Declare missing tools or libraries in packages. Use them directly in code. The same task reuses its last installed set.",
-          parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, packages: packageParameter } } };
+        if (!canInstall(tool.name)) return { ...tool, description };
+        const packages = pipOnly ? {
+          ...packageParameter, properties: { pip: packageParameter.properties.pip },
+          description: "Install Python wheels by name or name==version. Omit packages to reuse the task's last set.",
+        } : packageParameter;
+        return { ...tool, version: pipOnly ? "4" : "2",
+          description: description + (pipOnly ? " Declare Python wheels in packages.pip."
+            : " Declare missing tools or libraries in packages. Use them directly in code. The same task reuses its last installed set."),
+          parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, packages } } };
       };
       const readTools = (runner.supportsBash ? [calculate, shell] : [calculate]).map(describe);
       const fileTool = describe(exportFile);
@@ -109,13 +125,17 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
           // File delivery prefixes the receipt with the artifact ID.
           const payload = receipt.replace(/^Artifact ID: [^\n]+\n/, "");
           try {
-            const previous = parsePackages(JSON.parse(payload).installedPackages);
-            if (previous) return previous;
+            const result = JSON.parse(payload);
+            if (result.status === "timed_out") continue;
+            const previous = parsePackages(result.installedPackages);
+            if (previous && (!pipOnly || !previous.apt.length)) return previous;
           } catch { /* Older or interrupted tool receipts can contain plain text. */ }
         }
       };
-      const timeoutMs: ToolProvider["timeoutMs"] = (_, parameters, runId) =>
-        runner.supportsPackages && (parameters.packages || installedPackages(runId)) ? 150_000 : undefined;
+      const timeoutMs: ToolProvider["timeoutMs"] = (name, parameters, runId) => {
+        if (canInstall(name) && (parameters.packages || installedPackages(runId))) return deadlines.packages ?? 150_000;
+        return name === shell.name ? deadlines.bash : deadlines.python;
+      };
       const provider: ToolProvider = {
         implementation: { id: runner.id, version: "1" },
         timeoutMs,
@@ -128,9 +148,12 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
             || ((name === exportFile.name || output !== undefined) && (typeof output !== "string" || !outputName.test(output)))) {
             return sandboxFailure("invalid_request");
           }
-          const packages = parameters.packages === undefined && runner.supportsPackages
+          const packages = parameters.packages === undefined && canInstall(name)
             ? installedPackages(runId) : parsePackages(parameters.packages);
-          if (parameters.packages !== undefined && (!runner.supportsPackages || !packages)) {
+          if (parameters.packages !== undefined && (!canInstall(name) || !packages
+            || (pipOnly && Object.hasOwn(parameters.packages as object, "apt")))) {
+            if (pipOnly) return { content: JSON.stringify({ status: "invalid_packages", next: name === shell.name
+              ? "Omit packages for Bash." : "Use packages.pip with Python wheel names or name==version." }) };
             return sandboxFailure("invalid_packages");
           }
           const ids = parameters.artifact_ids ?? [];
@@ -159,7 +182,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
             const next = result.status !== "completed" ? sandboxRecovery[result.status]
               : result.exitCode === 0 ? undefined : scriptRecovery(result.stderr, staged.length);
             const receipt = { ...result, inputs: staged.map(item => item.name), ...(next && { next }),
-              ...(packages && result.status !== "package_install_failed" && { installedPackages: packages }) };
+              ...(packages && result.status === "completed" && { installedPackages: packages }) };
             const content = JSON.stringify(receipt);
             if (typeof output !== "string" || result.status !== "completed" || result.exitCode !== 0) return { content };
             const data = file === undefined ? undefined : Buffer.from(file, "base64");
