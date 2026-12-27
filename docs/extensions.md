@@ -339,6 +339,11 @@ export default {
 };
 ```
 
+If the provider reports that search is unavailable, the Bot tool catalog omits `web_search`.
+For example, configure `DEEPSEEK_API_KEY` before starting the example above.
+A configured native page reader can still offer `fetch_webpage` independently.
+The catalog checks provider availability on each read and preserves existing Bot grants.
+
 Grant each Bot access with `client.setBotTool(botId, "web_search", true)`. Jiuwen Agent Core executes the published DSH tool from `@deepseek-ai/dsh-tool-web`. DSH validates and merges up to ten queries, returns up to ten sources and renders the result for the model. The research profile uses DSH's official DeepSeek search provider, which makes an auxiliary Messages model request per distinct query. These requests incur additional model usage. A credential resolver supplies the current key. An optional `baseURL` can select a trusted compatible Messages gateway.
 
 The existing `deepSeekSearchPlugin` selects the direct Search API backend. Both providers use the same DSH tool. Set `dshOutput: true` for the upstream text presentation. Integrations consuming Hyperbot's structured result can keep the default JSON presentation.
