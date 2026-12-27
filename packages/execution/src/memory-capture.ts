@@ -7,9 +7,6 @@ import { eligibleStatements, safeMemoryReviewText } from "@hyperbot/persistence/
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import { agentStateChannelService } from "./agent-channel.js";
 
-// Recheck only explicit durable changes. Never turn a missed classification into permission to write.
-const correction = /(?:改为|改用|更正|之前说错|从现在起|以后都|\b(?:correction|instead of|changed? (?:my .+? )?to|switch(?:ed)? to|from now on|no longer)\b)/iu;
-
 export type MemoryCaptureRunner = (options: {
   report(runId?: string): void;
   openBudget?(job: MemoryCaptureJob): { grant: ModelBudgetGrant; close(): void };
@@ -104,30 +101,40 @@ class MemoryCaptureQueue implements BackgroundRunner {
         try {
           const model = this.store.runModel(job.runId);
           const tags = new Map<string, string[]>();
-          const extract = async (rows: string[]) => {
-            const result = await withDeadline(Promise.resolve().then(() =>
-              extractor.call(this.capture, rows.join("\n"), signal, model, budget?.grant,
-                (text, terms) => tags.set(text, [...new Set(terms.filter(tag => tag.length <= 32 && safeMemoryReviewText(tag)))].slice(0, 4)))), signal);
-            if (!Array.isArray(result)) throw new Error("Invalid memory capture result");
-            return rows.filter(text => result.includes(text));
-          };
-          const selected = await extract(eligible);
-          const missed = eligible.filter(text => correction.test(text) && !selected.includes(text));
-          if (missed.length && review && this.store.ownsMemoryCapture(job) && this.store.memoryCaptureSource(job.runId)) {
-            signal.throwIfAborted();
-            const checked = await extract(missed);
-            if (checked.length < missed.length) this.options.report(job.runId);
-            selected.push(...checked);
+          const evidence = source.evidence;
+          let adopted: number | undefined;
+          const result = await withDeadline(Promise.resolve().then(() =>
+            extractor.call(this.capture, eligible.join("\n"), signal, model, budget?.grant,
+              (text, terms) => tags.set(text, [...new Set(terms.filter(tag => tag.length <= 32 && safeMemoryReviewText(tag)))].slice(0, 4)),
+              evidence?.history.length ? {
+                history: evidence.history.map(item => item.text),
+                adopt(index: number) {
+                  if (adopted !== undefined || !Number.isInteger(index) || !evidence.history[index])
+                    throw new Error("Invalid adoption index");
+                  adopted = index;
+                },
+              } : undefined)), signal);
+          if (!Array.isArray(result)) throw new Error("Invalid memory capture result");
+          // Never retry a rejected fragment without the rest of the user's message.
+          const exact = [...new Set(eligible.filter(text => result.includes(text)))].slice(0, 3);
+          let evidenceIds: string[] | undefined;
+          if (adopted !== undefined) {
+            if (!evidence || !source.roomOwner || !groupId || result.length || eligible.length !== 1)
+              throw new Error("Ambiguous adoption");
+            const text = evidence.history[adopted].text + "\n" + eligible[0];
+            if (text.length <= 400 && safeMemoryReviewText(text)) {
+              exact.push(text);
+              evidenceIds = [...evidence.history.slice(0, adopted + 1).reverse().map(item => item.id), evidence.current];
+            }
           }
-          const exact = [...new Set(selected)].sort((a,b) => Number(correction.test(b)) - Number(correction.test(a))).slice(0, 3);
           const room = groupId && source.roomOwner && this.memories.groupDecisions ? groupId : undefined;
           const provenance = { kind: "agent", userId: source.userId, runId: job.runId, actionId: null,
             ...(groupId && { groupId }), ...(room && { ownership: "group" as const }),
-            ...(source.evidenceIds && { evidenceIds: source.evidenceIds }) } as const;
+            ...(evidenceIds && { evidenceIds }) } as const;
           const mayWrite = () => {
             const current = this.store.memoryCaptureSource(job.runId);
             return this.store.ownsMemoryCapture(job) && current?.message === source.message && current.roomOwner === source.roomOwner
-              && JSON.stringify(current.evidenceIds) === JSON.stringify(source.evidenceIds);
+              && (!evidenceIds || JSON.stringify(current.evidence) === JSON.stringify(evidence));
           };
           if (exact.length && mayWrite()) {
             const visibility = groupId ? "shared" : "private";

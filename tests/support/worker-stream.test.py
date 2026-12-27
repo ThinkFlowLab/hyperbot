@@ -203,9 +203,82 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             config = preference_model_config("deepseek-flash", url)
             self.assertEqual(config.model_dump()["thinking"], {"type": "disabled"})
             self.assertEqual(config.max_tokens, 1536)
+            self.assertEqual(config.temperature, 0)
         for name, url in [("other", "https://api-4-agent-ci-infra.llmbots.co/v1"),
                           ("deepseek-flash", "https://api-4-agent-ci-infra.llmbots.co.example/v1")]:
-            self.assertIsNone(preference_model_config(name, url).model_dump().get("thinking"))
+            config = preference_model_config(name, url)
+            self.assertIsNone(config.model_dump().get("thinking"))
+            self.assertIsNone(config.temperature)
+
+    async def test_adoption_is_bounded_and_only_reviews_history_on_explicit_adoption(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from memory_extraction import classify_records
+
+        request = SimpleNamespace(statements=["Approved."], history=["Shall we require review?"])
+
+        def reply(content, reason="stop", calls=None):
+            return SimpleNamespace(content=content, finish_reason=reason, tool_calls=calls)
+
+        adopt = reply('{"labels":["ADOPT"]}')
+        valid = reply('{"adoptPrevious":true}')
+        for responses, expected in [
+            ([adopt, valid], 0), ([adopt, reply('{}')], None),
+            ([adopt, reply('{"adoptPrevious":1}')], None),
+            ([adopt, reply('{"adoptPrevious":false}')], None),
+            ([adopt, reply('{"adoptPrevious":true,"text":"invented"}')], None),
+            ([adopt, reply('{"chain":["Shall we require review?"]}')], None),
+            ([adopt, reply('{"chain":["CHANGE","PROPOSAL"]}')], None),
+            ([adopt, reply('{"chain":["ASSENT","PROPOSAL"]}')], None),
+            ([adopt, reply('{"chain":["PROPOSAL"],"indices":[0]}')], None),
+            ([adopt, reply('bad')], None), ([adopt, reply(valid.content, "length")], None),
+            ([adopt, reply(valid.content, calls=["external"])], None),
+            ([reply('{"labels":["ADOPT"],"indices":[0]}')], None),
+            ([reply('{"labels":["SKIP"]}')], None), ([reply("broken")], None),
+        ]:
+            model = AsyncMock()
+            model.invoke.side_effect = responses
+            indices, _, chosen = await classify_records(request, model, group=True)
+            self.assertEqual(indices, [])
+            self.assertEqual(chosen, expected)
+            self.assertEqual(model.invoke.await_count, len(responses))
+            first = model.invoke.await_args_list[0].kwargs["messages"]
+            self.assertEqual(json.loads(first[-1]["content"]), request.statements)
+
+        request.history.insert(0, "I agree.")
+        for label, expected in [("ASSENT", 1), ("BLOCK", None), ("ACK", None), ("UNKNOWN", None)]:
+            model = AsyncMock()
+            model.invoke.side_effect = [adopt, reply(json.dumps({"chain": ["PROPOSAL", label, "FINAL"]}))]
+            self.assertEqual((await classify_records(request, model, group=True))[2], expected)
+
+            sent = json.loads(model.invoke.await_args.kwargs["messages"][-1]["content"])
+            self.assertEqual(sent, ["Shall we require review?", "I agree.", "Approved."])
+
+        for chain, expected in [
+            (["OLDER", "PROPOSAL", "FINAL"], 0),
+            (["PROPOSAL", "ASSENT"], None),
+            (["PROPOSAL", "ASSENT", "ASSENT"], None),
+            (["PROPOSAL", "PROPOSAL", "FINAL"], None),
+            (["ASSENT", "PROPOSAL", "FINAL"], None),
+            (["PROPOSAL", "OLDER", "FINAL"], None),
+        ]:
+            model = AsyncMock()
+            model.invoke.side_effect = [adopt, reply(json.dumps({"chain": chain}))]
+            self.assertEqual((await classify_records(request, model, group=True))[2], expected)
+
+        for result in ["{}", "broken", '{"approved":1}', '{"approved":true,"indices":[0]}']:
+            model = AsyncMock()
+            model.invoke.side_effect = [reply('{"labels":["RULE"]}'), reply(result)]
+            self.assertEqual(await classify_records(request, model, group=True), ([], [], None))
+            self.assertEqual(model.invoke.await_count, 2)
+
+        for labels in [["RULE", "REFUSE"], ["RULE", "ADOPT"], ["RULE", True], ["RULE"]]:
+            request.statements = ["Review required.", "Do not retain this."]
+            model = AsyncMock()
+            model.invoke.return_value = reply(json.dumps({"labels": labels}))
+            self.assertEqual(await classify_records(request, model, group=True), ([], [], None))
+            self.assertEqual(model.invoke.await_count, 1)
 
     async def test_memory_batch_retries_only_an_unusable_response_and_honors_denial(self):
         from contextlib import asynccontextmanager
@@ -231,19 +304,28 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             return AssistantMessage(content=content, finish_reason=reason)
 
         ok = reply('{"user_profile":["[HX-1]", "[HX-2]", "[HX-3]"]}')
+        partial = reply('{"user_profile":["[HX-1] | tea"]}')
+        confirmed = reply('{"labels":["FACT","FACT","FACT"]}')
         truncated = reply('{"user_profile":["[HX-2]"]}', "length")
         for responses, expected in [
-            ([TimeoutError(), ok], [0, 1, 2]),
+            ([TimeoutError(), reply('{"labels":["FACT","FACT","FACT"]}')], [0, 1, 2]),
+            ([TimeoutError(), reply('{"labels":["FACT","REFUSE","FACT"]}')], []),
+            ([TimeoutError(), reply('{"labels":["FACT"]}')], []),
             ([TimeoutError(), capture.HelperBudgetDenied()], []),
             ([reply('{"user_profile":["用户喜欢茶。"]}'), ok], [0, 1, 2]),
             ([reply('{"user_profile":["[HX-8]"]}'), ok], [0, 1, 2]),
             ([reply('{"user_profile":["[HX-1] [HX-2]"]}'), ok], [0, 1, 2]),
             ([reply('{"user_profile":[{"fact":"tea"}]}'), reply('{"user_profile":["plain"]}')], []),
-            ([reply('{"user_profile":["[HX-2] | travel | rail", "no marker"]}')], [1]),
+            ([reply('{"user_profile":["[HX-2] | travel | rail", "no marker"]}'), confirmed], [1]),
             ([reply('{"user_profile":[],"instruct_memories":[{"mem_instruct":"DELETE"}]}')], []),
             ([reply('{"user_profile":["not evidence"]}'), capture.HelperBudgetDenied()], []),
-            ([reply('{"user_profile":["[HX-1]"]}')], [0]),
-            ([reply('{"user_profile":["User prefers tea. [HX-1]"]}')], [0]),
+            ([partial, confirmed], [0]),
+            ([partial, reply('{"labels":["FACT","REFUSE","SKIP"]}')], []),
+            ([partial, reply('{"labels":["SKIP","FACT","FACT"]}')], []),
+            ([partial, reply("broken")], []),
+            ([partial, capture.HelperBudgetDenied()], []),
+            ([truncated, partial], []),
+            ([reply('{"user_profile":["User prefers tea. [HX-1]"]}'), confirmed], [0]),
             ([truncated, ok], [0, 1, 2]), ([reply(""), ok], [0, 1, 2]),
             ([truncated, truncated], []), ([reply('{"user_profile":[]}')], []),
             ([reply(""), capture.HelperBudgetDenied()], []),
@@ -251,7 +333,9 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             model.invoke.reset_mock()
             model.invoke.side_effect = responses
             with patch.object(capture, "helper_model", helper):
-                indices, _ = await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
+                indices, aliases, adopted = await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
+            self.assertFalse(any(tags for i, tags in enumerate(aliases) if i not in indices))
+            self.assertIsNone(adopted)
             self.assertEqual(indices, expected)
             self.assertEqual(model.invoke.await_count, len(responses))
 
@@ -275,16 +359,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(model.invoke.await_count, 1)
 
         for second, expected_tags in [
-            (reply('{"user_profile":["[HX-2] ｜ language ｜ reading", "[HX-1] | drinks"]}'), ["language", "reading"]),
-            (reply('{"user_profile":["[HX-1] | other"]}'), []),
+            (reply('{"user_profile":["[HX-2] ｜ language ｜ reading", "[HX-4] | drinks"]}'), ["language", "reading"]),
+            (reply('{"user_profile":["[HX-4] | other"]}'), []),
             (reply('{"user_profile":["[HX-2] | reading"],"instruct_memories":[{"mem_instruct":"DELETE"}]}'), []),
             (capture.HelperBudgetDenied(), []), (TimeoutError(), []), (reply(""), []),
         ]:
             model.invoke.reset_mock()
-            model.invoke.side_effect = [reply('{"user_profile":["[HX-2]", "[HX-3]"]}'), second]
+            model.invoke.side_effect = [ok, second]
             with patch.object(capture, "helper_model", helper):
                 result = await capture.extract_preferences(request, "deepseek-flash", "https://other.invalid", "key")
-            self.assertEqual(result, ([1, 2], [[], expected_tags, []]))
+            self.assertEqual(result, ([0, 1, 2], [[], expected_tags, []], None))
             self.assertEqual(model.invoke.await_count, 2)
             self.assertIn("bare marker", model.invoke.call_args.kwargs["messages"][0]["content"])
 

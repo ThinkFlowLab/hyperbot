@@ -226,18 +226,31 @@ receive this private index.
 
 A memory source can carry a fixed group audience and a versioned fact state. Only current facts enter automatic recall. Group-specific notes stay in the granted group, including pinned notes, full-text matches, semantic caches and tool results. Shared notes without a group retain their existing visibility.
 
-With the application profile, the native Worker can classify explicit
-standing group decisions on successful owner turns. It uses the configured
-model and existing capture budget. The writer needs explicit capture consent
-and must be the first Bot mentioned. The host verifies evidence positions
-and records [room ownership](decisions/D-006-group-decisions.md) on new
-decisions adopted by the group owner. A different authorized recorder can
-correct these decisions. The journal checks room, owner, source order,
-version and manual changes in the write transaction. Confirmed proposals
-carry chronological source message IDs. The host can inspect up to eight
-preceding messages within fifteen minutes of confirmation. The extractor
-sees a bounded statement assembled from the proposal and approval or a
-question's subject and the owner's resolution.
+With the application profile, the native Worker classifies standing
+decisions after successful group turns. Only the original recorder can
+capture the message. An explicit first mention selects the recorder.
+For the owner's own messages, the original routing decision can also
+select it. If Core schedules the recorder again as an ordered speaker,
+both runs must have capture consent. Other speakers do not inherit it.
+
+Core labels each sentence in the full turn. A refusal vetoes all selections.
+The second extraction call verifies a proposed standalone decision against
+the full turn and can only veto the selection. For a single owner
+statement adopting an earlier proposal, the Worker
+can spend the remaining extraction call on recent human messages in the
+same group. The host considers up to eight earlier messages within fifteen
+minutes and supplies at most four eligible human messages, newest first.
+History stops at an unsafe or inaccessible human turn and cannot cross a
+learning pause. The model sees that history only for an adoption review.
+The Worker presents messages in chronological order and maps the result
+back to the original evidence positions. For one possible source the
+model answers a yes/no question. With more sources it must label every
+message, including the final approval, and identify an unbroken chain of assent.
+An objection, topic change or acknowledgment alone breaks that chain.
+The host validates the selected position, rechecks membership and evidence,
+then stores the proposal and approval verbatim with chronological source IDs.
+A different authorized recorder can correct [room decisions](decisions/D-006-group-decisions.md).
+The journal checks group, owner, source order, version and manual changes.
 
 Peer reads require an active reader and receiving Bot. The host includes
 room-owned decisions even after the recording Bot leaves. Older grants and
@@ -270,7 +283,7 @@ reconstruct earlier discarded fingerprints or identify every paraphrase.
 
 The openJiuwen 0.1.21 ReAct `MemoryRail` was evaluated with the real rail callbacks and a recording in-memory backend. Two rail instances with the same user and distinct scope IDs requested separate recall results. On the resume path the rail skipped a fresh lookup. After a successful answer, it submitted the original request and assistant output to a background `LongTermMemory.add_messages` call even with its long-term memory features disabled. The probe stopped at that backend call.
 
-Hyperbot keeps the native extraction, conflict checking, and ranking components behind its memory ports. The host checks a Bot's capture setting, filters the source to grounded user preferences, applies writes through version checks, and revalidates the selected note IDs before resuming a task. A future rail adapter needs to preserve those checks and the source-run links when reading or writing through the host.
+Hyperbot keeps the native extraction, conflict checking, and ranking components behind its memory ports. The host checks a Bot's capture setting, limits the source to eligible human turns, applies writes through version checks, and revalidates the selected note IDs before resuming a task. A future rail adapter needs to preserve those checks and the source-run links when reading or writing through the host.
 
 ## Execution and recovery
 
@@ -318,15 +331,43 @@ still delete an expired note by ID.
 
 ### Durable owner statements
 
-With capture enabled, first-person statements, standing instructions and
-corrections can reach the native extractor. A temporary exception in the
-same sentence suppresses that candidate. With conflict review available,
-an omitted explicit correction receives one focused extraction pass within
-the same job budget. A second omission reports a capture warning by run ID.
-Only selected source text can proceed to normal conflict and version checks.
+With capture enabled the host uses Unicode sentence boundaries and rejects
+oversized or credential-bearing turns before model review. A turn must fit
+within 2,000 characters, five sentences and 400 characters per sentence.
+All eligible statements, including questions and temporary exceptions, reach
+the selected extractor together. This can increase helper calls and model
+input compared with filtering first-person phrases on the host.
+
+A private capture keeps its place across retries and restarts. The queue
+also considers earlier unfinished runs, since their capture jobs appear
+only at completion. Private writes wait across chats for the same Bot.
+Group writes follow the owner's message order across recorders in the
+same room. A long-running turn can delay later writes in that scope.
+Steered turns and turns excluded by a learning pause do not hold up the
+queue. The host checks eligibility again before saving.
+
+For deepseek-flash on the supported DeepSeek and LLMBots endpoints,
+the memory extractor and conflict checker request zero temperature.
+This setting leaves chat generation unchanged. Provider results can
+still vary.
+
+Agent Core's native extractor classifies stable owner facts, preferences
+and corrections. Both private and group classifiers consider the final
+value for a corrected subject while retaining independent facts and
+distinguishing temporary exceptions. When the private extractor selects
+only part of a turn, the remaining helper call checks all sentences for
+retention requests and stable facts.
+Only selections confirmed by both passes can be saved. If the second
+call is unavailable, the partial selection is discarded. A timeout on
+the first call can instead use the second attempt for a shorter
+classification of the same evidence. A rejected fragment is never
+resubmitted in isolation. Only validated source positions can proceed to
+conflict and revision checks. Natural-language opt-outs and uncertainty
+depend on the model. Disable capture for a deterministic privacy boundary.
 For Han queries the default lexical ranker requires a matching word or
-character pair. Pinned notes and independently sourced semantic matches
-remain eligible. Test with `tests/memory-quality.test.mjs`.
+character pair. In a private preference query, a topic match takes priority
+over results matching only the generic preference term. Pinned notes and
+independently sourced semantic matches remain eligible. Test with `tests/memory-quality.test.mjs`.
 The extractor can attach four short topic aliases to each selected original
 sentence in the same model call. Only the exact source statement becomes
 note text. Automatic revisions replace the previous aliases atomically.

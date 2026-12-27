@@ -86,7 +86,9 @@ test("ambiguous subsets abstain, shared subjects and exact broad queries remain 
 test("application uses only the native Worker for opt-in decisions and peer recall", { timeout: 60000 }, async t => {
   const record = "团队正式约定每周三进行清水项目复盘。";
   const english = "We decided to use UTC for all release schedules.";
-  const seen = [], extracted = [];
+  const seen = [], extracted = [], reviews = [];
+  const suggestion = "我提议，白鹭项目的审批人统一由宋工负责。";
+  const approval = "大家一致同意，正式按刚才的方案执行。";
   const model = await startFakeModel(t, (body, response) => {
     const input = body.messages.findLast(m => m.role === "user").content;
     const classify = body.messages.some(m => m.role === "system" && m.content.includes("standing decisions"));
@@ -96,13 +98,28 @@ test("application uses only the native Worker for opt-in decisions and peer reca
         { info_id: "new", info_text: english, result: "none", related_infos: {} },
       ]) }, { id: randomUUID(), model: "fixture" });
     }
-    if (classify) extracted.push(JSON.parse(input));
-    else seen.push(input.startsWith("{") ? JSON.parse(input).bot_notes : []);
-    if (classify && extracted.length === 1) {
-      return modelReply(response, body, { role: "assistant", content: "invalid" }, { id: randomUUID(), model: "fixture" });
+    if (body.messages.some(m => m.role === "system" && (m.content.includes("PROPOSAL") || m.content.includes("adoptPrevious")))) {
+      const review = JSON.parse(input);
+      reviews.push(review);
+      const decision = Array.isArray(review)
+        ? { chain: [...review.slice(0, -2).map(() => "OLDER"), "PROPOSAL", "FINAL"] }
+        : { adoptPrevious: true };
+      return modelReply(response, body, { role: "assistant", content: JSON.stringify(decision) },
+        { id: randomUUID(), model: "fixture" });
     }
-    modelReply(response, body, { role: "assistant", content: classify ? '{"indices":[0],"aliases":{"0":["总结会","密钥","bad!"]}}' : "OK" },
-      { id: randomUUID(), model: "fixture" });
+    if (classify) {
+      const statements = JSON.parse(input);
+      const labels = statements.map(text => text === approval ? "ADOPT" : [record, english].includes(text) ? "RULE" : "SKIP");
+      extracted.push(statements);
+      return modelReply(response, body, { role: "assistant", content: JSON.stringify({ labels }) },
+        { id: randomUUID(), model: "fixture" });
+    }
+    if (body.messages.some(m => m.role === "system" && m.content.includes("Verify group memory"))) {
+      return modelReply(response, body, { role: "assistant", content: '{"approved":true,"aliases":{"0":["总结会","密钥","bad!"]}}' },
+        { id: randomUUID(), model: "fixture" });
+    }
+    seen.push(input.startsWith("{") ? JSON.parse(input).bot_notes : []);
+    modelReply(response, body, { role: "assistant", content: "OK" }, { id: randomUUID(), model: "fixture" });
   });
   const { client, server } = await launchStack(t, { profile: "application", database: ":memory:", model: { ...model, name: "fixture" },
     env: { server: { LLMBOTS_API_KEY: "", HYPERBOT_JIUWEN_PYTHON: "/absent", HYPERBOT_JIUWEN_BGE_PATH: "/absent" } } });
@@ -126,7 +143,7 @@ test("application uses only the native Worker for opt-in decisions and peer reca
   assert.equal(saved[0].createdFrom.groupId, room);
   assert.equal(saved[0].visibility, "shared");
   assert.deepEqual(saved[0].tags, ["captured", "总结会"]);
-  assert.deepEqual(extracted, [[record], [record]]);
+  assert.deepEqual(extracted, [[record]]);
   await post("清水项目复盘", b);
   assert.deepEqual(seen.at(-1), [record]);
   await client.removeGroupMember(room, "bot", a);
@@ -150,14 +167,17 @@ test("application uses only the native Worker for opt-in decisions and peer reca
   // Two distinct humans. The proposing member can neither adopt nor revoke.
   await client.setMemoryCapture(b, true);
   const proposal = await peer.postGroupMessage(room, {
-    input: "我提议，白鹭项目的审批人统一由宋工负责。", mentionedBotIds: [b],
+    input: suggestion, mentionedBotIds: [b],
   }, randomUUID());
   await peer.waitForRun(proposal.runs[0].id, undefined, t.signal);
   assert.deepEqual(await client.listGroupDecisions(room), []);
-  await post("大家一致同意，正式按刚才的方案执行。", b);
+  await post(approval, b);
   for (let i = 0; i < 200 && !(await client.listGroupDecisions(room)).length; i++) await sleep(30);
   const [adopted] = await client.listGroupDecisions(room);
-  assert.equal(adopted.text, "团队正式约定，白鹭项目的审批人统一由宋工负责。");
+  assert.equal(adopted.text, suggestion + "\n" + approval);
+  assert.equal(reviews.length, 1);
+  const review = reviews[0];
+  assert.deepEqual(Array.isArray(review) ? review.slice(-2) : [...review.history, review.current], [suggestion, approval]);
   assert.equal(adopted.createdFrom.evidenceIds.length, 2);
   assert.equal(adopted.createdFrom.evidenceIds[0], proposal.message.id);
 
@@ -181,47 +201,29 @@ test("application uses only the native Worker for opt-in decisions and peer reca
   assert.deepEqual(seen.at(-1), []);
 });
 
-test("explicit group decisions reach review in Chinese and English while proposals and exceptions stay out", async () => {
-  const { eligibleStatements } = await import("../packages/persistence/dist/memory-eligibility.js");
-  for (const text of ["我们决定以后每周五复盘。", "我们一致同意使用 UTC。", "We decided to use UTC for releases.",
-    "We have agreed to hold weekly reviews.", "We've decided to use metric units."]) {
-    assert.deepEqual(eligibleStatements(text, true), [text]);
-  }
-  for (const text of ["We decided to use UTC today.", "We decided to use UTC. Do not save this.",
-    "We decided to use UTC. Don’t remember this.", "We agreed.", "我们同意。",
-    "We agreed to meet weekly. Please do not retain this.", "大家好。建议团队周五开会。",
-    "我们决定每周三复盘。别保存。", "我们决定每周三复盘。请勿记录。", "We agreed the proposal.",
-    "Proposal: we decided to use UTC.", "Have we decided to use UTC?", "我们决定临时改为周三。",
-    "我建议我们决定以后每周五复盘。", "我们决定保密，不要保存。", "我们决定每周五复盘吗？"]) {
-    assert.deepEqual(eligibleStatements(text, true), []);
-  }
-  assert.deepEqual(eligibleStatements("We decided to use UTC for releases."), []);
-});
-
-test("adoption keeps ordered evidence and stops at another subject, unsafe content or a stale proposal", async () => {
-  const { confirmedProposal, eligibleStatements } = await import("../packages/persistence/dist/memory-eligibility.js");
+test("group evidence excludes secrets and unsafe history without guessing intent", async () => {
+  const { groupEvidence, eligibleStatements } = await import("../packages/persistence/dist/memory-eligibility.js");
   const now = new Date();
   const msg = (id, text, fields) => ({ id, text, authorId: "owner", authorKind: "user", groupId: "room",
     at: now.toISOString(), ...fields });
   const approve = msg("c", "大家一致同意，正式按刚才的方案执行。");
   const propose = msg("a", "我提议，白鹭项目的审批人统一由宋工负责。", { authorId: "peer" });
-  const adopt = (...prev) => confirmedProposal(approve, () => prev, id => id !== "gone");
-  assert.deepEqual(eligibleStatements(propose.text, true), []);
-  assert.deepEqual(adopt(msg("b", "没问题。"), msg("reply", "无关内容", { authorKind: "bot" }), propose), {
-    text: "团队正式约定，白鹭项目的审批人统一由宋工负责。", evidenceIds: ["a", "b", "c"],
-  });
-  assert.equal(confirmedProposal(msg("c", "那就定在周二。"), () =>
-    [msg("a", "白鹭项目验收时间定在什么时候？")], () => true).text, "团队正式约定，白鹭项目验收时间 / 那就定在周二。");
+  const prior = (...prev) => groupEvidence(approve, prev, id => id !== "gone");
+  for (const text of ["我们决定每周五复盘。", "Für die Freigabe gilt das Vier-Augen-Prinzip.", propose.text,
+    "Have we decided to use UTC?", "我建议我们决定以后每周五复盘。", "暂时就这样"]) {
+    assert.deepEqual(eligibleStatements(text, true), [text]);
+  }
+  for (const text of ["We decided to use UTC. Do not save this.", "我们决定保密，不要保存。"]) {
+    assert.deepEqual(eligibleStatements(text, true), []);
+  }
+  assert.deepEqual(prior(msg("b", "没问题。"), msg("reply", "无关内容", { authorKind: "bot" }), propose),
+    [{ id: "b", text: "没问题。" }, { id: "a", text: propose.text }]);
   for (const fields of [{ authorId: "gone" }, { groupId: "other" }, { authorSubjectKind: "service" },
     { at: new Date(+now - 901000).toISOString() }, { artifacts: [{}] }, { replyTo: {} }, { source: "webhook" },
-    { text: "建议团队使用保密方案。" }, { text: "我提议，团队停止记录，不要保存。" },
-    { text: "建议团队改用密码。" }, { text: "建议团队周三或者周四。" }]) {
-    assert.equal(adopt({ ...propose, ...fields }), undefined);
+    { text: "建议团队使用保密方案。" }, { text: "我提议，团队停止记录，不要保存。" }, { text: "建议团队改用密码。" }]) {
+    assert.deepEqual(prior({ ...propose, ...fields }, propose), []);
   }
-  for (const text of ["不同意。", "接下来讨论别的项目。", "建议改成另一个方案。"]) {
-    assert.equal(adopt(msg("b", text), propose), undefined);
-  }
-  assert.equal(confirmedProposal(msg("c", "暂时就这样"), () => [propose], () => true), undefined);
+  assert.equal(prior(...Array(7).fill(propose)).length, 4);
 });
 
 test("only owner decisions survive recorder exit and cross-Bot corrections preserve the journal", async t => {
@@ -421,13 +423,49 @@ test("the recorder uses its original name and only adopts proposals made after g
     const job = store.claimMemoryCapture();
     if (!job) return;
     store.finishMemoryCapture(job);
-    return store.memoryCaptureSource(job.runId)?.message;
+    return store.memoryCaptureSource(job.runId);
   }
   assert.equal(post("Proposal: our team should move releases to Thursday."), undefined);
   store.setMemoryCapture(bot, true);
-  assert.equal(post("@Release Guide Approved."), undefined);
+  assert.deepEqual(post("@Release Guide Approved.").evidence.history, []);
   const decision = "We decided to use UTC for releases.";
-  assert.equal(post("@release guide, " + decision, () => store.updateBot(bot, userId, { name: "Guide" })), decision);
-  assert.equal(post("@Guidebook We decided to use GMT."), undefined);
-  assert.equal(post("We decided to consult @Guide on releases."), "We decided to consult @Guide on releases.");
+  assert.equal(post("@release guide, " + decision, () => store.updateBot(bot, userId, { name: "Guide" })).message, decision);
+  assert.equal(post("@Guidebook We decided to use GMT.").message, "@Guidebook We decided to use GMT.");
+  assert.equal(post("We decided to consult @Guide on releases.").message, "We decided to consult @Guide on releases.");
+});
+
+test("adoption checks the proposing member again after extraction", { timeout: 8000 }, async t => {
+  const { createMemoryCaptureRunner } = await import("../packages/execution/dist/index.js");
+  const store = new Store(":memory:");
+  const bot = store.createBot("Planner", "Assist").id;
+  const peer = store.access.createUser("Proposer").id;
+  const room = store.groups.create("Plans", userId).id;
+  store.groups.addMember(room, "bot", bot);
+  store.groups.addMember(room, "user", peer);
+  store.setMemoryCapture(bot, true);
+  const proposal = "How about requiring two signers on every build?";
+  const approval = "We unanimously adopt that proposal.";
+  const checked = [], failures = [];
+  const runner = createMemoryCaptureRunner(store, store, {
+    id: "membership", version: "1", extract: () => [],
+    extractGroup(text, signal, model, grant, onTags, evidence) {
+      checked.push([text, evidence.history]);
+      evidence.adopt(0);
+      store.groups.removeMember(room, "user", peer);
+      return [];
+    },
+    reviewGroup: async () => ({ kind: "add" }),
+  })({ report(run) { failures.push(run); } });
+  t.after(async () => { await runner.stop(); store.close(); });
+  for (const [author, text] of [[peer, proposal], [userId, approval]]) {
+    const { dispatch } = store.postGroup(room, text, [bot], null, randomUUID(), { ...localAdmin, userId: author });
+    const claim = store.claim();
+    store.finish(dispatch.runs[0].id, "succeeded", "OK", null);
+    store.releaseRunLease(claim);
+  }
+  runner.start();
+  for (let i = 0; i < 100 && store.db.get("SELECT 1 FROM memory_capture_jobs"); i++) await sleep(15);
+  assert.deepEqual(checked, [[approval, [proposal]]]);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(store.groupDecisions(room), []);
 });

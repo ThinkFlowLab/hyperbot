@@ -35,6 +35,8 @@ test("opt-in memory capture survives restart and only saves grounded private Bot
       runtime: { async execute({ runId }) { return { protocol: 1, runId, output: "Acknowledged." }; } },
       memoryCapture: enabled ? { id: "fixture-extractor", version: "1", async extract(message, signal) {
         requests.push(message);
+        // This fixture classifies durable records and declines questions and opt-outs.
+        if (![topic, discarded, "I always prefer brief security checklists."].includes(message)) return [];
         if (pause) {
           entered.resolve();
           await sleep(30_000, undefined, { signal });
@@ -93,8 +95,10 @@ test("opt-in memory capture survives restart and only saves grounded private Bot
   await client.deleteMemory(bot.id, saved.id);
   await send(topic);
   const repeated = AbortSignal.timeout(8_000);
-  while (requests.length < 3) await sleep(30, undefined, { signal: repeated });
-  assert.deepEqual(requests, [topic, topic, topic]);
+  while (requests.filter(text => text === topic).length < 3) await sleep(30, undefined, { signal: repeated });
+  assert.deepEqual(requests, [topic, topic, "I always prefer a table for this setup?",
+    "I prefer JSON for reports.\nPlease don’t store this.", "不要记住这条。\n我的默认单位是英尺。",
+    "I always prefer CSV for data.\nDo not save this.", topic]);
   assert.deepEqual(await client.listMemories(bot.id), []);
   await send(discarded);
   await Promise.race([disabling.promise, sleep(6_000, undefined, { ref: false }).then(() => assert.fail("Extractor did not start"))]);
@@ -114,6 +118,10 @@ test("Bot memory preserves provenance, scopes recall and preserves manual contro
   const requests = [];
   const model = await startFakeModel(t, (body, response) => {
     const user = body.messages.findLast(({ role }) => role === "user")?.content;
+    if (body.messages[0].content.includes("long-term personal memory")) {
+      return modelReply(response, body, { role: "assistant", content: '{"labels":["FACT","FACT","FACT"]}' },
+        { id: "memory-review", model: "memory-fixture" });
+    }
     if (user.includes("[HX-1]") && user.includes("[HX-3]")) {
       const captured = JSON.stringify({ user_profile: ["[HX-1] The user prefers titles.",
         "Combines distinct preferences [HX-2] [HX-3].", "Missing evidence [HX-4]."] });
@@ -901,4 +909,57 @@ test("an owner can inspect a bounded topic index on a private miss without expos
   db.deleteMemory(bot.id, note.id);
   assert.doesNotMatch((await miss()).content, /air travel/);
   assert.equal((await search.execute(read, { id: note.id }, ctx)).content, "Memory unavailable");
+});
+
+test("native private capture uses the selected evidence in a fresh chat and stops after revocation", { timeout: 45000 }, async t => {
+  const { launchStack } = await import("./support/process.mjs");
+  const code = "Lapsang-" + randomUUID().slice(0, 8);
+  const preference = "The drink of choice for team meetings is " + code + ".";
+  const request = "Suggest a drink for the meeting.";
+  const selected = [], lookups = [];
+  const model = await startFakeModel(t, (body, response) => {
+    const raw = body.messages.findLast(m => m.role === "user").content;
+    let content = "Acknowledged.";
+    if (body.messages[0].content.includes("long-term personal memory")) {
+      const statements = JSON.parse(raw);
+      content = JSON.stringify({ labels: statements.map(text => text.includes("off the record") ? "REFUSE"
+        : text === preference ? "FACT" : "SKIP") });
+    } else if (raw.includes("[HX-1]")) {
+      selected.push(raw);
+      // The first pass deliberately ignores the refusal in the surrounding turn.
+      content = JSON.stringify({ user_profile: raw.includes(preference)
+        ? ["[HX-2] | drink | meeting"] : [] });
+    } else {
+      const turn = raw.startsWith("{") ? JSON.parse(raw) : { current_request: raw };
+      if (turn.current_request === request) {
+        const notes = turn.bot_notes ?? [];
+        lookups.push(notes);
+        content = notes.includes(preference) ? "Serve " + code : "No preference";
+      }
+    }
+    modelReply(response, body, { role: "assistant", content }, { id: randomUUID(), model: "fixture" });
+  });
+  const { client } = await launchStack(t, { database: ":memory:", profile: "application", model: { ...model, name: "fixture" } });
+  const bot = await client.createBot("Guide", "Assist.");
+  const other = await client.createBot("Other", "Assist.");
+  await client.setMemoryCapture(bot.id, true);
+  async function fresh(id, text) {
+    const chat = await client.createConversation(id);
+    const run = await client.sendMessage(chat.id, text, randomUUID());
+    const done = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(done.state, "succeeded");
+    return done.output;
+  }
+  await fresh(bot.id, "This is off the record. " + preference);
+  await fresh(bot.id, "Thanks. " + preference);
+  for (let i = 0; i < 200 && !(await client.listMemories(bot.id)).length; i++) await sleep(30);
+  const notes = await client.listMemories(bot.id);
+  assert.deepEqual(notes.map(n => n.text), [preference]);
+  assert.ok(selected[0].includes("off the record") && selected[0].includes(preference));
+  assert.ok(selected[1].includes("Thanks.") && selected[1].includes(preference));
+  assert.equal(await fresh(other.id, request), "No preference");
+  assert.equal(await fresh(bot.id, request), "Serve " + code);
+  await client.deleteMemory(bot.id, notes[0].id, notes[0].version);
+  assert.equal(await fresh(bot.id, request), "No preference");
+  assert.deepEqual(lookups, [[], [preference], []]);
 });

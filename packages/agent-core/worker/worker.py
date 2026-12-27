@@ -972,8 +972,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
             elif isinstance(request, MemoryExtractionRequest):
                 from memory_extraction import extract_preferences
                 operation = extract_preferences(request, self.runtime.selected_name(request.model), self.runtime.api_base, self.runtime.api_key)
-                indices, aliases = self.await_worker(asyncio.wait_for(operation, timeout=25), 26)
-                response = MemoryExtractionReply(protocol=1, runId=request.runId, indices=indices, aliases=aliases)
+                indices, aliases, adopted = self.await_worker(asyncio.wait_for(operation, timeout=25), 26)
+                response = MemoryExtractionReply(protocol=1, runId=request.runId, indices=indices, aliases=aliases, adoptFrom=adopted)
             elif isinstance(request, MemoryReviewRequest):
                 from memory_extraction import review_preference
                 operation = review_preference(request, self.runtime.selected_name(request.model), self.runtime.api_base, self.runtime.api_key)
