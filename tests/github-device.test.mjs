@@ -52,7 +52,10 @@ if (args[0] === "auth") {
   const path = args.at(-1);
   if (path === "/user") console.log('{"login":"octo"}');
   else if (path === "/user/repos?per_page=30&page=1") console.log('[{"full_name":"acme/private","private":true}]');
-  else if (path === "/repos/acme/hidden" || path === "/repos/acme/restricted") {
+  else if (path === "/repos/acme/limited") {
+    console.error("gh: API rate limit exceeded (HTTP 403)");
+    process.exitCode = 1;
+  } else if (path === "/repos/acme/hidden" || path === "/repos/acme/restricted") {
     console.error("gh: ${secret} (HTTP " + (path.endsWith("hidden") ? 404 : 403) + ")");
     process.exitCode = 1;
   } else {
@@ -121,7 +124,7 @@ if (args[0] === "auth") {
   await client.addGroupMember(group.id, "bot", bot.id);
   const post = await client.postGroupMessage(group.id, { input: "List repos", mentionedBotIds: [bot.id] }, randomUUID());
   assert.equal((await client.waitForRun(post.runs[0].id, undefined, signal)).output, "Unavailable");
-  for (const [repo, status, guidance] of [["hidden", 404, /missing or hidden/], ["restricted", 403, /SSO/]]) {
+  for (const [repo, status, guidance] of [["hidden", 404, /missing or hidden/], ["restricted", 403, /SSO/], ["limited", 403, /rate limit/]]) {
     action = { name: "GITHUB_NATIVE_READ", parameters: { repository: "acme/" + repo, operation: "metadata" } };
     const response = (await client.waitForRun((await send()).id, undefined, signal)).output;
     assert(!response.includes(secret));
@@ -241,4 +244,65 @@ if (process.argv[2] === "auth") {
   const started = await device.begin("local-owner", "remote", AbortSignal.timeout(15000));
   assert.equal(started.deviceCode, "9E42-58D7");
   await started.result.catch(() => {});
+});
+
+test("GitHub CLI rotation survives errors, concurrent calls and restarts without restoring revoked access", async t => {
+  const dir = await testDirectory(t, "github-refresh-");
+  const cli = join(dir, "gh"), key = join(dir, "key"), db = join(dir, "store.db");
+  const counter = join(dir, "generation");
+  await writeFile(counter, "0");
+  await writeFile(cli, `#!/usr/bin/env node
+const fs = require("node:fs");
+const counter = ${JSON.stringify(counter)};
+const n = Number(fs.readFileSync(counter, "utf8"));
+const config = i => "github.com:\\n  refreshable_oauth_token:\\n    access_token: ghu_fixture" + i + "\\n    refresh_token: ghr_fixture" + i + "\\n";
+if (process.argv[2] === "auth") {
+  console.error("One-time code: AAAA-BBBB");
+  fs.writeFileSync("hosts.yml", config(0));
+} else {
+  if (fs.readFileSync("hosts.yml", "utf8") !== config(n)) process.exit(1);
+  const target = process.argv.at(-1);
+  if (target.endsWith("/expired")) {
+    fs.writeFileSync("hosts.yml", "github.com: {}");
+    console.log("{}");
+    process.exit(0);
+  }
+  fs.writeFileSync("hosts.yml", config(n+1));
+  fs.writeFileSync(counter, String(n+1));
+  if (target.endsWith("/hidden")) {
+    console.error("gh: Not found (HTTP 404)");
+    process.exit(1);
+  }
+  console.log(JSON.stringify({login:"octo", full_name:"acme/private"}));
+}
+`, { mode: 0o700 });
+  let store = new Store(db);
+  t.after(() => store.close());
+  let device = new GitHubDevice(store, key, undefined, cli);
+  const userId = "local-owner", state = randomUUID(), remoteId = randomUUID(), signal = AbortSignal.timeout(15000);
+  const login = await device.begin(userId, remoteId, signal);
+  const sealed = await login.result;
+  store.connections.saveLink(randomUUID(), state, { userId, appId: null }, toolkit, device.authConfigId, remoteId, Date.now() + 10000);
+  assert(store.connections.activateLink(store.connections.link(state), sealed));
+  const account = store.connections.account(store.connections.list(userId)[0].id);
+  const read = async (repo = repository) => JSON.parse(await device.execute(account, "GITHUB_NATIVE_READ",
+    { repository: repo, operation: "metadata" }, signal, () => true));
+  assert.equal((await read("acme/hidden")).status, 404);
+  const renewed = store.connections.credential(account.id);
+  assert.notEqual(renewed, sealed);
+  assert(!renewed.includes("fixture"));
+  assert.equal(store.connections.rotateCredential(account.id, sealed, "stale"), false);
+  store.close();
+  store = new Store(db);
+  device = new GitHubDevice(store, key, undefined, cli);
+  for (const result of await Promise.all([read(), read(), read()])) assert.equal(result.full_name, repository);
+  assert.equal(await readFile(counter, "utf8"), "5");
+  const last = store.connections.credential(account.id);
+  assert.match((await read("acme/expired")).error, /reconnect/i);
+  assert.equal(store.connections.credential(account.id), last);
+  await assert.rejects(device.execute({ ...account, userId: "other" }, "GITHUB_NATIVE_READ",
+    { repository, operation: "metadata" }, signal, () => true));
+  store.connections.revoke(account.id);
+  assert.equal(store.connections.rotateCredential(account.id, last, renewed), false);
+  assert.equal(store.connections.credential(account.id), undefined);
 });

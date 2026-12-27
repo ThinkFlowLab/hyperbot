@@ -113,6 +113,14 @@ export class ConnectionStore {
     return this.db.get<{ sealed: string }>("SELECT sealed FROM connector_credentials WHERE connection_id = ?", id)?.sealed;
   }
 
+  // Refresh only the exact live credential. A late CLI result must not undo revocation or a newer rotation.
+  rotateCredential(id: string, previous: string, next: string): boolean {
+    return this.db.prepare(`
+      UPDATE connector_credentials SET sealed = ? WHERE connection_id = ? AND sealed = ?
+        AND EXISTS (SELECT 1 FROM connector_accounts WHERE id = ? AND status = 'active')
+    `).run(next, id, previous, id).changes === 1;
+  }
+
   account(id: string): AccountRecord | undefined {
     return this.db.get(`SELECT ${accountColumns} FROM connector_accounts WHERE id = ?`, id);
   }
