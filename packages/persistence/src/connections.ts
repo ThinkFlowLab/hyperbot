@@ -169,11 +169,13 @@ export class ConnectionStore {
     return write.changes ? grant : undefined;
   }
 
-  privateToolHistory(connectionId: string, botId: string): Set<string> {
+  toolGrantHistory(connectionId: string, botId: string, groupId: string | null): Set<string> {
     // Removed grants remain opt-outs. A fixed grant must never acquire an unrestricted alias.
+    // In a group, respect both personal opt-outs and this exact room's grant history.
     return new Set(this.db.all<{ tool: string }>(`
-      SELECT DISTINCT tool_slug AS tool FROM connector_grants WHERE connection_id = ? AND bot_id = ? AND group_id IS NULL
-    `, connectionId, botId).map(row => row.tool));
+      SELECT DISTINCT tool_slug AS tool FROM connector_grants WHERE connection_id = ? AND bot_id = ?
+        AND (group_id IS NULL OR group_id = ?)
+    `, connectionId, botId, groupId).map(row => row.tool));
   }
 
   privateToolGrants(connectionId: string, botId: string): (ConnectionGrant & { enabled: boolean })[] {

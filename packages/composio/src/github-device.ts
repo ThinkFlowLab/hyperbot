@@ -133,7 +133,7 @@ export class GitHubDevice {
   readonly definitions = githubDefinitions;
   readonly catalog: ConnectorToolkit = {
     slug: "github_native", name: "GitHub CLI", categories: ["Developer tools"], authMode: "oauth",
-    description: "Sign in with GitHub to list repositories, read files, commit changes and manage pull requests.",
+    description: "Sign in with GitHub to list repositories, read files, file issues, comment, commit changes and manage pull requests.",
     tools: githubDefinitions.map(d => d.name), triggers: [],
   };
   readonly authConfigId: string;
