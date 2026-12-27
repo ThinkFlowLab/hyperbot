@@ -3,7 +3,9 @@ import type { ApprovalSettings } from "@hyperbot/contracts";
 import type { RuntimeStore } from "@hyperbot/persistence";
 import { field, issue, value } from "./http.js";
 
-export type ApprovalMatcher = { supports(botId: string, appId: string | null): boolean; match(id: string): ApprovalSettings["candidate"] };
+export type ApprovalMatcher = {
+  supportsOwnerAutoApproval?(appId: string | null): boolean;
+  supports(botId: string, appId: string | null): boolean; match(id: string): ApprovalSettings["candidate"] };
 
 export function registerApprovalApi(app: FastifyInstance, store: RuntimeStore, plans?: ApprovalMatcher) {
   type Route = { Params: { id: string } };
@@ -21,6 +23,15 @@ export function registerApprovalApi(app: FastifyInstance, store: RuntimeStore, p
       return plans.match(action.id);
     }
   }
+  app.put<Route>("/v1/bots/:id/owner-auto-approval", { bodyLimit: 256 }, async ({ principal, params, body }, reply) => {
+    const { userId, appId, scopes } = principal;
+    if (!plans?.supportsOwnerAutoApproval?.(appId) || !scopes.includes("bots") || !store.access.isHuman(userId)
+      || !store.ownsBot(params.id, userId) || !store.canUseBot(params.id, principal)) return issue(reply, 404, "bot_not_found");
+    const enabled = value(body, "enabled");
+    if (typeof enabled !== "boolean" || Object.keys(body as object).length !== 1) return issue(reply, 400, "invalid_approval_mode");
+    store.approvalRules.setOwnerAutoApproval({ botId: params.id, userId, appId }, enabled);
+    return reply.code(204).send();
+  });
   app.get<Route>(path, async (request, reply): Promise<ApprovalSettings | typeof reply> => {
     const scope = owner(request);
     if (!scope) return issue(reply, 404, "bot_not_found");

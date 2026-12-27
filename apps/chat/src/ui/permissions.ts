@@ -37,7 +37,7 @@ function grants(snapshot: BotPermissions) {
       (rule.decision === "deny" ? restricted : review).push({ name: rule.tool, detail });
     }
   }
-  return { "Runs automatically": automatic, "Requires approval or input": review, "Restricted or denied": restricted };
+  return { "Runs automatically": automatic, [snapshot.ownerAutoApproval ? "Approval depends on the request or input" : "Requires approval or input"]: review, "Restricted or denied": restricted };
 }
 
 export function permissions(bots: Bot[]) {
@@ -53,6 +53,31 @@ export function permissions(bots: Bot[]) {
     const row = rows.find(item => item.botId === select.value);
     list.replaceChildren();
     if (!row) { list.textContent = "No owned Bot available."; return; }
+    const change = async (update: () => Promise<unknown>) => {
+      select.disabled = list.inert = true;
+      try { await update(); if (active()) await refresh(); }
+      catch (error) { if (active()) noticeError(error); }
+      finally { select.disabled = list.inert = false; }
+    };
+    if (row.ownerAutoApproval !== undefined) {
+      const enabled = row.ownerAutoApproval;
+      const section = document.createElement("section");
+      section.innerHTML = `<h3>Auto-approval</h3>
+        <div class="permission-item"><div><strong>Owner requests</strong>
+        <p class="muted">Skip approval for authorized writes in new private and group messages you send.
+        Other members and automations keep their usual checks.</p></div>
+        <button type="button" role="switch" aria-label="Auto-approve owner requests" aria-checked="${enabled}">${enabled ? "On" : "Off"}</button></div>`;
+      list.append(section);
+      $("button", section).onclick = async () => {
+        if (!enabled && !await confirmDialog({
+          title: "Turn on auto-approval?",
+          body: `${select.selectedOptions[0]!.text} can use your existing permissions to publish files, write to connected apps, merge pull requests and control its desktop without asking. Group messages, attachments and web pages may influence its actions. Only enable this for a Bot you trust.`,
+          confirmLabel: "Turn on", danger: true,
+        })) return;
+        if (active() && row.botId === select.value) return change(() =>
+          api("/api/bots/" + segment(row.botId) + "/owner-auto-approval", { enabled: !enabled }, "PUT"));
+      };
+    }
     const policy = row.approvalSettings;
     if (policy) {
       const path = "/api/bots/" + segment(row.botId) + "/approval-rules";
@@ -63,12 +88,6 @@ export function permissions(bots: Bot[]) {
         <button type="button">Use ${manual ? "auto-review" : "manual review"}</button></div>
         <p class="muted">Ask first takes priority. Removing a Never ask rule switches unmatched calls to manual review.</p>`;
       list.append(section);
-      const change = async (update: () => Promise<unknown>) => {
-        select.disabled = list.inert = true;
-        try { await update(); if (active()) await refresh(); }
-        catch (error) { if (active()) noticeError(error); }
-        finally { select.disabled = list.inert = false; }
-      };
       $("button", section).onclick = async () => {
         if (manual && !(await confirmDialog({ title: "Use auto-review", body: "Review eligible calls automatically for this Bot?", confirmLabel: "Use auto-review" }))) return;
         return change(() => api(path, { mode: manual ? "auto_review" : "manual" }, "PUT"));

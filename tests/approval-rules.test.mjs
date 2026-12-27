@@ -32,3 +32,39 @@ test("exact owner approval rules are bounded, isolated, deduplicated and revocab
   for (let i = 0; i < 64; ++i) store.approvalRules.add(scope, { ...rule, tool: "unit" + i });
   assert.throws(() => store.approvalRules.add(scope, rule), /limit/);
 });
+
+test("owner auto-approval binds the app, Bot and original sender, including across restart", async t => {
+  const file = (await testDirectory(t, "hb-owner-")) + "/store.db";
+  let store = new Store(file);
+  t.after(() => store.close());
+  const botId = store.createBot("Builder", "Build").id;
+  const scope = { botId, userId: localAdmin.userId, appId: null };
+  const sibling = { ...scope, botId: store.createBot("Sibling", "Test").id };
+  const other = { ...localAdmin, userId: store.access.createUser("Other").id };
+  const group = store.groups.create("Team", scope.userId);
+  store.groups.addMember(group.id, "bot", botId);
+  store.groups.addMember(group.id, "user", other.userId);
+  const post = sender => store.postGroup(group.id, "Do it", [botId], null, randomUUID(), sender).dispatch.runs[0].id;
+  const before = post(localAdmin);
+  assert.equal(store.approvalRules.ownerAutoApproval(scope), false);
+  assert.throws(() => store.approvalRules.setOwnerAutoApproval({ ...scope, userId: other.userId }, true));
+  store.approvalRules.setOwnerAutoApproval(scope, true);
+  const mine = post(localAdmin), theirs = post(other);
+  store.approvalRules.setOwnerAutoApproval(scope, true);
+  store.close();
+  store = new Store(file);
+  const policy = store.approvalRules;
+  assert.equal(policy.ownerAutoApproval(scope), true);
+  assert.equal(policy.ownerAutoApproval(sibling), false);
+  assert.equal(policy.ownerAutoApproval({ ...scope, appId: randomUUID() }), false);
+  assert.equal(policy.coversOwnerMessage(scope, before), false);
+  assert.equal(policy.coversOwnerMessage(scope, mine), true);
+  assert.equal(policy.coversOwnerMessage(scope, theirs), false);
+  // A routed reply may execute under the receiving Bot's identity.
+  store.db.prepare("UPDATE runs SET owner_id=? WHERE id=?").run(scope.userId, theirs);
+  assert.equal(policy.coversOwnerMessage(scope, theirs), false);
+  policy.setOwnerAutoApproval(scope, false);
+  assert.equal(policy.coversOwnerMessage(scope, mine), false);
+  policy.setOwnerAutoApproval(scope, true);
+  assert.equal(policy.coversOwnerMessage(scope, mine), false);
+});

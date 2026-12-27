@@ -185,6 +185,10 @@ export function createChatApp(options: LocalAppOptions & {
   });
   app.get<Id>("/api/bots/:id/avatar", async ({ params, localClient: client }, reply) => bytes(reply, await client.botAvatar(params.id)));
   mountPrivateConversations(app);
+  app.put<WithBody<{ enabled: boolean }>>("/api/bots/:id/owner-auto-approval", async ({ params, body, localClient }, reply) => {
+    await localClient.setOwnerAutoApproval(params.id, body?.enabled);
+    return reply.code(204).send();
+  });
   const approvalPath = "/api/bots/:id/approval-rules";
   app.put<WithBody<Pick<ApprovalSettings, "mode">>>(approvalPath, async ({ params, body, localClient }, reply) => {
     await localClient.setApprovalMode(params.id, body.mode);

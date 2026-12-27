@@ -89,6 +89,7 @@ export interface McpDiagnostics {
   read(userId: string, appId: string | null, afterId: number, visible: (runId: string) => boolean): import("@hyperbot/contracts").McpCalls;
 }
 export const approvalPlans = pluginService<{
+  supportsOwnerAutoApproval?(appId: string | null): boolean;
   supports(botId: string, appId: string | null): boolean;
   match(actionId: string): { tool: string; fingerprint: string; risk: "low" | "medium"; operation: "build" | "test" } | undefined;
 }>("approval-plans");

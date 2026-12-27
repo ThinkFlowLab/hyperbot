@@ -212,3 +212,73 @@ test("even an exact low-risk review rule cannot approve a browser login", async 
   assert.deepEqual(inputs, []);
   assert.equal(entries[0].outcome, "manual");
 });
+
+test("only an allowed application and the human owner can opt a Bot into automatic writes", async t => {
+  const { KeywordMemories, RecentTurns } = await import("../packages/core/dist/index.js");
+  const { createApi } = await import("../packages/http/dist/api.js");
+  const { HyperbotClient } = await import("../packages/sdk/dist/index.js");
+  const store = new Store(":memory:");
+  const token = randomUUID();
+  const appId = store.access.createApplication("Chat", ["bots", "groups"]).id;
+  const host = await activatePlugins([{ id: "store", version: "1", provides: [persistenceServices.store],
+    activate: h => h.provide(persistenceServices.store, store) }, approvalReviewer({
+      ownerAutoApprovalApps: [appId], rules: [], current: () => assert.fail(), audit() {},
+    })]);
+  const app = createApi({ store, token, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+    reviewPlans: host.require(approvalPlans), runtime: { workerId: async () => null, execute: () => assert.fail() } });
+  t.after(async () => { await host.close(); await app.close(); });
+  const url = await app.listen({ port: 0, host: "127.0.0.1" });
+  const admin = new HyperbotClient(url, token);
+  const user = async name => new HyperbotClient(url, await admin.issueAppCredential(appId, (await admin.createUser(name)).id));
+  const owner = await user("Owner"), peer = await user("Peer");
+  const bot = await owner.createBot("Builder", "Help");
+  const state = async () => (await owner.permissions()).find(row => row.botId === bot.id).ownerAutoApproval;
+  assert.equal(await state(), false);
+  await assert.rejects(peer.setOwnerAutoApproval(bot.id, true), { status: 404 });
+  await assert.rejects(admin.setOwnerAutoApproval(bot.id, true), { status: 404 });
+  await assert.rejects(owner.setOwnerAutoApproval(bot.id, "true"), { status: 400 });
+  assert.equal(await state(), false);
+  await owner.setOwnerAutoApproval(bot.id, true);
+  assert.equal(await state(), true);
+  await owner.setOwnerAutoApproval(bot.id, false);
+  assert.equal(await state(), false);
+});
+
+test("owner auto-approval preserves questions, website logins, host policy and revocation", async t => {
+  const store = new Store(":memory:");
+  const botId = store.createBot("Owner", "Test").id;
+  const scope = { botId, userId: localAdmin.userId, appId: null };
+  const host = await activatePlugins([{ id: "store", version: "1", provides: [persistenceServices.store],
+    activate: h => h.provide(persistenceServices.store, store) }, approvalReviewer({
+      ownerAutoApprovalApps: [null], rules: [{ tool: "critical", risk: "critical" }, { tool: "restricted", risk: "high" }],
+      current: () => assert.fail(), audit() {},
+    })]);
+  t.after(async () => { await host.close(); store.close(); });
+  const start = () => {
+    const conversation = store.createConversation(botId, scope.userId);
+    const run = store.enqueue(botId, conversation.id, "Test", randomUUID(), localAdmin).run;
+    const claim = store.claim();
+    assert.equal(claim.id, run.id);
+    return (name, effect = "write") => {
+      store.startToolPause(run.id, "fixture", [{ name, interruptId: "i", callId: "c", parameters: {},
+        definition: { name, version: "1", description: "fixture", effect, parameters: {} } }], Date.now() + 60000);
+      const call = store.tools.calls(store.tools.pause(run.id))[0];
+      const status = store.actions.get(call.id).status;
+      store.finish(run.id, "interrupted", null, "cancelled");
+      store.releaseRunLease(claim);
+      return status;
+    };
+  };
+  const old = start();
+  store.approvalRules.setOwnerAutoApproval(scope, true);
+  assert.equal(old("publish"), "pending");
+  assert.equal(start()("publish"), "approved");
+  assert.equal(start()("computer_export_file"), "approved");
+  assert.equal(start()("critical"), "denied");
+  assert.equal(start()("restricted"), "pending");
+  assert.equal(start()("computer_browser_fill_secret"), "pending");
+  assert.equal(start()("ask_user", "user_input"), "pending");
+  const inFlight = start();
+  store.approvalRules.setOwnerAutoApproval(scope, false);
+  assert.equal(inFlight("publish"), "pending");
+});

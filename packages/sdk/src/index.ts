@@ -578,6 +578,12 @@ export class HyperbotClient {
     return this.request(this.approvalPath(botId) + (actionId ? "?actionId=" + encodeURIComponent(actionId) : ""));
   }
 
+  async setOwnerAutoApproval(botId: string, enabled: boolean): Promise<void> {
+    await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/owner-auto-approval`, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+    });
+  }
+
   async setApprovalMode(botId: string, mode: ApprovalSettings["mode"]): Promise<void> {
     await this.fetch(this.approvalPath(botId), {
       method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }),
