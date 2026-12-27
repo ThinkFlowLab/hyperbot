@@ -198,9 +198,12 @@ export class WorkerRuntime implements AgentCoreRuntime {
     }
     if (result.kind === "replace") {
       if (result.index === undefined || result.index >= existing.length) throw new Error("Invalid Agent Core memory review target");
-      return { kind: result.kind, index: result.index };
+      const targets = [result.index, ...(result.also ?? [])];
+      if (new Set(targets).size !== targets.length || targets.some(i => i >= existing.length))
+        throw new Error("Invalid Agent Core memory consolidation targets");
+      return { kind: result.kind, index: result.index, ...(result.also?.length && { also: result.also }) };
     }
-    if (result.index !== undefined) throw new Error("Unexpected Agent Core memory review target");
+    if (result.index !== undefined || result.also !== undefined) throw new Error("Unexpected Agent Core memory review target");
     return { kind: result.kind };
   }
 

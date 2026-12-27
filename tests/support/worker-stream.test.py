@@ -290,6 +290,45 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await classify_records(request, model, group=True), ([], [], None))
             self.assertEqual(model.invoke.await_count, 1)
 
+    async def test_merge_requires_exact_native_targets_and_independent_confirmation(self):
+        from contextlib import asynccontextmanager
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from openjiuwen.core.foundation.llm import AssistantMessage
+        import memory_extraction as capture
+
+        model = AsyncMock()
+        request = SimpleNamespace(usageHost=None, text="I use blue.", existing=["I use red.", "I read.", "Red is my color."])
+
+        @asynccontextmanager
+        async def helper(*args):
+            yield model
+
+        def response(value, reason="stop"):
+            return AssistantMessage(content=json.dumps(value), finish_reason=reason)
+
+        native = dict(info_id="new", info_text=request.text, result="conflicting",
+                      related_infos={"2": request.existing[2], "0": request.existing[0]})
+        proposed = response([native])
+        accepted = response({"0": "OLD", "1": "KEEP", "2": "OLD"})
+        for replies, expected in [
+            ([proposed, accepted], {"kind": "replace", "index": 0, "also": [2]}),
+            ([proposed, response({"0": "OLD", "2": "OLD"})], {"kind": "skip"}),
+            ([proposed, response({"0": "OLD", "1": "OLD", "2": "OLD"})], {"kind": "skip"}),
+            ([proposed, capture.HelperBudgetDenied()], {"kind": "skip"}),
+            ([response([native], "length")], {"kind": "skip"}),
+            ([response([dict(native, related_infos={"2": "altered"})])], {"kind": "skip"}),
+            ([response([dict(native, related_infos={"8": "missing"})])], {"kind": "skip"}),
+            ([response({})], {"kind": "skip"}),
+        ]:
+            model.invoke.reset_mock()
+            model.invoke.side_effect = replies
+            with patch.object(capture, "helper_model", helper):
+                result = await capture.review_preference(request, "fixture", "https://example.invalid", "fixture")
+            self.assertEqual(result, expected)
+            self.assertEqual(model.invoke.await_count, len(replies))
+
     async def test_memory_batch_retries_only_an_unusable_response_and_honors_denial(self):
         from contextlib import asynccontextmanager
         from types import SimpleNamespace

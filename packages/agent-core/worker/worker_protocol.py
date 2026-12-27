@@ -163,6 +163,7 @@ class MemoryReviewRequest(RunRequest):
 class MemoryReviewReply(RunRequest):
     kind: Literal["add", "skip", "replace"]
     index: int | None = Field(default=None, ge=0, le=7)
+    also: list[Annotated[int, Field(ge=0, le=7)]] = Field(default_factory=list, max_length=7)
 
 
 class MemoryRecallRequest(RunRequest):

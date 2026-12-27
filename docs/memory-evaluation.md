@@ -100,3 +100,15 @@ correction. The nine synthetic cases include independent facts, temporary
 exceptions and refusals in private and group messages. They compare exact
 source positions at the capture boundary. They run separately from the
 200-case suite and require live provider access.
+
+### Incremental consolidation probe
+
+Run `node --test tests/live/memory-merge.mjs` with the same model settings.
+The test seeds synthetic duplicate records in SQLite, sends new turns
+through the real Worker and reopens the database. It covers English and
+Chinese corrections, independent facts, duplicate statements in one turn,
+cross-turn repeats, a change of room recorder and a separate room.
+Report the nine subtests separately from the scheduled benchmark. The
+restart checks exercise the persisted results of the earlier cases.
+Use `node --test tests/memory-merge.test.mjs` for deterministic version,
+authorization, replay and expiry checks.

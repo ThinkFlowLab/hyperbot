@@ -88,7 +88,7 @@ export interface WorkerMessages {
   MemoryExtractionRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; group?: boolean; history?: string[]; statements: string[] };
   MemoryExtractionReply: RunEnvelope & { indices: number[]; aliases?: string[][]; adoptFrom?: number | null };
   MemoryReviewRequest: RunEnvelope & { model?: BotModel; usageHost?: ModelBudgetGrant; text: string; existing: string[] };
-  MemoryReviewReply: RunEnvelope & { kind: "add" | "skip" | "replace"; index?: number };
+  MemoryReviewReply: RunEnvelope & { kind: "add" | "skip" | "replace"; index?: number; also?: number[] };
   MemoryRecallRequest: RunEnvelope & { query: string; documents: string[] };
   MemoryRecallReply: RunEnvelope & { indices: number[] };
   McpDiscoverRequest: RunEnvelope & { server: McpConnection; names: readonly string[] };

@@ -56,6 +56,8 @@
     "valid": true,
     "value": {"protocol": 1, "runId": "memory-1", "text": "I prefer numbered steps.", "existing": ["I prefer bullets."]}
   },
+  {"name":"multiple targets","schema":"MemoryReviewReply","valid":true,"value":{"protocol":1,"runId":"r","kind":"replace","index":1,"also":[0,2]}},
+  {"name":"oversized target","schema":"MemoryReviewReply","valid":false,"value":{"protocol":1,"runId":"r","kind":"replace","index":0,"also":[8]}},
   {
     "name": "memory review proposes a replacement",
     "schema": "MemoryReviewReply",

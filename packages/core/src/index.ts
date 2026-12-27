@@ -465,8 +465,14 @@ export interface ComputerBackend {
                  bytes: Uint8Array, signal?: AbortSignal): Promise<string>;
 }
 
-export type MemoryReview = { kind: "add" | "skip" } | { kind: "replace"; index: number };
-export type CapturedMemoryChange = { text: string; tags?: string[]; replace?: Pick<Memory, "id" | "version"> };
+export type MemoryReview = { kind: "add" | "skip" } | { kind: "replace"; index: number; also?: number[] };
+type CaptureTarget = Pick<Memory, "id" | "version">;
+export type CapturedMemoryChange = {
+  text: string; tags?: string[]; replace?: CaptureTarget;
+  /** Additional superseded records, subject to the same atomic checks as replace. */
+  retire?: CaptureTarget[];
+  expiresAt?: string;
+};
 
 export function isMemoryDeadline(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-/.test(value) && Number.isFinite(Date.parse(value))
@@ -475,6 +481,8 @@ export function isMemoryDeadline(value: unknown): value is string {
 
 export interface MemoryStore {
   readonly supportsScopedFacts?: boolean;
+  readonly supportsCaptureMerge?: boolean;
+  readonly supportsCaptureExpiry?: boolean;
   /** Also guarantees that all reads and portable transfers respect stored deadlines. */
   addExpiringMemory?(botId: string, text: string, expiresAt: string, source: MemorySource): Memory | "invalid";
   listMemories(botId: string, limit?: number, visibility?: MemoryVisibility): Memory[];

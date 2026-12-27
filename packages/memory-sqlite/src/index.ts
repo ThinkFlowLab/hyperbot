@@ -52,6 +52,8 @@ type StoredMemoryRow = Omit<StoredMemory, "tags" | "pinned" | "revisions" | "exp
 
 export class SqliteMemories implements PortableMemoryStore {
   readonly supportsScopedFacts = true;
+  readonly supportsCaptureMerge = true;
+  readonly supportsCaptureExpiry = true;
   private readonly audienceFilter: string;
   constructor(private db: MemoryDatabase, private scopedGroupMemory = false) {
     this.audienceFilter = audienceFilter(scopedGroupMemory) + currentFact;
@@ -253,27 +255,36 @@ export class SqliteMemories implements PortableMemoryStore {
       const visibility = groupId ? "shared" : "private";
       const digestFor = (text: string) => captureDigest(room ? JSON.stringify(["room", room, text]) : groupId ? JSON.stringify([groupId, text]) : text);
       const fingerprint = this.db.prepare("INSERT OR IGNORE INTO memory_capture_fingerprints VALUES (?, ?)");
-      for (const { text, replace, tags = [] } of changes) {
-        const target = replace && room ? this.db.get<{ bot: string }>(
+      const now = new Date().toISOString();
+      const resolve = (replace: Pick<Memory, "id" | "version">) => {
+        const target = room ? this.db.get<{ bot: string }>(
           "SELECT bot_id AS bot FROM memories WHERE id = ?", replace.id)?.bot : botId;
-        const previous = replace && target ? this.get(target, replace.id) : undefined;
-        if (replace && (!previous || previous.version !== replace.version || previous.visibility !== visibility
-          || previous.createdFrom.groupId !== groupId || previous.pinned || previous.createdFrom.fact
+        const previous = target ? this.get(target, replace.id, now) : undefined;
+        if (!previous || previous.version !== replace.version || previous.visibility !== visibility
+          || previous.createdFrom.groupId !== groupId || previous.pinned || previous.createdFrom.fact || previous.updatedFrom.fact
           || (previous.createdFrom.ownership !== source.ownership && !(room && previous.botId === botId && !previous.createdFrom.ownership))
           || [previous.createdFrom, previous.updatedFrom].some((origin) => origin.kind !== "agent" || !origin.runId
-            || origin.userId !== source.userId || origin.actionId !== null))) continue;
-        if (previous) {
-          const newer = room ? this.db.get(`
-            SELECT 1 FROM runs incoming JOIN runs last ON last.id = ?
-            JOIN messages a ON a.id = incoming.origin_message_id JOIN messages b ON b.id = last.origin_message_id
-            WHERE incoming.id = ? AND incoming.group_id = ? AND last.group_id = incoming.group_id
-              AND a.conversation_id = incoming.group_id AND b.conversation_id = incoming.group_id
-              AND a.sequence > b.sequence`, previous.updatedFrom.runId, source.runId, room)
-            : this.db.get(`SELECT 1 FROM runs incoming JOIN runs last ON last.id = ?
-              WHERE incoming.id = ? AND incoming.bot_id = ? AND last.bot_id = incoming.bot_id
-              AND incoming.rowid > last.rowid`, previous.updatedFrom.runId, source.runId, botId);
-          if (!newer) continue;
-        }
+            || origin.userId !== source.userId || origin.actionId !== null)) return;
+        const newer = room ? this.db.get(`
+          SELECT 1 FROM runs incoming JOIN runs last ON last.id = ?
+          JOIN messages a ON a.id = incoming.origin_message_id JOIN messages b ON b.id = last.origin_message_id
+          WHERE incoming.id = ? AND incoming.group_id = ? AND last.group_id = incoming.group_id
+            AND a.conversation_id = incoming.group_id AND b.conversation_id = incoming.group_id
+            AND a.sequence > b.sequence`, previous.updatedFrom.runId, source.runId, room)
+          : this.db.get(`SELECT 1 FROM runs incoming JOIN runs last ON last.id = ?
+            WHERE incoming.id = ? AND incoming.bot_id = ? AND last.bot_id = incoming.bot_id
+            AND incoming.rowid > last.rowid`, previous.updatedFrom.runId, source.runId, botId);
+        if (!newer) return;
+        return previous;
+      };
+      for (const { text, replace, retire = [], tags = [], expiresAt } of changes) {
+        if (expiresAt !== undefined && (replace || !isMemoryDeadline(expiresAt) || expiresAt <= now)) continue;
+        if (retire.length && (!replace || retire.length > 7 || new Set([replace.id, ...retire.map(t => t.id)]).size !== retire.length + 1)) continue;
+        const previous = replace && resolve(replace);
+        if (replace && !previous) continue;
+        const duplicates = retire.map(resolve).filter((note): note is Memory => !!note);
+        if (duplicates.length !== retire.length || duplicates.some(note =>
+          note.createdFrom.ownership !== previous?.createdFrom.ownership || !!note.expiresAt !== !!previous?.expiresAt)) continue;
         const digest = digestFor(text);
         // A different recorder cannot resurrect a deleted or superseded room decision.
         const recorder = previous?.botId ?? botId;
@@ -287,9 +298,21 @@ export class SqliteMemories implements PortableMemoryStore {
         ).run(recorder, `superseded:${previous.id}:${digest}`).changes)) continue;
         if (previous) {
           fingerprint.run(recorder, `superseded:${previous.id}:${digestFor(previous.text)}`);
-          this.revise(previous, { text, tags: ["captured", ...tags] }, source);
+          // Invalidate related values in the same transaction. The common
+          // source run links the revisions without putting old text in history.
+          let deadline = previous.expiresAt;
+          for (const note of duplicates) {
+            if (deadline && note.expiresAt && note.expiresAt < deadline) deadline = note.expiresAt;
+            fingerprint.run(recorder, `superseded:${previous.id}:${digestFor(note.text)}`);
+            this.db.prepare("UPDATE memories SET expires_at = ?, version = version + 1 WHERE id = ?").run(now, note.id);
+            this.record(note.id, note.version + 1, "updated", source);
+          }
+          if (deadline && deadline !== previous.expiresAt) {
+            this.db.prepare("UPDATE memories SET expires_at = ? WHERE id = ?").run(deadline, previous.id);
+          }
+          this.revise(previous, { text, tags: ["captured", ...tags] }, source, now);
         } else {
-          this.insert(botId, text, { visibility, tags: ["captured", ...tags] }, source);
+          this.insert(botId, text, { visibility, tags: ["captured", ...tags] }, source, expiresAt, now);
         }
       }
     });
@@ -313,6 +336,10 @@ export class SqliteMemories implements PortableMemoryStore {
     if (isDeepStrictEqual(before.updatedFrom.fact, source.fact) && before.text === text && before.visibility === visibility && before.pinned === pinned
       && JSON.stringify(before.tags) === JSON.stringify(tags)) return before;
     const version = before.version + 1;
+    if (before.expiresAt && before.createdFrom.kind === "agent" && before.createdFrom.runId
+      && before.createdFrom.actionId === null && before.tags.includes("captured") && source.kind !== "agent") {
+      this.db.prepare("UPDATE memories SET expires_at = NULL WHERE id = ?").run(before.id);
+    }
     this.db.prepare("UPDATE memories SET text = ?, tags = ?, visibility = ?, pinned = ?, version = ? WHERE id = ? AND bot_id = ?")
       .run(text, JSON.stringify(tags), visibility, Number(pinned), version, before.id, before.botId);
     this.record(before.id, version, "updated", source);

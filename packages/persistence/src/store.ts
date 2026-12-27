@@ -238,6 +238,8 @@ function artifactReference({ id, name, size, mediaType }: Artifact): ArtifactRef
 
 export class Store implements MemoryStore {
   readonly supportsScopedFacts = true;
+  readonly supportsCaptureMerge = true;
+  readonly supportsCaptureExpiry = true;
   private diagnosticObserver?: DiagnosticObserver;
   private memoryCaptureImplementation?: string;
   private groupCapture = false;
