@@ -353,6 +353,7 @@ class ExecutionRequest(RunRequest):
     groupHistory: list[GroupMessage] = Field(default_factory=list, max_length=8)
     handoff: Handoff | None = None
     inputArtifacts: list[ArtifactReference] = Field(default_factory=list, max_length=8)
+    forkParentInput: str | None = Field(default=None, min_length=1, max_length=64000)
     conversationArtifacts: list[ArtifactReference] = Field(default_factory=list, max_length=8)
     quotedMessage: MessageQuote | None = None
     tools: list[ToolDefinition] = Field(default_factory=list)

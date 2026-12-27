@@ -711,6 +711,8 @@ export class Queue {
       ...(run.triggerSource ? { triggerSource: run.triggerSource } : {}),
       history: [], memories: memoryTexts,
       ...context, ...(tools.length ? { tools } : {}),
+      ...(specialist && specialist.mode === "fork" && this.store.features.enabled("context-history")
+        && { forkParentInput: this.store.getRun(specialist.rootId)!.input }),
       ...(conversationArtifacts?.length && { conversationArtifacts }),
       ...(reference && { toolCatalog: { ...reference, entries: catalogEntries.map(({ entry }) => entry) } }),
     };
