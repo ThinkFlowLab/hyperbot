@@ -802,6 +802,9 @@ test(liveBriefing ? "DeepSeek and Composio deliver a reviewed briefing through t
     let reply;
     if (body.messages.some(({ content }) => typeof content === "string" && content.includes('"decision":"ignore|respond|intervene"'))) {
       reply = { role: "assistant", content: JSON.stringify({ decision: "ignore", effort: "quick", reason: "Explicit route fixture" }) };
+    } else if (tools.has("tool_search") && !tools.has("computer_use") && !results.has("discover-desktop")
+      && (tools.has("delegate") || tools.has("computer_request_takeover"))) {
+      reply = call("discover-desktop", "tool_search", { query: "select:computer_use" });
     } else if (tools.has("delegate")) {
       if (!results.has("connector-read")) reply = call("connector-read", readRepo, repository);
       else if (!results.has("download")) reply = call("download", "computer_use", { title: "Download report", code: browserUseCode({ operation: "system_open_url", url: `${fixtureUrl}/${download.path}` }) });

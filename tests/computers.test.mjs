@@ -317,7 +317,10 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
     let message;
     const exportReport = body.messages.some(({ role, content }) => role === "user" && typeof content === "string"
       && content.includes("Export the desktop report"));
-    if (exportReport) {
+    const names = body.tools?.map(item => item.function.name) ?? [];
+    if (!exportReport && !names.includes("computer_use") && names.includes("tool_search") && !results.has("discover")) {
+      message = call("discover", "tool_search", { query: "select:computer_use" });
+    } else if (exportReport) {
       message = results.has("export") ? { role: "assistant", content: "Report exported." }
         : call("export", "computer_export_file", { path: "Downloads/report.txt" });
     } else if (!results.has("move")) message = call("move", "computer_use", move);
@@ -379,7 +382,11 @@ test("DeepSeek V4 Flash resumes the same desktop after restart and invalidates p
   assert.equal(final.output, "Active window: Operator verified", secondWorker.diagnostics());
   assert.deepEqual(backend.inputByDesktop.get(computerId), [approval]);
   assert.deepEqual(backend.screens, []);
-  assert(requests.every((body) => body.model === modelName && body.tools?.some(({ function: tool }) => tool.name === "computer_use")));
+  assert(requests.every(body => body.model === modelName));
+  assert(!requests[0].tools.some(({ function: tool }) => tool.name === "computer_use"));
+  assert(requests[0].tools.some(({ function: tool }) => tool.name === "tool_search"));
+  assert(!JSON.stringify(requests[0]).includes("class Computer:"));
+  assert(requests.slice(1).some(body => body.tools?.some(({ function: tool }) => tool.name === "computer_use")));
   assert(requests.slice(requestsBeforeRestart).some((body) => body.messages.some(({ role, content }) => role === "tool"
     && typeof content === "string" && content.includes("The user handed the computer back") && content.includes("computer_use"))));
   assert.equal((await client.botComputer(bot.id)).runId, null);
@@ -972,7 +979,14 @@ test("Jiuwen MCP is built-in and resets the Python session before takeover", asy
   assert.deepEqual(catalog.map(t => t.name), ["computer_use", "computer_use_reset"]);
   for (const tool of catalog) {
     const actual = definitions.find(d => d.name === tool.name);
-    assert.equal(actual.description, tool.description);
+    assert.equal(actual.discovery, "deferred");
+    assert.equal(actual.version, "1");
+    assert.equal(actual.effect, "desktop");
+    assert(Buffer.byteLength(actual.description) < 600);
+    if (tool.name === "computer_use") {
+      assert.match(actual.description, /computer-use skill/);
+      assert.match(tool.description, /## API/);
+    } else assert.equal(actual.description, tool.description);
     assert.deepEqual(actual.parameters, tool.inputSchema);
   }
   const calls = [];

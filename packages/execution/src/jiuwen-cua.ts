@@ -53,9 +53,11 @@ export const computerUseCatalog = [
 
 export const computerUseTools: readonly ToolDefinition[] = computerUseCatalog.map(({ name, description, inputSchema }) => ({
   name,
-  description,
+  description: name === "computer_use"
+    ? "Operate desktop apps through accessibility trees, screenshots and input in a persistent Python session. Read the computer-use skill before the first call when available. Run synchronous code with the preloaded computer, e.g. computer.read(view=\"both\"). Respect user stops immediately."
+    : description,
   parameters: inputSchema,
   version: "1",
   effect: "desktop",
-  discovery: "eager",
+  discovery: "deferred",
 }));
