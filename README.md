@@ -227,6 +227,7 @@ A TypeScript host manages identity, conversations, files and delivery. The Pytho
 | Package | Plugin | Responsibility |
 | --- | --- | --- |
 | `@hyperbot/computer-shell` | `computerShellPlugin` | Discover an authorized command shell on the Bot's persistent Computer. [Setup](docs/computers.md#optional-computer-shell) |
+| `@hyperbot/pdf` | `pdfPlugin` | PDF skill and approved text document downloads. |
 | `@hyperbot/docx` | `docxPlugin` | Word skill, editable documents and approved downloads. [Setup](docs/extensions.md#word-document-generation) |
 | `@hyperbot/xlsx` | `xlsxPlugin` | Excel skill, editable workbooks and approved downloads. [Setup](docs/extensions.md#excel-workbook-generation) |
 | `@hyperbot/pptx` | `pptxPlugin` | Agent Core presentation Skill, editable PowerPoint generation, optional render validation, and Chat downloads. [Setup](docs/extensions.md#powerpoint-file-generation) |

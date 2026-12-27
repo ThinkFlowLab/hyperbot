@@ -55,7 +55,7 @@ test("the release archives form an installable TypeScript distribution outside t
       return next(specifier, context);
     } });
     for (const specifier of ["@hyperbot/persistence/ports", "@hyperbot/sandbox", "@hyperbot/web-search",
-      "@hyperbot/docx", "@hyperbot/xlsx", "@hyperbot/pptx", "@hyperbot/composio", "@hyperbot/composio/gateway"]) {
+      "@hyperbot/docx", "@hyperbot/pdf", "@hyperbot/xlsx", "@hyperbot/pptx", "@hyperbot/composio", "@hyperbot/composio/gateway"]) {
       await import(specifier);
     }
   `], { cwd: consumer, timeout: 10_000 });
@@ -82,6 +82,7 @@ test("the release archives form an installable TypeScript distribution outside t
     "@hyperbot/pptx/skills/SKILL.md",
     "@hyperbot/xlsx/skills/SKILL.md",
     "@hyperbot/docx/skills/SKILL.md",
+    "@hyperbot/pdf/skills/SKILL.md",
     "@hyperbot/sandbox/image/Dockerfile",
     "@hyperbot/sandbox/runner/python.py",
     "@hyperbot/web-search/upstream/dsh.mjs",

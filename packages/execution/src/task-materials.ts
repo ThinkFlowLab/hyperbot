@@ -182,7 +182,7 @@ export class AttachmentTools implements ScopedToolProvider {
     if (hostOwnsReaderName && submitted.some(tool => tool.name === hostedAttachmentToolName)) return [];
     // Freeze the reader alongside producers so Agent Core can verify a file in the same run.
     const createsReadableFile = enabled.has("fetch_webpage") || enabled.has("web_search")
-      || (this.reader && (enabled.has("generate_xlsx") || enabled.has("generate_docx")));
+      || (this.reader && (enabled.has("generate_xlsx") || enabled.has("generate_docx") || enabled.has("generate_pdf") || enabled.has("generate_pptx")));
     if (!hostOwnsReaderName && !createsReadableFile && !this.store.authorizedInputArtifacts(scope.runId).length
         && !tools.artifacts(scope.runId, true, true).length
         && !enabled.has("sandbox_python") && !enabled.has("computer_read_task_file")
