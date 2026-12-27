@@ -8,6 +8,7 @@ import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { agentServices, toolServices } from "../packages/core/dist/index.js";
 import { persistenceServices } from "../packages/persistence/dist/ports.js";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
+import { ToolRegistry } from "../packages/execution/dist/tools.js";
 import { deepSeekSearchPlugin, webSearchService, webSearchToolPlugin } from "../packages/web-search/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
 import { testDirectory, spawnApi, spawnWorker } from "./support/process.mjs";
@@ -615,4 +616,29 @@ test("split DNS suppresses failed hosts, preserves live ones and resets only on 
   assert.equal((await get("y.test/", "outage")).reason, "non_public_resolution");
   assert.equal((await get("z.test/", "outage")).reason, "skipped_after_dns_failures");
   assert.equal(calls.length, 8);
+});
+
+test("the Bot tool catalog follows search credentials without losing the independent page reader", async t => {
+  let key;
+  for (const nativeReader of [false, true]) {
+    const host = await activatePlugins([
+      deepSeekSearchPlugin({ apiKey: () => key }),
+      { id: "reader", version: "1", provides: [agentServices.runtime], activate(host) {
+        host.provide(agentServices.runtime, { async readWebpage() { assert.fail("discovery cannot fetch a page"); } });
+      } },
+      webSearchToolPlugin({ nativeReader }),
+    ]);
+    t.after(() => host.close());
+    const [{ value: provider }] = host.collect(toolServices.registered);
+    const registry = new ToolRegistry([provider]);
+    const enabled = new Set(["web_search", "fetch_webpage"]);
+    const reader = nativeReader ? ["fetch_webpage"] : [];
+    for (key of [undefined, "fixture", ""]) {
+      const expected = key ? ["web_search", ...reader] : reader;
+      assert.deepEqual(registry.definitions().map(tool => tool.name), expected);
+      assert.equal(registry.has("web_search"), !!key);
+      assert.deepEqual(registry.available({}, enabled).map(tool => tool.definition.name), expected);
+      assert.deepEqual(registry.available({}, new Set()), []);
+    }
+  }
 });
