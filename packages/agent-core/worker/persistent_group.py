@@ -317,7 +317,22 @@ Retrieve a private reply with read_bot_reply on request. Do not promise automati
 assignments or display internal identifiers."""
 
 
-def with_team_deliveries(request, snapshot, query):
+def coordinator_actions(request):
+    # No deliveries yet does not mean no work can be assigned. This is a
+    # description of this turn's effective tools, never an authorization.
+    denied = set(request.runHooks.deniedTools) if request.runHooks else set()
+    offered = {t.name: t for t in request.tools if t.name not in denied}
+    if "delegate" not in offered or not automatic_coordinator(request):
+        return None
+    choices = offered["delegate"].parameters["properties"]["bot_id"]["enum"]
+    return {
+        "multi_step": {"tool": "delegate", "create_with": "new", "can_reuse": len(choices) > 1},
+        "private_message": "send_bot_message" in offered,
+        "private_reply": "read_bot_reply" in offered,
+    }
+
+
+def with_team_deliveries(request, snapshot, query, actions=None):
     delivered = set(snapshot.get("deliveredMessageIds", ()))
     projects = snapshot.get("deliveryProjects", {})
     receipts = [{"teammate": m["authorName"], "excerpt": m["text"][:160],
@@ -325,6 +340,8 @@ def with_team_deliveries(request, snapshot, query):
                     if m["id"] in projects else {})} for m in snapshot["messages"]
                 if m["id"] in delivered and m["authorKind"] == "bot" and m["authorId"] != request.bot.id]
     data = {"current_request": request.input} if query == request.input else json.loads(query)
+    if actions:
+        data["coordination"] = actions
     recent = receipts[-6:]
     visible = {r.get("resume_from") for r in recent}
     # Send older metadata first. The most recent visible delivery stays last.

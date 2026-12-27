@@ -97,6 +97,11 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     assert.doesNotMatch(first.system, /invite.*separate line: @Name/);
     const data = JSON.parse(first.prompt);
     assert.equal(data.current_request, input);
+    assert.deepEqual(data.coordination, {
+      multi_step: {tool:"delegate", create_with:"new", can_reuse:!starting},
+      private_message: first.tools.includes("send_bot_message"),
+      private_reply: first.tools.includes("read_bot_reply"),
+    });
     const context = await client.groupRunContext(team.id, r.id);
     lastReply = context.reply?.id;
     if (!topic || rejected) {
@@ -269,6 +274,7 @@ test("an empty automatic roster describes how to start work without an existing 
   assert.doesNotMatch(recipient.description, /roster: \[\]/);
   assert.match(first.description, /explicit.*teammate/);
   assert.match(first.description, /directly/);
+  assert.ok(!first.description.includes("send_bot_message"));
   assert.equal(delegate(false, []), undefined);
   const peer = {id:randomUUID(), name:"Reviewer"};
   const later = delegate(true, [peer]).parameters.properties.bot_id;

@@ -686,12 +686,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     def test_direct_teammate_tools_preserve_input_and_authoritative_receipts(self):
         import json
         from types import SimpleNamespace
-        from persistent_group import automatic_coordinator, with_team_deliveries
+        from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
         tool = SimpleNamespace(name="delegate", effect="handoff", parameters={"properties": {"bot_id": {"enum": ["existing"]}}})
-        request = SimpleNamespace(input="", bot=SimpleNamespace(id="owner"), tools=[tool])
+        request = SimpleNamespace(input="", bot=SimpleNamespace(id="owner"), tools=[tool], runHooks=None)
         self.assertFalse(automatic_coordinator(request))
+        self.assertIsNone(coordinator_actions(request))
         tool.parameters["properties"].update(project={}, role={}, bot_id={"enum": ["new"]})
         self.assertTrue(automatic_coordinator(request))
+        request.runHooks = SimpleNamespace(deniedTools=["delegate"])
+        self.assertIsNone(coordinator_actions(request))
+        request.runHooks = None
         snapshot = dict(deliveredMessageIds=["prior"], deliveryProjects={"prior": "topic"},
                         messages=[dict(id="prior", authorName="Reviewer", authorId="peer", authorKind="bot", text="Done")])
         for length in (7999, 8000, 8001, 64000):

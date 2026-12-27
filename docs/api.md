@@ -392,7 +392,9 @@ the same key returns 409. This requires tool continuation, group chat, handoff a
 The owner and Home are the only initial members. Mention Home on each message.
 For human turns with automatic delegation enabled, the native coordinator
 chooses an action in its regular model turn. It sees the current request
-and recent public delivery receipts. It can answer directly, hand off
+and recent public delivery receipts. Even when the receipt list is empty,
+the request describes the current grant for creation, reuse and private
+messaging. It can answer directly, hand off
 public work with `delegate`, or use private messaging tools when available.
 The coordinator is instructed to handle simple questions, status requests
 and work reserved for it directly, and to delegate multi-step work and
