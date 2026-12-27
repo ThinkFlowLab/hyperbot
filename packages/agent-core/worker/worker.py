@@ -31,6 +31,7 @@ from persistent_group import automatic_coordinator, TEAM_VOICE
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
 from visible_reply import VisibleReply, visible_text
 from model_window import effective_window, model_window
+from catalog_transport import catalog_transport, sharing_enabled
 from history_prefix import fixed_cost
 from worker_protocol import HistoryCostReply
 from tool_effect_policy import tool_effect_scope
@@ -237,7 +238,8 @@ class JiuwenRuntime:
         endpoint = httpx.URL(self.api_base).copy_with(query=None, fragment=None)
         endpoint = endpoint.copy_with(path=endpoint.path.rstrip("/") + "/models")
         headers = {"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
-        async with httpx.AsyncClient(headers=headers, follow_redirects=False) as client:
+        transport = catalog_transport(self.api_base, self.api_key, self.model_name, endpoint, AGENT_CORE_VERSION)
+        async with httpx.AsyncClient(headers=headers, follow_redirects=False, transport=transport) as client:
             async with client.stream("GET", endpoint) as response:
                 response.raise_for_status()
                 data = bytearray()
@@ -1200,6 +1202,9 @@ def main():
         finally:
             server.shutdown()
             service.join()
+            if sharing_enabled(AGENT_CORE_VERSION):
+                from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
+                runner.run(OpenAIModelClient.aclose())
             if reader := sys.modules.get("webpage_reader"):
                 runner.run(reader.html_parsers.close())
 
