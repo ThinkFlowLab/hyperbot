@@ -313,7 +313,9 @@ class CacheUsageRail(DeepAgentRail):
     async def after_model_call(self, ctx):
         if self.observe:
             self.observe = False
-            observe_layout(self.request, self.spec.system_prompt, ctx.inputs.messages, ctx.inputs.tools)
+            thinking = getattr(self.spec.model.model_request_config, "thinking", None) or {}
+            observe_layout(self.request, self.spec.system_prompt, ctx.inputs.messages, ctx.inputs.tools,
+                           ctx.extra.get("_hyperbot_thinking", thinking.get("type")))
         call = ctx.extra.get("_persistent_model_call_id")
         if call:
             self.host.usage_details[call] = {

@@ -187,7 +187,7 @@ async def compact_history(request, model_name: str, api_base: str, api_key: str,
         port = (model.budget if request.layout and private_layout(request.layout)
                 and request.usageHost and not connection else None)
         messages = pending
-        if aligned and summary_cost(*aligned) <= limit:
+        if aligned and summary_cost(*aligned[:2]) <= limit:
             model.summary_prefix = aligned
         elif port and not batch_fits(pending, limit, directive):
             pending, summary = await history_progress.resume(port, messages, model_name)

@@ -96,4 +96,5 @@ class ReplyPacingRail(DeepAgentRail):
         model_name = self.model.model_request_config.model_name
         request = ModelRequestConfig(model_name=model_name, thinking={"type": "enabled"})
         self.binding.agent_ref().react_agent.set_llm(Model(self.model.model_client_config, request))
+        ctx.extra["_hyperbot_thinking"] = "enabled"
         self.switched = True
