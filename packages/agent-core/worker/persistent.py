@@ -76,6 +76,9 @@ class PersistentControl:
             await abort_persistent_request(self.context, reason="cancel")
 
 
+PEER_SEND_RUN = "hyperbot_peer_send_run"
+
+
 class HostToolGate(BaseInterruptRail):
     interrupt_kind = InterruptKind.CONFIRM
 
@@ -96,6 +99,12 @@ class HostToolGate(BaseInterruptRail):
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name == "delegate"]
         elif self.room_mode == "all" and ctx.inputs.tools:
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
+        # The host accepts only one private send per run. Keep the original
+        # checkpoint contract, but stop offering the spent action to the model.
+        if (ctx.inputs.tools and any(t.name == "send_bot_message" for t in ctx.inputs.tools)
+                and any(isinstance(m, ToolMessage) and m.metadata.get(PEER_SEND_RUN) == self.window.run_id
+                        for m in ctx.inputs.messages)):
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "send_bot_message"]
         if self.read_names and ctx.inputs.messages:
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
             if notice:
@@ -133,6 +142,9 @@ class HostToolGate(BaseInterruptRail):
                 output = content
         if tool_call.name in self.read_names and not result.imageRef:
             message = read_receipt_message(self.window.run_id, tool_call.name, tool_call.id, result.ok, content)
+        elif tool_call.name == "send_bot_message" and result.ok:
+            message = ToolMessage(content=content, tool_call_id=tool_call.id,
+                                  metadata={PEER_SEND_RUN: self.window.run_id})
         else:
             message = ToolMessage(content=content, tool_call_id=tool_call.id)
         return RejectResult(tool_result=output, tool_message=message)
