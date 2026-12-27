@@ -35,8 +35,8 @@ async function fixture(t) {
   t.after(() => api.close());
   const client = new HyperbotClient(await api.listen({ host: "127.0.0.1", port: 0 }), token);
   const bot = await client.createBot("Writer", "Ask before writing.", { enabledTools: ["ask_user"] });
-  const ask = async (input) => {
-    const run = await client.createRun(bot.id, input, randomUUID());
+  const ask = async (input, chat) => {
+    const run = chat ? await client.sendMessage(chat.id, input, randomUUID()) : await client.createRun(bot.id, input, randomUUID());
     const wait = AbortSignal.timeout(10_000);
     while (true) {
       const [action] = await client.listActions(run.id);
@@ -46,7 +46,7 @@ async function fixture(t) {
       await sleep(25, undefined, { signal: wait });
     }
   };
-  return { client, ask, resumed };
+  return { client, ask, resumed, bot, store };
 }
 
 const rejected = { status: 400, code: "invalid_action_response" };
@@ -99,4 +99,43 @@ test("free-text-only ask_user prompts still accept any answer", async (t) => {
   const { run, action } = await ask("Ask free text");
   await client.resolveAction(action.id, { decision: "answer", text: "Quarterly report" });
   assert.match((await client.waitForRun(run.id, undefined, AbortSignal.timeout(10_000))).output, /Quarterly report/);
+});
+
+test("composer answers exactly once and preserves the original message and receipt", async t => {
+  const { client, ask, resumed, bot } = await fixture(t);
+  const chat = await client.createConversation(bot.id);
+  for (const prompt of ["Ask free text", "Ask open choice", "Ask explicit open choice"]) {
+    const { run } = await ask(prompt, chat);
+    const input = randomUUID(), key = randomUUID();
+    const send = () => client.postMessage(chat.id, { input, steerIfActive: false }, key);
+    const result = await send();
+    assert.deepEqual(result.runs.map(r => r.id), [run.id]);
+    assert.match((await client.waitForRun(run.id, undefined, AbortSignal.timeout(10000))).output, new RegExp(input));
+    assert.deepEqual((await send()).message, result.message);
+    assert.equal((await client.sendMessage(chat.id, input, key)).id, run.id);
+    await assert.rejects(client.sendMessage(chat.id, "different", key), { status: 409 });
+    assert.equal((await client.conversationMessages(chat.id)).filter(m => m.text === input).length, 1);
+  }
+  assert.equal(resumed.length, 3);
+});
+
+test("explicit decisions and quoted messages never become composer answers", async t => {
+  const { client, ask, bot, store } = await fixture(t);
+  const chat = await client.createConversation(bot.id);
+  const { run, action } = await ask("Ask open choice", chat);
+  const get = store.actions.get.bind(store.actions);
+  for (const [kind, toolName] of [["approval", "ask_user"], ["takeover", "computer_request_takeover"],
+    ["clarification", "request_connector"], ["clarification", "request_gmail_search"]]) {
+    store.actions.get = id => id === action.id ? { ...get(id), kind, toolName } : get(id);
+    assert.equal((await client.sendMessage(chat.id, "yes", randomUUID())).state, "queued");
+  }
+  store.actions.get = get;
+  const [first] = await client.conversationMessages(chat.id);
+  const quoted = await client.postMessage(chat.id, { input: "yes", replyToMessageId: first.id }, randomUUID());
+  assert.equal(quoted.runs[0].state, "queued");
+  assert.equal((await client.listActions(run.id))[0].status, "pending");
+  const other = await client.createConversation(bot.id);
+  const closed = await ask("Ask closed choice", other);
+  assert.equal((await client.sendMessage(other.id, "Text", randomUUID())).state, "queued");
+  assert.equal((await client.listActions(closed.run.id))[0].status, "pending");
 });

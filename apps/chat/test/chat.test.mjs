@@ -87,7 +87,8 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
     let result;
     if (prompt === "Check the briefing format") {
       if (!used.has("format")) {
-        result = tool("format", "ask_user", { question: "What file format should I use?", options: ["Markdown", "Plain text"] });
+        // Closed questions must still allow steering and independent queued messages.
+        result = tool("format", "ask_user", { allowOther: false, question: "What file format should I use?", options: ["Markdown", "Plain text"] });
         if (beforeBriefingTool && body.stream) {
           const stream = startModelStream(response, { id: "briefing-progress", model: body.model });
           stream.write({ content: "I’m checking the briefing requirements." });

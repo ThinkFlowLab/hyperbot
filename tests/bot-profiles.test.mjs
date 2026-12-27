@@ -24,7 +24,7 @@ test("HX-56 concurrent Bot profile edits keep the computer and frozen models acr
     let message = { role: "assistant", content: `${profile} via ${body.model}` };
     if (input === "Pause this profile task" && !answered) message = {
       role: "assistant", content: null, tool_calls: [{ id: "profile-question", type: "function",
-        function: { name: "ask_user", arguments: JSON.stringify({ question: "Which format?", options: ["Short", "Long"] }) } }],
+        function: { name: "ask_user", arguments: JSON.stringify({ question: "Which format?", options: ["Short", "Long"], allowOther: false }) } }],
     };
     modelReply(response, body, message, { id: randomUUID(), model: body.model,
       usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } });

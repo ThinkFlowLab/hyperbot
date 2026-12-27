@@ -468,6 +468,15 @@ export function createApi(options: Options) {
     const key = request.headers["idempotency-key"];
     const steerIfActive = value(request.body, "steerIfActive");
     if (steerIfActive !== undefined && typeof steerIfActive !== "boolean") return issue(reply, 400, "invalid_request");
+    if (!steerIfActive && input && requestKey(key) && !quote && files.length === 0 && (canonical ||
+      ["artifactIds", "mentionedBotIds", "handoffBotId"].every(name => value(request.body, name) === undefined))) {
+      const answered = store.answerChatQuestion?.(conversation.botId, conversation.id, input, key, principal);
+      if (answered) {
+        if (answered.created) queue.wake();
+        return reply.code(answered.created ? (canonical ? 201 : 202) : 200)
+          .send(canonical ? { message: answered.message, runs: [answered.run] } : answered.run);
+      }
+    }
     if (canonical && steerIfActive && canSteerConversation && input && requestKey(key) && !quote && files.length === 0) {
       const steered = steerMessage(store, canSteerConversation, request, reply, conversation.id, key, input);
       if (steered) return steered;

@@ -357,6 +357,12 @@ scenario("32c-answer-something-else-button", "Submit a custom answer with the So
   await card.getByRole("textbox", { name: "Something else" }).fill("Plain text file");
   await button(card, "Submit answer").click();
   await text(page, /Tool result: .*Plain text file/).waitFor();
+  await send(page, "Ask a choice");
+  await card.waitFor();
+  await message(page).fill("An accessible PDF");
+  await message(page).press("Enter");
+  await text(page, /Tool result: .*accessible PDF/).waitFor();
+  await card.waitFor({ state: "hidden" });
 });
 scenario("32d-closed-choice", "A closed ask_user choice offers no custom answer", async (page) => {
   await send(page, "Ask a closed choice");

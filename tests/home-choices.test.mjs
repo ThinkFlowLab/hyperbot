@@ -66,7 +66,7 @@ test("an independent Home message can finish while a choice stays open", {timeou
   assert.ok(windows.get(later).includes(separate));
 });
 
-test("approvals and ordinary chats keep their queue while a different Home makes progress", {timeout:60000}, async t => {
+test("approvals and closed choices keep their queue while a different Home makes progress", {timeout:60000}, async t => {
   const model = await startFakeModel(t, (body, res) => {
     const reply = (content, extra = {}) => modelReply(res,body,{role:"assistant",content,...extra},
       {id:randomUUID(),model:"ordering"});
@@ -80,7 +80,7 @@ test("approvals and ordinary chats keep their queue while a different Home makes
     const approval = last.content.includes("attach");
     return reply(null,{tool_calls:[{id:randomUUID(),type:"function",function:{
       name:approval ? "save_text_artifact" : "ask_user",
-      arguments:JSON.stringify(approval ? {name:"note.txt",text:"note",format:"text"} : {question:"Continue?"}),
+      arguments:JSON.stringify(approval ? {name:"note.txt",text:"note",format:"text"} : {question:"Continue?",options:["yes","no"],allowOther:false}),
     }}]});
   });
   const {client} = await launchStack(t, {model:{name:"ordering",url:model.url},profile:"application"});
