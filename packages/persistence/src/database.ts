@@ -438,7 +438,7 @@ function chatTerms(value: string) {
 export function chatMatch(value: string, any = false) {
   const tokens = indexTerms(value);
   return (tokens.length ? tokens : chatTerms(value)).slice(0, 64)
-    .map(t => '"' + t.replaceAll('"', '""') + '"*').join(any ? " OR " : " AND ");
+    .map(t => '"' + t.replaceAll('"', '""') + '"' + (/^\d+$/.test(t) ? "" : "*")).join(any ? " OR " : " AND ");
 }
 
 // Index only published messages. Tool evidence on private replies is limited to
