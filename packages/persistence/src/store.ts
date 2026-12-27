@@ -1970,7 +1970,7 @@ export class Store implements MemoryStore {
       }
       const text = this.tools.delegationPublicReply(run.id) ?? (run.state === "succeeded" ? run.output : null);
       if (!text || !this.authorized(run) || this.unconfirmedReply(run, text)) return "unavailable";
-      const result = this.deliverReply(delivery, text);
+      const result = this.deliverReply(delivery, this.publicTeamText(run, text));
       if (result.status === "published" && !run.childRunId) this.inviteSpeakers(run, text);
       return result;
     });
@@ -2679,7 +2679,7 @@ export class Store implements MemoryStore {
       }
       if (!run.handoffBotId && delegation.publicReply && !containsRoomProtocol(delegation.publicReply)
           && !requiredSpeaker) {
-        this.deliverReply(this.deliveries.prepare(id, run.groupId, null), delegation.publicReply);
+        this.deliverReply(this.deliveries.prepare(id, run.groupId, null), this.publicTeamText(run, delegation.publicReply));
       }
       const child = this.startHandoff(run, { ...delegation, botId: recipient });
       if (automatic) {
@@ -2887,6 +2887,31 @@ export class Store implements MemoryStore {
     } else this.groupTeam.decide(run.id, "rejected");
   }
 
+  // Keep the machine receipt in the tool ledger. Only the automatic
+  // coordinator's public presentation is filtered. Do not mask arbitrary
+  // UUIDs, numbers or codes the owner supplied in this request.
+  private publicTeamText(run: RunRecord, text: string): string {
+    if (!run.groupId || run.parentRunId || !run.originMessageId || !/[a-f0-9]{8}/i.test(text)
+        || this.automaticTeam(run.groupId)?.homeId !== run.botId) return text;
+    const refs = new Set(recentDeliveries(this.db, run.groupId, run.originMessageId, run.botId, run.ownerId)
+      .map(row => row.resume_from));
+    const calls = this.db.all<{ receipt: string | null }>(`
+      SELECT CASE WHEN json_valid(content) THEN json_extract(content, '$.receipt') END AS receipt
+      FROM tool_calls WHERE run_id = ? AND attempt = ? AND status = 'complete' AND
+        ((name = 'send_bot_message' AND binding = 'peer:send') OR
+         (name = 'read_bot_reply' AND binding = 'peer:reply'))
+    `, run.id, run.attempt ?? 0);
+    for (const {receipt} of calls) if (typeof receipt === "string") refs.add(receipt);
+    if (!refs.size) return text;
+    const input = run.input.toLowerCase();
+    return text.replace(/\b[a-f0-9]{8}(?:-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?\b/gi, value => {
+      const key = value.toLowerCase();
+      if (input.includes(key)) return value;
+      const matches = key.length === 8 ? [...refs].filter(ref => ref.startsWith(key + "-")).length === 1 : refs.has(key);
+      return matches ? "…" : value;
+    });
+  }
+
   private unconfirmedReply(run: RunRecord, text: string): boolean {
     return !!run.groupId && !run.parentRunId && !run.childRunId && !run.handoffBotId
       && this.automaticTeam(run.groupId)?.homeId === run.botId
@@ -2913,6 +2938,7 @@ export class Store implements MemoryStore {
       return;
     }
     if (state === "succeeded" && output && run.groupId) {
+      output = this.publicTeamText(run, output);
       // If the model drafted a proxy response or only wrote an invitation,
       // preserve the same authorized child and delivery semantics as delegate.
       const recipient = this.speakerFor(run);
@@ -3978,6 +4004,14 @@ export class Store implements MemoryStore {
       if (run.groupId && (containsRoomProtocol(preview + delta) || this.unconfirmedReply(run, preview + delta))) {
         this.withheldPreviews.add(claim);
         this.clearRunOutput(run.id);
+        return;
+      }
+      // Only a UUID (36 characters) plus a boundary can span the last chunk.
+      const tail = preview.slice(-37) + delta;
+      if (run.groupId && this.publicTeamText(run, tail) !== tail) {
+        // Withhold the rest of this draft. Replacing just this delta can
+        // expose a split reference or corrupt the stream's revision cursor.
+        this.withheldPreviews.add(claim);
         return;
       }
       const replace = replacing && !!run.outputPreview;
