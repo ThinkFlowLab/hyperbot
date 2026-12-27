@@ -16,6 +16,21 @@ from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelReques
 from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessageChunk
 
 
+class WorkerStartupTests(unittest.TestCase):
+    def test_registration_failure_prevents_listening(self):
+        # Even with a valid model configuration, a failed warmup must not
+        # advertise a ready Worker or accept requests.
+        with (patch.dict(worker.os.environ, {"HYPERBOT_WORKER_TOKEN": "x" * 32,
+                                            "HYPERBOT_MODEL_KEY": "fixture",
+                                            "HYPERBOT_MODEL": "fixture",
+                                            "HYPERBOT_MODEL_URL": "https://fixture.invalid/v1"}, clear=True),
+              patch("openjiuwen.harness.manifest.registration.ensure_builtin_elements_registered",
+                    side_effect=RuntimeError("provider registration failed")),
+              patch.object(worker, "ThreadingHTTPServer", side_effect=AssertionError("bound too early"))):
+            with self.assertRaisesRegex(RuntimeError, "provider registration failed"):
+                worker.main()
+
+
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_visibility_is_attempt_local_and_requires_complete_observation(self):
         from types import SimpleNamespace

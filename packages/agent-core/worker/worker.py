@@ -1180,6 +1180,11 @@ def main():
     if len(token) < 24 or not all(33 <= ord(char) <= 126 for char in token):
         raise SystemExit("HYPERBOT_WORKER_TOKEN requires at least 24 printable characters")
     runtime = JiuwenRuntime(*model_settings(os.environ))
+    # Resolve the built-in providers before reporting readiness. This imports
+    # their declarations once without creating an agent or contacting a model.
+    from openjiuwen.harness.manifest.registration import ensure_builtin_elements_registered
+    ensure_builtin_elements_registered()
+
     # Agent Core can reuse model clients. Keep their event loop alive across requests.
     with asyncio.Runner() as runner, ThreadingHTTPServer(
         ("127.0.0.1", int(os.environ.get("HYPERBOT_WORKER_PORT", "8702"))),
