@@ -38,7 +38,7 @@ import { TrajectoryStore } from "./trajectory.js";
 import { WorkspaceStore } from "./workspaces.js";
 import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResolution, type Artifact, type ArtifactReference, type AutomationLatestResult, type AutomationSource,
   type AutomationDelivery, type Bot, type BotEdit, type ContextSource, type ContextStrategy, type Conversation, type ConversationPage, type ConversationRunSnapshot,
-  type BotModel, type Delegation, type ExecutionEvent, type HarnessPhase, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
+  type AuxiliaryModels, type BotModel, type Delegation, type ExecutionEvent, type HarnessPhase, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
   type HostToolResolution, type HostToolWait,
   type Group, GroupChatPage, GroupMember, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type MemorySource, type MemoryVisibility,
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
@@ -3796,7 +3796,7 @@ export class Store implements MemoryStore {
     return this.modelUsage.denied(claim.id, claim.leaseId);
   }
 
-  helperBudgetOperation(target: { claim: ClaimedRun; summaryModelId?: string; privateCheckpoint?: boolean } | { job: MemoryCaptureJob }, body: unknown): unknown {
+  helperBudgetOperation(target: { claim: ClaimedRun; summaryModelId?: string; privateCheckpoint?: boolean } | { job: MemoryCaptureJob }, body: unknown, models?: AuxiliaryModels): unknown {
     if ("purpose" in target) return undefined; // Reject retired helper grants, including scratch access.
     return this.db.transaction(() => {
       const run = this.runRecord("claim" in target ? target.claim.id : target.job.runId);
@@ -3820,29 +3820,35 @@ export class Store implements MemoryStore {
           return true;
         }
         if (body.operation !== "admit" && body.operation !== "report") return undefined;
-        return this.applyModelBudget(run, target.claim.leaseId, "context_compaction", body, target.summaryModelId, target.privateCheckpoint);
+        return this.applyModelBudget(run, target.claim.leaseId, "context_compaction", body, target.summaryModelId, target.privateCheckpoint, models);
       }
       if (body.operation !== "admit" && body.operation !== "report") return undefined;
       if (!this.ownsMemoryCapture(target.job) || !this.memoryCaptureSource(run.id)) return undefined;
-      return this.applyModelBudget(run, target.job.lease, "memory_capture", body);
+      return this.applyModelBudget(run, target.job.lease, "memory_capture", body, undefined, false, models);
     });
   }
 
   private applyModelBudget(run: RunRecord, executionId: string, purpose: ModelCallPurpose,
-                           body: Extract<AgentHostRequest, { operation: "admit" | "report" }>, summaryModelId?: string, privateCheckpoint = false): boolean | null {
+                           body: Extract<AgentHostRequest, { operation: "admit" | "report" }>, summaryModelId?: string, privateCheckpoint = false,
+                           models?: AuxiliaryModels): boolean | null {
     if (body.operation === "report") return this.modelUsage.report(run.id, executionId, body.modelCallId, body.usage);
+    const fallback = body.auxiliary === "compaction_fallback";
+    if (fallback && (purpose !== "context_compaction" || !models?.compactionFallback)) return false;
     const auxiliary = body.auxiliary === "room_routing" ? "room_routing" : body.auxiliary === "reply_opening";
     if (auxiliary && purpose !== "agent") return false;
     const hosted = this.hostExecutionRequest(run.id);
+    const helper = hosted ? undefined : fallback ? models?.compactionFallback
+      : purpose === "memory_capture" ? models?.memoryExtraction
+      : auxiliary === "room_routing" ? models?.roomRouting : auxiliary ? models?.replyOpening : undefined;
     return this.modelUsage.admit({ runId: run.id, attempt: run.attempt ?? 0, botId: run.botId,
-      userId: run.ownerId, appId: run.appId, modelId: summaryModelId ?? this.runModel(run.id)?.id ?? null, purpose,
+      userId: run.ownerId, appId: run.appId, modelId: helper ?? summaryModelId ?? this.runModel(run.id)?.id ?? null, purpose,
       automated: !!run.triggerSource || !!run.parentRunId || !!run.roomReply || purpose === "memory_capture",
     }, executionId, body.modelCallId, Date.now(), auxiliary, hosted?.budget?.maxModelCalls,
       privateCheckpoint && !!run.conversationId && !hosted && !run.groupId && !run.triggerSource && !run.parentRunId);
   }
 
   agentStateOperation(claim: ClaimedRun, body: unknown, preparePause: (tools: WorkerToolCall[]) => PreparedCall[],
-                      steering = false, toolSchemas?: (names: readonly string[]) => ToolDefinition[]): unknown {
+                      steering = false, toolSchemas?: (names: readonly string[]) => ToolDefinition[], models?: AuxiliaryModels): unknown {
     return this.db.transaction(() => {
       const run = this.runRecord(claim.id);
       if (!run || !this.authorized(run)
@@ -3855,7 +3861,7 @@ export class Store implements MemoryStore {
       if (run.state === "waiting_user" && body.operation !== "pause") return undefined;
       const isSteering = body.operation === "steeringPull" || body.operation === "steeringOffer" || body.operation === "steeringAck";
       if (isSteering && !steering) return undefined;
-      const result = body.operation === "admit" || body.operation === "report" ? this.applyModelBudget(run, claim.leaseId, "agent", body)
+      const result = body.operation === "admit" || body.operation === "report" ? this.applyModelBudget(run, claim.leaseId, "agent", body, undefined, false, models)
         : body.operation === "steeringPull" ? this.steering.instructions(run)
         : body.operation === "steeringOffer" ? this.offerSteering(run, claim.leaseId, body.ids)
         : body.operation === "steeringAck" ? this.steering.acknowledge(run, body.ids)

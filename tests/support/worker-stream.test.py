@@ -70,7 +70,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         model = SimpleNamespace(model_client_config=object(),
                                 model_request_config=SimpleNamespace(model_name="deepseek-flash"))
         progress = Mock()
-        context = SimpleNamespace(binding=None, extras={REPLY_PACING: (request, model, object(), progress, False)})
+        host = SimpleNamespace(auxiliary_models=SimpleNamespace(replyOpening="deepseek-v4-flash"))
+        context = SimpleNamespace(binding=None, extras={REPLY_PACING: (request, model, host, progress, False)})
         line = "I’ll compare the owners and status of each record."
         for content, finish in [(line, "stop"), ("I’ll compare", "length"), ("", "stop"),
                                 ("one\ntwo", "stop"), ("x" * 221, "stop")]:
@@ -80,6 +81,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 async def reply(*args, **kwargs):
                     config = factory.call_args.args[1]
                     self.assertEqual(config.model_dump()["thinking"], {"type": "disabled"})
+                    self.assertEqual(config.model_name, "deepseek-v4-flash")
                     self.assertLessEqual(config.max_tokens, 512)
                     self.assertIsNone(kwargs["tools"])
                     if config.max_tokens <= 128:
@@ -289,6 +291,31 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             model.invoke.return_value = reply(json.dumps({"labels": labels}))
             self.assertEqual(await classify_records(request, model, group=True), ([], [], None))
             self.assertEqual(model.invoke.await_count, 1)
+
+    async def test_memory_helpers_share_authorized_route_and_exclude_host_connections(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        import memory_extraction as capture
+
+        routes = []
+        @asynccontextmanager
+        async def helper(config, options, grant):
+            routes.append(options.model_name)
+            raise capture.HelperBudgetDenied()
+            yield
+
+        grant = SimpleNamespace(modelConnection=None, auxiliaryModels=SimpleNamespace(memoryExtraction="capture-light"))
+        request = SimpleNamespace(usageHost=grant, statements=["I prefer coffee."], group=False,
+                                  text="I prefer coffee.", existing=["I prefer tea."])
+        with patch.object(capture, "helper_model", helper):
+            for connection in [None, SimpleNamespace(baseUrl="https://host.invalid", apiKey="fixture")]:
+                grant.modelConnection = connection
+                for run in [capture.extract_preferences, capture.review_preference]:
+                    try:
+                        await run(request, "primary", "https://example.invalid", "key")
+                    except capture.HelperBudgetDenied:
+                        pass
+        self.assertEqual(routes, ["capture-light", "capture-light", "primary", "primary"])
 
     async def test_merge_requires_exact_native_targets_and_independent_confirmation(self):
         from contextlib import asynccontextmanager
@@ -665,7 +692,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                         source=dict(authorName="M", text="New request"),
                         messages=[dict(authorName="One", text=str(i) * 700, hidden="private") for i in range(10)])
         model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
-        host = object()
+        host = SimpleNamespace(auxiliary_models=SimpleNamespace(roomRouting="route-light"))
         with patch("model_budget.MeteredModel") as factory:
             def result(audience, confidence="high", tools=None):
                 return SimpleNamespace(content=json.dumps(dict(intent="test", participation="collective", audience=audience, confidence=confidence)),
@@ -674,6 +701,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 result("ALL"), result("ONE"), result("ALL", "low"), SimpleNamespace(content="ALL because"),
                 result("ALL", tools=[{}]), TimeoutError(), RuntimeError("unavailable")])
             self.assertEqual(await room_choice(snapshot, model, host, "One"), "ALL")
+            self.assertEqual(factory.call_args.args[1].model_name, "route-light")
             self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "room_routing"})
             self.assertIsNone(invoke.call_args.kwargs["tools"])
             data = json.loads(invoke.call_args.args[0][1]["content"])

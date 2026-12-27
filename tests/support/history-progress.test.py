@@ -29,6 +29,9 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
         request = CompactContextRequest(protocol=1, runId="digest", layout=layout, budget=1000,
                                         usageHost=dict(url="http://127.0.0.1:1234/internal/v1/agent-state", token="0"*64),
                                         messages=[dict(role="user", text="Hello"), dict(role="assistant", text="Hi")])
+        from worker_protocol import AuxiliaryModels
+        request.usageHost.auxiliaryModels = AuxiliaryModels(compactionFallback="deepseek-v4-flash")
+        calls = []
         observed = []
 
         async def invoke(model, *args, **kwargs):
@@ -36,6 +39,7 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(usage_metadata=None)
 
         async def summarize(_, batch, model, limit, directive):
+            calls.append((model.model_config.model_name, model.admission_options))
             await model.invoke(messages=batch)
             return "OK"
 
@@ -46,6 +50,8 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
                 await compact_history(request, "deepseek-flash", "https://example.org", "fixture", capacity=16384)
             request.layout = None
             await compact_history(request, "deepseek-flash", "https://example.org", "fixture", capacity=16384)
+        self.assertEqual(calls, [("deepseek-flash", {})] * 3 +
+                         [("deepseek-v4-flash", {"auxiliary": "compaction_fallback"})])
         self.assertEqual(observed, [{"type": "enabled"}, {"type": "disabled"}, None, {"type": "disabled"}])
 
     async def test_split_unicode_resume_and_invalidation(self):

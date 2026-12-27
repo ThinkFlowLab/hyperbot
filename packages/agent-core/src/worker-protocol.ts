@@ -37,7 +37,7 @@ export type AgentHostRequest =
   | { operation: "record"; event: AgentHostEvent }
   | { operation: "pause"; event: Extract<AgentHostEvent, { event_type: "execution.paused" }>; tools: WorkerToolCall[] }
   | { operation: "read"; executionId: string }
-  | { operation: "admit"; modelCallId: string; auxiliary?: "reply_opening" | "room_routing" | null }
+  | { operation: "admit"; modelCallId: string; auxiliary?: "reply_opening" | "room_routing" | "compaction_fallback" | null }
   | { operation: "report"; modelCallId: string; usage:
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }

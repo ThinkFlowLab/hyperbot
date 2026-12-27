@@ -607,6 +607,37 @@ For example, a 1,048,576-token DeepSeek Flash route targets 727,040 estimated to
 
 To reserve up to four recent exchanges before summarizing older history, register `nativeHistoryPlugin(undefined, { minimumRecentTurns: 4 })`. The setting accepts integers from 1 through 4 and defaults to 2. It applies within the available history budget. When reserving the maximum digest would displace a requested turn, the native policy tries a smaller digest allowance, reserving up to 1 KiB plus framing for it. If space is still tight, it favors the newest complete exchange. The final digest and exact turns must fit together. Changing it starts a separate checkpoint version. During a run, the Worker also tries to shorten oversized read results before rollover, starting with older batches.
 
+### Optional auxiliary models
+
+An operator can add `auxiliaryModelsPlugin` to a trusted profile extension.
+Each configured ID must appear in `agentServices.models` at startup.
+Missing IDs or an unavailable catalog leave the original route unchanged.
+Restart the profile to apply catalog changes.
+
+```ts
+import { auxiliaryModelsPlugin } from "@hyperbot/execution";
+
+export default {
+  apiVersion: 1, id: "helper-routes", version: "1",
+  plugins: [auxiliaryModelsPlugin({
+    replyOpening: "fast",
+    roomRouting: "fast",
+    memoryExtraction: "fast",
+    compactionFallback: "fast",
+  })],
+};
+```
+
+Choose a model that supports the helper's workload and replace `fast` with
+its catalog ID. Memory extraction and revision review share a route.
+Prefix-aligned summaries keep their original model and reasoning mode.
+Only unaligned or rolling summaries use the fallback. The host applies usage
+limits and records the selected model for each admission. Hosted executions
+keep their original provider and credentials. An inference failure follows
+the helper's normal failure path without a second, unmetered request.
+
+### Dedicated summary model
+
 The default summarizer uses the conversation model. For private chats with a known main window, an extension can choose a larger summary model from the same Worker's catalog. For example, install this extension in a profile whose Worker lists `deepseek-v4-pro`.
 
 ```js

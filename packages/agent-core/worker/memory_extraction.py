@@ -237,6 +237,9 @@ def selected_aliases(request, result, selected):
 async def extract_preferences(request, model_name: str, api_base: str, api_key: str) -> tuple[list[int], list[list[str]], int | None]:
     started = asyncio.get_running_loop().time()
     connection = request.usageHost.modelConnection if request.usageHost else None
+    helpers = getattr(request.usageHost, "auxiliaryModels", None)
+    if helpers and helpers.memoryExtraction and not connection:
+        model_name = helpers.memoryExtraction
     # The Worker deadline is 25s. Bound transport waits inside the metered
     # invocation so a stalled first request can report usage and release the connection.
     client_config = ModelClientConfig(client_id="hyperbot-bot-memory", client_provider="OpenAI", timeout=11,
@@ -418,6 +421,9 @@ async def review_preference(request, model_name: str, api_base: str, api_key: st
     from openjiuwen.core.memory.manage.update.mem_update_checker import MemUpdateChecker, MemoryStatus
 
     connection = request.usageHost.modelConnection if request.usageHost else None
+    helpers = getattr(request.usageHost, "auxiliaryModels", None)
+    if helpers and helpers.memoryExtraction and not connection:
+        model_name = helpers.memoryExtraction
     client_config = ModelClientConfig(client_id="hyperbot-bot-memory-review", client_provider="OpenAI",
                                       api_key=connection.apiKey if connection else api_key,
                                       api_base=connection.baseUrl if connection else api_base, verify_ssl=True)

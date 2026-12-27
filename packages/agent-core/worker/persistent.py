@@ -722,6 +722,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
     )
     async with host_client(grant) as http:
         host = HostPorts(http, grant.url, spec)
+        host.auxiliary_models = grant.auxiliaryModels if not grant.modelConnection else None
         window = HostWindowStore(host, request.runId)
         group = HostGroupChat(host, grant.groupId) if grant.groupId else None
         results = {}

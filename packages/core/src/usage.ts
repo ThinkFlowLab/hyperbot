@@ -3,6 +3,7 @@ import { pluginService } from "@hyperbot/runtime";
 
 /** Private callback capability bound to a run or memory job by the host. */
 export interface ModelBudgetGrant {
+  auxiliaryModels?: import("@hyperbot/contracts").AuxiliaryModels;
   url: string;
   token: string;
   modelConnection?: { baseUrl: string; apiKey: string };

@@ -78,6 +78,17 @@
             }
           ],
           "default": null
+        },
+        "auxiliaryModels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AuxiliaryModels"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -294,6 +305,65 @@
         "offset"
       ],
       "title": "AttachmentReadRequest",
+      "type": "object"
+    },
+    "AuxiliaryModels": {
+      "additionalProperties": false,
+      "properties": {
+        "replyOpening": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replyopening"
+        },
+        "roomRouting": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roomrouting"
+        },
+        "memoryExtraction": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Memoryextraction"
+        },
+        "compactionFallback": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compactionfallback"
+        }
+      },
+      "title": "AuxiliaryModels",
       "type": "object"
     },
     "Bot": {
@@ -986,7 +1056,8 @@
             {
               "enum": [
                 "reply_opening",
-                "room_routing"
+                "room_routing",
+                "compaction_fallback"
               ],
               "type": "string"
             },
@@ -3521,6 +3592,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/HostModelConnection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "auxiliaryModels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AuxiliaryModels"
             },
             {
               "type": "null"

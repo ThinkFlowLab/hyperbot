@@ -750,7 +750,15 @@ export interface RunContext {
   memoryRecall?: MemoryRecall;
 }
 
+export interface AuxiliaryModels {
+  replyOpening?: string;
+  roomRouting?: string;
+  memoryExtraction?: string;
+  compactionFallback?: string;
+}
+
 export interface AgentHostGrant {
+  auxiliaryModels?: AuxiliaryModels;
   url: string;
   token: string;
   executionId: string;

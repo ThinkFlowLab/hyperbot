@@ -10,7 +10,7 @@ import { localAdmin } from "../packages/persistence/dist/access.js";
 import { usageProfile } from "./support/usage.mjs";
 import { writeProfile } from "./support/profiles.mjs";
 
-async function setup(t, count, respond, { route = "small", dedicated, output, cap } = {}) {
+async function setup(t, count, respond, { route = "small", dedicated, output, cap, auxiliary } = {}) {
   let chat, bot, database;
   const helpers = [], main = [];
   const stack = await nativeProduct(t, body => {
@@ -38,6 +38,12 @@ async function setup(t, count, respond, { route = "small", dedicated, output, ca
         }
       } finally { store.close(); }
       if (cap) return { HYPERBOT_PROFILE: await usageProfile(options.directory, { server: [{ period: "attempt", calls: cap }] }) };
+      if (auxiliary) {
+        const path = join(options.directory, "auxiliary.mjs");
+        await writeFile(path, `import { auxiliaryModelsPlugin } from ${JSON.stringify(new URL("../packages/execution/dist/index.js", import.meta.url).href)};
+          export default {apiVersion:1,id:"helper",version:"1",plugins:[auxiliaryModelsPlugin(${JSON.stringify(auxiliary)})]};`);
+        return { HYPERBOT_PROFILE: await writeProfile(options.directory, [path], [], "minimal") };
+      }
       if (!dedicated) return { HYPERBOT_PROFILE: "minimal" };
       const path = join(options.directory, "summary.mjs");
       await writeFile(path, `import { nativeHistoryPlugin } from ${JSON.stringify(new URL("../packages/agent-core/dist/index.js", import.meta.url).href)};
@@ -58,6 +64,19 @@ async function setup(t, count, respond, { route = "small", dedicated, output, ca
 }
 
 const keep = text => answer(text.includes("Q89") ? "Project code Q89" : "Missing");
+
+test("rolling summaries use a validated helper route and bill the actual model", { timeout: 35000 }, async t => {
+  for (const id of ["deepseek-flash", "not-in-catalog"]) {
+    const { helpers, main, send, query } = await setup(t, 12, keep, { auxiliary: { compactionFallback: id } });
+    await send();
+    assert(helpers.length > 0);
+    const expected = id === "deepseek-flash" ? id : "small";
+    assert.deepEqual([...new Set(helpers.map(h => h.model))], [expected]);
+    assert.equal(main.at(-1).model, "small");
+    assert.equal(query(`SELECT count(*) AS n FROM agent_model_calls WHERE purpose='context_compaction'
+      AND model_id='${expected}' AND usage IS NOT NULL`).n, helpers.length);
+  }
+});
 
 test("8K reasoning checkpoints retry a truncated batch without losing the source or advancing the cursor", { timeout: 35000 }, async t => {
   const { helpers, main, send, query } = await setup(t, 10, (text, i, cap) =>

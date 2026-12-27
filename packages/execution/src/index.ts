@@ -35,6 +35,6 @@ export { builtinToolPlugins, createRunTools, executionToolServices, toolsFromPlu
 
 export { runHooksFromPlugins } from "./run-hooks.js";
 export { idleMemoryCapturePlugin, createMemoryCaptureRunner, memoryCaptureRunnerPlugin, retainedMemoryCapturePlugin, type MemoryCaptureRunner } from "./memory-capture.js";
-export { agentStateChannelPlugin, createAgentStateChannel, type AgentStateChannelFactory } from "./agent-channel.js";
+export { auxiliaryModelsPlugin, agentStateChannelPlugin, createAgentStateChannel, type AgentStateChannelFactory } from "./agent-channel.js";
 
 export { approvalReviewer } from "./approval-review.js";

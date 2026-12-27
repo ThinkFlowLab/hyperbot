@@ -209,7 +209,8 @@ async def room_choice(snapshot, model, host, speaker):
         "new_message": {"from": snapshot["source"]["authorName"], "text": message["text"]},
     }
     try:
-        route = model.model_request_config.model_name
+        helpers = getattr(host, "auxiliary_models", None)
+        route = (helpers and helpers.roomRouting) or model.model_request_config.model_name
         judge = MeteredModel(model.model_client_config, fast_model_config(route, max_tokens=192, temperature=0), host,
                              admission_options={"auxiliary": "room_routing"})
         async with timeout(4):
