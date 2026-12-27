@@ -476,6 +476,41 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         for flags in (dict(prior_search=True), dict(prior_coordination=True), dict(prior_search=True, prior_coordination=True)):
             self.assertIn(runtime.agent_inputs(request, True, prior_dialogue=True, **flags)[0], prompts)
 
+    def test_automatic_owner_gets_a_single_turn_policy_and_prior_checkpoint(self):
+        from types import SimpleNamespace
+        import hashlib
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Evaluate alternatives.",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name="search_sessions", version="1", effect="read", description="search", parameters={}),
+                   dict(name="delegate", version="1", effect="handoff", description="assign",
+                        parameters=dict(properties=dict(role={}, project={}, bot_id=dict(enum=["new"]))))])
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        system, query = runtime.agent_inputs(request, True)
+        self.assertEqual(query, request.input)
+        policy, turn = system.split("## Current Turn")
+        self.assertIn("Do not search other sessions", policy)
+        self.assertNotIn("Answer self-contained requests", system)
+        self.assertNotIn("If invited", system)
+        self.assertEqual(turn.count("You coordinate a persistent team"), 1)
+        self.assertIn("delegate", turn)
+        self.assertNotIn("send_bot_message", turn)
+        self.assertNotIn("read_bot_reply", turn)
+        private = request.model_copy(update={"tools": request.tools + [
+            SimpleNamespace(name="send_bot_message"), SimpleNamespace(name="read_bot_reply")],
+            "runHooks": SimpleNamespace(deniedTools=["send_bot_message"])})
+        allowed = runtime.agent_inputs(private, True)[0].split("## Current Turn")[1]
+        self.assertIn("read_bot_reply", allowed)
+        self.assertNotIn("send_bot_message", allowed)
+        disabled = request.model_copy(update={"runHooks": SimpleNamespace(deniedTools=["delegate"])})
+        for other in (runtime.agent_inputs(disabled, True)[0], runtime.agent_inputs(request, False)[0]):
+            self.assertNotIn("You coordinate a persistent team", other)
+            self.assertIn("Answer self-contained requests", other)
+        grant = SimpleNamespace(groupId="group", modelConnection=None)
+        legacy = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        # Published system prompt from before coordinator ownership was isolated.
+        self.assertEqual(hashlib.sha256(legacy.system_prompt.encode()).hexdigest(),
+                         "f918719cc8659f21ef7168914239ca44dfe2abde2f73e20b7b18c360589ff42d")
+
     def test_missing_note_lookup_states_that_no_notes_are_saved(self):
         from types import SimpleNamespace
         tool = lambda name: dict(name=name, version="1", effect="read", description="search", parameters={})

@@ -84,6 +84,9 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     const first = answers[before];
     assert.ok(first.tools.includes("delegate"));
     assert.equal(first.system.split("You coordinate a persistent team").length, 2);
+    assert.ok(first.system.indexOf("You coordinate a persistent team") > first.system.indexOf("## Current Turn"));
+    assert.ok(!first.system.includes("Answer self-contained requests"));
+    assert.ok(!first.system.includes("If invited"));
     const starting = first.roster.includes("No teammate yet");
     assert.equal(first.system.includes("No specialist is registered for this turn"), starting);
     if (starting) {

@@ -410,6 +410,12 @@ assignment. For an automatic handoff, an empty string in the optional
 invalid. Only an accepted handoff commits a new Bot. Managed roles
 belong to one owner and Home and can be reused across groups. Each group retains its own history.
 
+An automatic coordinator decides who owns the current request in the same model
+turn that can call `delegate`. Having all the facts limits history search and
+does not assign the work to Home. The coordinator can answer simple questions
+directly and respects requests to work alone. More complex work can go to a
+teammate even on an empty roster. Only a committed child proves delegation.
+
 In an automatic team, an address in a message cannot schedule another
 speaker. Home must use `delegate`. Omitting `artifact_ids` in an automatic
 delegation passes no files. The host checks each explicitly selected file
