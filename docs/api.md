@@ -372,6 +372,17 @@ to reconcile execution before reporting a result. Tool arguments are available t
 
 Set `steerIfActive: true` on an eligible text dispatch to adjust the active task. Omit it or use `false` for a new turn. Runs for the same Bot and conversation queue in order. To withdraw a queued task safely, send `onlyIfQueued: true` and `expectedAttempt` to `POST /v1/runs/:id/cancel`. If work has started, the endpoint returns the current run unchanged.
 
+## Native skill discovery
+
+Use `client.listBotSkills(botId, { conversationId })` or pass `{ groupId }` for a group.
+`GET /v1/bots/:id/skills` requires exactly one of those query parameters.
+The caller must own the Bot and have access to the selected chat. For a group,
+both the caller and the Bot must be current members. The response lists the
+name, description and opaque revision of each discoverable native skill.
+Explicit-only skills, instructions and resource paths stay private. Discovery
+does not start a run or confer permission. The runtime checks grants again
+when the Bot reads a skill.
+
 ## Groups and handoffs
 
 When capabilities include `automatic-teams`, a human owner with bots and groups scopes
