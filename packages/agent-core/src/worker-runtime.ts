@@ -48,6 +48,9 @@ function readWindow(headers: Headers, id: string | null) {
 
 export class WorkerRuntime implements AgentCoreRuntime {
   readonly usesPersistentAgent = true;
+  private readonly sizing = new Map<string, {
+    promise: Promise<ReturnType<typeof readWindow>>; controller: AbortController; readers: number;
+  }>();
   private workerModel?: { window?: ReturnType<typeof readWindow>; workerId: string; protocol: number; agentCore?: string; toolCatalog?: 1; acceptsImages?: boolean; model?: BotModel };
 
   constructor(private baseUrl: URL, private token: string, private streamIdleMs = Math.max(95_000, controlBudgetMs() + 2_000)) {}
@@ -99,6 +102,36 @@ export class WorkerRuntime implements AgentCoreRuntime {
   async contextLimits(model: BotModel, signal: AbortSignal, resolveCatalog = false) {
     const current = this.workerModel;
     if (!resolveCatalog && current?.model?.id === model.id) return current.window;
+    if (!resolveCatalog) return this.readLimits(model, signal, false, current?.workerId);
+
+    // Share only overlapping catalog lookups on this runtime. Neither a
+    // completed result nor an abandoned request can affect the next turn.
+    signal.throwIfAborted();
+    const key = JSON.stringify([current?.workerId, model.id]);
+    let probe = this.sizing.get(key);
+    if (!probe) {
+      const controller = new AbortController();
+      const promise = this.readLimits(model, controller.signal, true, current?.workerId);
+      probe = { promise, controller, readers: 0 };
+      this.sizing.set(key, probe);
+    }
+    const active = probe;
+    active.readers++;
+    const stopped = Promise.withResolvers<never>();
+    const cancel = () => stopped.reject(signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await Promise.race([active.promise, stopped.promise]);
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      if (--active.readers === 0) {
+        this.sizing.delete(key);
+        if (signal.aborted) active.controller.abort();
+      }
+    }
+  }
+
+  private async readLimits(model: BotModel, signal: AbortSignal, resolveCatalog: boolean, workerId?: string) {
     // Private conversations resolve their route before sizing history.
     // Standalone and hosted runs must not initiate provider discovery.
     try {
@@ -108,7 +141,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
         signal: AbortSignal.any([signal, AbortSignal.timeout(resolveCatalog ? 4200 : 1200)]), redirect: "error",
       });
       const state: unknown = await response.json();
-      if (response.ok && isWorkerMessage("HealthReply", state) && (!current || current.workerId === state.workerId)) {
+      if (response.ok && isWorkerMessage("HealthReply", state) && (!workerId || workerId === state.workerId)) {
         return readWindow(response.headers, model.id);
       }
     } catch { signal.throwIfAborted(); }
