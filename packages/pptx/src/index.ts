@@ -18,7 +18,7 @@ const definition = {
   name: toolName,
   version: "3",
   effect: "write",
-  description: "Create an editable PowerPoint (.pptx) file and attach it to the current task for download after user approval. Pass a cover title, one filename and structured content slides. The cover is added automatically. Use one clear conclusion per slide, concise plain text and a mix of layouts. Use metrics for data with a common scale, steps for a sequence, comparison for two alternatives, and bullets for other material. Put source URLs in speaker notes. Wait for the tool result before telling the user the file is ready.",
+  description: "Create an editable PowerPoint (.pptx) file and attach it to the current task for download after user approval. The title and subtitle appear together on the first slide. For just a title and body, put the exact body in subtitle and pass slides=[] with no extra headings. Otherwise supply additional structured slides. Use one clear conclusion per slide, concise plain text and a mix of layouts. Use metrics for data with a common scale, steps for a sequence, comparison for two alternatives, and bullets for other material. Put source URLs in speaker notes. Wait for the tool result before telling the user the file is ready.",
   parameters: {
     type: "object", additionalProperties: false, required: ["filename", "title", "slides"],
     properties: {
@@ -26,7 +26,8 @@ const definition = {
       title: { type: "string", minLength: 1, maxLength: 72 },
       subtitle: { type: "string", minLength: 1, maxLength: 100 },
       slides: {
-        type: "array", minItems: 1, maxItems: 15,
+        type: "array", minItems: 0, maxItems: 15,
+        description: "Additional slides after the first page. An empty list requires a nonempty subtitle on the first page.",
         items: {
           type: "object", additionalProperties: false, required: ["title", "points"],
           properties: {
@@ -229,6 +230,9 @@ export function pptxPlugin({ renderer }: { renderer?: PptxRenderer } = {}): Hype
           signal.throwIfAborted();
           const deck = input as Deck;
           const name = deck.filename.trim();
+          if (!deck.slides.length && !deck.subtitle?.trim()) {
+            throw new ToolNotDispatched("Include the body in subtitle for a single page or provide content slides.");
+          }
           if (!/^[^/\\\x00-\x1f\x7f]+\.pptx$/i.test(name) || !deck.title.trim()
             || deck.slides.some(({ title, points }) => !title.trim() || points.some(p => !p.heading.trim() || !p.text.trim()))) {
             throw new ToolNotDispatched("Use a plain .pptx filename and nonempty slide titles, headings and text.");
@@ -266,7 +270,7 @@ export function pptxPlugin({ renderer }: { renderer?: PptxRenderer } = {}): Hype
               throw new ToolNotDispatched("The deck was generated but the configured render check failed. No file was attached. Report the render failure. Do not retry with a test deck.");
             }
           }
-          return { content: `Created ${name} with ${slideCount} editable slides. Layout bounds and estimated text fit passed.`
+          return { content: `Created ${name} with ${slideCount} editable ${slideCount === 1 ? "slide" : "slides"}. Layout bounds and estimated text fit passed.`
               + (renderer ? " All slides rendered successfully." : "") + " The file is attached to this task.",
             artifact: { name, mediaType: "application/octet-stream", bytes } };
         },

@@ -5,7 +5,7 @@ description: Plan, design, validate and deliver an editable PowerPoint deck.
 
 # Make an editable presentation
 
-Use the requested language. Infer the audience and length from the task and available context. Ask only when a missing choice materially changes the result. For a short technical introduction, a cover and four to six focused content slides are usually enough.
+Use the requested language. Infer the audience and length from the task and available context. Respect an exact slide count. For a title and one line of body text on the first page, pass the body unchanged as subtitle and slides=[] to generate only that page. Add no headings, labels or extra pages. Ask only when a missing choice materially changes the result. For a short technical introduction, a cover and four to six focused content slides are usually enough.
 
 1. Start with the audience's question. Give the deck a clear point of view, then progress through the problem, how the idea works, an example or evidence, and a concrete takeaway. Prefer claim-style slide titles.
 2. Use attached and quoted material first. For an unfamiliar proper noun with too little context, look up a primary source if search is available. Cite source URLs and qualifications in speaker notes. Avoid unsupported performance numbers or placeholder text.

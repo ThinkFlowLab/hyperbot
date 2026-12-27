@@ -95,6 +95,44 @@ with ZipFile(BytesIO(sys.stdin.buffer.read())) as pptx:
   assert.equal(check.status, 0, check.stderr);
 });
 
+test("a single editable title and body needs no additional slide or heading", async () => {
+  let provider;
+  const checks = [];
+  await pptxPlugin({ renderer: { async check(bytes, slides) { checks.push({ bytes, slides }); } } }).activate({
+    require() { return {}; },
+    contribute(service, value) { if (service === toolServices.registered) provider = value; },
+  });
+  const [tool] = provider.definitions();
+  const context = { signal: AbortSignal.timeout(5_000) };
+  const page = { filename: "Announcement.pptx", title: "開放日 & Office hours", slides: [] };
+  for (const subtitle of [undefined, "", "   "]) {
+    await assert.rejects(provider.execute(tool.name, { ...page, subtitle }, context), ToolNotDispatched);
+  }
+  assert.equal(checks.length, 0);
+  assert.equal(tool.parameters.properties.slides.minItems, 0);
+  assert.ok(tool.parameters.required.includes("slides"));
+  assert.equal(tool.effect, "write");
+  const subtitle = "North wing · A*B < C";
+  const { artifact, content } = await provider.execute(tool.name, { ...page, subtitle }, context);
+  assert.deepEqual(checks, [{ bytes: artifact.bytes, slides: 1 }]);
+  assert.ok(content.includes("1 editable slide."));
+  const result = spawnSync(process.env.HYPERBOT_TEST_PYTHON || "python3", ["-c", `
+from io import BytesIO
+from zipfile import ZipFile
+from xml.etree import ElementTree
+import json, sys
+with ZipFile(BytesIO(sys.stdin.buffer.read())) as pptx:
+    assert pptx.testzip() is None
+    slides = [p for p in pptx.namelist() if p.startswith("ppt/slides/slide") and p.endswith(".xml")]
+    assert slides == ["ppt/slides/slide1.xml"]
+    root = ElementTree.fromstring(pptx.read(slides[0]))
+    print(json.dumps([n.text for n in root.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}t")]))
+`], { input: artifact.bytes, encoding: "utf8" });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [page.title, subtitle]);
+});
+
 test("decimal chart scales fit without rewriting the approved points and render failure precedes publication", async t => {
   const input = {
     filename: "example.pptx", title: "Illustrative output",
