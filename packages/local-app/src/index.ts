@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { ActionSubmission, ComputerInput, ComputerTakeoverTarget, MemberKind } from "@hyperbot/contracts";
@@ -187,44 +188,80 @@ export function openLocalApp(options: LocalAppOptions, cookie: string) {
   return { app };
 }
 
-type CachedAsset = { mtimeMs: number; size: number; etag: string; raw: Buffer; gzipped?: Buffer };
+type CachedAsset = { mtimeMs: number; size: number; etag: string; raw: Buffer; gzipped?: Buffer; br?: Buffer };
 const compressibleAsset = /^(?:text\/|application\/(?:javascript|json)|image\/svg\+xml)/i;
+const gzipAsync = promisify(gzip);
 
-function mountCachedAsset(app: FastifyInstance, path: string, file: URL, type: string, transform?: (data: Buffer) => Buffer) {
+async function variant(directory: URL, name: string) {
+  try {
+    return await readFile(new URL(name, directory));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+async function encodeAsset(raw: Buffer, type: string, directory?: URL) {
+  const digest = createHash("sha256").update(raw).digest("base64url");
+  // A weak validator covers every encoding of the same source bytes.
+  const etag = `W/"${digest}"`;
+  if (!compressibleAsset.test(type) || raw.length <= 512) return { raw, etag };
+  // Content keys prevent stale sidecars after an edit or an incremental build.
+  const [br, gz] = directory
+    ? await Promise.all([variant(directory, digest + ".br"), variant(directory, digest + ".gz")])
+    : [];
+  return { raw, etag, br, gzipped: gz ?? await gzipAsync(raw) };
+}
+
+function encoding(header: string, asset: CachedAsset) {
+  const weights = new Map<string, number>();
+  for (const token of header.split(",")) {
+    const match = /^\s*(br|gzip|identity|\*)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(token);
+    if (match) weights.set(match[1].toLowerCase(), Number(match[2] ?? 1));
+  }
+  const wildcard = weights.get("*");
+  const br = asset.br ? weights.get("br") ?? wildcard ?? 0 : 0;
+  const gzip = asset.gzipped ? weights.get("gzip") ?? wildcard ?? 0 : 0;
+  const identity = weights.get("identity") ?? (wildcard === 0 ? 0 : undefined);
+  if (Math.max(br, gzip) > 0 && Math.max(br, gzip) >= (identity ?? 0)) return br >= gzip ? "br" : "gzip";
+  return identity === 0 ? undefined : "identity";
+}
+
+function mountCachedAsset(app: FastifyInstance, path: string, file: URL, type: string, directory?: URL,
+  transform?: (data: Buffer) => Buffer) {
   let cached: CachedAsset | undefined;
   app.get(path, async (request, reply) => {
-    const info = await stat(file);
-    if (!cached || cached.mtimeMs !== info.mtimeMs || cached.size !== info.size) {
+    const { mtimeMs, size } = await stat(file);
+    if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
       const raw = transform ? transform(await readFile(file)) : await readFile(file);
-      const etag = `"${createHash("sha256").update(raw).digest("base64url").slice(0, 22)}"`;
-      const gzipped = compressibleAsset.test(type) && raw.byteLength > 512 ? gzipSync(raw, { level: 6 }) : undefined;
-      cached = { mtimeMs: info.mtimeMs, size: info.size, etag, raw, gzipped };
+      cached = { mtimeMs, size, ...await encodeAsset(raw, type, transform ? undefined : directory) };
     }
-    reply.header("Cache-Control", "no-cache").header("ETag", cached.etag);
-    if (cached.gzipped) reply.header("Vary", "Accept-Encoding");
+    const asset = cached;
+    reply.header("Cache-Control", "no-cache").header("Vary", "Accept-Encoding");
+    const selected = encoding(String(request.headers["accept-encoding"] ?? ""), asset);
+    if (!selected) return reply.code(406).send();
+    reply.header("ETag", asset.etag);
     const ifNoneMatch = request.headers["if-none-match"];
-    if (typeof ifNoneMatch === "string" && ifNoneMatch.split(",").some((tag) => tag.trim() === cached!.etag)) {
+    if (typeof ifNoneMatch === "string" && ifNoneMatch.split(",").some(tag =>
+      tag.trim() === "*" || tag.trim().replace(/^W\//, "") === asset.etag.slice(2))) {
       return reply.code(304).send();
     }
-    if (cached.gzipped && /\bgzip\b/i.test(String(request.headers["accept-encoding"] ?? ""))) {
-      return reply.header("Content-Encoding", "gzip").type(type).send(cached.gzipped);
-    }
-    return reply.type(type).send(cached.raw);
+    if (selected === "identity") return reply.type(type).send(asset.raw);
+    return reply.header("Content-Encoding", selected).type(type).send(selected === "br" ? asset.br : asset.gzipped);
   });
 }
 
-export function mountAssets(app: FastifyInstance, assets: Record<string, [URL, string]>) {
+export function mountAssets(app: FastifyInstance, assets: Record<string, [URL, string]>, directory?: URL) {
   for (const [path, [file, type]] of Object.entries(assets)) {
     const transform = type.startsWith("text/html")
       ? (data: Buffer) => Buffer.from(data.toString("utf8").replace("<!-- shared-imports -->", `<script type="importmap">${imports}</script>`), "utf8")
       : undefined;
-    mountCachedAsset(app, path, file, type, transform);
+    mountCachedAsset(app, path, file, type, directory, transform);
   }
   const contracts = new URL(import.meta.resolve("@hyperbot/contracts"));
-  mountCachedAsset(app, "/shared/contracts.js", contracts, "text/javascript; charset=utf-8");
+  mountCachedAsset(app, "/shared/contracts.js", contracts, "text/javascript; charset=utf-8", directory);
   for (const name of ["view", "desktop", "actions"]) {
     const file = new URL(`./ui/${name}.js`, import.meta.url);
-    mountCachedAsset(app, `/shared/${name}.js`, file, "text/javascript; charset=utf-8");
+    mountCachedAsset(app, `/shared/${name}.js`, file, "text/javascript; charset=utf-8", directory);
   }
 }
 

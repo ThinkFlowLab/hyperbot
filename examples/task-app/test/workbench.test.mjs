@@ -627,3 +627,16 @@ test("task workbench and chat continue the same authorized Agent Core run across
   await page.screenshot({ path: join(output, "mobile-result.png"), fullPage: true });
   assert.deepEqual(errors, [], worker.diagnostics());
 });
+
+test("Workbench serves precompressed scripts and styles with the same decoded bytes", async t => {
+  const app = createTaskApp({ baseUrl: "http://127.0.0.1:1", credential: "fixture", accessKey: "test" });
+  t.after(() => app.close());
+  const base = await app.listen({ port: 0, host: "127.0.0.1" });
+  for (const route of ["/tasks.js", "/tasks.css"]) {
+    const raw = await fetch(base + route, { headers: { "accept-encoding": "identity" } });
+    const br = await fetch(base + route, { headers: { "accept-encoding": "br" } });
+    assert.equal(br.status, 200);
+    assert.equal(br.headers.get("content-encoding"), "br");
+    assert.equal(await br.text(), await raw.text());
+  }
+});
