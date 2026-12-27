@@ -141,6 +141,8 @@ export function readConnectorPolicy(input: string): ConnectorPolicy {
   return policy;
 }
 
+const groupGitHubProposals = new Set(["GITHUB_NATIVE_CREATE_ISSUE", "GITHUB_NATIVE_CREATE_ISSUE_COMMENT"]);
+
 export class ComposioProvider implements ConnectorGateway {
   private readonly native: ReadonlyMap<string, NativeGitHub | GitHubDevice>;
   private readonly transportIdentity: readonly string[] | undefined;
@@ -268,6 +270,16 @@ export class ComposioProvider implements ConnectorGateway {
     if (this.canSearchGmail(scope) && !this.connected(scope, "gmail")) tools.unshift({
       definition: { ...gmailLookup, version: this.executionVersion(gmailLookup.version) }, binding: gmailSearchTool,
     });
+    // A group can propose a write for the initiating user. Never expose their
+    // private reads, account inventory, other connected apps or unattended actions.
+    if (scope.groupId) {
+      const link = this.connected(scope, "github_native");
+      if (link) for (const definition of this.deviceLogin?.definitions ?? []) {
+        if (definition.effect !== "write" || !groupGitHubProposals.has(definition.name) || link.manual.has(definition.name)) continue;
+        tools.push({ binding: link.binding, definition: { ...definition, version: this.executionVersion(definition.version) } });
+      }
+      return tools;
+    }
     if ((!this.discovery && !this.native.size) || scope.hostExecution || !this.canRequestConnector(scope)) return tools;
     const active = this.store.connections.list(scope.userId).filter(a => a.status === "active");
     for (const toolkit of new Set(active.map(a => a.toolkit))) {
@@ -292,12 +304,18 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   private connected(scope: ToolScope, toolkit: string, active?: { toolkit: string; id: string }[]) {
-    if (scope.hostExecution || !this.canRequestConnector(scope)) return;
+    if (scope.hostExecution) return;
+    if (scope.groupId) {
+      if (toolkit !== "github_native" || !this.deviceLogin || scope.triggerSource || !this.store.access.isHuman(scope.userId)
+        || !this.store.ownsBot(scope.botId, scope.userId) || !this.store.access.canUse(scope, "connections")
+        || !this.store.groups.hasMember(scope.groupId, "user", scope.userId)
+        || !this.store.groups.hasMember(scope.groupId, "bot", scope.botId)) return;
+    } else if (!this.canRequestConnector(scope)) return;
     const id = this.automaticAccount(toolkit, active ?? this.store.connections.list(scope.userId).filter(a => a.status === "active"));
     const account = id && this.store.connections.account(id);
     if (!account || account.userId !== scope.userId || account.status !== "active") return;
     return { account, binding: "connected:" + account.id,
-      manual: this.store.connections.privateToolHistory(account.id, scope.botId),
+      manual: this.store.connections.toolGrantHistory(account.id, scope.botId, scope.groupId),
       superseded: toolkit === "github" ? this.supersededLegacyReads(account, scope.botId) : new Set<string>() };
   }
 
@@ -393,6 +411,7 @@ export class ComposioProvider implements ConnectorGateway {
   validateWrite(tool: BoundTool, input: Readonly<Record<string, unknown>>, scope: ToolScope) {
     if (!tool.binding.startsWith("connected:")) return true;
     const toolkit = this.store.connections.account(tool.binding.slice("connected:".length))?.toolkit;
+    if (scope.groupId && (toolkit !== "github_native" || !groupGitHubProposals.has(tool.definition.name))) return false;
     if (toolkit === "github_native") {
       const link = this.connected(scope, toolkit);
       const name = tool.definition.name;
@@ -430,7 +449,10 @@ export class ComposioProvider implements ConnectorGateway {
     const load = () => {
       const scope = this.store.toolScope(context.runId);
       if (!scope || scope.userId !== context.userId || scope.appId !== context.appId || scope.botId !== context.botId
-        || scope.conversationId !== context.conversationId || !this.canRequestConnector(context)) return;
+        || scope.conversationId !== context.conversationId || scope.groupId !== context.groupId) return;
+      if (scope.groupId) {
+        if (toolkit !== "github_native" || !direct || direct.effect !== "write" || !groupGitHubProposals.has(direct.name)) return;
+      } else if (!this.canRequestConnector(context)) return;
       const link = this.connected(scope, toolkit);
       return link && link.binding === tool.binding && (!link.manual.has(slug)
         || (!!direct && link.superseded.has(slug))) ? link : undefined;

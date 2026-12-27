@@ -58,6 +58,10 @@ if (args[0] === "auth") {
   } else if (path === "/repos/acme/hidden" || path === "/repos/acme/restricted") {
     console.error("gh: ${secret} (HTTP " + (path.endsWith("hidden") ? 404 : 403) + ")");
     process.exitCode = 1;
+  } else if (path === "/repos/acme/private/issues" || path === "/repos/acme/private/issues/7/comments") {
+    assert.deepEqual(args.slice(4, 7), ["POST", "--input", "-"]);
+    fs.writeFileSync(${JSON.stringify(log)} + ".issue", JSON.stringify({path, payload: JSON.parse(fs.readFileSync(0))}));
+    console.log('{"number":7,"id":23,"html_url":"https://github.com/acme/private/issues/7"}');
   } else {
     assert.equal(path, "/repos/acme/private/pulls/4/merge");
     assert.deepEqual(args.slice(4, 7), ["PUT", "--input", "-"]);
@@ -106,7 +110,7 @@ if (args[0] === "auth") {
   await assert.rejects(client.connectToolkit(toolkit), { status: 409 });
   await writeFile(ready, "");
   let status;
-  const signal = AbortSignal.timeout(15000);
+  const signal = AbortSignal.timeout(30000);
   while ((status = await client.connectionLinkStatus(link.id)).status === "pending") await sleep(25, undefined, { signal });
   assert.equal(status.status, "active");
   const id = status.connectionId;
@@ -115,7 +119,7 @@ if (args[0] === "auth") {
   assert.deepEqual(await other.listConnections(), []);
   assert(!store.connections.credential(id).includes(secret));
   assert.equal((await client.listConnections())[0].automaticTools, true);
-  assert.equal((await client.listConnectionTools(id)).length, 6);
+  assert.equal((await client.listConnectionTools(id)).length, 8);
   const send = () => client.sendMessage(conversation.id, action.name, randomUUID());
   action = { name: "GITHUB_NATIVE_LIST_REPOSITORIES", parameters: {} };
   const output = (await client.waitForRun((await send()).id, undefined, signal)).output;
@@ -130,6 +134,49 @@ if (args[0] === "auth") {
     assert(!response.includes(secret));
     assert.equal(JSON.parse(response).status, status);
     assert.match(JSON.parse(response).error, guidance);
+  }
+  for (const [name, params, endpoint, payload] of [
+    ["GITHUB_NATIVE_CREATE_ISSUE", { title: "Test", body: "details" }, "/issues", { title: "Test", body: "details" }],
+    ["GITHUB_NATIVE_CREATE_ISSUE_COMMENT", { number: 7, body: "follow up" }, "/issues/7/comments", { body: "follow up" }],
+  ]) {
+    action = { name, parameters: { repository, ...params } };
+    // No per-Bot or group grants are needed to propose. A later manual
+    // repository constraint must supersede the default and persist on removal.
+    const scope = { botId: bot.id, groupId: group.id, userId: store.connections.account(id).userId, appId: null, runId: "test" };
+    const offered = (extra = {}) => connector.definitions({ ...scope, ...extra }).filter(x => x.definition.name === name);
+    assert.equal(offered().length, 1);
+    assert.equal(offered()[0].definition.effect, "write");
+    assert.equal(offered({ userId: bob.id }).length, 0);
+    assert.equal(offered({ triggerSource: "schedule" }).length, 0);
+    assert.equal(offered({ groupId: "absent" }).length, 0);
+    assert(!connector.definitions(scope).some(x => x.definition.name === "GITHUB_NATIVE_CREATE_BRANCH"));
+    const proposeIssue = async () => {
+      const turn = await client.postGroupMessage(group.id, { input: "Review", mentionedBotIds: [bot.id] }, randomUUID());
+      const run = turn.runs[0];
+      let proposal;
+      while (!(proposal = (await client.listActions(run.id))[0])) {
+        if ((await client.getRun(run.id)).state === "succeeded") assert.fail("Approval missing");
+        await sleep(25, undefined, { signal });
+      }
+      assert.equal(proposal.kind, "approval");
+      assert.equal(proposal.connectionId, id);
+      return proposal;
+    };
+    const before = await readFile(log + ".issue", "utf8").catch(() => null);
+    const reject = await proposeIssue();
+    await client.resolveAction(reject.id, { decision: "deny" });
+    await client.waitForRun(reject.runId, undefined, signal);
+    const approve = await proposeIssue();
+    assert.equal(await readFile(log + ".issue", "utf8").catch(() => null), before);
+    await client.resolveAction(approve.id, { decision: "approve" });
+    await client.waitForRun(approve.runId, undefined, signal);
+    assert.deepEqual(JSON.parse(await readFile(log + ".issue", "utf8")), { path: "/repos/acme/private" + endpoint, payload });
+    const grant = await client.grantConnection(id, { botId: bot.id, groupId: group.id, tool: name, fixedArguments: { repository } });
+    assert.equal(offered().length, 1);
+    assert.equal(offered()[0].binding, grant.id);
+    assert.equal(offered()[0].definition.parameters.properties.repository.const, repository);
+    store.connections.removeGrant(id, grant.id);
+    assert.equal(offered().length, 0);
   }
   action = { name: "GITHUB_NATIVE_MERGE_PULL_REQUEST", parameters: { repository, number: 4, sha } };
   const propose = async () => {
@@ -305,4 +352,21 @@ if (process.argv[2] === "auth") {
   store.connections.revoke(account.id);
   assert.equal(store.connections.rotateCredential(account.id, last, renewed), false);
   assert.equal(store.connections.credential(account.id), undefined);
+});
+
+test("invalid issue writes never dispatch to GitHub", async () => {
+  let calls = 0;
+  const call = async () => { calls++; };
+  for (const [op, parameters] of [
+    ["CREATE_ISSUE", { title: " ", body: "details" }],
+    ["CREATE_ISSUE", { title: "Issue", body: "body", assignees: ["other"] }],
+    ["CREATE_ISSUE_COMMENT", { number: 0, body: "text" }],
+    ["CREATE_ISSUE_COMMENT", { number: "1/comments", body: "text" }],
+    ["CREATE_ISSUE_COMMENT", { number: 1, body: " " }],
+    ["CREATE_ISSUE_COMMENT", { number: 1, body: "text", repository: "owner/../repo" }],
+  ]) {
+    await assert.rejects(githubOperation("GITHUB_NATIVE_" + op, { repository, ...parameters }, call,
+      AbortSignal.timeout(3000)), /Invalid GitHub arguments/);
+  }
+  assert.equal(calls, 0);
 });
