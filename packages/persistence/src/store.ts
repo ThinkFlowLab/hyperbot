@@ -2202,11 +2202,45 @@ export class Store implements MemoryStore {
     return run ? this.filterInputArtifacts(run, this.tools.inputArtifacts(id)) : [];
   }
 
-  // Reader-only history. Never stage previous uploads as new task inputs for other tools.
+  // Owner approvals do not publish files to a group. Only the same managed
+  // Home can reopen its own approved output, by name, after public reply
+  // delivery. Never attach it to the new turn or offer it to a teammate.
+  private namedHomeFiles(run: RunRecord): Artifact[] {
+    if (!run.groupId || !run.originMessageId || run.parentRunId || run.triggerSource || run.originConnectionId
+        || this.hostExecutionRequest(run.id) || !this.authorized(run)) return [];
+    const team = this.automaticTeam(run.groupId);
+    if (!team || team.ownerId !== run.ownerId || team.homeId !== run.botId) return [];
+    if (this.groups.members(run.groupId).some(member => member.kind === "user" && member.id !== run.ownerId)) return [];
+    const files = this.db.all<{ id: string }>(`
+      SELECT a.id FROM messages source
+      JOIN messages reply ON reply.conversation_id = source.conversation_id AND reply.sequence < source.sequence
+      JOIN runs prior ON prior.id = reply.run_id AND prior.group_id = reply.conversation_id
+      JOIN artifacts a ON a.run_id = prior.id AND a.intermediate = 0
+      JOIN tool_calls call ON call.id = a.id AND call.run_id = prior.id AND call.attempt = prior.execution_attempt
+      JOIN action_requests approval ON approval.id = call.id AND approval.kind = 'approval'
+      WHERE source.id = ? AND source.conversation_id = ? AND source.author_kind = 'user' AND source.source = 'chat'
+        AND source.author_id = ? AND reply.author_kind = 'bot' AND reply.author_id = ? AND reply.source = 'chat'
+        AND prior.bot_id = reply.author_id AND prior.owner_id = source.author_id AND prior.application_id IS ?
+        AND prior.trigger_source IS NULL AND prior.parent_run_id IS NULL AND prior.state = 'succeeded'
+        AND call.status = 'complete' AND approval.status = 'approved' AND approval.resolved_by = source.author_id
+        AND instr(source.text, a.name) > 0
+        AND NOT EXISTS (SELECT 1 FROM run_artifact_inputs active WHERE active.run_id = ? AND active.artifact_id = a.id)
+      ORDER BY (reply.id IS source.reply_to_id) DESC, reply.sequence DESC, a.rowid DESC LIMIT 8
+    `, run.originMessageId, run.groupId, run.ownerId, run.botId, run.appId, run.id);
+    return files.flatMap(({ id }) => {
+      const file = this.tools.artifact(id);
+      if (!file || file.groupId !== run.groupId) return [];
+      const escaped = file.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(?<![a-zA-Z0-9._-])${escaped}(?![a-zA-Z0-9_-]|[.][a-zA-Z0-9])`).test(run.input) ? [file] : [];
+    });
+  }
+
+  // Reader-only history. Never stage previous files as new task inputs for other tools.
   authorizedConversationUploads(id: string): Artifact[] {
     if (!this.features.enabled("context-history")) return [];
     const run = this.runRecord(id);
-    if (!run?.conversationId || run.groupId || run.triggerSource || run.parentRunId || !run.originMessageId
+    if (run?.groupId) return this.namedHomeFiles(run);
+    if (!run?.conversationId || run.triggerSource || run.parentRunId || !run.originMessageId
         || this.hostExecutionRequest(id)) return [];
     const uploads = this.db.all<{ id: string }>(`
       SELECT u.artifact_id AS id
