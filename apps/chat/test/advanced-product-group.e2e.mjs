@@ -354,8 +354,10 @@ test("HX-43 Chat and a workbench share a Bot while keeping users, groups and sam
   const task = page.locator(`[data-run-id="${chatRun.id}"]`);
   await approvalCard(task).getByRole("button", { name: "Allow once" }).click();
   assert.equal((await finish(chat, chatRun.id)).state, "succeeded");
-  await task.getByLabel(/^File actions for /).click();
-  await task.getByRole("button", { name: "Share with the group" }).click();
+  // The approval belongs to the task. The completed file is on the Bot reply.
+  const reply = page.locator("#chat-log .room-turn").filter({ hasText: "Project digest prepared." });
+  await reply.getByLabel("File actions for Project digest.md", { exact: true }).click();
+  await reply.getByRole("button", { name: "Share with the group" }).click();
   const publicFile = page.getByRole("button", { name: "Preview Project digest.md" }).last();
   await publicFile.click();
   const preview = page.getByRole("dialog", { name: "Project digest.md" });

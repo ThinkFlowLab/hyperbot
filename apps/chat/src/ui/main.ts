@@ -1717,6 +1717,8 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       drawHeader(current);
       drawMentions(current);
       drawLog(current);
+      const roster = document.querySelector<HTMLElement>("#sheet[open] [data-group-roster]");
+      if (roster?.dataset.groupRoster === current.id) showMembers(current, roster);
     } catch { /* Reconnection or reopening the group can refresh the roster. */ }
   }
   function reload() {
@@ -3055,6 +3057,12 @@ function showMembers(current: Thread, panel?: HTMLElement) {
   const remaining = ownedBots().filter((bot) => !current.members.some(({ id }) => id === bot.id));
   const dialog = panel?.closest("dialog") ?? controls("Group members", '<div class="sheet-body"></div>');
   const container = panel ?? $(".sheet-body", dialog);
+  container.dataset.groupRoster = current.id;
+  // A membership event can arrive while the owner is preparing another invitation.
+  const person = container.querySelector<HTMLInputElement | HTMLSelectElement>("#add-human [name=memberId]");
+  const personId = person?.value;
+  const botId = container.querySelector<HTMLSelectElement>("#add-bot select")?.value;
+  const editing = person instanceof HTMLInputElement && document.activeElement === person;
   container.innerHTML = `
     <ul class="member-list panel-list">${current.members.map((member) => `<li>${avatar(member.name, member.kind, memberAvatarUrl(current, member.id))}<div><strong>${h(member.name)}</strong>
       <small>${member.kind === "bot" ? "Bot" : `${member.subjectKind ? "Service principal" : "Person"}${member.id === ownerId ? " · Group owner" : ""}`}</small></div>
@@ -3065,10 +3073,20 @@ function showMembers(current: Thread, panel?: HTMLElement) {
       <form id="add-human" class="inline-form">${overview.groupDirectory
         ? '<label>Team member<select name="memberId" required disabled><option>Loading members…</option></select></label><button type="submit" disabled>Add</button>'
         : '<label>Person or service principal ID<input name="memberId" required maxlength="64" autocomplete="off"></label><button type="submit">Add</button>'}</form></section>` : ""}
-    ${!panel && owner && has("group-disband") ? `<div class="danger-zone">
+    ${container.id !== "group-members" && owner && has("group-disband") ? `<div class="danger-zone">
       <p class="muted">Close this group for everyone and stop its tasks and automations. Member Bots stay intact.</p>
       <button type="button" class="danger" id="disband-group">Disband group</button></div>` : ""}
   `;
+  const botPicker = container.querySelector<HTMLSelectElement>("#add-bot select");
+  if (botPicker && botId && remaining.some(bot => bot.id === botId)) botPicker.value = botId;
+  const input = container.querySelector<HTMLInputElement>("#add-human input");
+  if (input && personId && !current.members.some(m => m.kind === "user" && m.id === personId.trim())) {
+    input.value = personId;
+    if (editing) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(person.selectionStart, person.selectionEnd);
+    }
+  }
   const picker = container.querySelector<HTMLSelectElement>("#add-human select");
   if (picker) {
     void api<{ id: string; name: string }[]>(`/api/groups/${segment(current.id)}/candidates`).then(people => {
@@ -3086,6 +3104,7 @@ function showMembers(current: Thread, panel?: HTMLElement) {
       picker.innerHTML = choiceOptions(people.map(({ id, name }) => ({
         id, name: duplicate.has(name) ? name + " · " + id.slice(-8) : name,
       })), '<option value="">Select a teammate</option>');
+      if (personId && people.some(p => p.id === personId)) picker.value = personId;
       picker.disabled = false;
       picker.form!.querySelector("button")!.disabled = false;
     }).catch(() => { if (picker.form) picker.form.replaceChildren("Could not load members. Reopen to retry."); });
@@ -3097,7 +3116,7 @@ function showMembers(current: Thread, panel?: HTMLElement) {
       pruneMentions(current);
       drawHeader(current);
       drawMentions(current);
-      showMembers(current, panel);
+      showMembers(current, container);
     }
   }
   for (const [selector, kind] of [["#add-bot", "bot"], ["#add-human", "user"]] as const) {

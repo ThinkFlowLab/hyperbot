@@ -76,6 +76,26 @@ test("group settings sync renames, restrict edits to the owner and isolate decis
   assert.equal((await peer.groupSettings(room.id)).name, updated);
   await page.locator("#group-members-tab").click();
   await page.locator("#group-members .member-list").getByText("Alex").waitFor();
+  // An edit in another client must update both open rosters without losing an unfinished invitation.
+  await viewer.locator("#group-members-tab").click();
+  const row = viewer.locator("#group-members .member-list").getByText("Guide", { exact: true });
+  await row.waitFor();
+  const invite = page.locator("#add-human input");
+  await invite.fill("unfinished");
+  await client.removeGroupMember(room.id, "bot", bot.id);
+  await row.waitFor({ state: "detached" });
+  await page.locator("#add-bot select").waitFor();
+  assert.equal(await invite.inputValue(), "unfinished");
+  await viewer.keyboard.press("Escape");
+  await viewer.locator('#workspace-controls [data-cmd="members"]').click();
+  await viewer.locator("#sheet .member-list").getByText("Alex").waitFor();
+  await client.addGroupMember(room.id, "bot", bot.id);
+  await viewer.locator("#sheet .member-list").getByText("Guide", { exact: true }).waitFor();
+  await page.locator("#group-members .member-list").getByText("Guide", { exact: true }).waitFor();
+  assert.equal(await invite.inputValue(), "unfinished");
+  await viewer.keyboard.press("Escape");
+  await viewer.locator('[data-cmd="group-settings"]').click();
+  await viewer.locator("#group-memory-tab").click();
   await page.locator("#group-memory-tab").click();
   const list = page.locator("[data-decisions]");
   await list.getByText(decision).waitFor();
