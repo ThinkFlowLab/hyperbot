@@ -29,6 +29,9 @@ test("historical time and tool search derives review-only patterns across distin
   const b = turn(bot, steps);
   const id = turn(bot, []);
   const past = filter => store.previousTurns(id, filter);
+  assert.deepEqual(past({ query: "fetch" }).map(row => row.id), [b, a]);
+  assert.deepEqual(past({ query: "private-argument" }), []);
+  assert.deepEqual(past({ query: "private-result" }), []);
   const rows = past({ tool: "fetch" });
   assert.deepEqual(rows.map(row => row.id), [b, a]);
   assert.doesNotMatch(JSON.stringify(rows), /private-/);

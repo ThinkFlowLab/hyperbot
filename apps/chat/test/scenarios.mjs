@@ -892,10 +892,19 @@ scenario("70-catalog-background-refresh", "Cached apps stay searchable until a f
 scenario("71-navigation-search", "Navigation search filters Bots and groups and Enter opens one match", async (page) => {
   await button(page, "Search conversations").click();
   const search = page.getByRole("searchbox", { name: "Find a Bot or group" });
+  await search.press("Escape");
+  await send(page, "archipelago 星光笔记");
+  await text(page, "archipelago 星光笔记").first().waitFor();
+  await page.keyboard.press("Control+k");
   await search.fill("editorial");
   await button(page, "Atlas").waitFor({ state: "hidden" });
   await search.press("Enter");
   await heading(page, "Editorial team").waitFor();
+  await search.fill("星光");
+  await page.locator("#message-matches button").first().waitFor();
+  await search.press("Enter");
+  await heading(page, "Atlas").waitFor();
+  await text(page, "archipelago 星光笔记").first().waitFor();
   await search.fill("");
   await button(page, "Atlas").waitFor();
 }, group);

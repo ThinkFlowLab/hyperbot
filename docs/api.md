@@ -624,6 +624,22 @@ Other possible values are `model_http_401`, `model_http_402`, `model_http_403`,
 The field is absent when the latest call lacks a recognized failure or the
 reader lacks usage access. Shared events omit it. Provider text stays private.
 
+## Search conversation messages
+
+Use `client.searchConversations("release notes", 20)` or
+`GET /v1/conversations/search?q=release%20notes&limit=20` to search visible
+messages. The query accepts 1–256 characters. The limit defaults to 20
+and accepts 1–50. Results are ordered newest first and include
+`conversationId`, `messageId`, `kind`, `botId` (null in groups), `at`,
+`authorName` and a plain-text `snippet`. The same workspace, application,
+Bot access, membership and archive checks apply as when opening a chat.
+Invalid requests return 400. Storage providers without search return 503.
+
+The SQLite index also supports `search_sessions`. Private session recall
+can match tool names and states. Arguments and tool result bodies are excluded.
+The Chat sidebar searches message text only. Use Cmd+K or Ctrl+K and select
+a message to open it in context.
+
 ## MCP diagnostics
 
 When the MCP plugin is installed, `GET /v1/mcp/calls?afterId=0` or

@@ -274,6 +274,8 @@ export function createChatApp(options: LocalAppOptions & {
       if (query.includeChat !== "1") return snapshot;
       return { ...snapshot, page: await client.conversationChat(params.id) };
     });
+  app.get<{ Querystring: { q?: string } }>("/api/conversations/search", ({ query, localClient }) =>
+    localClient.searchConversations(typeof query.q === "string" ? query.q : ""));
   app.get<Id & { Querystring: { before?: string } }>("/api/conversations/:id/chat",
     ({ params, query, localClient: client }) => client.conversationChat(params.id, query.before));
   app.post<WithBody<Key & GroupMessageInput>>("/api/conversations/:id/dispatch",

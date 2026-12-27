@@ -24,6 +24,9 @@ export function select(data, full) {
 export function seed(store, q) {
   const bot = store.createBot("Guide", "Assist.");
   const message = store.db.prepare("INSERT INTO messages(id,conversation_id,author_kind,author_id,author_name,text,mentions,at) VALUES (?,?,'user',?,'Owner',?,'[]',?)");
+  // Match a published private turn. Agent history indexes the visible reply,
+  // not internal run output that may never have reached the conversation.
+  const reply = store.db.prepare("INSERT INTO messages(id,conversation_id,author_kind,author_id,author_name,text,mentions,at,run_id) VALUES (?,?,'bot',?,'Guide',?,'[]',?,?)");
   const run = store.db.prepare("INSERT INTO runs(id,bot_id,conversation_id,input,state,output,request_key,origin_message_id) VALUES (?,?,?,?,'succeeded',?,?,?)");
   for (const [j, session] of q.haystack_sessions.entries()) {
     const chat = store.createConversation(bot.id, localAdmin.userId);
@@ -37,6 +40,7 @@ export function seed(store, q) {
       const id = randomUUID();
       message.run(id, chat.id, localAdmin.userId, input, at);
       run.run(id, bot.id, chat.id, input, output, id, id);
+      if (output) reply.run(randomUUID(), chat.id, bot.id, output, at, id);
     }
   }
   return bot.id;
