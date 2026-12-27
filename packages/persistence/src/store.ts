@@ -2640,13 +2640,14 @@ export class Store implements MemoryStore {
   privateBotSender(id: string) {
     return this.db.get<{ id: string; name: string; runId: string; personal: number }>(`
       SELECT m.author_id AS id, m.author_name AS name, p.id AS runId,
-        (p.group_id IS NULL AND p.application_id IS NULL AND p.trigger_source IS NULL AND p.origin_connection_id IS NULL
+        (p.group_id IS NULL AND p.application_id IS r.application_id
+          AND (p.application_id IS NULL OR p.application_id = ?) AND p.trigger_source IS NULL AND p.origin_connection_id IS NULL
           AND p.parent_run_id IS NULL AND EXISTS (SELECT 1 FROM messages src WHERE src.id = p.origin_message_id
           AND src.conversation_id = p.conversation_id AND src.author_kind = 'user' AND src.author_id = p.owner_id
           AND src.source = 'chat')) AS personal
       FROM runs r JOIN messages m ON m.id = r.origin_message_id AND m.conversation_id = r.conversation_id
       JOIN runs p ON p.id = r.parent_run_id AND p.bot_id = m.author_id AND p.owner_id = r.owner_id
-      WHERE r.id = ? AND m.author_kind = 'bot' AND r.group_id IS NULL`, id);
+      WHERE r.id = ? AND m.author_kind = 'bot' AND r.group_id IS NULL`, this.policies.privateBotMessagingAppId ?? null, id);
   }
 
   private peerProjects(sender: RunRecord) {
@@ -2659,7 +2660,8 @@ export class Store implements MemoryStore {
       JOIN bot_sessions s ON s.id = pt.session_id AND s.conversation_id = r.conversation_id AND s.bot_id = r.bot_id
       JOIN conversations c ON c.id = s.conversation_id AND c.kind = 'private' AND c.archived_at IS NULL
       WHERE p.conversation_id = ? AND p.bot_id = ? AND p.owner_id = ? AND r.owner_id = p.owner_id
-      GROUP BY s.id ORDER BY max(r.rowid) DESC`, sender.groupId ?? sender.conversationId, sender.botId, sender.ownerId);
+        AND p.application_id IS ? AND r.application_id IS p.application_id AND c.application_id IS p.application_id
+      GROUP BY s.id ORDER BY max(r.rowid) DESC`, sender.groupId ?? sender.conversationId, sender.botId, sender.ownerId, sender.appId);
   }
 
   canCreatePrivatePeer(id: string) {
@@ -2693,7 +2695,8 @@ export class Store implements MemoryStore {
         .map(withProjects);
     }
     // Group policies do not grant private messaging to custom hosts.
-    if (!run?.conversationId || run.groupId || run.appId !== null || run.originConnectionId || run.triggerSource
+    if (!run.conversationId || run.groupId || run.originConnectionId || run.triggerSource
+        || (run.appId !== null && run.appId !== this.policies.privateBotMessagingAppId)
         || !run.originMessageId || this.policies.handoffPolicy || !this.ownsBot(run.botId, run.ownerId)) return [];
     const source = this.conversations.message(run.conversationId, run.originMessageId);
     if (source?.authorKind !== "user" || source.authorId !== run.ownerId || source.source !== "chat") return [];
@@ -2738,9 +2741,9 @@ export class Store implements MemoryStore {
       JOIN bot_sessions s ON s.id = pt.session_id AND s.conversation_id = r.conversation_id AND s.bot_id = r.bot_id
       JOIN messages m ON m.id = r.origin_message_id AND m.author_kind = 'bot' AND m.author_id = p.bot_id
       WHERE p.conversation_id = ? AND p.bot_id = ? AND p.owner_id = ? AND r.owner_id = p.owner_id
-        AND r.group_id IS NULL AND r.application_id IS NULL AND (? IS NULL OR r.id = ?)
+        AND r.group_id IS NULL AND p.application_id IS ? AND r.application_id IS p.application_id AND (? IS NULL OR r.id = ?)
         AND (? IS NULL OR s.project = ?) AND (? IS NULL OR r.bot_id = ?)
-      ORDER BY r.rowid DESC LIMIT 1`, origin, run.botId, run.ownerId, receipt ?? null, receipt ?? null,
+      ORDER BY r.rowid DESC LIMIT 1`, origin, run.botId, run.ownerId, run.appId, receipt ?? null, receipt ?? null,
       project, project, recipient ?? null, recipient ?? null);
     if (!record || !peers.some(b => b.id === record.bot)) return;
     const child = this.runRecord(record.id);
@@ -2786,12 +2789,12 @@ export class Store implements MemoryStore {
         : this.privateBotTargets(root.id).find(b => b.id === message.botId);
       if (!target) throw new Error("Message unavailable");
       const priorChat = this.peerProjects(sender).find(p => p.bot === target.id && p.project === project);
-      const chat = priorChat?.chat ?? this.conversations.insertPrivate(target.id, sender.ownerId, null);
+      const chat = priorChat?.chat ?? this.conversations.insertPrivate(target.id, sender.ownerId, sender.appId);
       const source = this.conversations.insert({ conversationId: chat, authorKind: "bot",
         authorId: sender.botId, authorName: this.getBot(sender.botId)!.name, text, artifacts: attachments });
       const child = this.insertRun({ botId: target.id, input: text, key: "private-message:" + callId,
         parentRunId: root.id, conversationId: chat, originMessageId: source.id,
-        artifactIds: message.artifactIds, handoffInstruction: text, principal: { userId: sender.ownerId, appId: null } });
+        artifactIds: message.artifactIds, handoffInstruction: text, principal: { userId: sender.ownerId, appId: sender.appId } });
       this.db.run("INSERT INTO project_turns VALUES (?, ?)", child.id, this.botSession(chat, target.id, project));
       if (sender.groupId) return finish({ receipt: child.id, bot_id: target.id, state: child.state });
       this.addEvent(root.id, "waiting_child");
@@ -3565,7 +3568,10 @@ export class Store implements MemoryStore {
       const sender = this.privateBotSender(run.id);
       if (sender) {
         const parent = this.executionRecord(sender.runId);
-        if (!parent || !(parent.groupId ? this.features.enabled("bot-handoff") : this.features.privateMessaging) || !this.ownsBot(sender.id, run.ownerId)
+        if (!parent || parent.appId !== run.appId
+            || (run.appId !== null && (parent.groupId || run.appId !== this.policies.privateBotMessagingAppId))
+            || (!parent.groupId && !this.ownsBot(run.botId, run.ownerId))
+            || !(parent.groupId ? this.features.enabled("bot-handoff") : this.features.privateMessaging) || !this.ownsBot(sender.id, run.ownerId)
             || !this.authorized(parent) || this.botHarness(run.botId)) return false;
         if (parent.groupId ? !this.groups.hasMember(parent.groupId, "bot", run.botId)
             || !this.handoffAllowed(subject, parent.groupId, sender.id, run.botId) : this.policies.handoffPolicy) return false;

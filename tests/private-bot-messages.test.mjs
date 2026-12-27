@@ -18,13 +18,14 @@ function tool(runId, name, parameters) {
 
 test("private messages wake an owned Bot once, return to its chat and allow only the originating chat to read back", async t => {
   const path = join(await testDirectory(t, "private-messages-"), "test.sqlite");
-  let store, api, client, sender, peer, receipt, attachment;
+  let store, api, client, sender, peer, receipt, attachment, address;
+  const policies = {};
   const incoming = [], requests = [], calls = [];
   const secret = randomUUID(), note = randomUUID(), result = randomUUID();
   let unblock;
   const blocked = new Promise(resolve => { unblock = resolve; });
   async function boot() {
-    store = new Store(path);
+    store = new Store(path, undefined, undefined, policies);
     const token = randomUUID();
     api = createApi({store, token, memories:store, logger:false, retriever:new KeywordMemories(),
       compressor:new RecentTurns(), runtime:{
@@ -47,7 +48,8 @@ test("private messages wake an owned Bot once, return to its chat and allow only
           return {protocol:1, runId, output:response.content};
         },
       }});
-    client = new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}),token);
+    address = await api.listen({host:"127.0.0.1",port:0});
+    client = new HyperbotClient(address, token);
   }
   await boot();
   t.after(async () => { unblock(); await api.close(); });
@@ -111,22 +113,39 @@ test("private messages wake an owned Bot once, return to its chat and allow only
   assert.equal(JSON.parse(await send(chat,"topic")).receipt,bProject.id);
   assert.deepEqual(incoming[1].history,[]);
   assert.deepEqual(incoming[2].history,[{input:note,output:result}]);
+  // An application may reopen this owner chat, but its receipts and project must stay separate.
+  const direct = client;
+  const app = store.access.createApplication("Chat", ["bots"]);
+  policies.privateBotMessagingAppId = app.id;
+  client = new HyperbotClient(address, store.access.issueCredential(app.id, localAdmin.userId).token);
+  assert.equal(JSON.parse(await send(chat,"check")).error, "unavailable");
+  assert.equal(JSON.parse(await send(chat,"latest")).error, "unavailable");
+  const hosted = await postTo("other");
+  assert.notEqual(hosted.conversationId, bProject.conversationId);
+  assert.deepEqual(incoming.at(-1).history, []);
+  assert.equal(JSON.parse(await send(chat,"topic")).receipt, hosted.id);
+  client = direct;
+  assert.equal(JSON.parse(await send(chat,"topic")).receipt, bProject.id);
   assert.equal(store.db.get("PRAGMA foreign_key_check"),undefined);
 });
 
-test("Agent Core resumes the sender with just the reply, and only the recipient can search its records",
+for (const hosted of [false, true]) test(
+  `Agent Core resumes the sender with just the reply, and only the recipient can search its records (${hosted ? "trusted app" : "direct"})`,
   { timeout: 60000 }, async t => {
   const database = join(await testDirectory(t, "peer-"), "chat.sqlite");
   const store = new Store(database);
-  const a = store.createBot("Sender", "Coordinate requests.");
-  const b = store.createBot("Receiver", "Answer private questions.");
-  const extra = store.createBot("Other", "Work separately.");
+  const app = hosted && store.access.createApplication("Chat", ["bots"]);
+  const principal = hosted ? {userId:store.access.createUser("Owner").id, appId:app.id} : localAdmin;
+  const token = hosted && store.access.issueCredential(app.id, principal.userId).token;
+  const a = store.createBot("Sender", "Coordinate requests.", principal.userId);
+  const b = store.createBot("Receiver", "Answer private questions.", principal.userId);
+  const extra = store.createBot("Other", "Work separately.", principal.userId);
   const secret = randomUUID(), note = randomUUID(), past = randomUUID(), answer = randomUUID();
   store.addMemory(b.id, "Expedition " + note);
   store.addMemory(extra.id, "Expedition " + secret);
   for (const bot of [b, extra]) {
-    const chat = store.createConversation(bot.id, localAdmin.userId);
-    const { run } = store.enqueue(bot.id, chat.id, "Expedition", randomUUID(), localAdmin);
+    const chat = store.createConversation(bot.id, principal.userId, principal.appId);
+    const { run } = store.enqueue(bot.id, chat.id, "Expedition", randomUUID(), principal);
     const lease = store.claim();
     store.finish(run.id, "succeeded", bot === b ? past : secret, null);
     store.releaseRunLease(lease);
@@ -163,7 +182,9 @@ test("Agent Core resumes the sender with just the reply, and only the recipient 
     return reply(receipt.reply ?? receipt.state);
   });
   const settings = { model:{ name:"peer", url:model.url }, profile:"application", database };
-  const { client } = await launchStack(t, settings);
+  if (hosted) settings.env = {server:{HYPERBOT_PRIVATE_BOT_MESSAGING_APP_ID:app.id}};
+  const connect = stack => hosted ? new HyperbotClient(stack.server.address, token) : stack.client;
+  const client = connect(await launchStack(t, settings));
   const chat = await client.createConversation(a.id);
   const ask = () => client.sendMessage(chat.id, "Consult Receiver", randomUUID());
   const first = await ask();
@@ -180,17 +201,21 @@ test("Agent Core resumes the sender with just the reply, and only the recipient 
   assert.equal((await client.getRun(second.id)).state, "waiting_child");
   const db = new DatabaseSync(database, { readOnly:true });
   const child = db.prepare("SELECT id FROM runs WHERE parent_run_id=?").get(second.id);
+  const binding = db.prepare(`SELECT r.application_id AS run, c.application_id AS chat FROM runs r
+    JOIN conversations c ON r.conversation_id=c.id WHERE r.id=?`).get(child.id);
+  assert.equal(binding.run, principal.appId);
+  assert.equal(binding.chat, principal.appId);
   const snapshot = join(await testDirectory(t, "peer-restore-"), "chat.sqlite");
   await backup(db, snapshot);
   db.close();
   assert.equal((await client.cancelRun(second.id)).state, "cancelled");
   assert.equal((await client.getRun(child.id)).state, "cancelled");
 
-  const recovered = await launchStack(t, { ...settings, database:snapshot });
-  const after = await recovered.client.waitForRun(second.id, undefined, AbortSignal.timeout(15000));
+  const recovered = connect(await launchStack(t, { ...settings, database:snapshot }));
+  const after = await recovered.waitForRun(second.id, undefined, AbortSignal.timeout(15000));
   assert.equal(after.output, "interrupted", JSON.stringify(after));
-  assert.equal((await recovered.client.getRun(child.id)).state, "interrupted");
-  assert.equal((await recovered.client.listConversations(b.id)).length, 2);
+  assert.equal((await recovered.getRun(child.id)).state, "interrupted");
+  assert.equal((await recovered.listConversations(b.id)).length, 2);
 });
 
 test("automatic Home can message a delivered teammate without publishing its private work or assigning twice",
@@ -367,4 +392,29 @@ test("private role creation requires explicit enablement, a personal owner and b
       assert.equal(store.canCreatePrivatePeer(store.claim().id),expected);
     } finally {store.close();}
   }
+});
+
+test("an application must be explicitly trusted to consult existing Bots from an owner chat", async t => {
+  const policies = {};
+  const store = new Store(":memory:", new FeatureSwitches("", true), undefined, policies);
+  t.after(() => store.close());
+  const userId = store.access.createUser("Owner").id;
+  const appId = store.access.createApplication("Chat", ["bots"]).id;
+  const otherApp = store.access.createApplication("Other", ["bots"]).id;
+  const sender = store.createBot("Sender", "Ask", userId);
+  const peer = store.createBot("Peer", "Help", userId);
+  store.createBot("Peer", "Not yours", store.access.createUser("Other").id);
+  // A chat created before hosted sign-in is still visible to its owner.
+  const chat = store.createConversation(sender.id, userId);
+  const { run } = store.enqueue(sender.id, chat.id, "Consult Peer", randomUUID(), {userId, appId});
+  assert.equal(store.claim().id, run.id);
+  const targets = () => store.privateBotTargets(run.id).map(b => b.id);
+  assert.deepEqual(targets(), []);
+  policies.privateBotMessagingAppId = otherApp;
+  assert.deepEqual(targets(), []);
+  policies.privateBotMessagingAppId = appId;
+  assert.deepEqual(targets(), [peer.id]);
+  assert.equal(store.canCreatePrivatePeer(run.id), false);
+  delete policies.privateBotMessagingAppId;
+  assert.deepEqual(targets(), []);
 });
