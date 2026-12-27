@@ -102,7 +102,8 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
         if (!external.has("task-sandbox-tools")) {
           if (provides(sandboxRunnerService)) replaceable.push(sandboxToolsPlugin({ defaultReadTools: true }));
           else if (await hasDefaultSandboxImage(env.HYPERBOT_DOCKER_COMMAND)) {
-            replaceable.push(dockerPythonSandboxPlugin({ cli: env.HYPERBOT_DOCKER_COMMAND, network: env.HYPERBOT_SANDBOX_NETWORK }),
+            replaceable.push(dockerPythonSandboxPlugin({ cli: env.HYPERBOT_DOCKER_COMMAND, network: env.HYPERBOT_SANDBOX_NETWORK,
+        packageMirror: env.HYPERBOT_SANDBOX_PACKAGE_MIRROR }),
               sandboxToolsPlugin({ defaultReadTools: true }));
           }
         }

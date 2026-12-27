@@ -27,6 +27,7 @@ export interface SandboxResult {
 export interface SandboxRunner {
   readonly id: string;
   readonly supportsNetwork?: boolean;
+  readonly supportsDeveloperTools?: boolean;
   readonly supportsBash?: boolean;
   /** True enables apt and pip on all tools. "pip" limits installation to Python wheels on Python tools. */
   readonly supportsPackages?: boolean | "pip";
@@ -106,7 +107,10 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
         ? " Networking is enabled for public downloads and APIs. Do not send private data or credentials."
         : " Networking is unavailable. Use web tools or a granted computer_shell for remote URLs.";
       const describe = (tool: typeof calculate | typeof shell | typeof exportFile): ToolDefinition => {
-        const description = tool.description + networkHint;
+        const developerHint = tool.name === shell.name && runner.supportsDeveloperTools === true
+          ? " The current default Docker image includes Git, Node.js, npm and pnpm. Run setup and checks in one call. Use --ignore-scripts for untrusted packages. The temporary workspace is noexec. Invoke JavaScript through node."
+          : "";
+        const description = tool.description + developerHint + networkHint;
         if (!canInstall(tool.name)) return { ...tool, description };
         const packages = pipOnly ? {
           ...packageParameter, properties: { pip: packageParameter.properties.pip },

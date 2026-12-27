@@ -39,7 +39,17 @@ def main():
     script.write_text(request["code"], encoding="utf-8")
     command = ["/bin/bash", "--noprofile", "--norc"] if bash else [sys.executable, "-I"]
     env = {"PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath)), "LANG": "C.UTF-8"}
-    if sys.argv[1:] == ["bridge"]:
+    development = bash and sys.argv[2:3] == ["developer"]
+    if development:
+        home = ROOT / ".home"
+        home.mkdir(mode=0o700)
+        env.update(HOME=str(home), TMPDIR=str(ROOT), GIT_TERMINAL_PROMPT="0", PNPM_MAX_WORKERS="1",
+                   npm_config_audit="false", npm_config_fund="false", PIP_DISABLE_PIP_VERSION_CHECK="1")
+        if sys.argv[3:] == ["cn"]:
+            env.update(npm_config_registry="https://registry.npmmirror.com/",
+                       pnpm_config_registry="https://registry.npmmirror.com/",
+                       PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple")
+    if sys.argv[1:2] == ["bridge"]:
         # Honor Docker client proxy configuration without inheriting the image environment.
         for key in ("http_proxy", "https_proxy", "no_proxy"):
             for name in (key, key.upper()):
@@ -48,7 +58,7 @@ def main():
     with (ROOT / "stdout").open("w+b") as stdout, (ROOT / "stderr").open("w+b") as stderr:
         try:
             process = subprocess.run(
-                [*command, str(script)], cwd=ROOT, timeout=14, stdin=subprocess.DEVNULL,
+                [*command, str(script)], cwd=ROOT, timeout=90 if development else 14, stdin=subprocess.DEVNULL,
                 stdout=stdout, stderr=stderr, env=env,
             )
         except subprocess.TimeoutExpired:
