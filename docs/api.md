@@ -372,7 +372,7 @@ Use a unique claimant for the live executor and reuse it across transport retrie
 claimant, and that claimant supplies its ID with the result. The host applies its own approvals and uses the call ID
 to reconcile execution before reporting a result. Tool arguments are available through the claim response.
 
-Set `steerIfActive: true` on an eligible text dispatch to adjust the active task. Omit it or use `false` for a new turn. Runs for the same Bot and conversation queue in order. To withdraw a queued task safely, send `onlyIfQueued: true` and `expectedAttempt` to `POST /v1/runs/:id/cancel`. If work has started, the endpoint returns the current run unchanged.
+Set `steerIfActive: true` on an eligible text dispatch to adjust the active task. During generation, the Worker interrupts the current reply and requests a revision on the same run and attempt. Pending questions and approvals still require a response. Omit it or use `false` for a new turn. Runs for the same Bot and conversation queue in order. To withdraw a queued task safely, send `onlyIfQueued: true` and `expectedAttempt` to `POST /v1/runs/:id/cancel`. If work has started, the endpoint returns the current run unchanged.
 
 ## Native skill discovery
 

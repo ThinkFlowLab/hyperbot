@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
-import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
 import { testDirectory, launchStack, stop } from "./support/process.mjs";
 import { steeringFixture } from "./support/steering.mjs";
 import { writeProfile } from "./support/profiles.mjs";
@@ -199,4 +199,132 @@ test("queue-only steering rejects late pickup and replays the original receipt",
   assert.equal(after.id,receipt.id);
   assert.equal(after.status,"received");
   await assert.rejects(append(queued,"late"),{status:409,code:"steering_unavailable"});
+});
+
+async function promptly(promise, message = "stalled provider was not interrupted") {
+  const controller = new AbortController();
+  try {
+    const timeout = sleep(2500, undefined, { signal: controller.signal }).then(() => assert.fail(message));
+    return await Promise.race([promise, timeout]);
+  } finally { controller.abort(); }
+}
+
+test("Steer closes stalled provider requests and replaces a partial draft on the same attempt", { timeout: 35000 }, async t => {
+  const started = [Promise.withResolvers(), Promise.withResolvers()];
+  const closed = [Promise.withResolvers(), Promise.withResolvers()];
+  const finalStarted = Promise.withResolvers();
+  const releaseFinal = Promise.withResolvers();
+  const calls = [];
+  const model = await startFakeModel(t, async (body, response) => {
+    const meta = { id: randomUUID(), model: "interrupt" };
+    if (!body.stream) return modelReply(response, body, { role: "assistant", content: "Ready." }, meta);
+    const index = calls.push(body.messages) - 1;
+    if (index >= 2) {
+      finalStarted.resolve();
+      await releaseFinal.promise;
+      return modelReply(response, body, { role: "assistant", content: "Final version." }, meta);
+    }
+    response.on("close", () => closed[index].resolve());
+    // Hold the first request before headers, then stop the next mid-stream.
+    if (index === 1) startModelStream(response, meta).write({ content: "Abandoned draft." });
+    started[index].resolve();
+  });
+  const { client } = await launchStack(t, { database: ":memory:", model: { name: "interrupt", url: model.url }, profile: "application" });
+  const bot = await client.createBot("Editor", "Follow updates.");
+  const chat = await client.createConversation(bot.id);
+  const { runs: [run] } = await client.postMessage(chat.id, { input: "Original request." }, randomUUID());
+  await started[0].promise;
+  const key = randomUUID();
+  const update = () => client.postMessage(chat.id, { input: "First revision.", steerIfActive: true }, key);
+  const first = performance.now();
+  const receipt = await update();
+  assert.equal(receipt.steering.runId, run.id);
+  await promptly(Promise.all([closed[0].promise, started[1].promise]));
+  t.diagnostic(`Steer before headers to replacement request took ${Math.round(performance.now() - first)} ms`);
+  const previewDeadline = AbortSignal.timeout(2500);
+  while (!(await client.getRun(run.id)).outputPreview?.includes("Abandoned draft.")) {
+    await sleep(20, undefined, { signal: previewDeadline });
+  }
+  assert.equal((await update()).steering.id, receipt.steering.id);
+  await assert.rejects(client.steerRun(run.id, "Wrong attempt", randomUUID(), 1), { status: 409 });
+  await sleep(100);
+  assert.equal(calls.length, 2);
+  const second = performance.now();
+  try {
+    await client.steerRun(run.id, "Final revision.", randomUUID(), 0);
+    await promptly(Promise.all([closed[1].promise, finalStarted.promise]));
+    t.diagnostic(`Mid-stream Steer to replacement request took ${Math.round(performance.now() - second)} ms`);
+    assert.equal((await client.getRun(run.id)).outputPreview ?? null, null);
+  } finally { releaseFinal.resolve(); }
+  const done = await client.waitForRun(run.id, undefined, t.signal);
+  assert.equal(done.output, "Final version.", done.error ?? done.output);
+  assert.equal(done.attempt ?? 0, 0);
+  assert.equal(calls.length, 3);
+  const last = JSON.stringify(calls.at(-1));
+  assert.ok(last.includes("Original request."));
+  for (const instruction of ["First revision.", "Final revision."]) assert.equal(last.split(instruction).length, 2);
+  assert.ok(!last.includes("Abandoned draft."));
+  assert.deepEqual((await client.runSteering(run.id)).map(r => r.status), ["received", "received"]);
+});
+
+test("group Steer interrupts incomplete tool arguments before approval and preserves the room", { timeout: 35000 }, async t => {
+  const started = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  const calls = [];
+  const model = await startFakeModel(t, (body, response) => {
+    const meta = { id: randomUUID(), model: "group-interrupt" };
+    if (!body.stream) return modelReply(response, body, { role: "assistant", content: '{"decision":"respond","effort":"quick","reason":"fixture"}' }, meta);
+    calls.push(body.messages);
+    if (calls.length > 1) return modelReply(response, body, { role: "assistant", content: "Updated answer." }, meta);
+    response.on("close", closed.resolve);
+    const stream = startModelStream(response, meta);
+    stream.write({ tool_calls: [{ index: 0, id: "abandoned_write", type: "function",
+      function: { name: "save_text_artifact", arguments: '{"name":"stale.txt","text":"' } }] });
+    started.resolve();
+  });
+  const { client } = await launchStack(t, { database: ":memory:", model: { name: "group-interrupt", url: model.url }, profile: "application" });
+  const bot = await client.createBot("Editor", "Follow updates.", { enabledTools: ["save_text_artifact"] });
+  const room = await client.createGroup("Planning");
+  await client.addGroupMember(room.id, "bot", bot.id);
+  const post = input => client.postGroupMessage(room.id, { input, mentionedBotIds: [bot.id], steerIfActive: true }, randomUUID());
+  const { runs: [run] } = await post("Original request.");
+  await started.promise;
+  const { steering, runs } = await post("No file. Reply in chat.");
+  assert.equal(steering.runId, run.id);
+  assert.deepEqual(runs, []);
+  const done = await client.waitForRun(run.id, undefined, AbortSignal.timeout(5000));
+  assert.equal(done.output, "Updated answer.", done.error ?? done.output);
+  await promptly(closed.promise);
+  assert.equal(calls.length, 2);
+  assert.ok(JSON.stringify(calls[1]).includes(steering.id));
+  assert.ok(!JSON.stringify(calls[1]).includes("stale.txt"));
+  assert.deepEqual(await client.listActions(run.id), []);
+  assert.deepEqual(await client.listArtifacts(run.id), []);
+  assert.deepEqual((await client.listGroupMessages(room.id)).filter(m => m.authorKind === "bot").map(m => m.text), [done.output]);
+});
+
+test("steering a stalled opening line goes straight to the revised main request", { timeout: 25000 }, async t => {
+  const opening = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  const main = [];
+  const model = await startFakeModel(t, (body, response) => {
+    if (!body.stream) {
+      response.on("close", closed.resolve);
+      opening.resolve();
+      return;
+    }
+    main.push(body.messages);
+    modelReply(response, body, { role: "assistant", content: "Updated." }, { id: randomUUID(), model: "deepseek-flash" });
+  });
+  const { client } = await launchStack(t, { database: ":memory:", model: { name: "deepseek-flash", url: model.url }, profile: "application" });
+  const bot = await client.createBot("Editor", "Follow instructions.");
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Research today's weather.", randomUUID());
+  await opening.promise;
+  const receipt = await client.steerRun(run.id, "Skip the research.", randomUUID(), 0);
+  await promptly(closed.promise);
+  const done = await client.waitForRun(run.id, undefined, t.signal);
+  assert.equal(done.output, "Updated.", done.error ?? done.output);
+  assert.equal(main.length, 1);
+  assert.ok(JSON.stringify(main[0]).includes(receipt.id));
 });

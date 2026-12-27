@@ -616,6 +616,7 @@ class HostToolSchemasReply(ProtocolModel):
 
 class HostSteeringPull(ProtocolModel):
     operation: Literal["steeringPull"]
+    afterCount: int | None = Field(default=None, ge=0, le=7)
 
 
 class HostSteeringMark(ProtocolModel):

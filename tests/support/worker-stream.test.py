@@ -153,6 +153,54 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("hyperbot_conversation_followup", [rail.type for rail in spec.rails])
             self.assertNotIn("Continue that offer", system)
 
+    async def test_steering_listener_stops_on_run_cancellation(self):
+        from types import SimpleNamespace
+        from run_steering import SteeringWatch
+        listening, stopped = asyncio.Event(), asyncio.Event()
+
+        async def pull(operation, afterCount):
+            self.assertEqual((operation, afterCount), ("steeringPull", 1))
+            listening.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        async def stream():
+            async with SteeringWatch(SimpleNamespace(call=pull), 1) as watch:
+                await watch.read(asyncio.Event().wait)
+
+        task = asyncio.create_task(stream())
+        await asyncio.wait_for(listening.wait(), 1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertTrue(stopped.is_set())
+
+    async def test_steering_reconnects_without_masking_provider_timeouts(self):
+        import httpx
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from run_steering import SteeringWatch, Superseded
+        pull = AsyncMock(side_effect=[httpx.ReadError("disconnected"), [{"id": "new"}]])
+        async with SteeringWatch(SimpleNamespace(call=pull), 0) as watch:
+            with self.assertRaisesRegex(TimeoutError, "provider"):
+                await watch.read(AsyncMock(side_effect=TimeoutError("provider")))
+            with self.assertRaises(Superseded):
+                await asyncio.wait_for(watch.read(asyncio.Event().wait), 2)
+        self.assertEqual(pull.await_count, 2)
+
+    def test_superseded_stream_preserves_offsets_and_resets_visibility(self):
+        output = worker.StepOutput()
+        output.append("Old")
+        output.append(" draft<tool_call>hidden")
+        offset = len(output.parts)
+        output.supersede()
+        output.append("New")
+        self.assertEqual(output.parts[:offset], [("", False)] * offset)
+        self.assertEqual(output.parts[offset:], [("New", False)])
+        self.assertEqual(output.length, 3)
+
     async def test_group_steering_queues_one_revised_reply_without_changing_direct_updates(self):
         from run_steering import HostSteeringRail
         from types import SimpleNamespace

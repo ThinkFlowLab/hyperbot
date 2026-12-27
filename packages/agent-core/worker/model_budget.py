@@ -7,6 +7,7 @@ from openjiuwen.core.foundation.llm import Model
 from openjiuwen.harness.persistent_agent.schema.protocol import ModelUsage
 
 from persistent import HostPorts, host_client, measured_cache
+from run_steering import SteeringWatch
 
 
 class HelperBudgetDenied(Exception):
@@ -43,6 +44,12 @@ class MeteredModel(Model):
                 response = await Model(self.model_client_config, config).invoke(messages=messages, tools=tools or None)
                 if getattr(response, "tool_calls", None):
                     self.failed = True
+            elif (getattr(self.budget, "steerable", False)
+                  and self.admission_options.get("auxiliary") in ("reply_opening", "room_routing")):
+                # A new owner instruction makes the preliminary decision obsolete.
+                # The main turn pulls it after these optional helpers finish.
+                async with SteeringWatch(self.budget, 0) as watch:
+                    response = await watch.read(super().invoke, *args, **kwargs)
             else:
                 response = await super().invoke(*args, **kwargs)
         except Exception:

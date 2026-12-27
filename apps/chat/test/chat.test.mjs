@@ -664,8 +664,9 @@ test("Chat separates steering and queued follow-ups in private and group convers
     const events = await Array.fromAsync(client.events(steering.runId, 0, AbortSignal.timeout(10_000)));
     assert.deepEqual(events.filter(({ type }) => type === "run.output_changed").map(({ change }) => change), [
       { revision: 1, delta: "I’m checking the briefing requirements." },
-      { revision: 2, delta: "The briefing format is confirmed.", replace: true },
-      { revision: 3, delta: null },
+      { revision: 2, delta: null },
+      { revision: 3, delta: "The briefing format is confirmed." },
+      { revision: 4, delta: null },
     ]);
     assert.equal((await client.runSteering(steering.runId))[0].status, "received");
     assert(model.requests.some((history) => history.some(({ role, content }) => role === "user"

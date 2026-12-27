@@ -2470,6 +2470,20 @@
           "const": "steeringPull",
           "title": "Operation",
           "type": "string"
+        },
+        "afterCount": {
+          "anyOf": [
+            {
+              "maximum": 7,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aftercount"
         }
       },
       "required": [

@@ -1,6 +1,6 @@
 import { pluginService, type HyperbotPlugin } from "@hyperbot/runtime";
 
-export type EventTopic = "access" | "actions" | "runs" | "memory-capture" | `${"run" | "conversation" | "group" | "messages"}:${string}`;
+export type EventTopic = "access" | "actions" | "runs" | "memory-capture" | `${"run" | "steering" | "conversation" | "group" | "messages"}:${string}`;
 
 export interface EventTransport {
   subscribe(topic: EventTopic, wake: () => void): () => void;
