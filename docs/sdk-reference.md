@@ -210,7 +210,7 @@ runUsage(id: string, attempt?: number): Promise<UsageReport>;
 mcpCalls(afterId?: number): Promise<McpCalls>;
 trajectory({ conversationId, groupId, botId, limit }?: TrajectoryQuery): Promise<TrajectoryReport>;
 runTrajectory(id: string, attempt?: number): Promise<TrajectoryRun>;
-steerRun(runId: string, text: string, key: string, expectedAttempt?: number): Promise<RunSteeringReceipt>;
+steerRun(runId: string, text: string, key: string, expectedAttempt?: number, options?: { onlyIfQueued?: boolean; }): Promise<RunSteeringReceipt>;
 runSteering(runId: string, attempt?: number): Promise<RunSteeringReceipt[]>;
 cancelRun(id: string, expectedAttempt?: number, options?: { onlyIfQueued?: boolean; }): Promise<Run>;
 retryHandoff(runId: string, idempotencyKey: string, expectedAttempt?: number): Promise<Run>;
