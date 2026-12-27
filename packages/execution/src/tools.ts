@@ -55,6 +55,11 @@ export class ToolRegistry {
     return !!tool && tool.provider.supports?.(name) !== false;
   }
 
+  skillSummaries(scope: Omit<ToolScope, "runId" | "triggerSource" | "hostExecution" | "explicitSkill">) {
+    return this.scoped.flatMap(provider => provider.skillSummaries?.({ ...scope, runId: "" }) ?? [])
+      .map(({ name, description, revision }) => ({ name, description, revision }));
+  }
+
   available(scope: ToolScope, enabled: Set<string>): ToolOffer[] {
     const offers: ToolOffer[] = Array.from(this.tools.values()).filter(({ definition, provider }) => enabled.has(definition.name)
       && provider.supports?.(definition.name) !== false

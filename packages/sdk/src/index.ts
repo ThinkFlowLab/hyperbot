@@ -494,6 +494,12 @@ export class HyperbotClient {
     return this.request("/v1/permissions");
   }
 
+  listBotSkills(botId: string, target: { conversationId: string } | { groupId: string }, signal?: AbortSignal):
+    Promise<{ name: string; description: string; revision: string }[]> {
+    const query = new URLSearchParams(target);
+    return this.request(`/v1/bots/${encodeURIComponent(botId)}/skills?${query}`, undefined, undefined, signal);
+  }
+
   listBotTools(botId: string, signal?: AbortSignal): Promise<BotTool[]> {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/tools`, undefined, undefined, signal);
   }

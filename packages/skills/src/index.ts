@@ -180,6 +180,10 @@ export function skillCatalogPlugin(sources: readonly SkillSource[], budget = 204
         return { entries, binding };
       }
       const provider: ScopedToolProvider = {
+        skillSummaries(scope) {
+          if (!runtime.loadSkill) return [];
+          return view(scope).entries.map(({ name, description, revision }) => ({ name, description, revision }));
+        },
         definitions(scope) {
           const { entries, binding } = view(scope);
           if (!entries.length || !runtime.loadSkill) return [];
