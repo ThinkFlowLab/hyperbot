@@ -642,3 +642,26 @@ test("the Bot tool catalog follows search credentials without losing the indepen
     }
   }
 });
+
+test("a free batch slot starts a later URL without waiting for the slowest read", async () => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const urls = Array.from({ length: 10 }, (_, n) => "https://example.net/" + n);
+  const slow = Promise.withResolvers();
+  let active = 0, peak = 0, advanced = false;
+  const read = async url => {
+    peak = Math.max(peak, ++active);
+    if (url === urls[0]) await slow.promise; else await Promise.resolve();
+    if (url === urls[4]) advanced = true;
+    active--;
+    return { status: "ok", url, title: "", text: url, truncated: false };
+  };
+  const batch = fetchPages(read, new ResearchSessions().forRun("pool"), 10, { urls }, AbortSignal.timeout(2000));
+  await new Promise(resolve => setImmediate(resolve));
+  const passedSlowRead = advanced;
+  slow.resolve();
+  const result = await batch;
+  assert.equal(passedSlowRead, true);
+  assert.equal(peak, 4);
+  assert.deepEqual(JSON.parse(result.artifact.bytes.toString()).map(row => row.requestedUrl), urls);
+});
