@@ -569,7 +569,7 @@ Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `
 In private chats a plain message from the task owner answers a single pending
 `ask_user` that accepts custom text. The dispatch returns the existing run
 and a new user message. Replaying the same key returns the same receipt.
-Quotes, attachments, closed choices and authorization prompts keep their usual behavior.
+Explicit steering, quotes, attachments, closed choices and authorization prompts keep their usual behavior.
 
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). When `ask_user` offers `options`, the answer may be a custom text instead of one of the options unless the call set `allowOther: false`. With `allowOther: false`, or for other choice questions such as `request_connector`, an answer outside the options returns `400 invalid_action_response`. Blank answers and answers longer than 2,000 characters are always rejected. Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
 

@@ -107,7 +107,7 @@ test("composer answers exactly once and preserves the original message and recei
   for (const prompt of ["Ask free text", "Ask open choice", "Ask explicit open choice"]) {
     const { run } = await ask(prompt, chat);
     const input = randomUUID(), key = randomUUID();
-    const send = () => client.postMessage(chat.id, { input, steerIfActive: true }, key);
+    const send = () => client.postMessage(chat.id, { input, steerIfActive: false }, key);
     const result = await send();
     assert.deepEqual(result.runs.map(r => r.id), [run.id]);
     assert.match((await client.waitForRun(run.id, undefined, AbortSignal.timeout(10000))).output, new RegExp(input));
