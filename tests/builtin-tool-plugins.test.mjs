@@ -26,7 +26,12 @@ test("profiles replace file, attachment, and desktop tools independently while b
       : input.startsWith("Inspect") ? ["read_artifact", { artifact_id: context.input_artifacts?.[0]?.id }]
       : input.startsWith("Export") ? ["computer_export_file", { path: "Downloads/test.txt" }] : ["computer_use", { code: "print(1)" }];
     const offered = body.tools?.some(({ function: tool }) => tool.name === call[0]);
-    const response = offered && !reply ? { role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function",
+    const discover = call[0] === "computer_use" && !offered && !reply;
+    if (discover) {
+      assert(body.tools.some(({ function: tool }) => tool.name === "tool_search"));
+      call.splice(0, 2, "tool_search", { query: "select:computer_use" });
+    }
+    const response = discover || (offered && (!reply || reply.tool_call_id === "discover-desktop")) ? { role: "assistant", content: null, tool_calls: [{ id: discover ? "discover-desktop" : randomUUID(), type: "function",
       function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { role: "assistant", content: reply?.content ?? "Unavailable" };
     modelReply(res, body, response, { id: randomUUID(), model: "tool-composition" });
   });
