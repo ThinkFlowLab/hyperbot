@@ -36,7 +36,7 @@ export const sessionSearchPlugin: HyperbotPlugin = {
               ...(key === "query" && {
                 alternates: alternatesSchema,
                 as_of: { type: "string", maxLength: 40 },
-                offset: { type: "integer", minimum: 0, maximum: 99 },
+                offset: { type: "integer", minimum: 0, maximum: 999 },
                 limit: { type: "integer", minimum: 1, maximum: 100 },
                 since: { type: "string", maxLength: 40 }, until: { type: "string", maxLength: 40 },
               }),
@@ -54,7 +54,7 @@ export const sessionSearchPlugin: HyperbotPlugin = {
               alternates: alternatesSchema,
               as_of: { type: "string", maxLength: 40 },
               session: { type: "string", minLength: 1, maxLength: 128 },
-              offset: { type: "integer", minimum: 0, maximum: 99 },
+              offset: { type: "integer", minimum: 0, maximum: 999 },
               limit: { type: "integer", minimum: 1, maximum: 100 },
               since: { type: "string", maxLength: 40 }, until: { type: "string", maxLength: 40 },
               tool: { type: "string", minLength: 1, maxLength: 128 },

@@ -11,6 +11,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Connector setup | `node --test tests/composio-catalog-metadata.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check HTTPS setup links, missing clients and legacy entries. |
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
 | Composer actions | `HYPERBOT_BROWSER_CASE=97- node --test apps/chat/test/scenarios.test.mjs` | Check upload, handoff eligibility, keyboard navigation, dismissal and focus at 320px. |
+| Conversation search | `node --test tests/{memory-history-search,chat-archive-api,sqlite-baseline}.test.mjs` and Chat case 71 | Check long EN and CJK histories, app isolation, archives and deep links. |
 | Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Force a late initial scroll, verify a stable visible anchor before paging and check 4px drift across delayed images and streaming. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
 | Static asset recovery | `node --test apps/chat/test/asset-fallback.test.mjs` | Check truncated or mismatched variants, concurrent cold requests and same-size file replacement. |

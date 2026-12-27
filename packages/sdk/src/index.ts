@@ -7,7 +7,7 @@ import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conver
 import type { ApprovalSettings, ApprovalRule, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, ActionSubmission, ExpiredApprovalSummary, ApplicationCredential, ApplicationRegistration, AppConnection, AppScope,
   Artifact, ArtifactPreview, ArtifactShare, BotComputer, BotCreateOptions, BotModelCatalog, BotShare, BotPermissions, BotTool,
   ComputerInput, ComputerLease, ComputerTakeoverTarget, ConnectionGrant, ConnectionGrantSpec, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec,
-  ConversationDetails, ConversationMember, ConversationPage, ConversationRunSnapshot, Group,
+  ConversationDetails, ConversationMember, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group,
   GroupSettings, GroupSettingsEdit, GroupSettingsEvent, GroupChatPage, GroupDeliveryEvent, GroupDispatch, GroupEvent, GroupMember, GroupRunContext, GroupMembershipEvent, GroupMessage, GroupMessageInput, IssuedApplicationCredential, LocalUser,
   MemberKind, Message, MessageDispatch, MessageEvent, ServicePrincipal } from "@hyperbot/contracts";
 import type { AutomationDelivery, AutomationDestinations, AutomationRegistrations, AutomationSource, AutomationSpecs, WebhookCreation, WebhookRegistration, WebhookRotation, WebhookRule, WebhookSpec } from "@hyperbot/contracts";
@@ -684,6 +684,10 @@ export class HyperbotClient {
 
   conversation(conversationId: string): Promise<ConversationDetails> {
     return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`);
+  }
+
+  searchConversations(query: string, limit = 20): Promise<ConversationSearchHit[]> {
+    return this.request(`/v1/conversations/search?q=${encodeURIComponent(query)}&limit=${limit}`);
   }
 
   conversationMembers(conversationId: string): Promise<ConversationMember[]> {

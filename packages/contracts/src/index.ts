@@ -356,6 +356,16 @@ export interface Message {
 export interface GroupMessage extends Omit<Message, "conversationId"> { groupId: string }
 export interface ConversationMember extends GroupMember { role: "owner" | "member"; joinedAt: string | null }
 export interface MessageDispatch { message: Message; runs: Run[]; steering?: RunSteeringReceipt }
+export interface ConversationSearchHit {
+  conversationId: string;
+  messageId: string;
+  botId: string | null;
+  kind: "private" | "group";
+  at: string;
+  authorName: string;
+  snippet: string;
+}
+
 export interface ConversationPage {
   messages: Message[];
   runs: { sourceMessageId: string; run: Run }[];

@@ -1,4 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
 import { defaultToolInlineLimit, memoryIndexTerms } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence/ports";
 
@@ -54,7 +53,7 @@ function queryUnits(input: string): string[][] {
   return units;
 }
 
-function rankFallback<T extends HistoryTurn>(turns: T[], queries: readonly string[], asOfMs: number | null): T[] {
+function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asOfMs: number | null): T[] {
   if (!queries.length) {
     if (asOfMs === null) return turns;
     return turns.map((turn, index) => ({ turn, index, bonus: recencyBonus(turnAt(turn), asOfMs) }))
@@ -68,7 +67,7 @@ function rankFallback<T extends HistoryTurn>(turns: T[], queries: readonly strin
     const units = queryUnits(q);
     const scored = bodies.map((body, index) => {
       const exact = body.includes(phrase) ? 1 : 0;
-      const hits = terms.filter(t => body.includes(t)).length;
+      const hits = terms.reduce((count, t) => count + body.split(t).length - 1, 0);
       if (!exact && !hits) return null;
       const covered = units.filter(u => u.some(sub => body.includes(sub))).length;
       const bucket = units.length ? Math.floor((covered / units.length) * 4) : 0;
@@ -81,116 +80,6 @@ function rankFallback<T extends HistoryTurn>(turns: T[], queries: readonly strin
     turn, index, matched: rrf.has(index) ? 1 : 0,
     score: (rrf.get(index) ?? 0) + recencyBonus(turnAt(turn), asOfMs),
   })).sort((a, b) => b.matched - a.matched || b.score - a.score || a.index - b.index).map(({ turn }) => turn);
-}
-
-type RankDb = {
-  db: DatabaseSync;
-  add: ReturnType<DatabaseSync["prepare"]>;
-  clear: ReturnType<DatabaseSync["prepare"]>;
-  phraseStmt: ReturnType<DatabaseSync["prepare"]>;
-  tokenStmt: ReturnType<DatabaseSync["prepare"]>;
-};
-
-let sharedRankDb: RankDb | undefined;
-let sharedRankDbInUse = false;
-
-function openRankDb(): RankDb {
-  const db = new DatabaseSync(":memory:");
-  try {
-    db.exec("CREATE VIRTUAL TABLE hits USING fts5(body, terms, tokenize='unicode61')");
-    const add = db.prepare("INSERT INTO hits(rowid,body,terms) VALUES (?,?,?)");
-    const clear = db.prepare("DELETE FROM hits");
-    const phraseStmt = db.prepare(`SELECT rowid, length(highlight(hits,0,'[',']'))-length(body) AS spans
-      FROM hits WHERE hits MATCH ? ORDER BY spans DESC, length(body), rowid`);
-    const tokenStmt = db.prepare(`SELECT rowid, bm25(hits) AS rank
-      FROM hits WHERE hits MATCH ? ORDER BY rank, length(body), rowid`);
-    return { db, add, clear, phraseStmt, tokenStmt };
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-}
-
-function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asOfMs: number | null): T[] {
-  if (!queries.length) {
-    if (asOfMs === null) return turns;
-    return turns.map((turn, index) => ({ turn, index, bonus: recencyBonus(turnAt(turn), asOfMs) }))
-      .sort((a, b) => b.bonus - a.bonus || a.index - b.index).map(({ turn }) => turn);
-  }
-  const useShared = !sharedRankDbInUse;
-  let handle: RankDb | undefined;
-  let failed = false;
-  try {
-    if (useShared) {
-      sharedRankDbInUse = true;
-      handle = sharedRankDb ??= openRankDb();
-    } else {
-      handle = openRankDb();
-    }
-    const { db, add, phraseStmt, tokenStmt } = handle;
-    const bodies = turns.map(t => turnBody(t));
-    const termSets: Set<string>[] = new Array(bodies.length);
-    // Batch all FTS5 inserts in one transaction to avoid per-row segment flushes.
-    db.exec("BEGIN");
-    try {
-      for (let i = 0; i < bodies.length; i++) {
-        const terms = memoryIndexTerms(bodies[i]!);
-        termSets[i] = new Set(terms);
-        add.run(i, bodies[i]!, terms.join(" "));
-      }
-      db.exec("COMMIT");
-    } catch (error) {
-      try { db.exec("ROLLBACK"); } catch { /* ignore */ }
-      throw error;
-    }
-    const rrf = new Map<number, number>();
-    for (const q of queries) {
-      const literalRows = phraseStmt.all('body:"' + q.replaceAll('"', '""') + '"') as { rowid: number }[];
-      const qTerms = memoryIndexTerms(q).slice(0, 32);
-      const tokenRows = qTerms.length
-        ? tokenStmt.all("terms:(" + qTerms.map(t => '"' + t.replaceAll('"', '""') + '"').join(" OR ") + ")") as { rowid: number; rank: number }[]
-        : [];
-      const units = queryUnits(q);
-      const literalSet = new Set(literalRows.map(r => Number(r.rowid)));
-      const scoredTokens = tokenRows.map((row, pos) => {
-        const id = Number(row.rowid);
-        const set = termSets[id];
-        const covered = units.filter(u => u.some(sub => set.has(sub))).length;
-        const bucket = units.length ? Math.floor((covered / units.length) * 4) : 0;
-        return { id, bucket, pos };
-      }).filter(item => !literalSet.has(item.id))
-        .sort((a, b) => b.bucket - a.bucket || a.pos - b.pos);
-      const ordered = [...literalRows.map(r => Number(r.rowid)), ...scoredTokens.map(item => item.id)];
-      ordered.forEach((rowid, idx) => rrf.set(rowid, (rrf.get(rowid) ?? 0) + 1 / (60 + idx)));
-    }
-    // Keep literal substrings, including Chinese phrases inside a longer token.
-    return turns.map((turn, index) => ({
-      turn, index, matched: rrf.has(index) ? 1 : 0,
-      score: (rrf.get(index) ?? 0) + recencyBonus(turnAt(turn), asOfMs),
-    })).sort((a, b) => b.matched - a.matched || b.score - a.score || a.index - b.index).map(({ turn }) => turn);
-  } catch (error) {
-    failed = true;
-    if (error instanceof Error && error.message.includes("no such module: fts5")) return rankFallback(turns, queries, asOfMs);
-    throw error;
-  } finally {
-    if (useShared) {
-      if (handle) {
-        if (failed) {
-          sharedRankDb = undefined;
-          try { handle.db.close(); } catch { /* ignore */ }
-        } else {
-          try { handle.clear.run(); }
-          catch {
-            sharedRankDb = undefined;
-            try { handle.db.close(); } catch { /* ignore */ }
-          }
-        }
-      }
-      sharedRankDbInUse = false;
-    } else if (handle) {
-      handle.db.close();
-    }
-  }
 }
 
 export function historyPage<T extends HistoryTurn>(matches: T[], query: string | undefined, offset: number, scoped: boolean, limit: number,
@@ -207,7 +96,7 @@ export function historyPage<T extends HistoryTurn>(matches: T[], query: string |
     seenQ.add(key);
     queries.push(trimmed);
   }
-  const hits = matches.slice(0, 100);
+  const hits = matches.slice(0, 1000);
   const ordered = queries.length || asOfMs !== null ? rank(hits, queries, asOfMs) : hits;
   const seen = new Set<string>();
   const first: T[] = [], rest: T[] = [];

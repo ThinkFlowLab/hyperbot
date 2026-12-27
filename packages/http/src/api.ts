@@ -359,6 +359,15 @@ export function createApi(options: Options) {
     if (key && !store.getConversation(conversation.id, principal.userId, principal.appId)) return issue(reply, 409, "idempotency_conflict");
     return reply.code(201).send(conversation);
   });
+  app.get<{ Querystring: { q?: unknown; limit?: unknown } }>("/v1/conversations/search", ({ principal, query }, reply) => {
+    if (!principal.scopes.includes("bots") && !principal.scopes.includes("groups")) return issue(reply, 403, "scope_required");
+    const q = typeof query.q === "string" ? query.q.trim() : "";
+    const limit = query.limit === undefined ? 20
+      : typeof query.limit === "string" && /^\d+$/.test(query.limit) ? Number(query.limit) : 0;
+    if (!q || q.length > 256 || q.includes("\0") || limit < 1 || limit > 50) return issue(reply, 400, "invalid_search");
+    return store.searchConversationMessages?.(q, principal, id => !!readableConversation(id, principal), limit)
+      ?? issue(reply, 503, "search_unavailable");
+  });
   app.get<{ Querystring: { botId?: unknown; includePreview?: string } }>("/v1/conversations", async (request, reply) => {
     const { principal, query } = request;
     if (!principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");

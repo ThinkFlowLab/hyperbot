@@ -41,6 +41,20 @@ test("the archive contract rejects applications and preserves removal across res
   await assert.rejects(client.deleteConversation(group.id), { status: 404 });
   await client.addGroupMember(group.id, "bot", bot.id);
   await client.addGroupMember(group.id, "bot", keeper.id);
+  const post = (conversationId, text) => store.conversations.insert({ conversationId, text, authorId: localOwnerId,
+    authorName: "Owner", authorKind: "user" });
+  const firstHit = post(chat.id, "Sapphire 糯米蛋糕");
+  post(group.id, "Sapphire 生日蛋糕");
+  const peer = store.access.createUser("Peer");
+  const privateBot = store.createBot("Private", "Assist.", peer.id);
+  post(store.createConversation(privateBot.id, peer.id).id, "Sapphire private");
+  const otherApp = store.access.createApplication("Other", ["bots"]);
+  post(store.createConversation(keeper.id, localOwnerId, otherApp.id).id, "Sapphire hidden");
+  assert.deepEqual((await scoped.searchConversations("sapphire", 2)).map(h => h.conversationId), [group.id, chat.id]);
+  assert.equal((await client.searchConversations("糯米"))[0].messageId, firstHit.id);
+  assert.deepEqual((await client.searchConversations("蛋糕", 1)).map(h => h.kind), ["group"]);
+  await assert.rejects(client.searchConversations(" "), { status: 400 });
+  await assert.rejects(client.searchConversations("test", 51), { status: 400 });
   const receipt = await client.deleteConversation(chat.id);
   assert.deepEqual(receipt, { id: chat.id, kind: "conversation", archivedAt: new Date(receipt.archivedAt).toISOString() });
   await assert.rejects(client.conversationChat(chat.id), { status: 404 });
@@ -50,11 +64,13 @@ test("the archive contract rejects applications and preserves removal across res
   const next = await client.createConversation(bot.id, undefined, { reuseExisting: true });
   assert.notEqual(next.id, chat.id);
   // Deleting a bot removes it from groups without breaking those groups
+  assert.deepEqual(await client.searchConversations("糯米"), []);
   const botReceipt = await client.deleteBot(bot.id);
   assert.deepEqual(botReceipt, { id: bot.id, kind: "bot", archivedAt: new Date(botReceipt.archivedAt).toISOString() });
   assert.deepEqual((await client.listGroupMembers(group.id)).filter(m => m.kind === "bot").map(m => m.id), [keeper.id]);
   // Disbanding the group archives it while keeping member bots intact
   const groupReceipt = await client.deleteGroup(group.id);
+  assert.deepEqual(await client.searchConversations("Sapphire"), []);
   assert.deepEqual(groupReceipt, { id: group.id, kind: "group", archivedAt: new Date(groupReceipt.archivedAt).toISOString() });
   assert.deepEqual(await client.listGroups(), []);
   await assert.rejects(client.groupChat(group.id), { status: 404 });

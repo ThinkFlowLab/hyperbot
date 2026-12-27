@@ -9,7 +9,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries } from "./database.js";
+import { Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -271,7 +271,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -586,6 +586,31 @@ export class Store implements MemoryStore {
 
   getConversation(id: string, ownerId: string, applicationId: string | null = null): Conversation | undefined {
     return this.conversations.getPrivate(id, ownerId, applicationId);
+  }
+
+  searchConversationMessages?(query: string, principal: Principal, readable: (id: string) => boolean, limit: number) {
+    const match = chatMatch(query);
+    if (!match) return [];
+    const rows = this.db.cached(`SELECT m.id AS messageId, m.text, m.at, m.conversation_id AS conversationId,
+        c.bot_id AS botId, c.kind, m.author_name AS authorName
+      FROM chat_fts JOIN messages m ON m.sequence = chat_fts.rowid JOIN conversations c ON c.id = m.conversation_id
+      WHERE chat_fts MATCH ? AND c.workspace_id = ? AND c.archived_at IS NULL
+        AND ((c.kind = 'private' AND c.owner_id = ? AND (c.application_id IS NULL OR c.application_id = ?))
+          OR (c.kind = 'group' AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = c.id
+            AND cm.kind = 'user' AND cm.member_id = ? AND cm.left_at IS NULL)))
+      ORDER BY m.sequence DESC`);
+    const hits = [];
+    const checked = new Map<string, boolean>();
+    for (const row of rows.iterate("terms:(" + match + ")", this.access.workspaceOf(principal.userId) ?? null,
+      principal.userId, principal.appId, principal.userId)) {
+      const { text, ...hit } = row as unknown as import("@hyperbot/contracts").ConversationSearchHit & { text: string };
+      if (!checked.has(hit.conversationId)) checked.set(hit.conversationId, readable(hit.conversationId));
+      if (!checked.get(hit.conversationId)) continue;
+      const start = Math.max(0, text.toLowerCase().indexOf(query.toLowerCase()) - 48);
+      hits.push({ ...hit, snippet: text.slice(start, start + 180).toWellFormed() });
+      if (hits.length >= limit) break;
+    }
+    return hits;
   }
 
   listConversations(botId: string, ownerId: string, applicationId: string | null = null): Conversation[] {
@@ -3485,6 +3510,11 @@ export class Store implements MemoryStore {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 64_000) return [];
     const session = detail ? null : filter.session ?? null;
     const expanded = !detail && filter.candidates && !tool && !filter.current;
+    const tokens = !detail && value ? chatMatch(value) : "";
+    const match = tokens && !/\p{Script=Han}/u.test(value) && /\s/.test(value)
+      ? 'body:"' + value.normalize("NFKC").replaceAll('"', '""') + '"' : tokens;
+    const hits = "SELECT rowid FROM chat_fts WHERE chat_fts MATCH ?";
+    if (!detail && value && !match) return [];
     const rows = this.db.all<Turn & { session: string; id: string; at: string; attempt: number }>(`
       SELECT r.id, r.conversation_id AS session, request.at, r.execution_attempt AS attempt, request.text AS input, COALESCE(reply.text, r.output) AS output
       FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
@@ -3496,10 +3526,10 @@ export class Store implements MemoryStore {
         AND (? IS NULL OR EXISTS (SELECT 1 FROM tool_calls c WHERE c.run_id = r.id
           AND c.attempt = r.execution_attempt AND c.name = ?))
         AND (? IS NULL OR r.conversation_id = ?)
-        AND ${detail ? "r.id = ?" : "instr(lower(request.text || char(10) || COALESCE(reply.text, r.output)), lower(?)) > 0"}
+        AND ${detail ? "r.id = ?" : match ? `(request.sequence IN (${hits}) OR reply.sequence IN (${hits}))` : "1"}
       ORDER BY r.rowid DESC LIMIT ?`, scope.userId, scope.appId, scope.botId, scope.conversationId, runId,
       since, since === null ? null : new Date(since).toISOString(),
-      until, until === null ? null : new Date(until).toISOString(), tool, tool, session, session, value, expanded ? 101 : 5);
+      until, until === null ? null : new Date(until).toISOString(), tool, tool, session, session, ...(detail ? [value] : match ? [match, match] : []), expanded ? 1001 : 5);
     function excerpt(text: string) {
       const start = Math.max(0, text.toLowerCase().indexOf(value.toLowerCase()) - 80);
       return text.slice(start, start + 320);
@@ -3591,8 +3621,10 @@ export class Store implements MemoryStore {
       }
       if (terms.length >= 32) break;
     }
-    const termClause = terms.length ? `AND (${terms.map(() => "instr(lower(text), ?) > 0").join(" OR ")})` : "";
-    const limit = filter.candidates ? 201 : 5;
+    const match = chatMatch(queries.join(" "), true);
+    if (queries.length && !match) return [];
+    const termClause = match ? "AND sequence IN (SELECT rowid FROM chat_fts WHERE chat_fts MATCH ?)" : "";
+    const limit = filter.candidates ? 1001 : 5;
     const rows = this.db.all<{ id: string; at: string; authorKind: MemberKind; authorName: string; text: string; replyToMessageId: string | null }>(`
       SELECT id, at, author_kind AS authorKind, author_name AS authorName, text, reply_to_id AS replyToMessageId
       FROM messages
@@ -3603,7 +3635,7 @@ export class Store implements MemoryStore {
     `, scope.groupId, origin.sequence,
       since, since === null ? null : new Date(since).toISOString(),
       until, until === null ? null : new Date(until).toISOString(),
-      ...terms, limit);
+      ...(match ? [match] : []), limit);
     const needles = [...queries.map(q => q.toLowerCase()), ...terms];
     function excerpt(text: string) {
       const lower = text.toLowerCase();

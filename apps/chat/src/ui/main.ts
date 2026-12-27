@@ -1,6 +1,6 @@
 import { confirmDialog } from "./confirm.js";
 import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./navigation-menu.js";
-import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, Group, GroupChatPage, GroupDispatch,
+import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupSettings, GroupSettingsEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
 import { hostExecutionInputLimit } from "@hyperbot/contracts";
@@ -219,7 +219,7 @@ async function start() {
     <aside class="navigation" id="navigation" aria-label="Workspace navigation">
       <div class="nav-brand">${brand}
         <label class="nav-search" hidden><span class="sr-only">Find a Bot or group</span>
-        <input id="navigation-search" type="search" placeholder="Find a Bot or group" autocomplete="off"></label>
+        <input id="navigation-search" type="search" placeholder="Find chats or messages" maxlength="256" autocomplete="off"></label>
         <button class="icon-button" id="toggle-search" type="button" aria-expanded="false" aria-controls="navigation-search"
           aria-label="Search conversations" title="Search conversations (${/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl+K"})">${navIcon("M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0")}</button>
         ${has("direct-runs") || has("group-chat") ? '<button id="nav-create" class="icon-button" type="button" aria-label="Create" aria-haspopup="menu">+</button>' : ""}
@@ -405,6 +405,38 @@ function setSearchHighlight(matches: HTMLButtonElement[], index: number) {
   }
 }
 
+let searchEpoch = 0;
+let messageSearchTimer: ReturnType<typeof setTimeout> | undefined;
+
+function findMessages(query: string, visible: HTMLButtonElement[]) {
+  const panel = $("#message-matches");
+  panel.replaceChildren();
+  const epoch = ++searchEpoch;
+  clearTimeout(messageSearchTimer);
+  if (!query) return;
+  messageSearchTimer = setTimeout(async () => {
+    try {
+      const hits = await api<ConversationSearchHit[]>("/api/conversations/search?q=" + encodeURIComponent(query));
+      if (epoch !== searchEpoch || !panel.isConnected) return;
+      const buttons = hits.map(hit => {
+        const group = hit.kind === "group";
+        const id = group ? hit.conversationId : hit.botId;
+        const label = (group ? overview.groups : overview.bots).find(item => item.id === id)?.name;
+        if (!id || !label) return "";
+        return `<button type="button" class="nav-item message-match" data-cmd="select" data-kind="${group ? "group" : "bot"}"
+          data-id="${h(id)}" data-conversation="${h(hit.conversationId)}" data-message="${h(hit.messageId)}">
+          <strong>${h(label)}</strong><span>${h(hit.authorName)} · ${h(hit.snippet)}</span></button>`;
+      }).join("");
+      if (!buttons) return;
+      $("#navigation-no-match").hidden = true;
+      panel.innerHTML = "<h3>Messages</h3>" + buttons;
+      if (!visible.length) setSearchHighlight([...panel.querySelectorAll<HTMLButtonElement>("button")], 0);
+    } catch {
+      if (epoch === searchEpoch && panel.isConnected) panel.textContent = "Message search unavailable.";
+    }
+  }, 200);
+}
+
 function filterNavigation() {
   const query = $<HTMLInputElement>("#navigation-search").value.trim().toLocaleLowerCase();
   const sections = document.querySelectorAll<HTMLElement>("#nav-items section");
@@ -427,6 +459,7 @@ function filterNavigation() {
   const noMatch = $("#navigation-no-match");
   const hideNoMatch = !query || visible.length > 0;
   if (noMatch.hidden !== hideNoMatch) noMatch.hidden = hideNoMatch;
+  findMessages(query, visible);
   setSearchHighlight(visible, query && visible.length ? 0 : -1);
 }
 
@@ -833,6 +866,7 @@ function drawNav(force = true) {
   $("#nav-items").innerHTML = `
     ${has("direct-runs") ? `<section aria-label="Bot">${collection(overview.bots, "bot")}</section>` : ""}
     ${has("group-chat") ? `<section aria-label="Group chat">${collection(overview.groups, "group")}</section>` : ""}
+    <div id="message-matches" aria-live="polite"></div>
     <p class="nav-no-match" id="navigation-no-match" role="status" hidden>No matching Bots or groups.</p>`;
   drawNavUtilities(true);
   organizeRows();
@@ -3389,8 +3423,16 @@ async function perform(button: HTMLButtonElement) {
       steeringModule?.clearSteeringSubmissions();
       if (overview.hosted) return location.reload();
       return signIn();
-    case "select": return select(button.dataset.kind === "group" ? { kind: "group", id }
-      : { kind: "bot", id, conversationId: rowDraft(id)?.[0] ?? snippets.get(id)?.conversationId }, "push");
+    case "select": {
+      const messageId = button.dataset.message;
+      if (messageId && current?.id === id && (current.kind === "group" || current.conversationId === button.dataset.conversation)) {
+        setNavigationOpen(false);
+        return openLinkedMessage(current, messageId);
+      }
+      return select(button.dataset.kind === "group" ? { kind: "group", id, messageId }
+        : { kind: "bot", id, conversationId: button.dataset.conversation ?? rowDraft(id)?.[0] ?? snippets.get(id)?.conversationId,
+          messageId }, "push");
+    }
     case "refresh-thread": if (current) return select(current); break;
     case "new-bot": return newEntry("bot");
     case "new-group": return newEntry("group");

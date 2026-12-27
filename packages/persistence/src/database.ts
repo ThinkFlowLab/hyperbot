@@ -14,6 +14,7 @@ export class Sqlite extends DatabaseSync {
   constructor(path: ConstructorParameters<typeof DatabaseSync>[0], options: DatabaseSyncOptions = {}, transport?: EventTransport) {
     super(path, options);
     this.function("memory_terms", { deterministic: true }, value => indexTerms(String(value)).join(" "));
+    this.function("chat_terms", { deterministic: true }, value => chatTerms(String(value)).join(" "));
     this.eventUpdates = new EventUpdates(transport);
   }
 
@@ -427,5 +428,44 @@ export function migrateCaptureBoundaries(db: Sqlite): void {
       db.exec("ALTER TABLE runs ADD COLUMN capture_allowed INTEGER NOT NULL DEFAULT 1 CHECK(capture_allowed IN (0, 1))");
     }
     db.exec("PRAGMA user_version = 94");
+  });
+}
+
+function chatTerms(value: string) {
+  return [...new Set([...indexTerms(value), ...(value.match(/\p{Script=Han}/gu) ?? [])])];
+}
+
+export function chatMatch(value: string, any = false) {
+  const tokens = indexTerms(value);
+  return (tokens.length ? tokens : chatTerms(value)).slice(0, 64)
+    .map(t => '"' + t.replaceAll('"', '""') + '"*').join(any ? " OR " : " AND ");
+}
+
+// Index only published messages. Tool evidence on private replies is limited to
+// registered names and lifecycle states, never arguments, output or hidden notes.
+export function migrateChatIndex(db: Sqlite) {
+  const columns = (m: string) => `${m}.sequence, ${m}.text, chat_terms(${m}.text), CASE WHEN ${m}.run_id IS NOT NULL THEN (
+    SELECT chat_terms(group_concat(c.name || ' ' || c.status, ' ')) FROM tool_calls c JOIN runs r ON r.id = c.run_id
+    WHERE r.id = ${m}.run_id AND r.group_id IS NULL AND c.attempt = r.execution_attempt
+  ) END`;
+  db.transaction(() => {
+    db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(body, terms, tools);
+      CREATE TRIGGER IF NOT EXISTS chat_add AFTER INSERT ON messages BEGIN
+        INSERT INTO chat_fts(rowid,body,terms,tools) SELECT ${columns("new")};
+      END;
+      CREATE TRIGGER IF NOT EXISTS chat_edit AFTER UPDATE OF text,run_id ON messages BEGIN
+        DELETE FROM chat_fts WHERE rowid = old.sequence;
+        INSERT INTO chat_fts(rowid,body,terms,tools) SELECT ${columns("new")};
+      END;
+      CREATE TRIGGER IF NOT EXISTS chat_remove AFTER DELETE ON messages BEGIN
+        DELETE FROM chat_fts WHERE rowid = old.sequence;
+      END;`);
+    const add = db.prepare(`INSERT OR REPLACE INTO chat_fts(rowid,body,terms,tools)
+      SELECT ${columns("m")} FROM messages m WHERE m.sequence > ? ORDER BY m.sequence LIMIT 500`);
+    let cursor = 0;
+    while (add.run(cursor).changes === 500) {
+      cursor = db.get<{ id: number }>("SELECT max(rowid) AS id FROM chat_fts")!.id;
+    }
+    db.exec("PRAGMA user_version = 95");
   });
 }

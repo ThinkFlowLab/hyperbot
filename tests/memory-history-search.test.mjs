@@ -21,6 +21,8 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   const first = seed(old, "My bicycle, a blue bicycle, was bought in May. 自行车通勤。");
   const secret = seed(other, "My bicycle is private.");
   for (let i = 0; i < 16; ++i) seed(recent, "Bicycle ride " + i);
+  const early = seed(chat(bot.id), "Marigold 花园");
+  for (let i = 0; i < 125; ++i) seed(recent, "Marigold 花园 " + i);
   const { run } = store.enqueue(bot.id, chat(bot.id).id, "Which bike?", randomUUID(), localAdmin);
   store.claim();
   let provider;
@@ -35,6 +37,17 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   }
   const query = "bicycle";
   const page = await call({ query });
+  for (const q of ["Marigold", "花园"]) {
+    const ids = new Set();
+    let offset = 0;
+    do {
+      const result = await call({ query: q, offset });
+      for (const turn of result.turns) ids.add(turn.id);
+      offset = result.next_offset;
+    } while (offset !== undefined);
+    assert.equal(ids.size, 126);
+    assert(ids.has(early));
+  }
   assert.equal(page.turns[0].id, first);
   assert.equal(page.turns[0].session, old.id);
   assert.equal(page.turns.length, 12);
@@ -62,7 +75,7 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
 
 test("history pagination preserves literal matches within the inline and candidate budgets", async () => {
   const { historyPage } = await import("../packages/session-search/dist/history-page.js");
-  const matches = Array.from({ length: 101 }, (_, i) => ({
+  const matches = Array.from({ length: 1001 }, (_, i) => ({
     id: String(i), session: String(i % 3), input: "Aster " + "x".repeat(300), output: "y".repeat(300),
   }));
   const ids = [];
@@ -75,9 +88,9 @@ test("history pagination preserves literal matches within the inline and candida
     ids.push(...page.turns.map(t => t.id));
     offset = page.next_offset;
   } while (offset !== undefined);
-  assert.equal(ids.length, 100);
-  assert.equal(new Set(ids).size, 100);
-  assert.ok(!ids.includes("100"));
+  assert.equal(ids.length, 1000);
+  assert.equal(new Set(ids).size, 1000);
+  assert.ok(!ids.includes("1000"));
   const duplicate = { ...matches[0], id: "another" };
   const page = historyPage([matches[0], duplicate, matches[1]], "aster", 0, false, 2);
   assert.deepEqual(page.turns.map(t => t.id), ["0", "1"]);

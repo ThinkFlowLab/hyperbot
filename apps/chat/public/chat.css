@@ -1702,3 +1702,8 @@ button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :fo
 #group-members .inline-form { flex-wrap: wrap; }
 #group-members .inline-form label { flex-basis: 145px; }
 #group-members :is(input, select) { width: 100%; }
+
+#message-matches h3 { margin: 12px 10px 4px; font-size: .85rem; color: var(--muted); }
+#message-matches .message-match { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; text-align: left; }
+.message-match span, .message-match strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.message-match span { color: var(--muted); font-size: .84rem; }
