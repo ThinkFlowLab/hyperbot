@@ -95,3 +95,35 @@ test("the SDK can rename without a memory provider and rejects unavailable edits
   assert.equal((await client.groupChat(room.id)).groupName, name);
   assert.deepEqual((await client.groupChat(room.id)).messages, []);
 });
+
+test("only the owner's first routed Bot can learn an unmentioned decision and paused turns stay excluded", t => {
+  const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory: true,
+    messageRouter: { route: ({ memberBotIds }) => [...memberBotIds].reverse() } });
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "capture", version: "1" }, true);
+  const room = store.groups.create("Release", userId).id;
+  for (const name of ["A", "B"]) store.groups.addMember(room, "bot", store.createBot(name, "Assist").id);
+  const input = "我们决定每周五复盘。";
+  const send = (mentions = []) => {
+    const { dispatch } = store.postGroup(room, input, mentions, null, randomUUID(), localAdmin);
+    const sources = [];
+    for (const run of dispatch.runs) {
+      const lease = store.claim();
+      assert.equal(lease.id, run.id);
+      store.finish(run.id, "succeeded", "OK", null);
+      store.releaseRunLease(lease);
+      const source = store.memoryCaptureSource(run.id);
+      if (source) sources.push(source.botId);
+    }
+    return sources;
+  };
+  const ids = store.groups.members(room).filter(m => m.kind === "bot").map(m => m.id);
+  const routed = ids.at(-1);
+  assert.deepEqual(send(), [routed]);
+  assert.deepEqual(send(ids), [ids[0]]);
+  store.updateGroupSettings(room, userId, { learningEnabled: false });
+  assert.deepEqual(send(), []);
+  store.updateGroupSettings(room, userId, { learningEnabled: true });
+  store.setMemoryCapture(routed, false);
+  assert.deepEqual(send(), []);
+});

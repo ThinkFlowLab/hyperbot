@@ -14,12 +14,17 @@ export function safeMemoryReviewText(text: string): boolean {
 // An eligible decision must be self-contained. Never share a personal statement just
 // because another sentence in the same turn describes an agreement.
 const decision = /(?:群规|群内|本群|团队|全组|小组|正式约定|一致决定|我们约定|项目.{0,12}(?:规定|约定|决定)|\b(?:our team|our group|we agreed|team policy|group rule)\b)/iu;
+// Only first-person plural declarations qualify here. The extractor still reviews durability.
+const agreement = /^(?:我们(?:已经|已)?(?:一致)?(?:决定|同意|确定)|we(?:['’]ve| have)? (?:decided|agreed)\b)/iu;
+const groupException = /(?:临时|仅此一次|这一次|\b(?:one[- ]off|just once|this week only)\b)/iu;
 const confidential = /(?:口令|保密|私密|不要.{0,8}(?:记|保存|分享)|别记|禁止.{0,6}(?:保存|分享)|\b(?:confidential|private|passcode|do not (?:save|share|remember)|don't (?:save|share|remember))\b)/iu;
 
 export function eligibleStatements(message: string, group = false): string[] {
   if (message.length > 2_000 || !safeMemoryReviewText(message) || (group && (confidential.test(message) || proposal.test(message.trim())))) return [];
   return message.split(/(?<=[。！？.!?])(?:\s+|(?=[\p{Script=Han}]))|\r?\n/u).map((text) => text.trim())
-    .filter((text) => text.length <= 400 && !temporary.test(text) && (group ? decision.test(text) && !/^(?:我(?!们)|本人|I\b|my\b)/iu.test(text) : personal.test(text) || ongoing.test(text))).slice(0, 5);
+    .filter((text) => text.length <= 400 && !temporary.test(text) && (group
+      ? !groupException.test(text) && (decision.test(text) || agreement.test(text)) && !/^(?:我(?!们)|本人|I\b|my\b)/iu.test(text)
+      : personal.test(text) || ongoing.test(text))).slice(0, 5);
 }
 
 // Only a final, affirmative adoption can lift a recent, explicitly public proposal.
