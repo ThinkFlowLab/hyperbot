@@ -6,7 +6,14 @@ const broadcast = /^(?:everyone|all|所有人|全体成员)(?=$|[\s,，、:：!?
 
 // Parse addresses only in ordinary prose. A teammate can invite someone with
 // a direct address at the start of a line or sentence. Examples, links and quoted speech are inert.
-export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, members, author) => {
+export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, members, author) =>
+  addresses(text, members, author, false);
+
+export function explicitBotAddresses(text: string, members: readonly { id: string; name: string }[]) {
+  return addresses(text, members, "bot", true);
+}
+
+function addresses(text: string, members: readonly { id: string; name: string }[], author: "bot" | "user", explicit: boolean) {
   const ids = new Set<string>();
   const names = members.map(({ id, name }) => ({ id, name: name.trim().toLowerCase() }))
     .filter(({ name }) => name).sort((a, b) => b.name.length - a.name.length);
@@ -17,6 +24,7 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
     if (author === "bot") {
       // A model may repeat the exact roster identifier as part of a direct address.
       for (const { id, name } of names) {
+        if (explicit && !/^[@＠]/u.test(input)) continue;
         const bare = input.replace(/^[@＠]/u, "");
         if (!bare.startsWith(name)) continue;
         const suffix = bare.slice(name.length).trimStart();
@@ -43,8 +51,8 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
     const found = names.filter(({ name }) => input.startsWith(name) && /^[,，:：]/u.test(input.slice(name.length)));
     if (found.length === 1) ids.add(found[0]!.id);
   }
-  return [...ids].slice(0, 8);
-};
+  return author === "bot" ? [...ids] : [...ids].slice(0, 8);
+}
 
 // Keep quoted speech and code out of the audience decision. The speaker
 // still receives the original message, including any material to discuss.

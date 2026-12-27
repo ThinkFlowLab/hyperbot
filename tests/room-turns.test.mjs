@@ -67,7 +67,7 @@ test("a public invitation relays the draft once, with a stable human dispatch an
   assert.deepEqual(store.handoffTargets(reviewer.id).bots.map(bot => bot.id), [c.id]);
   const later = post("@Atlas unrelated");
   assert.deepEqual(store.historyBefore(reviewer).map(m => m.value.text), ["故园月明。\n@Reviewer 你怎么看？"]);
-  finish(reviewer, "可删第二个字。\n@Editor 请润色\n@Atlas 不要重复");
+  finish(reviewer, "可删第二个字。\n@Editor 请润色\n> @Atlas 不要重复");
   const other = store.claim();
   assert.equal(other.id, later.runs[0].id);
   finish(other, "unrelated");
@@ -76,7 +76,7 @@ test("a public invitation relays the draft once, with a stable human dispatch an
   assert.equal(store.groupChatPage(id).runs.find(entry => entry.run.id === editor.id).invitationMessageId,
     store.groups.replyForRun(id, reviewer.id).id);
   assert.equal(store.historyBefore(editor).length, 2);
-  finish(editor, "@Reviewer 谢谢\n@Atlas 好了");
+  finish(editor, "Reviewer 谢谢，Atlas 好了");
   assert.equal(store.claim(), undefined);
   const messages = store.groupChatPage(id).messages.filter(m => m.replyTo?.messageId === start.message.id);
   assert.deepEqual(messages.map(m => m.authorId), [a.id, b.id, c.id]);
@@ -412,4 +412,44 @@ test("ordered speakers keep the original recorder's consent and cannot learn ret
     assert.equal(store.memoryCaptureSource(peer.id), undefined);
     assert.equal(store.claimMemoryCapture()?.runId, enabled ? recorder.id : undefined);
   }
+});
+
+test("direct invitations can return to previous speakers beyond eight turns", async t => {
+  const { store, bots: [a, b], post, finish, id } = await room(t);
+  const start = post("@Atlas start");
+  let previous;
+  for (let i = 0; i < 14; i++) {
+    const current = store.claim();
+    assert.equal(current?.botId, i % 2 ? b.id : a.id);
+    assert.equal(store.claim(), undefined);
+    const item = store.groupChatPage(id).runs.find(x => x.run.id === current.id);
+    assert.equal(item.sourceMessageId, start.message.id);
+    if (previous) assert.equal(item.invitationMessageId, store.groups.replyForRun(id, previous.id).id);
+    const to = i % 2 ? "Atlas" : "Reviewer";
+    finish(current, i === 13 ? "> @Atlas example\n@Reviewer self" : `Draft ${i}\n@${to} next\n@${to} one more`);
+    previous = current;
+  }
+  assert.equal(store.claim(), undefined);
+  assert.deepEqual(post("@Atlas start").runs.map(r => r.id), start.runs.map(r => r.id));
+  assert.equal(store.claim(), undefined);
+});
+
+test("a return invitation cannot bypass a revoked handoff or a pending sibling", async t => {
+  let allowed = true;
+  const { store, post, finish } = await room(t, { allows: () => allowed });
+  post("@Atlas start");
+  finish(store.claim(), "@Reviewer review\n@Editor edit");
+  const reviewer = store.claim();
+  finish(reviewer, "@Editor still working?");
+  allowed = false;
+  const editor = store.claim();
+  if (editor) finish(editor, "@Atlas revise");
+  assert.equal(store.claim(), undefined);
+  allowed = true;
+  post("@Atlas another");
+  finish(store.claim(), "@Reviewer please check");
+  const next = store.claim();
+  allowed = false;
+  finish(next, "@Atlas revise");
+  assert.equal(store.claim(), undefined);
 });
