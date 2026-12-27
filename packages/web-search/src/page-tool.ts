@@ -132,11 +132,16 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   if (url !== undefined || !Array.isArray(urls) || !urls.length || urls.length > 16 || urls.some(value => typeof value !== "string")) {
     return { content: JSON.stringify({ status: "invalid_request" }) };
   }
-  const pages = [];
-  for (let index = 0; index < urls.length; index += 4) {
-    pages.push(...await Promise.all(urls.slice(index, index + 4).map(async requestedUrl =>
-      ({ requestedUrl, ...await read(requestedUrl) }))));
+  const pages: (PageReceipt & { requestedUrl: string })[] = [];
+  let cursorIndex = 0;
+  async function drain(batch: string[]) {
+    while (cursorIndex < batch.length) {
+      const index = cursorIndex++;
+      const requestedUrl = batch[index]!;
+      pages[index] = { requestedUrl, ...await read(requestedUrl) };
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(4, urls.length) }, () => drain(urls)));
   // Count serialized characters, including JSON escapes and separators. Keep the
   // index in the receipt so the downloadable file keeps its original shape.
   const { previewSize, maxOffset, recordLimit } = artifactTextLimits;
