@@ -53,7 +53,7 @@ function isolated(home: string) {
 
 // Keep the CLI session inside gh. Only fixed GitHub API calls are allowed, with no shell or file arguments.
 async function cliApi(command: string, session: string, signal: AbortSignal, allowed: () => boolean,
-                      path: string, body?: object, method?: string) {
+                      path: string, rotate: (next: string) => void, body?: object, method?: string) {
   const home = await mkdtemp(join(tmpdir(), "hyperbot-gh-"));
   try {
     await writeFile(join(home, "hosts.yml"), session, { mode: 0o600, flag: "wx" });
@@ -65,12 +65,26 @@ async function cliApi(command: string, session: string, signal: AbortSignal, all
       const child = execFile(command, args, { ...isolated(home), signal, maxBuffer: 2500000 }, (error, stdout, stderr) => {
         if (!error) return resolve(stdout);
         const status = Number(/\(HTTP (4\d\d)\)/.exec(stderr)?.[1]);
+        if ((status === 403 || status === 429) && /rate limit/i.test(stderr)) {
+          return reject(new Failure("GitHub rate limit. Retry later.", status));
+        }
         if (status === 404) return reject(new Failure("Repository or resource missing or hidden. Check access and organization policies.", status));
         if (status) return reject(new Failure("GitHub denied the request. Check permissions, SSO and branch protection.", status));
         reject(Error("GitHub CLI failed"));
       });
       child.stdin?.on("error", () => {});
       child.stdin?.end(body ? JSON.stringify(body) : undefined);
+    }).finally(async () => {
+      // gh can rotate single-use refresh tokens even when the requested resource returns 403/404.
+      const current = await readFile(join(home, "hosts.yml"), "utf8");
+      if (current === session) return;
+      const refreshable = /^\s*refreshable_oauth_token:/m;
+      const lostSession = refreshable.test(session) && (!refreshable.test(current)
+        || !/^\s*access_token:\s*\S+/m.test(current) || !/^\s*refresh_token:\s*\S+/m.test(current));
+      if (!current.trim() || current.length > 65536 || lostSession) {
+        throw new Failure("GitHub CLI session expired. Reconnect GitHub CLI and check the result before retrying.", 401);
+      }
+      rotate(current);
     });
     return JSON.parse(output);
   } finally { await rm(home, { recursive: true, force: true }); }
@@ -131,29 +145,50 @@ export class GitHubDevice {
 
   ownedBy(userId?: string) { return !!userId; }
 
-  private api(session: string, signal: AbortSignal, allowed: () => boolean): GitHubCall {
+  private seal(userId: string, remoteId: string, session: string) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.key, iv);
+    cipher.setAAD(Buffer.from(JSON.stringify([userId, remoteId])));
+    return Buffer.concat([iv, cipher.update(session, "utf8"), cipher.final(), cipher.getAuthTag()]).toString("base64");
+  }
+
+  private api(session: string, signal: AbortSignal, allowed: () => boolean, rotate: (next: string) => void): GitHubCall {
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
     return this.clientId
       ? (path, body, method) => request(path, session, timeout, allowed, body, method)
-      : (path, body, method) => cliApi(this.cli, session, timeout, allowed, path, body, method);
+      : (path, body, method) => cliApi(this.cli, session, timeout, allowed, path, next => {
+        rotate(next);
+        session = next;
+      }, body, method);
   }
 
   async begin(userId: string, remoteId: string, signal: AbortSignal, identify?: (login: string) => void) {
     const { deviceCode, token } = await (this.clientId ? oauth(this.clientId, signal) : cliLogin(this.cli, signal));
     const result = token.then(async value => {
       if (!value || (this.clientId && /\s/.test(value))) throw failure();
-      const user = await this.api(value, signal, () => true)("/user");
+      const user = await this.api(value, signal, () => true, next => { value = next; })("/user");
       if (!user?.login) throw failure();
       identify?.("@" + user.login);
-      const iv = randomBytes(12);
-      const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-      cipher.setAAD(Buffer.from(JSON.stringify([userId, remoteId])));
-      return Buffer.concat([iv, cipher.update(value, "utf8"), cipher.final(), cipher.getAuthTag()]).toString("base64");
+      return this.seal(userId, remoteId, value);
     });
     return { url, deviceCode, result };
   }
 
+  private readonly pending = new Map<string, Promise<void>>();
+
   async execute(account: AccountRecord, tool: string, input: Record<string, unknown>, signal: AbortSignal, allowed: () => boolean) {
+    const run = () => this.executeCurrent(account, tool, input, signal, allowed);
+    if (this.clientId) return run();
+    // Read the sealed session only after the previous invocation for this connection has saved any renewal.
+    const result = (this.pending.get(account.id) ?? Promise.resolve()).then(run);
+    const idle = result.then(() => {}, () => {});
+    this.pending.set(account.id, idle);
+    try { return await result; }
+    finally { if (this.pending.get(account.id) === idle) this.pending.delete(account.id); }
+  }
+
+  private async executeCurrent(account: AccountRecord, tool: string, input: Record<string, unknown>, signal: AbortSignal, allowed: () => boolean) {
+    signal.throwIfAborted();
     const sealed = this.store.connections.credential(account.id);
     if (!sealed || account.authConfigId !== this.authConfigId || account.toolkit !== this.catalog.slug || !allowed()) throw failure();
     const data = Buffer.from(sealed, "base64");
@@ -161,8 +196,14 @@ export class GitHubDevice {
     decipher.setAAD(Buffer.from(JSON.stringify([account.userId, account.remoteId])));
     decipher.setAuthTag(data.subarray(-16));
     const session = Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString("utf8");
-    const text = await githubOperation(tool, input, this.api(session, signal, allowed), signal);
+    let previous = sealed;
+    const call = this.api(session, signal, allowed, next => {
+      const updated = this.seal(account.userId, account.remoteId, next);
+      if (!this.store.connections.rotateCredential(account.id, previous, updated)) throw failure();
+      previous = updated;
+    });
+    const text = await githubOperation(tool, input, call, signal);
     if (!allowed()) throw Error("GitHub access revoked");
-    return text.replaceAll(session, "[redacted]").replace(/gh[opsu]_[A-Za-z0-9_]+/g, "[redacted]");
+    return text.replaceAll(session, "[redacted]").replace(/gh[opsur]_[A-Za-z0-9_]+/g, "[redacted]");
   }
 }
