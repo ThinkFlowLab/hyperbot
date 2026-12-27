@@ -8,7 +8,7 @@ export type OptionalFeature = typeof featureIds[number];
 export class FeatureSwitches {
   private readonly disabled = new Set<string>();
 
-  constructor(config = "") {
+  constructor(config = "", readonly privateSpecialists = false) {
     for (const entry of config.split(",")) {
       const feature = entry.trim();
       if (!feature) continue;
@@ -22,6 +22,11 @@ export class FeatureSwitches {
     if (feature === "bot-handoff") return this.enabled("group-chat");
     if (feature === "connector-triggers") return this.enabled("app-connections");
     return true;
+  }
+
+  // Private handoffs do not require a group router or group APIs.
+  get privateMessaging() {
+    return !this.disabled.has("bot-handoff") && (this.enabled("group-chat") || this.privateSpecialists);
   }
 
   destination(groupId?: string | null, handoffBotId?: string | null): OptionalFeature | undefined {

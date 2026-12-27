@@ -532,6 +532,14 @@ class JiuwenRuntime:
         if offered:
             policy.append("Respect tool refusals. Verify uncertain writes before repeating them.")
         if not native_group and "send_bot_message" in offered:
+            recipient = next(t for t in request.tools if t.name == "send_bot_message").parameters.get("properties", {}).get("bot_id", {})
+            if "new" in recipient.get("enum", []):
+                policy.append(
+                    "Answer simple requests directly. For complex work needing a specialist or independent review,"
+                    " send one focused assignment via send_bot_message. Reuse a fitting Bot, or define a new role"
+                    " from the task when none fits. Keep the same project label for follow-ups."
+                    " Perform external tool actions yourself. Only report cooperation confirmed by a reply."
+                )
             policy.append(
                 "For a question addressed to another owned Bot, use send_bot_message with its listed recipient ID."
                 " Check the roster in that tool before searching external apps or asking for an ID."

@@ -45,6 +45,7 @@ export async function loadProfile(env: NodeJS.ProcessEnv = process.env) {
     }
   } else throw new Error("HYPERBOT_PROFILE must be application, personal, minimal, or a local JSON profile");
 
-  const features = new FeatureSwitches([...presets[preset], ...disabled].join(","));
+  const features = new FeatureSwitches([...presets[preset], ...disabled].join(","),
+    preset === "personal" && env.HYPERBOT_PRIVATE_SPECIALISTS === "1");
   return { preset, features, extensions };
 }
