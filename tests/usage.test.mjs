@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { Sqlite } from "../packages/persistence/dist/database.js";
 import { Store } from "../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { serveFixture, startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
@@ -350,7 +351,7 @@ test("owner usage attributes child calls to their source and returns daily routi
   const bot = await client.createBot("Analyst", "Read.");
   const chat = await client.createConversation(bot.id);
   const group = await client.createGroup("Operations");
-  const db = new DatabaseSync(database);
+  const db = new Sqlite(database);
   t.after(() => db.close());
   const owner = db.prepare("SELECT owner_id FROM bots WHERE id=?").get(bot.id).owner_id;
   db.prepare(`INSERT INTO messages(id, conversation_id, author_kind, author_id, author_name, text, mentions, at)

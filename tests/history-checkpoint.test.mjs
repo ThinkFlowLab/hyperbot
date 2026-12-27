@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Sqlite } from "../packages/persistence/dist/database.js";
 import test from "node:test";
 import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
 import { Store } from "../packages/persistence/dist/store.js";
@@ -120,9 +121,11 @@ test("an edited prefix invalidates saved batch progress", { timeout: 35000 }, as
     i === 2 ? { ...answer("BAD-PARTIAL"), finishReason: "length" } : keep(text));
   assert.ok((await send()).fallbackFrom);
   assert.equal(query("SELECT count(*) AS n FROM history_progress").n, 1);
-  const db = new DatabaseSync(database);
+  const db = new Sqlite(database);
   try {
     assert.equal(db.prepare("UPDATE messages SET text = 'REVISED-SRC project code V44' WHERE text = 'START-SRC, project code Q89'").run().changes, 1);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM chat_fts WHERE chat_fts MATCH 'V44'").get().n, 1);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM chat_fts WHERE chat_fts MATCH 'Q89'").get().n, 0);
   } finally { db.close(); }
   assert.equal((await send()).fallbackFrom, undefined);
   assert.match(helpers[2].text, /REVISED-SRC/);
