@@ -119,6 +119,10 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
         const { docxPlugin } = await import("@hyperbot/docx");
         replaceable.push(docxPlugin());
       }
+      if (bundledTools && !external.has("pdf") && hasPackage("@hyperbot/pdf")) {
+        const { pdfPlugin } = await import("@hyperbot/pdf");
+        replaceable.push(pdfPlugin());
+      }
       if (bundledTools && !external.has("xlsx") && hasPackage("@hyperbot/xlsx")) {
         const { xlsxPlugin } = await import("@hyperbot/xlsx");
         replaceable.push(xlsxPlugin());

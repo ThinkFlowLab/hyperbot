@@ -27,6 +27,7 @@
     "@hyperbot/composio": "workspace:*",
     "@hyperbot/computer": "workspace:*",
     "@hyperbot/docx": "workspace:*",
+    "@hyperbot/pdf": "workspace:*",
     "@hyperbot/pptx": "workspace:*",
     "@hyperbot/sandbox": "workspace:*",
     "@hyperbot/web-search": "workspace:*",
