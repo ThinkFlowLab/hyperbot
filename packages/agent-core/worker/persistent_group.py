@@ -49,7 +49,10 @@ class HostGroupChat:
         # Core drops temporary background at tool pauses. Keep this verified page
         # as ordinary messages in Hyperbot's run/attempt-scoped checkpoint.
         history = [UserMessage(content="Earlier public conversation (context only):")]
-        for item in ordered:
+        # Core uses the ID to break timestamp ties in its temporary window.
+        # The verified host page is in conversation sequence order. A stable
+        # time sort preserves that order for messages in the same millisecond.
+        for item in sorted(result.messages, key=lambda message: message.received_at):
             if (item.sender_kind == "agent" and item.sender_id == bot_id and item.text
                     and not item.queued_request and not item.attachment_refs and item.status == "normal"):
                 history.append(AssistantMessage(content=item.text))
