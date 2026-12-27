@@ -32,8 +32,15 @@ class MeteredModel(Model):
         try:
             if self.summary_prefix:
                 # Model invocation only. No agent loop or tool dispatcher.
-                messages, tools = self.summary_prefix
-                response = await super().invoke(messages=messages, tools=tools or None)
+                messages, tools, thinking = self.summary_prefix
+                # Only replayed prefixes share the main request's reasoning mode.
+                # A rolling retry still uses the original fast configuration.
+                config = self.model_config
+                if thinking in ("enabled", "disabled"):
+                    config = config.model_copy(update={"thinking": {"type": thinking}})
+                elif getattr(config, "thinking", None):
+                    config = type(config)(**config.model_dump(exclude={"thinking"}, exclude_none=True))
+                response = await Model(self.model_client_config, config).invoke(messages=messages, tools=tools or None)
                 if getattr(response, "tool_calls", None):
                     self.failed = True
             else:

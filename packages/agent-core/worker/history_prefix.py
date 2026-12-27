@@ -33,7 +33,7 @@ def fixed_cost(request, system, query, *, capacity=None):
     }} for tool in request.tools if tool.name not in denied and tool.name not in deferred]
     rendered = declarations(request)
     if rendered:
-        system, tools = rendered
+        system, tools, _ = rendered
     elif deferred:
         # First call has no observed declarations. Reserve the discovery
         # rail's prompt, catalog and lookup schema until we have the exact layout.
@@ -65,7 +65,7 @@ _declarations = OrderedDict()
 _lock = Lock()
 
 
-def observe_layout(request, system, messages, tools):
+def observe_layout(request, system, messages, tools, thinking=None):
     key = layout_key(request)
     if not key or not messages or not isinstance(messages[0], SystemMessage):
         return
@@ -73,7 +73,7 @@ def observe_layout(request, system, messages, tools):
     if not isinstance(rendered, str) or not rendered.startswith(system):
         return
     with _lock:
-        _declarations[key] = (monotonic(), rendered, deepcopy(tools or []))
+        _declarations[key] = (monotonic(), rendered, deepcopy(tools or []), thinking)
         _declarations.move_to_end(key)
         while len(_declarations) > 16:
             _declarations.popitem(last=False)
@@ -85,7 +85,7 @@ def declarations(request):
     with _lock:
         entry = _declarations.get(layout_key(request))
         if entry and monotonic() - entry[0] < 300:
-            return entry[1], deepcopy(entry[2])
+            return entry[1], deepcopy(entry[2]), entry[3]
     return None
 
 
@@ -97,7 +97,7 @@ def summary_prefix(request, window, instruction):
     rendered = declarations(layout)
     if not rendered:
         return None
-    system, tools = rendered
+    system, tools, thinking = rendered
     entries = iter(request.messages)
     first = next(entries)
     summaries = []
@@ -116,7 +116,7 @@ def summary_prefix(request, window, instruction):
                 UserMessage(content=instruction)]
     if count_request(None, messages, tools) + max(2048, request.budget) > window:
         return None
-    return messages, tools
+    return messages, tools, thinking
 
 
 def prefix_shape(request, messages, tools):

@@ -16,6 +16,38 @@ from history_progress import resume, save
 
 
 class CheckpointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_aligned_summary_inherits_observed_thinking(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from openjiuwen.core.foundation.llm import Model, SystemMessage
+        from context_compaction import compact_history
+        from history_prefix import observe_layout
+        from worker_protocol import CompactContextRequest, ExecutionRequest
+
+        layout = ExecutionRequest(protocol=1, runId="sample", history=[], memories=[], input="Continue",
+                                  bot=dict(id="sample", name="Test", instructions="Help"))
+        request = CompactContextRequest(protocol=1, runId="digest", layout=layout, budget=1000,
+                                        usageHost=dict(url="http://127.0.0.1:1234/internal/v1/agent-state", token="0"*64),
+                                        messages=[dict(role="user", text="Hello"), dict(role="assistant", text="Hi")])
+        observed = []
+
+        async def invoke(model, *args, **kwargs):
+            observed.append(getattr(model.model_config, "thinking", None))
+            return SimpleNamespace(usage_metadata=None)
+
+        async def summarize(_, batch, model, limit, directive):
+            await model.invoke(messages=batch)
+            return "OK"
+
+        with patch.object(Model, "invoke", invoke), patch("model_budget.HostPorts.call", AsyncMock(return_value=True)), \
+                patch("context_compaction.summarize_batch", summarize):
+            for mode in ["enabled", "disabled", None]:
+                observe_layout(layout, "Help", [SystemMessage(content="Help")], [], mode)
+                await compact_history(request, "deepseek-flash", "https://example.org", "fixture", capacity=16384)
+            request.layout = None
+            await compact_history(request, "deepseek-flash", "https://example.org", "fixture", capacity=16384)
+        self.assertEqual(observed, [{"type": "enabled"}, {"type": "disabled"}, None, {"type": "disabled"}])
+
     async def test_split_unicode_resume_and_invalidation(self):
         port = AsyncMock()
         text = "Unit-上海🌐e\u0301" * 800
