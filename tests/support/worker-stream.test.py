@@ -857,6 +857,31 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             dict(teammate="Editor", bot_id="peer", resume_from="old", project="A"),
             dict(teammate="Editor", bot_id="peer", resume_from="new", project="B", excerpt="Done")])
 
+    async def test_private_send_consumed_by_host_receipt_for_this_run_only(self):
+        from types import SimpleNamespace
+        from persistent import HostToolGate, ConfirmPayload, ToolMessage
+        names = ["send_bot_message", "ask_user", "read_bot_reply"]
+        tools = [SimpleNamespace(name=name) for name in names]
+        payload = '{"receipt":"sent","state":"succeeded","reply":"ok"}'
+
+        async def offered(run, messages):
+            gate = HostToolGate(names, {}, SimpleNamespace(run_id=run), False, [])
+            ctx = SimpleNamespace(inputs=SimpleNamespace(tools=tools, messages=messages))
+            await gate.before_model_call(ctx)
+            return ctx.inputs.tools
+
+        for ok, name in [(True, names[0]), (False, names[0]), (True, names[2])]:
+            result = SimpleNamespace(ok=ok, content=payload, imageRef=None)
+            gate = HostToolGate(names, {"a": result}, SimpleNamespace(run_id="r"), False, [])
+            resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name=name),
+                                                    ConfirmPayload(approved=ok))
+            receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
+            later = ToolMessage(tool_call_id="b", content=payload)
+            expected = tools[1:] if ok and name == names[0] else tools
+            self.assertEqual(await offered("r", [receipt, later]), expected)
+            self.assertEqual(await offered("next", [receipt]), tools)
+            self.assertEqual(await offered("r", [later]), tools)
+
     async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
         from types import SimpleNamespace
         from persistent import HostToolGate
