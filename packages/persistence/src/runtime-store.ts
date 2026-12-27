@@ -21,6 +21,8 @@ export type RuntimeStore = Omit<Store, keyof StorePorts | keyof TeamStorage | "a
 
 export interface RuntimeStorePolicies {
   scopedGroupMemory?: boolean;
+  /** Exact registered application allowed to consult existing Bots of the same human. */
+  privateBotMessagingAppId?: string;
   authorization?: AuthorizationPolicy;
   messageRouter?: MessageRouter;
   teamPlanner?: GroupTeamPlanner;
