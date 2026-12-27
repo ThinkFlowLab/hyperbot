@@ -112,7 +112,7 @@ test("automatic Home can message a delivered teammate without publishing its pri
   const label = randomUUID().slice(0,8), name = "Peer " + label;
   const text = randomUUID(), reply = randomUUID();
   const role = {name, description:"Task " + label, instructions:"Examine " + label, capabilities:[label]};
-  let target, action;
+  let target, action, publicRef;
   const calls = [], peers = [];
   const model = await startFakeModel(t,(body,res)=>{
     const system = body.messages.filter(m=>m.role==="system").map(m=>m.content).join(" ");
@@ -131,8 +131,11 @@ test("automatic Home can message a delivered teammate without publishing its pri
     calls.push(names);
     const feedback=body.messages.findLast(m=>m.role==="tool");
     if (feedback && body.messages.at(-1).role==="tool") {
+      if (action==="read" && feedback.content.includes(reply))
+        return respond("confirmed reply (" + JSON.parse(feedback.content).receipt + ")");
       return respond(feedback.content.includes(reply)?"confirmed reply":feedback.content.includes("receipt")?"queued":"no receipt");
     }
+    if (action==="status") return respond("Reviewed (" + publicRef.slice(0,8) + ")");
     if (action==="delegate") return call("delegate",{bot_id:"new",role,project:label,instruction:"Public task",summary:"Initial",artifact_ids:[]});
     if (action==="send") return call("send_bot_message",{bot_id:target,project:label,message:text,artifact_ids:[]});
     if (action==="read") return call("read_bot_reply",{});
@@ -149,6 +152,10 @@ test("automatic Home can message a delivered teammate without publishing its pri
   };
   const pub=await ask("Get an independent result","delegate");
   assert.equal(pub.reply?.text,"public result",JSON.stringify(pub.done));
+  publicRef=pub.reply.id;
+  assert.equal((await ask("Who delivered?", "status")).reply?.text, "Reviewed (…)");
+  assert.equal((await ask("Repeat my code " + publicRef.slice(0,8), "status")).reply?.text,
+    "Reviewed (" + publicRef.slice(0,8) + ")");
   target=pub.reply.authorId;
   assert.notEqual(target,home.id);
   const key=randomUUID();
@@ -167,7 +174,7 @@ test("automatic Home can message a delivered teammate without publishing its pri
   assert.ok(!JSON.stringify(peers).includes("public result"));
   assert.ok(!JSON.stringify(await client.groupChat(group.id)).includes(reply));
   const read=await ask("Was there a reply?","read");
-  assert.equal(read.reply?.text,"confirmed reply");
+  assert.equal(read.reply?.text,"confirmed reply (…)");
   const denied=await ask("Don't send anything","none");
   assert.equal(denied.reply?.text,"no tool");
   assert.equal(denied.runs.length,1);

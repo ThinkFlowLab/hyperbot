@@ -101,3 +101,39 @@ test("the saved work decision applies to one attempt and stops silent substituti
   }
   assert.equal(store.claim(), undefined);
 });
+
+test("owner replies hide only verified peer receipts across chunk boundaries", async t => {
+  const {store, home, team} = await setup(t);
+  t.after(() => store.close());
+  const receipt = randomUUID(), prefix = receipt.slice(0,8), userCode = randomUUID();
+  for (const cut of [1, 7, 8, 20, 36, null]) {
+    store.postGroup(team.id, "Report progress", [home.id], null, randomUUID(), localAdmin);
+    const run = store.claim();
+    const id = randomUUID();
+    store.db.prepare(`INSERT INTO tool_calls (id,run_id,continuation,interrupt_id,model_call_id,name,version,
+      parameters,status,content,binding,attempt,effect) VALUES (?,?,'pause',?,?,'send_bot_message','1',
+      '{}','complete',?,'peer:send',?,'handoff')`).run(id, run.id, id, id, JSON.stringify({receipt}), run.attempt??0);
+    if (cut === null) {
+      const other = prefix + randomUUID().slice(8);
+      store.db.prepare(`INSERT INTO tool_calls (id,run_id,continuation,interrupt_id,model_call_id,name,version,
+        parameters,status,content,binding,attempt,effect) VALUES (?,?,'second',?,?,'read_bot_reply','1',
+        '{}','complete',?,'peer:reply',?,'read')`).run(randomUUID(), run.id, randomUUID(), randomUUID(),
+        JSON.stringify({receipt:other}), run.attempt??0);
+      store.finish(run.id, "succeeded", prefix + " " + other, null);
+      store.releaseRunLease(run);
+      assert.equal(store.getRun(run.id).output, prefix + " …");
+      continue;
+    }
+    store.appendRunOutput(run, "Queued " + receipt.slice(0, cut));
+    assert.ok(!store.getRun(run.id).outputPreview?.includes(prefix));
+    store.appendRunOutput(run, receipt.slice(cut));
+    assert.ok(!store.getRun(run.id).outputPreview?.includes(prefix));
+    const text = "Queued " + receipt + " (" + prefix.toUpperCase() + ") " + userCode;
+    store.finish(run.id, "succeeded", text, null);
+    store.releaseRunLease(run);
+    const answer = "Queued … (…) " + userCode;
+    assert.equal(store.getRun(run.id).output, answer);
+    assert.equal(store.groups.replyForRun(team.id,run.id).text, answer);
+    assert.equal(JSON.parse(store.db.prepare("SELECT content FROM tool_calls WHERE id=?").get(id).content).receipt, receipt);
+  }
+});
