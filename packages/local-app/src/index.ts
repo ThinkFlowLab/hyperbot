@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { promisify } from "node:util";
-import { gzip } from "node:zlib";
+import { brotliDecompress, gunzip, gzip } from "node:zlib";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { ActionSubmission, ComputerInput, ComputerTakeoverTarget, MemberKind } from "@hyperbot/contracts";
@@ -188,15 +188,28 @@ export function openLocalApp(options: LocalAppOptions, cookie: string) {
   return { app };
 }
 
-type CachedAsset = { mtimeMs: number; size: number; etag: string; raw: Buffer; gzipped?: Buffer; br?: Buffer };
+type CachedAsset = { etag: string; raw: Buffer; gzipped?: Buffer; br?: Buffer };
 const compressibleAsset = /^(?:text\/|application\/(?:javascript|json)|image\/svg\+xml)/i;
 const gzipAsync = promisify(gzip);
+const unpackBr = promisify(brotliDecompress);
+const unpackGzip = promisify(gunzip);
 
-async function variant(directory: URL, name: string) {
+async function variant(directory: URL, name: string, raw: Buffer) {
+  let encoded: Buffer;
   try {
-    return await readFile(new URL(name, directory));
+    encoded = await readFile(new URL(name, directory));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined;
+  }
+  // Validate once per source revision. A partial build or a mismatched
+  // sidecar must not poison a successful response or its shared ETag.
+  try {
+    const unpack = name.endsWith(".br") ? unpackBr : unpackGzip;
+    const decoded = await unpack(encoded, { maxOutputLength: raw.length });
+    return decoded.equals(raw) ? encoded : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -207,7 +220,7 @@ async function encodeAsset(raw: Buffer, type: string, directory?: URL) {
   if (!compressibleAsset.test(type) || raw.length <= 512) return { raw, etag };
   // Content keys prevent stale sidecars after an edit or an incremental build.
   const [br, gz] = directory
-    ? await Promise.all([variant(directory, digest + ".br"), variant(directory, digest + ".gz")])
+    ? await Promise.all([variant(directory, digest + ".br", raw), variant(directory, digest + ".gz", raw)])
     : [];
   return { raw, etag, br, gzipped: gz ?? await gzipAsync(raw) };
 }
@@ -228,14 +241,18 @@ function encoding(header: string, asset: CachedAsset) {
 
 function mountCachedAsset(app: FastifyInstance, path: string, file: URL, type: string, directory?: URL,
   transform?: (data: Buffer) => Buffer) {
-  let cached: CachedAsset | undefined;
+  let cached: { revision: string; pending: Promise<CachedAsset> } | undefined;
   app.get(path, async (request, reply) => {
-    const { mtimeMs, size } = await stat(file);
-    if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
-      const raw = transform ? transform(await readFile(file)) : await readFile(file);
-      cached = { mtimeMs, size, ...await encodeAsset(raw, type, transform ? undefined : directory) };
+    const { mtimeMs, ctimeMs, ino, size } = await stat(file);
+    const revision = [mtimeMs, ctimeMs, ino, size].join(":");
+    if (cached?.revision !== revision) {
+      // Share cold reads across simultaneous requests, including validation.
+      const pending = readFile(file).then(raw =>
+        encodeAsset(transform ? transform(raw) : raw, type, transform ? undefined : directory));
+      cached = { revision, pending };
+      pending.catch(() => { if (cached?.pending === pending) cached = undefined; });
     }
-    const asset = cached;
+    const asset = await cached.pending;
     reply.header("Cache-Control", "no-cache").header("Vary", "Accept-Encoding");
     const selected = encoding(String(request.headers["accept-encoding"] ?? ""), asset);
     if (!selected) return reply.code(406).send();
