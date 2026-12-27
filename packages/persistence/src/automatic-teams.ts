@@ -88,37 +88,29 @@ export function recentDeliveries(db: Sqlite, group: string, origin: string, home
   `, group, origin, group, home, owner);
 }
 
-// A name is only negative evidence. Never select a Bot or grant access by
-// parsing user text. Ignore multiple quoted items and ordinary new quotations.
-function singleLabel(text: string) {
-  const links = [...text.matchAll(/「([^「」\r\n]{1,100})」|“([^“”\r\n]{1,100})”|"([^"\r\n]{1,100})"|«([^«»\r\n]{1,100})»/gu)];
-  return links.length === 1 ? roleKey(links[0].slice(1).find(Boolean) ?? "") : "";
-}
-
-export function projectConflict(db: Sqlite, group: string, origin: string, owner: string,
-                                request: string, instruction: string, project: string, receipt: string) {
-  const label = singleLabel(request);
-  if (!label || label !== singleLabel(instruction) || project === label) return false;
-  // Only protect a project's original owner-supplied name. A generated
-  // description by itself cannot tell us what the owner called the project.
-  const source = db.get<{ text: string }>(`
-    SELECT input.text FROM messages reply JOIN project_turns pt ON pt.run_id = reply.run_id
-    JOIN project_turns first ON first.session_id = pt.session_id
-    JOIN runs child ON child.id = first.run_id JOIN runs parent ON parent.id = child.parent_run_id
-    JOIN messages input ON input.id = parent.origin_message_id
-    WHERE reply.id = ? AND reply.conversation_id = ? AND input.conversation_id = reply.conversation_id
-      AND input.author_kind = 'user' AND input.author_id = ? AND child.state = 'succeeded'
-    ORDER BY first.rowid LIMIT 1
-  `, receipt, group, owner);
-  const original = source && singleLabel(source.text);
-  if (!original || original === label || !project.includes(original)) return false;
-  // A repeated name in this owner's recent requests may have no session
-  // at all (the coordinator answered it directly). Never substitute another.
-  return db.all<{ text: string }>(`
-    SELECT text FROM messages WHERE conversation_id = ? AND author_id = ? AND author_kind = 'user'
-      AND sequence < (SELECT sequence FROM messages WHERE conversation_id = ? AND id = ?)
-    ORDER BY sequence DESC LIMIT 32
-  `, group, owner, group, origin).some(row => singleLabel(row.text) === label);
+// A quote narrows a verified continuation. It never grants access to a project.
+// A previous answer and a newer delivery may refer to the same session.
+export function matchesReplySession(db: Sqlite, group: string, origin: string, owner: string, receipt: string) {
+  const request = db.get<{ quote: string | null; sequence: number }>(`
+    SELECT reply_to_id AS quote, sequence FROM messages
+    WHERE id = ? AND conversation_id = ? AND author_kind = 'user' AND author_id = ?
+  `, origin, group, owner);
+  if (!request) return false;
+  if (request.quote === null) return true;
+  return !!db.get(`
+    SELECT 1 FROM messages reply
+    JOIN project_turns selected ON selected.run_id = reply.run_id
+    JOIN bot_sessions session ON session.id = selected.session_id AND session.conversation_id = reply.conversation_id
+    JOIN project_turns prior ON prior.session_id = selected.session_id
+    JOIN runs child ON child.id = prior.run_id AND child.bot_id = session.bot_id
+    JOIN runs parent ON parent.id = child.parent_run_id AND parent.group_id = child.group_id
+    JOIN messages quoted ON quoted.id = ? AND quoted.conversation_id = reply.conversation_id
+    WHERE reply.id = ? AND reply.conversation_id = ? AND reply.sequence < ? AND quoted.sequence < ?
+      AND child.group_id = reply.conversation_id AND child.state = 'succeeded'
+      AND child.owner_id = ? AND parent.owner_id = child.owner_id
+      AND ((quoted.author_kind = 'bot' AND quoted.author_id = child.bot_id AND quoted.run_id = child.id)
+        OR (quoted.author_kind = 'user' AND quoted.author_id = parent.owner_id AND quoted.id = parent.origin_message_id))
+  `, request.quote, receipt, group, request.sequence, request.sequence, owner);
 }
 
 export function projectHistory(db: Sqlite, runId: string) {

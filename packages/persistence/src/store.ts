@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
 import { Sqlite, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings } from "./database.js";
-import { automaticTeam, parseRole, projectConflict, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
+import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
@@ -2644,11 +2644,9 @@ export class Store implements MemoryStore {
         return false;
       }
       if (run?.groupId && run.originMessageId && native && typeof continuation === "string" &&
-          projectConflict(this.db, run.groupId, run.originMessageId, run.ownerId, run.input,
-            delegation.instruction, project, continuation)) {
+          !matchesReplySession(this.db, run.groupId, run.originMessageId, run.ownerId, continuation)) {
         this.tools.finishCall(callId, "failed",
-          "No handoff. The named request conflicts with this project's earlier name. Use the matching delivery. "
-          + "If it was never delegated, start its own project without resume_from. Ask if the target is unclear.");
+          "No handoff. The quoted turn does not belong to this session. Use its matching delivery, start a separate project for new work, or ask for clarification.");
         return false;
       }
       const creating = automatic && delegation.botId === "new";
