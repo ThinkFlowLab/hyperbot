@@ -443,7 +443,14 @@ the earlier reply text. Preserve a short public project name if the
 user provided one.
 The host verifies that the delivery is
 still visible in this group and matches the recipient and normalized
-project. A conflict creates no assignment. The coordinator can correct
+project. A named follow-up also has a conservative conflict check. When
+both the owner and the handoff repeat one different quoted label from
+the last 32 owner messages, the host rejects a reference to a project
+whose original owner-supplied label is identifiable in its stored name.
+This check can only reject an assignment. It cannot grant access,
+select a project or resolve ambiguous language. Unlabelled requests
+still depend on the coordinator choosing the correct delivery.
+A conflict creates no assignment. The coordinator can correct
 the call. A new group starts fresh even with the same Bot and label.
 A specialist receives up to 32 previously completed turns in that
 project, subject to the context budget.

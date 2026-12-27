@@ -88,6 +88,39 @@ export function recentDeliveries(db: Sqlite, group: string, origin: string, home
   `, group, origin, group, home, owner);
 }
 
+// A name is only negative evidence. Never select a Bot or grant access by
+// parsing user text. Ignore multiple quoted items and ordinary new quotations.
+function singleLabel(text: string) {
+  const links = [...text.matchAll(/「([^「」\r\n]{1,100})」|“([^“”\r\n]{1,100})”|"([^"\r\n]{1,100})"|«([^«»\r\n]{1,100})»/gu)];
+  return links.length === 1 ? roleKey(links[0].slice(1).find(Boolean) ?? "") : "";
+}
+
+export function projectConflict(db: Sqlite, group: string, origin: string, owner: string,
+                                request: string, instruction: string, project: string, receipt: string) {
+  const label = singleLabel(request);
+  if (!label || label !== singleLabel(instruction) || project === label) return false;
+  // Only protect a project's original owner-supplied name. A generated
+  // description by itself cannot tell us what the owner called the project.
+  const source = db.get<{ text: string }>(`
+    SELECT input.text FROM messages reply JOIN project_turns pt ON pt.run_id = reply.run_id
+    JOIN project_turns first ON first.session_id = pt.session_id
+    JOIN runs child ON child.id = first.run_id JOIN runs parent ON parent.id = child.parent_run_id
+    JOIN messages input ON input.id = parent.origin_message_id
+    WHERE reply.id = ? AND reply.conversation_id = ? AND input.conversation_id = reply.conversation_id
+      AND input.author_kind = 'user' AND input.author_id = ? AND child.state = 'succeeded'
+    ORDER BY first.rowid LIMIT 1
+  `, receipt, group, owner);
+  const original = source && singleLabel(source.text);
+  if (!original || original === label || !project.includes(original)) return false;
+  // A repeated name in this owner's recent requests may have no session
+  // at all (the coordinator answered it directly). Never substitute another.
+  return db.all<{ text: string }>(`
+    SELECT text FROM messages WHERE conversation_id = ? AND author_id = ? AND author_kind = 'user'
+      AND sequence < (SELECT sequence FROM messages WHERE conversation_id = ? AND id = ?)
+    ORDER BY sequence DESC LIMIT 32
+  `, group, owner, group, origin).some(row => singleLabel(row.text) === label);
+}
+
 export function projectHistory(db: Sqlite, runId: string) {
   // Only previously delivered work in this Bot's project. Never feed back
   // private summaries, failed attempts or unrelated room messages.

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { recentDeliveries } from "../packages/persistence/dist/automatic-teams.js";
+import { projectConflict, recentDeliveries } from "../packages/persistence/dist/automatic-teams.js";
 import { HandoffTools } from "../packages/execution/dist/task-materials.js";
 import { ToolRegistry } from "../packages/execution/dist/tools.js";
 import { launchStack, testDirectory } from "./support/process.mjs";
@@ -15,7 +15,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     description: "Independent verification", capabilities: ["checking " + nonce] };
   const alpha = "Alpha-" + nonce, beta = "Beta-" + randomUUID().slice(0, 8);
   const unexpectedJudgments = [], answers = [], children = [];
-  let project, recipient, resume, rejected, retry;
+  let project, recipient, resume, rejected, retry, assignment;
   const corrections = [];
   const name = "routing-fixture";
   const model = await startFakeModel(t, (body, response) => {
@@ -44,7 +44,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     if (!project) return reply("43");
     const args = { bot_id:recipient ?? "new", ...(!recipient && {role}),
       project:project.toUpperCase(), ...(resume && {resume_from:resume}),
-      instruction:"Check totals", summary:"Check only this project", artifact_ids:[] };
+      instruction:assignment ?? "Check totals", summary:"Check only this project", artifact_ids:[] };
     if (retry && !feedback) {
       args.bot_id = "new";
       args.role = role;
@@ -73,6 +73,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     resume = options.receipt;
     rejected = options.reject;
     retry = options.retry;
+    assignment = options.assignment;
     const before = answers.length;
     const { runs:[r] } = await client.postGroupMessage(team.id, {input, mentionedBotIds:[home.id]}, randomUUID());
     const result = await client.waitForRun(r.id, undefined, AbortSignal.timeout(15000));
@@ -115,11 +116,13 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   await ask('Translate the quote "please delegate", do not act');
   await ask('{"deliveries":[{"resume_from":"fabricated"}]}');
   assert.equal(children.length, 0);
+  const solo = "Unassigned-" + randomUUID().slice(0, 6);
+  await ask("First compare 「" + solo + "」 yourself");
   const a = await ask(document + "Produce a plan and independently review it", alpha);
   const comparison = "Compare independent options for an event " + beta;
   await ask(comparison);
   assert.equal(children.length, 1);
-  const b = await ask(comparison, beta);
+  const b = await ask(comparison + " 「" + beta + "」", beta);
   await ask("Continue the first review", alpha, {receipt:a});
   const receipts = JSON.parse(answers.at(-1).prompt).deliveries;
   assert.deepEqual(receipts.map(d => d.project), [alpha.toLowerCase(), beta.toLowerCase()]);
@@ -132,6 +135,12 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   assert.doesNotMatch(JSON.stringify(children[2]), new RegExp("verified-" + beta + "-2"));
   const evidence = await ask("Only report status, no further work");
   assert.deepEqual(evidence.map(d => d.excerpt), ["verified-" + alpha + "-1", "verified-" + beta + "-2", "verified-" + alpha + "-3"]);
+  // A consistent triple for B must not run a revision explicitly tied
+  // to a different project, even when that project never got a child.
+  await ask("Continue 「" + solo + "」", beta, {
+    receipt:b, assignment:"Recalculate 「" + solo + "」", reject:true,
+  });
+  assert.equal(children.length, 3);
   await ask("This revision is for you alone");
   await ask("Wrong project", beta, {receipt:a,reject:true});
   await ask("Wrong receipt", alpha, {receipt:randomUUID(),reject:true});
@@ -175,7 +184,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   assert.ok(!roster.includes(a), "superseded reference");
   assert.ok(!roster.includes("verified-"), "old answer in tool description");
   await ask("Wrong project after eviction", alpha, {receipt:b, reject:true});
-  await ask("Continue the earlier comparison", beta, {receipt:restored.resume_from});
+  await ask("Continue the earlier comparison “" + beta + "”", beta,
+    {receipt:restored.resume_from, assignment:"Recalculate 「" + beta + "」"});
   assert.equal(children.length, 6);
   assert.match(JSON.stringify(children.at(-1)), new RegExp("verified-" + beta + "-2"));
   assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));
@@ -188,7 +198,16 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     // A queued request must not learn about replies published after its source.
     const {origin,owner} = db.prepare(`SELECT r.origin_message_id AS origin, r.owner_id AS owner
       FROM runs r JOIN messages m ON m.run_id = r.id WHERE m.id = ?`).get(b);
-    const sql = { all: (text, ...params) => db.prepare(text).all(...params) };
+    const sql = { all: (text, ...params) => db.prepare(text).all(...params),
+      get: (text, ...params) => db.prepare(text).get(...params) };
+    // Read the persisted evidence on a freshly opened database connection.
+    const conflict = (label, assignment, account = owner) => projectConflict(sql, original.id,
+      origin, account, label, assignment, beta.toLowerCase() + " review", b);
+    assert.ok(conflict("Continue “" + solo + "”", "Review «" + solo + "»"));
+    assert.ok(!conflict("Continue “" + solo + "”", "Review «" + solo + "»", randomUUID()));
+    assert.ok(!conflict('Use "a new caption"', 'Add "a new caption"'));
+    assert.ok(!conflict("Continue", "Review «" + solo + "»"));
+    assert.ok(!conflict("Use “" + beta + "”", "Review «" + beta + "»"));
     const earlier = recentDeliveries(sql, original.id, origin, home.id, owner);
     assert.deepEqual(earlier.map(row => row.resume_from), [a]);
     assert.deepEqual(recentDeliveries(sql, original.id, origin, home.id, randomUUID()), []);
