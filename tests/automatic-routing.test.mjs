@@ -80,6 +80,12 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     const first = answers[before];
     assert.ok(first.tools.includes("delegate"));
     assert.equal(first.system.split("You coordinate a persistent team").length, 2);
+    const starting = first.roster.includes("No teammate yet");
+    assert.equal(first.system.includes("No specialist is registered for this turn"), starting);
+    if (starting) {
+      assert.match(first.system, /delegate.*bot_id=new.*role/);
+      assert.match(first.system, /explicitly reserved for you/);
+    }
     assert.ok(!first.system.includes("When the host has scheduled speakers"));
     assert.doesNotMatch(first.system, /invite.*separate line: @Name/);
     const data = JSON.parse(first.prompt);
