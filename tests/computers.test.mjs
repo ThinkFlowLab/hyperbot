@@ -983,7 +983,10 @@ test("Jiuwen MCP is built-in and resets the Python session before takeover", asy
     assert.equal(actual.version, "1");
     assert.equal(actual.effect, "desktop");
     assert(Buffer.byteLength(actual.description) < 600);
-    assert.equal(actual.description, tool.description);
+    if (tool.name === "computer_use") {
+      assert.match(actual.description, /computer-use skill/);
+      assert.match(tool.description, /## API/);
+    } else assert.equal(actual.description, tool.description);
     assert.deepEqual(actual.parameters, tool.inputSchema);
   }
   const calls = [];
