@@ -86,6 +86,28 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 await ReplyPacingRail(context, {"deep": True}).before_invoke(None)
                 factory.assert_not_called()
 
+    def test_group_equal_clock_preserves_host_sequence_only_for_the_verified_page(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from openjiuwen.harness.persistent_agent.execution import window_assembly
+        from persistent_group import (HostGroupChat, native_message, CONTEXT_ID, CONTEXT_STATE_KEY,
+                                      TEMPORARY_BACKGROUND, WINDOW_PART_KEY)
+        def entry(message_id, text):
+            return native_message(dict(id=message_id, authorId="owner", authorName="Owner", authorKind="user",
+                                       at="2026-04-04T00:00:00.123Z", text=text, mentionedBotIds=[]))
+        chat = HostGroupChat(None, "room")
+        earlier, later = entry("z", "First"), entry("a", "Second")
+        chat.background = SimpleNamespace(status="found", messages=[earlier, later])
+        page = SimpleNamespace(metadata={WINDOW_PART_KEY: TEMPORARY_BACKGROUND}, content="different cutoff")
+        session = Mock()
+        session.get_state.return_value = {CONTEXT_ID: {"messages": [page]}}
+        chat.attribute_dialogue(session, "bot")
+        session.update_state.assert_not_called()
+        page.content = window_assembly._group_background(chat.background, [later, earlier])
+        chat.attribute_dialogue(session, "bot")
+        items = session.update_state.call_args.args[0][CONTEXT_STATE_KEY][CONTEXT_ID]["messages"]
+        self.assertEqual([x.content.split("：")[-1] for x in items[1:]], ["First", "Second"])
+
     def test_private_context_preserves_roles_and_does_not_decide_the_reply(self):
         import json
         from history_prefix import history_messages
