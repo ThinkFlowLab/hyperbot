@@ -817,6 +817,12 @@ class JiuwenRuntime:
             del self.packed[key]
 
 
+class WorkerServer(ThreadingHTTPServer):
+    # Health, sizing and execution requests can arrive in the same burst.
+    # This is the pending TCP accept queue, independent of the run limit.
+    request_queue_size = max(64, ThreadingHTTPServer.request_queue_size)
+
+
 class WorkerHandler(BaseHTTPRequestHandler):
     def __init__(self, token: str, runtime: JiuwenRuntime, loop: asyncio.AbstractEventLoop, *args, **kwargs):
         self.token = token
@@ -1188,7 +1194,7 @@ def main():
     ensure_builtin_elements_registered()
 
     # Agent Core can reuse model clients. Keep their event loop alive across requests.
-    with asyncio.Runner() as runner, ThreadingHTTPServer(
+    with asyncio.Runner() as runner, WorkerServer(
         ("127.0.0.1", int(os.environ.get("HYPERBOT_WORKER_PORT", "8702"))),
         partial(WorkerHandler, token, runtime, runner.get_loop()),
     ) as server:

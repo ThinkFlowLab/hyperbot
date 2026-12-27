@@ -4,6 +4,7 @@ import asyncio
 from contextvars import ContextVar
 import gc
 import inspect
+import socket
 import weakref
 from pathlib import Path
 import sys
@@ -17,6 +18,15 @@ from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessage
 
 
 class WorkerStartupTests(unittest.TestCase):
+    def test_listener_absorbs_a_burst_before_accepting(self):
+        # Hold the accept loop still to model a busy Worker. A small backlog
+        # forces a TCP retransmission long before the caller can send its GET.
+        from contextlib import ExitStack
+
+        with worker.WorkerServer(("127.0.0.1", 0), worker.WorkerHandler) as server, ExitStack() as stack:
+            for _ in range(16):
+                stack.enter_context(socket.create_connection(server.server_address, timeout=1))
+
     def test_registration_failure_prevents_listening(self):
         # Even with a valid model configuration, a failed warmup must not
         # advertise a ready Worker or accept requests.
@@ -26,7 +36,7 @@ class WorkerStartupTests(unittest.TestCase):
                                             "HYPERBOT_MODEL_URL": "https://fixture.invalid/v1"}, clear=True),
               patch("openjiuwen.harness.manifest.registration.ensure_builtin_elements_registered",
                     side_effect=RuntimeError("provider registration failed")),
-              patch.object(worker, "ThreadingHTTPServer", side_effect=AssertionError("bound too early"))):
+              patch.object(worker, "WorkerServer", side_effect=AssertionError("bound too early"))):
             with self.assertRaisesRegex(RuntimeError, "provider registration failed"):
                 worker.main()
 
