@@ -228,3 +228,52 @@ test("scoped group learning is visible and revocable while private capture is of
   await state.filter({ hasText: "on" }).waitFor();
   assert.deepEqual(await owner.memoryCapture(bot.id), { enabled: true, groupEnabled: true });
 });
+
+test("owner auto-approval confirms the selected Bot, persists on refresh and turns off without a prompt", { timeout: 45000 }, async t => {
+  const { client: admin, server } = await launchStack(t, {
+    database: ":memory:", profile: "application", model: { name: "fixture", url: "http://127.0.0.1:1/v1", key: "fixture" },
+  });
+  const appId = (await admin.createApplication("Chat", ["bots", "groups"])).id;
+  const credential = await admin.issueAppCredential(appId, (await admin.createUser("Owner")).id);
+  const client = new HyperbotClient(server.address, credential);
+  const bot = await client.createBot("Demo", "Help"), conversation = await client.createConversation(bot.id);
+  const accessKey = randomUUID();
+  const app = createChatApp({ baseUrl: server.address, accessKey, credential });
+  t.after(() => app.close());
+  const website = await app.listen({ host: "127.0.0.1", port: 0 });
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  page.setDefaultTimeout(7500);
+  let enabled = false, calls = 0;
+  await page.route("**/api/permissions", async route => {
+    const response = await route.fetch();
+    const rows = await response.json();
+    await route.fulfill({ json: rows.map(row => ({ ...row, ownerAutoApproval: enabled })) });
+  });
+  await page.route("**/api/bots/*/owner-auto-approval", async route => {
+    assert.equal(route.request().url(), website + "/api/bots/" + bot.id + "/owner-auto-approval");
+    assert.equal(route.request().method(), "PUT");
+    enabled = route.request().postDataJSON().enabled;
+    calls++;
+    await route.fulfill({ status: 204 });
+  });
+  await page.goto(website + "/#bot/" + bot.id + "/" + conversation.id);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator('#connection-state[data-status="connected"]').waitFor();
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await page.getByRole("button", { name: "Chat settings" }).click();
+  await page.getByRole("button", { name: "Permissions", exact: true }).click();
+  const toggle = checked => page.getByRole("switch", { name: "Auto-approve owner requests", checked });
+  await toggle(false).click();
+  const confirm = page.locator("#confirm-dialog");
+  await confirm.locator("[data-cancel]").click();
+  assert.equal(calls, 0);
+  await toggle(false).click();
+  await confirm.locator("[data-confirm]").click();
+  await toggle(true).click();
+  await toggle(false).waitFor();
+  assert.equal(calls, 2);
+  assert.equal(enabled, false);
+});

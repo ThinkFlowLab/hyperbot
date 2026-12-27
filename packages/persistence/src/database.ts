@@ -469,3 +469,15 @@ export function migrateChatIndex(db: Sqlite) {
     db.exec("PRAGMA user_version = 95");
   });
 }
+
+export function migrateOwnerAutoApproval(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS owner_auto_approvals (
+      bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      app TEXT NOT NULL, after_sequence INTEGER NOT NULL,
+      PRIMARY KEY(bot_id,user_id,app)
+    ) STRICT;
+    PRAGMA user_version = 96;
+  `));
+}

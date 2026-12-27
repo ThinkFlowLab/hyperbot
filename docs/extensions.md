@@ -119,9 +119,14 @@ approvalReviewer({
 });
 ```
 
-Only register dedicated, bounded local build or test operations with exact parameters, version and binding (include `binding` for bound tools). Do not register general shells. Deployments own the risk classification. Critical rules deny immediately. High risk, ambiguous rules, group requests and automated runs never auto-approve. Existing grants and dispatch checks still apply.
+Only register dedicated, bounded local build or test operations with exact parameters, version and binding (include `binding` for bound tools). Do not register general shells. Deployments own the risk classification. Critical rules deny immediately. High risk, ambiguous rules, group requests and automated runs cannot use local plan review. Existing grants and dispatch checks still apply.
 
 Plans default to direct host calls. Set an exact `appId` in a trusted plan to bind it to a single application instead. A private owner can choose manual review or model review and save an exception for an exact registered plan. The fingerprint includes the Bot, tool, parameters, version, binding, risk and evidence targets. Changes require a new grant. Ask first takes priority over Never ask. Never ask skips model evaluation but keeps evidence checks. Removing a Never ask grant resets the Bot to manual review. Other explicit grants remain active. The host checks the policy again inside the settlement transaction. The audit source is `manual`, `auto_review`, `rule:never_ask`, `deny` or `superseded`. Without saved settings, the installed reviewer keeps its original behavior.
+
+Hosts may pass `ownerAutoApprovalApps: [trustedChatAppId]` to `approvalReviewer` to offer a separate, default-off [owner switch](api.md#owner-auto-approval). Omit the option to disable it everywhere. A literal `null` in the array allows direct credentials. Bind only trusted clients, since an application holding an owner's credential can change the setting. The switch can authorize external side effects. Keep the list narrow and record audit entries with source `owner_auto_approval`.
+
+The reviewer rechecks the policy during settlement and leaves existing host rules in control of their tools. Only ordinary write approvals qualify. Clarifications, takeovers, vault login fills, externally managed approvals, service principals, child tasks and automated triggers cannot use this setting. An authorization failure still blocks dispatch. SQLite schema 96 adds a per-owner opt-in table. Back up the database before upgrading.
+
 
 Return the same model object with a stable `revision` until it changes. Its `evaluate(input, signal)` receives operation, risk and anonymous file sizes and line counts. An `allow` settles one pending action. A `deny` or `critical` response refuses it. Everything else remains manual. Linux descriptor checks require `/proc/self/fd`. Up to three files of 32 KiB each are read twice under a 30-second deadline. Store audit events by action ID. A late verdict after a human decision is recorded as `superseded`.
 

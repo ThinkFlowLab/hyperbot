@@ -581,6 +581,8 @@ export type PermissionRule = {
   | { provider: "review"; decision: "deny" | "manual" | "review"; risk: "low" | "medium" | "high" | "critical" }
 );
 export interface BotPermissions {
+  /** Omitted when the host does not offer owner auto-approval to this application. */
+  ownerAutoApproval?: boolean;
   approvalSettings?: ApprovalSettings;
   rules?: PermissionRule[];
   botId: string;

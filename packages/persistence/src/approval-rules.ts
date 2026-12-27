@@ -14,6 +14,33 @@ export class ApprovalRules {
     return [botId, userId, appId ?? ""];
   }
 
+  ownerAutoApproval(scope: Subject): boolean {
+    return !!this.db.get("SELECT 1 FROM owner_auto_approvals WHERE bot_id=? AND user_id=? AND app=?", ...this.key(scope));
+  }
+
+  setOwnerAutoApproval(scope: Subject, enabled: boolean) {
+    const key = this.key(scope);
+    if (!enabled) {
+      this.db.prepare("DELETE FROM owner_auto_approvals WHERE bot_id=? AND user_id=? AND app=?").run(...key);
+      return;
+    }
+    // A replayed PUT must not move the boundary. Re-enabling starts at the next message.
+    this.db.prepare(`INSERT INTO owner_auto_approvals (bot_id,user_id,app,after_sequence)
+      VALUES (?,?,?,(SELECT COALESCE(MAX(sequence),0) FROM messages))
+      ON CONFLICT(bot_id,user_id,app) DO NOTHING`).run(...key);
+  }
+
+  // Group replies can use a different execution identity. Check the original human message too.
+  coversOwnerMessage(scope: Subject, runId: string): boolean {
+    return !!this.db.get(`SELECT 1 FROM runs r JOIN messages m
+      ON m.id=r.origin_message_id AND m.conversation_id=r.conversation_id
+      JOIN owner_auto_approvals a ON a.bot_id=r.bot_id AND a.user_id=r.owner_id
+        AND a.app=COALESCE(r.application_id,'') AND m.sequence>a.after_sequence
+      WHERE a.bot_id=? AND a.user_id=? AND a.app=? AND r.id=? AND r.parent_run_id IS NULL
+        AND r.trigger_source IS NULL AND r.origin_connection_id IS NULL
+        AND m.author_kind='user' AND m.author_id=a.user_id AND m.source='chat'`, ...this.key(scope), runId);
+  }
+
   read(scope: Subject) {
     const key = this.key(scope);
     const setting = this.db.get<{ mode: Mode }>("SELECT mode FROM approval_modes WHERE bot_id=? AND user_id=? AND app=?", ...key);

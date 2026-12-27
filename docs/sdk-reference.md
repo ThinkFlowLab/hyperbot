@@ -153,6 +153,7 @@ returnComputer(botId: string, leaseToken: string): Promise<void>;
 ```ts
 listActions(runId?: string, signal?: AbortSignal): Promise<ActionRequest[]>;
 approvalSettings(botId: string, actionId?: string): Promise<ApprovalSettings>;
+setOwnerAutoApproval(botId: string, enabled: boolean): Promise<void>;
 setApprovalMode(botId: string, mode: ApprovalSettings["mode"]): Promise<void>;
 saveApprovalRule(botId: string, actionId: string, fingerprint: string, effect: ApprovalRule["effect"]): Promise<ApprovalRule>;
 removeApprovalRule(botId: string, id: string): Promise<void>;

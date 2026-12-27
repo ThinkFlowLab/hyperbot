@@ -1,3 +1,7 @@
+import { approvalPlans } from "../packages/core/dist/index.js";
+import { activatePlugins } from "../packages/runtime/dist/index.js";
+import { persistenceServices } from "../packages/persistence/dist/ports.js";
+import { approvalReviewer } from "../packages/execution/dist/index.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, stat } from "node:fs/promises";
@@ -77,7 +81,13 @@ if (args[0] === "auth") {
     undefined, undefined, true, new Map(), device);
   const token = randomUUID();
   let action;
-  const app = createApi({ store, token, connector, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+  const audit = [];
+  const host = await activatePlugins([{ id: "store", version: "1", provides: [persistenceServices.store],
+    activate: h => h.provide(persistenceServices.store, store) }, approvalReviewer({
+      ownerAutoApprovalApps: [null], rules: [], current: () => assert.fail("unexpected model review"), audit: entry => audit.push(entry),
+    })]);
+  t.after(() => host.close());
+  const app = createApi({ store, token, connector, reviewPlans: host.require(approvalPlans), memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
     runtime: {
       async execute({ runId, tools }) {
         if (!tools?.some(t => t.name === action.name)) return { protocol: 1, runId, output: "Unavailable" };
@@ -171,6 +181,13 @@ if (args[0] === "auth") {
     await client.resolveAction(approve.id, { decision: "approve" });
     await client.waitForRun(approve.runId, undefined, signal);
     assert.deepEqual(JSON.parse(await readFile(log + ".issue", "utf8")), { path: "/repos/acme/private" + endpoint, payload });
+    await client.setOwnerAutoApproval(bot.id, true);
+    await writeFile(log + ".issue", "");
+    const automatic = await client.postGroupMessage(group.id, { input: "Review", mentionedBotIds: [bot.id] }, randomUUID());
+    await client.waitForRun(automatic.runs[0].id, undefined, signal);
+    assert.deepEqual(JSON.parse(await readFile(log + ".issue", "utf8")), { path: "/repos/acme/private" + endpoint, payload });
+    assert.equal(audit.at(-1).source, "owner_auto_approval");
+    await client.setOwnerAutoApproval(bot.id, false);
     const grant = await client.grantConnection(id, { botId: bot.id, groupId: group.id, tool: name, fixedArguments: { repository } });
     assert.equal(offered().length, 1);
     assert.equal(offered()[0].binding, grant.id);
@@ -196,7 +213,14 @@ if (args[0] === "auth") {
   await client.resolveAction(approval.id, { decision: "approve" });
   await client.waitForRun(approval.runId, undefined, signal);
   assert.deepEqual(JSON.parse(await readFile(log, "utf8")), { sha });
+  await client.setOwnerAutoApproval(bot.id, true);
+  await writeFile(log, "");
+  await client.waitForRun((await send()).id, undefined, signal);
+  assert.deepEqual(JSON.parse(await readFile(log, "utf8")), { sha });
+  assert.equal(audit.at(-1).source, "owner_auto_approval");
+  await client.setOwnerAutoApproval(bot.id, false);
   const pending = await propose();
+  await client.setOwnerAutoApproval(bot.id, true);
   await client.revokeConnection(id);
   await assert.rejects(client.resolveAction(pending.id, { decision: "approve" }));
   assert.deepEqual(JSON.parse(await readFile(log, "utf8")), { sha });

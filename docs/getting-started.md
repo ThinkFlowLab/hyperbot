@@ -165,6 +165,12 @@ When the host registers a review plan for your Bot and Chat application, an elig
 
 In **Chat settings → Permissions**, select the Bot to change the review mode or remove individual rules. Removing a Never ask rule switches unmatched calls to manual review. Other explicit rules still apply. The default installation keeps approvals manual.
 
+### Auto-approve your own requests
+
+If your host offers **Auto-approval**, open **Chat settings → Permissions**, select your Bot and turn on **Owner requests**. Confirm once. Repeat for each Bot you trust. Switch it off in the same place to restore normal checks.
+
+The switch starts off. It can allow file publication, external writes, pull request merges and desktop actions on your new private and group requests without another prompt. A Bot can act on instructions found in shared history, attachments or web pages. Only enable this if you accept that risk. Other members' requests, scheduled work, questions and human takeovers keep their existing checks. You still need to connect your account and grant access to tools.
+
 ### Delete a private chat or Bot
 
 On a host with private archives, use the sidebar actions for an owned Bot. **Delete conversation** archives the open private conversation. **Delete Bot** archives the Bot and its private conversations. Both actions ask for confirmation. Stored runs, files and saved memories remain. You cannot restore the chat in the app. Use **Hide from sidebar** for a reversible change on this browser.

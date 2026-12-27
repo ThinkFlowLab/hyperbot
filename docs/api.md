@@ -562,6 +562,14 @@ for await (const event of client.actionEvents(inbox.eventCursor, signal)) {
 }
 ```
 
+### Owner auto-approval
+
+A host can allow selected applications to offer this setting using the [approval reviewer](extensions.md). `GET /v1/permissions` returns the optional boolean `ownerAutoApproval` for each eligible Bot. An absent field means the option is unavailable. The initial value is false.
+
+Use `PUT /v1/bots/:id/owner-auto-approval` with exactly `{"enabled":true}` or `{"enabled":false}` (SDK `setOwnerAutoApproval(botId, enabled)`). Success returns 204. Invalid input returns `400 invalid_approval_mode`. Untrusted clients, nonowners and callers without Bot access receive `404 bot_not_found`. Repeating an enable request preserves its original message boundary.
+
+The setting is scoped to the human owner, Bot and application. It applies to new chat messages from that owner in private conversations and groups, including replies routed from that message. The server verifies both the original sender and the current execution identity. Disabling takes effect for subsequent decisions. Completed writes and approvals already issued cannot be undone. The existing grant checks at dispatch still apply.
+
 ### Private approval rules
 
 A direct human owner with Bot access can call `GET /v1/bots/:id/approval-rules` (`approvalSettings`). Add `?actionId=...` to inspect a pending plan. Only an installed reviewer can return a candidate. A registered application needs an explicitly bound host plan and can only manage its own settings. The permissions snapshot includes `approvalSettings` for configured Bots. Pending actions include `approvalPlan` only for eligible calls in the same scope. Use `PUT` with `mode` set to `manual` or `auto_review` (`setApprovalMode`). An unavailable reviewer rejects auto-review with `409 review_unavailable`.

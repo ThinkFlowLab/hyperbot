@@ -109,6 +109,8 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
           && store.groups.hasMember(rule.groupId, "bot", botId)));
       const policy = plans?.supports(botId, subject.appId) ? store.approvalRules.read(subject) : undefined;
       return {
+        ...(plans?.supportsOwnerAutoApproval?.(subject.appId) && store.ownsBot(botId, subject.userId)
+          && store.canUseBot(botId, principal) && { ownerAutoApproval: store.approvalRules.ownerAutoApproval(subject) }),
         ...(policy && { approvalSettings: { enabled: true, mode: policy.mode ?? "auto_review", rules: policy.rules } }),
         botId,
         ...(rules.length && { rules }),
