@@ -451,3 +451,12 @@ Force a host tool pause and check the same exchange again after resumption.
 Agent Core drops temporary group background when it tidies the checkpoint.
 Run the [private context](../../tests/context.test.mjs) and
 [group identity](../../tests/group-identity.test.mjs) checks together.
+
+## Bind memory capture to the original turn
+
+A private request sent while capture was off could finish after opt-in and
+enter the queue. A group approval could also adopt a proposal from a pause.
+Check both [turn timing](../../tests/memory-idle.test.mjs) and
+[proposal history](../../tests/memory-group.test.mjs) with
+`node --test tests/memory-idle.test.mjs tests/memory-group.test.mjs`.
+Include a valid new message after resumption and a repeated enable request.

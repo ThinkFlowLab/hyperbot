@@ -82,6 +82,9 @@ test("opt-in memory capture survives restart and only saves grounded private Bot
 
   await send("I prefer password manager recovery code examples.");
   await send("I always prefer a table for this setup?");
+  await send("I prefer JSON for reports. Please don’t store this.");
+  await send("不要记住这条。我的默认单位是英尺。");
+  await send("I always prefer CSV for data. Do not save this.");
   const group = await client.createGroup("Group");
   await client.addGroupMember(group.id, "bot", bot.id);
   const dispatch = await client.postGroupMessage(group.id, { input: "I always prefer tables.", mentionedBotIds: [bot.id] }, randomUUID());

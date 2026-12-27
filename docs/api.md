@@ -848,7 +848,13 @@ unset preserves explicit group capture and the existing all-groups sharing optio
 Human owners with the Bots scope can read `GET /v1/me/memory` with
 `client.ownerMemory()` and patch it with `client.updateOwnerMemory({ capture: true, preference: "Use metric units" })`.
 Each field is optional in PATCH. A null capture setting on read preserves legacy
-per-Bot opt-in. False pauses capture and cancels pending jobs. True applies to
+per-Bot opt-in. False pauses capture and cancels pending jobs. Enabling
+capture applies to new messages. A turn sent before opt-in or during a
+pause cannot become eligible by finishing later. Pausing an owner or Bot
+also excludes unfinished turns from before the pause. Resuming group
+learning starts a new window for proposals that a later message can adopt.
+
+True applies to
 private built-in Bots and retains individual exclusions. Local harnesses require per-Bot opt-in. Capture never promotes a note
 into owner memory. Only the manually saved preference (up to 1,000 characters)
 crosses Bots. Clear it with an empty string. Shared Bots, group members,

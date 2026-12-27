@@ -174,3 +174,76 @@ test("idle capture excludes the entire steered run, stale retries and quoted cor
   store.groups.addMember(group.id, "bot", bot.id);
   excluded(store.postGroup(group.id, "I always prefer walking.", [bot.id], null, randomUUID(), localAdmin).dispatch.runs[0]);
 });
+
+test("resuming capture never backfills paused or in-flight turns in private chats and groups", t => {
+  const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory: true });
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "native", version: "1" }, true);
+  const bot = store.createBot("Guide", "Assist.").id;
+  store.setMemoryCapture(bot, true);
+  const chat = store.createConversation(bot, localAdmin.userId);
+  const room = store.groups.create("Team", localAdmin.userId).id;
+  store.groups.addMember(room, "bot", bot);
+  const send = (group, text) => {
+    if (group) store.postGroup(room, text, [bot], null, randomUUID(), localAdmin);
+    else store.enqueue(bot, chat.id, text, randomUUID(), localAdmin);
+    return store.claim();
+  };
+  const finish = lease => {
+    store.finish(lease.id, "succeeded", "OK", null);
+    store.releaseRunLease(lease);
+    const job = store.claimMemoryCapture();
+    if (job) store.finishMemoryCapture(job);
+    return job?.runId;
+  };
+  for (const toggle of [
+    enabled => store.updateOwnerMemory(localAdmin.userId, { capture: enabled }),
+    enabled => store.setMemoryCapture(bot, enabled),
+    enabled => store.setMemoryEnabled(bot, enabled),
+  ]) {
+    for (const group of [false, true]) {
+      const text = group ? "We decided to use UTC for releases." : "I always prefer UTC for releases.";
+      const pending = send(group, text);
+      toggle(false);
+      toggle(true);
+      assert.equal(finish(pending), undefined);
+      toggle(false);
+      const paused = send(group, text);
+      toggle(true);
+      assert.equal(finish(paused), undefined);
+      const fresh = send(group, text);
+      toggle(true); // Saving an unchanged setting must not drop a valid message.
+      assert.equal(finish(fresh), fresh.id);
+    }
+    toggle(false);
+    assert.equal(finish(send(true, "Proposal: our team should use UTC.")), undefined);
+    toggle(true);
+    assert.equal(finish(send(true, "Approved.")), undefined);
+    assert.equal(finish(send(true, "Proposal: our team should use UTC.")), undefined);
+    const approval = send(true, "@Guide Approved.");
+    assert.equal(finish(approval), approval.id);
+    assert.equal(store.memoryCaptureSource(approval.id).evidenceIds.length, 2);
+  }
+});
+
+test("first opt-in cannot backfill a pending message or interrupt already enabled group learning", t => {
+  for (const scopedGroupMemory of [false, true]) {
+    const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory });
+    t.after(() => store.close());
+    store.configureMemoryCapture({ id: "native", version: "1" }, true);
+    const bot = store.createBot("Guide", "Assist.").id;
+    const chat = store.createConversation(bot, localAdmin.userId);
+    const room = store.groups.create("Team", localAdmin.userId).id;
+    store.groups.addMember(room, "bot", bot);
+    const { run } = store.enqueue(bot, chat.id, "I prefer UTC.", randomUUID(), localAdmin);
+    const group = store.postGroup(room, "We decided to use UTC.", [bot], null, randomUUID(), localAdmin);
+    store.setMemoryCapture(bot, true);
+    for (const id of [run.id, group.dispatch.runs[0].id]) {
+      const lease = store.claim();
+      assert.equal(lease.id, id);
+      store.finish(id, "succeeded", "OK", null);
+      store.releaseRunLease(lease);
+      assert.equal(store.claimMemoryCapture()?.runId, id !== run.id && scopedGroupMemory ? id : undefined);
+    }
+  }
+});
