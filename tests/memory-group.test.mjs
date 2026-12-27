@@ -85,10 +85,17 @@ test("ambiguous subsets abstain, shared subjects and exact broad queries remain 
 
 test("application uses only the native Worker for opt-in decisions and peer recall", { timeout: 60000 }, async t => {
   const record = "团队正式约定每周三进行清水项目复盘。";
+  const english = "We decided to use UTC for all release schedules.";
   const seen = [], extracted = [];
   const model = await startFakeModel(t, (body, response) => {
     const input = body.messages.findLast(m => m.role === "user").content;
     const classify = body.messages.some(m => m.role === "system" && m.content.includes("standing decisions"));
+    // Agent Core checks the new decision against the existing one before writing.
+    if (body.messages.length === 1 && input.includes(english) && input.includes("related_infos")) {
+      return modelReply(response, body, { role: "assistant", content: JSON.stringify([
+        { info_id: "new", info_text: english, result: "none", related_infos: {} },
+      ]) }, { id: randomUUID(), model: "fixture" });
+    }
     if (classify) extracted.push(JSON.parse(input));
     else seen.push(input.startsWith("{") ? JSON.parse(input).bot_notes : []);
     if (classify && extracted.length === 1) {
@@ -104,7 +111,7 @@ test("application uses only the native Worker for opt-in decisions and peer reca
   const room = (await client.createGroup("Planning")).id;
   for (const id of [a, b]) await client.addGroupMember(room, "bot", id);
   const post = async (input, bot, key = randomUUID()) => {
-    const { runs } = await client.postGroupMessage(room, { input, mentionedBotIds: [bot] }, key);
+    const { runs } = await client.postGroupMessage(room, { input, mentionedBotIds: bot ? [bot] : [] }, key);
     assert.equal((await client.waitForRun(runs[0].id, undefined, t.signal)).state, "succeeded");
   };
   await post("团队正式约定每月核算。", a);
@@ -153,6 +160,39 @@ test("application uses only the native Worker for opt-in decisions and peer reca
   assert.equal(adopted.text, "团队正式约定，白鹭项目的审批人统一由宋工负责。");
   assert.equal(adopted.createdFrom.evidenceIds.length, 2);
   assert.equal(adopted.createdFrom.evidenceIds[0], proposal.message.id);
+
+  // The recorder can leave before another Bot needs the decision.
+  await post(english);
+  for (let i = 0; i < 200 && (await client.listGroupDecisions(room)).length < 2; i++) await sleep(30);
+  assert.deepEqual((await client.listGroupDecisions(room)).filter(note => note.text === english).map(note => note.botId), [b]);
+  await client.removeGroupMember(room, "bot", b);
+  await client.addGroupMember(room, "bot", a);
+  await post("release schedules", a);
+  assert.ok(seen.at(-1).includes(english));
+
+  // Exact same query, same recorder, different audiences.
+  await client.addGroupMember(other, "bot", b);
+  const query = "release schedules";
+  const separate = await client.postGroupMessage(other, { input: query, mentionedBotIds: [b] }, randomUUID());
+  assert.equal((await client.waitForRun(separate.runs[0].id, undefined, t.signal)).state, "succeeded");
+  assert.deepEqual(seen.at(-1), []);
+  const personal = await client.sendMessage((await client.createConversation(b)).id, query, randomUUID());
+  assert.equal((await client.waitForRun(personal.id, undefined, t.signal)).state, "succeeded");
+  assert.deepEqual(seen.at(-1), []);
+});
+
+test("explicit group decisions reach review in Chinese and English while proposals and exceptions stay out", async () => {
+  const { eligibleStatements } = await import("../packages/persistence/dist/memory-eligibility.js");
+  for (const text of ["我们决定以后每周五复盘。", "我们一致同意使用 UTC。", "We decided to use UTC for releases.",
+    "We have agreed to hold weekly reviews.", "We've decided to use metric units."]) {
+    assert.deepEqual(eligibleStatements(text, true), [text]);
+  }
+  for (const text of ["We decided to use UTC today.", "We decided to use UTC. Do not save this.",
+    "Proposal: we decided to use UTC.", "Have we decided to use UTC?", "我们决定临时改为周三。",
+    "我建议我们决定以后每周五复盘。", "我们决定保密，不要保存。", "我们决定每周五复盘吗？"]) {
+    assert.deepEqual(eligibleStatements(text, true), []);
+  }
+  assert.deepEqual(eligibleStatements("We decided to use UTC for releases."), []);
 });
 
 test("adoption keeps ordered evidence and stops at another subject, unsafe content or a stale proposal", async () => {

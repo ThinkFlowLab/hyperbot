@@ -3092,8 +3092,12 @@ export class Store implements MemoryStore {
       if (policy && (!policy.enabled || policy.sequence <= policy.after)) return;
       const message = this.groups.message(groupId, run.originMessageId);
       if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.artifacts?.length
-        || message.replyTo || message.mentionedBotIds[0] !== run.botId) return undefined;
+        || message.replyTo || (message.source && message.source !== "chat")) return undefined;
       const roomOwner = this.groups.get(groupId)?.ownerId === run.ownerId;
+      // Use the original routing decision, never the current roster or a follow-up speaker.
+      // Only a group owner's own Bot may learn from a turn without explicit mentions.
+      const recorder = message.mentionedBotIds[0] ?? (roomOwner ? message.routing?.botIds[0] : undefined);
+      if (recorder !== run.botId || run.roomReply) return undefined;
       // Anchor history at the triggering turn. Never use later messages, generated replies
       // or unconfirmed proposals as instructions to the extractor.
       const adopted = roomOwner && confirmedProposal(message, () => this.groups.before(groupId, message.id, policy?.after),

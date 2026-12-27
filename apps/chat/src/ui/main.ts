@@ -1741,7 +1741,7 @@ function subscribe(current: Thread, path: string, cursor = 0) {
     if (thread !== current) return;
     if (event.type === "group.settings.changed") {
       applyGroupName(current, event.name);
-      const toggle = document.querySelector<HTMLInputElement>("#group-memory input");
+      const toggle = document.querySelector<HTMLInputElement>("#group-memory input[type=checkbox]");
       if (toggle && event.learningEnabled !== undefined) toggle.checked = event.learningEnabled;
       return;
     }

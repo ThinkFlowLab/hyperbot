@@ -33,8 +33,12 @@ export function groupSettings(group: GroupSettings, userId: string, members: Gro
       ${memory ? `<section id="group-memory" class="settings-section" hidden>
         ${group.learningEnabled === undefined ? "" : `<label class="inline-form memory-toggle">
           <input type="checkbox" ${group.learningEnabled ? "checked" : ""} ${owner ? "" : "disabled"}>Learn from this group</label>
-          <p class="muted">Eligible Bots can remember decisions in this group. Turning this off keeps saved decisions.</p>`}
-        ${canReview ? '<h3>Saved decisions</h3><div data-decisions aria-live="polite"></div>' : ""}
+          <p class="muted">${owner ? "Your Bot can save clear group decisions when it responds first, even without an @mention. Pausing keeps saved decisions."
+            : "Only the group owner can change learning or manage saved decisions."}</p>`}
+        ${canReview ? `<div class="decision-heading"><h3>Saved decisions</h3>
+          <button type="button" aria-label="Refresh decisions" data-refresh-decisions>Refresh</button></div>
+          <input type="search" aria-label="Search decisions" placeholder="Search decisions" hidden>
+          <div data-decisions aria-live="polite"></div>` : ""}
       </section>` : ""}
     </div></div>`);
   const view = $("[data-group-settings]", dialog);
@@ -70,7 +74,7 @@ export function groupSettings(group: GroupSettings, userId: string, members: Gro
     remove.disabled = true;
     try { await disband(); } finally { remove.disabled = false; }
   };
-  const learning = view.querySelector<HTMLInputElement>("#group-memory input");
+  const learning = view.querySelector<HTMLInputElement>("#group-memory input[type=checkbox]");
   if (learning && owner) learning.onchange = async () => {
     learning.disabled = true;
     try {
@@ -83,17 +87,36 @@ export function groupSettings(group: GroupSettings, userId: string, members: Gro
   };
 
   const list = view.querySelector<HTMLElement>("[data-decisions]");
+  const refresh = view.querySelector<HTMLButtonElement>("[data-refresh-decisions]");
+  const search = view.querySelector<HTMLInputElement>("#group-memory input[type=search]");
+  function filterDecisions() {
+    if (!search || !list) return;
+    const rows = [...list.querySelectorAll("li")];
+    const query = search.value.trim().toLowerCase();
+    search.hidden = rows.length < 2 && !query;
+    for (const row of rows) row.hidden = !row.querySelector("span")!.textContent.toLowerCase().includes(query);
+    const empty = list.querySelector<HTMLElement>("[data-no-results]");
+    if (empty) empty.hidden = rows.some(row => !row.hidden);
+  }
+  if (search) search.oninput = filterDecisions;
   let generation = 0;
+  let revision: string | undefined;
   async function loadDecisions() {
-    if (!list) return;
+    if (!list || !refresh) return;
     const request = ++generation;
-    list.textContent = "Loading decisions…";
+    refresh.disabled = true;
+    if (!list.childElementCount) list.textContent = "Loading decisions…";
     try {
       const notes = await api<Memory[]>(path + "/decisions");
       if (!live() || request !== generation) return;
+      const next = JSON.stringify(notes.map(({ id, version }) => [id, version]));
+      if (next === revision) return;
+      revision = next;
       list.innerHTML = notes.length ? `<ul class="settings-list">${notes.map((note, i) =>
-        `<li><span>${h(note.text)}</span><button type="button" data-revoke="${i}">Revoke</button></li>`).join("")}</ul>`
+        `<li><span>${h(note.text)}</span><button type="button" data-revoke="${i}">Revoke</button></li>`).join("")}</ul>
+          <p class="muted" data-no-results hidden>No matching decisions.</p>`
         : '<p class="muted">No saved decisions yet.</p>';
+      filterDecisions();
       for (const button of list.querySelectorAll<HTMLButtonElement>("button[data-revoke]")) {
         const note = notes[Number(button.dataset.revoke)];
         button.onclick = async () => {
@@ -103,14 +126,34 @@ export function groupSettings(group: GroupSettings, userId: string, members: Gro
           try {
             await api(path + "/decisions/" + segment(note.id) + "?expectedVersion=" + note.version, undefined, "DELETE");
           } catch (error) { if (live()) noticeError(error); }
+          if (button.isConnected) button.disabled = false;
           if (live()) await loadDecisions();
         };
       }
     } catch (error) {
       if (!live() || request !== generation) return;
+      revision = undefined;
       list.innerHTML = `<p class="muted">${h(errorMessage(error))}</p><button type="button">Retry</button>`;
       $("button", list).onclick = loadDecisions;
+    } finally {
+      if (request === generation) refresh.disabled = false;
     }
+  }
+  if (refresh) {
+    refresh.onclick = loadDecisions;
+    // Capture finishes after the reply. Refresh only while the owner is looking at this panel.
+    const update = () => {
+      if (!live()) return stop();
+      if (view.dataset.activePanel === "group-memory" && !document.hidden && !refresh.disabled
+        && !document.querySelector("#confirm-dialog[open]")) void loadDecisions();
+    };
+    const timer = window.setInterval(update, 10_000);
+    function stop() {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+    }
+    window.addEventListener("focus", update);
+    dialog.addEventListener("close", stop, { once: true });
   }
   const memberPanel = $("#group-members", view);
   bindPanelTabs(view, undefined, id => {

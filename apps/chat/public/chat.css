@@ -1688,7 +1688,9 @@ button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :fo
 #group-profile input { width: 100%; font-weight: 400; }
 .group-save { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 #group-memory .memory-toggle { flex-direction: row-reverse; justify-content: space-between; font-size: .9rem; font-weight: 600; }
-#group-memory h3:not(:first-child) { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 6px; }
+#group-memory .decision-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+#group-memory .decision-heading h3 { margin: 0; }
+#group-memory .decision-heading:not(:first-child) { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 6px; }
 #group-memory [data-decisions] { font-size: .87rem; overflow-wrap: anywhere; }
 #group-memory li:last-child { border-bottom: 0; }
 #group-members .panel-section { border: 0; padding: 8px 0 0; }

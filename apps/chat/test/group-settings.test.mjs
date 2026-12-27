@@ -60,7 +60,7 @@ test("group settings sync renames, restrict edits to the owner and isolate decis
   assert.equal(await viewer.getByLabel("Group name", { exact: true }).isEditable(), false);
   assert.equal(await viewer.locator("#group-profile button").count(), 0);
   await viewer.locator("#group-memory-tab").click();
-  assert.equal(await viewer.locator("#group-memory input").isDisabled(), true);
+  assert.equal(await viewer.locator("#group-memory input[type=checkbox]").isDisabled(), true);
   assert.equal(await viewer.locator("[data-decisions]").count(), 0);
   await name.fill("   ");
   await page.locator("#group-profile button").click();
@@ -100,9 +100,28 @@ test("group settings sync renames, restrict edits to the owner and isolate decis
   const list = page.locator("[data-decisions]");
   await list.getByText(decision).waitFor();
   assert.equal(await list.locator("li").count(), 1);
-  await page.locator("#group-memory input").uncheck();
-  await page.locator("#group-memory input:enabled").waitFor();
-  await viewer.locator("#group-memory input:not(:checked)").waitFor();
+  // Another session can save or revoke a decision while the owner is reading the list.
+  const later = "Send release notes on Friday.";
+  const added = store.addMemory(bot.id, later, { visibility: "shared" }, {
+    kind: "manual", groupId: room.id, ownership: "group", userId: owner.id, runId: null, actionId: null,
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await list.getByText(later).waitFor();
+  assert.equal(await viewer.locator("[data-decisions]").count(), 0);
+  const search = page.getByRole("searchbox", { name: "Search decisions" });
+  await search.fill("FRIDAY");
+  assert.equal(await list.getByText(decision).isVisible(), false);
+  assert.equal(await list.getByText(later).isVisible(), true);
+  await client.deleteGroupDecision(room.id, added.id, added.version);
+  await page.getByRole("button", { name: "Refresh decisions" }).click();
+  await list.getByText(later).waitFor({ state: "detached" });
+  await list.getByText("No matching decisions.").waitFor();
+  assert.equal(await search.inputValue(), "FRIDAY");
+  await search.fill("");
+  await list.getByText(decision).waitFor();
+  await page.locator("#group-memory input[type=checkbox]").uncheck();
+  await page.locator("#group-memory input[type=checkbox]:enabled").waitFor();
+  await viewer.locator("#group-memory input[type=checkbox]:not(:checked)").waitFor();
   assert.equal((await peer.groupSettings(room.id)).learningEnabled, false);
   assert.equal((await client.groupSettings(second.id)).learningEnabled, true);
   await page.setViewportSize({ width: 320, height: 640 });

@@ -721,6 +721,11 @@ receive `group.settings.changed` events with the name and available learning set
 The learning switch appears only when group capture is available. Disabling it
 cancels pending extraction for this group and keeps existing decisions. Resuming
 applies to new turns and respects each Bot's and owner's memory preferences.
+For a group owner's ordinary chat message without mentions, the first Bot in
+the saved routing decision can learn a standing agreement if the owner owns
+that Bot and it has learning enabled. Explicit mentions take precedence. A
+quiet turn, a later speaker or a different member cannot record a group
+decision from that message. No previous messages are backfilled.
 Without group capture, a learning edit returns 503 and any accompanying rename
 is ignored. Invalid edits return 400 and unauthorized requests return 404.
 
@@ -793,8 +798,9 @@ unset preserves explicit group capture and the existing all-groups sharing optio
   reports private learning. A Bot can have private learning off and group
   learning on. Setting capture to false excludes this Bot from both. Setting
   it to true opts into both, subject to owner settings and memory use.
-- Eligible native Bots learn group decisions by default. From a group you
-  belong to, mention your own Bot first and state a standing agreement.
+- Eligible native Bots learn group decisions by default. State a standing
+  agreement in a group you own. Mention your own Bot first to choose the
+  recorder, or let group routing select it as described under Group settings.
   Extraction runs after a successful turn. The host checks membership and
   authorization again before writing. It skips replies, attachments,
   steered turns and historical messages. An owner pause or explicit Bot

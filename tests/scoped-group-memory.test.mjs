@@ -170,3 +170,40 @@ test("switching policy across restarts filters before ranking and rechecks direc
     assert.equal(restored.hasMemories(bot.id, "shared", "other"), true);
   } finally { restored.close(); }
 });
+
+test("revoking a group decision during keyword ranking interrupts delivery before the model call", async t => {
+  const store = new Store(":memory:", undefined, undefined, { scopedGroupMemory: true });
+  const token = randomUUID();
+  const retriever = new KeywordMemories();
+  const rank = retriever.retrieveIds.bind(retriever);
+  let delivered, revoked = false;
+  const app = createApi({ store, token, compressor: new RecentTurns(), memories: store, logger: false, retriever,
+    runtime: { async execute(request) {
+      delivered = request.memories;
+      return { protocol: 1, runId: request.runId, output: "OK" };
+    } },
+  });
+  t.after(() => app.close());
+  const client = new HyperbotClient(await app.listen({ host: "127.0.0.1", port: 0 }), token);
+  const bot = await client.createBot("Planner", "Assist");
+  const room = await client.createGroup("Planning");
+  await client.addGroupMember(room.id, "bot", bot.id);
+  const note = store.addMemory(bot.id, "Kestrel schedule Friday", { visibility: "shared" },
+    { kind: "manual", groupId: room.id, ownership: "group", userId: room.ownerId, runId: null, actionId: null });
+  retriever.retrieveIds = async (input, entries) => {
+    const ids = rank(input, entries);
+    if (ids.includes(note.id) && !revoked) {
+      await client.deleteGroupDecision(room.id, note.id, note.version);
+      revoked = true;
+    }
+    return ids;
+  };
+  const { runs } = await client.postGroupMessage(room.id, { input: "Kestrel", mentionedBotIds: [bot.id] }, randomUUID());
+  const stopped = await client.waitForRun(runs[0].id, undefined, AbortSignal.timeout(6000));
+  assert.deepEqual([stopped.state, stopped.error], ["interrupted", "memory_context_unavailable"]);
+  assert.equal(revoked, true);
+  assert.equal(delivered, undefined);
+  const retry = await client.postGroupMessage(room.id, { input: "Kestrel", mentionedBotIds: [bot.id] }, randomUUID());
+  assert.equal((await client.waitForRun(retry.runs[0].id, undefined, AbortSignal.timeout(6000))).state, "succeeded");
+  assert.deepEqual(delivered, []);
+});

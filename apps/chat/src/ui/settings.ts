@@ -167,7 +167,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
         ${capture ? `<label class="inline-form memory-toggle"><input type="checkbox" id="memory-capture" ${!memoryUse?.enabled || owner?.capture === false ? "disabled" : ""} ${capture.enabled ? "checked" : ""}>Learn from private chats</label>` : ""}
         ${capture && owner ? `<p class="muted" id="memory-paused" ${owner.capture === false ? "" : "hidden"}>Learning is off for all private Bots. Change it in More options.</p>` : ""}
         ${!local && capture?.groupEnabled !== undefined ? `<p class="muted">Group learning is <strong id="group-memory-state">${capture.groupEnabled ? "on" : "off"}</strong>.
-          Mention your Bot first to save decisions for this group only. Turning off learning stops both.</p>
+          In groups you own, your Bot can learn decisions without a mention. Turning off learning stops both.</p>
           <button type="button" id="stop-capture" ${capture.groupEnabled && !capture.enabled ? "" : "hidden"}>Stop learning for this Bot</button>` : ""}
         ${local && capture ? '<p class="muted">Learning sends eligible private messages to Hyperbot’s memory model. Off by default for local agents.</p>' : ""}
       </div>
