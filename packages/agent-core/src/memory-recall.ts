@@ -99,10 +99,18 @@ export class AgentCoreMemoryRecall implements MemoryRetriever {
       .trim();
     if (!query) return pinned.map(({ id }) => id);
     const documents = eligible.map(({ text, tags }) => expand([text, ...tags].join(" ").normalize("NFKC"), 1_536));
-    const ranked = await this.runtime.rankMemory(expand(query, 8192), documents, signal);
+    const expanded = expand(query, 8192);
+    const ranked = await this.runtime.rankMemory(expanded, documents, signal);
     // Preserve literal matching when the native tokenizer has no overlap, including other writing systems.
     if (!ranked.length) return /^[\x00-\x7F]+$/.test(query) ? pinned.map(({ id }) => id)
       : this.keywords.retrieveIds(query, [...pinned, ...eligible]);
+    // A generic preference token alone is weak evidence when the ranker
+    // also found the requested topic. Preserve the native order and pins.
+    const terms = new Set(memoryIndexTerms(expanded));
+    if (ranked.length > 1 && terms.delete("preference") && terms.size) {
+      const specific = ranked.filter(i => memoryIndexTerms(documents[i]).some(term => terms.has(term)));
+      if (specific.length) return [...pinned.map(({ id }) => id), ...specific.map(i => eligible[i].id)];
+    }
     return [...pinned.map(({ id }) => id), ...ranked.map((index) => eligible[index].id)];
   }
 

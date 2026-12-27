@@ -94,6 +94,17 @@ const pendingSpecialist = `EXISTS (SELECT 1 FROM subagent_tasks s WHERE s.root_i
 const pendingHostWait = "w.run_id = runs.id AND w.attempt = runs.execution_attempt AND w.resolution_hash IS NULL AND w.cancelled = 0";
 const hasHandoffChild = "EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
 const isLeased = "EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = runs.id)";
+// Queued/running turns and completed captures must respect the same opt-in
+// boundary. A run from before a pause must not hold up the new queue.
+const captureAfter = "MAX(COALESCE(b.capture_after, 0), COALESCE(o.capture_after, 0), COALESCE(g.resume_after, 0))";
+const captureWindow = `FROM runs r LEFT JOIN messages m ON m.id = r.origin_message_id
+  LEFT JOIN group_settings g ON g.group_id = r.group_id
+  LEFT JOIN bot_memory_policy b ON b.bot_id = r.bot_id
+  LEFT JOIN owner_memory o ON o.user_id = r.owner_id AND o.app = COALESCE(r.application_id, '')
+  WHERE r.capture_allowed = 1 AND r.memory_command = 0 AND COALESCE(g.learning_enabled, 1) = 1
+    AND CASE WHEN r.group_id IS NOT NULL THEN m.sequence > ${captureAfter}
+      ELSE (SELECT MIN(id) FROM events WHERE run_id = r.id) >
+        MAX(COALESCE(b.capture_after_event, 0), COALESCE(o.capture_after_event, 0)) END`;
 const automationFeature = { schedule: "schedules", webhook: "webhooks", composio: "connector-triggers" } as const;
 type RunEventRow = { id: number; type: RunEvent["type"]; runId: string; state: RunState; at: string;
   referenceId: string; payload: string | null };
@@ -3147,6 +3158,17 @@ export class Store implements MemoryStore {
     if (!this.memoryCaptureImplementation) return undefined;
     const now = Date.now();
     return this.db.get<MemoryCaptureJob>(`
+      -- Capture jobs appear only at completion. Materialize the small active
+      -- set once instead of scanning the Bot's entire private history per job.
+      WITH pending AS MATERIALIZED (
+        SELECT r.rowid AS run_order, r.bot_id, r.group_id, r.owner_id, m.sequence ${captureWindow}
+          AND r.state IN ('queued', 'running')
+          AND COALESCE(b.paused, 0) = 0 AND COALESCE(o.capture, 1) = 1
+          AND NOT EXISTS (SELECT 1 FROM bot_capture_exclusions WHERE bot_id = r.bot_id)
+          AND (m.id IS NULL OR (m.author_kind = 'user' AND m.author_id = r.owner_id
+            AND m.reply_to_id IS NULL AND m.attachments = '[]'))
+          AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = r.id)
+      )
       UPDATE memory_capture_jobs SET lease = ?, attempts = attempts + 1, available_at = ?
       WHERE run_id = (
         SELECT candidate.run_id FROM memory_capture_jobs candidate JOIN runs run ON run.id = candidate.run_id
@@ -3156,9 +3178,21 @@ export class Store implements MemoryStore {
             AND active.lease IS NOT NULL AND active.available_at > ?
         )
         AND NOT EXISTS (
+          SELECT 1 FROM pending p WHERE p.owner_id = run.owner_id AND p.group_id IS run.group_id
+            AND ((run.group_id IS NULL AND p.bot_id = run.bot_id AND p.run_order < run.rowid)
+              OR (run.group_id IS NOT NULL AND p.sequence < (SELECT sequence FROM messages WHERE id = run.origin_message_id)))
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM memory_capture_jobs older CROSS JOIN runs prior ON prior.id = older.run_id
+          WHERE run.group_id IS NULL AND prior.group_id IS NULL AND prior.bot_id = run.bot_id
+            AND prior.rowid < run.rowid AND older.implementation = candidate.implementation
+            AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = prior.id)
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM memory_capture_jobs older JOIN runs prior ON prior.id = older.run_id
           JOIN messages a ON a.id = prior.origin_message_id JOIN messages b ON b.id = run.origin_message_id
           WHERE prior.group_id = run.group_id AND older.implementation = candidate.implementation AND a.sequence < b.sequence
+            AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = prior.id)
         )
         AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = candidate.run_id)
         AND (? = 0 OR NOT EXISTS (
@@ -3175,17 +3209,9 @@ export class Store implements MemoryStore {
     const run = this.runRecord(runId);
     if (run?.state !== "succeeded") return;
     const hosted = this.hostExecutionRequest(runId);
-    const boundary = this.db.get<{ after: number; sequence: number | null }>(
-      `SELECT MAX(COALESCE(b.capture_after, 0), COALESCE(o.capture_after, 0), COALESCE(g.resume_after, 0)) AS "after",
-         m.sequence FROM runs r LEFT JOIN messages m ON m.id = r.origin_message_id
-       LEFT JOIN group_settings g ON g.group_id = r.group_id
-       LEFT JOIN bot_memory_policy b ON b.bot_id = r.bot_id
-       LEFT JOIN owner_memory o ON o.user_id = r.owner_id AND o.app = COALESCE(r.application_id, '')
-       WHERE r.id = ? AND r.capture_allowed = 1 AND r.memory_command = 0 AND COALESCE(g.learning_enabled, 1) = 1
-       AND (r.group_id IS NOT NULL OR
-         (SELECT MIN(id) FROM events WHERE run_id = r.id) >
-         MAX(COALESCE(b.capture_after_event, 0), COALESCE(o.capture_after_event, 0)))`, runId);
-    if (!boundary || (run.groupId && (boundary.sequence === null || boundary.sequence <= boundary.after))) return;
+    const boundary = this.db.get<{ after: number }>(
+      `SELECT ${captureAfter} AS "after" ${captureWindow} AND r.id = ?`, runId);
+    if (!boundary) return;
     if (run.groupId && this.groupCapture) {
       const groupId = run.groupId;
       if (!run.originMessageId || run.parentRunId || hosted || run.triggerSource
