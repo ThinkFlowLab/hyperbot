@@ -433,7 +433,9 @@ export class Queue {
         result = await this.execute(run, request, principalId, target, signal);
       }
       if (!result) {
-        this.offered.delete(run.id);
+        // Native resumes restore their frozen grants. An embedded runtime needs
+        // the original offers until the outstanding pause has been consumed.
+        if (pause?.nativeExecutionId || !this.store.tools.pause(run.id)) this.offered.delete(run.id);
         return;
       }
       if (signal.aborted) {
@@ -799,9 +801,13 @@ export class Queue {
   private currentTools(run: Run): ToolOffer[] {
     const scope = this.store.toolScope(run.id);
     const offers = scope ? this.registry.available(scope, this.store.tools.enabled(run.botId)) : [];
-    if (run.conversationId && this.store.privateBotSender?.(run.id)) {
-      // Peer messages are not human instructions. Permit only the scoped attachment reader.
-      return offers.filter(t => t.provider instanceof AttachmentTools && t.definition.name === "read_artifact");
+    const sender = run.conversationId && this.store.privateBotSender?.(run.id);
+    if (sender) {
+      // Only a human's personal request can consult the recipient's own records.
+      // Keep group-originated private work isolated, even for an automatic Home.
+      return offers.filter(t => (t.provider instanceof AttachmentTools && t.definition.name === "read_artifact")
+        || (sender.personal && t.kind === "scoped" && t.provider.privatePeerRecall === true
+          && t.definition.effect === "read" && ["search_sessions", "read_session_turn", "search_bot_memory", "read_bot_memory"].includes(t.definition.name)));
     }
     const child = !run.conversationId && this.store.specialist(run.id);
     if (child) {
@@ -1098,9 +1104,9 @@ export class Queue {
       }
       if (result.delegation && offer.definition.effect === "handoff" && call.name === "send_bot_message"
           && offer.provider instanceof HandoffTools && this.store.sendPrivateBotMessage) {
-        this.store.sendPrivateBotMessage(run, call.id, result.delegation);
+        const disposition = this.store.sendPrivateBotMessage(run, call.id, result.delegation);
         this.wake();
-        return "complete";
+        return disposition === "waiting" ? "waiting" : "complete";
       }
       if (result.delegation && offer.definition.effect === "handoff" && call.name === "delegate") {
         return this.store.completeDelegation(run.id, call.id, result.delegation) ? "delegated" : "complete";

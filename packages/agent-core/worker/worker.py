@@ -524,6 +524,13 @@ class JiuwenRuntime:
         policy = []
         if offered:
             policy.append("Respect tool refusals. Verify uncertain writes before repeating them.")
+        if not native_group and "send_bot_message" in offered:
+            policy.append(
+                "For a question addressed to another owned Bot, use send_bot_message with its listed recipient ID."
+                " Check the roster in that tool before searching external apps or asking for an ID."
+                " A peer can check its own records. Ask only for the relevant facts. If names are ambiguous, clarify."
+                " When the tool returns, answer the user with the verified result and credit the responding Bot."
+            )
         if "search_bot_memory" in offered:
             if prior_memory:
                 policy.append("Prefer user corrections and current saved notes over a past reply.")

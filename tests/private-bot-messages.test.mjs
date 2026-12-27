@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync, backup } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
@@ -64,21 +65,27 @@ test("private messages wake an owned Bot once, return to its chat and allow only
   const post = () => client.postMessage(chat.id, {input:"send",artifactIds:[attachment]}, key);
   const [a,b] = await Promise.all([post(),post()]);
   assert.equal(a.runs[0].id,b.runs[0].id);
-  const parent = await client.waitForRun(a.runs[0].id, undefined, AbortSignal.timeout(7000));
+  const wait = AbortSignal.timeout(7000);
+  while (!incoming.length) {
+    wait.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal((await client.getRun(a.runs[0].id)).state,"waiting_child");
+  receipt = incoming[0].runId;
+  assert.equal(JSON.parse(await send(other,"check")).error,"unavailable");
+  unblock();
+  const parent = await client.waitForRun(a.runs[0].id, undefined, wait);
   assert.equal(parent.state,"succeeded",JSON.stringify({parent,calls,tools:requests.at(-1)?.tools?.map(t=>t.name)}));
   const delivered = JSON.parse(parent.output);
-  receipt = delivered.receipt;
-  assert.equal(delivered.state,"queued",JSON.stringify(delivered));
-  assert.equal(delivered.bot_id,peer.id);
-  assert.ok(receipt);
-  assert.equal(JSON.parse(await send(other,"check")).error,"unavailable");
-  assert.ok(["queued","running"].includes(JSON.parse(await send(chat,"latest")).state));
-  unblock();
+  assert.deepEqual(delivered,{ receipt, bot_id: peer.id, project: "send", state: "succeeded", reply: result });
+  assert.equal((await client.conversationChat(chat.id)).messages.filter(m=>m.text===parent.output).length,1);
   const child = await client.waitForRun(receipt, undefined, AbortSignal.timeout(7000));
   assert.equal(child.output,result);
   assert.equal(child.botId,peer.id);
   assert.equal(incoming.length,1);
-  assert.deepEqual(JSON.parse(incoming[0].input),{from_bot:sender.name,message:note});
+  const { reply_guidance, ...envelope } = JSON.parse(incoming[0].input);
+  assert.deepEqual(envelope, {from_bot:sender.name,message:note});
+  assert.ok(reply_guidance);
   assert.deepEqual(incoming[0].inputArtifacts.map(f=>f.id),[attachment]);
   assert.ok(incoming[0].tools.every(t=>t.name==="read_artifact"));
   assert.deepEqual(incoming[0].history,[]);
@@ -105,6 +112,85 @@ test("private messages wake an owned Bot once, return to its chat and allow only
   assert.deepEqual(incoming[1].history,[]);
   assert.deepEqual(incoming[2].history,[{input:note,output:result}]);
   assert.equal(store.db.get("PRAGMA foreign_key_check"),undefined);
+});
+
+test("Agent Core resumes the sender with just the reply, and only the recipient can search its records",
+  { timeout: 60000 }, async t => {
+  const database = join(await testDirectory(t, "peer-"), "chat.sqlite");
+  const store = new Store(database);
+  const a = store.createBot("Sender", "Coordinate requests.");
+  const b = store.createBot("Receiver", "Answer private questions.");
+  const extra = store.createBot("Other", "Work separately.");
+  const secret = randomUUID(), note = randomUUID(), past = randomUUID(), answer = randomUUID();
+  store.addMemory(b.id, "Expedition " + note);
+  store.addMemory(extra.id, "Expedition " + secret);
+  for (const bot of [b, extra]) {
+    const chat = store.createConversation(bot.id, localAdmin.userId);
+    const { run } = store.enqueue(bot.id, chat.id, "Expedition", randomUUID(), localAdmin);
+    const lease = store.claim();
+    store.finish(run.id, "succeeded", bot === b ? past : secret, null);
+    store.releaseRunLease(lease);
+  }
+  store.close();
+
+  let block = false;
+  const arrived = Promise.withResolvers();
+  const model = await startFakeModel(t, (body, res) => {
+    const reply = (content, extra = {}) => modelReply(res, body, { role:"assistant", content, ...extra },
+      { id:randomUUID(), model:"peer" });
+    const call = (name, args) => reply(null, { tool_calls:[{ type:"function", id:randomUUID(),
+      function:{ name, arguments:JSON.stringify(args) } }] });
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join(" ");
+    if (system.includes("Write a brief opening line")) return reply("");
+    const tools = body.tools?.map(t => t.function.name) ?? [];
+    const results = body.messages.filter(m => m.role === "tool").map(m => m.content).join(" ");
+    if (system.includes(b.instructions)) {
+      if (block) {
+        arrived.resolve(tools);
+        return;
+      }
+      assert.ok(tools.every(name => ["search_session_history","search_sessions","read_session_turn",
+        "read_artifact","search_bot_memory","read_bot_memory"].includes(name)), tools.join(","));
+      assert.ok(!JSON.stringify(body).includes(secret));
+      if (!results.includes(past)) return call("search_sessions", { query:"Expedition" });
+      if (!results.includes(note)) return call("search_bot_memory", { query:"Expedition" });
+      return reply(answer);
+    }
+    assert.ok(!JSON.stringify(body).includes(note) && !JSON.stringify(body).includes(past));
+    if (!results) return call("send_bot_message", { bot_id:b.id, message:"Check expedition",
+      project:"records", artifact_ids:[] });
+    const receipt = JSON.parse(results);
+    return reply(receipt.reply ?? receipt.state);
+  });
+  const settings = { model:{ name:"peer", url:model.url }, profile:"application", database };
+  const { client } = await launchStack(t, settings);
+  const chat = await client.createConversation(a.id);
+  const ask = () => client.sendMessage(chat.id, "Consult Receiver", randomUUID());
+  const first = await ask();
+  const done = await client.waitForRun(first.id, undefined, AbortSignal.timeout(15000));
+  assert.equal(done.output, answer, JSON.stringify(done));
+  assert.deepEqual((await client.conversationChat(chat.id)).messages.map(m => m.text), ["Consult Receiver", answer]);
+
+  // Capture an unexpected host exit while the peer is still working.
+  await client.setMemoryUse(b.id, false);
+  block = true;
+  const second = await ask();
+  const pausedTools = await arrived.promise;
+  assert.ok(!pausedTools.some(name => /bot_memory|search_sessions|read_session_turn/.test(name)));
+  assert.equal((await client.getRun(second.id)).state, "waiting_child");
+  const db = new DatabaseSync(database, { readOnly:true });
+  const child = db.prepare("SELECT id FROM runs WHERE parent_run_id=?").get(second.id);
+  const snapshot = join(await testDirectory(t, "peer-restore-"), "chat.sqlite");
+  await backup(db, snapshot);
+  db.close();
+  assert.equal((await client.cancelRun(second.id)).state, "cancelled");
+  assert.equal((await client.getRun(child.id)).state, "cancelled");
+
+  const recovered = await launchStack(t, { ...settings, database:snapshot });
+  const after = await recovered.client.waitForRun(second.id, undefined, AbortSignal.timeout(15000));
+  assert.equal(after.output, "interrupted", JSON.stringify(after));
+  assert.equal((await recovered.client.getRun(child.id)).state, "interrupted");
+  assert.equal((await recovered.client.listConversations(b.id)).length, 2);
 });
 
 test("automatic Home can message a delivered teammate without publishing its private work or assigning twice",

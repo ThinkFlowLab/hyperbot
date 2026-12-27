@@ -44,6 +44,7 @@ function parseAlternates(query: string, raw: unknown): string[] {
 }
 
 export class BotMemorySearch implements ScopedToolProvider {
+  readonly privatePeerRecall = true;
   constructor(private store: RuntimeStore, private memories: MemoryStore, private retriever: MemoryRetriever) {}
 
   definitions(scope: ToolScope) {

@@ -25,6 +25,7 @@ export const sessionSearchPlugin: HyperbotPlugin = {
     const runtime = host.get(agentServices.runtime);
     const ranker = host.get(sessionRanker);
     const provider: ScopedToolProvider = {
+      privatePeerRecall: true,
       definitions(scope) {
         if (canSearchGroup(store, scope)) {
           return [

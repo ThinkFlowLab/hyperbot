@@ -91,6 +91,12 @@ const parkedHomeQuestion = `EXISTS (
 const activeWait = "EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = s.wait_call AND c.status = 'executing')";
 const pendingSpecialist = `EXISTS (SELECT 1 FROM subagent_tasks s WHERE s.root_id = runs.id
   AND s.attempt = runs.execution_attempt AND ${activeWait})`;
+// A private send is a durable tool pause. The recipient request key already
+// binds this exact call to one child, including after a process restart.
+const pendingPeer = `EXISTS (SELECT 1 FROM runs peer JOIN tool_calls tc ON tc.run_id = runs.id
+  AND tc.attempt = runs.execution_attempt AND tc.name = 'send_bot_message' AND tc.status = 'executing'
+  WHERE peer.parent_run_id = runs.id AND runs.group_id IS NULL AND peer.group_id IS NULL
+    AND peer.request_key = 'private-message:' || tc.id AND peer.state IN ('queued','running'))`;
 const pendingHostWait = "w.run_id = runs.id AND w.attempt = runs.execution_attempt AND w.resolution_hash IS NULL AND w.cancelled = 0";
 const hasHandoffChild = "EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
 const isLeased = "EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = runs.id)";
@@ -116,7 +122,7 @@ const computerHandbackReceiptMs = 5 * 60_000;
 export type ComputerHandbackAction = { action: ActionRequest; userId: string; text: string; image?: string };
 
 const projectedState = `CASE WHEN state = 'interrupted' AND error = 'cancelled' THEN 'cancelled'
-  WHEN state = 'running' AND ${pendingSpecialist} THEN 'waiting_child'
+  WHEN state = 'running' AND (${pendingSpecialist} OR ${pendingPeer}) THEN 'waiting_child'
   WHEN state = 'queued' AND ${awaitingTeam} THEN 'waiting_child'
   WHEN state = 'running' AND ${pendingUserAction} THEN 'waiting_user'
   WHEN state = 'running' AND EXISTS (SELECT 1 FROM host_tool_waits w WHERE ${pendingHostWait} AND w.kind = 'approval') THEN 'waiting_user'
@@ -1662,7 +1668,7 @@ export class Store implements MemoryStore {
       const resumable = localOnly ? undefined : this.db.get<Run>(`
         SELECT ${runColumns} FROM runs WHERE state = 'running'
         AND EXISTS (SELECT 1 FROM tool_pauses p WHERE p.run_id = runs.id AND (p.desktop_retry_at IS NULL OR p.desktop_retry_at <= ?))
-        AND NOT ${pendingUserAction} AND NOT ${pendingSpecialist} AND NOT EXISTS (SELECT 1 FROM host_tool_waits w WHERE ${pendingHostWait}) AND NOT ${isLeased}
+        AND NOT ${pendingUserAction} AND NOT ${pendingSpecialist} AND NOT ${pendingPeer} AND NOT EXISTS (SELECT 1 FROM host_tool_waits w WHERE ${pendingHostWait}) AND NOT ${isLeased}
         ORDER BY rowid LIMIT 1
       `, Date.now());
       const run = resumable ?? this.db.get<Run>(`
@@ -1769,6 +1775,10 @@ export class Store implements MemoryStore {
     return scope && { ...scope, callId, signal };
   }
 
+  private waitingPeer(id: string) {
+    return this.db.get(`SELECT 1 FROM runs WHERE id = ? AND ${pendingPeer}`, id);
+  }
+
   private waitingSpecialist(id: string) {
     return this.db.get<{ id: string }>(`SELECT child_id AS id FROM subagent_tasks s WHERE root_id = ? AND ${activeWait}`, id);
   }
@@ -1777,7 +1787,7 @@ export class Store implements MemoryStore {
     const run = this.runRecord(runId);
     const hosted = this.hostExecutionRequest(runId);
     if (!run || (!openForSteering(run.state) && !(includeQueued && run.state === "queued")
-      && !(run.state === "waiting_child" && (hosted || this.waitingSpecialist(run.id)))) || !this.authorized(run)) return undefined;
+      && !(run.state === "waiting_child" && (hosted || this.waitingSpecialist(run.id) || this.waitingPeer(run.id)))) || !this.authorized(run)) return undefined;
     const explicitSkill = run.conversationId && !run.triggerSource && !hosted
       ? /^\/([a-z0-9][a-z0-9-]{0,63})(?:\s|$)/.exec(run.input)?.[1] : undefined;
     return { ...(explicitSkill && { explicitSkill }), runId, botId: run.botId, userId: run.ownerId, appId: run.appId, groupId: run.groupId,
@@ -2250,6 +2260,10 @@ export class Store implements MemoryStore {
       const coordinator = this.groupTeam.task(current.id)?.coordinatorId;
       const root = this.getRun(coordinator ?? current.parentRunId ?? current.id)!;
       const ids = [...this.groupTeam.draftIds(root.id), ...this.subagents(root).map(task => task.id), root.id, ...(root.childRunId ? [root.childRunId] : [])];
+      if (this.waitingPeer(root.id)) {
+        const peer = this.db.get<{ id: string }>("SELECT id FROM runs WHERE parent_run_id = ? AND group_id IS NULL AND conversation_id IS NOT NULL", root.id);
+        if (peer) ids.push(peer.id);
+      }
       const descendants = this.db.all<{ id: string }>(`
         WITH RECURSIVE descendants(id) AS (
           SELECT child_run_id FROM host_tool_waits WHERE run_id = ? AND child_run_id IS NOT NULL AND cancelled = 0
@@ -2618,10 +2632,14 @@ export class Store implements MemoryStore {
   }
 
   // Private messages run in their own project chat. The sender is a Bot, never an
-  // impersonated human. The parent link is for provenance, not a group wait.
+  // impersonated human. A group-originated private message never grants personal recall.
   privateBotSender(id: string) {
-    return this.db.get<{ id: string; name: string; runId: string }>(`
-      SELECT m.author_id AS id, m.author_name AS name, p.id AS runId
+    return this.db.get<{ id: string; name: string; runId: string; personal: number }>(`
+      SELECT m.author_id AS id, m.author_name AS name, p.id AS runId,
+        (p.group_id IS NULL AND p.application_id IS NULL AND p.trigger_source IS NULL AND p.origin_connection_id IS NULL
+          AND p.parent_run_id IS NULL AND EXISTS (SELECT 1 FROM messages src WHERE src.id = p.origin_message_id
+          AND src.conversation_id = p.conversation_id AND src.author_kind = 'user' AND src.author_id = p.owner_id
+          AND src.source = 'chat')) AS personal
       FROM runs r JOIN messages m ON m.id = r.origin_message_id AND m.conversation_id = r.conversation_id
       JOIN runs p ON p.id = r.parent_run_id AND p.bot_id = m.author_id AND p.owner_id = r.owner_id
       WHERE r.id = ? AND m.author_kind = 'bot' AND r.group_id IS NULL`, id);
@@ -2642,7 +2660,8 @@ export class Store implements MemoryStore {
 
   privateBotTargets(id: string) {
     const run = this.runRecord(id);
-    if (!run || run.parentRunId || run.roomSelected || run.state !== "running" || !this.features.enabled("bot-handoff")
+    if (!run || run.parentRunId || run.roomSelected || (run.state !== "running" && !this.waitingPeer(id))
+        || !this.features.enabled("bot-handoff")
         || !this.access.isHuman(run.ownerId) || !this.authorized(run)) return [];
     const projects = this.peerProjects(run);
     const withProjects = ({id, name}: {id:string; name:string}) => ({
@@ -2692,7 +2711,7 @@ export class Store implements MemoryStore {
   }
 
   sendPrivateBotMessage(root: ClaimedRun, callId: string, message: Delegation) {
-    this.db.transaction(() => {
+    return this.db.transaction(() => {
       const sender = this.runRecord(root.id);
       if (!sender || !this.db.get("SELECT 1 FROM run_leases WHERE id = ? AND run_id = ?", root.leaseId, root.id)
           || !this.db.get(`SELECT 1 FROM tool_calls WHERE id = ? AND run_id = ? AND attempt = ?
@@ -2732,8 +2751,25 @@ export class Store implements MemoryStore {
         parentRunId: root.id, conversationId: chat, originMessageId: source.id,
         artifactIds: message.artifactIds, handoffInstruction: text, principal: { userId: sender.ownerId, appId: null } });
       this.db.run("INSERT INTO project_turns VALUES (?, ?)", child.id, this.botSession(chat, target.id, project));
-      finish({ receipt: child.id, bot_id: target.id, state: child.state });
+      if (sender.groupId) return finish({ receipt: child.id, bot_id: target.id, state: child.state });
+      this.addEvent(root.id, "waiting_child");
+      return "waiting" as const;
     });
+  }
+
+  private resolvePeerWait(id: string) {
+    const wait = this.db.get<{ call: string; parent: string }>(`
+      SELECT tc.id AS call, p.id AS parent FROM runs child
+      JOIN runs p ON p.id = child.parent_run_id AND p.group_id IS NULL AND p.state = 'running'
+      JOIN tool_calls tc ON tc.run_id = p.id AND tc.attempt = p.execution_attempt
+      WHERE child.id = ? AND child.group_id IS NULL AND child.request_key = 'private-message:' || tc.id
+        AND tc.name = 'send_bot_message' AND tc.status = 'executing'`, id);
+    if (!wait) return;
+    // Re-check the recipient, owner, project and source conversation before release.
+    const receipt = this.privateBotReply(wait.parent, id);
+    if (this.tools.finishCall(wait.call, "complete", JSON.stringify(receipt ?? { error: "unavailable" }))) {
+      this.addEvent(wait.parent, "running");
+    }
   }
 
   handoffTargets(id: string): { automatic?: boolean; assigned: boolean;
@@ -2986,7 +3022,11 @@ export class Store implements MemoryStore {
     });
     if (drafts.length) inputs.teamDrafts = drafts;
     const sender = run.conversationId && !run.groupId && this.privateBotSender(run.id);
-    if (sender) return { ...inputs, delegatedInput: JSON.stringify({ from_bot: sender.name, message: run.input }) };
+    if (sender) return { ...inputs, delegatedInput: JSON.stringify({
+      from_bot: sender.name, message: run.input,
+      ...(sender.personal && { reply_guidance: "Answer for our shared owner. Use your own available history and memory tools when relevant."
+        + " Stop once supported. Distinguish your own work from information supplied by others. Preserve exact values. Return only requested facts, without internal IDs or unrelated details. Report missing evidence honestly." }),
+    }) };
     if (run.parentRunId && run.handoffText !== null) {
       const parent = this.getRun(run.parentRunId)!;
       return { ...inputs, handoff: { fromBotId: parent.botId, output: run.handoffText },
@@ -3586,6 +3626,8 @@ export class Store implements MemoryStore {
   previousTurns(runId: string, filter: ({ query?: string; session?: string; candidates?: boolean; tool?: string; since?: string; until?: string } | { id: string; offset?: number }) & { current?: boolean }) {
     const scope = this.toolScope(runId);
     if (!scope?.conversationId || scope.groupId || scope.triggerSource || scope.hostExecution || !this.memoryEnabled(scope.botId)) return [];
+    const sender = this.privateBotSender(runId);
+    if (sender && !sender.personal) return [];
     const detail = "id" in filter;
     const value = (detail ? filter.id : filter.query ?? "").trim();
     const tool = detail ? null : filter.tool?.trim() || null;
@@ -3609,6 +3651,7 @@ export class Store implements MemoryStore {
       JOIN conversations chat ON chat.id = r.conversation_id AND chat.archived_at IS NULL
       WHERE r.owner_id = ? AND r.application_id IS ? AND r.bot_id = ? AND r.conversation_id ${filter.current ? "=" : "<>"} ?
         AND r.group_id IS NULL AND r.trigger_source IS NULL AND r.state = 'succeeded' AND r.output IS NOT NULL
+        ${sender && !filter.current ? "AND request.author_kind = 'user' AND request.author_id = r.owner_id AND request.source = 'chat'" : ""}
         AND r.memory_command = 0 AND r.rowid < (SELECT rowid FROM runs WHERE id = ?)
         AND (? IS NULL OR request.at >= ?) AND (? IS NULL OR request.at < ?)
         AND (? IS NULL OR EXISTS (SELECT 1 FROM tool_calls c WHERE c.run_id = r.id
@@ -4245,6 +4288,7 @@ export class Store implements MemoryStore {
     this.runEventChanged(runId, route?.conversationId);
     if (isTerminal(state)) {
       this.resolveSpecialistWait(runId);
+      if (route?.conversationId && !route.groupId) this.resolvePeerWait(runId);
       for (const task of this.db.all<{ id: string }>("SELECT child_id AS id FROM subagent_tasks WHERE root_id = ?", runId)) {
         this.stopSpecialist(task.id);
       }
