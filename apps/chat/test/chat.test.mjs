@@ -133,7 +133,10 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
     } else if (prompt === "＠Atlas invite a comment") {
       text = "Autumn sunset.\n@Quill Thoughts?";
     } else if (prompt?.includes('"invitation":')) {
-      text = "The autumn light works.\n@Atlas Thanks!\n\n`@Atlas` [@Quill](https://example.test/) x@Atlas.net @AtlasPlus @Outside";
+      const { invitation } = JSON.parse(prompt);
+      if (invitation.startsWith("The autumn light works.")) text = "One more draft.\n@Quill Final check?";
+      else if (invitation.startsWith("One more draft.")) text = "Final check complete.";
+      else text = "The autumn light works.\n@Atlas Thanks!\n\n`@Atlas` [@Quill](https://example.test/) x@Atlas.net @AtlasPlus @Outside";
     } else if (prompt === "Both bots please respond.") {
       assert(!body.tools?.some(({ function: tool }) => tool.name === "delegate"));
       text = "I have read the group message.";
@@ -477,10 +480,11 @@ test("an application group answers without a mention and hands off to a teammate
   assert.equal(turn.invited_by, "Atlas");
   assert.equal(turn.invitation, "Autumn sunset.\n@Quill Thoughts?");
   assert.equal(turn.original_request, "＠Atlas invite a comment");
+  await publishedText.filter({ hasText: "Final check complete." }).waitFor();
   const after = await client.groupChat(groupId);
   const source = after.messages.find(m => m.text === "＠Atlas invite a comment");
   const speakers = after.runs.filter(r => r.sourceMessageId === source.id);
-  assert.deepEqual(speakers.map(r => r.run.botId), [first.id, second.id]);
+  assert.deepEqual(speakers.map(r => r.run.botId), [first.id, second.id, first.id, second.id]);
   const activity = page.locator(`[data-message-id="${source.id}"] .room-activity`);
   await activity.waitFor();
   assert.equal(await activity.locator(".run-card:visible").count(), 0);
@@ -498,8 +502,8 @@ test("an application group answers without a mention and hands off to a teammate
     assert(row.gap >= 0 && row.gap <= 8 && Math.abs(row.edge) <= 1 && row.fits, JSON.stringify(row));
   }
   await activity.locator(":scope > summary").click();
-  assert.equal(await activity.locator(".run-card:visible").count(), 2);
-  assert.equal(await activity.locator(".run-card > .avatar.bot:visible").count(), 2);
+  assert.equal(await activity.locator(".run-card:visible").count(), 4);
+  assert.equal(await activity.locator(".run-card > .avatar.bot:visible").count(), 4);
   for (const { run } of speakers) {
     const reply = after.messages.find(m => m.runId === run.id);
     const faces = await page.evaluate(({ bot, run, message }) => {

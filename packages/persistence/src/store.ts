@@ -24,7 +24,7 @@ import { eligibleStatements, groupEvidence, groupStatement } from "./memory-elig
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
-import { quotedAddress, roomAddresses, routingText, unconfirmedHandoff } from "./room-address.js";
+import { explicitBotAddresses, quotedAddress, roomAddresses, routingText, unconfirmedHandoff } from "./room-address.js";
 import { containsRoomProtocol, namedPeers } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
@@ -2536,11 +2536,23 @@ export class Store implements MemoryStore {
     }
     if (!invited.length) return;
     const spoken = this.roundSpeakers(run);
+    // Only a direct public @ can re-open a completed turn. Keep the existing
+    // broadcast, parallel SDK, and implicit routing semantics. Never wake self.
+    const direct = new Set(!collective.length && this.policies.messageRouter?.addresses === roomAddresses
+      ? explicitBotAddresses(text, members) : []);
     const principal = { userId, appId };
-    for (const botId of invited) {
-      if (spoken.size >= 8) break;
-      if (spoken.has(botId) || !members.some(m => m.id === botId)
-        || !this.handoffAllowed(principal, groupId, run.botId, botId)) continue;
+    for (const botId of new Set(invited)) {
+      if (botId === run.botId || !members.some(m => m.id === botId)) continue;
+      if (direct.has(botId)) {
+        // The sender run, not the human round, is the idempotency boundary.
+        // Do not queue behind a sibling that is already answering this round.
+        if (this.db.get(`SELECT 1 FROM runs WHERE group_id = ? AND origin_message_id = ? AND bot_id = ?
+            AND (state IN ('queued','running') OR request_key = ?)`, groupId, originMessageId, botId,
+            `room-reply:${run.id}:${botId}`)) continue;
+        if (spoken.has(botId) && this.db.get(`SELECT 1 FROM runs WHERE group_id = ? AND origin_message_id = ?
+            AND parent_run_id IS NULL AND request_key NOT GLOB 'room-reply:*' LIMIT 1 OFFSET 1`, groupId, originMessageId)) continue;
+      } else if (spoken.size >= 8 || spoken.has(botId)) continue;
+      if (!this.handoffAllowed(principal, groupId, run.botId, botId)) continue;
       this.insertRun({ botId, groupId, originMessageId, principal, input: run.input, key: `room-reply:${run.id}:${botId}` });
       spoken.add(botId);
     }
