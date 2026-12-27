@@ -252,11 +252,11 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
 
   // Summary KPIs & Time by category bars
   await dialog.locator(".trajectory-kpis").waitFor();
-  await dialog.getByText("Time by category", { exact: true }).waitFor();
+  await dialog.getByText("Cumulative step time by category", { exact: true }).waitFor();
   assert(await dialog.locator(".cat-row").count() >= 2, "Expected cumulative time-by-category bars");
 
   // 3. Test all 5 filters
-  for (const label of ["Slow (>10s)", "Loops (>6 tools)", "Compaction", "Steering", "Subagents"]) {
+  for (const label of ["Slow (>10s)", "Loops (>6 tools)", "Compaction", "Steering", "Runs with subagents"]) {
     const chip = dialog.getByRole("button", { name: new RegExp(`^${label.replace(/[.*+?^$()|[\]\\]/g, "\\$&")}`) });
     await chip.waitFor();
   }
@@ -266,6 +266,15 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   const expected = snapshot.runs.filter(run => run.durationMs > 10_000).map(run => run.runId).sort();
   assert(expected.includes(slowRun.id));
   assert(!expected.includes(fastRun.id));
+  for (const id of [slowRun.id, fastRun.id]) {
+    const row = dialog.locator(`[data-traj-run="${id}"]`);
+    await row.locator("[data-select-run]").click();
+    const span = row.locator(".wf-row").last();
+    const name = await span.locator(".wf-name").innerText();
+    await span.click();
+    assert.equal(await span.getAttribute("aria-selected"), "true");
+    assert((await dialog.locator(".trajectory-inspector").innerText()).includes(name));
+  }
   const slowChip = dialog.locator('[data-traj-filter="slow"]');
   await slowChip.click();
   assert.equal(await slowChip.getAttribute("aria-pressed"), "true");

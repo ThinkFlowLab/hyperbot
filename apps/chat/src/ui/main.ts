@@ -346,12 +346,19 @@ function updateRow(id: string, patch: RowPreference) {
   (target ?? buttons[0] ?? $("#toggle-search")).focus();
 }
 
-function moveRow(id: string) {
-  const names = new Set([...rowPreferences.values()].map(item => item.section).filter(Boolean));
-  const dialog = controls("Move to section", `<form class="sheet-body" id="move-row">
-    <label>Section name<input name="section" list="section-names" required maxlength="40" autocomplete="off"></label>
-    <datalist id="section-names">${[...names].map(name => `<option value="${h(name!)}"></option>`).join("")}</datalist>
-    <button class="primary" type="submit">Move</button></form>`);
+function sectionChoices(id: string) {
+  const names = new Set([...rowPreferences.values()].flatMap(row => row.section ? [row.section] : []));
+  const current = rowPreferences.get(id)?.section ?? "";
+  return [...["", ...names].map(section => ({
+    label: section || "Ungrouped", checked: section === current,
+    run: () => updateRow(id, { section, pinned: false, hidden: false }),
+  })), { label: "Create section", separatorBefore: true, run: () => createSection(id) }];
+}
+
+function createSection(id: string) {
+  const dialog = controls("Create section", `<form class="sheet-body" id="move-row">
+    <label>Section name<input name="section" required maxlength="40" autocomplete="off"></label>
+    <button class="primary" type="submit">Create</button></form>`);
   const form = $<HTMLFormElement>("#move-row", dialog);
   form.onsubmit = event => {
     event.preventDefault();
@@ -564,8 +571,7 @@ navigationMenu(row => {
     } },
     { label: pref?.pinned ? "Unpin" : "Pin", run: () => updateRow(id, { pinned: !pref?.pinned, hidden: false }) },
     { label: pref?.hidden ? "Show in sidebar" : "Hide from sidebar", run: () => updateRow(id, { hidden: !pref?.hidden }) },
-    { label: "Move to new section", run: () => moveRow(id) },
-    ...(pref?.section ? [{ label: "Remove from section", run: () => updateRow(id, { section: "" }) }] : []),
+    { label: "Move to", children: sectionChoices(id), run() {} },
     { label: "Copy conversation ID", run: () => void copy().catch(() => notice("Conversation unavailable.")) },
     { label: "New window", run: () => window.open(chatRouteHash({ kind, id, conversationId }), "_blank", "noopener") },
     ...(owner && conversationId ? [{ label: "Delete conversation", danger: true, run: () => void archivePrivateChat(id, conversationId) }] : []),

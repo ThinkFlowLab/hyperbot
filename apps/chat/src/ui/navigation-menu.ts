@@ -1,4 +1,4 @@
-export type RowCommand = { label: string; run: () => void; danger?: boolean; separatorBefore?: boolean };
+export type RowCommand = { label: string; run: () => void; children?: RowCommand[]; checked?: boolean; danger?: boolean; separatorBefore?: boolean };
 let menu: HTMLElement | undefined;
 let trigger: HTMLButtonElement | undefined;
 
@@ -46,39 +46,67 @@ export function showNavigationMenu(source: HTMLButtonElement, commands: RowComma
     const more = source.classList.contains("nav-more") && replacement?.closest(".nav-row")?.querySelector<HTMLElement>(".nav-more");
     (source.isConnected ? source : more || replacement)?.focus({ preventScroll: true });
   }
-  const items = commands.map(({ label, run, danger, separatorBefore }, index) => {
-    const prev = commands[index - 1];
-    if (separatorBefore || (danger && prev && !prev.danger)) {
-      const sep = document.createElement("hr");
-      sep.className = "nav-menu-sep";
-      sep.setAttribute("role", "separator");
-      panel.append(sep);
-    }
-    const item = document.createElement("button");
-    item.type = "button";
-    item.setAttribute("role", "menuitem");
-    if (danger) item.className = "danger";
-    item.tabIndex = -1;
-    item.textContent = label;
-    item.onclick = () => { close(); run(); };
-    panel.append(item);
-    return item;
-  });
-  panel.onkeydown = e => {
-    if (e.key === "Escape" || e.key === "Tab") {
-      if (e.key === "Escape") e.preventDefault();
-      close();
-      return;
-    }
-    const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-    if (!step && e.key !== "Home" && e.key !== "End") return;
-    e.preventDefault();
-    const index = items.indexOf(e.target as HTMLButtonElement);
-    items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + step + items.length) % items.length]?.focus();
-  };
-  document.body.append(panel);
-  const rect = source.getBoundingClientRect();
-  panel.style.left = Math.max(6, Math.min(pointer?.clientX ?? rect.left, innerWidth - panel.offsetWidth - 6)) + "px";
-  panel.style.top = Math.max(6, Math.min(pointer?.clientY ?? (composer ? rect.top - panel.offsetHeight - 6 : rect.bottom), innerHeight - panel.offsetHeight - 6)) + "px";
-  items[0]?.focus({ preventScroll: true });
+  const root = commands;
+  const title = panel.getAttribute("aria-label")!;
+  function show(commands: RowCommand[], parent?: number) {
+    panel.replaceChildren();
+    panel.setAttribute("aria-label", parent === undefined ? title : "Move to");
+    const items = commands.map(({ label, run, danger, children, checked, separatorBefore }, index) => {
+      const prev = commands[index - 1];
+      if (separatorBefore || (danger && prev && !prev.danger)) {
+        const sep = document.createElement("hr");
+        sep.className = "nav-menu-sep";
+        sep.setAttribute("role", "separator");
+        panel.append(sep);
+      }
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      if (danger) item.className = "danger";
+      item.tabIndex = -1;
+      item.textContent = label;
+      if (children) item.setAttribute("aria-haspopup", "menu");
+      if (checked !== undefined) {
+        item.setAttribute("role", "menuitemradio");
+        item.setAttribute("aria-checked", String(checked));
+      }
+      item.onclick = () => {
+        if (children) show([{ label: "Back", run() {} }, ...children], index);
+        else if (parent !== undefined && index === 0) show(root);
+        else { close(); run(); }
+      };
+      panel.append(item);
+      return item;
+    });
+    panel.onkeydown = e => {
+      if (parent !== undefined && ["ArrowLeft", "Escape"].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        show(root);
+        panel.querySelectorAll("button")[parent]?.focus();
+        return;
+      }
+      if (e.key === "ArrowRight" && e.target instanceof HTMLButtonElement && e.target.hasAttribute("aria-haspopup")) {
+        e.preventDefault();
+        e.target.click();
+        return;
+      }
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        close();
+        return;
+      }
+      const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+      if (!step && e.key !== "Home" && e.key !== "End") return;
+      e.preventDefault();
+      const index = items.indexOf(e.target as HTMLButtonElement);
+      items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + step + items.length) % items.length]?.focus();
+    };
+    if (!panel.isConnected) document.body.append(panel);
+    const rect = source.getBoundingClientRect();
+    panel.style.left = Math.max(6, Math.min(pointer?.clientX ?? rect.left, innerWidth - panel.offsetWidth - 6)) + "px";
+    panel.style.top = Math.max(6, Math.min(pointer?.clientY ?? (composer ? rect.top - panel.offsetHeight - 6 : rect.bottom), innerHeight - panel.offsetHeight - 6)) + "px";
+    items[0]?.focus({ preventScroll: true });
+  }
+  show(root);
 }
