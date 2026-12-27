@@ -354,7 +354,7 @@ esac
   const tools = await provider(t, dockerPythonSandboxPlugin({ cli }));
   const nativeTimeout = AbortSignal.timeout;
   let expire = false;
-  t.mock.method(AbortSignal, "timeout", ms => nativeTimeout(expire && ms === 24_000 ? 30 : ms));
+  t.mock.method(AbortSignal, "timeout", ms => nativeTimeout(expire && ms === 100_000 ? 30 : ms));
   for (const [mode, stage, reason] of [
     ["inspect", "inspect", "command_failed"], ["malformed", "inspect", "invalid_image"],
     ["create", "create", "command_failed"], ["start", "start", "command_failed"],
@@ -389,6 +389,46 @@ esac
   const absent = await provider(t, dockerPythonSandboxPlugin({ cli: join(dir, "missing") }));
   const missing = await absent.execute("sandbox_python", { code: "pass" }, { ...scope, signal: AbortSignal.timeout(10_000) });
   assert.equal(JSON.parse(missing.content).docker.reason, "missing_cli");
+});
+
+test("the Docker package mirror is selected by the host", async () => {
+  const { dockerPythonRunner } = await import("../packages/sandbox/dist/docker.js");
+  await assert.rejects(dockerPythonRunner({ packageMirror: "https://example.org" }), /PACKAGE_MIRROR/);
+  const local = await dockerPythonRunner({ network: "none", packageMirror: "cn" });
+  assert.equal(local.supportsNetwork, false);
+  assert.notEqual(local.id, (await dockerPythonRunner({ network: "none" })).id);
+  assert.equal((await dockerPythonRunner({ image: "custom" })).supportsDeveloperTools, false);
+});
+
+test("Docker Bash can use Git and install local JS packages offline in a fresh workspace", {
+  timeout: 60_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const tools = await provider(t, dockerPythonSandboxPlugin({
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none", packageMirror: "cn",
+  }));
+  const run = async code => {
+    const { content } = await tools.execute("sandbox_bash", { code }, { ...scope, signal: AbortSignal.timeout(30_000) });
+    const data = JSON.parse(content);
+    assert.equal(data.exitCode, 0, content);
+    return data.stdout;
+  };
+  const stdout = await run(`set -eu
+    test "$(ls /sys/class/net)" = lo
+    git init -q repo
+    git clone -q repo copy
+    mkdir dep
+    echo '{"name":"example","version":"1.0.0"}' > dep/package.json
+    echo 'module.exports = 42' > dep/index.js
+    echo '{}' > package.json
+    npm install --offline --ignore-scripts ./dep
+    node -e "console.log(require('example'))"
+    npm config get registry
+    pnpm --version
+    echo "$PIP_INDEX_URL"`);
+  assert.match(stdout, /42/);
+  assert.match(stdout, /registry\.npmmirror\.com/);
+  assert.match(stdout, /pypi\.tuna\.tsinghua\.edu\.cn/);
+  await run("test ! -e repo && test ! -e node_modules");
 });
 
 test("the Bot can request Debian tools and Python wheels for offline calculations", {

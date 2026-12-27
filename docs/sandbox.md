@@ -28,7 +28,25 @@ Bridge networking can reach internal services and send staged files off the
 host. Enforce destination restrictions outside the container. Docker client
 HTTP(S) proxy and no-proxy settings are visible to networked scripts, so use
 a proxy without embedded secrets. The runner does not forward server API
-keys. The 32 MiB workspace and 14-second script timeout still apply.
+keys.
+
+### Development tools
+
+Rebuild the default image after upgrading. Its Bash runner includes Git,
+Node.js 24, npm, npx and pnpm. Clone, install and check a project in one
+call. The private home directory and working tree disappear after each call.
+Use `npm install --ignore-scripts` for untrusted projects. The work directory
+remains mounted with `noexec`. Invoke JavaScript through `node` and expect
+native add-ons and executable downloads to be restricted.
+
+Default-image Bash tasks have a 512 MiB workspace, 1 GiB memory limit,
+64-process limit and 90 seconds of script time. Python calculations retain
+the 32 MiB workspace and 14-second script timeout.
+
+Set `HYPERBOT_SANDBOX_PACKAGE_MIRROR=cn` on the server for npm and pnpm
+defaults from npmmirror and PyPI wheels from Tsinghua TUNA. The default
+uses the upstream registries. The setting does not change apt sources,
+grant network access, or restrict where networked scripts can connect.
 
 The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` and points `HOME` and `TMPDIR` at the private workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
 
@@ -96,6 +114,7 @@ Set the following optional properties on the runner when registering it.
 
 | Property | Behavior |
 | --- | --- |
+| `supportsDeveloperTools` | Advertise Git, Node.js, npm and pnpm in the Bash tool description when installed. |
 | `supportsPackages` | Omit or set to `false` to disable installation. Use `true` for apt and pip on all tools, or `"pip"` for Python wheels on Python tools only. |
 | `toolTimeoutMs.python` | Host deadline for Python calculations and file generation without packages. The default is 25,000 ms. |
 | `toolTimeoutMs.bash` | Host deadline for Bash without packages. The default is 25,000 ms. |
