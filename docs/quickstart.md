@@ -4,7 +4,17 @@ This tutorial starts a single-user Bot from the v0.0.4 source on macOS or Linux.
 
 ## Prerequisites
 
-Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12. For the personal service, obtain a credential for a model that supports tool calling. The default configuration uses the official DeepSeek endpoint. Model overrides are listed under [Separate API and worker](getting-started.md#separate-api-and-worker).
+Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12 with `venv` and `pip`. On bare Debian, install `git`, `ca-certificates` and `curl` first. Install `xz-utils` to unpack the Node `.tar.xz` archive or choose the `.tar.gz` archive for your architecture. After installing Node, run `npm install --global pnpm@11.25.0`.
+
+If your distribution lacks Python 3.12 or its `venv` or `pip` modules, install [uv](https://docs.astral.sh/uv/getting-started/installation/) with the standalone installer. Then run the following in the same shell. The installation check invokes `python3.12` by name.
+
+```sh
+uv python install 3.12
+export PATH="$(uv python dir --bin):$PATH"
+python3.12 --version
+```
+
+The personal service needs a model with tool calling. Use the default DeepSeek endpoint or a [local model server](getting-started.md#local-model-server).
 
 ## Verify a source checkout
 
@@ -42,12 +52,24 @@ git clone --branch v0.0.4 https://github.com/ThinkFlowLab/hyperbot.git
 cd hyperbot
 pnpm install --frozen-lockfile
 pnpm build
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r packages/agent-core/worker/requirements.txt
 cp -n .env.example .env
 ```
 
-Set `DEEPSEEK_API_KEY` in the local `.env` file. Run `pnpm bot:serve` in this terminal. The personal launcher creates local credentials and starts the API and Worker on loopback. Keep that process running.
+Install the Worker dependencies with one of these two methods. With Python 3.12 and pip, run
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r packages/agent-core/worker/requirements.txt
+```
+
+With uv, run
+
+```sh
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r packages/agent-core/worker/requirements.txt
+```
+
+Set `DEEPSEEK_API_KEY` in the local `.env` file or follow the [local model instructions](getting-started.md#local-model-server). Run `pnpm bot:serve` in this terminal. The personal launcher creates local credentials and starts the API and Worker on loopback. Keep that process running.
 
 ## Send and resume a message
 
