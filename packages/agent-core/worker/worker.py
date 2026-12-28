@@ -554,6 +554,15 @@ class JiuwenRuntime:
                 " A peer can check its own records. Ask only for the relevant facts. If names are ambiguous, clarify."
                 " When the tool returns, answer the user with the verified result and credit the responding Bot."
             )
+        if "memory_capture_status" in offered:
+            policy.append(
+                "For a request to remember or correct a personal preference, use memory_capture_status here."
+                " Never send preferences to another Bot for storage. Automatic review runs after a successful"
+                " reply when eligible. Acknowledge the preference as understood, without claiming it has been"
+                " saved or that a missing write tool prevents capture. Disabled or ineligible means no automatic"
+                " capture for this turn. Only a current note verifies storage. If pending_previous is true,"
+                " earlier notes may be stale. Respect the latest correction and distinguish it from saved state."
+            )
         if "search_bot_memory" in offered:
             if prior_memory:
                 policy.append("Prefer user corrections and current saved notes over a past reply.")
