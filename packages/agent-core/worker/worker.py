@@ -550,7 +550,8 @@ class JiuwenRuntime:
                     " If the user requests another distinct Bot, set independent=true. A different project only"
                     " changes session. With independent=true, reference a listed specialist with capabilities"
                     " to reuse its role in a fresh Bot, or supply bot_id=new with a new role. Use a fresh project."
-                    " Perform external tool actions yourself. Only report cooperation confirmed by a reply."
+                    " Managed specialists can research with granted reads. Handle user questions, device actions and file delivery yourself."
+                    " Only report cooperation confirmed by a reply."
                 )
             policy.append(
                 "For a question addressed to another owned Bot, use send_bot_message with its listed recipient ID."

@@ -63,6 +63,7 @@ export function webSearchToolPlugin({ nativeReader = false, searchQueries = 12, 
       // Registration is static. Recheck credentials when listing tools and validating grants.
       const supported = (name: string) => name === pageTool.name ? !!readPage : provider.available?.() ?? true;
       const searchTool: ToolProvider = {
+        privateAssignmentRead: name => name === search.definition.name || name === pageTool.name,
         implementation: { id: `web-search-${provider.id}`, version: "3" },
         definitions: () => readPage ? [search.definition, pageTool] : [search.definition],
         supports: supported,

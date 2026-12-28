@@ -2674,6 +2674,16 @@ export class Store implements MemoryStore {
       WHERE r.id = ? AND m.author_kind = 'bot' AND r.group_id IS NULL`, this.policies.privateBotMessagingAppId ?? null, id);
   }
 
+  activePrivateGrant(childId: string, parentId: string): boolean {
+    const child = this.runRecord(childId);
+    if (!child || child.state !== "running" || !this.authorized(child) || !this.privateOwner(parentId, true)) return false;
+    return !!this.db.get(`SELECT 1 FROM runs r JOIN runs p ON p.id = r.parent_run_id AND p.owner_id = r.owner_id
+      JOIN automatic_teammates t ON t.owner_id = p.owner_id AND t.home_id = p.bot_id AND t.bot_id = r.bot_id
+      JOIN tool_calls tc ON tc.run_id = p.id AND tc.attempt = p.execution_attempt AND tc.binding = 'peer:send'
+        AND tc.name = 'send_bot_message' AND tc.status = 'executing' AND r.request_key = 'private-message:' || tc.id
+      WHERE r.id = ? AND p.id = ? AND r.group_id IS NULL AND r.application_id IS NULL`, childId, parentId);
+  }
+
   private peerProjects(sender: RunRecord) {
     // Sender scope + recipient + normalized label. A private thread never
     // shares a conversation or an Agent Core session with a public handoff.
@@ -2689,9 +2699,13 @@ export class Store implements MemoryStore {
   }
 
   canCreatePrivatePeer(id: string) {
+    return this.privateOwner(id, false);
+  }
+
+  private privateOwner(id: string, waiting: boolean) {
     const run = this.runRecord(id);
     if (!this.features.privateSpecialists || !this.features.privateMessaging || !this.features.enabled("bot-creation")
-        || !run || run.state !== "running" || run.groupId || !run.conversationId || !run.originMessageId
+        || !run || (waiting ? !this.waitingPeer(id) : run.state !== "running") || run.groupId || !run.conversationId || !run.originMessageId
         || run.parentRunId || run.roomSelected || run.appId !== null || run.originConnectionId || run.triggerSource
         || this.policies.handoffPolicy || !this.personalBot(run.botId, run.ownerId) || this.botHarness(run.botId)
         || !this.authorized(run) || !this.access.canUse({ userId: run.ownerId, appId: null }, "bots")

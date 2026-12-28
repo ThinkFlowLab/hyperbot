@@ -361,6 +361,8 @@ export interface ToolResult {
 }
 
 export interface ToolProvider {
+  /** Opt in a read that needs no personal credentials, interactive authority or private workspace. */
+  privateAssignmentRead?(name: string): boolean;
   /** True only when this invocation can produce a private artifact confined to the same run. */
   producesIntermediate?(name: string, parameters: Readonly<Record<string, unknown>>, runId: string): boolean;
   timeoutMs?(name: string, parameters: Readonly<Record<string, unknown>>, runId: string): number | undefined;
