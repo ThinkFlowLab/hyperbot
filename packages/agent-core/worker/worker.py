@@ -517,7 +517,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -710,6 +710,13 @@ class JiuwenRuntime:
                 " ask the human for it without tagging anyone. Never print execution headers, a transcript or"
                 " simulated tool calls. Report delivery only from a real receipt."
             )
+        if not (native_group or prior_replacement) and "send_bot_message" in offered and "amend_bot_task" not in offered:
+            context.append(
+                "No active amendment is available. Every send_bot_message starts new work, even for the same"
+                " Bot and project. If the user wants only an existing assignment changed, explain that it cannot"
+                " be amended now. Do not send anything without explicit permission to start a replacement."
+                " Ordinary new questions and explicitly requested new work can proceed."
+            )
         if not (native_group or prior_amendment) and "amend_bot_task" in offered:
             amend = next(t for t in request.tools if t.name == "amend_bot_task")
             receipts = amend.parameters.get("properties", {}).get("receipt", {}).get("enum", [])
@@ -833,19 +840,24 @@ class JiuwenRuntime:
 
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
-        prior_inputs = partial(self.agent_inputs, native.request, prior_dialogue=True, prior_memory=True, prior_team=True)
+        previous = partial(self.agent_inputs, native.request, prior_replacement=True)
+        if not native.agentHost.groupId and any(t.name == "send_bot_message" for t in native.request.tools or []) and not any(
+                t.name == "amend_bot_task" for t in native.request.tools or []):
+            system, _ = previous()
+            yield self.native_spec(native.request, system, native.agentHost)
+        prior_inputs = partial(previous, prior_dialogue=True, prior_memory=True, prior_team=True)
         if not native.agentHost.groupId and any(t.name == "amend_bot_task" for t in native.request.tools or []):
-            system, _ = self.agent_inputs(native.request, prior_amendment=True)
+            system, _ = previous(prior_amendment=True)
             yield self.native_spec(native.request, system, native.agentHost)
         if native.agentHost.groupId and automatic_coordinator(native.request):
-            system, _ = self.agent_inputs(native.request, True, prior_ownership=True)
+            system, _ = previous(True, prior_ownership=True)
             yield self.native_spec(native.request, system, native.agentHost)
-            system, _ = self.agent_inputs(native.request, True, prior_coordinator=True)
+            system, _ = previous(True, prior_coordinator=True)
             yield self.native_spec(native.request, system, native.agentHost)
-            system, _ = self.agent_inputs(native.request, True, prior_team=True)
+            system, _ = previous(True, prior_team=True)
             yield self.native_spec(native.request, system, native.agentHost)
         if any(tool.name == "search_bot_memory" for tool in native.request.tools or []):
-            system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_memory=True, prior_team=True)
+            system, _ = previous(bool(native.agentHost.groupId), prior_memory=True, prior_team=True)
             yield self.native_spec(native.request, system, native.agentHost)
         system, _ = prior_inputs(bool(native.agentHost.groupId))
         yield self.native_spec(native.request, system, native.agentHost)
@@ -869,8 +881,8 @@ class JiuwenRuntime:
         yield self.native_spec(native.request, system, native.agentHost)
         # Prompt before note lookup absence was stated explicitly (HX-62). Only runs that
         # received the new sentence differ, so other checkpoints keep their earlier candidates.
-        system, _ = self.agent_inputs(native.request, bool(native.agentHost.groupId), prior_empty=True, prior_team=True)
-        if system != self.agent_inputs(native.request, bool(native.agentHost.groupId))[0]:
+        system, _ = previous(bool(native.agentHost.groupId), prior_empty=True, prior_team=True)
+        if system != previous(bool(native.agentHost.groupId))[0]:
             yield self.native_spec(native.request, system, native.agentHost)
 
     async def resume(self, request: ResumeRequest, progress: StepOutput | None, control: PersistentControl) -> dict:
