@@ -77,6 +77,7 @@ class PersistentControl:
 
 
 PEER_SEND_RUN = "hyperbot_peer_send_run"
+AMENDED_DELIVERY = "hyperbot_amended_delivery"
 
 
 class HostToolGate(BaseInterruptRail):
@@ -101,10 +102,13 @@ class HostToolGate(BaseInterruptRail):
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
         # The host accepts only one private send per run. Keep the original
         # checkpoint contract, but stop offering the spent action to the model.
-        if (ctx.inputs.tools and any(t.name == "send_bot_message" for t in ctx.inputs.tools)
-                and any(isinstance(m, ToolMessage) and m.metadata.get(PEER_SEND_RUN) == self.window.run_id
-                        for m in ctx.inputs.messages)):
-            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "send_bot_message"]
+        if ctx.inputs.tools and any(t.name in ("send_bot_message", "propose_bot") for t in ctx.inputs.tools):
+            for message in ctx.inputs.messages:
+                if isinstance(message, ToolMessage) and message.metadata.get(PEER_SEND_RUN) == self.window.run_id:
+                    spent = {"send_bot_message"}
+                    if message.metadata.get(AMENDED_DELIVERY):
+                        spent.add("propose_bot")
+                    ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
         if self.read_names and ctx.inputs.messages:
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
             if notice:
@@ -143,8 +147,15 @@ class HostToolGate(BaseInterruptRail):
         if tool_call.name in self.read_names and not result.imageRef:
             message = read_receipt_message(self.window.run_id, tool_call.name, tool_call.id, result.ok, content)
         elif tool_call.name == "send_bot_message" and result.ok:
-            message = ToolMessage(content=content, tool_call_id=tool_call.id,
-                                  metadata={PEER_SEND_RUN: self.window.run_id})
+            metadata = {PEER_SEND_RUN: self.window.run_id}
+            try:
+                receipt = json.loads(content)
+            except (ValueError, TypeError):
+                receipt = None
+            if (isinstance(receipt, dict) and receipt.get("state") == "succeeded"
+                    and isinstance(receipt.get("received_amendments"), list) and receipt["received_amendments"]):
+                metadata[AMENDED_DELIVERY] = True
+            message = ToolMessage(content=content, tool_call_id=tool_call.id, metadata=metadata)
         else:
             message = ToolMessage(content=content, tool_call_id=tool_call.id)
         return RejectResult(tool_result=output, tool_message=message)

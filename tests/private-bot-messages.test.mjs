@@ -513,6 +513,7 @@ test("a second owner turn can amend an active private assignment only from its o
   const started=Promise.withResolvers(), hold=Promise.withResolvers();
   const change = "Use revision "+randomUUID();
   const amendmentHints=[];
+  const deliveryTools=[];
   const conflicts=[];
   const deliveries=[];
   const observed = [];
@@ -535,7 +536,10 @@ test("a second owner turn can amend an active private assignment only from its o
     const last=body.messages.at(-1);
     if (last.role==="tool") {
       const result=JSON.parse(last.content);
-      if (result.reply) deliveries.push(result);
+      if (result.reply) {
+        deliveries.push(result);
+        deliveryTools.push(body.tools?.some(t=>t.function.name==="propose_bot") ?? false);
+      }
       if (result.error==="project_active") {
         conflicts.push(result);
         return call("amend_bot_task",{receipt:result.receipt,instruction:"Add a heading"});
@@ -585,5 +589,13 @@ test("a second owner turn can amend an active private assignment only from its o
   assert.equal((await done(await send(chat,"Check visibility"))).output,"absent");
   assert.equal((await done(await send(chat,"Read result again"))).output,"New draft");
   assert.equal(deliveries.length,2);
+  const persisted = new Store(database);
+  try {
+    assert.equal(persisted.hasAmendedPrivateDelivery(first.id),true);
+    assert.equal(persisted.hasAmendedPrivateDelivery(deliveries[0].receipt),false);
+  } finally { persisted.close(); }
+  assert.deepEqual(deliveryTools,[false,true]);
+  assert.equal(deliveries[0].next,"deliver_reply");
+  assert.ok(!("next" in deliveries[1]));
   assert.ok(!("received_amendments" in deliveries[1]));
 });
