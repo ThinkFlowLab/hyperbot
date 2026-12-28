@@ -596,6 +596,26 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prompt(inputArtifacts=[attachment], quotedMessage=quote), prompt())
         self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
 
+    def test_private_send_without_an_active_amendment_requires_replacement_consent(self):
+        from types import SimpleNamespace
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Update the proposal",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name="send_bot_message", version="1", effect="handoff", description="send",
+                        parameters={"properties": {"bot_id": {"enum": ["peer"]}}})])
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        rule = "No active amendment is available"
+        system = runtime.agent_inputs(request)[0]
+        self.assertIn(rule, system)
+        self.assertIn("explicit permission", system)
+        self.assertNotIn("amend_bot_task", system)
+        self.assertNotIn(rule, runtime.agent_inputs(request, native_group=True)[0])
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        old = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        self.assertNotIn(rule, old.system_prompt)
+        self.assertIn("send_bot_message", old.system_prompt)
+        request.tools.append(request.tools[0].model_copy(update={"name": "amend_bot_task"}))
+        self.assertNotIn(rule, runtime.agent_inputs(request)[0])
+
     def test_amendment_target_is_turn_scoped_and_preserves_earlier_checkpoints(self):
         from types import SimpleNamespace
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Add a heading",
