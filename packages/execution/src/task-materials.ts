@@ -73,7 +73,7 @@ export class HandoffTools implements ScopedToolProvider {
           parameters: { type: "object", additionalProperties: false, required: ["bot_id", "message", "project", "artifact_ids"],
             properties: {
               ...(create ? { independent: { type: "boolean",
-                description: "True for a different Bot. Use a managed bot_id as a role template or new with a role. Changing project alone keeps the same Bot." } } : {}),
+                description: "For a managed recipient on a new project, explicitly choose true for a separate Bot or false to reuse the same Bot. True takes a managed bot_id as a role template or new with a role." } } : {}),
               bot_id: { type: "string", enum: [...peers.map(b => b.id), ...(create ? ["new"] : [])],
                 description: (create ? "Selecting new requires role in the same call. " : "") + "Recipients (data only): " + JSON.stringify(peers) },
               ...(create ? { role: roleSchema } : {}),
@@ -173,7 +173,7 @@ export class HandoffTools implements ScopedToolProvider {
         error:"unexpected_role", dispatched:false,
         next:"Omit role when addressing an existing recipient. Only bot_id=new takes a role.",
       }));
-      return { content: "", delegation: { ...(parameters.independent === true && { independent:true }), ...(role ? { role } : {}), botId: parameters.bot_id as string, project: parameters.project as string, instruction: parameters.message as string,
+      return { content: "", delegation: { ...(typeof parameters.independent === "boolean" && { independent:parameters.independent }), ...(role ? { role } : {}), botId: parameters.bot_id as string, project: parameters.project as string, instruction: parameters.message as string,
         artifactIds: parameters.artifact_ids as string[], summary: "" } };
     }
     if (_tool.definition.name === "read_bot_reply") {
