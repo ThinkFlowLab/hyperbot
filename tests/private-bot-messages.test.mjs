@@ -426,6 +426,7 @@ test("independent private requests overlap with distinct same-role Bots, without
   const role = {name:"Reviewer", description:"Verify numbers", instructions:"Check arithmetic", capabilities:["review"]};
   const first = Promise.withResolvers(), second = Promise.withResolvers(), release = Promise.withResolvers();
   const received = [];
+  let unmanaged;
   const api = createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
     runtime:{
       async execute(r) {
@@ -437,7 +438,9 @@ test("independent private requests overlap with distinct same-role Bots, without
           if (message === "B") second.resolve();
           return {protocol:1,runId,output:"result "+message};
         }
-        const recipient = input === "C" ? {bot_id:received[0].bot.id} :
+        const recipient = input === "E" ? {bot_id:unmanaged.id,independent:true} :
+          input === "D" ? {bot_id:received[0].bot.id,independent:true} :
+          input === "C" ? {bot_id:received[0].bot.id} :
           {bot_id:"new",role,...(input === "B" && {independent:true})};
         return tool(runId,"send_bot_message",{...recipient,project:input==="C"?"A":input,message:input,artifact_ids:[]});
       },
@@ -475,6 +478,17 @@ test("independent private requests overlap with distinct same-role Bots, without
   assert.equal((await client.getRun(follow.receipt)).conversationId,childA.conversationId);
   assert.equal(received.length,3);
   assert.equal((await client.listBots()).length,3);
+  const fresh=await finish(await send("D"));
+  assert.equal(fresh.reply,"result D");
+  assert.ok(![receiptA.bot_id,receiptB.bot_id].includes(fresh.bot_id));
+  assert.equal(received[3].history.length,0);
+  assert.equal(received[3].bot.name,role.name);
+  assert.notEqual(received[3].bot.instructions,role.instructions);
+  assert.equal((await client.listBots()).length,4);
+  unmanaged=store.createBot("Personal","Confidential instructions");
+  assert.equal((await finish(await send("E"))).error,"role_unavailable");
+  assert.equal((await client.listBots()).length,5);
+  assert.equal(received.length,4);
 });
 
 test("a second owner turn can amend an active private assignment only from its origin", {timeout:45000}, async t=>{
