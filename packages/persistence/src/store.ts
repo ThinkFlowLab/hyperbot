@@ -2959,7 +2959,9 @@ export class Store implements MemoryStore {
         AND source.application_id IS NULL ORDER BY u.rowid`,
       "\x01private-update:", id, wait.parent, "\x01private-update:").map(row => row.text) : [];
     const result = received.length ? { ...receipt, received_amendments: received,
-      next: "deliver_reply", detail: "The original recipient has finished. Answer with the revised result. Do not resend or create a replacement." } : receipt;
+      original_assignment: this.runRecord(id)!.input, verification: "required",
+      next: "deliver_reply", detail: "Receipt only. Independently check the reply against the original assignment and ordered changes. "
+        + "Recompute affected values. Flag any unresolved discrepancy or unverified result. Do not resend or create a replacement." } : receipt;
     if (this.tools.finishCall(wait.call, "complete", JSON.stringify(result ?? { error: "unavailable" }))) {
       this.addEvent(wait.parent, "running");
     }

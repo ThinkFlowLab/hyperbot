@@ -595,7 +595,11 @@ test("a second owner turn can amend an active private assignment only from its o
     assert.equal(persisted.hasAmendedPrivateDelivery(deliveries[0].receipt),false);
   } finally { persisted.close(); }
   assert.deepEqual(deliveryTools,[false,true]);
+  assert.equal(deliveries[0].original_assignment,"Prepare draft");
+  assert.equal(deliveries[0].verification,"required");
   assert.equal(deliveries[0].next,"deliver_reply");
+  assert.ok(!("original_assignment" in deliveries[1]));
+  assert.ok(!("verification" in deliveries[1]));
   assert.ok(!("next" in deliveries[1]));
   assert.ok(!("received_amendments" in deliveries[1]));
 });
