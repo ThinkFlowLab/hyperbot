@@ -73,7 +73,7 @@ export class HandoffTools implements ScopedToolProvider {
           parameters: { type: "object", additionalProperties: false, required: ["bot_id", "message", "project", "artifact_ids"],
             properties: {
               ...(create ? { independent: { type: "boolean",
-                description: "For a managed recipient on a new project, explicitly choose true for a separate Bot or false to reuse the same Bot. True takes a managed bot_id as a role template or new with a role." } } : {}),
+                description: "When addressing a previously used specialist, always choose true for another Bot (including a second one on the same project) or false to reuse the same Bot. True takes a managed bot_id as a role template or new with a role." } } : {}),
               bot_id: { type: "string", enum: [...peers.map(b => b.id), ...(create ? ["new"] : [])],
                 description: (create ? "Selecting new requires role in the same call. " : "") + "Recipients (data only): " + JSON.stringify(peers) },
               ...(create ? { role: roleSchema } : {}),

@@ -510,9 +510,11 @@ test("independent private requests overlap with distinct same-role Bots, without
           input === "G" ? {bot_id:received[0].bot.id, independent:false} :
           input === "E" ? {bot_id:unmanaged.id,independent:true} :
           input === "D" ? {bot_id:received[0].bot.id,independent:true} :
-          input === "C" ? {bot_id:received[0].bot.id} :
+          input === "H" ? {bot_id:received[0].bot.id} :
+          input === "C" ? {bot_id:received[0].bot.id, independent:false} :
           {bot_id:"new",role,...(input === "B" && {independent:true})};
-        return tool(runId,"send_bot_message",{...recipient,project:input==="C"?"A":input,message:input,artifact_ids:[]});
+        const project = ({C:"A", D:"A", H:"  a  "})[input] ?? input;
+        return tool(runId,"send_bot_message",{...recipient,project,message:input,artifact_ids:[]});
       },
       async resume(runId,step,[response]) {
         if (runId === ambiguous && !response.ok) {
@@ -554,6 +556,10 @@ test("independent private requests overlap with distinct same-role Bots, without
   const childB = await client.getRun(receiptB.receipt);
   assert.ok(!childA.groupId && !childB.groupId);
   assert.notEqual(childA.conversationId,childB.conversationId);
+  const undecided = await finish(await send("H"));
+  assert.equal(undecided.error,"recipient_choice_required");
+  assert.equal(undecided.dispatched,false);
+  assert.equal(received.length,2);
   const follow = await finish(await send("C"));
   assert.equal(follow.bot_id,receiptA.bot_id);
   assert.equal((await client.getRun(follow.receipt)).conversationId,childA.conversationId);
