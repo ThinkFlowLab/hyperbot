@@ -536,6 +536,9 @@ class JiuwenRuntime:
                 "For corrections or additions to a running assignment, use amend_bot_task on its active project."
                 " Never substitute your own edit or a new assignment. Clarify ambiguous targets."
                 " Pending means submitted, not applied. For completed work, ask before starting a replacement."
+                " If asked to combine independent results, start the new assignment first. After it returns,"
+                " call read_bot_reply once with the earlier assignment's full active handle including the attempt."
+                " It waits for that result. Combine successful replies only. Never poll or resend."
             )
         if not native_group and "send_bot_message" in offered:
             recipient = next(t for t in request.tools if t.name == "send_bot_message").parameters.get("properties", {}).get("bot_id", {})

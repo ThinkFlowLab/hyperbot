@@ -532,6 +532,12 @@ An automatic team's coordinator can also send an explicit private message to an 
 
 The originating conversation can use `read_bot_reply` with a receipt, recipient or project filter. Without a filter it checks the latest message. Only a successful result contains the recipient's reply.
 
+To combine results in a personal chat, start the independent assignment first. Then call
+`read_bot_reply` with the full active receipt shown by `amend_bot_task`, including its attempt.
+The read pauses until that execution finishes, even if it completes before the read starts.
+A plain receipt remains a status check. Cancelling the summary leaves the earlier assignment
+running. The reader receives no output for stale attempts or for another conversation.
+
 For follow-ups, the source conversation, sender, recipient and normalized private project label identify the session. A public assignment with the same label uses a separate session. Use `delegate` for a public answer from the teammate.
 
 In a human-started group chat, asking one Bot to hand the conversation to a teammate by name can also create a handoff. The active Bot's `delegate` tool lists eligible teammates from the group. The selected Bot replies under its own identity.
