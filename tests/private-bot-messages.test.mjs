@@ -967,3 +967,55 @@ test("owner memory pause requires an approval from the human on this exact call"
     }
   }
 });
+
+test("an edit that loses the completion race cannot start a second private task", {timeout:15000}, async t=>{
+  const store=new Store(":memory:",new FeatureSwitches("group-chat",true));
+  const owner=store.createBot("Owner","Coordinate");
+  const child=store.createBot("Reviewer","Review");
+  const token=randomUUID();
+  const hold=Promise.withResolvers(),started=Promise.withResolvers(),seen=Promise.withResolvers(),release=Promise.withResolvers();
+  let attempts=0, denied;
+  const assign=runId=>tool(runId,"send_bot_message",{bot_id:child.id,project:"audit",message:"Review",artifact_ids:[]});
+  const api=createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute({runId,input,bot,tools}) {
+        if (bot.id===child.id) {
+          attempts++;
+          started.resolve();
+          await hold.promise;
+          return {protocol:1,runId,output:"Original"};
+        }
+        if (input!=="edit") return assign(runId);
+        const receipt=tools.find(t=>t.name==="amend_bot_task").parameters.properties.receipt.enum[0];
+        seen.resolve();
+        await release.promise;
+        return tool(runId,"amend_bot_task",{receipt,instruction:"Correct the date"});
+      },
+      async resume(runId,step,[response]) {
+        if (step==="amend_bot_task") {
+          denied=response.content;
+          return assign(runId);
+        }
+        return {protocol:1,runId,output:response.content};
+      }
+    }});
+  t.after(async()=>{hold.resolve();release.resolve();await api.close();});
+  const client=new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}), token);
+  const chat=await client.createConversation(owner.id);
+  const send=input=>client.sendMessage(chat.id,input,randomUUID());
+  const done=async r=>JSON.parse((await client.waitForRun(r.id,undefined,AbortSignal.timeout(6000))).output);
+  const original=await send("first");
+  await started.promise;
+  const edit=await send("edit");
+  await seen.promise;
+  hold.resolve();
+  assert.equal((await done(original)).reply,"Original");
+  release.resolve();
+  const result=await done(edit);
+  assert.equal(attempts,1);
+  assert.equal(result.error,"amendment_unconfirmed");
+  assert.ok(!("receipt" in result));
+  assert.ok(denied);
+  assert.equal((await done(await send("authorized replacement"))).reply,"Original");
+  assert.equal(attempts,2);
+});

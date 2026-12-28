@@ -146,6 +146,10 @@ class HostToolGate(BaseInterruptRail):
                 output = content
         if tool_call.name in self.read_names and not result.imageRef:
             message = read_receipt_message(self.window.run_id, tool_call.name, tool_call.id, result.ok, content)
+        elif tool_call.name == "amend_bot_task":
+            # A denied or expired edit must not invite a replacement either.
+            message = ToolMessage(content=content, tool_call_id=tool_call.id,
+                                  metadata={PEER_SEND_RUN: self.window.run_id, AMENDED_DELIVERY: True})
         elif tool_call.name == "send_bot_message" and result.ok:
             metadata = {PEER_SEND_RUN: self.window.run_id}
             try:
