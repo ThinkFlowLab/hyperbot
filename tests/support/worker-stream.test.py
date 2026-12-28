@@ -909,9 +909,9 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         tools = [SimpleNamespace(name=name) for name in names]
         payload = '{"receipt":"sent","state":"succeeded","reply":"ok"}'
 
-        async def offered(run, messages):
+        async def offered(run, messages, available=tools):
             gate = HostToolGate(names, {}, SimpleNamespace(run_id=run), False, [])
-            ctx = SimpleNamespace(inputs=SimpleNamespace(tools=tools, messages=messages))
+            ctx = SimpleNamespace(inputs=SimpleNamespace(tools=available, messages=messages))
             await gate.before_model_call(ctx)
             return ctx.inputs.tools
 
@@ -927,13 +927,19 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await offered("next", [receipt]), tools)
             self.assertEqual(await offered("r", [later]), tools)
 
-        for ok in (True, False):
-            result = SimpleNamespace(ok=ok, content="edit attempted", imageRef=None)
+        for ok, content, pending in [
+            (True, '{"status":"pending"}', True),
+            (True, '{"status":"unavailable"}', False),
+            (False, '{"status":"pending"}', False),
+        ]:
+            result = SimpleNamespace(ok=ok, content=content, imageRef=None)
             gate = HostToolGate(names, {"a": result}, SimpleNamespace(run_id="r"), False, [])
             resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name="amend_bot_task"),
                                                     ConfirmPayload(approved=ok))
             receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
-            self.assertEqual(await offered("r", [receipt]), tools[1:3])
+            self.assertEqual(await offered("r", [receipt]), tools[1:2] if pending else tools[1:3])
+            self.assertEqual(await offered("r", [receipt], tools[2:3]), [] if pending else tools[2:3])
+            self.assertEqual(await offered("r", [ToolMessage(tool_call_id="b", content=content)]), tools)
             self.assertEqual(await offered("next", [receipt]), tools)
 
         for content, changed in [
