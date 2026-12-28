@@ -348,7 +348,7 @@ test("opt-in private specialists create atomically and reuse an owned role acros
         assert.ok(spec.bot_id.enum.includes("new") && spec.role);
         assert.ok(!r.tools.some(t=>t.name==="delegate"));
         const recipient = input==="missing" ? {bot_id:"new"} : input==="extra" ? {bot_id:calls[0].bot.id,role} :
-          input==="B" ? {bot_id:calls[0].bot.id} : {bot_id:"new", role};
+          input==="B" ? {bot_id:calls[0].bot.id, independent:false} : {bot_id:"new", role};
         return tool(runId,"send_bot_message",{...recipient,message:"Review "+input,project:input,artifact_ids:[]});
       },
       async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
@@ -493,7 +493,7 @@ test("independent private requests overlap with distinct same-role Bots, without
   const role = {name:"Reviewer", description:"Verify numbers", instructions:"Check arithmetic", capabilities:["review"]};
   const first = Promise.withResolvers(), second = Promise.withResolvers(), release = Promise.withResolvers();
   const received = [];
-  let unmanaged;
+  let unmanaged, ambiguous;
   const api = createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
     runtime:{
       async execute(r) {
@@ -505,13 +505,27 @@ test("independent private requests overlap with distinct same-role Bots, without
           if (message === "B") second.resolve();
           return {protocol:1,runId,output:"result "+message};
         }
-        const recipient = input === "E" ? {bot_id:unmanaged.id,independent:true} :
+        if (input === "F") ambiguous = runId;
+        const recipient = input === "F" ? {bot_id:received[0].bot.id} :
+          input === "G" ? {bot_id:received[0].bot.id, independent:false} :
+          input === "E" ? {bot_id:unmanaged.id,independent:true} :
           input === "D" ? {bot_id:received[0].bot.id,independent:true} :
           input === "C" ? {bot_id:received[0].bot.id} :
           {bot_id:"new",role,...(input === "B" && {independent:true})};
         return tool(runId,"send_bot_message",{...recipient,project:input==="C"?"A":input,message:input,artifact_ids:[]});
       },
-      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+      async resume(runId,step,[response]) {
+        if (runId === ambiguous && !response.ok) {
+          const rejection = JSON.parse(response.content);
+          assert.equal(rejection.error,"recipient_choice_required");
+          assert.equal(rejection.dispatched,false);
+          assert.equal(received.length,4);
+          ambiguous = undefined;
+          return {...tool(runId,"send_bot_message",{bot_id:received[0].bot.id, project:"F",
+            message:"corrected",independent:true,artifact_ids:[]}), continuation:"corrected"};
+        }
+        return {protocol:1,runId,output:response.content};
+      }
     }});
   t.after(async()=>{release.resolve();await api.close();});
   const client = new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}),token);
@@ -556,6 +570,13 @@ test("independent private requests overlap with distinct same-role Bots, without
   assert.equal((await finish(await send("E"))).error,"role_unavailable");
   assert.equal((await client.listBots()).length,5);
   assert.equal(received.length,4);
+  const separate=await finish(await send("F"));
+  assert.equal(separate.reply,"result corrected",JSON.stringify(separate));
+  assert.notEqual(separate.bot_id,receiptA.bot_id);
+  const same=await finish(await send("G"));
+  assert.equal(same.bot_id,receiptA.bot_id);
+  assert.notEqual((await client.getRun(same.receipt)).conversationId,childA.conversationId);
+  assert.equal(received.length,6);
 });
 
 test("a second owner turn can amend an active private assignment only from its origin", {timeout:45000}, async t=>{
