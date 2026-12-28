@@ -1001,7 +1001,12 @@ export class Queue {
     if (!this.runtime.resume) throw new ContinuationUnavailable();
     this.requirePreparedContext(run);
     let waiting = false;
-    for (const call of this.store.tools.calls(pause)) {
+    const calls = this.store.tools.calls(pause);
+    // Each personal turn has one send. Choosing the first call would silently
+    // write to a project before the coordinator can resolve the conflict.
+    const privateSend = (call: ToolCallRecord) => call.name === "send_bot_message" && call.binding === "peer:send";
+    const conflicting = !run.groupId && calls.filter(privateSend).length > 1;
+    for (const call of calls) {
       control.throwIfAborted();
       if (call.hostWait && !this.matchingTool(run, call)) throw new ContinuationUnavailable();
       if (call.status === "ready") {
@@ -1013,6 +1018,13 @@ export class Queue {
         }
         control.throwIfAborted();
         this.requirePreparedContext(run);
+        if (conflicting && privateSend(call)) {
+          if (!this.store.tools.denyUnstartedCall(call.id, JSON.stringify({
+            error: "conflicting_private_sends", dispatched: false,
+            next: "Choose one send for this turn. For a different Bot use independent=true. Use read_bot_reply for earlier results.",
+          }))) throw new Error("Tool was already claimed");
+          continue;
+        }
         const disposition = await this.executeTool(run, call, control);
         if (disposition === "waiting") {
           if (!this.isConcurrencySafeHostTool(run, call)) return undefined;

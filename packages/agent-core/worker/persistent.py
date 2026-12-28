@@ -153,7 +153,8 @@ class HostToolGate(BaseInterruptRail):
             except (ValueError, TypeError):
                 receipt = None
             if (isinstance(receipt, dict) and receipt.get("state") == "succeeded"
-                    and isinstance(receipt.get("received_amendments"), list) and receipt["received_amendments"]):
+                    and any(isinstance(receipt.get(key), list) and receipt[key]
+                            for key in ("received_amendments", "amendment_outcomes"))):
                 metadata[AMENDED_DELIVERY] = True
             message = ToolMessage(content=content, tool_call_id=tool_call.id, metadata=metadata)
         else:

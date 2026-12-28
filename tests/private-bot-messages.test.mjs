@@ -432,6 +432,60 @@ test("an application must be explicitly trusted to consult existing Bots from an
   assert.deepEqual(targets(), []);
 });
 
+test("conflicting private sends leave the original project intact and allow a single correction", {timeout: 45000}, async t => {
+  const database = join(await testDirectory(t, "private-batch-"), "chat.sqlite");
+  const store = new Store(database);
+  const owner = store.createBot("Owner", "Coordinate");
+  const peer = store.createBot("First", "Report original facts");
+  store.close();
+  const role = {name:"Reviewer", description:"Check facts", instructions:"Review", capabilities:["review"]};
+  const send = (target, message) => ({type:"function", id:randomUUID(), function:{name:"send_bot_message",
+    arguments:JSON.stringify({...target, project:"Review", message, artifact_ids:[]})}});
+  const existing = {bot_id:peer.id};
+  const fresh = {bot_id:"new", independent:true, role};
+  const seen = [];
+  let phase;
+  const model = await startFakeModel(t, (body,res) => {
+    const reply = (content, calls) => modelReply(res, body, {role:"assistant", content,
+      ...(calls && {tool_calls:calls})}, {id:randomUUID(),model:"peer"});
+    const last = body.messages.at(-1);
+    const canSend = body.tools?.some(tool => tool.function.name === "send_bot_message");
+    if (last.role === "tool") {
+      const result = JSON.parse(last.content);
+      if (result.error === "conflicting_private_sends" && canSend) {
+        seen.push(body.messages.slice(-2).map(m => JSON.parse(m.content).error));
+        return reply(null, [send(fresh, "Only the corrected assignment")]);
+      }
+      return reply(result.reply ?? result.error ?? "no reply");
+    }
+    if (!canSend) return reply(phase === "seed" ? "original" : "reviewed");
+    if (phase === "seed") return reply(null, [send(existing, "First assignment")]);
+    if (phase === "check") return reply(null, [{type:"function", id:randomUUID(), function:{
+      name:"read_bot_reply", arguments:JSON.stringify({...existing,project:"Review"})}}]);
+    const calls = [send(existing,"Unintended follow-up"),send(fresh,"Conflicting assignment")];
+    return reply(null, phase === "reverse" ? calls.reverse() : calls);
+  });
+  const {client} = await launchStack(t, {model:{name:"peer",url:model.url},database,profile:"personal",
+    env:{server:{HYPERBOT_PRIVATE_SPECIALISTS:"1"}}});
+  const chat = await client.createConversation(owner.id);
+  const ask = async input => {
+    phase = input;
+    const run = await client.sendMessage(chat.id,input,randomUUID());
+    return (await client.waitForRun(run.id,undefined,AbortSignal.timeout(10000))).output;
+  };
+  assert.equal(await ask("seed"),"original");
+  for (const order of ["forward","reverse"]) {
+    assert.equal(await ask(order),"reviewed");
+    assert.deepEqual(seen.at(-1),["conflicting_private_sends","conflicting_private_sends"]);
+    assert.equal(await ask("check"),"original");
+  }
+  assert.equal(seen.length,2);
+  const db = new DatabaseSync(database,{readOnly:true});
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT count(*) n FROM runs WHERE parent_run_id IS NOT NULL").get().n,3);
+  assert.equal(db.prepare("SELECT count(*) n FROM automatic_teammates").get().n,2);
+});
+
 test("independent private requests overlap with distinct same-role Bots, without breaking follow-up reuse", async t => {
   const store = new Store(":memory:", new FeatureSwitches("group-chat", true));
   const sender = store.createBot("Host", "Coordinate");
@@ -595,6 +649,8 @@ test("a second owner turn can amend an active private assignment only from its o
     assert.equal(persisted.hasAmendedPrivateDelivery(deliveries[0].receipt),false);
   } finally { persisted.close(); }
   assert.deepEqual(deliveryTools,[false,true]);
+  assert.deepEqual(deliveries[0].amendment_outcomes,["Add a heading",change].map(text=>({text,status:"received"})));
+  assert.ok(!("amendment_outcomes" in deliveries[1]));
   assert.equal(deliveries[0].original_assignment,"Prepare draft");
   assert.equal(deliveries[0].verification,"required");
   assert.equal(deliveries[0].next,"deliver_reply");
@@ -778,4 +834,100 @@ test("native private recipient invokes the coordinator's frozen time grant", {ti
   assert.equal(done.output,"Measured");
   assert.equal(evidence.length,1);
   assert.ok(Number.isFinite(Date.parse(evidence[0])));
+});
+
+test("late private update cannot turn an old reply into proof of revision", {timeout:15000}, async t=>{
+  // The embedded test runtime has no worker channel. Simulate a worker which
+  // accepts steering but completes before polling the accepted instruction.
+  class LateWorkerStore extends Store {
+    amendPrivateAssignment(run,call,handle,text) {
+      return super.amendPrivateAssignment(run,call,handle,text,()=>true);
+    }
+  }
+  const store=new LateWorkerStore(":memory:",new FeatureSwitches("group-chat",true));
+  const owner=store.createBot("Owner","Coordinate");
+  const child=store.createBot("Writer","Draft");
+  const token=randomUUID();
+  const hold=Promise.withResolvers(),started=Promise.withResolvers();
+  let handle;
+  const api=createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute({runId,input,bot,tools}) {
+        if (bot.id===child.id) {
+          started.resolve();
+          await hold.promise;
+          return {protocol:1,runId,output:"Old version"};
+        }
+        if (input==="update") {
+          handle=tools.find(t=>t.name==="amend_bot_task").parameters.properties.receipt.enum[0];
+          return tool(runId,"amend_bot_task",{receipt:handle,instruction:"Use the new version"});
+        }
+        if (input==="read") return tool(runId,"read_bot_reply",{project:"draft"});
+        return tool(runId,"send_bot_message",{bot_id:child.id,project:"draft",message:"Draft",artifact_ids:[]});
+      },
+      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+    }});
+  t.after(async()=>{hold.resolve();await api.close();});
+  const client=new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}), token);
+  const chat=await client.createConversation(owner.id);
+  const send=input=>client.sendMessage(chat.id,input,randomUUID());
+  const done=async r=>JSON.parse((await client.waitForRun(r.id,undefined,AbortSignal.timeout(6000))).output);
+  const original=await send("first");
+  await started.promise;
+  assert.equal((await done(await send("update"))).status,"pending");
+  hold.resolve();
+  const result=await done(original);
+  assert.equal(result.receipt,handle.split(":")[0]);
+  assert.equal(result.reply,"Old version");
+  assert.deepEqual(result.amendment_outcomes,[{text:"Use the new version",status:"not_received"}]);
+  assert.deepEqual(result.received_amendments,[]);
+  assert.equal(result.next,"report_unconfirmed");
+  assert.equal(store.hasAmendedPrivateDelivery(original.id),true);
+  const read=await done(await send("read"));
+  assert.equal(read.receipt,result.receipt);
+  assert.ok(!("amendment_outcomes" in read));
+});
+
+test("owner memory pause requires an approval from the human on this exact call", async t=>{
+  const store=new Store(":memory:",new FeatureSwitches("group-chat",true));
+  const owner=store.createBot("Owner","Coordinate");
+  const other=store.createBot("Other","Private");
+  const token=randomUUID();
+  const api=createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute({runId,tools}) {
+        if (!tools?.some(t=>t.name==="pause_memory_use")) return {protocol:1,runId,output:"unavailable"};
+        return tool(runId,"pause_memory_use",{});
+      },
+      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+    }});
+  t.after(()=>api.close());
+  const client=new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}),token);
+  const chat=await client.createConversation(owner.id);
+  const send=()=>client.sendMessage(chat.id,"Pause access to my notes",randomUUID());
+  const done=r=>client.waitForRun(r.id,undefined,AbortSignal.timeout(6000));
+  for (const decision of ["deny","automatic","approve"]) {
+    const run=await send();
+    let action;
+    for (let n=0;n<100;n++) {
+      [action]=await client.listActions(run.id);
+      if (action || (await client.getRun(run.id)).state==="succeeded") break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(action?.toolName,"pause_memory_use");
+    assert.equal(action.kind,"approval");
+    assert.deepEqual(await client.memoryUse(owner.id),{enabled:true});
+    if (decision==="automatic") store.settleReview(action,"approve",()=>true);
+    else await client.resolveAction(action.id,{decision});
+    const result=await done(run);
+    assert.deepEqual(await client.memoryUse(other.id),{enabled:true});
+    assert.deepEqual(await client.memoryUse(owner.id),{enabled:decision!=="approve"});
+    if (decision==="approve") {
+      assert.deepEqual(JSON.parse(result.output),{enabled:false});
+      assert.equal((await done(await send())).output,"unavailable");
+      await client.setMemoryUse(owner.id,true);
+      await client.resolveAction(action.id,{decision});
+      assert.deepEqual(await client.memoryUse(owner.id),{enabled:true});
+    }
+  }
 });

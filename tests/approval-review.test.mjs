@@ -277,6 +277,7 @@ test("owner auto-approval preserves questions, website logins, host policy and r
   assert.equal(start()("critical"), "denied");
   assert.equal(start()("restricted"), "pending");
   assert.equal(start()("computer_browser_fill_secret"), "pending");
+  assert.equal(start()("pause_memory_use"), "pending");
   assert.equal(start()("ask_user", "user_input"), "pending");
   const inFlight = start();
   store.approvalRules.setOwnerAutoApproval(scope, false);

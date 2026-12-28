@@ -43,6 +43,14 @@ function parseAlternates(query: string, raw: unknown): string[] {
   return alternates;
 }
 
+const pauseMemory = {
+  name:"pause_memory_use", version:"1", effect:"write", discovery:"eager",
+  description:"Ask the human owner to pause this Bot's access to saved notes and previous sessions. "
+    + "Only for an explicit pause or revocation request. Does not delete notes or enable access. "
+    + "Wait for enabled=false before reporting a pause.",
+  parameters:{type:"object",properties:{},additionalProperties:false},
+} satisfies ToolDefinition;
+
 const captureStatus = {
   name:"memory_capture_status", version:"1", effect:"read", discovery:"eager",
   description:"Check automatic private memory review for this request and pending earlier reviews. "
@@ -57,8 +65,10 @@ export class BotMemorySearch implements ScopedToolProvider {
   definitions(scope: ToolScope) {
     if (!this.eligible(scope)) return [];
     const offers: BoundTool[] = this.noteOffers(scope);
-    if (this.store.privateCaptureStatus?.(scope.runId))
+    if (this.store.privateCaptureStatus?.(scope.runId)) {
       offers.push({definition:captureStatus,binding:captureStatus.name});
+      offers.push({definition:pauseMemory,binding:pauseMemory.name});
+    }
     return offers;
   }
 
@@ -94,6 +104,17 @@ export class BotMemorySearch implements ScopedToolProvider {
     signal.throwIfAborted();
     const scope = this.store.toolScope(context.runId);
     if (!scope || scope.botId !== botId || !this.eligible(scope)) throw new Error("Bot memory search unavailable");
+    if (tool?.definition?.name === pauseMemory.name) {
+      // Automated reviews carry no human actor. No Bot ID or setting can be
+      // supplied in tool arguments, even if a model attempts to change scope.
+      const action = this.store.actions.get(context.callId);
+      if (!this.store.privateCaptureStatus?.(context.runId) || !action || action.kind !== "approval"
+          || action.status !== "approved" || action.toolName !== pauseMemory.name
+          || action.runId !== scope.runId || action.botId !== botId || action.resolvedBy !== scope.userId)
+        throw new Error("Personal approval required");
+      this.store.setMemoryEnabled(botId, false);
+      return {content:JSON.stringify({enabled:this.store.memoryEnabled(botId)})};
+    }
     if (tool?.definition?.name === captureStatus.name) {
       const status = this.store.privateCaptureStatus?.(context.runId);
       if (!status) throw new Error("Private memory unavailable");

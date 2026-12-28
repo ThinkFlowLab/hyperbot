@@ -931,6 +931,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             ('{"state":"succeeded","received_amendments":["new price"]}', True),
             ('{"state":"failed","received_amendments":["new price"]}', False),
             ('{"state":"succeeded","received_amendments":[]}', False),
+            ('{"state":"succeeded","amendment_outcomes":[{"status":"unconfirmed"}]}', True),
             ('{"state":"succeeded","reply":"propose_bot"}', False),
             ("truncated", False),
         ]:

@@ -2796,7 +2796,8 @@ export class Store implements MemoryStore {
       WHERE r.id = ? AND tc.attempt = r.execution_attempt AND tc.status = 'complete'
         AND tc.name = 'send_bot_message' AND tc.binding = 'peer:send'
         AND CASE WHEN json_valid(tc.content) THEN json_extract(tc.content, '$.state') = 'succeeded'
-          AND json_array_length(tc.content, '$.received_amendments') > 0 END LIMIT 1`, id);
+          AND (json_array_length(tc.content, '$.received_amendments') > 0
+            OR json_array_length(tc.content, '$.amendment_outcomes') > 0) END LIMIT 1`, id);
   }
 
   activePrivateAssignments(id: string) {
@@ -2960,21 +2961,28 @@ export class Store implements MemoryStore {
     if (!wait) return;
     // Re-check the recipient, owner, project and source conversation before release.
     const receipt = this.privateBotReply(wait.parent, id);
-    // Deliver acknowledged changes to the waiting sender, never to unrelated
-    // read_bot_reply calls. A pending or superseded attempt is not evidence.
-    const received = receipt?.state === "succeeded" ? this.db.all<{text:string}>(`
-      SELECT u.text FROM run_steering u JOIN runs child ON child.id = u.run_id
+    // Only the original sender can reconcile this attempt's owner updates.
+    const scoped = receipt?.state === "succeeded" ? this.db.all<{id:string}>(`
+      SELECT u.id FROM run_steering u JOIN runs child ON child.id = u.run_id
       JOIN runs parent ON parent.id = child.parent_run_id
       JOIN runs source ON source.id = substr(u.request_key, length(?) + 1)
       WHERE child.id = ? AND parent.id = ? AND u.attempt = child.execution_attempt
-        AND u.received_at IS NOT NULL AND u.request_key = ? || source.id
+        AND u.request_key = ? || source.id
         AND source.owner_id = parent.owner_id AND source.bot_id = parent.bot_id
         AND source.conversation_id = parent.conversation_id AND source.group_id IS NULL
         AND source.application_id IS NULL ORDER BY u.rowid`,
-      "\x01private-update:", id, wait.parent, "\x01private-update:").map(row => row.text) : [];
-    const result = received.length ? { ...receipt, received_amendments: received,
+      "\x01private-update:", id, wait.parent, "\x01private-update:") : [];
+    const child = scoped.length ? this.runRecord(id) : undefined;
+    const outcomes = child ? this.steering.list(child,child.attempt ?? 0)
+      .filter(update => scoped.some(row => row.id === update.id))
+      .map(({text,status}) => ({text,status})) : [];
+    const received = outcomes.filter(update => update.status === "received").map(update => update.text);
+    const missed = received.length !== outcomes.length;
+    const result = outcomes.length ? { ...receipt, received_amendments: received, amendment_outcomes: outcomes,
       original_assignment: this.runRecord(id)!.input, verification: "required",
-      next: "deliver_reply", detail: "Receipt only. Independently check the reply against the original assignment and ordered changes. "
+      next: missed ? "report_unconfirmed" : "deliver_reply",
+      detail: missed ? "This reply may be stale. Disclose which changes lack confirmation. Do not claim revision or resend."
+        : "Receipt only. Independently check the reply against the original assignment and ordered changes. "
         + "Recompute affected values. Flag any unresolved discrepancy or unverified result. Do not resend or create a replacement." } : receipt;
     if (this.tools.finishCall(wait.call, "complete", JSON.stringify(result ?? { error: "unavailable" }))) {
       this.addEvent(wait.parent, "running");
