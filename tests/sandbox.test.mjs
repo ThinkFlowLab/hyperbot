@@ -609,3 +609,19 @@ test("sandbox rejects invalid tool deadlines before accepting tasks", async t =>
     }), /timeout/i);
   }
 });
+
+test("Docker keeps the conclusion of long commands and marks skipped output", {
+  timeout: 60_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const tools = await provider(t, dockerPythonSandboxPlugin({ network: "none", cli: process.env.HYPERBOT_DOCKER_COMMAND }));
+  const run = async code => JSON.parse((await tools.execute("sandbox_bash", { code },
+    { ...scope, signal: AbortSignal.timeout(28_000) })).content);
+  const output = await run("printf '%06000dEND' 0; printf '%03000dLAST' 0 >&2; exit 1");
+  assert.equal(output.exitCode, 1);
+  assert.equal(output.stdout, "0".repeat(6000) + "END");
+  assert.equal(output.stderr, "0".repeat(3000) + "LAST");
+  const long = await run("printf 'BEGIN%020000dEND' 0; printf 'ERROR%010000dLAST' 0 >&2");
+  assert.equal(long.exitCode, 0);
+  assert.match(long.stdout, /^BEGIN0+\n\[\.\.\. 4008 bytes omitted \.\.\.\]\n0+END$/);
+  assert.match(long.stderr, /^ERROR0+\n\[\.\.\. 4009 bytes omitted \.\.\.\]\n0+LAST$/);
+});

@@ -146,6 +146,7 @@ function validCatalogBinding(binding: unknown): binding is string {
   return typeof binding === "string" && binding.length > 0 && binding.length <= 512;
 }
 
+const maxTextCharacters = 24_000;
 const textTools = [
   {
     name: "calculate_arithmetic", version: "1", effect: "read",
@@ -172,18 +173,33 @@ const textTools = [
     },
   },
   {
-    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, CSV, Markdown or HTML file. Use format text for source code and UTF-8 CSV. For code, check the final source and its examples in an available isolated sandbox before requesting approval when safe. Binary file types require their own writer. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. When the user asks for a downloadable text file, use this tool rather than only writing the file with local_bash, because files written in the local_bash workspace are not downloadable. Report that it was saved only after this tool confirms success.", effect: "write",
+    name: "save_text_artifact", version: "2", description: "Request approval for a downloadable file. Provide text or source_artifact_id. Use text format for code or CSV, html for complete HTML. Test code in a sandbox when safe. For a downloadable text file, use this tool rather than only writing the file with local_bash. Scratch files are not downloadable. Confirm delivery only on success.", effect: "write",
     parameters: {
       type: "object", properties: {
         name: { type: "string", minLength: 1, maxLength: 120 },
-        text: { type: "string", minLength: 1, maxLength: 24_000 },
+        text: { type: "string", minLength: 1, maxLength: maxTextCharacters },
+        source_artifact_id: { type: "string", minLength: 1, maxLength: 128,
+          description: "Deliver the exact UTF-8 draft from intermediate_filename in this run. Omit text. Up to 24,000 characters." },
         format: { type: "string", enum: ["text", "markdown", "html"] },
-      }, required: ["name", "text", "format"], additionalProperties: false,
+      }, required: ["name", "format"], additionalProperties: false,
     },
   },
 ] satisfies ToolDefinition[];
 
 export class LocalTextTools implements ToolProvider {
+  // Snapshot the private file before approval. The pending action and the writer see the same inline text.
+  prepareText(parameters: Record<string, unknown>, read: (id: string, maxBytes: number) => Uint8Array | undefined) {
+    const { source_artifact_id: id, ...inline } = parameters;
+    if (id === undefined) return typeof inline.text === "string" ? inline : undefined;
+    if (typeof id !== "string" || inline.text !== undefined) return;
+    const bytes = read(id, 4 * maxTextCharacters);
+    if (!bytes || bytes.includes(0)) return;
+    try {
+      // Preserve a leading byte order mark, CRLF and the final newline of a patch.
+      return { ...inline, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+    } catch { return; }
+  }
+
   privateAssignmentRead(name: string) { return name === "get_utc_time" || name === "calculate_arithmetic"; }
   definitions(): readonly ToolDefinition[] { return textTools; }
 
@@ -191,6 +207,9 @@ export class LocalTextTools implements ToolProvider {
     context.signal.throwIfAborted();
     if (name === "calculate_arithmetic") return { content: JSON.stringify(calculateArithmetic(parameters.expression)) };
     if (name === "get_utc_time") return { content: new Date().toISOString() };
+    if (name === "save_text_artifact" && (typeof parameters.text !== "string" || parameters.source_artifact_id !== undefined)) {
+      throw new ToolNotDispatched("The text file was not prepared for approval.");
+    }
     if (name === "save_text_artifact" && /\.(pdf|docx|xlsx|pptx)$/i.test(String(parameters.name).trim())) {
       throw new ToolNotDispatched("This format requires a binary document writer. No file was attached.");
     }

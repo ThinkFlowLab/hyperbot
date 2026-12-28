@@ -6,6 +6,11 @@ Two jobs run every night. The **repository** job measures eight two-turn repairs
 
 ## Repository repairs
 
+The summary reports model calls for each turn, sandbox calls and private
+drafts. A draft counts when a Bash or Python calculation returns a task
+artifact. It never counts as a submitted repair. Only a downloaded file
+from the approved delivery is graded.
+
 The [eight selected issues](../../tests/support/execution/repositories.py) come from the same pinned SWE-bench Verified revision as the execution job. They include every issue in that revision rated over four hours. Those ratings are estimates of human effort.
 
 | Repository issue | Work | Upstream checks |

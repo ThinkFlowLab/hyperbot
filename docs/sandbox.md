@@ -7,6 +7,27 @@ When local tools are enabled and the installed Docker image `hyperbot-sandbox:py
 - For a requested download, enable `sandbox_python_file` and set `delivery` to `conversation`. The user can approve delivery in the original run. For text, Markdown or HTML, `save_text_artifact` can also request delivery.
 - A successful calculation with `intermediate_filename` or a file call with omitted or `task` delivery creates a private task artifact. Its receipt includes `"delivery":"task"`. The Bot can reuse its ID within the task. Users cannot download it from the conversation.
 
+## Reuse a verified change
+
+For a Bash or Python calculation, set `intermediate_filename` to `fix.patch`
+and write the file to `output/fix.patch`. Exit successfully after checking
+the change. The receipt includes an artifact ID. To test it again, pass the
+original archive and the patch ID in `artifact_ids`, extract the archive
+and run `git apply --check inputs/2-fix.patch` from the source root.
+
+To deliver the checked file, call `save_text_artifact` with `name`, `format`
+and `source_artifact_id`. Omit `text`. The host accepts a private intermediate
+from a completed tool call in the current run attempt. It checks the stored
+bytes and decodes UTF-8 before presenting the full text for approval. The
+approved copy preserves the original line endings and byte order mark.
+Empty files, NUL bytes, invalid UTF-8 and text longer than 24,000 characters
+are rejected. Inline `text` remains available for writing a file directly.
+
+Docker returns up to 16,000 bytes of standard output and 6,000 bytes of
+standard error. For longer logs the receipt shows the beginning, the number
+of omitted bytes and the end. Narrow the command to the relevant lines to
+inspect the missing section.
+
 ## Docker sandbox networking
 
 Docker tasks use `bridge` networking by default for downloads and API requests.

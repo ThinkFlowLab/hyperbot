@@ -91,7 +91,10 @@ test("per-Bot routes resolve native, provider and unknown windows independently"
     models: ["deepseek-flash", "gpt-4o", { id: "large-output", context_length: 32768, max_tokens: 16384 },
       { id: "completion", context_length: 32768, max_tokens: null, max_completion_tokens: 16384 },
       { id: "custom", context_length: 32768 }, { id: "unknown", context_length: -8 }],
-    apiEnv: { HYPERBOT_PROFILE: "minimal" },
+    // Keep the fixed prompt cost independent of the optional Docker image installed on the test host.
+    async configure({ directory }) {
+      return { HYPERBOT_PROFILE: await writeProfile(directory, [], ["local-tools"], "minimal") };
+    },
   });
   const bot = await client.createBot("Analyst", "Review text.", { enabledTools: [] });
   const chat = await client.createConversation(bot.id);

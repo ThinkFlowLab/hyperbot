@@ -136,7 +136,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
 function runContainer(cli: string, name: string, input: SandboxRequest, signal: AbortSignal, timeout: number): Promise<SandboxResult> {
   // Base64 expansion plus JSON-escaped stdout and stderr. The decoded artifact is validated by the plugin.
   const limit = outputLimit(input.output);
-  const maxReceipt = 4 * Math.ceil(limit / 3) + 48_000;
+  const maxReceipt = 4 * Math.ceil(limit / 3) + 6 * (16_000 + 6_000) + 2048;
   const started = performance.now();
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
   return new Promise((resolve, reject) => {

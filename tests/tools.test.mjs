@@ -9,7 +9,7 @@ import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { createApi } from "../packages/http/dist/api.js";
 import { Store } from "../packages/persistence/dist/store.js";
-import { ToolRegistry } from "../packages/execution/dist/tools.js";
+import { LocalTextTools, ToolRegistry } from "../packages/execution/dist/tools.js";
 import { MemoryArtifactStore } from "../packages/persistence/dist/artifacts.js";
 import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
 import { spawnWorker, start, stop } from "./support/process.mjs";
@@ -342,4 +342,57 @@ test("tool and app revocation close approvals and preserve in-flight writes as u
   await admin.setBotTool(bot.id, "post_report", true);
   assert.deepEqual(await admin.getRun(toolRevocation.id), revoked);
   assert.deepEqual([writes, resumeCount], [3, 0]);
+});
+
+test("text approval freezes the validated bytes of one task draft and rejects ambiguous or invalid inputs", {
+  timeout: 30_000,
+}, async t => {
+  const store = new Store(":memory:");
+  const artifacts = new MemoryArtifactStore();
+  const original = Buffer.from("\uFEFFfirst line\r\n+✓\r\n");
+  const name = "change.patch", format = "text";
+  let draftId, scenario;
+  const tool = (runId, name, parameters) => ({ protocol: 1, runId, continuation: name,
+    tools: [{ name, parameters, callId: name, interruptId: name }] });
+  const app = createApi({
+    store, artifacts, token: ownerToken, memories: store, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+    tools: new ToolRegistry([new LocalTextTools(), {
+      definitions: () => [{ name: "draft", version: "1", description: "Stage a draft", effect: "read",
+        parameters: { type: "object", properties: {}, additionalProperties: false } }],
+      execute: async () => ({ content: "Draft", artifact: { name, mediaType: "application/octet-stream",
+        bytes: scenario.bytes ?? original, intermediate: !scenario.visible } }),
+    }]),
+    runtime: {
+      execute: async ({ runId }) => tool(runId, "draft", {}),
+      async resume(runId, continuation, [result]) {
+        if (continuation === "draft") {
+          draftId = result.content.split("\n")[0].slice("Artifact ID: ".length);
+          if (scenario.tamper) artifacts.put(draftId, Buffer.alloc(original.length, 65));
+          return tool(runId, "save_text_artifact", { name, format, ...(!scenario.missing && { source_artifact_id: draftId }),
+            ...(scenario.ambiguous && { text: "override" }) });
+        }
+        return { protocol: 1, runId, output: result.ok ? "Approved" : "Rejected" };
+      },
+    },
+  });
+  t.after(() => app.close());
+  const client = new HyperbotClient(await app.listen({ port: 0, host: "127.0.0.1" }), ownerToken);
+  const bot = await client.createBot("Editor", "Review text.", { enabledTools: ["draft", "save_text_artifact"] });
+  const start = () => client.createRun(bot.id, "Review.", randomUUID());
+  for (scenario of [{ bytes: Buffer.of(255) }, { bytes: Buffer.of(0) }, { bytes: Buffer.alloc(0) },
+    { bytes: Buffer.alloc(24_001, 65) }, { visible: true }, { tamper: true }, { missing: true }, { ambiguous: true }]) {
+    const run = await start();
+    const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(3000));
+    assert.equal(result.output, "Rejected", result.error);
+    assert.deepEqual(await client.listActions(run.id), []);
+  }
+  scenario = {};
+  const run = await start();
+  const approval = await pending(client, run.id, "approval");
+  assert.deepEqual(approval.parameters, { name, format, text: original.toString() });
+  artifacts.put(draftId, Buffer.from("modified after approval preview"));
+  await client.resolveAction(approval.id, { decision: "approve" });
+  assert.equal((await client.waitForRun(run.id, undefined, AbortSignal.timeout(3000))).output, "Approved");
+  const [delivered] = await client.listArtifacts(run.id);
+  assert.deepEqual(Buffer.from(await (await client.downloadArtifact(delivered.id)).arrayBuffer()), original);
 });

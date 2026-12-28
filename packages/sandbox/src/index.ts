@@ -63,15 +63,19 @@ function sandboxFailure(status: keyof typeof sandboxRecovery, error?: unknown) {
   const docker = error instanceof DockerFailure ? error.diagnostic : undefined;
   return { content: JSON.stringify({ status, next: sandboxRecovery[status], docker }) };
 }
+const intermediateFile = {
+  type: "string", pattern: "^" + filename + "$",
+  description: "Write output/<this name> for reuse by artifact ID in this task. For tested code or diffs, save the exact file here, then pass its ID to save_text_artifact for approval if available.",
+};
 const calculate = {
   name: "sandbox_python", version: "3", effect: "read",
   description: "Run Python in an isolated task sandbox to verify a calculation. Pass up to eight attached or same-task generated artifact IDs (16 MiB total). Read staged files in inputs/ and print the verified result. To inspect a derived file in a later step, set intermediate_filename and write output/<that name>. This does not deliver a download. Use sandbox_python_file with conversation delivery for a requested download. PNG, JPEG and WebP files can be up to 8 MiB. For larger images crop to the relevant region or reduce the image size.",
-  parameters: { type: "object", properties: { code, artifact_ids: inputs, intermediate_filename: { type: "string", pattern: "^" + filename + "$" } }, required: ["code"], additionalProperties: false },
+  parameters: { type: "object", properties: { code, artifact_ids: inputs, intermediate_filename: intermediateFile }, required: ["code"], additionalProperties: false },
 } satisfies ToolDefinition;
 const shell = {
-  name: "sandbox_bash", version: "1", effect: "read",
-  description: "Run a Bash script in the isolated task sandbox for command-line work. Pass the IDs of task attachments to make them available under inputs/.",
-  parameters: { type: "object", properties: { code, artifact_ids: inputs }, required: ["code"], additionalProperties: false },
+  name: "sandbox_bash", version: "3", effect: "read",
+  description: "Run a Bash script in the isolated task sandbox for command-line work. Pass the IDs of task attachments to make them available under inputs/. Batch independent searches, source excerpts and checks in one script. For code investigations, inspect the failing path and its tests together. Stop once evidence supports the diagnosis. For repairs, generate and verify a diff against clean sources in one script. Keep the patch with intermediate_filename and reapply it on later calls.",
+  parameters: { type: "object", properties: { code, artifact_ids: inputs, intermediate_filename: intermediateFile }, required: ["code"], additionalProperties: false },
 } satisfies ToolDefinition;
 const exportFile = {
   name: "sandbox_python_file", version: "1", effect: "write",
@@ -121,7 +125,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
           ...packageParameter, properties: { pip: packageParameter.properties.pip },
           description: "Install Python wheels by name or name==version. Omit packages to reuse the task's last set.",
         } : packageParameter;
-        return { ...tool, version: pipOnly ? "4" : "2",
+        return { ...tool, version: tool.name === shell.name || pipOnly ? "4" : "2",
           description: description + (pipOnly ? " Declare Python wheels in packages.pip."
             : " Declare missing tools or libraries in packages. Use them directly in code. The same task reuses its last installed set."),
           parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, packages } } };
@@ -152,7 +156,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
         definitions: () => defaultReadTools ? [fileTool] : [...readTools, fileTool],
         async execute(name, parameters, { runId, signal }) {
           signal.throwIfAborted();
-          const output = name === exportFile.name ? parameters.filename : name === calculate.name ? parameters.intermediate_filename : undefined;
+          const output = name === exportFile.name ? parameters.filename : parameters.intermediate_filename;
           if (typeof parameters.code !== "string" || parameters.code.length > 12_000
             || ((name === exportFile.name || output !== undefined) && (typeof output !== "string" || !outputName.test(output)))) {
             return sandboxFailure("invalid_request");
@@ -204,12 +208,12 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
               next: "Create a smaller file in output/. For a photo, crop the region of interest or save it as JPEG and set the matching filename." }) };
             if (!data) return { content: JSON.stringify({ ...receipt, status: "output_unavailable",
               next: "Write a regular file under output/ with the exact requested filename." }) };
-            const intermediate = name === calculate.name || parameters.delivery !== "conversation";
+            const intermediate = name !== exportFile.name || parameters.delivery !== "conversation";
             const delivery = intermediate ? {
               delivery: "task",
               next: "This file is private to the task and not downloadable. Do not claim it was sent. "
                 + "If the user requested a download, use sandbox_python_file with delivery set to conversation "
-                + "or save_text_artifact for text. If unavailable, ask the user to enable file delivery in Bot settings.",
+                + "or save_text_artifact with source_artifact_id for UTF-8 text. Reuse this ID in artifact_ids to continue editing.",
             } : { delivery: "conversation" };
             return { content: JSON.stringify({ ...receipt, ...delivery }),
               artifact: { name: output, mediaType: image || "application/octet-stream", bytes: data,

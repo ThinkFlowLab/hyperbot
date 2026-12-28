@@ -20,9 +20,17 @@ def valid_name(value):
     return isinstance(value, str) and filename.fullmatch(value)
 
 
-def prefix(fd, size):
+def preview(fd, budget):
+    """Keep the command context and final diagnostic without loading the entire log."""
+    size = fd.seek(0, os.SEEK_END)
     fd.seek(0)
-    return fd.read(size).decode("utf-8", errors="replace")
+    if size <= budget:
+        return fd.read(budget).decode("utf-8", errors="replace")
+    half = budget // 2
+    head = fd.read(half).decode("utf-8", errors="replace")
+    fd.seek(size - half)
+    tail = fd.read(half).decode("utf-8", errors="replace")
+    return f"{head}\n[... {size - budget} bytes omitted ...]\n{tail}"
 
 
 def main():
@@ -62,11 +70,12 @@ def main():
                 stdout=stdout, stderr=stderr, env=env,
             )
         except subprocess.TimeoutExpired:
-            return {"status": "timed_out", "exitCode": None, "stdout": prefix(stdout, 4000), "stderr": prefix(stderr, 2000)}
-        result = {"status": "completed", "exitCode": process.returncode,
-                  "stdout": prefix(stdout, 4000), "stderr": prefix(stderr, 2000)}
+            result = {"status": "timed_out", "exitCode": None}
+        else:
+            result = {"status": "completed", "exitCode": process.returncode}
+        result.update(stdout=preview(stdout, 16_000), stderr=preview(stderr, 6_000))
     name = request.get("output")
-    if process.returncode == 0 and valid_name(name):
+    if result["exitCode"] == 0 and valid_name(name):
         try:
             directory = os.open(OUTPUT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
