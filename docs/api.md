@@ -936,7 +936,13 @@ opt-out always wins. The choice participates in creation idempotency.
 
 `PUT /v1/bots/:id/memory-use` accepts `{"enabled":false}` from the human
 owner to pause Bot access to saved notes and past sessions. GET returns the
-current switch. Direct owner management remains available. See the
+current switch. In the personal specialist profile an owner can also request
+`pause_memory_use` in a private chat. Only the matching human approval
+can pause the current Bot. Automated review cannot authorize it. The tool
+returns the stored setting, never enables access and never deletes notes.
+If previously loaded memory is no longer authorized the old context cannot
+resume. Read the setting again from the owner API in that case.
+Direct owner management remains available. See the
 [SDK guide](sdk-guide.md#private-bot-preferences) and
 [memory evaluation](memory-evaluation.md).
 

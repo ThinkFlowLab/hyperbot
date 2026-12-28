@@ -833,3 +833,47 @@ test("late private update cannot turn an old reply into proof of revision", {tim
   assert.equal(read.receipt,result.receipt);
   assert.ok(!("amendment_outcomes" in read));
 });
+
+test("owner memory pause requires an approval from the human on this exact call", async t=>{
+  const store=new Store(":memory:",new FeatureSwitches("group-chat",true));
+  const owner=store.createBot("Owner","Coordinate");
+  const other=store.createBot("Other","Private");
+  const token=randomUUID();
+  const api=createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute({runId,tools}) {
+        if (!tools?.some(t=>t.name==="pause_memory_use")) return {protocol:1,runId,output:"unavailable"};
+        return tool(runId,"pause_memory_use",{});
+      },
+      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+    }});
+  t.after(()=>api.close());
+  const client=new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}),token);
+  const chat=await client.createConversation(owner.id);
+  const send=()=>client.sendMessage(chat.id,"Pause access to my notes",randomUUID());
+  const done=r=>client.waitForRun(r.id,undefined,AbortSignal.timeout(6000));
+  for (const decision of ["deny","automatic","approve"]) {
+    const run=await send();
+    let action;
+    for (let n=0;n<100;n++) {
+      [action]=await client.listActions(run.id);
+      if (action || (await client.getRun(run.id)).state==="succeeded") break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(action?.toolName,"pause_memory_use");
+    assert.equal(action.kind,"approval");
+    assert.deepEqual(await client.memoryUse(owner.id),{enabled:true});
+    if (decision==="automatic") store.settleReview(action,"approve",()=>true);
+    else await client.resolveAction(action.id,{decision});
+    const result=await done(run);
+    assert.deepEqual(await client.memoryUse(other.id),{enabled:true});
+    assert.deepEqual(await client.memoryUse(owner.id),{enabled:decision!=="approve"});
+    if (decision==="approve") {
+      assert.deepEqual(JSON.parse(result.output),{enabled:false});
+      assert.equal((await done(await send())).output,"unavailable");
+      await client.setMemoryUse(owner.id,true);
+      await client.resolveAction(action.id,{decision});
+      assert.deepEqual(await client.memoryUse(owner.id),{enabled:true});
+    }
+  }
+});
