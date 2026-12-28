@@ -27,6 +27,35 @@ wc -l < "$HB_INPUT_1" > "$HB_OUTPUT_DIR/summary.txt"
 Files are private to this call. To reuse a saved result, pass its
 artifact ID on the next call.
 
+## Inspect a ZIP in one Bash call
+
+With the default Docker image, set `workspace_zip` to the 1-based position
+of an archive in `artifact_ids`. For example, pass `1` for the first input.
+The sandbox expands that ZIP into a private directory and records a local
+Git commit before running the script there. The archive's directory
+structure is preserved. These commands can share one call.
+
+```bash
+git ls-files | head -40
+git grep -n -F 'display_name' -- '*.py' '*.md'
+git status --short
+```
+
+Use `"$HB_INPUT_2"` for a second input and `"$HB_OUTPUT_DIR"` for results
+when working inside the checkout. To keep an edit to tracked files, set
+`intermediate_filename` to `edit.patch` and run
+`git diff HEAD > "$HB_OUTPUT_DIR/edit.patch"` after testing it. Stage any
+new files first. Each subsequent call starts clean. Supply the original
+archive and the saved patch, set `workspace_zip` to `1` again and run
+`git apply "$HB_INPUT_2"` to resume work.
+
+Setup shares the Bash deadline. Stored and deflated ZIPs can contain up to
+20,000 entries, 64 path components and 128 MiB of expanded data. The usual
+16 MiB combined input limit still applies. The sandbox rejects encrypted
+entries, special files, links, unsafe paths and existing Git metadata.
+On setup failure the script does not run. Omit `workspace_zip` to work
+directly with the staged files.
+
 ## Reuse a verified change
 
 For a Bash or Python calculation, set `intermediate_filename` to `fix.patch`

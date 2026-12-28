@@ -86,6 +86,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
     supportsBash: true,
     supportsDeveloperTools: image === defaultSandboxImage,
     bashPathVariables: image === defaultSandboxImage,
+    supportsZipWorkspace: image === defaultSandboxImage,
     supportsPackages: image === defaultSandboxImage,
     async run(request, signal) {
       const name = `hyperbot-sandbox-${randomUUID()}`;

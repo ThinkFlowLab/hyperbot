@@ -300,6 +300,81 @@ test("sandbox tools run Bash with a scoped file and no desktop in explicit offli
   assert.equal(JSON.parse(result.content).stdout.trim(), "10");
 });
 
+test("ZIP workspaces are opt-in and select only a staged Bash input", async t => {
+  for (const enabled of [false, true]) {
+    const calls = [];
+    const tools = await provider(t, {
+      id: "archive-fixture", version: "1", provides: [sandboxRunnerService],
+      activate(host) {
+        host.provide(sandboxRunnerService, {
+          id: "archive-fixture", supportsBash: true, supportsZipWorkspace: enabled,
+          async run(request) {
+            calls.push(request);
+            return { status: "completed", exitCode: 0, stdout: "", stderr: "" };
+          },
+        });
+      },
+    });
+    for (const tool of tools.definitions()) {
+      const field = tool.parameters.properties.workspace_zip;
+      assert.equal(!!field, enabled && tool.name === "sandbox_bash");
+    }
+    const run = async (index, ids = [input], name = "sandbox_bash") => {
+      const params = { code: "git status", artifact_ids: ids, workspace_zip: index };
+      return JSON.parse((await tools.execute(name, params, { ...scope, signal: t.signal })).content);
+    };
+    for (const index of [0, -1, 2, 1.1, "1", null, true]) {
+      assert.equal((await run(index)).status, "invalid_workspace");
+    }
+    assert.equal((await run(1, [input], "sandbox_python")).status, "invalid_workspace");
+    assert.equal((await run(1, [])).status, "invalid_workspace");
+    assert.equal((await run(1, ["foreign"])).status, enabled ? "input_unavailable_or_too_large" : "invalid_workspace");
+    assert.equal(calls.length, 0);
+    assert.equal((await run(1)).status, enabled ? "completed" : "invalid_workspace");
+    assert.deepEqual(calls.map(c => c.workspaceZip), enabled ? [1] : []);
+  }
+});
+
+test("Docker Bash batches ZIP inspection, edits and tests against a fresh Git baseline", {
+  timeout: 120_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async () => {
+  const { dockerPythonRunner } = await import("../packages/sandbox/dist/docker.js");
+  const runner = await dockerPythonRunner({ cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none" });
+  const run = (code, inputs = [], output, workspaceZip) => runner.run(
+    { language: "bash", code, inputs, output, workspaceZip }, AbortSignal.timeout(35_000));
+  const pack = await run(`python3 - <<'PY'
+from zipfile import ZipFile
+with ZipFile("output/project.zip", "w") as archive:
+    archive.writestr("lib/data file.txt", "a sample value\\n")
+    archive.writestr("docs/usage.txt", "sample docs\\n")
+PY`, [], "project.zip");
+  assert.ok(pack.file);
+  const inputs = [{ name: "notes.txt", data: csv.toString("base64") }, { name: "project.zip", data: pack.file }];
+  const batch = await run(`set -eu
+    git grep -n sample -- lib docs
+    git ls-files
+    test -z "$(git status --porcelain)"
+    sed -i 's/value/record/' "lib/data file.txt"
+    grep -q 'sample record' "lib/data file.txt"
+    git diff --check
+    git diff > "$HB_OUTPUT_DIR/edit.patch"`, inputs, "edit.patch", 2);
+  assert.equal(batch.exitCode, 0, batch.stderr);
+  assert.match(batch.stdout, /docs\/usage.txt:1:sample docs/);
+  assert.match(batch.stdout, /lib\/data file.txt:1:a sample value/);
+  assert.match(Buffer.from(batch.file, "base64").toString(), /\+a sample record/);
+  const replay = await run(`set -eu
+    test -z "$(git status --porcelain)"
+    git apply --check "$HB_INPUT_2"
+    git apply "$HB_INPUT_2"
+    grep -q 'sample record' "lib/data file.txt"`,
+    [inputs[1], { name: "edit.patch", data: batch.file }], undefined, 1);
+  assert.equal(replay.exitCode, 0, replay.stderr);
+  const invalid = await run("echo ran", inputs, undefined, 1);
+  assert.notEqual(invalid.exitCode, 0);
+  assert.match(invalid.stderr, /ZIP/);
+  assert.equal(invalid.stdout, "");
+});
+
 test("Docker Bash can change directories and still use scoped inputs and outputs", {
   timeout: 80_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {

@@ -11,6 +11,7 @@ export interface SandboxRequest {
   packages?: SandboxPackages;
   code: string;
   language?: "bash";
+  workspaceZip?: number;
   inputs: { name: string; data: string }[];
   output?: string;
 }
@@ -32,6 +33,7 @@ export interface SandboxRunner {
   readonly supportsDeveloperTools?: boolean;
   /** Developer Bash exposes absolute numbered input paths and a private output directory. */
   readonly bashPathVariables?: boolean;
+  readonly supportsZipWorkspace?: boolean;
   readonly supportsBash?: boolean;
   /** True enables apt and pip on all tools. "pip" limits installation to Python wheels on Python tools. */
   readonly supportsPackages?: boolean | "pip";
@@ -52,6 +54,7 @@ const code = { type: "string", minLength: 1, maxLength: 12_000 };
 const filename = "[A-Za-z0-9][A-Za-z0-9 _.()-]{0,119}";
 const outputName = new RegExp(`^${filename}$`);
 const sandboxRecovery = {
+  invalid_workspace: "Select one staged ZIP by its 1-based position in artifact_ids on a supported Bash runner.",
   invalid_request: "Supply a script up to 12,000 characters and use a simple filename if requesting output.",
   invalid_packages: "Check that the tool supports packages and supply valid apt or pip package names.",
   invalid_artifact_ids: "Supply up to eight distinct artifact IDs from this task.",
@@ -68,6 +71,11 @@ function sandboxFailure(status: keyof typeof sandboxRecovery, error?: unknown) {
 const intermediateFile = {
   type: "string", pattern: "^" + filename + "$",
   description: "Write output/<this name> for reuse by artifact ID in this task. For tested code or diffs, save the exact file here, then pass its ID to save_text_artifact for approval if available.",
+};
+const zipParameter = {
+  type: "integer", minimum: 1, maximum: 8,
+  description: "Start at the root of this ZIP (1-based artifact_ids index) with a clean Git commit. "
+    + "Batch git grep, git ls-files and line reads. Save git diff under $HB_OUTPUT_DIR. Fresh on every call.",
 };
 const calculate = {
   name: "sandbox_python", version: "3", effect: "read",
@@ -119,21 +127,28 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
         : "";
       const describe = (tool: typeof calculate | typeof shell | typeof exportFile): ToolDefinition => {
         const developerHint = tool.name === shell.name && runner.supportsDeveloperTools === true
-          ? " The current default Docker image includes Git, Node.js, npm and pnpm. Run setup and checks in one call. Use --ignore-scripts for untrusted packages. The temporary workspace is noexec. Invoke JavaScript through node."
+          ? " Git, Node.js, npm and pnpm are available. Use --ignore-scripts for untrusted packages. The workspace is noexec. Invoke JavaScript through node."
           : "";
         const pathHint = tool.name === shell.name && runner.bashPathVariables
           ? ' Use "$HB_INPUT_1", "$HB_INPUT_2", etc. in artifact_ids order even after cd. Work in "$TMPDIR" and save to "$HB_OUTPUT_DIR".'
           : "";
-        const description = tool.description + workspaceHint + developerHint + pathHint + networkHint;
-        if (!canInstall(tool.name)) return { ...tool, description };
+        const zip = tool.name === shell.name && runner.supportsZipWorkspace === true;
+        const hint = zip ? " Each call starts in a fresh workspace. Repeat artifact_ids and any workspace_zip selection." : workspaceHint;
+        const description = tool.description + hint + developerHint + pathHint + networkHint;
+        const properties = zip ? { ...tool.parameters.properties, workspace_zip: zipParameter,
+          intermediate_filename: { ...intermediateFile, description: "Save a file to $HB_OUTPUT_DIR/<this name> for reuse by ID or approval via save_text_artifact." },
+        } : tool.parameters.properties;
+        if (!canInstall(tool.name)) return zip
+          ? { ...tool, version: "5", description, parameters: { ...tool.parameters, properties } }
+          : { ...tool, description };
         const packages = pipOnly ? {
           ...packageParameter, properties: { pip: packageParameter.properties.pip },
           description: "Install Python wheels by name or name==version. Omit packages to reuse the task's last set.",
         } : packageParameter;
-        return { ...tool, version: tool.name === shell.name || pipOnly ? "4" : "2",
+        return { ...tool, version: zip ? "6" : tool.name === shell.name || pipOnly ? "4" : "2",
           description: description + (pipOnly ? " Declare Python wheels in packages.pip."
             : " Declare missing tools or libraries in packages. Use them directly in code. The same task reuses its last installed set."),
-          parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, packages } } };
+          parameters: { ...tool.parameters, properties: { ...properties, packages } } };
       };
       const readTools = (runner.supportsBash ? [calculate, shell] : [calculate]).map(describe);
       const fileTool = describe(exportFile);
@@ -179,6 +194,11 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
             || ids.some(id => typeof id !== "string")) {
             return sandboxFailure("invalid_artifact_ids");
           }
+          const workspaceZip = parameters.workspace_zip;
+          if (workspaceZip !== undefined && (name !== shell.name || !runner.supportsZipWorkspace
+            || typeof workspaceZip !== "number" || !Number.isInteger(workspaceZip) || workspaceZip < 1 || workspaceZip > ids.length)) {
+            return sandboxFailure("invalid_workspace");
+          }
           const authorized = [...state.authorizedInputArtifacts(runId), ...state.tools.artifacts(runId, true, true)];
           const staged: SandboxRequest["inputs"] = [];
           let bytes = 0;
@@ -194,11 +214,13 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
           }
           try {
             const { file, outputSize, ...result } = await runner.run({
+              ...(workspaceZip !== undefined && { workspaceZip }),
               code: parameters.code, inputs: staged, ...(packages && { packages }), ...(name === shell.name && { language: "bash" as const }),
               ...(typeof output === "string" && { output }),
             }, signal);
             const next = result.status !== "completed" ? sandboxRecovery[result.status]
               : result.exitCode !== 0 ? scriptRecovery(result.stderr, staged.length)
+              : workspaceZip !== undefined && !output ? "Repeat artifact_ids and workspace_zip for a fresh checkout. Reapply any saved changes."
               : staged.length && !output ? workspaceHint.trim() : undefined;
             const receipt = { ...result, inputs: staged.map(item => item.name), ...(next && { next }),
               ...(packages && result.status === "completed" && { installedPackages: packages }) };
