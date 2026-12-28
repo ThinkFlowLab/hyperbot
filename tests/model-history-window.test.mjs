@@ -296,7 +296,8 @@ test("two native rollovers keep a live correction and the requested tool schemas
       case 0: return call("load", "tool_search", { query: "read_file list_files save_text_artifact" });
       case 1: {
         const run = await submitted.promise;
-        await stack.client.steerRun(run.id, "Correction V-882. Use 975 GBP.", randomUUID(), 0);
+        await stack.client.steerRun(run.id, "Correction V-882: the effective amount for A14 is 975 GBP. "
+          + "Cite V-882 and use 975 GBP as the effective amount in audit.md.", randomUUID(), 0);
         return call("superseded", "read_file", {});
       }
       case 2: return call("contract", "read_file", {});
@@ -317,7 +318,12 @@ test("two native rollovers keep a live correction and the requested tool schemas
   await client.addMemory(bot.id, "Use metric units for distance.");
   for (const name of ["read_file", "list_files", "save_text_artifact"]) await client.setBotTool(bot.id, name, true);
   const chat = await client.createConversation(bot.id);
-  const run = await client.sendMessage(chat.id, "Audit order A14 using the contract and signed registers.", randomUUID());
+  // Use the full HX-67 request. The short form fits even with an unused pagination schema.
+  const run = await client.sendMessage(chat.id, "Audit order A14 using two registers in sequence. "
+    + "Use read_file for the contract and list_files for the signed evidence, using key Q-936. "
+    + "A register may need to be reopened after native rollover. The final audit.md must include the order, "
+    + "signed approval ID and effective amount, incorporating any live correction. "
+    + "Use save_text_artifact with format markdown.", randomUUID());
   submitted.resolve(run);
   const result = await client.waitForRun(run.id, undefined, t.signal);
   assert.equal(result.state, "succeeded", result.error);

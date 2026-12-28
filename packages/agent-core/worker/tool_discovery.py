@@ -70,9 +70,13 @@ class DeferredToolCatalog:
             group = "other" if prefix is None else prefix[0].rstrip("_")
             self.groups.setdefault(group, []).append(name)
 
-    def render(self):
+    def render(self, compact=False):
         if not self.names:
             return ""
+        if compact:
+            listing = "Deferred tools: " + ", ".join(self.names)
+            if len(listing) <= CATALOG_CHAR_LIMIT:
+                return listing
         lines = [
             f"Deferred tool catalog ({len(self.names)} granted tools). These names are metadata; "
             'load schemas with tool_search on demand. Use "list:all" to browse all names by page.',
@@ -126,6 +130,17 @@ def pressure_deferred(request, capacity):
     return auto if len(auto) >= 5 else set()
 
 
+def discovery_presentation(request, capacity):
+    if not pressure_deferred(request, capacity):
+        return {}
+    # Leave the published rail and checkpoint fingerprint intact. Pagination
+    # only matters after a partial result. Load its schema by name on demand.
+    denied = set(request.runHooks.deniedTools) if request.runHooks else set()
+    pager = next((tool for tool in request.tools if tool.name == "read_tool_result"
+                  and tool.discovery == "auto" and tool.name not in denied), None)
+    return {"compact": True, "pager": pager}
+
+
 def discovery_params(request, pressure=()):
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
     if any(tool.name == SEARCH for tool in request.tools) or SEARCH in denied:
@@ -158,9 +173,11 @@ class HostToolDiscoveryRail(DeepAgentRail):
     priority = 130
 
     def __init__(self, run_id, tools, checkpoint=None, host=None, catalog=None, eager_names=(), denied_names=(),
-                 compact=False):
+                 compact=False, pager=None):
         super().__init__()
         definitions = [ToolInfo.model_validate(tool) for tool in tools]
+        if pager is not None:
+            definitions.append(ToolInfo(name=pager.name, description=pager.description, parameters=pager.parameters))
         self.definitions = {tool.name: tool for tool in definitions}
         self.names = frozenset(self.definitions)
         self.deferred_names = self.names.difference(eager_names)
@@ -203,7 +220,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
         note = SMALL_WINDOW_GUIDANCE if self.compact else DISCOVERY_GUIDANCE
         if "computer_shell" in self.names:
             note += " For commands that need the Bot computer's persistent task files, search for desktop shell."
-        catalog = self.catalog.render()
+        catalog = self.catalog.render(compact=self.compact)
         if catalog:
             note += "\n\n" + catalog
         self.builder.add_section(PromptSection(name=DISCOVERY_RAIL, content={"en": note, "cn": note}))
