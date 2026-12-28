@@ -100,7 +100,8 @@ export class HandoffTools implements ScopedToolProvider {
       ];
       const active = create && this.store.amendPrivateAssignment ? this.store.activePrivateAssignments?.(scope.runId) : [];
       if (active?.length) {
-        const targets = active.map(row=>({project:row.project,bot_id:row.bot_id,receipt:row.receipt+":"+row.attempt}));
+        const targets = active.map(row=>({project:row.project,bot_id:row.bot_id,
+          receipt:row.receipt+":"+row.attempt, assignment_excerpt:row.assignment}));
         tools.push({binding:"peer:amend",definition:{
           name:"amend_bot_task",version:"1",effect:"handoff",
           description:"For any addition or correction to ongoing work, call this first. Do not search history or send another assignment. "
