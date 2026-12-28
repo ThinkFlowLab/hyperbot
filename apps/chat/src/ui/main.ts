@@ -7,7 +7,7 @@ import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { navIcon } from "./navigation.js";
-import { preferences, sendsMessage } from "./preferences.js";
+import { preferences, sendsImmediately, sendsMessage } from "./preferences.js";
 import { renderMarkdown, renderStreamPreview, updateStreamPreview } from "./markdown.js";
 import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
@@ -1151,8 +1151,11 @@ function drawWorkspace(current: Thread) {
   }
   composer.onsubmit = (event) => {
     event.preventDefault();
-    if (!$<HTMLButtonElement>("#send-message", composer).disabled) void runComposerOperation(
-      () => send(current, event.submitter?.id === "steer-message"));
+    const primary = $<HTMLButtonElement>("#send-message", composer);
+    const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : primary;
+    if (primary.disabled || submitter.disabled || submitter.hidden) return;
+    const steerIfActive = submitter.value === "steer";
+    void runComposerOperation(() => send(current, steerIfActive));
   };
   let snippetFrame: number | undefined;
   input.oninput = () => {
@@ -1509,9 +1512,6 @@ function updateSendButton(current: Thread) {
   if (composer.classList.contains("compact") !== compact) composer.classList.toggle("compact", compact);
   const srOnly = !active;
   if (label.classList.contains("sr-only") !== srOnly) label.classList.toggle("sr-only", srOnly);
-  const action = active ? "Send follow-up" : "Send";
-  if (send.title !== action) send.title = action;
-  if (label.textContent !== action) label.textContent = action;
   const steerBaseHidden = !active || hasHarnessTarget || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
   const placeholder = steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
@@ -1524,6 +1524,18 @@ function updateSendButton(current: Thread) {
   if (steer.hidden !== steerHidden) steer.hidden = steerHidden;
   const steerDisabled = steerHidden || sendDisabled || trimmed.length > 2000;
   if (steer.disabled !== steerDisabled) steer.disabled = steerDisabled;
+
+  // Keep the keyboard default and the primary arrow aligned in private chats.
+  const immediate = current.kind === "bot" && sendsImmediately() && !steerDisabled;
+  const action = immediate ? "Steer" : active ? "Send follow-up" : "Send";
+  const alternate = immediate ? "Queue" : "Steer";
+  if (send.title !== action) send.title = action;
+  if (label.textContent !== action) label.textContent = action;
+  if (steer.textContent !== alternate) steer.textContent = alternate;
+  const hint = immediate ? "Queue a separate follow-up" : "Adjust the current task at its next step";
+  if (steer.title !== hint) steer.title = hint;
+  send.value = immediate ? "steer" : "send";
+  steer.value = immediate ? "send" : "steer";
 }
 
 function drawReferences(current: Thread) {
@@ -3397,7 +3409,8 @@ async function perform(button: HTMLButtonElement) {
   switch (cmd) {
     case "reload": return start();
     case "vault-logins": if (has("vault-logins")) return (await import("./vault.js")).vaultLogins(ownedBots()); break;
-    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"), has("vault-logins"));
+    case "preferences": return preferences(overview.user, has("workspace-admin"), enabledLinks(), has("permissions"), has("vault-logins"),
+      () => { if (thread) updateSendButton(thread); });
     case "permissions": return (await import("./permissions.js")).permissions(ownedBots());
     case "navigation": {
       const open = !$(".layout").classList.contains("nav-open");
