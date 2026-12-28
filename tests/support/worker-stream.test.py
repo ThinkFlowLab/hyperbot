@@ -927,6 +927,15 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await offered("next", [receipt]), tools)
             self.assertEqual(await offered("r", [later]), tools)
 
+        for ok in (True, False):
+            result = SimpleNamespace(ok=ok, content="edit attempted", imageRef=None)
+            gate = HostToolGate(names, {"a": result}, SimpleNamespace(run_id="r"), False, [])
+            resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name="amend_bot_task"),
+                                                    ConfirmPayload(approved=ok))
+            receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
+            self.assertEqual(await offered("r", [receipt]), tools[1:3])
+            self.assertEqual(await offered("next", [receipt]), tools)
+
         for content, changed in [
             ('{"state":"succeeded","received_amendments":["new price"]}', True),
             ('{"state":"failed","received_amendments":["new price"]}', False),

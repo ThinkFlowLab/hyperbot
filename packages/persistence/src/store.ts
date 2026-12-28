@@ -2858,6 +2858,11 @@ export class Store implements MemoryStore {
       };
       if (this.db.get("SELECT 1 FROM run_steering WHERE request_key = ?", "\x01private-update:" + root.id))
         return finish({ error: "already_amended" });
+      // An active handle may expire while the model is preparing its edit.
+      // No steering row exists in that case, but the edit still owns the turn.
+      if (this.db.get("SELECT 1 FROM tool_calls WHERE run_id = ? AND name = 'amend_bot_task' LIMIT 1", root.id))
+        return finish({ error: "amendment_unconfirmed", next: "report_unconfirmed",
+          detail: "No new assignment was sent. Report the unconfirmed edit. A replacement needs a new user request." });
       // The first accepted message owns this turn, including retries.
       const prior = this.db.get<{ id: string }>(`SELECT id FROM runs WHERE parent_run_id = ?
         AND conversation_id IS NOT NULL AND group_id IS NULL`, root.id);
