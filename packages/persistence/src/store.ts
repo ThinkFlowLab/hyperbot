@@ -121,6 +121,16 @@ const captureWindow = `FROM runs r LEFT JOIN messages m ON m.id = r.origin_messa
     AND CASE WHEN r.group_id IS NOT NULL THEN m.sequence > ${captureAfter}
       ELSE (SELECT MIN(id) FROM events WHERE run_id = r.id) >
         MAX(COALESCE(b.capture_after_event, 0), COALESCE(o.capture_after_event, 0)) END`;
+// answerChatQuestion persists the owner's chat message with the action id.
+// Never infer a human statement from tool output or an action's resolution body.
+const chatAnswers = `(SELECT group_concat(m.text, char(10) ORDER BY m.sequence) FROM tool_calls c
+  JOIN action_requests a ON a.id = c.id
+  JOIN messages m ON m.id = a.id AND m.conversation_id = r.conversation_id
+  WHERE c.run_id = r.id AND c.attempt = r.execution_attempt AND c.name = 'ask_user'
+    AND r.group_id IS NULL AND r.parent_run_id IS NULL AND r.trigger_source IS NULL
+    AND a.kind = 'clarification' AND a.status = 'answered' AND a.resolved_by = r.owner_id
+    AND m.author_kind = 'user' AND m.author_id = r.owner_id AND m.source = 'chat'
+  )`;
 const automationFeature = { schedule: "schedules", webhook: "webhooks", composio: "connector-triggers" } as const;
 type RunEventRow = { id: number; type: RunEvent["type"]; runId: string; state: RunState; at: string;
   referenceId: string; payload: string | null };
@@ -3510,8 +3520,8 @@ export class Store implements MemoryStore {
     const run = this.runRecord(runId);
     if (run?.state !== "succeeded") return;
     const hosted = this.hostExecutionRequest(runId);
-    const boundary = this.db.get<{ after: number }>(
-      `SELECT ${captureAfter} AS "after" ${captureWindow} AND r.id = ?`, runId);
+    const boundary = this.db.get<{ after: number; answer: string | null }>(
+      `SELECT ${captureAfter} AS "after", ${chatAnswers} AS answer ${captureWindow} AND r.id = ?`, runId);
     if (!boundary) return;
     if (run.groupId && this.groupCapture) {
       const groupId = run.groupId;
@@ -3554,7 +3564,7 @@ export class Store implements MemoryStore {
     if (this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", runId)) return undefined;
     const message = this.conversations.message(run.conversationId, run.originMessageId);
     if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.artifacts?.length || message.replyTo) return undefined;
-    return { botId: run.botId, userId: run.ownerId, message: message.text };
+    return { botId: run.botId, userId: run.ownerId, message: boundary.answer ? message.text + "\n" + boundary.answer : message.text };
   }
 
   finishMemoryCapture(job: MemoryCaptureJob, retryAfter?: number): void {
@@ -3977,8 +3987,8 @@ export class Store implements MemoryStore {
     const limit = sourceIds ? "" : "LIMIT ?";
     // Keep an interruption in its conversational position. Never replay a partial
     // answer, tool payload or raw diagnostic as a completed assistant response.
-    const rows = this.db.all<Turn & { id: string; interrupted: number; error: string | null }>(`
-      SELECT r.id, request.text AS input, COALESCE(reply.text, r.output) AS output,
+    const rows = this.db.all<Turn & { id: string; interrupted: number; error: string | null; answer: string | null }>(`
+      SELECT r.id, request.text AS input, ${chatAnswers} AS answer, COALESCE(reply.text, r.output) AS output,
         r.state = 'interrupted' AS interrupted, r.error
       FROM runs current JOIN runs r ON r.conversation_id = current.conversation_id
         AND r.bot_id = current.bot_id AND r.owner_id = current.owner_id AND r.application_id IS current.application_id
@@ -3988,7 +3998,11 @@ export class Store implements MemoryStore {
           OR (? AND r.state = 'interrupted' AND r.error IS NOT 'cancelled' AND r.trigger_source IS NULL))
         AND r.rowid < current.rowid ${selection} ORDER BY r.rowid DESC ${limit}
     `, run.id, run.conversationId, run.botId, Number(!completedOnly && !run.triggerSource), sourceIds ? JSON.stringify(sourceIds) : count);
-    return rows.reverse().map(({ id, input, output, interrupted, error }) => {
+    return rows.reverse().map(({ id, input, output, interrupted, error, answer }) => {
+      if (answer && !interrupted) {
+        const combined = input + "\n" + answer;
+        input = combined.length <= 64000 ? combined : answer.length <= 64000 ? answer : input;
+      }
       if (interrupted) output = this.interruptionNotice(id, error);
       return { kind: "turn", id, value: { input, output } };
     });

@@ -427,3 +427,47 @@ test("private memory status distinguishes a pending review from saved notes and 
   store.setMemoryEnabled(bot.id,false);
   await assert.rejects(b.read());
 });
+
+test("a private chat correction that resolves ask_user preserves the full owner turn for review", () => {
+  const store = new Store(":memory:");
+  try {
+    store.configureMemoryCapture({ id: "native", version: "1" });
+    const bot = store.createBot("Guide","Help.");
+    store.setMemoryCapture(bot.id,true);
+    const chat = store.createConversation(bot.id,localAdmin.userId);
+    const send = text => store.enqueue(bot.id,chat.id,text,randomUUID(),localAdmin).run;
+    const earlier = "I prefer the aisle.";
+    const later = "Correction: I prefer a window seat.";
+    function complete(answerInChat) {
+      const run = send(earlier);
+      const first = store.claim();
+      store.startToolPause(run.id,"wait-"+run.id,[{
+        interruptId:"ask",callId:"ask",name:"ask_user",parameters:{question:"Anything else?"},
+        definition:{name:"ask_user",version:"1",description:"Ask",effect:"user_input",parameters:{}},
+      }],Date.now()+10_000);
+      store.releaseRunLease(first);
+      const [question] = store.tools.calls(store.tools.pause(run.id));
+      if (answerInChat) {
+        const key = randomUUID();
+        assert.equal(store.answerChatQuestion(bot.id,chat.id,later,key,localAdmin).created,true);
+        assert.equal(store.answerChatQuestion(bot.id,chat.id,later,key,localAdmin).created,false);
+      } else {
+        store.resolveAction(store.actions.get(question.id),{decision:"answer",text:"private form value"});
+      }
+      const last = store.claim();
+      assert.equal(last.id,run.id);
+      store.finish(run.id,"succeeded","OK",null,{releaseLeaseId:last.leaseId});
+      return run;
+    }
+    const corrected=complete(true);
+    const form=complete(false);
+    const next=send("Recall my preference");
+    assert.equal(store.memoryCaptureSource(corrected.id)?.message,earlier+"\n"+later);
+    assert.equal(store.memoryCaptureSource(form.id)?.message,earlier);
+    const history=store.historyBefore(next);
+    assert.ok(history[0].value.input.endsWith(later));
+    assert.equal(history[1].value.input,earlier);
+    store.setMemoryCapture(bot.id,false);
+    assert.equal(store.memoryCaptureSource(corrected.id),undefined);
+  } finally { store.close(); }
+});
