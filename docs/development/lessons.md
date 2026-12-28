@@ -508,3 +508,15 @@ Two separate module repairs tried to stage Python sources under `/tmp` and hit
 the read-only root. Both eventually passed after extra model calls. Check the
 first write and cleanup across calls with the [Docker regression](../../tests/sandbox.test.mjs)
 using `HYPERBOT_TEST_REAL_SANDBOX=1 node --test --test-name-pattern='private, non-executable' tests/sandbox.test.mjs`.
+
+## Separate authorized private capture from later isolation checks
+
+[The scheduled integration run](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52149925176)
+and a live replay on 4c3384dc both counted one extraction before the first
+group model request in HX-63. The test enabled capture in the preceding
+private turn. Wait for that turn's job to finish before checking the other
+entry points. Check for pending work as well as recorded extractions and
+private markers in model inputs and delivered replies.
+Run the [live regression](../../apps/chat/test/bot-basics-live.browser.mjs)
+with the trusted provider configured and
+`HYPERBOT_GAIA_MODEL_MODE=live HYPERBOT_BASICS_CASE=^HX-63$ node --test apps/chat/test/bot-basics-live.browser.mjs`.
