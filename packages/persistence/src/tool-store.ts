@@ -308,6 +308,7 @@ export class ToolStore {
     return !!this.db.get(`SELECT 1 FROM tool_calls c WHERE run_id = ? AND status = 'executing'
       AND NOT EXISTS (SELECT 1 FROM runs peer WHERE c.name = 'send_bot_message'
         AND peer.parent_run_id = c.run_id AND peer.request_key = 'private-message:' || c.id)
+      AND NOT EXISTS (SELECT 1 FROM private_reply_waits w WHERE w.call_id = c.id)
       AND NOT EXISTS (SELECT 1 FROM subagent_tasks s WHERE s.wait_call = c.id)
       AND NOT EXISTS (SELECT 1 FROM host_tool_waits w WHERE w.call_id = c.id AND w.cancelled = 0) LIMIT 1`, runId);
   }

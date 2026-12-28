@@ -481,3 +481,15 @@ export function migrateOwnerAutoApproval(db: Sqlite): void {
     PRAGMA user_version = 96;
   `));
 }
+
+export function migratePrivateReplyWaits(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS private_reply_waits (
+      call_id TEXT PRIMARY KEY NOT NULL REFERENCES tool_calls(id) ON DELETE CASCADE,
+      recipient_run TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      attempt INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS private_reply_target ON private_reply_waits(recipient_run);
+    PRAGMA user_version = 97;
+  `));
+}

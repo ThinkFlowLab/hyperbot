@@ -1059,6 +1059,10 @@ export class Queue {
       }
       return "complete";
     }
+    if (!inner && call.name === "read_bot_reply" && offer.provider instanceof HandoffTools
+        && this.store.joinPrivateReply && typeof call.parameters.receipt === "string" && call.parameters.receipt.includes(":")) {
+      return this.store.joinPrivateReply(run, call.id, call.parameters);
+    }
     if (!this.store.tools.beginCall(call.id)) throw new Error("Tool was already claimed");
     try {
       if (call.hostApproval && offer.kind === "scoped" && prepareApproval) {

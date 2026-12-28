@@ -9,7 +9,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval } from "./database.js";
+import { Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -97,7 +97,10 @@ const peerWait = (parent: "runs" | "prior") => `EXISTS (SELECT 1 FROM runs peer 
   AND tc.attempt = ${parent}.execution_attempt AND tc.name = 'send_bot_message' AND tc.status = 'executing'
   WHERE peer.parent_run_id = ${parent}.id AND ${parent}.group_id IS NULL AND peer.group_id IS NULL
     AND peer.request_key = 'private-message:' || tc.id AND peer.state IN ('queued','running'))`;
-const pendingPeer = peerWait("runs");
+const pendingPrivate = (parent: "runs" | "prior") => `(${peerWait(parent)} OR EXISTS (
+  SELECT 1 FROM private_reply_waits w JOIN tool_calls tc ON tc.id = w.call_id
+  WHERE tc.run_id = ${parent}.id AND tc.attempt = ${parent}.execution_attempt AND tc.status = 'executing'))`;
+const pendingPeer = pendingPrivate("runs");
 // Free only the coordinator while its private child is working. The worker
 // conversation and leased turns keep their ordinary serialization.
 const parkedPrivateSender = `(runs.group_id IS NULL AND runs.parent_run_id IS NULL
@@ -106,7 +109,7 @@ const parkedPrivateSender = `(runs.group_id IS NULL AND runs.parent_run_id IS NU
   AND EXISTS (SELECT 1 FROM messages m WHERE m.id = runs.origin_message_id
     AND m.conversation_id = runs.conversation_id AND m.author_id = runs.owner_id
     AND m.author_kind = 'user' AND m.source = 'chat')
-  AND ${peerWait("prior")})`;
+  AND ${pendingPrivate("prior")})`;
 const pendingHostWait = "w.run_id = runs.id AND w.attempt = runs.execution_attempt AND w.resolution_hash IS NULL AND w.cancelled = 0";
 const hasHandoffChild = "EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
 const isLeased = "EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = runs.id)";
@@ -297,7 +300,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -2893,7 +2896,47 @@ export class Store implements MemoryStore {
     });
   }
 
+  // Only an explicit attempt handle opts into waiting. A bare receipt stays a status lookup.
+  joinPrivateReply(root: ClaimedRun, callId: string, parameters: Record<string, unknown>) {
+    return this.db.transaction(() => {
+      const current = this.db.get(`SELECT 1 FROM tool_calls tc JOIN runs r ON r.id = tc.run_id
+        JOIN run_leases l ON l.run_id = r.id WHERE tc.id = ? AND r.id = ? AND l.id = ?
+        AND tc.name = 'read_bot_reply' AND tc.binding = 'peer:reply' AND tc.attempt = r.execution_attempt
+        AND tc.status = 'ready' AND r.state = 'running'`, callId, root.id, root.leaseId);
+      if (!current || !this.tools.beginCall(callId)) throw Error("Reply lookup closed");
+      const target = String(parameters.receipt);
+      const id = target.split(":")[0]!;
+      const child = this.runRecord(id);
+      const reply = child && target === id + ":" + (child.attempt ?? 0) && this.canCreatePrivatePeer(root.id)
+        && this.privateBotReply(root.id, id, parameters.project as string | undefined, parameters.bot_id as string | undefined);
+      if (reply && this.activePrivateAssignments(root.id).some(row => row.receipt === id)) {
+        this.db.run("INSERT INTO private_reply_waits VALUES (?, ?, ?)", callId, id, child.attempt ?? 0);
+        this.addEvent(root.id, "waiting_child");
+        return "waiting" as const;
+      }
+      const result = reply && isTerminal(reply.state) ? reply : { error: "unavailable" };
+      if (!this.tools.finishCall(callId, "complete", JSON.stringify(result))) throw Error("Reply lookup closed");
+      return "complete" as const;
+    });
+  }
+
+  private resolvePrivateReaders(id: string) {
+    this.db.run("DELETE FROM private_reply_waits WHERE call_id IN (SELECT id FROM tool_calls WHERE run_id = ?)", id);
+    const readers = this.db.all<{call_id:string; reader:string; attempt:number}>(`
+      SELECT w.call_id, r.id AS reader, w.attempt FROM private_reply_waits w
+      JOIN tool_calls tc ON tc.id = w.call_id AND tc.status = 'executing'
+      JOIN runs r ON r.id = tc.run_id AND tc.attempt = r.execution_attempt AND r.state = 'running'
+      WHERE w.recipient_run = ?`, id);
+    this.db.run("DELETE FROM private_reply_waits WHERE recipient_run = ?", id);
+    for (const {call_id, reader, attempt} of readers) {
+      const receipt = (this.runRecord(id)?.attempt ?? 0) === attempt && this.privateBotReply(reader, id);
+      if (this.tools.finishCall(call_id, "complete", JSON.stringify(receipt || {error:"unavailable"})))
+        this.addEvent(reader, "running");
+    }
+  }
+
   private resolvePeerWait(id: string) {
+    this.resolvePrivateReaders(id);
     const wait = this.db.get<{ call: string; parent: string }>(`
       SELECT tc.id AS call, p.id AS parent FROM runs child
       JOIN runs p ON p.id = child.parent_run_id AND p.group_id IS NULL AND p.state = 'running'

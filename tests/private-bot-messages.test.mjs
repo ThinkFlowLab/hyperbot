@@ -599,3 +599,99 @@ test("a second owner turn can amend an active private assignment only from its o
   assert.ok(!("next" in deliveries[1]));
   assert.ok(!("received_amendments" in deliveries[1]));
 });
+
+for (const order of ["earlier", "later", "cancel"]) test(
+  "private summary joins one scoped attempt with no polling: " + order, {timeout:15000}, async t => {
+  const dir=await testDirectory(t,"summary-");
+  const path=join(dir,"chat.sqlite");
+  const store = new Store(path, new FeatureSwitches("group-chat", true));
+  const owner = store.createBot("Owner", "Coordinate");
+  const a = store.createBot("Author", "Prepare the facts");
+  const b = store.createBot("Editor", "Review independently");
+  const token = randomUUID();
+  const holdA = Promise.withResolvers(), holdB = Promise.withResolvers();
+  const startA = Promise.withResolvers(), startB = Promise.withResolvers();
+  const reads = [], children = [];
+  let handle, later, answer;
+  const api = createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute(r) {
+        const {bot,runId,input} = r;
+        if (bot.id !== owner.id) {
+          children.push(runId);
+          (bot.id===a.id ? startA : startB).resolve();
+          await (bot.id===a.id ? holdA : holdB).promise;
+          return {protocol:1,runId,output:bot.id===a.id ? "alpha" : "beta"};
+        }
+        if (input==="join") {
+          later=runId;
+          handle=r.tools.find(x=>x.name==="amend_bot_task").parameters.properties.receipt.enum[0];
+        } else if (input!=="first") {
+          return tool(runId,"read_bot_reply",{receipt:input==="stale" ? children[0]+":1" : handle});
+        }
+        return tool(runId,"send_bot_message",{bot_id:input==="first"?a.id:b.id,
+          message:input,project:input,artifact_ids:[]});
+      },
+      async resume(runId,step,[response]) {
+        const data=JSON.parse(response.content);
+        if (runId===later && !answer) {
+          answer=data.reply;
+          return tool(runId,"read_bot_reply",{receipt:handle,bot_id:a.id,project:"first"});
+        }
+        if (runId===later) reads.push(data);
+        return {protocol:1,runId,output:runId===later ? data.reply+" + "+answer : data.reply??data.error};
+      }
+    }});
+  t.after(async()=>{holdA.resolve();holdB.resolve();await api.close();});
+  const client=new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}),token);
+  const chat=await client.createConversation(owner.id);
+  const done=r=>client.waitForRun(r.id,undefined,AbortSignal.timeout(6000));
+  const first=await client.sendMessage(chat.id,"first",randomUUID());
+  await startA.promise;
+  const key=randomUUID();
+  const second=await client.sendMessage(chat.id,"join",key);
+  await startB.promise;
+  assert.equal(handle,children[0]+":0");
+  if (order==="earlier") {
+    holdA.resolve();
+    assert.equal((await done(first)).output,"alpha");
+  }
+  holdB.resolve();
+  if (order!=="earlier") {
+    await done({id:children[1]});
+    for (let n=0;n<150 && (!answer || (await client.getRun(second.id)).state==="running");n++)
+      await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal((await client.getRun(second.id)).state,"waiting_child");
+    assert.equal(store.tools.hasExecutingCalls(second.id),false);
+    if (order==="cancel") {
+      assert.equal((await client.cancelRun(second.id)).state,"cancelled");
+      assert.equal(store.db.get("SELECT count(*) AS n FROM private_reply_waits").n,0);
+    } else {
+      const db=new DatabaseSync(path,{readOnly:true});
+      const snapshot=join(dir,"saved.sqlite");
+      try { await backup(db,snapshot); } finally { db.close(); }
+      const restored=new Store(snapshot,new FeatureSwitches("group-chat",true));
+      try {
+        assert.equal(restored.getRun(second.id).state,"waiting_child");
+        assert.equal(restored.tools.hasExecutingCalls(second.id),false);
+        restored.finish(children[0],"succeeded","recovered",null);
+        const row=restored.db.get("SELECT status,content FROM tool_calls WHERE run_id=? AND name='read_bot_reply'",second.id);
+        assert.equal(row.status,"complete");
+        assert.equal(JSON.parse(row.content).reply,"recovered");
+        assert.equal(restored.db.get("SELECT count(*) AS n FROM private_reply_waits").n,0);
+      } finally { restored.close(); }
+    }
+    holdA.resolve();
+    assert.equal((await done(first)).output,"alpha");
+  }
+  if (order!=="cancel") {
+    assert.equal((await done(second)).output,"alpha + beta");
+    assert.equal(reads.length,1);
+    assert.equal(reads[0].receipt,children[0]);
+  } else assert.equal(reads.length,0);
+  assert.equal((await client.sendMessage(chat.id,"join",key)).id,second.id);
+  const other=await client.createConversation(owner.id);
+  assert.equal((await done(await client.sendMessage(other.id,"unrelated",randomUUID()))).output,"unavailable");
+  assert.equal((await done(await client.sendMessage(chat.id,"stale",randomUUID()))).output,"unavailable");
+  assert.equal(children.length,2);
+});
