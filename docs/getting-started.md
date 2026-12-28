@@ -104,6 +104,8 @@ In Chat, select **+** at the top of the sidebar to create a Bot or group. Select
 
 Select your name at the bottom of the sidebar to open **Chat settings**. Choose **Light**, **Dark** or **System** and set the send shortcut to **Enter** or **Ctrl / ⌘ + Enter**. Shift + Enter always adds a line. These preferences stay in this browser.
 
+Under **Queued messages**, **Queue** keeps private follow-ups separate by default. Choose **Send Immediately** to use the send shortcut or arrow to steer the active task. The other button lets you **Queue** or **Steer** once. If steering is unavailable, for example with a local harness, a quote, an attachment or more than 2,000 characters, the follow-up stays separate. Group shortcuts are unchanged.
+
 In a Bot’s **Settings**, select the avatar to preview the square crop. Choose **Undo** to discard a replacement or removal, or **Save profile** to apply it. Location has separate controls. **Tools** shows how many tools are enabled and saves each switch immediately. Under **Memory**, use **+ Add memory** for a note on this Bot or **My private Bots** for shared preferences.
 
 To copy notes, choose **Settings → Memory → Import memories**. Paste one note per line, a bulleted list or a JSON array from `exportMemories`. Choose **Preview notes**. Edit or deselect oversized entries, check visibility, tags and pinning, then choose **Import selected**. Previewing makes no changes. The owner can import up to 100 ordinary notes per batch. Duplicate text is skipped. Expiring, group-scoped and structured notes need separate handling.

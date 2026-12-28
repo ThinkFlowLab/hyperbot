@@ -614,6 +614,14 @@ test("Chat separates steering and queued follow-ups in private and group convers
     } finally { releaseProgress.resolve(); }
     await page.getByText("What file format should I use?", { exact: true }).waitFor();
     assert(await progress.isVisible());
+    const changeMode = async (before, after) => {
+      await page.getByRole("button", { name: "Chat settings" }).click();
+      const mode = page.getByRole("combobox", { name: "Queued messages", exact: true });
+      assert.equal(await mode.inputValue({ timeout: 3000 }), before);
+      await mode.selectOption(after);
+      await page.keyboard.press("Escape");
+    };
+    if (!room) await changeMode("queue", "immediate");
     await page.reload();
     await page.getByText("What file format should I use?", { exact: true }).waitFor();
     assert(await progress.isVisible());
@@ -627,7 +635,11 @@ test("Chat separates steering and queued follow-ups in private and group convers
     assert.equal(await page.locator("#send-message").isVisible(), false);
     await field.fill(instruction);
     assert.equal(await stop.isVisible(), false);
-    await page.getByRole("button", { name: "Steer", exact: true }).click();
+    if (room) await page.getByRole("button", { name: "Steer", exact: true }).click();
+    else {
+      assert.equal(await page.locator("#send-message").getAttribute("title"), "Steer");
+      await field.press("Enter");
+    }
     const response = await sent;
     assert(response.ok());
     const submission = await response.json();
@@ -640,20 +652,26 @@ test("Chat separates steering and queued follow-ups in private and group convers
     });
     assert.equal(retry.status(), 200);
     assert.deepEqual(await retry.json(), submission);
-    const followUp = async (input, enter = false) => {
+    const followUp = async (input, enter = false, action = "Send follow-up") => {
       const queued = page.waitForResponse(r => r.url() === website + suffix && r.request().method() === "POST");
       await field.fill(input);
       if (enter) await field.press("Enter");
-      else await page.getByRole("button", { name: "Send follow-up" }).click();
+      else await page.getByRole("button", { name: action, exact: true }).click();
       const { runs, steering } = await (await queued).json();
       assert.equal(steering, undefined);
       assert.equal(runs.length, 1);
       assert.equal(runs[0].state, "queued");
       return runs[0];
     };
-    const withdrawn = await followUp("Drop this question.");
+    if (!room) {
+      const oversized = await followUp("x".repeat(2001), true);
+      await page.getByRole("button", { name: "Remove from queue" }).click();
+      assert.equal((await client.waitForRun(oversized.id, undefined, t.signal)).state, "cancelled");
+    }
+    const withdrawn = await followUp("Drop this question.", false, room ? "Send follow-up" : "Queue");
     await page.getByRole("button", { name: "Remove from queue" }).click();
     assert.equal((await client.waitForRun(withdrawn.id, undefined, t.signal)).state, "cancelled");
+    if (!room) await changeMode("immediate", "queue");
     const draft = await followUp("First draft.");
     await page.reload();
     await page.getByRole("button", { name: "Edit queued message" }).click();
