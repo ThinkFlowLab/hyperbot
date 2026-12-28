@@ -1102,6 +1102,13 @@ export class Queue {
         this.store.parkHostTool(run, call.id, parseHostWait(result.wait));
         return "waiting";
       }
+      if (call.name === "amend_bot_task" && offer.provider instanceof HandoffTools) {
+        if (inner || !this.store.amendPrivateAssignment || offer.definition.effect !== "handoff")
+          throw new Error("Private steering unavailable");
+        this.store.amendPrivateAssignment(run,call.id,call.parameters.receipt as string,
+          call.parameters.instruction as string,child => this.canSteerConversation(child));
+        return "complete";
+      }
       if (result.delegation && offer.definition.effect === "handoff" && call.name === "send_bot_message"
           && offer.provider instanceof HandoffTools && this.store.sendPrivateBotMessage) {
         const disposition = this.store.sendPrivateBotMessage(run, call.id, result.delegation);
