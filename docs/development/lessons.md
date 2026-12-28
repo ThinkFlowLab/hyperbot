@@ -482,3 +482,12 @@ summary as one unclassified receipt, hiding the individual failures. Keep
 the original summary intact and check both the next model request and the
 stored per-source counts in the [batch regression](../../tests/gaia-run-evidence.test.mjs)
 with `node --test --test-name-pattern="unreadable batches" tests/gaia-run-evidence.test.mjs`.
+
+## Keep page text when link resolution fails
+
+A malformed bracketed hostname and an invalid Unicode delimiter each
+caused native extraction to discard an entire page. Exercise both in the
+[reader tests](../../tests/support/worker-readers.test.py) with
+`python tests/support/worker-readers.test.py`. Check the valid relative
+link, preserved labels, one request and the continued rejection of empty
+pages and challenges.

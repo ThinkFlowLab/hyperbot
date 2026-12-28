@@ -186,6 +186,38 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
                 page = await read_webpage(str(fixture.make_url("/article")))
         self.assertEqual((page["status"], page["text"]), ("ok", "Public article text"))
 
+    async def test_malformed_link_keeps_readable_evidence_without_another_request(self):
+        requests = []
+
+        async def article(request):
+            requests.append(request.path)
+            return web.Response(content_type="text/html", text="""
+                <title>Archive</title><nav>Menu</nav>
+                <main>Records <a href="//[broken">Summary</a>
+                <a href="https://example.org：8080/">Previous</a>
+                <a href="index.csv">Data</a></main>
+                <script>ignored()</script>""")
+
+        app = web.Application()
+        app.router.add_get("/reports/page", article)
+        pool = HtmlParsers(size=1)
+        self.addAsyncCleanup(pool.close)
+        async with TestServer(app) as fixture:
+            with patch("webpage_reader.public_url"), patch("webpage_reader.html_parsers", pool):
+                page = await read_webpage(str(fixture.make_url("/reports/page")))
+            self.assertEqual(page["status"], "ok", page.get("reason"))
+            self.assertEqual(page["title"], "Archive")
+            self.assertEqual(page["text"].split(), [
+                "Records", "Summary", "Previous", f'[Data]({fixture.make_url("/reports/index.csv")})'])
+            self.assertEqual(requests, ["/reports/page"])
+
+    def test_link_recovery_keeps_empty_and_challenge_pages_unavailable(self):
+        url = "https://example.org/"
+        for body in (b'<main><a href="//[broken"></a></main>',
+                     b'<title>Access denied</title><main><a href="//[broken">Help</a></main>'):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, "usable text"):
+                extract_page(body, "text/html", url, 200)
+
     async def test_native_html_read_yields_to_worker_while_parser_is_busy(self):
         entered = asyncio.Event()
         release = asyncio.Event()
