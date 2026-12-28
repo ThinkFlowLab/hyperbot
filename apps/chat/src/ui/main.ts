@@ -8,7 +8,7 @@ import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, exp
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { navIcon } from "./navigation.js";
 import { preferences, sendsMessage } from "./preferences.js";
-import { renderMarkdown, renderStreamPreview, updateStreamPreview } from "./markdown.js";
+import { renderMarkdown, renderStreamPreview, streamPreviewInterval, updateStreamPreview } from "./markdown.js";
 import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
 import { codeBlockText, copyText, showCopyFeedback } from "./copy.js";
 import type { automations } from "./automation-settings.js";
@@ -2262,10 +2262,8 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
 function outputPreview(run: Run, botName?: string) {
   return `<div data-stream-preview="${h(run.id)}"${run.outputPreview ? "" : " hidden"}>
     ${botName ? `<div class="byline">${h(botName)}</div>` : ""}
-    ${renderStreamPreview(run.outputPreview ?? "", botName !== undefined)}</div>`;
+    ${renderStreamPreview(run.outputPreview ?? "")}</div>`;
 }
-
-const STREAM_PREVIEW_MIN_INTERVAL_MS = 40;
 
 // Allow only layout rounding. Even a short scroll up should pause following.
 function atLogEnd(log: HTMLElement) {
@@ -2307,7 +2305,7 @@ function flushOutputPreviews(current: Thread) {
     for (const preview of previews) {
       const text = preview.querySelector<HTMLElement>("[data-stream-output]");
       if (text) {
-        updateStreamPreview(text, raw, current.kind === "bot");
+        updateStreamPreview(text, raw);
         if (current.kind === "group") highlightMentions(text, current.members);
       }
       const nextHidden = !raw;
@@ -2333,7 +2331,7 @@ function updateOutputPreview(current: Thread, run: Run) {
   if (current.previewFrame !== undefined || current.previewTimer !== undefined) return;
   const elapsed = performance.now() - current.lastPreviewFlush;
   // Limit layout work for large previews even when rendering plain text.
-  const interval = (run.outputPreview?.length ?? 0) > 6000 ? 100 : STREAM_PREVIEW_MIN_INTERVAL_MS;
+  const interval = streamPreviewInterval(run.outputPreview ?? "");
   const scheduleFrame = () => {
     current.previewFrame = requestAnimationFrame(() => {
       current.previewFrame = undefined;
@@ -2796,6 +2794,8 @@ function highlightMentions(root: HTMLElement, members: GroupMember[]) {
   }
   const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");
   for (const block of blocks) {
+    // Mention spans would split the text node used for incremental appends.
+    if (block.hasAttribute("data-plain-preview")) continue;
     if (!/[@＠]/.test(block.textContent ?? "")) continue;
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     const nodes: Text[] = [];

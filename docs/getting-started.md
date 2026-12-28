@@ -63,6 +63,8 @@ Open **Task details** (•••) beside a task for its trajectory, computer, in
 
 With context history enabled, you can ask for changes to an earlier file in the same chat. Quote the original message or include the filename to select a specific version. The Bot can inspect up to eight earlier files, including uploads and generated files. In a group with several people, only shared files are available for follow-ups.
 
+While a reply streams, Chat switches to plain text after 6,000 characters. Markdown and group mentions appear when the reply finishes.
+
 In group chat, Chat highlights `@Name` for member Bots. When a Bot invites a teammate, the teammate’s progress appears below the inviting reply. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
 In **Chat settings → Permissions**, choose a Bot to inspect its tools and provider rules. Select **Revoke** and confirm to remove a tool, location or connection grant. Profile policies are read-only here.
