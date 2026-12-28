@@ -8,7 +8,7 @@ import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { spawnApi, spawnWorker, testDirectory } from "../process.mjs";
 import { writeProfile } from "../profiles.mjs";
 
-export async function executionClient(t, model) {
+export async function executionClient(t, model, { repositories = false } = {}) {
   const directory = await testDirectory(t, "hyperbot-execution-");
   const extension = join(directory, "tools.mjs");
   const moduleUrl = name => JSON.stringify(new URL("../../../packages/" + name + "/dist/index.js", import.meta.url).href);
@@ -28,8 +28,8 @@ export async function executionClient(t, model) {
     };
     export default { apiVersion: 1, id: "execution-tools", version: "1",
       // Reserve one admission for optional helper calls.
-      plugins: [isolated, xlsxPlugin(), docxPlugin(), nativeToolIterationsPlugin(9),
-        modelCapsPlugin({ server: [{ period: "task", calls: 10 }, { period: "day", calls: 330 }] })] };
+      plugins: [isolated, xlsxPlugin(), docxPlugin(), nativeToolIterationsPlugin(${repositories ? 39 : 9}),
+        modelCapsPlugin({ server: [{ period: "task", calls: ${repositories ? 40 : 10} }] })] };
   `);
   const profile = await writeProfile(directory, [extension], ["desktop-cua", "bot-creation", "bot-memory",
     "app-connections", "session-search", "subagents", "group-chat", "bundled-tools", "schedules", "webhooks"]);
@@ -42,10 +42,12 @@ export async function executionClient(t, model) {
   t.after(() => db.close());
   const evidence = db.prepare(`
     SELECT count(*) AS calls, count(*) FILTER (WHERE
+      CASE WHEN json_valid(content) THEN json_extract(content, '$.exitCode') = 0 END) AS successful,
+      count(*) FILTER (WHERE
       CASE WHEN json_valid(content) THEN json_extract(content, '$.exitCode') <> 0 END) AS errors
     FROM tool_calls WHERE run_id = ? AND name IN ('sandbox_python', 'sandbox_bash')
   `);
-  return { client: new HyperbotClient(api.address, tokens.api), evidence };
+  return { client: new HyperbotClient(api.address, tokens.api), evidence, repositories };
 }
 
 export async function executeTurn({ client, evidence }, bot, conversationId, turn, signal, metrics) {
@@ -64,7 +66,7 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
         const action = (await client.listActions(id)).find(a => a.status === "pending");
         if (!action) { await sleep(200, undefined, { signal }); continue; }
         if (decided) return "repeat_action";
-        if (action.runId !== id || action.botId !== bot.id || action.kind !== "approval"
+        if (turn.inspect || action.runId !== id || action.botId !== bot.id || action.kind !== "approval"
           || action.toolName !== turn.tool || (action.parameters.filename ?? action.parameters.name) !== turn.name) {
           return "unexpected_action";
         }
@@ -80,10 +82,15 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
           if (run.lastModelFailure) return "model_error";
           return "failed_run";
         }
+        if (turn.inspect) {
+          if (!run.output?.trim() || !evidence.get(id).successful) return "missing_inspection";
+          return "pass";
+        }
         if (!decided) return "missing_action";
         if (turn.deny) return run.output?.trim() === "CANCELLED" ? "pass" : "wrong_confirmation";
         if (files.length !== 1 || files[0].name !== turn.name) return "wrong_delivery";
         const bytes = Buffer.from(await (await client.downloadArtifact(files[0].id, signal)).arrayBuffer());
+        if (turn.judgePatch) return turn.judgePatch(bytes, signal);
         return await turn.check(bytes, signal) ? "pass" : "wrong_content";
       }
       await sleep(350, undefined, { signal });
@@ -95,6 +102,7 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
     metrics.sandboxCalls += counts.calls;
     metrics.nonzeroExits += counts.errors;
     metrics.calls += usage.totals.calls;
+    if (turn.inspect) metrics.inspectionCalls = usage.totals.calls;
     if (usage.totals.unknownCalls || usage.totals.unreportedCalls) metrics.usageGap = true;
   }
 }
@@ -104,10 +112,13 @@ export async function attempt(stack, item, signal) {
   const start = Date.now();
   const metrics = { id: item.id, category: item.category, calls: 0, usageGap: false, turns: 0, sandboxCalls: 0, nonzeroExits: 0 };
   try {
-    const instructions = "No preamble. Carry out the request. Group related checks and leave time for delivery and confirmation "
-      + "within nine iterations. Use the available file tools for delivery. Respect the user's approval decision.";
+    const instructions = stack.repositories
+      ? "No preamble. Use the sandbox to investigate, verify your patch and deliver requested files through approval. "
+        + "Each turn has at most 40 model calls. Batch related commands. Stop once the request is complete."
+      : "No preamble. Carry out the request. Group related checks and leave time for delivery and confirmation "
+        + "within nine iterations. Use the available file tools for delivery. Respect the user's approval decision.";
     const bot = await client.createBot("Analyst", instructions,
-      { enabledTools: [...new Set(item.turns.map(t => t.tool))] });
+      { enabledTools: [...new Set(item.turns.filter(t => !t.inspect).map(t => t.tool))] });
     const chat = await client.createConversation(bot.id);
     for (const turn of item.turns) {
       metrics.turns++;

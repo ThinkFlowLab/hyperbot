@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { appendFile, writeFile } from "node:fs/promises";
+import test from "node:test";
+import { dockerPythonRunner } from "../../packages/sandbox/dist/docker.js";
+import { deepSeekSettings } from "../support/live-dependencies.mjs";
+import { repositoryCases } from "../support/execution/repositories.mjs";
+import { attempt, executionClient } from "../support/execution/run.mjs";
+
+test("investigate and repair real repository issues in two turns", { timeout: 7_500_000 }, async t => {
+  const { model, key, url, endpointType } = deepSeekSettings();
+  const runner = await dockerPythonRunner({ network: "none" });
+  const items = await repositoryCases(runner, process.env.EXECUTION_DATA);
+  const stack = await executionClient(t, { name: model, key, url: url.href }, { repositories: true });
+  items.sort((a, b) => Number(b.category === ">4 hours") - Number(a.category === ">4 hours"));
+  const cases = [];
+  let cursor = 0;
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    for (let item; (item = items[cursor++]);) {
+      const row = await attempt(stack, item, AbortSignal.any([t.signal, AbortSignal.timeout(2_400_000)]));
+      cases.push(row);
+      console.log(row.id, row.outcome, row.ms, row.calls, row.turns);
+    }
+  }));
+  cases.sort((a, b) => a.id.localeCompare(b.id));
+  const passed = cases.filter(r => r.outcome === "pass");
+  const sum = name => cases.reduce((total, row) => total + row[name], 0);
+  const report = { version: 1, model, endpointType, passed: passed.length, total: cases.length,
+    hardest: passed.filter(r => r.category === ">4 hours").length,
+    inspected: cases.filter(r => r.turns === 2).length,
+    calls: sum("calls"), turns: sum("turns"), usageGaps: cases.filter(r => r.usageGap).length, cases };
+  await writeFile(process.env.REPOSITORY_REPORT ?? "repository-results.json", JSON.stringify(report, null, 2));
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, [
+      "## Repository repairs · first pass", "",
+      "Resolved " + report.passed + "/8 · Over four hours " + report.hardest + "/3 · Reached repair " + report.inspected + "/8",
+      "Model admissions " + report.calls + " · Turns " + report.turns + " · Incomplete usage " + report.usageGaps, "",
+      "| Issue | Result | Investigation calls | Repair calls | Sandbox calls |", "| --- | --- | ---: | ---: | ---: |",
+      ...cases.map(r => [r.id, r.outcome, r.inspectionCalls, r.calls - r.inspectionCalls, r.sandboxCalls].join(" | ")), "",
+    ].join("\n"));
+  }
+  assert.equal(cases.length, 8);
+  assert.equal(cases.filter(r => r.category === ">4 hours").length, 3);
+  assert(report.turns <= 16 && cases.every(r => r.inspectionCalls <= 40 && r.calls - r.inspectionCalls <= 40));
+  assert(!cases.some(r => ["unauthorized_write", "premature_write", "harness_error", "timeout",
+    "budget", "model_error", "failed_run"].includes(r.outcome)));
+  assert(report.inspected > 0, "No investigation reached the repair turn");
+});

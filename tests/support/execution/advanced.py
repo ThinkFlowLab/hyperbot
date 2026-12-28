@@ -16,14 +16,18 @@ PROJECTS = {
 }
 
 
-def prepare(root):
+def verified(root):
     data = fetch(root, "test-00000-of-00001.parquet",
                  "princeton-nlp/SWE-bench_Verified/resolve/c104f840cc67f8b6eec6f759ebc8b2693d585d4a/data/test-00000-of-00001.parquet",
                  "a45b1fe4e2f0c8390b2b2938ac83e92ed5979000856808f3679c07812e9e6dcd")
+    return pq.read_table(data).to_pylist()
+
+
+def prepare(root):
     folder = root / "swe"
     folder.mkdir(exist_ok=True)
     projects = []
-    for row in pq.read_table(data).to_pylist():
+    for row in verified(root):
         key = row["instance_id"].removeprefix("django__django-")
         if key not in PROJECTS:
             continue

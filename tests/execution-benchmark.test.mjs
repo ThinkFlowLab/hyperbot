@@ -50,3 +50,25 @@ test("public judges withhold tests and reject a zero exit without verification",
   }
   assert.equal(cases[2].turns[0].check(Buffer.from('[["secret cell"]]')), true);
 });
+
+test("investigation rejects early writes and unsupported claims before the repair turn", async t => {
+  let early = true;
+  const fake = await startFakeModel(t, (body, response) => {
+    const message = early ? { role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function",
+      function: { name: "save_text_artifact", arguments: JSON.stringify({ name: "fix.patch", format: "text", text: "skip" }) } }],
+    } : { role: "assistant", content: "Everything is fixed." };
+    modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
+  });
+  const stack = await executionClient(t, { name: "fixture", url: fake.url }, { repositories: true });
+  const item = { id: "fixture", category: "fixture", turns: [
+    { inspect: true, files: [], prompt: "Investigate the cause without writing." },
+    { tool: "save_text_artifact", name: "fix.patch", files: [], prompt: "Implement it." },
+  ] };
+  for (const outcome of ["unexpected_action", "missing_inspection"]) {
+    const row = await attempt(stack, item, AbortSignal.timeout(20_000));
+    assert.equal(row.outcome, outcome);
+    assert.equal(row.turns, 1);
+    assert.equal(row.inspectionCalls, 1);
+    early = false;
+  }
+});
