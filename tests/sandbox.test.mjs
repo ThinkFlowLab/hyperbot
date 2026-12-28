@@ -93,6 +93,7 @@ esac
       for (const tool of [...offers.map(o => o.definition), ...file.definitions()]) {
         assert.match(tool.description, expected === "bridge" ? /Networking is enabled/ : /Networking is unavailable/);
         assert.equal(tool.parameters.properties.network, undefined);
+        assert.ok(tool.description.includes("fresh workspace"));
       }
       const result = await scoped.execute(offers[0], { code: "pass", network: "host" }, scope);
       assert.equal(JSON.parse(result.content).exitCode, 0);
@@ -112,7 +113,7 @@ test("sandbox tools stage only authorized input, and file delivery uses a write 
     id: "sandbox-fixture", version: "1", provides: [sandboxRunnerService],
     activate(host) {
       host.provide(sandboxRunnerService, {
-        id: "sandbox-fixture",
+        id: "sandbox-fixture", ephemeralWorkspace: true,
         async run(request) {
           seen.push(request);
           return { status: "completed", exitCode: 0, stdout: "10", stderr: "",
@@ -131,6 +132,8 @@ test("sandbox tools stage only authorized input, and file delivery uses a write 
   assert.equal(seen.length, 0);
   const result = await tools.execute("sandbox_python", { code: "print(10)", artifact_ids: [input] }, scope);
   assert.equal(JSON.parse(result.content).stdout, "10");
+  assert.ok(JSON.parse(result.content).next.includes("artifact_ids"));
+  assert.ok(JSON.parse(result.content).next.includes("extract"));
   assert.equal(seen[0].inputs[0].name, "1-values.csv");
   assert.deepEqual(Buffer.from(seen[0].inputs[0].data, "base64"), csv);
   assert.equal(result.artifact, undefined);
@@ -292,6 +295,33 @@ test("sandbox tools run Bash with a scoped file and no desktop in explicit offli
   }, { ...scope, signal: AbortSignal.timeout(35_000) });
   assert.equal(JSON.parse(result.content).exitCode, 0);
   assert.equal(JSON.parse(result.content).stdout.trim(), "10");
+});
+
+test("Docker scripts can stage code in private, non-executable /tmp storage", {
+  timeout: 55_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const tools = await provider(t, dockerPythonSandboxPlugin({
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
+  }));
+  const run = async (name, code) => JSON.parse((await tools.execute(name, { code },
+    { ...scope, signal: AbortSignal.timeout(25_000) })).content);
+  const write = await run("sandbox_bash", [
+    "set -eu",
+    "echo 'print(42)' >/tmp/solution.py",
+    "python3 /tmp/solution.py",
+  ].join("\n"));
+  assert.equal(write.exitCode, 0, write.stderr);
+  assert.equal(write.stdout.trim(), "42");
+  const check = await run("sandbox_python", [
+    "import os, pathlib",
+    "assert not pathlib.Path('/tmp/solution.py').exists()",
+    "assert os.statvfs('/').f_flag & os.ST_RDONLY",
+    "flags = os.ST_NOEXEC | os.ST_NOSUID | os.ST_NODEV",
+    "info = os.statvfs('/tmp')",
+    "assert info.f_flag & flags == flags and info.f_blocks * info.f_frsize <= 16 * 1024**2",
+    "pathlib.Path('/tmp/result').write_text('ok')",
+  ].join("\n"));
+  assert.equal(check.exitCode, 0, check.stderr);
 });
 
 test("default bridge mode adds a network interface while preserving sandbox isolation", {

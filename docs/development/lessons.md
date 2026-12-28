@@ -501,3 +501,10 @@ Run `node --test --test-name-pattern="empty model turns" tests/gaia-run-evidence
 to verify the failed, recovered and missing-usage paths with a local model.
 Keep earlier summaries unchanged because token counts cannot reveal the
 content of a past response.
+
+## Test scratch paths used by real programs
+
+Two separate module repairs tried to stage Python sources under `/tmp` and hit
+the read-only root. Both eventually passed after extra model calls. Check the
+first write and cleanup across calls with the [Docker regression](../../tests/sandbox.test.mjs)
+using `HYPERBOT_TEST_REAL_SANDBOX=1 node --test --test-name-pattern='private, non-executable' tests/sandbox.test.mjs`.

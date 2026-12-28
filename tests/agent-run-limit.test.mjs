@@ -38,6 +38,7 @@ async function verifyLimit(t, finalize, gaia = false, converge = false, defaults
       if (calls === 11) {
         assert.equal(budgetNotices.length, 1);
         assert.match(budgetNotices[0].content, /2 tool iterations remain before the limit \(12\)/);
+        assert.ok(budgetNotices[0].content.includes("approval flow now. Respect any denial."));
         if (converge) {
           return modelReply(res, body, { role: "assistant", content: "Converged on turn-budget warning." },
             { id, model: "run-limit-fixture" });

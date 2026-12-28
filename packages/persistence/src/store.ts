@@ -2936,6 +2936,14 @@ export class Store implements MemoryStore {
       if (active) return finish({ error: "project_active", receipt: active.receipt + ":" + active.attempt,
         next: "amend_bot_task", detail: "Nothing sent. For a correction amend this assignment. For unrelated work choose a different project." });
       const priorChat = this.peerProjects(sender).find(p => p.bot === target.id && p.project === project);
+      // Project labels select sessions. They cannot express whether to reuse the specialist.
+      if (!priorChat && recipient?.capabilities && recipient.projects.length && message.independent === undefined
+          && this.canCreatePrivatePeer(root.id)) {
+        const rejection = { error: "recipient_choice_required", dispatched: false,
+          next: "Choose independent=true for another Bot, even with identical skills. Use false for a new project with the same Bot. Retry once with that choice." };
+        if (!this.tools.finishCall(callId, "failed", JSON.stringify(rejection))) throw new Error("Message call closed");
+        return;
+      }
       const chat = priorChat?.chat ?? this.conversations.insertPrivate(target.id, sender.ownerId, sender.appId);
       const source = this.conversations.insert({ conversationId: chat, authorKind: "bot",
         authorId: sender.botId, authorName: this.getBot(sender.botId)!.name, text, artifacts: attachments });

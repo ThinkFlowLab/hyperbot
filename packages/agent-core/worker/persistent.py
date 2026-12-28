@@ -237,8 +237,9 @@ class TurnBudgetRail(DeepAgentRail):
             source = TURN_BUDGET_SOURCE
             notice = (
                 f"Hyperbot turn budget: {remaining} tool iterations remain before the limit ({limit}). "
-                "Stop starting new searches or broad exploration, finish only essential reads, "
-                "and synthesize your final answer from the evidence already collected."
+                "Stop broad exploration. If a requested deliverable is ready, use its normal delivery "
+                "and approval flow now. Respect any denial. Reserve the last iteration to report "
+                "the verified result or explain what remains incomplete."
             )
         await ctx.context.add_messages(
             UserMessage(content=notice, metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: source})
