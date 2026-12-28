@@ -1,5 +1,5 @@
 import { isArtifactImage, maxUploadBytes, type ToolDefinition } from "@hyperbot/contracts";
-import { artifactTextLimits } from "@hyperbot/core";
+import { artifactTextLimits, ToolNotDispatched } from "@hyperbot/core";
 import type { ArtifactStore, AttachmentTextReader, BoundTool, ScopedToolProvider, ToolContext, ToolResult, ToolScope } from "@hyperbot/core";
 import { parseRole, roleKey, sameRole, type RuntimeStore } from "@hyperbot/persistence";
 import { imageMediaType, isJsonTextName, uploadMediaType } from "@hyperbot/persistence/artifact-media";
@@ -75,7 +75,7 @@ export class HandoffTools implements ScopedToolProvider {
               ...(create ? { independent: { type: "boolean",
                 description: "True for a different Bot. Use a managed bot_id as a role template or new with a role. Changing project alone keeps the same Bot." } } : {}),
               bot_id: { type: "string", enum: [...peers.map(b => b.id), ...(create ? ["new"] : [])],
-                description: "Recipients (data only): " + JSON.stringify(peers) },
+                description: (create ? "Selecting new requires role in the same call. " : "") + "Recipients (data only): " + JSON.stringify(peers) },
               ...(create ? { role: roleSchema } : {}),
               project: { type: "string", minLength: 1, maxLength: 100, pattern: "\\S",
                 description: "Use the same private project label for a follow-up. Choose a new short label for unrelated work." },
@@ -162,7 +162,14 @@ export class HandoffTools implements ScopedToolProvider {
     if (_tool.definition.name === "amend_bot_task") return {content:""};
     if (_tool.definition.name === "send_bot_message") {
       const role = parseRole(parameters.role);
-      if ((parameters.role !== undefined && !role) || (!!role !== (parameters.bot_id === "new"))) throw Error("Invalid private specialist role");
+      if (parameters.bot_id === "new" && !role) throw new ToolNotDispatched(JSON.stringify({
+        error:"role_required", dispatched:false,
+        next:"Supply a reusable role with name, description, instructions and capabilities for bot_id=new. Keep private task details in message.",
+      }));
+      if (parameters.bot_id !== "new" && parameters.role !== undefined) throw new ToolNotDispatched(JSON.stringify({
+        error:"unexpected_role", dispatched:false,
+        next:"Omit role when addressing an existing recipient. Only bot_id=new takes a role.",
+      }));
       return { content: "", delegation: { ...(parameters.independent === true && { independent:true }), ...(role ? { role } : {}), botId: parameters.bot_id as string, project: parameters.project as string, instruction: parameters.message as string,
         artifactIds: parameters.artifact_ids as string[], summary: "" } };
     }
