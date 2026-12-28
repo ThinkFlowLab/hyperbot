@@ -172,7 +172,7 @@ const textTools = [
     },
   },
   {
-    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, CSV, Markdown or HTML file. Use format text for UTF-8 CSV. Binary file types require their own writer. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. When the user asks for a downloadable text file, use this tool rather than only writing the file with local_bash, because files written in the local_bash workspace are not downloadable. Report that it was saved only after this tool confirms success.", effect: "write",
+    name: "save_text_artifact", version: "1", description: "Request approval to deliver a downloadable plain-text, CSV, Markdown or HTML file. Use format text for source code and UTF-8 CSV. For code, check the final source and its examples in an available isolated sandbox before requesting approval when safe. Binary file types require their own writer. For an HTML file, use format html with the complete source directly here. Avoid temporary shell files and pasting source into the reply. When the user asks for a downloadable text file, use this tool rather than only writing the file with local_bash, because files written in the local_bash workspace are not downloadable. Report that it was saved only after this tool confirms success.", effect: "write",
     parameters: {
       type: "object", properties: {
         name: { type: "string", minLength: 1, maxLength: 120 },

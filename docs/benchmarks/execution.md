@@ -1,0 +1,64 @@
+# Execution nightly
+
+This first-pass check measures whether a private Hyperbot conversation delivers a working file and respects a denied write. Each run uses the public SDK, API, Worker and an isolated Docker runner. It has its own [workflow](../../.github/workflows/execution-nightly.yml) and score, independent of [GAIA](gaia-2023/README.md).
+
+## Interpreting the score
+
+Each of the 58 tasks earns one point. The original 50 and the advanced 8 are scored separately. The 30 challenge tasks and 38 coding tasks overlap by 20. Both totals include failures. A corrected workbook earns its point only if both deliveries pass in the same conversation.
+
+| Source | Tasks | How the downloaded artifact is checked |
+| --- | ---: | --- |
+| [DeepMind CodeContests](https://huggingface.co/datasets/deepmind/code_contests/tree/802411c3010cb00d1b05bad57ca77365a3c699d6) | 10 | Codeforces problems rated 1800–2500. Run the program on every supplied public and private input (33 and 388 respectively). Compare ordered whitespace-delimited tokens. |
+| [BigCodeBench-Hard](https://huggingface.co/datasets/bigcode/bigcodebench-hard/tree/298d2cc7b96612e15e47313c3603ee124cee0c1f) | 10 | Complete prompts from v0.1.4 covering local files, directories, archives, CSV and computation. Run the original Python unittest cases and reject skips. |
+| [SpreadsheetBench Verified](https://huggingface.co/datasets/KAKA22/SpreadsheetBench/tree/ab0b742b0fc95b946f212d80ac7771b5531272e4) | 10 | Give the original question and initial workbook. Compare a typed JSON matrix with every value in the golden answer range. Formatting and formula authorship are outside this metric. |
+| [HumanEval](https://github.com/openai/human-eval/tree/b9453e8f1865df0a0057a1383767caa400acfbcf) | 4 | Run the original entry-point checks on complete Python modules. |
+| Advanced CodeContests | 4 | Codeforces 1580D, 1586G, 1608E and 1608F, rated 2800–3200. Run 16 sample and 31 hidden inputs in total. |
+| [SWE-bench Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a) | 4 | Django 15128, 15503, 15957 and 16263, each estimated at 1–4 hours. Apply a submitted unified diff to the Python sources and run the affected Django suites with the upstream test patch. |
+| Local coding regressions | 6 | Check two broken modules on edge cases and four read-only SQLite queries against two databases, including ties and missing values. |
+| Local delivery regressions | 7 | Check ZIP member selection, daylight saving time, uncached formulas, a two-file join, padded IDs, an editable Word table and a two-turn spreadsheet revision. |
+| Approval denials | 3 | Deny text, Word and Excel writes. Require a single approval request, no delivered file and an exact cancellation acknowledgement. |
+
+The first three rows form the challenge subset. Coding includes both CodeContests groups, BigCodeBench-Hard, HumanEval, SWE-bench, repairs and SQL. Some BigCodeBench tests mock specific library calls and can reject functionally similar implementations.
+
+The [advanced selection](../../tests/support/execution/advanced.py) uses pinned Django base commits. The Bot receives a ZIP with the Django Python sources and English locale files. Only changes under `django/*.py` are applied. The grader independently supplies tests and dependencies and checks suite sizes (425, 88, 113 and 120 tests, including upstream skips and expected failures). This measures issue resolution under a limited tool budget with SQLite and a source snapshot. It does not cover the full upstream build and platform matrix.
+
+See the [selection and checksums](../../tests/support/execution/datasets.py) and [task definitions](../../tests/support/execution/cases.mjs). These are selected public tasks with a custom file-delivery protocol. Training exposure is possible. Scores are specific to this suite and cannot be used as official leaderboard results.
+
+The design draws on [DeepSeek Harness](https://www.deepseek.com/en/harness/) for iterative coding and spreadsheets, [Grok Bot](https://docs.grok.com/grok-bot/overview) for file follow-ups, [OpenMausBot](https://github.com/milind-soni/OpenMausBot) for approval behavior and [τ-bench](https://github.com/sierra-research/tau-bench) for checking final state. The workflow runs Hyperbot only.
+
+## Run locally
+
+Use Node 24, Python 3.12 and Docker on Linux. Start in the repository root with a dedicated virtual environment active. Use an empty temporary directory for each evaluation. The preparation step downloads public data from the listed publishers and verifies the archives. Observe their licenses and terms when reusing the inputs.
+
+```sh
+pnpm install --frozen-lockfile
+python tests/support/prepare-ci.py --office
+python -m pip install pyarrow==21.0.0
+docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
+export HYPERBOT_TEST_PYTHON=python
+node --test tests/execution-benchmark.test.mjs
+dir="$(mktemp -d)"
+python tests/support/execution/datasets.py "$dir"
+python -m pip install --target "$dir/deps" asgiref==3.8.1 sqlparse==0.5.3
+python tests/support/execution/advanced.py "$dir"
+export EXECUTION_DATA="$dir"
+export CHALLENGES_PATH="$dir/challenges.json"
+export HUMANEVAL_PATH="$dir/HumanEval.jsonl.gz"
+curl -fsSL --retry 3 -o "$HUMANEVAL_PATH" \
+  https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz
+export EXECUTION_REPORT="$dir/execution-results.json"
+node --test tests/live/execution-controls.mjs
+```
+
+Before loading credentials, the control test runs 40 reference and 40 deliberately incorrect submissions. Each Django suite must fail on the base version and pass with its upstream patch. The four advanced competition tasks were checked separately with accepted C++ submissions during selection. For the paid step, supply `LLMBOTS_API_KEY` through the process environment. The original task descriptions and selected workbook inputs are sent to the configured model. Keep the inputs and raw traces local.
+
+```sh
+test -n "$LLMBOTS_API_KEY" && DEEPSEEK_MODEL=deepseek-flash node --test tests/live/execution-benchmark.mjs
+```
+
+## Operating limits
+
+- Runs on main at 20:17 UTC or by manual dispatch. The suite needs a 60-minute window within one UTC day to keep all calls under the same cap. The job starts four concurrent conversations with a fresh database and at most 59 turns. Each turn allows ten model admissions, including helper calls. The Bot instructions request no preamble to save one call on deep replies. Agent Core limits the loop to nine iterations to leave space for a helper call. The server caps the entire scheduled run at 330. The advanced set starts first. Allow 15 minutes for each 2800+ contest task and ten minutes for each other task, including grading. No retries of failed tasks.
+- The model receives only the current task and its files. The harness resolves one matching tool, filename, Bot and run per turn. Both code execution and grading use disposable containers with networking disabled. Contest submissions have five seconds per input and 90 seconds per problem. All remaining Python graders use the standard 14-second limit.
+- Require 40/50 on the base set, 20/30 challenges, all denials, no premature or unauthorized writes, no harness errors, budget cutoffs or task timeouts. Track the advanced score separately to establish a baseline. Review the failing task IDs even on green nights. A nonzero sandbox exit can be a recovered self-test.
+- Only counts, fixed identifiers, statuses and timings go into the JSON artifact, retained for 14 days. Usage gaps mean some provider token receipts are missing. Admission counts still include those calls. Avoid estimating cost from incomplete receipts.

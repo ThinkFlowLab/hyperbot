@@ -21,6 +21,7 @@ MAX_FILE = 8 * 1024 * 1024
 MAX_PDF = 32 * 1024 * 1024
 MAX_TEXT = 100_000
 MAX_SPREADSHEET_FILLS = 12_000
+MAX_SPREADSHEET_FORMULAS = 12_000
 PAGE_SIZE = 1000
 PDF_PAGE_SIZE = 6000
 PARSERS = asyncio.Semaphore(2)
@@ -131,7 +132,8 @@ def check_office(path, kind):
         archive.getinfo({"docx": "word/document.xml", "xlsx": "xl/workbook.xml",
                          "pptx": "ppt/presentation.xml"}[kind])
         if kind == "xlsx":
-            check_workbook_size(archive, entries)
+            return check_workbook_size(archive, entries)
+        return False
 
 
 def check_workbook_size(archive, entries):
@@ -139,6 +141,7 @@ def check_workbook_size(archive, entries):
     from openpyxl.utils.cell import range_boundaries
 
     cells = 0
+    has_formulas = False
     for entry in entries:
         if not entry.filename.startswith("xl/worksheets/") or not entry.filename.endswith(".xml"):
             continue
@@ -146,7 +149,9 @@ def check_workbook_size(archive, entries):
         with archive.open(entry) as xml:
             for _, node in iterparse(xml, events=("end",), resolve_entities=False, no_network=True):
                 tag = node.tag.rsplit("}", 1)[-1]
-                if tag in ("c", "dimension") and node.get("r" if tag == "c" else "ref"):
+                if tag == "f":
+                    has_formulas = True
+                elif tag in ("c", "dimension") and node.get("r" if tag == "c" else "ref"):
                     _, _, col, row = range_boundaries(node.get("r" if tag == "c" else "ref"))
                     rows, columns = max(rows, row or 0), max(columns, col or 0)
                 elif tag == "row":
@@ -155,6 +160,7 @@ def check_workbook_size(archive, entries):
                     raise ValueError("Workbook exceeds the reader grid limits")
                 node.clear()
         cells += rows * max(columns, 1)
+    return has_formulas
 
 
 def pdf_preview(page):
@@ -225,7 +231,37 @@ def spreadsheet_details(path, sheets_with_rows):
     return unnamed, sections
 
 
-async def parse(kind, path):
+def spreadsheet_formulas(path):
+    """Keep the native cached values and expose separately bounded, unevaluated formulas."""
+    from openpyxl import load_workbook
+
+    book = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+    remaining = MAX_SPREADSHEET_FORMULAS
+    try:
+        for sheet in book.worksheets:
+            sheet.reset_dimensions()
+            heading = f"Formulas in sheet {sheet.title!r} (not evaluated):"
+            for row in sheet.iter_rows():
+                for cell in row:
+                    if cell.data_type != "f":
+                        continue
+                    formula = cell.value if isinstance(cell.value, str) else getattr(cell.value, "text", None)
+                    if not formula:
+                        continue
+                    line = f"{cell.coordinate}: {formula}"
+                    remaining -= len(line) + 1 + (len(heading) + 1 if heading else 0)
+                    if remaining < 0:
+                        yield "[Formula listing reached the reader limit.]"
+                        return
+                    if heading:
+                        yield heading
+                        heading = None
+                    yield line
+    finally:
+        book.close()
+
+
+async def parse(kind, path, *, has_formulas=False):
     if kind == "pptx":
         # Core ships this converter as a standalone worker. Importing the
         # whole harness here spends the reader's CPU budget on agent startup.
@@ -281,6 +317,8 @@ async def parse(kind, path):
             sheets.add(sheet)
         extra = unnamed.get((sheet, document.metadata.get("row_index")), ())
         rows.append(", ".join([document.text, *extra]))
+    if has_formulas:
+        rows.extend(spreadsheet_formulas(path))
     if fills:
         rows.extend(["", *fills])
     return "\n".join(rows)
@@ -339,9 +377,8 @@ async def read_document(kind, data):
             return read_large_pdf(data)
     path = Path(f"attachment.{kind}")
     path.write_bytes(data)
-    if kind != "pdf":
-        check_office(path, kind)
-    return await parse(kind, path)
+    has_formulas = kind != "pdf" and check_office(path, kind)
+    return await parse(kind, path, has_formulas=has_formulas)
 
 
 def read_large_pdf(data):
