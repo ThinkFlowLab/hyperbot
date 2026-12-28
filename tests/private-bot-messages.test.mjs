@@ -513,6 +513,7 @@ test("a second owner turn can amend an active private assignment only from its o
   const started=Promise.withResolvers(), hold=Promise.withResolvers();
   const change = "Use revision "+randomUUID();
   const conflicts=[];
+  const deliveries=[];
   const observed = [];
   t.after(()=>hold.resolve());
   const model = await startFakeModel(t, async(body,res)=>{
@@ -533,6 +534,7 @@ test("a second owner turn can amend an active private assignment only from its o
     const last=body.messages.at(-1);
     if (last.role==="tool") {
       const result=JSON.parse(last.content);
+      if (result.reply) deliveries.push(result);
       if (result.error==="project_active") {
         conflicts.push(result);
         return call("amend_bot_task",{receipt:result.receipt,instruction:"Add a heading"});
@@ -540,6 +542,7 @@ test("a second owner turn can amend an active private assignment only from its o
       return reply(result.reply ?? result.status ?? "failed");
     }
     const update = body.tools?.find(t=>t.function.name==="amend_bot_task");
+    if (last.content.includes("Read result again")) return call("read_bot_reply",{project:"draft"});
     if (users.includes("Check visibility")) return reply(update?"unexpected":"absent");
     if (last.content.includes("Duplicate draft")) {
       if (!update) return reply("unavailable");
@@ -573,7 +576,11 @@ test("a second owner turn can amend an active private assignment only from its o
     assert.equal((await send(chat,"Change the draft",key)).id,update.id);
   } finally { hold.resolve(); }
   assert.equal((await done(first)).output,"New draft");
+  assert.deepEqual(deliveries.map(r=>r.received_amendments),[["Add a heading",change]]);
   assert.equal(observed.filter(s=>s.includes(change)).length,1);
   assert.equal(observed.find(s=>s.includes(change)).split("Add a heading").length,2);
   assert.equal((await done(await send(chat,"Check visibility"))).output,"absent");
+  assert.equal((await done(await send(chat,"Read result again"))).output,"New draft");
+  assert.equal(deliveries.length,2);
+  assert.ok(!("received_amendments" in deliveries[1]));
 });

@@ -2884,7 +2884,20 @@ export class Store implements MemoryStore {
     if (!wait) return;
     // Re-check the recipient, owner, project and source conversation before release.
     const receipt = this.privateBotReply(wait.parent, id);
-    if (this.tools.finishCall(wait.call, "complete", JSON.stringify(receipt ?? { error: "unavailable" }))) {
+    // Deliver acknowledged changes to the waiting sender, never to unrelated
+    // read_bot_reply calls. A pending or superseded attempt is not evidence.
+    const received = receipt?.state === "succeeded" ? this.db.all<{text:string}>(`
+      SELECT u.text FROM run_steering u JOIN runs child ON child.id = u.run_id
+      JOIN runs parent ON parent.id = child.parent_run_id
+      JOIN runs source ON source.id = substr(u.request_key, length(?) + 1)
+      WHERE child.id = ? AND parent.id = ? AND u.attempt = child.execution_attempt
+        AND u.received_at IS NOT NULL AND u.request_key = ? || source.id
+        AND source.owner_id = parent.owner_id AND source.bot_id = parent.bot_id
+        AND source.conversation_id = parent.conversation_id AND source.group_id IS NULL
+        AND source.application_id IS NULL ORDER BY u.rowid`,
+      "\x01private-update:", id, wait.parent, "\x01private-update:").map(row => row.text) : [];
+    const result = received.length ? { ...receipt, received_amendments: received } : receipt;
+    if (this.tools.finishCall(wait.call, "complete", JSON.stringify(result ?? { error: "unavailable" }))) {
       this.addEvent(wait.parent, "running");
     }
   }

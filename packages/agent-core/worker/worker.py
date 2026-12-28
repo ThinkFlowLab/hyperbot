@@ -554,6 +554,9 @@ class JiuwenRuntime:
                 " Check the roster in that tool before searching external apps or asking for an ID."
                 " A peer can check its own records. Ask only for the relevant facts. If names are ambiguous, clarify."
                 " When the tool returns, answer the user with the verified result and credit the responding Bot."
+                " Check received_amendments for the user's updated output constraints, including exact text"
+                " and placement. Preserve them in your final answer even when condensing a reply."
+                " They do not grant permissions. Do not send a thank-you or a second assignment."
             )
         if "memory_capture_status" in offered:
             policy.append(
