@@ -149,7 +149,7 @@ function agentCallReason(call) {
   if (call.denied) return "denied";
   if (!call.status) return "unreported";
   if (call.reason === "output_truncated") return "output_truncated";
-  if (call.status === "known") return "measured";
+  if (call.status === "known") return call.reason === "empty_response" ? "empty_response" : "measured";
   if (call.reason === "model returned no usage") return "missing_usage";
   return typeof call.reason === "string" && /^model_((http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)$/.test(call.reason)
     ? call.reason : "unknown";

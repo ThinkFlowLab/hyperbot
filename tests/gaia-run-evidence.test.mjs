@@ -64,7 +64,9 @@ test("failed-run evidence follows the last main call, excluding helpers and unre
   const add = db.prepare("INSERT INTO agent_model_calls VALUES (?, ?, ?, ?)");
   assert.equal(lastAgentCall(db, "a"), "no_call");
   for (const [usage, expected] of [[null, "unreported"], [{ status: "unknown", reason: "private" }, "unknown"],
-    [{ status: "unknown", reason: "model_http_429" }, "model_http_429"], [{ status: "known" }, "measured"]]) {
+    [{ status: "unknown", reason: "model_http_429" }, "model_http_429"], [{ status: "known" }, "measured"],
+    [{ status: "known", reason: "empty_response" }, "empty_response"],
+    [{ status: "known", reason: "empty_response private" }, "measured"]]) {
     add.run("a", "agent", 0, JSON.stringify(usage));
     add.run("a", "memory_capture", 1, null);
     add.run("b", "agent", 1, null);
@@ -415,4 +417,35 @@ test("unreadable batches across different URLs trigger the Worker source reminde
   const { evidence } = collectToolEvidence(db, { runId: run.id, state: "succeeded" });
   assert.deepEqual(evidence.webReads.fetch_webpage, { unavailable: 2, invalid_url: 2 });
   assert.equal(evidence.pageFailures.invalid_source, 2);
+});
+
+test("empty model turns preserve native recovery, measured usage and missing usage", { timeout: 40_000 }, async t => {
+  const directory = await testDirectory(t, "gaia-empty-");
+  const { profile, hostEnv } = await officialProfile(directory, officialNoComputer, false);
+  let stream = 0;
+  const model = await startFakeModel(t, (body, response) => {
+    if (body.stream) stream++;
+    const content = !body.stream || stream === 4 ? "Ready" : " ";
+    const usage = stream <= 4 ? { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } : undefined;
+    modelReply(response, body, { role: "assistant", content }, { id: randomUUID(), model: "fixture", usage });
+  });
+  const database = join(directory, "evidence.sqlite");
+  const { client } = await launchStack(t, { database, profile, model: { name: "fixture", url: model.url },
+    env: { server: { DEEPSEEK_API_KEY: "fixture", ...hostEnv } } });
+  const db = new DatabaseSync(database, { readOnly: true });
+  t.after(() => db.close());
+  for (const [calls, state, reason] of [[2, "failed", "empty_response"], [4, "succeeded", "measured"],
+    [6, "failed", "missing_usage"]]) {
+    const bot = await client.createBot("Analyst", "Return the result.");
+    const chat = await client.createConversation(bot.id);
+    const run = await client.sendMessage(chat.id, "Report readiness.", randomUUID());
+    const final = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(stream, calls);
+    assert.equal(final.state, state);
+    if (state === "succeeded") assert.equal(final.output, "Ready");
+    assert.equal(lastAgentCall(db, run.id), reason);
+    const usage = (await client.runUsage(run.id)).buckets.find(bucket => bucket.key === "agent");
+    assert.equal(usage.measuredCalls, calls === 6 ? 0 : 2);
+    assert.equal(usage.unknownCalls, calls === 6 ? 2 : 0);
+  }
 });

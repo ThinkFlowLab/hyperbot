@@ -60,6 +60,31 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(ctx.extra[visible], blocked)
             self.assertNotIn("private-fixture", str(ctx.extra["_hyperbot_stream"]))
 
+    async def test_empty_model_turn_is_diagnostic_only_and_excludes_tool_calls(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from persistent import CacheUsageRail
+
+        rail = object.__new__(CacheUsageRail)
+        rail.observe = False
+        rail.request = None
+        rail.host = SimpleNamespace(usage_details={})
+        rail.control = Mock()
+        for content, tools, finish, expected in [
+            (" ", [], "stop", "empty_response"), ("", [], "stop", "empty_response"),
+            ("", ["tool"], "tool_calls", None), ("answer", [], "stop", None),
+            ("", [], "length", "output_truncated"),
+        ]:
+            response = SimpleNamespace(content=content, tool_calls=tools, finish_reason=finish,
+                                       reasoning_content="private-fixture")
+            inputs = SimpleNamespace(response=response, messages=[], tools=[])
+            with patch("persistent.prefix_shape", return_value={}):
+                await rail.after_model_call(SimpleNamespace(inputs=inputs, extra={"_persistent_model_call_id": "id"}))
+            self.assertEqual(rail.host.usage_details["id"].get("reason"), expected)
+            self.assertNotIn("private-fixture", str(rail.host.usage_details))
+        rail.control.mark_fatal.assert_called_once()
+        self.assertEqual(str(rail.control.mark_fatal.call_args.args[0]), "output_truncated")
+
     async def test_reply_opening_allows_reasoning_but_never_streams_clipped_text(self):
         from types import SimpleNamespace
         from unittest.mock import Mock, AsyncMock

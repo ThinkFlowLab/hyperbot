@@ -22,7 +22,7 @@ ERROR_CODES = {"run_deadline", "run_cancelled", "waiting_user", "waiting_compute
                "unexpected_dispatch_count"}
 HARNESS_STAGES = {"open_chat", "sign_in", "wait_for_composer", "upload_attachment", "fill_message",
                   "dispatch_message", "wait_for_run"}
-LAST_CALL = re.compile(r"model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|no_call|denied|unreported|measured|missing_usage")
+LAST_CALL = re.compile(r"model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|empty_response|no_call|denied|unreported|measured|missing_usage")
 
 
 def prepare(directory):
