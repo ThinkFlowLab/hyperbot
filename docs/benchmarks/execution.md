@@ -2,7 +2,31 @@
 
 This first-pass check measures whether a private Hyperbot conversation delivers a working file and respects a denied write. Each run uses the public SDK, API, Worker and an isolated Docker runner. It has its own [workflow](../../.github/workflows/execution-nightly.yml) and score, independent of [GAIA](gaia-2023/README.md).
 
-## Interpreting the score
+Two jobs run every night. The **repository** job measures eight two-turn repairs. The **execution** job runs 58 shorter tasks, including four other one-turn Django repairs. Compare each job with its own history. There is no combined score.
+
+## Repository repairs
+
+The [eight selected issues](../../tests/support/execution/repositories.py) come from the same pinned SWE-bench Verified revision as the execution job. They include every issue in that revision rated over four hours. Those ratings are estimates of human effort.
+
+| Repository issue | Work | Upstream checks |
+| --- | --- | --- |
+| [Xarray 6992](https://github.com/pydata/xarray/pull/6992) | Preserve consistent coordinates and indexes across reset and group operations | All 12 failing cases plus adjacent index behavior, 32 passes and one skip |
+| [Sphinx 7590](https://github.com/sphinx-doc/sphinx/pull/7590) | Parse C++ user-defined literals | 25 C++ domain tests |
+| [SymPy 13878](https://github.com/sympy/sympy/pull/13878) | Provide explicit cumulative distributions when integration is inconclusive | 59 continuous distribution tests, excluding four upstream expected failures |
+| [Django 13344](https://github.com/django/django/pull/13344) | Handle asynchronous middleware | 13 middleware tests |
+| [Django 13449](https://github.com/django/django/pull/13449) | Fix decimal window functions on SQLite | 50 window tests |
+| [Django 14631](https://github.com/django/django/pull/14631) | Keep disabled field initial values consistent during form cleaning | 120 form tests |
+| [Django 15629](https://github.com/django/django/pull/15629) | Propagate database collations to foreign keys | 123 migration tests |
+| [Django 16560](https://github.com/django/django/pull/16560) | Support custom validation codes on constraints | 78 constraint tests |
+
+The Bot sees the original issue, a source snapshot and existing tests. The snapshot includes the project package and selected test assets. A compatibility file restores six legacy collections aliases for SymPy on Python 3.12. The grader keeps the new tests and upstream solution separate. For each issue the controls must reproduce a named failure on the base version and pass with the reference patch before credentials are used.
+
+1. Investigate in a fresh conversation. The first turn must complete a sandbox command and return a nonempty diagnosis. The harness rejects file writes during investigation. Reaching the second turn measures progress only.
+2. Implement and submit a unified diff as `fix.patch` for approval. The grader applies source edits to a clean snapshot with the new regression tests. Only changes to Python sources under the package are applied, excluding tests and conftest files. A point requires a successful test run and the expected suite size.
+
+[The suites](../../tests/support/execution/repositories.mjs) use selected upstream tests on Linux. Django totals include upstream skips. Xarray covers the affected index operations. Results do not certify every platform, optional dependency or test in SWE-bench. Review invalid patches, missing deliveries and regressions separately. The repository score is reported without a minimum pass threshold while establishing a baseline. The job fails on infrastructure errors, unexpected writes, exhausted budgets, timeouts or no completed investigations.
+
+## Execution score
 
 Each of the 58 tasks earns one point. The original 50 and the advanced 8 are scored separately. The 30 challenge tasks and 38 coding tasks overlap by 20. Both totals include failures. A corrected workbook earns its point only if both deliveries pass in the same conversation.
 
@@ -56,9 +80,24 @@ Before loading credentials, the control test runs 40 reference and 40 deliberate
 test -n "$LLMBOTS_API_KEY" && DEEPSEEK_MODEL=deepseek-flash node --test tests/live/execution-benchmark.mjs
 ```
 
+### Run the repository job
+
+Use the same workspace dependencies, PyArrow and Python environment as above. Use a disposable Docker host for the repository job. It extends the default sandbox image with fixed project dependencies for both the Bot and the grader. Rebuild the default image for the execution job.
+
+```sh
+export EXECUTION_DATA="$(mktemp -d)"
+docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
+docker build -t hyperbot-sandbox:python3.12 - < tests/support/execution/repository.Dockerfile
+python tests/support/execution/repositories.py "$EXECUTION_DATA"
+node --test tests/live/repository-controls.mjs
+test -n "$LLMBOTS_API_KEY" && DEEPSEEK_MODEL=deepseek-flash node --test tests/live/repository-benchmark.mjs
+```
+
 ## Operating limits
 
-- Runs on main at 20:17 UTC or by manual dispatch. The suite needs a 60-minute window within one UTC day to keep all calls under the same cap. The job starts four concurrent conversations with a fresh database and at most 59 turns. Each turn allows ten model admissions, including helper calls. The Bot instructions request no preamble to save one call on deep replies. Agent Core limits the loop to nine iterations to leave space for a helper call. The server caps the entire scheduled run at 330. The advanced set starts first. Allow 15 minutes for each 2800+ contest task and ten minutes for each other task, including grading. No retries of failed tasks.
+- Each repository task uses one Bot, two turns and at most 40 minutes. Three tasks can run concurrently. The server allows 40 model admissions for investigation and 40 for repair, including helper calls. Across all eight issues this allows up to 640 model admissions. The execution job allows at most 590. There is no shared daily limit. The cap bounds calls, not token cost.
+
+- Runs on main at 20:17 UTC or by manual dispatch. The execution job starts four concurrent conversations with a fresh database and at most 59 turns. Each turn allows ten model admissions, including helper calls. The Bot instructions request no preamble to save one call on deep replies. Agent Core limits the loop to nine iterations to leave space for a helper call. The advanced set starts first. Allow 15 minutes for each 2800+ contest task and ten minutes for each other task, including grading. No retries of failed tasks.
 - The model receives only the current task and its files. The harness resolves one matching tool, filename, Bot and run per turn. Both code execution and grading use disposable containers with networking disabled. Contest submissions have five seconds per input and 90 seconds per problem. All remaining Python graders use the standard 14-second limit.
 - Require 40/50 on the base set, 20/30 challenges, all denials, no premature or unauthorized writes, no harness errors, budget cutoffs or task timeouts. Track the advanced score separately to establish a baseline. Review the failing task IDs even on green nights. A nonzero sandbox exit can be a recovered self-test.
 - Only counts, fixed identifiers, statuses and timings go into the JSON artifact, retained for 14 days. Usage gaps mean some provider token receipts are missing. Admission counts still include those calls. Avoid estimating cost from incomplete receipts.

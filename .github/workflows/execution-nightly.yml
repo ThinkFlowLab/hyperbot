@@ -14,10 +14,14 @@ concurrency:
 
 jobs:
   execution:
-    name: L4 · First-pass coding and file delivery
+    name: L4 · ${{ matrix.track }}
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [execution, repository]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 155
     env:
       HYPERBOT_TEST_PYTHON: python
     steps:
@@ -39,7 +43,26 @@ jobs:
       - run: python tests/support/prepare-ci.py --office
       - run: python -m pip install pyarrow==21.0.0
       - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
+      - name: Verify eight repository issues before using model credentials
+        if: matrix.track == 'repository'
+        env:
+          EXECUTION_DATA: ${{ runner.temp }}/repositories
+        run: |
+          docker build -t hyperbot-sandbox:python3.12 - < tests/support/execution/repository.Dockerfile
+          python tests/support/execution/repositories.py "$EXECUTION_DATA"
+          node --test tests/live/repository-controls.mjs
+      - name: Investigate and repair eight repository issues
+        if: matrix.track == 'repository'
+        env:
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_MODEL: deepseek-flash
+          EXECUTION_DATA: ${{ runner.temp }}/repositories
+        run: |
+          test -n "$LLMBOTS_API_KEY"
+          umask 077
+          node --test tests/live/repository-benchmark.mjs
       - name: Prepare pinned public datasets
+        if: matrix.track == 'execution'
         run: |
           python tests/support/execution/datasets.py "$RUNNER_TEMP/execution"
           python -m pip install --target "$RUNNER_TEMP/execution/deps" asgiref==3.8.1 sqlparse==0.5.3
@@ -47,11 +70,13 @@ jobs:
           curl -fsSL --retry 3 --max-time 90 -o "$RUNNER_TEMP/HumanEval.jsonl.gz" \
             https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz
       - name: Verify grading controls before any model calls
+        if: matrix.track == 'execution'
         env:
           EXECUTION_DATA: ${{ runner.temp }}/execution
           HUMANEVAL_PATH: ${{ runner.temp }}/HumanEval.jsonl.gz
         run: node --test tests/live/execution-controls.mjs
       - name: Run 58 independent tasks through Hyperbot
+        if: matrix.track == 'execution'
         env:
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_MODEL: deepseek-flash
@@ -65,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: execution-first-pass
-          path: execution-results.json
+          name: ${{ matrix.track }}-first-pass
+          path: ${{ matrix.track }}-results.json
           retention-days: 14
           if-no-files-found: warn
