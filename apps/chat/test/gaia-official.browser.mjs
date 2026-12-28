@@ -15,7 +15,7 @@ import { maxUploadBytes } from "../../../packages/contracts/dist/index.js";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { start, stop } from "../../../tests/support/process.mjs";
-import { writeProfile } from "../../../tests/support/profiles.mjs";
+import { officialNoComputer, officialProfile } from "../../../tests/support/profiles.mjs";
 import { gaiaSettings } from "../../../tests/support/live-dependencies.mjs";
 import { createChatApp } from "../dist/server.js";
 
@@ -28,11 +28,15 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
   try {
     recording = await recordedContext(browser, entry.id);
     const page = await recording.context.newPage();
-    page.setDefaultTimeout(15_000);
+    // Match the live browser suite's readiness budget, including cold logins.
+    // Keep the model deadline independent and never replay a dispatch.
+    page.setDefaultTimeout(55_000);
     const conversation = await client.createConversation(botId);
     await page.goto(`${chatUrl}/#bot/${botId}/${conversation.id}`);
+    stage = "sign_in";
     await page.getByLabel("Access key").fill(accessKey);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    stage = "wait_for_composer";
     const composer = page.getByRole("textbox", { name: "Message" });
     await composer.waitFor();
     if (entry.file) {
@@ -45,13 +49,15 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
       await page.locator("#attachment-picker").setInputFiles(attachment);
       await page.getByRole("button", { name: /^Remove reference / }).waitFor();
     }
-    stage = "dispatch_message";
-    const dispatch = page.waitForResponse(response => response.request().method() === "POST"
-      && response.url().endsWith("/dispatch"));
+    stage = "fill_message";
     await composer.fill(entry.question + "\n\nReturn only the requested answer field, ready to paste verbatim. "
       + "Include an explanation or sources only if the question above explicitly requests them.");
-    await page.getByRole("button", { name: /^Send/ }).click();
-    const response = await dispatch;
+    stage = "dispatch_message";
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === "POST"
+        && response.url().endsWith(`/conversations/${conversation.id}/dispatch`)),
+      page.getByRole("button", { name: /^Send/ }).click(),
+    ]);
     if (!response.ok()) throw new Error(`dispatch_http_${response.status()}`);
     const { runs } = await response.json();
     assert.equal(runs.length, 1, "unexpected_dispatch_count");
@@ -142,22 +148,20 @@ test("official GAIA 2023 validation set through Hyperbot and Chromium", async (t
     if (worker) await stop(worker.child);
     await rm(directory, { recursive: true, force: true });
   });
-  const defaultExtension = "examples/gaia-validation-no-computer.mjs";
-  const extension = process.env.HYPERBOT_GAIA_OFFICIAL_EXTENSION || defaultExtension;
-  const noComputer = resolve(extension) === resolve(defaultExtension);
+  const extension = process.env.HYPERBOT_GAIA_OFFICIAL_EXTENSION || officialNoComputer;
+  const noComputer = resolve(extension) === resolve(officialNoComputer);
   const desktopProfile = resolve(extension) === resolve("examples/gaia-validation-tools.mjs");
   const fullTools = noComputer || desktopProfile;
   const desktopImage = noComputer ? "" : process.env.HYPERBOT_DESKTOP_IMAGE?.trim() || (desktopProfile ? "hyperbot-gaia-desktop:local" : "");
   const computer = Boolean(desktopImage);
-  const disabled = ["app-connections", "schedules", "webhooks", "group-chat"];
-  if (!computer) disabled.push("desktop-cua");
-  const profile = await writeProfile(directory, [resolve(extension)], disabled);
+  const { profile, disabled, hostEnv } = await officialProfile(directory, extension, computer);
   const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
   worker = await start(t, python, "packages/agent-core/worker/worker.py", {
     HYPERBOT_WORKER_PORT: "0", HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_MODEL: model.name,
     HYPERBOT_MODEL_URL: model.url.href, HYPERBOT_MODEL_KEY: model.key, HYPERBOT_MODEL_ACCEPTS_IMAGES: "1",
   }, "Hyperbot worker listening at ", { includeDiagnostics: false });
   host = await start(t, process.execPath, "apps/server/dist/main.js", {
+    ...hostEnv,
     DEEPSEEK_API_KEY: searchKey, HYPERBOT_PORT: "0", HYPERBOT_API_TOKEN: apiToken, HYPERBOT_WORKER_URL: worker.address,
     HYPERBOT_WORKER_TOKEN: workerToken, HYPERBOT_PROFILE: profile, HYPERBOT_DB: dbPath,
     HYPERBOT_MAX_ACTIVE_RUNS: String(concurrency), HYPERBOT_DESKTOP_IMAGE: desktopImage, HYPERBOT_COMPOSIO_API_KEY: "",
@@ -184,6 +188,7 @@ test("official GAIA 2023 validation set through Hyperbot and Chromium", async (t
   const enabledTools = ["web_search", ...["fetch_webpage", "sandbox_python", "sandbox_bash", "sandbox_python_file"].filter(name => available.has(name)),
     ...(computer ? desktopTools : [])];
   const config = { attempt: Number(attempt), profile: extension, desktop_image: desktopImage, enabled_tools: enabledTools,
+    disabled_features: disabled, sandbox_network: hostEnv.HYPERBOT_SANDBOX_NETWORK,
     model: model.name, model_url: model.url.href, concurrency, run_timeout_ms: deadlineMs || null };
   await promisify(execFile)(python, ["tests/support/gaia-provenance.py", root, attemptDir, JSON.stringify(config)]);
   await writeFile(join(attemptDir, "tool-grants.json"), JSON.stringify({ extension, desktopImage, enabledTools }, null, 2));

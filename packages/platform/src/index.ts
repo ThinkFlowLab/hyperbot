@@ -96,7 +96,7 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
     const provides = (service: PluginService<unknown>) =>
       [...plugins.values()].some((plugin) => plugin.provides?.some(({ id }) => id === service.id));
     if (features.enabled("local-tools")) {
-      const bundledTools = preset !== "minimal";
+      const bundledTools = preset !== "minimal" && features.enabled("bundled-tools");
       if (hasPackage("@hyperbot/sandbox")) {
         const { dockerPythonSandboxPlugin, hasDefaultSandboxImage, localBashToolsPlugin, sandboxRunnerService, sandboxToolsPlugin } =
           await import("@hyperbot/sandbox");

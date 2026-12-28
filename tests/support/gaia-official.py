@@ -20,6 +20,8 @@ ERROR_CODES = {"run_deadline", "run_cancelled", "waiting_user", "waiting_compute
                "continuation_unavailable", "worker_timeout", "worker_disconnected", "tool_outcome_unknown",
                "TimeoutError", "attachment_over_upload_limit", "invalid_attachment_path",
                "unexpected_dispatch_count"}
+HARNESS_STAGES = {"open_chat", "sign_in", "wait_for_composer", "upload_attachment", "fill_message",
+                  "dispatch_message", "wait_for_run"}
 LAST_CALL = re.compile(r"model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|no_call|denied|unreported|measured|missing_usage")
 
 
@@ -320,6 +322,7 @@ def score(directory, partial=False, attempt=1):
         raise ValueError("Question IDs and answer IDs do not match the official validation split")
     levels = {level: {"correct": 0, "total": total, "finished": 0} for level, total in LEVEL_COUNTS.items()}
     states, errors, tools = Counter(), Counter(), Counter()
+    harness_stages = Counter()
     failed_calls, unknown_on_success = Counter(), Counter()
     steps = StepDiagnostics()
     failed_at = []
@@ -350,6 +353,9 @@ def score(directory, partial=False, attempt=1):
             levels[level]["finished"] += 1
             states[state] += 1
             steps.observe(result)
+            if state == "harness_error":
+                stage = result.get("stage")
+                harness_stages[stage if isinstance(stage, str) and stage in HARNESS_STAGES else "unknown"] += 1
             if state != "succeeded":
                 error = result.get("error")
                 errors[error if error in ERROR_CODES else state] += 1
@@ -413,7 +419,7 @@ def score(directory, partial=False, attempt=1):
                "infrastructure": efficiency([row for row in rows if row["state"] in infrastructure]),
                "attempt": attempt, "total": len(questions), "finished": len(rows), "correct": correct, "levels": levels,
                "usage_gaps": Counter(row["usage_gap"] for row in scored if row["usage_gap"]),
-               "failure_timing": failure_timing(failed_at),
+               "failure_timing": failure_timing(failed_at), "harness_error_stages": harness_stages,
                "successful_run_unknown_agent_calls": unknown_on_success,
                "states": states, "errors": errors, "failed_run_last_agent_call": failed_calls, "completed_tools": tools,
                "web_read_outcomes": web_reads, "cases_with_web_read_telemetry": measured_read_cases,
