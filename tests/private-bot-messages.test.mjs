@@ -652,6 +652,10 @@ test("a second owner turn can amend an active private assignment only from its o
   assert.deepEqual(deliveries[0].amendment_outcomes,["Add a heading",change].map(text=>({text,status:"received"})));
   assert.ok(!("amendment_outcomes" in deliveries[1]));
   assert.equal(deliveries[0].original_assignment,"Prepare draft");
+  assert.equal(deliveries[0].input_precedence,"latest_received_change_per_field");
+  const fields = Object.keys(deliveries[0]);
+  assert.ok(fields.indexOf("original_assignment") < fields.indexOf("received_amendments"));
+  assert.ok(!("input_precedence" in deliveries[1]));
   assert.equal(deliveries[0].verification,"required");
   assert.equal(deliveries[0].next,"deliver_reply");
   assert.ok(!("original_assignment" in deliveries[1]));
@@ -897,6 +901,7 @@ test("late private update cannot turn an old reply into proof of revision", {tim
   assert.deepEqual(result.amendment_outcomes,[{text:"Use the new version",status:"not_received"}]);
   assert.deepEqual(result.received_amendments,[]);
   assert.equal(result.next,"report_unconfirmed");
+  assert.ok(!("input_precedence" in result));
   assert.equal(store.hasAmendedPrivateDelivery(original.id),true);
   const read=await done(await send("read"));
   assert.equal(read.receipt,result.receipt);

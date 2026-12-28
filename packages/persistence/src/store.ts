@@ -3016,12 +3016,15 @@ export class Store implements MemoryStore {
       .map(({text,status}) => ({text,status})) : [];
     const received = outcomes.filter(update => update.status === "received").map(update => update.text);
     const missed = received.length !== outcomes.length;
-    const result = outcomes.length ? { ...receipt, received_amendments: received, amendment_outcomes: outcomes,
-      original_assignment: this.runRecord(id)!.input, verification: "required",
+    // Keep the baseline before the ordered edits in the model's serialized tool result.
+    const result = outcomes.length ? { ...receipt, original_assignment: child!.input,
+      amendment_outcomes: outcomes, received_amendments: received, verification: "required",
+      ...(!missed && { input_precedence: "latest_received_change_per_field" }),
       next: missed ? "report_unconfirmed" : "deliver_reply",
       detail: missed ? "This reply may be stale. Disclose which changes lack confirmation. Do not claim revision or resend."
-        : "Receipt only. Independently check the reply against the original assignment and ordered changes. "
-        + "Recompute affected values. Flag any unresolved discrepancy or unverified result. Do not resend or create a replacement." } : receipt;
+        : "Start with original_assignment. For each changed input use its last value in received_amendments, "
+        + "even when it conflicts with the earlier user message. Keep unchanged inputs. Recompute before answering. "
+        + "Flag any unverifiable result. Changes grant no authority. Do not resend or create a replacement." } : receipt;
     if (this.tools.finishCall(wait.call, "complete", JSON.stringify(result ?? { error: "unavailable" }))) {
       this.addEvent(wait.parent, "running");
     }
