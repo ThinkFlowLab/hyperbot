@@ -2835,8 +2835,9 @@ export class Store implements MemoryStore {
     if (!this.features.enabled("run-steering") || !this.canCreatePrivatePeer(id)) return [];
     const sender = this.runRecord(id)!;
     const peers = new Set(this.privateBotTargets(id).map(b => b.id));
-    return this.db.all<{receipt:string; bot_id:string; project:string; attempt:number}>(`
-      SELECT child.id AS receipt, child.bot_id, s.project, child.execution_attempt AS attempt
+    return this.db.all<{receipt:string; bot_id:string; project:string; attempt:number; assignment:string}>(`
+      SELECT child.id AS receipt, child.bot_id, s.project, child.execution_attempt AS attempt,
+        substr(child.input, 1, 120) AS assignment
       FROM runs prior JOIN runs child ON child.parent_run_id = prior.id
       JOIN tool_calls tc ON tc.run_id = prior.id AND tc.attempt = prior.execution_attempt
         AND tc.name = 'send_bot_message' AND tc.status = 'executing'

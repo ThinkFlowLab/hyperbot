@@ -588,6 +588,8 @@ test("a second owner turn can amend an active private assignment only from its o
   const started=Promise.withResolvers(), hold=Promise.withResolvers();
   const change = "Use revision "+randomUUID();
   const amendmentHints=[];
+  const projectHints=[];
+  const brief="Prepare draft "+randomUUID()+" ".repeat(160)+"private tail";
   const deliveryTools=[];
   const conflicts=[];
   const deliveries=[];
@@ -622,7 +624,12 @@ test("a second owner turn can amend an active private assignment only from its o
       return reply(result.reply ?? result.status ?? "failed");
     }
     const update = body.tools?.find(t=>t.function.name==="amend_bot_task");
-    if (update) amendmentHints.push(system.includes(update.function.parameters.properties.receipt.enum[0]));
+    if (update) {
+      const field = update.function.parameters.properties.receipt;
+      amendmentHints.push(system.includes(field.enum[0]));
+      projectHints.push([field.description.includes(brief.slice(0,40)),field.description.includes("private tail"),
+        system.includes(brief.slice(0,40)),system.includes("execution header")]);
+    }
     if (last.content.includes("Read result again")) return call("read_bot_reply",{project:"draft"});
     if (users.includes("Check visibility")) return reply(update || system.includes("amend_bot_task") ? "unexpected" : "absent");
     if (last.content.includes("Duplicate draft")) {
@@ -634,7 +641,7 @@ test("a second owner turn can amend an active private assignment only from its o
       const params=update.function.parameters.properties;
       return call("amend_bot_task",{receipt:params.receipt.enum[0],instruction:change});
     }
-    return call("send_bot_message",{bot_id:peer.id,project:"draft",message:"Prepare draft",artifact_ids:[]});
+    return call("send_bot_message",{bot_id:peer.id,project:"draft",message:brief,artifact_ids:[]});
   });
   const {client}=await launchStack(t,{model:{name:"peer",url:model.url},database,profile:"personal",
     env:{server:{HYPERBOT_PRIVATE_SPECIALISTS:"1"}}});
@@ -658,6 +665,7 @@ test("a second owner turn can amend an active private assignment only from its o
   } finally { hold.resolve(); }
   assert.equal((await done(first)).output,"New draft");
   assert.deepEqual(amendmentHints,[true,true]);
+  assert.deepEqual(projectHints,Array(2).fill([true,false,false,true]));
   assert.deepEqual(deliveries.map(r=>r.received_amendments),[["Add a heading",change]]);
   assert.equal(observed.filter(s=>s.includes(change)).length,1);
   assert.equal(observed.find(s=>s.includes(change)).split("Add a heading").length,2);
@@ -672,7 +680,7 @@ test("a second owner turn can amend an active private assignment only from its o
   assert.deepEqual(deliveryTools,[false,true]);
   assert.deepEqual(deliveries[0].amendment_outcomes,["Add a heading",change].map(text=>({text,status:"received"})));
   assert.ok(!("amendment_outcomes" in deliveries[1]));
-  assert.equal(deliveries[0].original_assignment,"Prepare draft");
+  assert.equal(deliveries[0].original_assignment,brief);
   assert.equal(deliveries[0].verification,"required");
   assert.equal(deliveries[0].next,"deliver_reply");
   assert.ok(!("original_assignment" in deliveries[1]));
