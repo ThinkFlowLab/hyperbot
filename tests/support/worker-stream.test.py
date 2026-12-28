@@ -241,6 +241,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(updates), 1)
                 self.assertIn(rail.marker("change"), updates[0])
                 self.assertEqual("only the revised result" in updates[0], group)
+                self.assertEqual("Recompute dependent values" in updates[0], not group)
                 self.assertTrue(updates[0].endswith("Replace the topic."))
 
     def test_authenticated_steering_preserves_original_and_only_drops_an_unpublished_draft(self):

@@ -151,6 +151,12 @@ class HostSteeringRail(DeepAgentRail):
                             "completely. Do not combine versions, quote the draft or explain the correction. "
                             "Retain only requirements that still apply."
                         )
+                    else:
+                        update += (
+                            " Apply changes in order. Preserve unaffected requirements unless the task was replaced."
+                            " Discard obsolete draft results. Recompute dependent values from the updated inputs."
+                            " Check independently with available tools or flag unverified results."
+                        )
                     ctx.push_steering(f"{update}\n{entry['text']}")
 
     async def before_invoke(self, ctx):
