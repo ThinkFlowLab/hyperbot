@@ -795,7 +795,7 @@ test("late private update cannot turn an old reply into proof of revision", {tim
   const child=store.createBot("Writer","Draft");
   const token=randomUUID();
   const hold=Promise.withResolvers(),started=Promise.withResolvers();
-  let handle;
+  let handle, source, submitted, latest;
   const api=createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
     runtime:{
       async execute({runId,input,bot,tools}) {
@@ -805,13 +805,22 @@ test("late private update cannot turn an old reply into proof of revision", {tim
           return {protocol:1,runId,output:"Old version"};
         }
         if (input==="update") {
+          source=runId;
           handle=tools.find(t=>t.name==="amend_bot_task").parameters.properties.receipt.enum[0];
           return tool(runId,"amend_bot_task",{receipt:handle,instruction:"Use the new version"});
         }
         if (input==="read") return tool(runId,"read_bot_reply",{project:"draft"});
         return tool(runId,"send_bot_message",{bot_id:child.id,project:"draft",message:"Draft",artifact_ids:[]});
       },
-      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+      async resume(runId,step,[response]) {
+        if (runId === source && step === "amend_bot_task") {
+          submitted = JSON.parse(response.content);
+          hold.resolve();
+          return tool(runId,"read_bot_reply",{receipt:handle});
+        }
+        if (runId === source) latest = store.privateBotReply(source,undefined,"draft");
+        return {protocol:1,runId,output:response.content};
+      }
     }});
   t.after(async()=>{hold.resolve();await api.close();});
   const client=new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}), token);
@@ -820,8 +829,13 @@ test("late private update cannot turn an old reply into proof of revision", {tim
   const done=async r=>JSON.parse((await client.waitForRun(r.id,undefined,AbortSignal.timeout(6000))).output);
   const original=await send("first");
   await started.promise;
-  assert.equal((await done(await send("update"))).status,"pending");
-  hold.resolve();
+  const revision = await done(await send("update"));
+  assert.equal(revision.next, "await_original_delivery");
+  assert.ok(!("reply" in revision));
+  assert.ok(!("original_assignment" in revision));
+  assert.equal(submitted.status,"pending");
+  assert.equal(latest.next,"await_original_delivery");
+  assert.ok(!("reply" in latest));
   const result=await done(original);
   assert.equal(result.receipt,handle.split(":")[0]);
   assert.equal(result.reply,"Old version");
@@ -831,6 +845,7 @@ test("late private update cannot turn an old reply into proof of revision", {tim
   assert.equal(store.hasAmendedPrivateDelivery(original.id),true);
   const read=await done(await send("read"));
   assert.equal(read.receipt,result.receipt);
+  assert.equal(read.reply,"Old version");
   assert.ok(!("amendment_outcomes" in read));
 });
 

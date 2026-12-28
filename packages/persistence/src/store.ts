@@ -2786,6 +2786,14 @@ export class Store implements MemoryStore {
     if (!record || !peers.some(b => b.id === record.bot)) return;
     const child = this.runRecord(record.id);
     if (!child?.conversationId || !this.authorized(child)) return;
+    // A turn that submitted an edit has no independent verification context.
+    // The original coordinator alone can reconcile the draft with that edit.
+    if (child.state === "succeeded" && this.db.get(
+      "SELECT 1 FROM run_steering WHERE run_id = ? AND request_key = ?", record.id, "\x01private-update:" + id)) {
+      return { receipt: record.id, bot_id: record.bot, project: record.project, state: child.state,
+        next: "await_original_delivery",
+        detail: "Only acknowledge submission. The original task handles verification and delivery. Do not report a result or poll." };
+    }
     return { receipt: record.id, bot_id: record.bot, project: record.project, state: this.getRun(record.id)!.state,
       ...(child.state === "succeeded" && { reply: child.output }) };
   }
