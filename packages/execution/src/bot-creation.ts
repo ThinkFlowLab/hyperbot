@@ -41,7 +41,8 @@ export function canProposeBot(store: RuntimeStore, scope?: ToolScope): boolean {
     && !store.specialist(scope.runId)
     && store.access.isHuman(scope.userId)
     && store.ownsBot(scope.botId, scope.userId)
-    && store.access.canUse(scope, "bots");
+    && store.access.canUse(scope, "bots")
+    && !store.hasAmendedPrivateDelivery?.(scope.runId);
 }
 
 export class BotCreationTools implements ScopedToolProvider {

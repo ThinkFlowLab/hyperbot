@@ -2763,6 +2763,15 @@ export class Store implements MemoryStore {
       ...(child.state === "succeeded" && { reply: child.output }) };
   }
 
+  hasAmendedPrivateDelivery(id: string) {
+    // Only the current attempt's originating send can carry acknowledged revisions.
+    return !!this.db.get(`SELECT 1 FROM tool_calls tc JOIN runs r ON r.id = tc.run_id
+      WHERE r.id = ? AND tc.attempt = r.execution_attempt AND tc.status = 'complete'
+        AND tc.name = 'send_bot_message' AND tc.binding = 'peer:send'
+        AND CASE WHEN json_valid(tc.content) THEN json_extract(tc.content, '$.state') = 'succeeded'
+          AND json_array_length(tc.content, '$.received_amendments') > 0 END LIMIT 1`, id);
+  }
+
   activePrivateAssignments(id: string) {
     if (!this.features.enabled("run-steering") || !this.canCreatePrivatePeer(id)) return [];
     const sender = this.runRecord(id)!;
@@ -2896,7 +2905,8 @@ export class Store implements MemoryStore {
         AND source.conversation_id = parent.conversation_id AND source.group_id IS NULL
         AND source.application_id IS NULL ORDER BY u.rowid`,
       "\x01private-update:", id, wait.parent, "\x01private-update:").map(row => row.text) : [];
-    const result = received.length ? { ...receipt, received_amendments: received } : receipt;
+    const result = received.length ? { ...receipt, received_amendments: received,
+      next: "deliver_reply", detail: "The original recipient has finished. Answer with the revised result. Do not resend or create a replacement." } : receipt;
     if (this.tools.finishCall(wait.call, "complete", JSON.stringify(result ?? { error: "unavailable" }))) {
       this.addEvent(wait.parent, "running");
     }

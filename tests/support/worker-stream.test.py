@@ -879,7 +879,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_send_consumed_by_host_receipt_for_this_run_only(self):
         from types import SimpleNamespace
         from persistent import HostToolGate, ConfirmPayload, ToolMessage
-        names = ["send_bot_message", "ask_user", "read_bot_reply"]
+        names = ["send_bot_message", "ask_user", "read_bot_reply", "propose_bot"]
         tools = [SimpleNamespace(name=name) for name in names]
         payload = '{"receipt":"sent","state":"succeeded","reply":"ok"}'
 
@@ -900,6 +900,22 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await offered("r", [receipt, later]), expected)
             self.assertEqual(await offered("next", [receipt]), tools)
             self.assertEqual(await offered("r", [later]), tools)
+
+        for content, changed in [
+            ('{"state":"succeeded","received_amendments":["new price"]}', True),
+            ('{"state":"failed","received_amendments":["new price"]}', False),
+            ('{"state":"succeeded","received_amendments":[]}', False),
+            ('{"state":"succeeded","reply":"propose_bot"}', False),
+            ("truncated", False),
+        ]:
+            result = SimpleNamespace(ok=True, content=content, imageRef=None)
+            gate = HostToolGate(names, {"a": result}, SimpleNamespace(run_id="r"), False, [])
+            resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name=names[0]),
+                                                    ConfirmPayload(approved=True))
+            receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
+            self.assertEqual(await offered("r", [receipt]), tools[1:3] if changed else tools[1:])
+            self.assertEqual(await offered("next", [receipt]), tools)
+            self.assertEqual(await offered("r", [ToolMessage(tool_call_id="b", content=content)]), tools)
 
     async def test_public_discussion_suppresses_only_the_silent_transfer_tool(self):
         from types import SimpleNamespace
