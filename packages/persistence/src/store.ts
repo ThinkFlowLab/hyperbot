@@ -2846,7 +2846,9 @@ export class Store implements MemoryStore {
           status = typeof result === "string" ? result : result.receipt.status;
         }
       }
-      if (!this.tools.finishCall(callId,"complete",JSON.stringify({status}))) throw Error("Amendment closed");
+      const response = status === "pending" ? { status, next: "acknowledge_submission",
+        detail: "Only confirm submission. Do not claim the task is waiting, applied or complete. The original turn handles delivery." } : { status };
+      if (!this.tools.finishCall(callId,"complete",JSON.stringify(response))) throw Error("Amendment closed");
     });
   }
 
