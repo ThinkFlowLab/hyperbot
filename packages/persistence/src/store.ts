@@ -36,7 +36,7 @@ import { openForSteering, RunSteeringStore } from "./run-steering.js";
 import { ModelUsageStore } from "./model-usage.js";
 import { TrajectoryStore } from "./trajectory.js";
 import { WorkspaceStore } from "./workspaces.js";
-import { isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResolution, type Artifact, type ArtifactReference, type AutomationLatestResult, type AutomationSource,
+import { defaultBotInstructions, isTerminal, type ActionInboxEvent, type ActionRequest, type ActionResolution, type Artifact, type ArtifactReference, type AutomationLatestResult, type AutomationSource,
   type AutomationDelivery, type Bot, type BotEdit, type ContextSource, type ContextStrategy, type Conversation, type ConversationPage, type ConversationRunSnapshot,
   type AuxiliaryModels, type BotModel, type Delegation, type ExecutionEvent, type HarnessPhase, type ExecutionRequest, type HostExecution, type HostExecutionRequest,
   type HostToolResolution, type HostToolWait,
@@ -2840,8 +2840,19 @@ export class Store implements MemoryStore {
       const project = roleKey(message.project ?? "");
       if (!project || project.length > 100 || /[\x00-\x1f]/u.test(project)) throw new Error("Invalid project");
       if (message.role && message.botId !== "new") throw new Error("Specify a role only for a new recipient");
-      const target = message.botId === "new" ? this.createPrivatePeer(sender, message)
-        : this.privateBotTargets(root.id).find(b => b.id === message.botId);
+      const fresh = message.botId === "new";
+      const recipient = fresh ? undefined : this.privateBotTargets(root.id).find(b => b.id === message.botId);
+      let target = fresh ? this.createPrivatePeer(sender, message) : recipient;
+      if (!fresh && message.independent) {
+        // Only role metadata already visible to this coordinator may be reused.
+        // Do not copy the original Bot's system prompt, sessions or grants.
+        if (!recipient?.description || !recipient.capabilities || !this.canCreatePrivatePeer(root.id))
+          return finish({error:"role_unavailable",detail:"Define a fresh role with bot_id=new for an independent assignment."});
+        target = this.createPrivatePeer(sender, { ...message, botId:"new", role: {
+          name:recipient.name, description:recipient.description, instructions:defaultBotInstructions,
+          capabilities:recipient.capabilities, required_tools:[],
+        } });
+      }
       if (!target) throw new Error("Message unavailable");
       // A second send to the same live assignment would queue behind the work it
       // is meant to change. Require an explicit amendment, never reinterpret text.
