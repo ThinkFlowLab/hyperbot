@@ -598,6 +598,7 @@ test("a second owner turn can amend an active private assignment only from its o
   const brief="Prepare draft "+randomUUID()+" ".repeat(160)+"private tail";
   const deliveryTools=[];
   const conflicts=[];
+  const acknowledgments=[];
   const deliveries=[];
   const observed = [];
   t.after(()=>hold.resolve());
@@ -617,8 +618,11 @@ test("a second owner turn can amend an active private assignment only from its o
       return reply("Original draft");
     }
     const last=body.messages.at(-1);
-    if (last.role==="tool") {
-      const result=JSON.parse(last.content);
+    const closing = last.role==="user" && last.content.startsWith("Hyperbot receipt:");
+    const evidence = closing ? body.messages.at(-2) : last;
+    if (evidence.role==="tool") {
+      const result=JSON.parse(evidence.content);
+      if (closing) acknowledgments.push([result.status, result.next, body.tools?.length ?? 0]);
       if (result.reply) {
         deliveries.push(result);
         deliveryTools.push(body.tools?.some(t=>t.function.name==="propose_bot") ?? false);
@@ -670,6 +674,7 @@ test("a second owner turn can amend an active private assignment only from its o
     assert.equal((await send(chat,"Change the draft",key)).id,update.id);
   } finally { hold.resolve(); }
   assert.equal((await done(first)).output,"New draft");
+  assert.deepEqual(acknowledgments,Array(2).fill(["pending","acknowledge_submission",0]));
   assert.deepEqual(amendmentHints,[true,true]);
   assert.deepEqual(projectHints,Array(2).fill([true,false,false,true]));
   assert.deepEqual(deliveries.map(r=>r.received_amendments),[["Add a heading",change]]);

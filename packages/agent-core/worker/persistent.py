@@ -79,6 +79,7 @@ class PersistentControl:
 PEER_SEND_RUN = "hyperbot_peer_send_run"
 AMENDED_DELIVERY = "hyperbot_amended_delivery"
 PENDING_EDIT = "hyperbot_pending_edit"
+SUBMISSION_ACK = "hyperbot_submission_ack"
 
 
 class HostToolGate(BaseInterruptRail):
@@ -103,15 +104,26 @@ class HostToolGate(BaseInterruptRail):
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
         # The host accepts only one private send per run. Keep the original
         # checkpoint contract, but stop offering the spent action to the model.
-        if ctx.inputs.tools and any(t.name in ("send_bot_message", "propose_bot", "read_bot_reply") for t in ctx.inputs.tools):
+        if ctx.inputs.tools and getattr(ctx.inputs, "messages", None):
             for message in ctx.inputs.messages:
                 if isinstance(message, ToolMessage) and message.metadata.get(PEER_SEND_RUN) == self.window.run_id:
+                    if message.metadata.get(PENDING_EDIT):
+                        # Only the original sender verifies and delivers the result. A
+                        # resumed edit may see a window containing just computation tools.
+                        ctx.inputs.tools = []
+                        if not any(isinstance(m, UserMessage) and
+                                   m.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) == SUBMISSION_ACK
+                                   for m in ctx.inputs.messages):
+                            await ctx.context.add_messages(UserMessage(
+                                content="Hyperbot receipt: the change was submitted. Reply in the user's language"
+                                        " in one short sentence confirming submission only. End the turn here."
+                                        " No tools, simulated calls, identifiers, calculations or execution status."
+                                        " The original turn will handle the result.",
+                                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: SUBMISSION_ACK}))
+                        return
                     spent = {"send_bot_message"}
                     if message.metadata.get(AMENDED_DELIVERY):
                         spent.add("propose_bot")
-                    if message.metadata.get(PENDING_EDIT):
-                        # A joining read can outlive delivery and turn the acknowledgment into stale status.
-                        spent.add("read_bot_reply")
                     ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
         if self.read_names and ctx.inputs.messages:
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
