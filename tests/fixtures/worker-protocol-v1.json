@@ -163,6 +163,12 @@
           "name": "report.bin",
           "mediaType": "application/octet-stream",
           "size": 97
+        },
+        {
+          "id": "cccccccc-bbbb-4ccc-addd-eeeeeeeeeeee",
+          "name": "diagram.svg",
+          "mediaType": "image/svg+xml",
+          "size": 105
         }
       ],
       "tools": [

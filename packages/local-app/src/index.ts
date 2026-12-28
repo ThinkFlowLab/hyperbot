@@ -5,7 +5,7 @@ import { brotliDecompress, gunzip, gzip } from "node:zlib";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { ActionSubmission, ComputerInput, ComputerTakeoverTarget, MemberKind } from "@hyperbot/contracts";
-import { maxUploadBytes } from "@hyperbot/contracts";
+import { maxUploadBytes, svgPreviewPolicy } from "@hyperbot/contracts";
 import { HyperbotClient, HyperbotHttpError } from "@hyperbot/sdk";
 
 type LocalAppAccount = { credential: string; accessKey: string };
@@ -420,7 +420,11 @@ async function withDesktopRequest<T>(session: AbortSignal, reply: FastifyReply, 
 }
 
 export async function bytes(reply: FastifyReply, response: Response) {
-  reply.type(response.headers.get("content-type") ?? "application/octet-stream");
+  const type = response.headers.get("content-type") ?? "application/octet-stream";
+  reply.type(type);
+  if (type.split(";")[0]?.trim().toLowerCase() === "image/svg+xml") {
+    reply.header("Content-Security-Policy", svgPreviewPolicy).header("X-Content-Type-Options", "nosniff");
+  }
   const disposition = response.headers.get("content-disposition");
   if (disposition) reply.header("Content-Disposition", disposition);
   return reply.send(Buffer.from(await response.arrayBuffer()));

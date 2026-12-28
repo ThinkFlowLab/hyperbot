@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { writeProfile } from "./support/profiles.mjs";
 import { maxUploadBytes } from "../packages/contracts/dist/index.js";
+import { uploadMediaType } from "../packages/persistence/dist/artifact-media.js";
 import { AttachmentTools } from "../packages/execution/dist/task-materials.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { modelReply, startFakeModel } from "./support/openai.mjs";
@@ -15,6 +16,21 @@ import { rgbPng } from "./support/png.mjs";
 import { launchStack, stop } from "./support/process.mjs";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKz0AAAAASUVORK5CYII=";
+
+const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>示例</text></svg>';
+
+test("only well-formed UTF-8 SVG documents qualify for an SVG preview", () => {
+  assert.equal(uploadMediaType("plot.SVG", Buffer.from('<?xml version="1.0" encoding="UTF-8"?>' + svg)), "image/svg+xml");
+  assert.equal(uploadMediaType("plot.xml", Buffer.from(svg)), "text/plain");
+  const atLimit = svg + " ".repeat(1024 * 1024 - Buffer.byteLength(svg));
+  assert.equal(uploadMediaType("plot.svg", Buffer.from(atLimit)), "image/svg+xml");
+  const nested = svg.replace("<text>示例</text>", "<g>".repeat(128) + "</g>".repeat(128));
+  for (const data of [atLimit + " ", nested, "<html>" + svg + "</html>", "<svg/>", svg + svg, svg.slice(0, -6),
+    '<!DOCTYPE svg>' + svg, '<?xml-stylesheet href="other.css"?>' + svg,
+    '<?xml version="1.0" encoding="iso-8859-1"?>' + svg, Buffer.concat([Buffer.from(svg), Buffer.from([255])])]) {
+    assert.equal(uploadMediaType("plot.svg", Buffer.from(data)), "application/octet-stream");
+  }
+});
 
 test("uploaded text, images and plugin-read files reach Agent Core with attachment authorization", { timeout: 45_000 }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "hyperbot-attachment-reader-"));
@@ -69,6 +85,20 @@ test("uploaded text, images and plugin-read files reach Agent Core with attachme
   await assert.rejects(admin.uploadArtifact("changed.png", photo, "image"), { status: 409 });
   await assert.rejects(guest.artifactImage(image.id), { status: 404 });
   assert.deepEqual(Buffer.from(await (await admin.artifactImage(image.id)).arrayBuffer()), Buffer.from(png, "base64"));
+  const diagram = await admin.uploadArtifact("plot.svg", new Blob([svg]), "plot");
+  assert.equal(diagram.mediaType, "image/svg+xml");
+  await assert.rejects(guest.artifactImage(diagram.id), { status: 404 });
+  await assert.rejects(admin.previewArtifact(diagram.id), { status: 415 });
+  const inline = await admin.artifactImage(diagram.id);
+  assert.match(inline.headers.get("content-type"), /^image\/svg\+xml/);
+  assert.match(inline.headers.get("content-security-policy"), /^sandbox; default-src 'none'; style-src 'unsafe-inline'/);
+  assert.equal(inline.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(await inline.text(), svg);
+  const original = await admin.downloadArtifact(diagram.id);
+  assert.match(original.headers.get("content-disposition"), /^attachment/);
+  assert.equal(await original.text(), svg);
+  const invalid = await admin.uploadArtifact("invalid.svg", new Blob(["<html/>"]), "invalid");
+  await assert.rejects(admin.artifactImage(invalid.id), { status: 415 });
   note = await admin.uploadArtifact("notes.md", new Blob(["Attachment contents for the model."]), "note");
   file = await admin.uploadArtifact("document.sample", new Blob(["Document page|Second page"]), "document");
   detached = await admin.uploadArtifact("detached.sample", new Blob(["Unattached secret|Other data"]), "detached");

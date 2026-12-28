@@ -13,7 +13,7 @@ function directory(t) {
   return dir;
 }
 
-test("fresh and v0.0.1 databases converge and reopening v97 leaves the schema unchanged", t => {
+test("fresh and v0.0.1 databases converge and reopening v98 leaves the schema unchanged", t => {
   const dir = directory(t);
   const path = join(dir, "upgrade.sqlite");
   seedReleaseDatabase(path);
@@ -21,17 +21,22 @@ test("fresh and v0.0.1 databases converge and reopening v97 leaves the schema un
   old.exec(`INSERT INTO tool_calls (id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, attempt)
     VALUES ('legacy', 'legacy-run', 'pause', 'approval', 'call', 'write_once', '1', '{}', 'complete', 0);
     INSERT INTO action_requests(id, kind, status, expires_at) VALUES ('legacy', 'approval', 'approved', 1);
-    INSERT INTO tool_result_images VALUES ('legacy', 'hash', 'preview');`);
+    INSERT INTO tool_result_images VALUES ('legacy', 'hash', 'preview');
+    INSERT INTO artifacts(rowid, id, run_id, name, media_type, size, created_at)
+      VALUES (7, 'prior', 'legacy-run', 'prior.svg', 'application/octet-stream', 42, '2026-01-01');
+    INSERT INTO artifact_digests VALUES ('prior', 'saved-digest');`);
   old.close();
   function open(filename) {
     new Store(filename).close();
     const db = new DatabaseSync(filename, { readOnly: true });
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 97);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 98);
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
       if (filename === path) assert.equal(db.prepare("SELECT rowid FROM chat_fts WHERE chat_fts MATCH 'hello'").get().rowid, 1);
       if (filename === path) assert.equal(db.prepare(`SELECT data FROM tool_result_images i
         JOIN action_requests a ON i.call_id = a.id WHERE a.status = 'approved'`).get().data, "preview");
+      if (filename === path) assert.equal(db.prepare(`SELECT sha256 FROM artifacts a JOIN artifact_digests d
+        ON a.id = d.artifact_id WHERE a.rowid = 7 AND a.media_type = 'application/octet-stream'`).get().sha256, "saved-digest");
       return { schema: db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name").all(),
         revision: db.prepare("PRAGMA schema_version").get().schema_version };
     } finally { db.close(); }
@@ -43,7 +48,7 @@ test("fresh and v0.0.1 databases converge and reopening v97 leaves the schema un
 
 test("unsupported SQLite versions fail before migration", t => {
   const path = join(directory(t), "unsupported.sqlite");
-  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 98]) {
+  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 99]) {
     const db = new DatabaseSync(path);
     db.exec(`PRAGMA user_version = ${version}`);
     db.close();

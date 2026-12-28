@@ -248,13 +248,22 @@ test("the chat composer uploads files and shows images in the sent message", { t
   await (await choose).setFiles([
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Review this note.") },
     { name: "sample.png", mimeType: "image/png", buffer: samplePng },
+    { name: "diagram.svg", mimeType: "image/svg+xml", buffer: Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="70" height="40"><rect width="20" height="20"/></svg>') },
   ]);
-  await page.getByRole("button", { name: "Remove reference sample.png" }).waitFor();
+  await page.getByRole("button", { name: "Remove reference diagram.svg" }).waitFor();
   await page.getByRole("button", { name: "Send", exact: false }).click();
   await page.getByText("Received the files.", { exact: true }).waitFor();
   const thumbnail = page.getByRole("img", { name: "sample.png" });
   await thumbnail.waitFor();
   await thumbnail.evaluate((img) => img.decode());
+  const diagram = page.getByRole("img", { name: "diagram.svg" });
+  await diagram.waitFor();
+  assert.equal(await diagram.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 70);
+  const imageResponse = await page.request.get(await diagram.evaluate(img => img.src));
+  assert.match(imageResponse.headers()["content-security-policy"], /^sandbox; default-src 'none'; style-src 'unsafe-inline'/);
+  assert.equal(imageResponse.headers()["x-content-type-options"], "nosniff");
+  assert.equal(await diagram.locator("xpath=ancestor::a").count(), 0);
   const previewPath = "**/api/artifacts/*/preview";
   const marker = "private upstream fixture text";
   await page.route(previewPath, (route) =>
@@ -273,7 +282,7 @@ test("the chat composer uploads files and shows images in the sent message", { t
   const [bot] = await admin.listBots();
   const [conversation] = await admin.listConversations(bot.id);
   const [userMessage] = await admin.conversationMessages(conversation.id);
-  assert.deepEqual(new Set(userMessage.artifacts.map(({ name }) => name)), new Set(["sample.png", "notes.txt"]));
+  assert.deepEqual(new Set(userMessage.artifacts.map(({ name }) => name)), new Set(["sample.png", "notes.txt", "diagram.svg"]));
 });
 
 test("group files follow the matching Bot reply after an intervening message and reload", { timeout: 30_000 }, async t => {

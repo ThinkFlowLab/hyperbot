@@ -493,3 +493,28 @@ export function migratePrivateReplyWaits(db: Sqlite): void {
     PRAGMA user_version = 97;
   `));
 }
+
+// Extend the media type CHECK without changing stored receipts or their row order.
+export function migrateSvgArtifacts(db: Sqlite): void {
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      const owned = db.all<{ sql: string }>(`SELECT sql FROM sqlite_schema WHERE tbl_name = 'artifacts'
+        AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY rowid`);
+      db.exec(`CREATE TABLE updated_artifacts (
+        id TEXT PRIMARY KEY NOT NULL, run_id TEXT REFERENCES runs(id), name TEXT NOT NULL,
+        media_type TEXT NOT NULL CHECK (media_type IN ('text/plain', 'text/markdown', 'application/octet-stream',
+          'image/png', 'image/jpeg', 'image/webp', 'image/svg+xml')),
+        size INTEGER NOT NULL, created_at TEXT NOT NULL,
+        published INTEGER NOT NULL CHECK (published IN (0, 1)) DEFAULT 0,
+        intermediate INTEGER NOT NULL DEFAULT 0 CHECK (intermediate IN (0, 1))) STRICT;
+        INSERT INTO updated_artifacts(rowid, id, run_id, name, media_type, size, created_at, published, intermediate)
+          SELECT rowid, id, run_id, name, media_type, size, created_at, published, intermediate FROM artifacts;
+        DROP TABLE artifacts;
+        ALTER TABLE updated_artifacts RENAME TO artifacts;`);
+      for (const { sql } of owned) db.exec(sql);
+      if (db.get("PRAGMA foreign_key_check")) throw new Error("Broken references during artifact upgrade");
+      db.exec("PRAGMA user_version = 98");
+    });
+  } finally { db.exec("PRAGMA foreign_keys = ON"); }
+}

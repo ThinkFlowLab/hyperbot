@@ -52,6 +52,9 @@ test("export_local_file is an approval-gated write tool that reads only this run
   assert.equal(JSON.parse(text.content).delivered, true);
   assert.deepEqual(text.artifact, { name: "notes.txt", mediaType: "text/plain", bytes: Buffer.from("inside notes\n") });
 
+  await writeFile(join(workspace, "chart.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><text>Chart</text></svg>');
+  assert.equal((await call({ path: "chart.svg" })).artifact.mediaType, "image/svg+xml");
+
   const binary = await call({ path: "./sub/data.bin", name: "renamed.bin" });
   assert.equal(JSON.parse(binary.content).name, "renamed.bin");
   assert.equal(binary.artifact.mediaType, "application/octet-stream");

@@ -48,7 +48,7 @@ def normalize_json_integer(value: object) -> object:
 class ArtifactReference(ProtocolModel):
     id: str = Field(pattern=r"^[a-f0-9-]{36}$")
     name: str = Field(min_length=1, max_length=120)
-    mediaType: Literal["text/plain", "text/markdown", "application/octet-stream", "image/png", "image/jpeg", "image/webp"]
+    mediaType: Literal["text/plain", "text/markdown", "application/octet-stream", "image/png", "image/jpeg", "image/webp", "image/svg+xml"]
     size: Annotated[int, BeforeValidator(normalize_json_integer)] = Field(ge=0, le=32 * 1024 * 1024)
 
 

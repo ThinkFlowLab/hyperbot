@@ -20,7 +20,7 @@ import type { SavedArtifact, ToolCallRecord, ToolPause } from "@hyperbot/persist
 import { ArtifactOutOfScope, AttachmentTools, HandoffTools, hostedAttachmentToolName } from "./task-materials.js";
 import { invocationDefinition, sameToolContract, type ToolOffer, type ToolRegistry } from "./tools.js";
 import { validComputerFrame } from "@hyperbot/computer-protocol";
-import { imageMediaType } from "@hyperbot/persistence/artifact-media";
+import { imageMediaType, isSvgArtifact } from "@hyperbot/persistence/artifact-media";
 import { WaitingForComputer, type DesktopToolProvider } from "./computer-tools.js";
 import { ComputerBackendChanged, type ComputerService } from "./computers.js";
 import { inMemoryScope, memoryText, recallMemories, semanticHits } from "@hyperbot/memory";
@@ -1227,7 +1227,9 @@ export class Queue {
   private saveArtifact(run: Run, id: string, value: NonNullable<ToolResult["artifact"]>): SavedArtifact {
     const name = value.name.trim();
     const bytes = value.bytes ?? Buffer.from(value.text, "utf8");
-    const validType = isArtifactImage(value.mediaType) ? imageMediaType(bytes) === value.mediaType
+    const svg = isSvgArtifact(name, bytes);
+    const validType = value.mediaType === "image/svg+xml" ? svg
+      : isArtifactImage(value.mediaType) ? imageMediaType(bytes) === value.mediaType
       : ["text/plain", "text/markdown", "application/octet-stream"].includes(value.mediaType);
     if (!name || name.length > 120 || /[\/\\\x00-\x1f\x7f]/.test(name) || !validType) {
       throw new Error("Invalid artifact metadata");
@@ -1235,7 +1237,7 @@ export class Queue {
     if (bytes.byteLength > (value.bytes ? maxDownloadedArtifactBytes : 100_000)) throw new Error("Artifact is too large");
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     this.artifacts.put(id, bytes);
-    return { id, runId: run.id, groupId: run.groupId, name, mediaType: value.mediaType, size: bytes.byteLength, sha256, intermediate: value.intermediate,
+    return { id, runId: run.id, groupId: run.groupId, name, mediaType: svg ? "image/svg+xml" : value.mediaType, size: bytes.byteLength, sha256, intermediate: value.intermediate,
       createdAt: new Date().toISOString(), published: false };
   }
 

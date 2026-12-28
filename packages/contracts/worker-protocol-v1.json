@@ -159,7 +159,8 @@
             "application/octet-stream",
             "image/png",
             "image/jpeg",
-            "image/webp"
+            "image/webp",
+            "image/svg+xml"
           ],
           "title": "Mediatype",
           "type": "string"
