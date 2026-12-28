@@ -432,6 +432,60 @@ test("an application must be explicitly trusted to consult existing Bots from an
   assert.deepEqual(targets(), []);
 });
 
+test("conflicting private sends leave the original project intact and allow a single correction", {timeout: 45000}, async t => {
+  const database = join(await testDirectory(t, "private-batch-"), "chat.sqlite");
+  const store = new Store(database);
+  const owner = store.createBot("Owner", "Coordinate");
+  const peer = store.createBot("First", "Report original facts");
+  store.close();
+  const role = {name:"Reviewer", description:"Check facts", instructions:"Review", capabilities:["review"]};
+  const send = (target, message) => ({type:"function", id:randomUUID(), function:{name:"send_bot_message",
+    arguments:JSON.stringify({...target, project:"Review", message, artifact_ids:[]})}});
+  const existing = {bot_id:peer.id};
+  const fresh = {bot_id:"new", independent:true, role};
+  const seen = [];
+  let phase;
+  const model = await startFakeModel(t, (body,res) => {
+    const reply = (content, calls) => modelReply(res, body, {role:"assistant", content,
+      ...(calls && {tool_calls:calls})}, {id:randomUUID(),model:"peer"});
+    const last = body.messages.at(-1);
+    const canSend = body.tools?.some(tool => tool.function.name === "send_bot_message");
+    if (last.role === "tool") {
+      const result = JSON.parse(last.content);
+      if (result.error === "conflicting_private_sends" && canSend) {
+        seen.push(body.messages.slice(-2).map(m => JSON.parse(m.content).error));
+        return reply(null, [send(fresh, "Only the corrected assignment")]);
+      }
+      return reply(result.reply ?? result.error ?? "no reply");
+    }
+    if (!canSend) return reply(phase === "seed" ? "original" : "reviewed");
+    if (phase === "seed") return reply(null, [send(existing, "First assignment")]);
+    if (phase === "check") return reply(null, [{type:"function", id:randomUUID(), function:{
+      name:"read_bot_reply", arguments:JSON.stringify({...existing,project:"Review"})}}]);
+    const calls = [send(existing,"Unintended follow-up"),send(fresh,"Conflicting assignment")];
+    return reply(null, phase === "reverse" ? calls.reverse() : calls);
+  });
+  const {client} = await launchStack(t, {model:{name:"peer",url:model.url},database,profile:"personal",
+    env:{server:{HYPERBOT_PRIVATE_SPECIALISTS:"1"}}});
+  const chat = await client.createConversation(owner.id);
+  const ask = async input => {
+    phase = input;
+    const run = await client.sendMessage(chat.id,input,randomUUID());
+    return (await client.waitForRun(run.id,undefined,AbortSignal.timeout(10000))).output;
+  };
+  assert.equal(await ask("seed"),"original");
+  for (const order of ["forward","reverse"]) {
+    assert.equal(await ask(order),"reviewed");
+    assert.deepEqual(seen.at(-1),["conflicting_private_sends","conflicting_private_sends"]);
+    assert.equal(await ask("check"),"original");
+  }
+  assert.equal(seen.length,2);
+  const db = new DatabaseSync(database,{readOnly:true});
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT count(*) n FROM runs WHERE parent_run_id IS NOT NULL").get().n,3);
+  assert.equal(db.prepare("SELECT count(*) n FROM automatic_teammates").get().n,2);
+});
+
 test("independent private requests overlap with distinct same-role Bots, without breaking follow-up reuse", async t => {
   const store = new Store(":memory:", new FeatureSwitches("group-chat", true));
   const sender = store.createBot("Host", "Coordinate");
