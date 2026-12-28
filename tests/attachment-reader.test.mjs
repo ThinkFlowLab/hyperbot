@@ -366,3 +366,38 @@ print(asyncio.run(reader["read_zip"](archive.getvalue(), "slides.pptx")))
   assert.equal(stdout.split("Standalone slide").length, 3);
   assert.equal(stdout.split("Notes retained").length, 3);
 });
+
+test("short PDFs retain page order and the page limit without loading retrieval", async t => {
+  const folder = await testDirectory(t, "pdf-parser-");
+  const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
+  const { stdout } = await promisify(execFile)(python, ["-I", "-c", `
+import asyncio, base64, io, os, runpy, sys
+from pypdfium2 import PdfDocument
+from zipfile import ZipFile
+reader = runpy.run_path("packages/agent-core/worker/attachment_parser.py")
+os.chdir(sys.argv[1])
+sys.modules["openjiuwen.core.retrieval"] = None
+buf = io.BytesIO()
+with PdfDocument.new() as doc:
+    for source in sys.argv[2:]:
+        with PdfDocument(base64.b64decode(source)) as page:
+            doc.import_pages(page)
+    doc.save(buf)
+    for _ in range(199):
+        doc.new_page(100, 100).close()
+    oversized = io.BytesIO()
+    doc.save(oversized)
+print(asyncio.run(reader["read_document"]("pdf", buf.getvalue())))
+archive = io.BytesIO()
+with ZipFile(archive, "w") as z:
+    z.writestr("source.pdf", buf.getvalue())
+print(asyncio.run(reader["read_zip"](archive.getvalue(), "source.pdf")))
+try:
+    asyncio.run(reader["read_document"]("pdf", oversized.getvalue()))
+except ValueError as exc:
+    assert "page limit" in str(exc)
+else:
+    raise AssertionError("Expected the reader to reject 201 pages")
+`, folder, pdfWithText("First page").toString("base64"), pdfWithText("Last page").toString("base64")]);
+  assert.equal(stdout.split("First page\nLast page").length, 3);
+});

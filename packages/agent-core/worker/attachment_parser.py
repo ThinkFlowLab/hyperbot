@@ -277,17 +277,16 @@ async def parse(kind, path, *, has_formulas=False):
             return PartialExtraction(text[:MAX_TEXT - len(notice)] + notice)
         return text
     if kind == "pdf":
-        from openjiuwen.core.retrieval.indexing.processor.parser.pdf_parser import PDFParser
+        # Use the same text extraction as Core's PDFParser without starting
+        # retrieval and image captioning in this resource-limited process.
+        import pdfplumber
 
-        class TextPdf(PDFParser):
-            @staticmethod
-            async def _extract_images_from_pdf_page(pdf_page, pdf_page_num, filename):
-                if pdf_page_num > 200:
-                    raise ValueError("PDF exceeds the reader page limit")
-                return []
-
-        parser = TextPdf()
-    elif kind == "docx":
+        with pdfplumber.open(path) as document:
+            if len(document.pages) > 200:
+                raise ValueError("PDF exceeds the reader page limit")
+            pages = (page.extract_text() or "" for page in document.pages)
+            return "\n".join(text for text in pages if text.strip())
+    if kind == "docx":
         from openjiuwen.core.retrieval.indexing.processor.parser.word_parser import WordParser
 
         class TextWord(WordParser):
