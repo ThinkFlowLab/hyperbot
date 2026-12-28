@@ -65,7 +65,7 @@ export class HandoffTools implements ScopedToolProvider {
             : (create ? "For multi-step comparisons, independent checks or an explicit assignment, consult a specialist before answering. "
               + "Choose independence first. A request for an additional Bot requires independent=true even for identical skills. "
               + "Otherwise reuse a suitable Bot. If none fits, use bot_id=new and supply role. "
-              + "Keep document creation and external tools with the sender. "
+              + "Managed specialists may use granted read-only research tools. Keep questions, device actions and file delivery with the sender. "
               : "Consult one owned Bot when asked or when its input is needed for the user's task. Select by name from bot_id. ")
               + "It can look up its own previous conversations and saved notes. Ask a focused question in the user's language. "
               + "Send only necessary context and explicitly selected files. Respect opt-outs. This call returns the reply automatically. "

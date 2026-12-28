@@ -60,10 +60,14 @@ export class ToolRegistry {
       .map(({ name, description, revision }) => ({ name, description, revision }));
   }
 
-  available(scope: ToolScope, enabled: Set<string>): ToolOffer[] {
-    const offers: ToolOffer[] = Array.from(this.tools.values()).filter(({ definition, provider }) => enabled.has(definition.name)
+  availableLocal(scope: ToolScope, enabled: Set<string>): LocalTool[] {
+    return Array.from(this.tools.values()).filter(({ definition, provider }) => enabled.has(definition.name)
       && provider.supports?.(definition.name) !== false
       && (!provider.available || provider.available(definition.name, scope)));
+  }
+
+  available(scope: ToolScope, enabled: Set<string>): ToolOffer[] {
+    const offers: ToolOffer[] = this.availableLocal(scope, enabled);
     const names = new Set(offers.map(({ definition }) => definition.name));
     for (const provider of this.scoped) {
       const namespace = this.bindings?.get(provider);
@@ -171,6 +175,7 @@ const textTools = [
 ] satisfies ToolDefinition[];
 
 export class LocalTextTools implements ToolProvider {
+  privateAssignmentRead(name: string) { return name === "get_utc_time"; }
   definitions(): readonly ToolDefinition[] { return textTools; }
 
   async execute(name: string, parameters: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

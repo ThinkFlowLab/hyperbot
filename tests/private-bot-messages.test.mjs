@@ -699,3 +699,83 @@ for (const order of ["earlier", "later", "cancel"]) test(
   assert.equal((await done(await client.sendMessage(chat.id,"stale",randomUUID()))).output,"unavailable");
   assert.equal(children.length,2);
 });
+
+test("managed peer borrows only a live read grant and loses it before invocation on revocation", async t => {
+  const store = new Store(":memory:", new FeatureSwitches("group-chat", true));
+  const owner = store.createBot("Owner", "Coordinate");
+  const other = store.createBot("Existing", "Independent");
+  const token = randomUUID();
+  const role = {name:"Timekeeper", description:"Check dates", instructions:"Verify times", capabilities:["time"]};
+  const calls = [], results = [];
+  let mode;
+  for (const name of ["get_utc_time","save_text_artifact","ask_user"]) store.tools.setEnabled(owner.id,name,true);
+  const api = createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute({runId,bot,tools}) {
+        if (bot.id === owner.id) {
+          const recipient = mode === "ordinary" ? {bot_id:other.id} : {bot_id:"new",role};
+          return tool(runId,"send_bot_message",{...recipient,message:"Check time",project:"today",artifact_ids:[]});
+        }
+        const names = tools?.map(t=>t.name) ?? [];
+        calls.push({names, id:bot.id});
+        if (mode === "revoke") store.tools.setEnabled(owner.id,"get_utc_time",false);
+        if (names.includes("get_utc_time")) return tool(runId,"get_utc_time",{});
+        return {protocol:1,runId,output:"unavailable"};
+      },
+      async resume(runId,step,[response]) {
+        if (step === "get_utc_time") results.push(response);
+        return {protocol:1,runId,output:response.content};
+      }
+    }});
+  t.after(()=>api.close());
+  const client = new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}),token);
+  const chat = await client.createConversation(owner.id);
+  for (mode of ["new","reuse","revoke","disabled","ordinary"]) {
+    if (mode === "ordinary") store.tools.setEnabled(owner.id,"get_utc_time",true);
+    const r = await client.sendMessage(chat.id,mode,randomUUID());
+    await client.waitForRun(r.id,undefined,AbortSignal.timeout(6000));
+  }
+  assert.equal(calls.length,5);
+  assert.deepEqual(calls.map(c=>c.names.includes("get_utc_time")),[true,true,true,false,false]);
+  assert.ok(calls.every(c=>!c.names.some(n=>["ask_user","save_text_artifact","send_bot_message"].includes(n))));
+  assert.deepEqual(calls.map(c=>c.id),[...Array(4).fill(calls[0].id),other.id]);
+  assert.equal(store.tools.enabled(calls[0].id).size,0);
+  assert.equal(results.filter(r=>r.ok && Number.isFinite(Date.parse(r.content))).length,2);
+  assert.ok(results.slice(2).every(r=>!r.ok));
+});
+
+test("native private recipient invokes the coordinator's frozen time grant", {timeout:30000}, async t => {
+  const database = join(await testDirectory(t,"borrow-native-"),"chat.sqlite");
+  const store = new Store(database);
+  const owner = store.createBot("Owner", "Coordinate the time request.");
+  store.tools.setEnabled(owner.id,"get_utc_time",true);
+  store.close();
+  const evidence = [];
+  const model = await startFakeModel(t, async(body,res)=>{
+    const reply = (content,extra={})=>modelReply(res,body,{role:"assistant",content,...extra},
+      {id:randomUUID(),model:"peer"});
+    const call=(name,args)=>reply(null,{tool_calls:[{type:"function",id:randomUUID(),
+      function:{name,arguments:JSON.stringify(args)}}]});
+    if (body.messages.some(m=>m.role==="system" && m.content.includes("Write a brief opening line"))) return reply("");
+    const last = body.messages.at(-1);
+    if (last.role === "tool") {
+      if (last.name==="get_utc_time" || Number.isFinite(Date.parse(last.content))) {
+        evidence.push(last.content);
+        return reply("Measured");
+      }
+      return reply(JSON.parse(last.content).reply);
+    }
+    const names = body.tools?.map(t=>t.function.name) ?? [];
+    if (!names.includes("send_bot_message")) return names.includes("get_utc_time") ? call("get_utc_time",{}) : reply("missing");
+    return call("send_bot_message",{bot_id:"new",project:"Clock",message:"Check UTC",artifact_ids:[],
+      role:{name:"Clock",description:"Verify times",instructions:"Measure UTC",capabilities:["time"]}});
+  });
+  const {client}=await launchStack(t,{model:{name:"peer",url:model.url},database,profile:"personal",
+    env:{server:{HYPERBOT_PRIVATE_SPECIALISTS:"1"}}});
+  const chat=await client.createConversation(owner.id);
+  const first=await client.sendMessage(chat.id,"Check with a private time specialist",randomUUID());
+  const done=await client.waitForRun(first.id,undefined,AbortSignal.timeout(14000));
+  assert.equal(done.output,"Measured");
+  assert.equal(evidence.length,1);
+  assert.ok(Number.isFinite(Date.parse(evidence[0])));
+});

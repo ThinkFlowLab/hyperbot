@@ -798,6 +798,30 @@ export class Queue {
     return { protocol: 1, runId: run.id, output };
   }
 
+  private assignmentReads(scope: ToolScope, parentId: string): ToolOffer[] {
+    if (!this.store.activePrivateGrant?.(scope.runId, parentId)) return [];
+    const parent = this.store.getRun(parentId);
+    const origin = this.store.toolScope(parentId);
+    if (!parent || !origin) return [];
+    const frozen = this.store.nativeAgentSnapshot(parent);
+    const prepared = this.offered.get(parentId);
+    const hooks = frozen ? frozen.request.runHooks : prepared?.hooks;
+    if ((!prepared && !frozen) || !this.runHooksAvailable(parent, hooks)) return [];
+
+    // Never persist borrowed grants on the Bot. Re-evaluate the initial contract,
+    // the sender's live authority and both scopes on each call and after recovery.
+    const enabled = this.store.tools.enabled(parent.botId);
+    return this.registry.availableLocal(scope, enabled).filter(offer => {
+      const { name, effect } = offer.definition;
+      if (effect !== "read" || !offer.binding || hooks?.deniedTools.includes(name)
+        || !offer.provider.privateAssignmentRead?.(name) || offer.provider.available?.(name, origin) === false) return false;
+      const previous = prepared?.tools.get(name);
+      const binding = frozen ? frozen.toolBindings[name] : previous?.binding;
+      const definition = frozen ? frozen.request.tools?.find(tool => tool.name === name) : previous?.definition;
+      return binding === offer.binding && sameToolContract(definition, offer.definition);
+    });
+  }
+
   private currentTools(run: Run): ToolOffer[] {
     const scope = this.store.toolScope(run.id);
     const offers = scope ? this.registry.available(scope, this.store.tools.enabled(run.botId)) : [];
@@ -805,9 +829,10 @@ export class Queue {
     if (sender) {
       // Only a human's personal request can consult the recipient's own records.
       // Keep group-originated private work isolated, even for an automatic Home.
-      return offers.filter(t => (t.provider instanceof AttachmentTools && t.definition.name === "read_artifact")
+      const personal = offers.filter(t => (t.provider instanceof AttachmentTools && t.definition.name === "read_artifact")
         || (sender.personal && t.kind === "scoped" && t.provider.privatePeerRecall === true
           && t.definition.effect === "read" && ["search_sessions", "read_session_turn", "search_bot_memory", "read_bot_memory"].includes(t.definition.name)));
+      return scope && sender.personal ? personal.concat(this.assignmentReads(scope, sender.runId)) : personal;
     }
     const child = !run.conversationId && this.store.specialist(run.id);
     if (child) {

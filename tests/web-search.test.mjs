@@ -69,6 +69,9 @@ test("native research reuses a run's evidence and gives search and reading separ
   const [{ value: provider }] = host.collect(toolServices.registered);
   const context = { runId: randomUUID(), signal: AbortSignal.timeout(3_000) };
   const execute = async (name, input, active = context) => JSON.parse((await provider.execute(name, input, active)).content);
+  assert.equal(provider.privateAssignmentRead("web_search"),true);
+  assert.equal(provider.privateAssignmentRead("fetch_webpage"),true);
+  assert.equal(provider.privateAssignmentRead("download_public_file"),false);
   const first = await execute("web_search", { queries: ["Find the source"] });
   assert.equal(first.research.newSources, 1);
   const repeat = await execute("web_search", { queries: ["find  the source"] });
