@@ -45,7 +45,7 @@ from read_evidence import read_progress_notice, read_receipt_message, read_tool_
 from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
 from run_steering import RUN_STEERING, build_host_steering
-from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params, pressure_deferred
+from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params, discovery_presentation, pressure_deferred
 from tool_effect_policy import ensure_patched
 from tool_result_pressure import ensure_pressure_relief_patched
 from worker_protocol import HOST_REPLIES, HostRequest
@@ -815,7 +815,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     DISCOVERY_RAIL: {
                         "checkpoint": (window, f"pa:{spec.card.id}:{execution.session_id}:hyperbot_tool_search:",
                                        confirmation is not None),
-                        "compact": bool(pressure_deferred(request, (spec.context_engine_config or {}).get("context_window_tokens"))),
+                        **discovery_presentation(request, (spec.context_engine_config or {}).get("context_window_tokens")),
                     },
                     REPLY_PACING: (request, spec.model, host, progress, confirmation is not None),
                     RESUME_WINDOW: confirmation is not None,

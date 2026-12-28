@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages/agent-core/worker"))
 from worker_protocol import ToolCatalogEntry, ToolDefinition
-from tool_discovery import HostToolDiscoveryRail, discovery_params
+from tool_discovery import HostToolDiscoveryRail, discovery_params, discovery_presentation, pressure_deferred
 
 
 class ShellDiscovery(unittest.IsolatedAsyncioTestCase):
@@ -38,6 +38,36 @@ class ShellDiscovery(unittest.IsolatedAsyncioTestCase):
         after = model_context()
         await rail.before_model_call(after)
         self.assertEqual([tool.name for tool in after.inputs.tools], names)
+
+    async def test_pager_is_searchable_under_pressure_without_changing_published_tools(self):
+        names = [f"lookup_{i}" for i in range(5)]
+        pager = "read_tool_result"
+        tools = [ToolDefinition(name=name, description=name, effect="read", version="1", discovery="auto",
+                                parameters={"type": "object"}) for name in [*names, pager]]
+        req = SimpleNamespace(runId="test", tools=tools, nativeWindowTokens=5200, hostHistory=None,
+                              groupHistory=[], handoff=None, triggerSource=None, toolCatalog=None,
+                              runHooks=SimpleNamespace(deniedTools=[]))
+        params = discovery_params(req, pressure_deferred(req, None))
+        self.assertEqual([tool["name"] for tool in params["tools"]], names)
+        rail = HostToolDiscoveryRail(**params, **discovery_presentation(req, None))
+        self.assertIn(pager, rail.catalog.render(compact=True))
+
+        async def visible():
+            ctx = SimpleNamespace(inputs=SimpleNamespace(tools=list(tools)))
+            await rail.before_model_call(ctx)
+            return [tool.name for tool in ctx.inputs.tools]
+
+        self.assertNotIn(pager, await visible())
+        self.assertEqual([t["name"] for t in await rail.search(pager, 1, None)], [pager])
+        self.assertEqual(await visible(), [pager])
+        req.runHooks.deniedTools = [pager]
+        denied = HostToolDiscoveryRail(**params, **discovery_presentation(req, None))
+        self.assertEqual(await denied.search("select:" + pager, 1, None), [])
+        req.runHooks.deniedTools = []
+        req.tools = [*tools[:-1], tools[-1].model_copy(update={"discovery": "eager"})]
+        self.assertIsNone(discovery_presentation(req, None)["pager"])
+        req.nativeWindowTokens = 8192
+        self.assertEqual(discovery_presentation(req, None), {})
 
     def test_explicit_mode_overrides_default_policy(self):
         names = ["computer_shell", "lookup_report", "denied_report"]
