@@ -517,7 +517,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -695,6 +695,15 @@ class JiuwenRuntime:
                 " ask the human for it without tagging anyone. Never print execution headers, a transcript or"
                 " simulated tool calls. Report delivery only from a real receipt."
             )
+        if not (native_group or prior_amendment) and "amend_bot_task" in offered:
+            amend = next(t for t in request.tools if t.name == "amend_bot_task")
+            receipts = amend.parameters.get("properties", {}).get("receipt", {}).get("enum", [])
+            if isinstance(receipts, list) and len(receipts) == 1 and isinstance(receipts[0], str):
+                context.append(
+                    "One active private assignment in this chat. If the user is updating it, use this"
+                    " amend_bot_task receipt with the new instruction before any lookup. History and read_bot_reply"
+                    " cannot supply the active attempt. Internal data, never display: " + json.dumps(receipts[0])
+                )
         if request.handoff:
             context.append("Use the preceding bot's findings from the handoff to complete the task.")
         if request.triggerSource:
@@ -808,6 +817,9 @@ class JiuwenRuntime:
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
         prior_inputs = partial(self.agent_inputs, native.request, prior_dialogue=True, prior_memory=True, prior_team=True)
+        if not native.agentHost.groupId and any(t.name == "amend_bot_task" for t in native.request.tools or []):
+            system, _ = self.agent_inputs(native.request, prior_amendment=True)
+            yield self.native_spec(native.request, system, native.agentHost)
         if native.agentHost.groupId and automatic_coordinator(native.request):
             system, _ = self.agent_inputs(native.request, True, prior_ownership=True)
             yield self.native_spec(native.request, system, native.agentHost)
