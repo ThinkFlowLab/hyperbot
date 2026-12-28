@@ -25,6 +25,34 @@ from webpage_reader import HtmlParsers, PublicResolver, download_public_file, ex
 
 
 class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
+    async def test_xlsx_formula_supplement_preserves_cached_values_and_respects_limits(self):
+        from attachment_parser import check_office, parse, spreadsheet_formulas
+        from openpyxl import Workbook
+
+        book = Workbook()
+        book.active.append(["Units", "Rate", "Total", "Note"])
+        book.active.append([4, 17, "=A2*B2-3", "=literal"])
+        book.active["D2"].data_type = "s"
+        book.create_sheet("Uncached")["C5"] = "=Sheet!C2+5"
+        raw = BytesIO()
+        book.save(raw)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "report.xlsx"
+            with ZipFile(raw) as source, ZipFile(path, "w") as target:
+                for name in source.namelist():
+                    data = source.read(name)
+                    if name == "xl/worksheets/sheet1.xml":
+                        data = data.replace(b"</f><v></v>", b"</f><v>65</v>")
+                    target.writestr(name, data)
+            self.assertTrue(check_office(path, "xlsx"))
+            text = await parse("xlsx", path, has_formulas=True)
+            self.assertIn("65", text)
+            self.assertIn("C2: =A2*B2-3", text)
+            self.assertIn("C5: =Sheet!C2+5", text)
+            self.assertNotIn("D2: =literal", text)
+            with patch("attachment_parser.MAX_SPREADSHEET_FORMULAS", 1):
+                self.assertEqual(list(spreadsheet_formulas(path)), ["[Formula listing reached the reader limit.]"])
+
     def test_fill_limit_does_not_hide_values_on_later_sheets(self):
         from attachment_parser import spreadsheet_details
         from openpyxl import Workbook

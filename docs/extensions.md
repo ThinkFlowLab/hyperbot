@@ -533,7 +533,7 @@ without the truncation flag.
 
 For PNG, JPEG, and WebP attachments up to 8 MiB, `read_artifact` passes the original image to a model that supports images. The model provider may impose its own limits.
 
-Attach a PDF, Word document (`.docx`), Excel workbook (`.xlsx`), or PowerPoint presentation (`.pptx`) and ask the Bot to read it. `read_artifact` returns pages of text from authorized attachments. Agent Core extracts PDF text, Word paragraphs and tables, workbook sheets and values, and slide text, tables, and speaker notes. It reads workbook formula results if the file has cached them. The parser runs locally with bounded input, runtime, and output. The Bot's normal model call receives the extracted text. [Agent Core parser reference](https://github.com/openJiuwen-ai/agent-core/blob/develop/docs/en/SUMMARY.md)
+Attach a PDF, Word document (`.docx`), Excel workbook (`.xlsx`), or PowerPoint presentation (`.pptx`) and ask the Bot to read it. `read_artifact` returns pages of text from authorized attachments. Agent Core extracts PDF text, Word paragraphs and tables, workbook sheets and values, and slide text, tables, and speaker notes. It reads cached formula results and lists formula text separately by sheet and cell, up to 12,000 characters. It does not evaluate formulas. The parser runs locally with bounded input, runtime, and output. The Bot's normal model call receives the extracted text. [Agent Core parser reference](https://github.com/openJiuwen-ai/agent-core/blob/develop/docs/en/SUMMARY.md)
 
 For worksheets with a mix of named and blank headers, each row includes
 values under blank headers by cell address. For example, a row with a

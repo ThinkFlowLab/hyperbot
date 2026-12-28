@@ -164,6 +164,9 @@ for title, code in [('East', 'OAK-421'), ('West', 'ELM-922')]:
     sheet.append(['Train', code, 3, 0])
     sheet.append(['Bus', None, 2, False])
 book.create_sheet('No headers')['B2'] = 'column-only'
+calc = book.create_sheet('Invoices')
+calc.append(['Units', 'Rate', 'Due'])
+calc.append([4, 17, '=A2*B2-3'])
 book.save(folder / 'book.xlsx')
 deck = Presentation()
 slide = deck.slides.add_slide(deck.slide_layouts[0])
@@ -291,6 +294,8 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.match(workbook.text, /Column name: Column 2\. Values: column-only/);
   assert.equal(workbook.text.split("column-only").length, 2);
   assert.match(workbook.text, /Solid cell fills in sheet 'Planning':\n#FF0000: B2\n#00FF00: C2$/);
+  assert.ok(workbook.text.includes("Formulas in sheet 'Invoices'"));
+  assert.ok(workbook.text.includes("C2: =A2*B2-3"));
   assert.equal(workbook.next_offset, null);
   await read(deck);
   assert.match(tools.shift().text, /Native slide title[\s\S]*Slide note code PPT-492/);

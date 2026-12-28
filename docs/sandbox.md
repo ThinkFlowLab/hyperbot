@@ -85,7 +85,7 @@ The image includes Bash, curl, jq, ripgrep, file, SQLite, ZIP utilities and Popp
 
 The Docker provider installs named Debian packages and PyPI wheels in a separate build before starting the task. Only the package names enter that build. Later calls in the same task automatically reuse its last successful package set, including after worker resume. An explicit set replaces the previous selection. A fresh task starts with the base image. Docker caches identical environments across tasks. A failed install returns `package_install_failed` with a diagnostic and skips task execution. Providers using a custom base image expose their own capabilities.
 
-The Docker provider uses an already installed Python image with a read-only root filesystem, a bounded temporary working directory, and resource limits. It copies only files authorized for the current run. Inputs are available under `inputs/`, and generated files must be written under `output/`. The container is removed at completion or cancellation.
+The Docker provider uses an already installed Python image with a read-only root filesystem, a bounded temporary working directory, and resource limits. It copies only files authorized for the current run. Inputs are available under `inputs/`, and generated files must be written under `output/`. Each call also gets a private 16 MiB memory-backed `/tmp` for scratch files. The mount blocks direct execution, set-user-ID and device nodes. The container and temporary files are removed at completion or cancellation.
 
 ### Diagnose an unavailable Docker sandbox
 

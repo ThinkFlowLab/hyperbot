@@ -294,6 +294,33 @@ test("sandbox tools run Bash with a scoped file and no desktop in explicit offli
   assert.equal(JSON.parse(result.content).stdout.trim(), "10");
 });
 
+test("Docker scripts can stage code in private, non-executable /tmp storage", {
+  timeout: 55_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const tools = await provider(t, dockerPythonSandboxPlugin({
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
+  }));
+  const run = async (name, code) => JSON.parse((await tools.execute(name, { code },
+    { ...scope, signal: AbortSignal.timeout(25_000) })).content);
+  const write = await run("sandbox_bash", [
+    "set -eu",
+    "echo 'print(42)' >/tmp/solution.py",
+    "python3 /tmp/solution.py",
+  ].join("\n"));
+  assert.equal(write.exitCode, 0, write.stderr);
+  assert.equal(write.stdout.trim(), "42");
+  const check = await run("sandbox_python", [
+    "import os, pathlib",
+    "assert not pathlib.Path('/tmp/solution.py').exists()",
+    "assert os.statvfs('/').f_flag & os.ST_RDONLY",
+    "flags = os.ST_NOEXEC | os.ST_NOSUID | os.ST_NODEV",
+    "info = os.statvfs('/tmp')",
+    "assert info.f_flag & flags == flags and info.f_blocks * info.f_frsize <= 16 * 1024**2",
+    "pathlib.Path('/tmp/result').write_text('ok')",
+  ].join("\n"));
+  assert.equal(check.exitCode, 0, check.stderr);
+});
+
 test("default bridge mode adds a network interface while preserving sandbox isolation", {
   timeout: 45_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {
