@@ -7,13 +7,33 @@ When local tools are enabled and the installed Docker image `hyperbot-sandbox:py
 - For a requested download, enable `sandbox_python_file` and set `delivery` to `conversation`. The user can approve delivery in the original run. For text, Markdown or HTML, `save_text_artifact` can also request delivery.
 - A successful calculation with `intermediate_filename` or a file call with omitted or `task` delivery creates a private task artifact. Its receipt includes `"delivery":"task"`. The Bot can reuse its ID within the task. Users cannot download it from the conversation.
 
+## Work in a subdirectory
+
+In the default Docker Bash sandbox, use `"$TMPDIR"` for large working
+files. It points at the 512 MiB workspace. The separate `/tmp` mount is
+limited to 16 MiB. The absolute paths `"$HB_INPUT_1"`, `"$HB_INPUT_2"`
+and so on follow the order of the current call's `artifact_ids`. Quote
+the paths to handle spaces. For example, with `intermediate_filename`
+set to `summary.txt`, this script still finds its input after changing
+directories.
+
+```bash
+set -eu
+mkdir "$TMPDIR/analysis"
+cd "$TMPDIR/analysis"
+wc -l < "$HB_INPUT_1" > "$HB_OUTPUT_DIR/summary.txt"
+```
+
+Files are private to this call. To reuse a saved result, pass its
+artifact ID on the next call.
+
 ## Reuse a verified change
 
 For a Bash or Python calculation, set `intermediate_filename` to `fix.patch`
 and write the file to `output/fix.patch`. Exit successfully after checking
 the change. The receipt includes an artifact ID. To test it again, pass the
 original archive and the patch ID in `artifact_ids`, extract the archive
-and run `git apply --check inputs/2-fix.patch` from the source root.
+and run `git apply --check "$HB_INPUT_2"` from the source root.
 
 To deliver the checked file, call `save_text_artifact` with `name`, `format`
 and `source_artifact_id`. Omit `text`. The host accepts a private intermediate

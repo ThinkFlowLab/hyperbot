@@ -30,6 +30,8 @@ export interface SandboxRunner {
   readonly ephemeralWorkspace?: boolean;
   readonly supportsNetwork?: boolean;
   readonly supportsDeveloperTools?: boolean;
+  /** Developer Bash exposes absolute numbered input paths and a private output directory. */
+  readonly bashPathVariables?: boolean;
   readonly supportsBash?: boolean;
   /** True enables apt and pip on all tools. "pip" limits installation to Python wheels on Python tools. */
   readonly supportsPackages?: boolean | "pip";
@@ -74,7 +76,7 @@ const calculate = {
 } satisfies ToolDefinition;
 const shell = {
   name: "sandbox_bash", version: "3", effect: "read",
-  description: "Run a Bash script in the isolated task sandbox for command-line work. Pass the IDs of task attachments to make them available under inputs/. Batch independent searches, source excerpts and checks in one script. For code investigations, inspect the failing path and its tests together. Stop once evidence supports the diagnosis. For repairs, generate and verify a diff against clean sources in one script. Keep the patch with intermediate_filename and reapply it on later calls.",
+  description: "Run Bash in the isolated task sandbox. Batch independent searches, file excerpts and checks. Inspect the failing path and its tests together. Stop once the evidence supports a diagnosis. For repairs, generate and verify a diff against clean sources in one script. Keep it with intermediate_filename for reuse.",
   parameters: { type: "object", properties: { code, artifact_ids: inputs, intermediate_filename: intermediateFile }, required: ["code"], additionalProperties: false },
 } satisfies ToolDefinition;
 const exportFile = {
@@ -119,7 +121,10 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
         const developerHint = tool.name === shell.name && runner.supportsDeveloperTools === true
           ? " The current default Docker image includes Git, Node.js, npm and pnpm. Run setup and checks in one call. Use --ignore-scripts for untrusted packages. The temporary workspace is noexec. Invoke JavaScript through node."
           : "";
-        const description = tool.description + workspaceHint + developerHint + networkHint;
+        const pathHint = tool.name === shell.name && runner.bashPathVariables
+          ? ' Use "$HB_INPUT_1", "$HB_INPUT_2", etc. in artifact_ids order even after cd. Work in "$TMPDIR" and save to "$HB_OUTPUT_DIR".'
+          : "";
+        const description = tool.description + workspaceHint + developerHint + pathHint + networkHint;
         if (!canInstall(tool.name)) return { ...tool, description };
         const packages = pipOnly ? {
           ...packageParameter, properties: { pip: packageParameter.properties.pip },

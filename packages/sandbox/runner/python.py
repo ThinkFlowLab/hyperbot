@@ -37,11 +37,14 @@ def main():
     request = json.load(sys.stdin)
     INPUTS.mkdir()
     OUTPUT.mkdir()
-    for member in request.pop("inputs"):
+    paths = {}
+    for index, member in enumerate(request.pop("inputs"), start=1):
         name = member["name"]
         if not valid_name(name):
             raise ValueError("Invalid input name")
-        (INPUTS / name).write_bytes(base64.b64decode(member["data"], validate=True))
+        path = INPUTS / name
+        path.write_bytes(base64.b64decode(member["data"], validate=True))
+        paths[f"HB_INPUT_{index}"] = str(path)
     bash = request.get("language") == "bash"
     script = ROOT / ("task.sh" if bash else "task.py")
     script.write_text(request["code"], encoding="utf-8")
@@ -51,7 +54,7 @@ def main():
     if development:
         home = ROOT / ".home"
         home.mkdir(mode=0o700)
-        env.update(HOME=str(home), TMPDIR=str(ROOT), GIT_TERMINAL_PROMPT="0", PNPM_MAX_WORKERS="1",
+        env.update(paths, HB_OUTPUT_DIR=str(OUTPUT), HOME=str(home), TMPDIR=str(ROOT), GIT_TERMINAL_PROMPT="0", PNPM_MAX_WORKERS="1",
                    npm_config_audit="false", npm_config_fund="false", PIP_DISABLE_PIP_VERSION_CHECK="1")
         if sys.argv[3:] == ["cn"]:
             env.update(npm_config_registry="https://registry.npmmirror.com/",

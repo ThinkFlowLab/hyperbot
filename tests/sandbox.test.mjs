@@ -95,6 +95,9 @@ esac
         assert.equal(tool.parameters.properties.network, undefined);
         assert.ok(tool.description.includes("fresh workspace"));
       }
+      const bash = offers.find(o => o.definition.name === "sandbox_bash");
+      assert.match(bash.definition.description, /HB_INPUT_1/);
+      assert.match(bash.definition.description, /TMPDIR/);
       const result = await scoped.execute(offers[0], { code: "pass", network: "host" }, scope);
       assert.equal(JSON.parse(result.content).exitCode, 0);
       const args = (await readFile(join(dir, "args"), "utf8")).split("\n");
@@ -295,6 +298,30 @@ test("sandbox tools run Bash with a scoped file and no desktop in explicit offli
   }, { ...scope, signal: AbortSignal.timeout(35_000) });
   assert.equal(JSON.parse(result.content).exitCode, 0);
   assert.equal(JSON.parse(result.content).stdout.trim(), "10");
+});
+
+test("Docker Bash can change directories and still use scoped inputs and outputs", {
+  timeout: 80_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const tools = await provider(t, dockerPythonSandboxPlugin({
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
+  }));
+  const execute = parameters => tools.execute("sandbox_bash", parameters,
+    { ...scope, signal: AbortSignal.timeout(35_000) });
+  const result = await execute({
+    artifact_ids: [input, generated.id], intermediate_filename: "computed value.txt",
+    code: [
+      "set -eu",
+      'mkdir "$TMPDIR/project" && cd "$TMPDIR/project"',
+      'test "$HB_INPUT_2" = /work/inputs/2-batch.dat && test -s "$HB_INPUT_2"',
+      'test -z "${HB_INPUT_3-}"',
+      'cp "$HB_INPUT_1" "$HB_OUTPUT_DIR/computed value.txt"',
+    ].join("\n"),
+  });
+  assert.equal(result.artifact?.intermediate, true, result.content);
+  assert.deepEqual(Buffer.from(result.artifact.bytes), csv);
+  const clean = await execute({ code: 'test -z "${HB_INPUT_1-}${HB_INPUT_2-}" && test ! -e "$TMPDIR/project"' });
+  assert.equal(JSON.parse(clean.content).exitCode, 0, clean.content);
 });
 
 test("Docker scripts can stage code in private, non-executable /tmp storage", {
