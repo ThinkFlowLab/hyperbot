@@ -20,6 +20,7 @@ for (const [days, start, step, price, old, cost, fixed] of [
     const database = join(await testDirectory(t, "amended-live-"), "chat.sqlite");
     const store = new Store(database);
     const owner = store.createBot("Coordinator", "Coordinate the owner's assignments.");
+    store.tools.setEnabled(owner.id, "calculate_arithmetic", true);
     store.close();
     const { client } = await launchStack(t, {
       model: { name: model, url: url.href, key }, database, profile: "personal",
