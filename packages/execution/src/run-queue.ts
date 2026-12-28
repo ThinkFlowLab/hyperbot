@@ -659,7 +659,7 @@ export class Queue {
     const scope = this.store.toolScope(run.id);
     if (!bot || !scope) throw new Error("Bot or execution authorization is unavailable");
     const hosted = this.store.hostExecutionRequest?.(run.id);
-    const runSteeringRevision = hosted ? undefined : steeringRevision(this.steeringPolicy, scope);
+    const runSteeringRevision = steeringRevision(this.steeringPolicy, scope);
     const model = this.store.runModel(run.id) ?? this.runtime.defaultModel?.(run.workerId);
     if (model && !this.store.bindRunModel(run, model)) throw new Error("Execution lease was removed");
     const { delegatedInput, missingInputArtifacts, ...context } = this.store.executionContext(run.id);

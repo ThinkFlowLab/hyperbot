@@ -252,6 +252,10 @@ executionEvents(runId: string, cursor?: number, signal?: AbortSignal): AsyncGene
 
 ```ts
 submitHostExecution(request: HostExecutionRequest, signal?: AbortSignal): Promise<HostExecution>;
+queueHostExecution(request: HostExecutionRequest, queueId: string, signal?: AbortSignal): Promise<HostExecution>;
+withdrawHostExecution(externalId: string, expectedAttempt: number, signal?: AbortSignal): Promise<HostExecution>;
+steerHostExecution(externalId: string, text: string, key: string, expectedAttempt?: number, signal?: AbortSignal): Promise<RunSteeringReceipt>;
+hostExecutionSteering(externalId: string, attempt?: number, signal?: AbortSignal): Promise<RunSteeringReceipt[]>;
 getHostExecution(externalId: string, signal?: AbortSignal): Promise<HostExecution>;
 cancelHostExecution(externalId: string, expectedAttempt?: number, signal?: AbortSignal): Promise<HostExecution>;
 retryHostExecution(externalId: string, expectedAttempt: number, signal?: AbortSignal): Promise<HostExecution>;

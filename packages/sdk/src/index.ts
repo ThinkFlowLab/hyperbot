@@ -934,6 +934,23 @@ export class HyperbotClient {
     return this.request("/v1/host-executions", request, undefined, signal);
   }
 
+  queueHostExecution(request: HostExecutionRequest, queueId: string, signal?: AbortSignal): Promise<HostExecution> {
+    return this.submitHostExecution({ ...request, queueId }, signal);
+  }
+
+  withdrawHostExecution(externalId: string, expectedAttempt: number, signal?: AbortSignal): Promise<HostExecution> {
+    return this.request(`/v1/host-executions/${encodeURIComponent(externalId)}/withdraw`, { expectedAttempt }, undefined, signal);
+  }
+
+  steerHostExecution(externalId: string, text: string, key: string, expectedAttempt?: number, signal?: AbortSignal): Promise<RunSteeringReceipt> {
+    return this.request(`/v1/host-executions/${encodeURIComponent(externalId)}/steering`, { text, expectedAttempt }, key, signal);
+  }
+
+  hostExecutionSteering(externalId: string, attempt?: number, signal?: AbortSignal): Promise<RunSteeringReceipt[]> {
+    const suffix = attempt === undefined ? "" : "?attempt=" + attempt;
+    return this.request(`/v1/host-executions/${encodeURIComponent(externalId)}/steering${suffix}`, undefined, undefined, signal);
+  }
+
   getHostExecution(externalId: string, signal?: AbortSignal): Promise<HostExecution> {
     return this.request(`/v1/host-executions/${encodeURIComponent(externalId)}`, undefined, undefined, signal);
   }

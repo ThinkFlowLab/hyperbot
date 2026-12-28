@@ -129,6 +129,20 @@ provider, `node --test tests/quote-review.test.mjs` checks a cold restart,
 self-review, shares and two agreeing wrong answers. A separate Bot does
 not guarantee a different provider or independent human judgment.
 
+## Control trusted host work
+
+Use a distinct external ID per task and a stable queue ID per session. A later request joins the queue independently of updates to the current task.
+
+```ts
+const first = await client.queueHostExecution(request, sessionId);
+const next = await client.queueHostExecution(followUp, sessionId);
+const receipt = await client.steerHostExecution(first.externalId, correction, key, first.run.attempt ?? 0);
+const updates = await client.hostExecutionSteering(first.externalId, receipt.attempt);
+const withdrawn = await client.withdrawHostExecution(next.externalId, next.run.attempt ?? 0);
+```
+
+Check the returned run state before treating a withdrawal as successful. Keep observing the original execution after steering. See [host controls](api.md#trusted-host-execution) for scope and delivery guarantees.
+
 ## Submit work and steer an active run
 
 | Method | Use it when… | Result |

@@ -1007,6 +1007,20 @@ export class Store implements MemoryStore {
     return run && request && this.authorized(run) ? this.hostExecutionView(this.getRun(run.id)!, request) : undefined;
   }
 
+  steerHostExecution(externalId: string, principal: Principal, text: string, key: string, attempt: number | undefined,
+                     permits: (run: Run) => boolean) {
+    return this.db.transaction(() => {
+      const run = this.getHostExecution(externalId, principal)?.run;
+      if (!run) return;
+      return this.steering.submit(run, attempt, key, text, permits(run), true);
+    });
+  }
+
+  hostExecutionSteering(externalId: string, principal: Principal, attempt?: number) {
+    const run = this.getHostExecution(externalId, principal)?.run;
+    return run && this.steering.list(run, attempt ?? run.attempt ?? 0);
+  }
+
   retryHostExecution(externalId: string, principal: Principal, expectedAttempt: number) {
     return this.db.transaction(() => {
       const execution = this.getHostExecution(externalId, principal);
@@ -1701,6 +1715,15 @@ export class Store implements MemoryStore {
       const run = resumable ?? this.db.get<Run>(`
         SELECT ${runColumns} FROM runs WHERE state = 'queued' AND NOT ${awaitingTeam} AND NOT ${isLeased}
         ${localOnly ? "AND bot_id IN (SELECT id FROM bots WHERE harness_id IS NOT NULL)" : ""}
+        AND NOT EXISTS (
+          SELECT 1 FROM host_executions h JOIN runs earlier
+            ON earlier.application_id IS runs.application_id AND earlier.owner_id = runs.owner_id
+          JOIN host_executions prev ON prev.run_id = earlier.id
+          WHERE h.run_id = runs.id AND earlier.id <> runs.id AND earlier.state IN ('queued', 'running')
+            AND json_extract(h.request, '$.queueId') = json_extract(prev.request, '$.queueId')
+            AND (earlier.state = 'running' OR (earlier.state = 'queued'
+              AND (earlier.queue_order, earlier.rowid) < (runs.queue_order, runs.rowid)))
+        )
         AND (group_id IS NULL OR parent_run_id IS NOT NULL OR
           (runs.request_key GLOB 'group:*' AND EXISTS (
             SELECT 1 FROM messages origin WHERE origin.id = runs.origin_message_id AND origin.group_route IS NULL
