@@ -538,6 +538,8 @@ class JiuwenRuntime:
                     "Answer simple requests directly. For complex work needing a specialist or independent review,"
                     " send one focused assignment via send_bot_message. Reuse a fitting Bot, or define a new role"
                     " from the task when none fits. Keep the same project label for follow-ups."
+                    " When the user requires a separate Bot, set independent=true with bot_id=new,"
+                    " a role and a different project. Never reuse the first recipient in that case."
                     " Perform external tool actions yourself. Only report cooperation confirmed by a reply."
                 )
             policy.append(

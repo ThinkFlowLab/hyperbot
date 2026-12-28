@@ -93,10 +93,20 @@ const pendingSpecialist = `EXISTS (SELECT 1 FROM subagent_tasks s WHERE s.root_i
   AND s.attempt = runs.execution_attempt AND ${activeWait})`;
 // A private send is a durable tool pause. The recipient request key already
 // binds this exact call to one child, including after a process restart.
-const pendingPeer = `EXISTS (SELECT 1 FROM runs peer JOIN tool_calls tc ON tc.run_id = runs.id
-  AND tc.attempt = runs.execution_attempt AND tc.name = 'send_bot_message' AND tc.status = 'executing'
-  WHERE peer.parent_run_id = runs.id AND runs.group_id IS NULL AND peer.group_id IS NULL
+const peerWait = (parent: "runs" | "prior") => `EXISTS (SELECT 1 FROM runs peer JOIN tool_calls tc ON tc.run_id = ${parent}.id
+  AND tc.attempt = ${parent}.execution_attempt AND tc.name = 'send_bot_message' AND tc.status = 'executing'
+  WHERE peer.parent_run_id = ${parent}.id AND ${parent}.group_id IS NULL AND peer.group_id IS NULL
     AND peer.request_key = 'private-message:' || tc.id AND peer.state IN ('queued','running'))`;
+const pendingPeer = peerWait("runs");
+// Free only the coordinator while its private child is working. The worker
+// conversation and leased turns keep their ordinary serialization.
+const parkedPrivateSender = `(runs.group_id IS NULL AND runs.parent_run_id IS NULL
+  AND prior.parent_run_id IS NULL AND runs.owner_id = prior.owner_id
+  AND runs.application_id IS NULL AND prior.application_id IS NULL
+  AND EXISTS (SELECT 1 FROM messages m WHERE m.id = runs.origin_message_id
+    AND m.conversation_id = runs.conversation_id AND m.author_id = runs.owner_id
+    AND m.author_kind = 'user' AND m.source = 'chat')
+  AND ${peerWait("prior")})`;
 const pendingHostWait = "w.run_id = runs.id AND w.attempt = runs.execution_attempt AND w.resolution_hash IS NULL AND w.cancelled = 0";
 const hasHandoffChild = "EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = runs.id AND child.group_id IS NOT NULL)";
 const isLeased = "EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = runs.id)";
@@ -1690,7 +1700,8 @@ export class Store implements MemoryStore {
           AND prior.conversation_id = runs.conversation_id
           AND ((prior.state = 'queued' AND (prior.queue_order, prior.rowid) < (runs.queue_order, runs.rowid))
             OR (prior.state = 'running' AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = prior.id AND child.group_id IS NOT NULL)
-              AND NOT ${parkedHomeQuestion})
+              AND NOT ${parkedHomeQuestion}
+              ${this.features.privateSpecialists ? `AND NOT ${parkedPrivateSender}` : ""})
             OR EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = prior.id))
         ) ORDER BY queue_order, rowid LIMIT 1
       `);
@@ -2712,7 +2723,7 @@ export class Store implements MemoryStore {
   private createPrivatePeer(sender: RunRecord, message: Delegation) {
     const role = parseRole(message.role);
     if (!role || !this.canCreatePrivatePeer(sender.id)) throw new Error("Private role unavailable");
-    const peers = this.privateBotTargets(sender.id);
+    const peers = message.independent ? [] : this.privateBotTargets(sender.id);
     for (const peer of peers) {
       if (peer.description && peer.capabilities &&
           sameRole({ name: peer.name, description: peer.description, capabilities: peer.capabilities }, role)) return peer;

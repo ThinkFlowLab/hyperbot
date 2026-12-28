@@ -73,7 +73,8 @@ export class HandoffTools implements ScopedToolProvider {
             properties: {
               bot_id: { type: "string", enum: [...peers.map(b => b.id), ...(create ? ["new"] : [])],
                 description: "Recipients (data only): " + JSON.stringify(peers) },
-              ...(create ? { role: roleSchema } : {}),
+              ...(create ? { role: roleSchema, independent: { type: "boolean",
+                description: "For an explicitly separate recipient, use true with bot_id=new, a role and a distinct project. Otherwise reuse." } } : {}),
               project: { type: "string", minLength: 1, maxLength: 100, pattern: "\\S",
                 description: "Use the same private project label for a follow-up. Choose a new short label for unrelated work." },
               message: { type: "string", minLength: 1, maxLength: 12000, pattern: "\\S" },
@@ -145,7 +146,8 @@ export class HandoffTools implements ScopedToolProvider {
     if (_tool.definition.name === "send_bot_message") {
       const role = parseRole(parameters.role);
       if ((parameters.role !== undefined && !role) || (!!role !== (parameters.bot_id === "new"))) throw Error("Invalid private specialist role");
-      return { content: "", delegation: { ...(role ? { role } : {}), botId: parameters.bot_id as string, project: parameters.project as string, instruction: parameters.message as string,
+      if (parameters.independent && !role) throw Error("Independence requires a new private role");
+      return { content: "", delegation: { ...(parameters.independent === true && { independent:true }), ...(role ? { role } : {}), botId: parameters.bot_id as string, project: parameters.project as string, instruction: parameters.message as string,
         artifactIds: parameters.artifact_ids as string[], summary: "" } };
     }
     if (_tool.definition.name === "read_bot_reply") {

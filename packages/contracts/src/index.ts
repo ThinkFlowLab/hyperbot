@@ -715,6 +715,7 @@ export interface ManagedRole {
 }
 
 export interface Delegation {
+  independent?: boolean;
   resumeFrom?: string;
   role?: ManagedRole;
   project?: string;
