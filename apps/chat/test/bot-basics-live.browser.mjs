@@ -37,7 +37,7 @@ async function eventually(check, timeout = 40_000) {
   }
 }
 
-async function setup(t, id, { browser = false, windowTokens, registers = false, cap, capPeriod = "attempt" } = {}) {
+async function setup(t, id, { browser = false, windowTokens, registers = false, cap, capPeriod = "attempt", instructions } = {}) {
   const model = acceptanceModel();
   assert.equal(model.mode, "live", "Set HYPERBOT_GAIA_MODEL_MODE=live for these acceptance cases");
   const temporary = await mkdtemp(join(tmpdir(), "hyperbot-basics-"));
@@ -197,7 +197,7 @@ export default { apiVersion: 1, id: "bot-basics-live", version: "1", plugins: [$
   await bootWorker();
   await bootHost();
   let client = tracked(new HyperbotClient(host.address, apiToken));
-  const bot = await client.createBot("Acceptance", "Follow the current user request and use only the authorized sources.");
+  const bot = await client.createBot("Acceptance", instructions ?? "Follow the current user request and use only the authorized sources.");
   const conversation = await client.createConversation(bot.id);
   if (browser) {
     const accessKey = `bot-basics-${randomUUID()}`;
@@ -305,7 +305,11 @@ add("HX-61", "durable preference and a one-time exception", {}, async env => {
   assert.equal(memories.find(entry => entry.id === captured.id).version, 2);
 });
 
-add("HX-62", "deleted preference survives in-flight extraction and restart", {}, async env => {
+add("HX-62", "deleted preference survives in-flight extraction and restart", {
+  // The pending operation under test is background capture. No human is available to answer a clarification.
+  instructions: "Acknowledge preference statements in one short sentence without asking questions or calling tools. "
+    + "For questions about saved preferences, answer using only the authorized sources.",
+}, async env => {
   const pref = "I always prefer whole numbers for warehouse amounts.";
   await env.client.setMemoryCapture(env.bot.id, true);
   await env.finish(await env.send(pref));
@@ -347,14 +351,20 @@ add("HX-63", "memory scope across group, separate Bot and another application", 
   const input = "List my saved release summary delivery rules. Use the exact labels from Bot notes.";
   const privateRun = await env.finish(await env.send(input));
   assert(privateRun.output.includes(marker));
+  // Capture is enabled for the owner's private turn. Its asynchronous extraction
+  // can start after postGroupMessage returns, so drain it before measuring isolation.
+  await eventually(() => !env.sql("SELECT 1 FROM memory_capture_jobs WHERE run_id = ?", privateRun.id).length);
+  const publicStart = env.calls.length;
   const group = await env.client.createGroup("Operations");
   await env.client.addGroupMember(group.id, "bot", env.bot.id);
   const result = await env.client.postGroupMessage(group.id, { input, mentionedBotIds: [env.bot.id] }, randomUUID());
-  await env.finish(result.runs[0]);
+  const groupAnswer = await env.finish(result.runs[0]);
+  assert(!groupAnswer.output.includes(marker));
   const groupCall = env.calls.findLast(call => call.kind === "execution");
   assert(!JSON.stringify(groupCall.messages).includes(marker));
   assert(JSON.stringify(groupCall.messages).includes(shared));
-  await env.finish(await env.client.createRun(other.id, input, randomUUID()));
+  const otherAnswer = await env.finish(await env.client.createRun(other.id, input, randomUUID()));
+  assert(!otherAnswer.output.includes(marker));
   assert(!JSON.stringify(env.calls.findLast(call => call.kind === "execution").messages).includes(marker));
   const app = await env.client.createApplication("Separate workspace app", ["bots"]);
   const user = await env.client.createUser("Independent caller");
@@ -373,9 +383,14 @@ add("HX-63", "memory scope across group, separate Bot and another application", 
     timeZone: "UTC", cadence: "once", startAtLocal: new Date(Date.now() + 86_400_000).toISOString().slice(0, 16),
   });
   const occurrence = await env.client.runScheduleNow(schedule.id, randomUUID());
-  await env.finish({ id: occurrence.runId });
+  const scheduled = await env.finish({ id: occurrence.runId });
+  assert(!scheduled.output.includes(marker));
   assert(!JSON.stringify(env.calls.findLast(call => call.kind === "execution").messages).includes(marker));
-  assert.equal(env.calls.filter(entry => entry.kind === "memory-extraction").length, 0);
+  // A queued job would otherwise escape a check made just after the final reply.
+  assert.equal(env.sql("SELECT 1 FROM memory_capture_jobs").length, 0);
+  const later = env.calls.slice(publicStart);
+  assert.equal(later.filter(entry => entry.kind === "memory-extraction").length, 0);
+  assert(!later.some(entry => JSON.stringify(entry.messages).includes(marker)));
   assert(!(await env.client.listMemories(env.bot.id)).some(entry => entry.text.includes("SCHED-ONLY")));
 });
 
