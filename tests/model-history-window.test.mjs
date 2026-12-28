@@ -324,6 +324,7 @@ test("two native rollovers keep a live correction and the requested tool schemas
   assert.deepEqual(observed.map(o => o.corrections), [0, 0, 1, 1, 1]);
   for (const { tools } of observed.slice(1)) {
     assert(tools.includes("read_file") && tools.includes("list_files") && tools.includes("save_text_artifact"));
+    assert(!tools.includes("calculate_arithmetic"));
     assert(!tools.includes("read_bot_memory"));
   }
   const store = new Store(database);
