@@ -79,6 +79,7 @@ class PersistentControl:
 PEER_SEND_RUN = "hyperbot_peer_send_run"
 AMENDED_DELIVERY = "hyperbot_amended_delivery"
 PENDING_EDIT = "hyperbot_pending_edit"
+SUBMISSION_ACK = "hyperbot_submission_ack"
 
 
 class HostToolGate(BaseInterruptRail):
@@ -110,6 +111,15 @@ class HostToolGate(BaseInterruptRail):
                         # Only the original sender verifies and delivers the result. A
                         # resumed edit may see a window containing just computation tools.
                         ctx.inputs.tools = []
+                        if not any(isinstance(m, UserMessage) and
+                                   m.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) == SUBMISSION_ACK
+                                   for m in ctx.inputs.messages):
+                            await ctx.context.add_messages(UserMessage(
+                                content="Hyperbot receipt: the change was submitted. Reply in the user's language"
+                                        " in one short sentence confirming submission only. End the turn here."
+                                        " No tools, simulated calls, identifiers, calculations or execution status."
+                                        " The original turn will handle the result.",
+                                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: SUBMISSION_ACK}))
                         return
                     spent = {"send_bot_message"}
                     if message.metadata.get(AMENDED_DELIVERY):
