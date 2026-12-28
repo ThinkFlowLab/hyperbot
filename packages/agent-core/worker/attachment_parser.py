@@ -227,8 +227,13 @@ def spreadsheet_details(path, sheets_with_rows):
 
 async def parse(kind, path):
     if kind == "pptx":
-        from openjiuwen.harness.personal_context.fetch.local_markdown import render_document
+        # Core ships this converter as a standalone worker. Importing the
+        # whole harness here spends the reader's CPU budget on agent startup.
+        from runpy import run_path
+        import openjiuwen
 
+        converter = Path(openjiuwen.__file__).parent / "harness/personal_context/fetch/local_markdown.py"
+        render_document = run_path(str(converter))["render_document"]
         result = render_document(path.read_bytes(), ".pptx", "attachment.pptx", MAX_TEXT)
         text = result["content"]
         if result["content_truncated"]:
