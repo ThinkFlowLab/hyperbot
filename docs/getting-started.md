@@ -159,6 +159,38 @@ The plugin keeps browser sessions in memory. Users sign in again after a plugin 
 
 With `DEEPSEEK_API_KEY` set, the Worker defaults to `https://api.deepseek.com` and `deepseek-flash`. When migrating an existing deployment, clear any previous `HYPERBOT_MODEL_URL`, `HYPERBOT_MODEL`, and `HYPERBOT_MODEL_KEY` settings so the official defaults take effect. For an explicit OpenAI-compatible endpoint, set all three overrides with a credential for that endpoint. Set `HYPERBOT_MODEL_ACCEPTS_IMAGES=0` for a text-only model or `1` for a vision-capable model. Hyperbot assumes vision for official DeepSeek V4 and later unless the catalog indicates otherwise. Setting `0` disables images across routes. Model previews fit within 4096 pixels per side, 8 MP and 8:1. Uploads remain unchanged. Images above 40 MP require a smaller crop. [DeepSeek API documentation](https://api-docs.deepseek.com/)
 
+### Local model server
+
+Complete the [source setup](quickstart.md#start-the-personal-service) through installation of the Worker dependencies. Keep your model server on the same machine as the Worker. For Ollama, start the app or run `ollama serve`, then use a second terminal to fetch a tool-capable model and confirm its ID.
+
+```sh
+ollama pull qwen3:8b
+curl -fsS http://127.0.0.1:11434/v1/models
+```
+
+In the repository's `.env`, set these four values. Replace the model name with the exact `data[].id` returned by your server. Use the API base URL including `/v1` and omit the final `/models` or `/chat/completions` path.
+
+```dotenv
+HYPERBOT_MODEL=qwen3:8b
+HYPERBOT_MODEL_URL=http://127.0.0.1:11434/v1
+HYPERBOT_MODEL_KEY=ollama
+HYPERBOT_MODEL_ACCEPTS_IMAGES=0
+```
+
+A custom endpoint requires both a model ID and a non-empty key. The Worker sends the key as a bearer token. Use a placeholder such as `ollama` only if the server ignores authentication. Otherwise use that server's credential. Leave `DEEPSEEK_API_KEY` blank for this setup.
+
+Start `pnpm bot:serve` and wait for `Hyperbot personal Bot ready`. In another terminal in the same checkout, run `pnpm bot "Reply with a short greeting."` and check for a reply and a request in the local server log. After changing `.env`, restart both the API and Worker by stopping and restarting the launcher. For [separate processes](#separate-api-and-worker), export the updated values before restarting them.
+
+Other OpenAI-compatible servers use the same settings. Check the actual port and model ID with `GET /v1/models` before starting Hyperbot.
+
+| Server | Example API base |
+| --- | --- |
+| vLLM | `http://127.0.0.1:8000/v1` |
+| llama.cpp server | `http://127.0.0.1:8080/v1` |
+| LM Studio | `http://127.0.0.1:1234/v1` |
+
+By default, HTTP works only on loopback (`127.0.0.1`, `localhost` or `[::1]`). Use HTTPS elsewhere. The Worker fixes `verify_ssl=True`, so an untrusted self-signed certificate fails verification. The Worker reads `context_length` or `context_window` from the model catalog. If the server omits both and Agent Core has no known limit for that model, the window is unknown. Test streaming and tool calls with your chosen model and server. A successful greeting verifies only basic generation.
+
 ### Save an approval rule
 
 When the host registers a review plan for your Bot and Chat application, an eligible build or test request offers **Save scoped rule**. Choose **Ask first** to require approval for matching calls, or confirm **Never ask** to allow that exact plan in future private runs. Decide the current request separately. Ask first takes priority if both rules exist.

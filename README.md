@@ -56,13 +56,18 @@ On the full 500-question LongMemEval_S, Hyperbot scored **431/500 = 86.2%** with
 
 ## Quickstart
 
-With Node.js 24, pnpm 11.25.0 and Python 3.12 on macOS or Linux, run
+Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12 with `venv` and `pip` on macOS or Linux.
+On bare Debian, install `xz-utils` for Node's `.tar.xz` archive. If Python 3.12 or
+its environment tools are missing, use the [uv setup](docs/quickstart.md#prerequisites).
+
+Run
 `pnpm try:minimal` from a fresh checkout to verify a first Bot reply without
 an API key. This [installation check](docs/quickstart.md#verify-a-source-checkout)
 uses a local model fixture and exits. To try a real approval and file
 download with the same local setup, run [`pnpm try:sdk`](docs/sdk-first-app.md#practice-a-file-approval).
 
 For an interactive Bot, use an OpenAI-compatible endpoint with tool calling.
+A [local model server](docs/getting-started.md#local-model-server) can supply the model instead of DeepSeek.
 
 ```sh
 pnpm install --frozen-lockfile
