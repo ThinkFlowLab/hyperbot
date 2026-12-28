@@ -570,6 +570,25 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prompt(inputArtifacts=[attachment], quotedMessage=quote), prompt())
         self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
 
+    def test_amendment_target_is_turn_scoped_and_preserves_earlier_checkpoints(self):
+        from types import SimpleNamespace
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Add a heading",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name="amend_bot_task", version="1", effect="handoff", description="amend",
+                        parameters={"properties": {"receipt": {"enum": ["first:2"], "description": "private label"}}})])
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        prefix, turn = runtime.agent_inputs(request)[0].split("## Current Turn")
+        self.assertNotIn("first:2", prefix)
+        self.assertIn("first:2", turn)
+        self.assertNotIn("private label", turn)
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        old = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        self.assertNotIn("first:2", old.system_prompt)
+        self.assertIn("amend_bot_task", old.system_prompt)
+        self.assertNotIn("first:2", runtime.agent_inputs(request, native_group=True)[0])
+        request.tools[0].parameters["properties"]["receipt"]["enum"].append("second:0")
+        self.assertNotIn("first:2", runtime.agent_inputs(request)[0])
+
     def test_session_search_distinguishes_saved_memory_and_preserves_old_checkpoints(self):
         from types import SimpleNamespace
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="What preference is saved?",

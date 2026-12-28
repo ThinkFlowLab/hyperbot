@@ -512,6 +512,7 @@ test("a second owner turn can amend an active private assignment only from its o
   store.close();
   const started=Promise.withResolvers(), hold=Promise.withResolvers();
   const change = "Use revision "+randomUUID();
+  const amendmentHints=[];
   const conflicts=[];
   const deliveries=[];
   const observed = [];
@@ -542,8 +543,9 @@ test("a second owner turn can amend an active private assignment only from its o
       return reply(result.reply ?? result.status ?? "failed");
     }
     const update = body.tools?.find(t=>t.function.name==="amend_bot_task");
+    if (update) amendmentHints.push(system.includes(update.function.parameters.properties.receipt.enum[0]));
     if (last.content.includes("Read result again")) return call("read_bot_reply",{project:"draft"});
-    if (users.includes("Check visibility")) return reply(update?"unexpected":"absent");
+    if (users.includes("Check visibility")) return reply(update || system.includes("amend_bot_task") ? "unexpected" : "absent");
     if (last.content.includes("Duplicate draft")) {
       if (!update) return reply("unavailable");
       return call("send_bot_message",{bot_id:peer.id,project:"  DRAFT ",message:"Add a heading",artifact_ids:[]});
@@ -576,6 +578,7 @@ test("a second owner turn can amend an active private assignment only from its o
     assert.equal((await send(chat,"Change the draft",key)).id,update.id);
   } finally { hold.resolve(); }
   assert.equal((await done(first)).output,"New draft");
+  assert.deepEqual(amendmentHints,[true,true]);
   assert.deepEqual(deliveries.map(r=>r.received_amendments),[["Add a heading",change]]);
   assert.equal(observed.filter(s=>s.includes(change)).length,1);
   assert.equal(observed.find(s=>s.includes(change)).split("Add a heading").length,2);
