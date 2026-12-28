@@ -2763,6 +2763,48 @@ export class Store implements MemoryStore {
       ...(child.state === "succeeded" && { reply: child.output }) };
   }
 
+  activePrivateAssignments(id: string) {
+    if (!this.features.enabled("run-steering") || !this.canCreatePrivatePeer(id)) return [];
+    const sender = this.runRecord(id)!;
+    const peers = new Set(this.privateBotTargets(id).map(b => b.id));
+    return this.db.all<{receipt:string; bot_id:string; project:string; attempt:number}>(`
+      SELECT child.id AS receipt, child.bot_id, s.project, child.execution_attempt AS attempt
+      FROM runs prior JOIN runs child ON child.parent_run_id = prior.id
+      JOIN tool_calls tc ON tc.run_id = prior.id AND tc.attempt = prior.execution_attempt
+        AND tc.name = 'send_bot_message' AND tc.status = 'executing'
+        AND child.request_key = 'private-message:' || tc.id
+      JOIN project_turns pt ON pt.run_id = child.id
+      JOIN bot_sessions s ON s.id = pt.session_id AND s.bot_id = child.bot_id AND s.conversation_id = child.conversation_id
+      WHERE prior.conversation_id = ? AND prior.owner_id = ? AND prior.bot_id = ? AND prior.id <> ?
+        AND prior.application_id IS NULL AND prior.group_id IS NULL AND prior.state = 'running'
+        AND child.owner_id = prior.owner_id AND child.application_id IS NULL AND child.group_id IS NULL
+        AND child.state IN ('running','queued') ORDER BY child.rowid DESC LIMIT 16`,
+      sender.conversationId, sender.ownerId, sender.botId, id).filter(row => peers.has(row.bot_id));
+  }
+
+  amendPrivateAssignment(root: ClaimedRun, callId: string, target: string, instruction: string, permits: (run: Run) => boolean) {
+    this.db.transaction(() => {
+      const call = this.db.get(`SELECT 1 FROM tool_calls tc JOIN run_leases l ON l.run_id = tc.run_id
+        JOIN runs r ON r.id = tc.run_id AND r.execution_attempt = tc.attempt
+        WHERE l.id = ? AND r.id = ? AND tc.id = ? AND tc.status = 'executing'
+          AND tc.name = 'amend_bot_task' AND tc.binding = 'peer:amend'`, root.leaseId,root.id,callId);
+      if (!call || !instruction.trim() || instruction.length > 2000) throw Error("Invalid amendment");
+      const record = this.activePrivateAssignments(root.id).find(x => x.receipt + ":" + x.attempt === target);
+      const child = record && this.runRecord(record.receipt);
+      let status = "unavailable";
+      if (child && record && this.authorized(child) && this.privateBotReply(root.id,child.id)
+          && !this.db.get("SELECT 1 FROM runs WHERE parent_run_id = ?",root.id)) {
+        const key = "\x01private-update:" + root.id;
+        const other = this.db.get("SELECT 1 FROM run_steering WHERE request_key = ? AND run_id <> ?",key,child.id);
+        if (!other) {
+          const result = this.steering.submit(child,record.attempt,key,instruction,permits(child),true);
+          status = typeof result === "string" ? result : result.receipt.status;
+        }
+      }
+      if (!this.tools.finishCall(callId,"complete",JSON.stringify({status}))) throw Error("Amendment closed");
+    });
+  }
+
   sendPrivateBotMessage(root: ClaimedRun, callId: string, message: Delegation) {
     return this.db.transaction(() => {
       const sender = this.runRecord(root.id);
@@ -2777,6 +2819,8 @@ export class Store implements MemoryStore {
       const finish = (receipt: object) => {
         if (!this.tools.finishCall(callId, "complete", JSON.stringify(receipt))) throw new Error("Message call closed");
       };
+      if (this.db.get("SELECT 1 FROM run_steering WHERE request_key = ?", "\x01private-update:" + root.id))
+        return finish({ error: "already_amended" });
       // The first accepted message owns this turn, including retries.
       const prior = this.db.get<{ id: string }>(`SELECT id FROM runs WHERE parent_run_id = ?
         AND conversation_id IS NOT NULL AND group_id IS NULL`, root.id);

@@ -476,3 +476,63 @@ test("independent private requests overlap with distinct same-role Bots, without
   assert.equal(received.length,3);
   assert.equal((await client.listBots()).length,3);
 });
+
+test("a second owner turn can amend an active private assignment only from its origin", {timeout:45000}, async t=>{
+  const database = join(await testDirectory(t,"peer-update-"),"chat.sqlite");
+  const store = new Store(database);
+  const owner = store.createBot("Owner","Coordinate work.");
+  const peer = store.createBot("Writer","Private drafting service.");
+  store.close();
+  const started=Promise.withResolvers(), hold=Promise.withResolvers();
+  const change = "Use revision "+randomUUID();
+  const observed = [];
+  t.after(()=>hold.resolve());
+  const model = await startFakeModel(t, async(body,res)=>{
+    const reply=(content,extra={})=>modelReply(res,body,{role:"assistant",content,...extra},
+      {id:randomUUID(),model:"peer"});
+    const call=(name,args)=>reply(null,{tool_calls:[{type:"function",id:randomUUID(),
+      function:{name,arguments:JSON.stringify(args)}}]});
+    const system=body.messages.filter(m=>m.role==="system").map(m=>m.content).join(" ");
+    if (system.includes("Write a brief opening line")) return reply("");
+    const users=body.messages.filter(m=>m.role==="user").map(m=>m.content).join(" ");
+    if (system.includes(peer.instructions)) {
+      observed.push(users);
+      if (users.includes(change)) return reply("New draft");
+      started.resolve();
+      await hold.promise;
+      return reply("Original draft");
+    }
+    const last=body.messages.at(-1);
+    if (last.role==="tool") {
+      const result=JSON.parse(last.content);
+      return reply(result.reply ?? result.status ?? "failed");
+    }
+    const update = body.tools?.find(t=>t.function.name==="amend_bot_task");
+    if (users.includes("Check visibility")) return reply(update?"unexpected":"absent");
+    if (users.includes("Change the draft")) {
+      if (!update) return reply("unavailable");
+      const params=update.function.parameters.properties;
+      return call("amend_bot_task",{receipt:params.receipt.enum[0],instruction:change});
+    }
+    return call("send_bot_message",{bot_id:peer.id,project:"draft",message:"Prepare draft",artifact_ids:[]});
+  });
+  const {client}=await launchStack(t,{model:{name:"peer",url:model.url},database,profile:"personal",
+    env:{server:{HYPERBOT_PRIVATE_SPECIALISTS:"1"}}});
+  const chat=await client.createConversation(owner.id);
+  const other=await client.createConversation(owner.id);
+  const send=(c,input,key=randomUUID())=>client.sendMessage(c.id,input,key);
+  const done=r=>client.waitForRun(r.id,undefined,AbortSignal.timeout(12000));
+  const first=await send(chat,"Start draft");
+  try {
+    await started.promise;
+    assert.equal((await done(await send(other,"Check visibility"))).output,"absent");
+    const key=randomUUID();
+    const update=await send(chat,"Change the draft",key);
+    const result=await done(update);
+    assert.equal(result.output,"pending",JSON.stringify(result));
+    assert.equal((await send(chat,"Change the draft",key)).id,update.id);
+  } finally { hold.resolve(); }
+  assert.equal((await done(first)).output,"New draft");
+  assert.equal(observed.filter(s=>s.includes(change)).length,1);
+  assert.equal((await done(await send(chat,"Check visibility"))).output,"absent");
+});

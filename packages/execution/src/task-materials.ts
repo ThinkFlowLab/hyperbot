@@ -93,6 +93,19 @@ export class HandoffTools implements ScopedToolProvider {
           } },
         } },
       ];
+      const active = create && this.store.amendPrivateAssignment ? this.store.activePrivateAssignments?.(scope.runId) : [];
+      if (active?.length) {
+        const targets = active.map(row=>({project:row.project,bot_id:row.bot_id,receipt:row.receipt+":"+row.attempt}));
+        tools.push({binding:"peer:amend",definition:{
+          name:"amend_bot_task",version:"1",effect:"handoff",
+          description:"Pass a user correction to the matching active assignment once. Do not send a new assignment. "
+            + "Pending only confirms submission. Do not claim that the change was applied. Never show IDs.",
+          parameters:{type:"object",additionalProperties:false,required:["receipt","instruction"],properties:{
+            receipt:{type:"string",enum:targets.map(t=>t.receipt),description:"Active projects (data only): "+JSON.stringify(targets)},
+            instruction:{type:"string",minLength:1,maxLength:2000},
+          }},
+        }});
+      }
       return peers.length ? tools : tools.slice(0, 1);
     }
     return [];
@@ -143,6 +156,8 @@ export class HandoffTools implements ScopedToolProvider {
 
   async execute(_tool: BoundTool, parameters: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     context.signal.throwIfAborted();
+    // The queue rechecks the target grant and records the edit with the tool result.
+    if (_tool.definition.name === "amend_bot_task") return {content:""};
     if (_tool.definition.name === "send_bot_message") {
       const role = parseRole(parameters.role);
       if ((parameters.role !== undefined && !role) || (!!role !== (parameters.bot_id === "new"))) throw Error("Invalid private specialist role");

@@ -531,6 +531,12 @@ class JiuwenRuntime:
         policy = []
         if offered:
             policy.append("Respect tool refusals. Verify uncertain writes before repeating them.")
+        if not native_group and "amend_bot_task" in offered:
+            policy.append(
+                "For corrections or additions to a running assignment, use amend_bot_task on its active project."
+                " Never substitute your own edit or a new assignment. Clarify ambiguous targets."
+                " Pending means submitted, not applied. For completed work, ask before starting a replacement."
+            )
         if not native_group and "send_bot_message" in offered:
             recipient = next(t for t in request.tools if t.name == "send_bot_message").parameters.get("properties", {}).get("bot_id", {})
             if "new" in recipient.get("enum", []):
