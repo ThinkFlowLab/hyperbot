@@ -467,23 +467,27 @@ export function renderMarkdown(source: string): string {
   return rendered;
 }
 
-// Long private previews avoid reparsing the entire document at each flush.
-// Completed messages still go through renderMarkdown, regardless of length.
-function plainPreview(raw: string, privateChat: boolean) {
-  return privateChat && raw.length > 12_000;
+// Keep the slower cadence and the append-only path in sync in both chat types.
+function plainPreview(raw: string) {
+  return raw.length > 6_000;
 }
 
-export function renderStreamPreview(raw: string, privateChat: boolean): string {
-  const plain = plainPreview(raw, privateChat);
-  const content = plain ? escapeHtml(raw) : renderMarkdown(raw);
+export function streamPreviewInterval(raw: string) {
+  return plainPreview(raw) ? 100 : 40;
+}
+
+// Partial renders change on every chunk. Reserve the LRU for completed messages.
+export function renderStreamPreview(raw: string): string {
+  const plain = plainPreview(raw);
+  const content = plain ? escapeHtml(raw) : renderMarkdownUncached(raw);
   return `<div class="message-text markdown" data-stream-output${plain ? " data-plain-preview" : ""}>${content}</div>`;
 }
 
-export function updateStreamPreview(text: HTMLElement, raw: string, privateChat: boolean) {
-  const plain = plainPreview(raw, privateChat);
+export function updateStreamPreview(text: HTMLElement, raw: string) {
+  const plain = plainPreview(raw);
   text.toggleAttribute("data-plain-preview", plain);
   if (!plain) {
-    text.innerHTML = renderMarkdown(raw);
+    text.innerHTML = renderMarkdownUncached(raw);
     return;
   }
   const node = text.firstChild;

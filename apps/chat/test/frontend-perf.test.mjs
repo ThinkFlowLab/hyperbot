@@ -22,7 +22,21 @@ import { createApi } from "../../../packages/http/dist/api.js";
 import { Store } from "../../../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { createChatApp } from "../dist/server.js";
-import { renderMarkdown, renderMarkdownUncached } from "../dist/ui/markdown.js";
+import katex from "katex";
+import { renderMarkdown, renderMarkdownUncached, renderStreamPreview, updateStreamPreview } from "../dist/ui/markdown.js";
+
+test("initial and incremental stream previews preserve a full history cache", t => {
+  const math = t.mock.method(katex, "renderToString");
+  const oldest = "History $x+1$";
+  const expected = renderMarkdown(oldest);
+  for (let i = 1; i < 512; i++) renderMarkdown("History " + i);
+  const target = { toggleAttribute() {} };
+  renderStreamPreview("**draft**");
+  for (let i = 0; i < 20; i++) updateStreamPreview(target, "**draft** " + i);
+  assert.match(target.innerHTML, /<strong>draft<\/strong> 19/);
+  assert.equal(renderMarkdown(oldest), expected);
+  assert.equal(math.mock.callCount(), 1, "the oldest completed message should still be cached");
+});
 
 test("renderMarkdown LRU cache matches renderMarkdownUncached across rich and large inputs", () => {
   const sample = [
@@ -414,6 +428,8 @@ test("initial load defers modal/sheet JS modules until opened and thread switche
 });
 
 test("group chat incrementally patches .room-turn nodes, highlights new mentions, and caches completed group artifacts & inspector data", { timeout: 45_000 }, async (t) => {
+  const finish = Promise.withResolvers();
+  const report = "**报告** @Beta " + "证据".repeat(6100);
   const token = "perf-r3-token";
   const accessKey = "perf-r3-key";
   const store = new Store(":memory:");
@@ -428,8 +444,8 @@ test("group chat incrementally patches .room-turn nodes, highlights new mentions
     runtime: {
       async execute(request, target) {
         if (request.input.includes("Second group")) {
-          target?.onOutput?.("Working with @Beta...");
-          await new Promise((r) => setTimeout(r, 20));
+          target.onOutput(report);
+          await finish.promise;
           return { protocol: 1, runId: request.runId, output: "Done coordinating with @Beta." };
         }
         return { protocol: 1, runId: request.runId, output: "Initial group reply for @Beta." };
@@ -475,6 +491,14 @@ test("group chat incrementally patches .room-turn nodes, highlights new mentions
   });
 
   await sdk.postGroupMessage(group.id, { input: "@Alpha Second group turn", mentionedBotIds: [botA.id] }, "r3-g-2");
+  try {
+    const preview = page.locator("#chat-log [data-stream-output]").filter({ hasText: "报告" });
+    await preview.waitFor();
+    assert.equal(await preview.textContent(), report);
+    assert.equal(await preview.evaluate(el => el.hasAttribute("data-plain-preview") && el.childElementCount === 0), true);
+  } finally {
+    finish.resolve();
+  }
   await page.locator("#chat-log article.room-turn").last().locator(".message-text.markdown").filter({ hasText: "Done coordinating with @Beta." }).waitFor();
   await page.waitForTimeout(150);
 
@@ -676,12 +700,12 @@ test("long private previews append literal text and render Markdown on completio
       const copy = el.cloneNode(true);
       const original = copy.firstChild;
       const extended = copy.textContent + suffix;
-      updateStreamPreview(copy, extended, true);
+      updateStreamPreview(copy, extended);
       const appended = copy.firstChild === original && copy.childNodes.length === 1 && copy.textContent === extended;
       const replacement = "replacement <em>text</em>".repeat(600);
-      updateStreamPreview(copy, replacement, true);
+      updateStreamPreview(copy, replacement);
       const replaced = copy.textContent === replacement && !copy.querySelector("em");
-      updateStreamPreview(copy, "**short**", true);
+      updateStreamPreview(copy, "**short**");
       return { appended, replaced, short: !copy.hasAttribute("data-plain-preview") && !!copy.querySelector("strong") };
     }, next);
     assert.deepEqual(reuse, { appended: true, replaced: true, short: true });
