@@ -347,7 +347,8 @@ test("opt-in private specialists create atomically and reuse an owned role acros
         const spec = r.tools.find(t=>t.name==="send_bot_message").parameters.properties;
         assert.ok(spec.bot_id.enum.includes("new") && spec.role);
         assert.ok(!r.tools.some(t=>t.name==="delegate"));
-        const recipient = input==="B" ? {bot_id:calls[0].bot.id} : {bot_id:"new", role};
+        const recipient = input==="missing" ? {bot_id:"new"} : input==="extra" ? {bot_id:calls[0].bot.id,role} :
+          input==="B" ? {bot_id:calls[0].bot.id} : {bot_id:"new", role};
         return tool(runId,"send_bot_message",{...recipient,message:"Review "+input,project:input,artifact_ids:[]});
       },
       async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
@@ -367,7 +368,19 @@ test("opt-in private specialists create atomically and reuse an owned role acros
     return child;
   };
   const key = randomUUID();
+  async function invalid(input,error) {
+    const r=await client.sendMessage(chat.id,input,randomUUID());
+    const result=JSON.parse((await client.waitForRun(r.id,undefined,AbortSignal.timeout(5000))).output);
+    assert.equal(result.error,error);
+    assert.equal(result.dispatched,false);
+    assert.ok(result.next.includes("role"));
+  }
+  await invalid("missing","role_required");
+  assert.equal((await client.listBots()).length,1);
+  assert.equal(calls.length,0);
   const a = await post(chat,"A",key);
+  await invalid("extra","unexpected_role");
+  assert.equal(calls.length,1);
   assert.equal((await post(chat,"A",key)).id,a.id);
   const b = await post(chat,"B");
   assert.notEqual(b.conversationId,a.conversationId);
