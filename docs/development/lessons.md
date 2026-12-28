@@ -473,3 +473,12 @@ misses changes to default plugins and the Docker network. Check
 `harness_error_stages` separately when a model admission is missing.
 Run `python3 tests/support/gaia-official.test.py` to verify that stage
 counts exclude arbitrary receipt text.
+
+## Count unreadable batches even when no artifact is saved
+
+Two batches of distinct unavailable sources reset read progress because the
+Worker expected an artifact header. The diagnostics also counted the inline
+summary as one unclassified receipt, hiding the individual failures. Keep
+the original summary intact and check both the next model request and the
+stored per-source counts in the [batch regression](../../tests/gaia-run-evidence.test.mjs)
+with `node --test --test-name-pattern="unreadable batches" tests/gaia-run-evidence.test.mjs`.

@@ -89,6 +89,7 @@ export async function awaitOfficialRun(client, id, signal, { computer = false, f
 }
 
 const webReaders = new Set(["fetch_webpage", "web_fetch", "computer_fetch_url"]);
+const unreadableStatuses = new Set(["unavailable", "invalid_url", "retrieval_budget_exhausted"]);
 const readStatuses = new Set(["ok", "empty", "http_error", "unavailable", "invalid_url", "unsupported_type",
   "passage_not_found", "redirect_limit", "retrieval_budget_exhausted"]);
 
@@ -108,10 +109,16 @@ function readOutcome(receipt) {
 // A batch read has one tool receipt but a separate retrieval outcome for every requested URL.
 function* pageReceipts(receipts) {
   for (const receipt of receipts) {
-    if (receipt.name === "fetch_webpage" && receipt.status === "complete" && receipt.content?.startsWith("Artifact ID: ")) {
+    if (receipt.name === "fetch_webpage" && receipt.status === "complete" && typeof receipt.content === "string") {
+      const artifact = receipt.content.startsWith("Artifact ID: ");
       try {
-        const { pages } = JSON.parse(receipt.content.slice(receipt.content.indexOf("\n") + 1));
-        if (Array.isArray(pages) && pages.length && pages.every(page => readStatuses.has(page?.status))) {
+        const summary = JSON.parse(artifact ? receipt.content.slice(receipt.content.indexOf("\n") + 1) : receipt.content);
+        const pages = summary?.pages;
+        const statuses = artifact ? readStatuses : unreadableStatuses;
+        // No artifact is produced when none of the requested pages could be read.
+        if (Array.isArray(pages) && pages.length && pages.length <= 16
+            && (artifact || (!Object.hasOwn(summary, "status") && summary.noNewEvidence === true))
+            && pages.every(page => statuses.has(page?.status))) {
           for (const page of pages) yield { ...receipt, batch: true, content: JSON.stringify(page) };
           continue;
         }

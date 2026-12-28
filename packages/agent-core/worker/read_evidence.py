@@ -27,8 +27,16 @@ def read_tool_names(request):
 
 
 def batch_without_evidence(text):
-    header, _, body = text.partition("\n")
-    if not re.fullmatch(r"Artifact ID: [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", header):
+    # When every source fails, fetch_webpage returns the page summary inline.
+    # Preserve that envelope just like a batch with a saved artifact.
+    artifact = text.startswith("Artifact ID: ")
+    if artifact:
+        header, _, body = text.partition("\n")
+        if not re.fullmatch(r"Artifact ID: [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", header):
+            return False
+    elif '"noNewEvidence"' in text:
+        body = text
+    else:
         return False
     try:
         summary = json.loads(body)
@@ -37,6 +45,8 @@ def batch_without_evidence(text):
     pages = summary.get("pages") if isinstance(summary, dict) else None
     if not isinstance(pages, list) or not 1 <= len(pages) <= 16:
         return False
+    if not artifact and ("status" in summary or summary.get("noNewEvidence") is not True):
+        return False
     for page in pages:
         if not isinstance(page, dict):
             return False
@@ -44,7 +54,7 @@ def batch_without_evidence(text):
         if status in ("invalid_url", "unavailable", "retrieval_budget_exhausted"):
             continue
         evidence = page.get("evidence")
-        if status != "ok" or not isinstance(evidence, dict):
+        if not artifact or status != "ok" or not isinstance(evidence, dict):
             return False
         added = evidence.get("new")
         if type(added) is not int or added != 0:
@@ -108,7 +118,7 @@ def classify_receipt(ok, text, tool=None):
 
 
 def read_receipt_message(run_id, tool, call_id, ok, text):
-    if ok and tool == "fetch_webpage" and text.startswith("Artifact ID: ") and batch_without_evidence(text):
+    if ok and tool == "fetch_webpage" and batch_without_evidence(text):
         # Keep the artifact header and JSON intact. PersistentAgent carries the progress signal in metadata.
         status, fingerprint, notice = "no_new_evidence", None, None
     else:
