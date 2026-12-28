@@ -917,6 +917,7 @@ test("late private update cannot turn an old reply into proof of revision", {tim
   assert.ok(!("reply" in revision));
   assert.ok(!("original_assignment" in revision));
   assert.equal(submitted.status,"pending");
+  assert.equal(submitted.next,"acknowledge_submission");
   assert.equal(latest.next,"await_original_delivery");
   assert.ok(!("reply" in latest));
   const result=await done(original);
