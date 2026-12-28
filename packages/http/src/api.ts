@@ -267,7 +267,7 @@ export function createApi(options: Options) {
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
-      ...(hostExecutions?.canSubmit(principal) ? ["host-executions"] : []),
+      ...(hostExecutions?.canSubmit(principal) ? ["host-executions", "host-queue", ...(steeringPolicy && resumable ? ["host-steering"] : [])] : []),
       ...(resumable && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["model-usage"] : []),
       ...((resumable || options.localHarnesses) && (principal.scopes.includes("bots") || principal.scopes.includes("groups")) ? ["run-trajectory"] : []),
       ...(resumable && steeringPolicy && store.access.isHuman(principal.userId)

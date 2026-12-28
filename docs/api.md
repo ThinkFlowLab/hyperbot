@@ -262,6 +262,15 @@ only when they persist the rule and check it atomically before dispatch.
 
 ## Trusted host execution
 
+An authenticated host can use the following controls with its own external IDs. Check the `host-queue` and `host-steering` capabilities before enabling controls on a remote installation.
+
+| Operation | Contract |
+|---|---|
+| `POST /v1/host-executions` with optional `queueId` | Root requests in the same application, service principal and queue start in FIFO order. Use an identifier of 1–128 characters matching the external ID format. Omit it for independent work. The queue orders execution only. The caller still supplies history at submission. |
+| `POST /v1/host-executions/:id/withdraw` | Supply `expectedAttempt`. If pickup already happened, return the current execution unchanged. Explicit cancellation remains separate. |
+| `POST /v1/host-executions/:id/steering` | Send an `Idempotency-Key` header, `text` (up to 2,000 characters) and the optional `expectedAttempt`. The policy must permit this host. Up to eight updates per attempt, including while queued. A new receipt returns 202 and replay returns 200. Conflicts return 409. |
+| `GET /v1/host-executions/:id/steering?attempt=0` | Return receipts in submission order. Omit the query to read the current attempt. Only `received` confirms Worker consumption. |
+
 Install `trustedHostExecutionPlugin` from `@hyperbot/execution` in the server or embedded profile. Each configured
 entry binds an authenticated application and user to an existing execution Bot. The run uses that Bot's granted tools.
 The host supplies the run input, history, and context revision directly. Dedicated host executions have no Hyperbot
