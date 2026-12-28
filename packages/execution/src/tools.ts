@@ -148,8 +148,8 @@ function validCatalogBinding(binding: unknown): binding is string {
 
 const textTools = [
   {
-    name: "calculate_arithmetic", version: "1", effect: "read", discovery: "eager",
-    description: "Verify numeric results with exact arithmetic. Rebuild the expression from original inputs and ordered changes before reporting a revised total. Returns a decimal or exact fraction.",
+    name: "calculate_arithmetic", version: "1", effect: "read",
+    description: "Verify a revised total in one exact expression built from the original inputs and ordered changes. Avoid copying intermediate totals from a draft. For an arithmetic series use count*(2*first+(count-1)*step)/2 with numbers substituted. Returns a decimal or exact fraction.",
     parameters: { type: "object", properties: {
       expression: { type: "string", minLength: 1, maxLength: 512,
         description: "Decimal numbers with + - * / and parentheses. No units, variables or code." },

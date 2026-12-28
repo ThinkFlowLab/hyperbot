@@ -7,7 +7,7 @@ import { Store } from "../packages/persistence/dist/store.js";
 import { modelReply, startFakeModel } from "./support/openai.mjs";
 import { launchStack, testDirectory } from "./support/process.mjs";
 
-test("arithmetic is opt-in and returns exact results or a bounded input error", async () => {
+test("arithmetic needs a grant and returns exact results or a bounded input error", async () => {
   const tools = new LocalTextTools();
   const registry = new ToolRegistry([tools]);
   const name = "calculate_arithmetic";

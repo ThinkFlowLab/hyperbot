@@ -1022,7 +1022,7 @@ When capabilities include `queue-only-steering`, `POST /v1/runs/{id}/steering` a
 
 ### Exact arithmetic
 
-Enable `calculate_arithmetic` on a Bot with the local tools plugin to verify numeric results without a process sandbox. The read-only tool takes one `expression` string with decimal literals, parentheses, unary minus and the four operators `+ - * /`. The limit is 512 characters with at most 32 nested parentheses or unary signs. It returns the expression and an exact string `value`, using a fraction when 32 decimal places would lose precision. Invalid input or division by zero returns `invalid_arithmetic`. A successful evaluation checks the expression supplied by the caller. The caller must still check its inputs against the task and any revisions.
+The local tools plugin provides `calculate_arithmetic` to verify numeric results without a process sandbox. Bots that use the default HTTP tool set receive it automatically. For a custom tool list, include the name explicitly. Small windows can load the schema through `tool_search`. The read-only tool takes one `expression` string with decimal literals, parentheses, unary minus and the four operators `+ - * /`. The limit is 512 characters with at most 32 nested parentheses or unary signs. It returns the expression and an exact string `value`, using a fraction when 32 decimal places would lose precision. Invalid input or division by zero returns `invalid_arithmetic`. A successful evaluation checks the expression supplied by the caller. The caller must still check its inputs against the task and any revisions.
 
 ### Private specialists
 
