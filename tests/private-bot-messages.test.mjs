@@ -418,3 +418,61 @@ test("an application must be explicitly trusted to consult existing Bots from an
   delete policies.privateBotMessagingAppId;
   assert.deepEqual(targets(), []);
 });
+
+test("independent private requests overlap with distinct same-role Bots, without breaking follow-up reuse", async t => {
+  const store = new Store(":memory:", new FeatureSwitches("group-chat", true));
+  const sender = store.createBot("Host", "Coordinate");
+  const token = randomUUID();
+  const role = {name:"Reviewer", description:"Verify numbers", instructions:"Check arithmetic", capabilities:["review"]};
+  const first = Promise.withResolvers(), second = Promise.withResolvers(), release = Promise.withResolvers();
+  const received = [];
+  const api = createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute(r) {
+        const {bot,runId,input} = r;
+        if (bot.id !== sender.id) {
+          received.push(r);
+          const {message} = JSON.parse(input);
+          if (message === "A") { first.resolve(); await release.promise; }
+          if (message === "B") second.resolve();
+          return {protocol:1,runId,output:"result "+message};
+        }
+        const recipient = input === "C" ? {bot_id:received[0].bot.id} :
+          {bot_id:"new",role,...(input === "B" && {independent:true})};
+        return tool(runId,"send_bot_message",{...recipient,project:input==="C"?"A":input,message:input,artifact_ids:[]});
+      },
+      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+    }});
+  t.after(async()=>{release.resolve();await api.close();});
+  const client = new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}),token);
+  const chat = await client.createConversation(sender.id);
+  const send = (input,key=randomUUID())=>client.sendMessage(chat.id,input,key);
+  const finish = async r=>JSON.parse((await client.waitForRun(r.id,undefined,AbortSignal.timeout(6000))).output);
+  const started = async p => {
+    let timer;
+    try { await Promise.race([p,new Promise((_,fail)=>{timer=setTimeout(()=>fail(Error("child did not start concurrently")),4000);})]); }
+    finally { clearTimeout(timer); }
+  };
+  const a = await send("A");
+  await started(first.promise);
+  const key = randomUUID();
+  const b = await send("B",key);
+  await started(second.promise);
+  assert.equal((await client.getRun(a.id)).state,"waiting_child");
+  const receiptB = await finish(b);
+  assert.equal(receiptB.reply,"result B");
+  assert.equal((await send("B",key)).id,b.id);
+  release.resolve();
+  const receiptA = await finish(a);
+  assert.equal(receiptA.reply,"result A");
+  assert.notEqual(receiptB.bot_id,receiptA.bot_id);
+  const childA = await client.getRun(receiptA.receipt);
+  const childB = await client.getRun(receiptB.receipt);
+  assert.ok(!childA.groupId && !childB.groupId);
+  assert.notEqual(childA.conversationId,childB.conversationId);
+  const follow = await finish(await send("C"));
+  assert.equal(follow.bot_id,receiptA.bot_id);
+  assert.equal((await client.getRun(follow.receipt)).conversationId,childA.conversationId);
+  assert.equal(received.length,3);
+  assert.equal((await client.listBots()).length,3);
+});

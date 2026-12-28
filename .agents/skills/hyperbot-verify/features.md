@@ -217,3 +217,5 @@ from the [quickstart](../../../docs/quickstart.md).
 
 For focused browser checks, run the [Chat journeys](features/README.md)
 before the full Chat suite.
+
+Private specialists — `node --test tests/private-bot-messages.test.mjs` exercises two overlapping owner turns, independent same-role recipients, duplicate delivery, session reuse and disabled profiles.
