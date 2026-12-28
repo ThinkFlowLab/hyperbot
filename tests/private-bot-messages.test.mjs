@@ -673,15 +673,15 @@ test("a second owner turn can amend an active private assignment only from its o
   assert.deepEqual(deliveries[0].amendment_outcomes,["Add a heading",change].map(text=>({text,status:"received"})));
   assert.ok(!("amendment_outcomes" in deliveries[1]));
   assert.equal(deliveries[0].original_assignment,"Prepare draft");
-  assert.equal(deliveries[0].input_precedence,"latest_received_change_per_field");
-  const fields = Object.keys(deliveries[0]);
-  assert.ok(fields.indexOf("original_assignment") < fields.indexOf("received_amendments"));
-  assert.ok(!("input_precedence" in deliveries[1]));
   assert.equal(deliveries[0].verification,"required");
   assert.equal(deliveries[0].next,"deliver_reply");
   assert.ok(!("original_assignment" in deliveries[1]));
   assert.ok(!("verification" in deliveries[1]));
   assert.ok(!("next" in deliveries[1]));
+  assert.equal(deliveries[0].input_precedence,"latest_received_change_per_field");
+  const fields = Object.keys(deliveries[0]);
+  assert.ok(fields.indexOf("original_assignment") < fields.indexOf("received_amendments"));
+  assert.ok(!("input_precedence" in deliveries[1]));
   assert.ok(!("received_amendments" in deliveries[1]));
 });
 
