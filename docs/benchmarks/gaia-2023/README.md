@@ -5,8 +5,12 @@
 For each run in the `failed` state, `summary.json` counts the final main
 Agent admission in `failed_run_last_agent_call`. A structured provider
 exception can yield `model_http_402`, `model_http_429`, another HTTP 4xx
-or 5xx code, `model_timeout`, or `model_transport`. The other buckets are
-`no_call`, `denied`, `unreported`, `missing_usage`, `measured` and `unknown`.
+or 5xx code, `model_timeout`, or `model_transport`. An `empty_response`
+means that the final call reported usage but returned only empty or
+whitespace text and no tool calls. Truncation takes precedence as
+`output_truncated`. Agent Core controls recovery within a run. A later
+successful reply still counts as a first-pass delivery. The other buckets
+are `no_call`, `denied`, `unreported`, `missing_usage`, `measured` and `unknown`.
 Older receipts without this field count as unknown. A measured call can
 precede a later tool or execution failure. Check the run error counts and
 delivery totals separately. The score and cost gates still include failures.

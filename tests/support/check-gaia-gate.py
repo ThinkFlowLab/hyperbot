@@ -51,7 +51,7 @@ if __name__ == "__main__":
         counts = []
         if isinstance(last, dict):
             for key, name in (("model_http_524", "HTTP 524"), ("model_timeout", "timeout"),
-                              ("model_transport", "transport")):
+                              ("model_transport", "transport"), ("empty_response", "empty response")):
                 count = last.get(key)
                 if type(count) is int and 0 < count <= failures:
                     counts.append(f"{name}: {count}")

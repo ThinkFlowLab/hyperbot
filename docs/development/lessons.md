@@ -491,3 +491,13 @@ caused native extraction to discard an entire page. Exercise both in the
 `python tests/support/worker-readers.test.py`. Check the valid relative
 link, preserved labels, one request and the continued rejection of empty
 pages and challenges.
+
+## Separate empty model turns from usage coverage
+
+A provider can return two whitespace-only responses with complete token
+counts. Both calls originally appeared as measured even when the run
+failed. Check the last main call after Agent Core handles recovery.
+Run `node --test --test-name-pattern="empty model turns" tests/gaia-run-evidence.test.mjs`
+to verify the failed, recovered and missing-usage paths with a local model.
+Keep earlier summaries unchanged because token counts cannot reveal the
+content of a past response.

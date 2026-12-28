@@ -281,14 +281,15 @@ class GaiaComparisonTest(unittest.TestCase):
             incident = json.loads(source.read_text())
             incident.update(correct=81, states={"succeeded": 99, "failed": 66}, browser_verified=99,
                             failure_timing={"timed": 66, "peak_60s": 64})
-            incident["failed_run_last_agent_call"] = {"model_http_524": 60, "model_transport": 6,
+            incident["failed_run_last_agent_call"] = {"model_http_524": 60, "model_transport": 5, "empty_response": 1,
                                                        "private-endpoint": 77, "model_timeout": "private-endpoint"}
             incident["efficiency"].update(accepted=81, incomplete_usage=66, weighted_tokens_per_accepted=None)
             source.write_text(json.dumps(incident))
             gate(1, "64 in a rolling minute")
             self.assertIn("165 cases had an admitted model call", (root / "report").read_text())
             self.assertIn("HTTP 524: 60", (root / "report").read_text())
-            self.assertIn("transport: 6", (root / "report").read_text())
+            self.assertIn("transport: 5", (root / "report").read_text())
+            self.assertIn("empty response: 1", (root / "report").read_text())
             self.assertNotIn("Settings do not match", (root / "report").read_text())
             self.assertNotIn("Baseline candidate", (root / "report").read_text())
             self.assertIn("66 incomplete measurements", (root / "report").read_text())

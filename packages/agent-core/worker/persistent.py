@@ -352,10 +352,15 @@ class CacheUsageRail(DeepAgentRail):
                 "prefix": prefix_shape(self.request, ctx.inputs.messages, ctx.inputs.tools),
             }
 
-            if getattr(ctx.inputs.response, "finish_reason", None) == "length":
+            response = ctx.inputs.response
+            content = getattr(response, "content", None)
+            if getattr(response, "finish_reason", None) == "length":
                 # Preserve token accounting and stop before dispatching incomplete arguments.
                 self.host.usage_details[call]["reason"] = "output_truncated"
                 self.control.mark_fatal(RuntimeError("output_truncated"))
+            elif isinstance(content, str) and not content.strip() and not getattr(response, "tool_calls", None):
+                # Match Agent Core's empty-turn condition. It owns retry and termination.
+                self.host.usage_details[call]["reason"] = "empty_response"
 
     async def on_model_exception(self, ctx):
         # Leave retry classification, limits and admission to the native rails.
@@ -444,7 +449,7 @@ class HostPorts:
         receipt = usage.model_dump(mode="json")
         if usage.status == "known":
             receipt.update(details)
-        elif usage.status == "unknown" and "reason" in details:
+        elif usage.status == "unknown" and "reason" in details and details["reason"] != "empty_response":
             receipt["reason"] = details["reason"]
         await self.call("report", modelCallId=model_call_id, usage=receipt)
         return BudgetReport(**InvocationRef.from_execution(execution).model_dump(), model_call_id=model_call_id,
