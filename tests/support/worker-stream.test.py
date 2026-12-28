@@ -937,7 +937,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name="amend_bot_task"),
                                                     ConfirmPayload(approved=ok))
             receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
-            self.assertEqual(await offered("r", [receipt]), tools[1:2] if pending else tools[1:3])
+            calculator = [SimpleNamespace(name="calculate_arithmetic")]
+            self.assertEqual(await offered("r", [receipt], calculator), [] if pending else calculator)
+            self.assertEqual(await offered("next", [receipt], calculator), calculator)
+            self.assertEqual(await offered("r", [receipt]), [] if pending else tools[1:3])
             self.assertEqual(await offered("r", [receipt], tools[2:3]), [] if pending else tools[2:3])
             self.assertEqual(await offered("r", [ToolMessage(tool_call_id="b", content=content)]), tools)
             self.assertEqual(await offered("next", [receipt]), tools)
@@ -955,6 +958,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name=names[0]),
                                                     ConfirmPayload(approved=True))
             receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
+            verification = [SimpleNamespace(name="calculate_arithmetic")]
+            self.assertEqual(await offered("r", [receipt], verification), verification)
             self.assertEqual(await offered("r", [receipt]), tools[1:3] if changed else tools[1:])
             self.assertEqual(await offered("next", [receipt]), tools)
             self.assertEqual(await offered("r", [ToolMessage(tool_call_id="b", content=content)]), tools)

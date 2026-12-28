@@ -53,5 +53,7 @@ for (const [days, start, step, price, old, cost, fixed] of [
     let expected = 0;
     for (let day = 0; day < days; day++) expected += (start + day * step) * (price - cost) - fixed;
     assert.equal(result.output.trim(), String(expected));
+    assert.ok(!ack.output.replaceAll(",", "").includes(String(Math.abs(expected))),
+      "The submission acknowledgment repeated the verified amount");
   });
 }

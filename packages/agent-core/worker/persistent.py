@@ -103,15 +103,17 @@ class HostToolGate(BaseInterruptRail):
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
         # The host accepts only one private send per run. Keep the original
         # checkpoint contract, but stop offering the spent action to the model.
-        if ctx.inputs.tools and any(t.name in ("send_bot_message", "propose_bot", "read_bot_reply") for t in ctx.inputs.tools):
+        if ctx.inputs.tools and getattr(ctx.inputs, "messages", None):
             for message in ctx.inputs.messages:
                 if isinstance(message, ToolMessage) and message.metadata.get(PEER_SEND_RUN) == self.window.run_id:
+                    if message.metadata.get(PENDING_EDIT):
+                        # Only the original sender verifies and delivers the result. A
+                        # resumed edit may see a window containing just computation tools.
+                        ctx.inputs.tools = []
+                        return
                     spent = {"send_bot_message"}
                     if message.metadata.get(AMENDED_DELIVERY):
                         spent.add("propose_bot")
-                    if message.metadata.get(PENDING_EDIT):
-                        # A joining read can outlive delivery and turn the acknowledgment into stale status.
-                        spent.add("read_bot_reply")
                     ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
         if self.read_names and ctx.inputs.messages:
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
