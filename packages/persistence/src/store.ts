@@ -2843,6 +2843,12 @@ export class Store implements MemoryStore {
       const target = message.botId === "new" ? this.createPrivatePeer(sender, message)
         : this.privateBotTargets(root.id).find(b => b.id === message.botId);
       if (!target) throw new Error("Message unavailable");
+      // A second send to the same live assignment would queue behind the work it
+      // is meant to change. Require an explicit amendment, never reinterpret text.
+      const active = !sender.groupId && this.activePrivateAssignments(root.id)
+        .find(row => row.bot_id === target.id && row.project === project);
+      if (active) return finish({ error: "project_active", receipt: active.receipt + ":" + active.attempt,
+        next: "amend_bot_task", detail: "Nothing sent. For a correction amend this assignment. For unrelated work choose a different project." });
       const priorChat = this.peerProjects(sender).find(p => p.bot === target.id && p.project === project);
       const chat = priorChat?.chat ?? this.conversations.insertPrivate(target.id, sender.ownerId, sender.appId);
       const source = this.conversations.insert({ conversationId: chat, authorKind: "bot",
