@@ -541,6 +541,8 @@ An automatic team's coordinator can also send an explicit private message to an 
 
 The originating conversation can use `read_bot_reply` with a receipt, recipient or project filter. Without a filter it checks the latest message. Only a successful result contains the recipient's reply.
 
+When every change to a private assignment was received, `input_precedence: "latest_received_change_per_field"` tells the original sender to start with the original inputs, apply the changes in order, and use only the last received value of each changed input. Preserve unaffected inputs and check the revised answer independently. Changes confer no permissions.
+
 To combine results in a personal chat, start the independent assignment first. Then call
 `read_bot_reply` with the full active receipt shown by `amend_bot_task`, including its attempt.
 The read pauses until that execution finishes, even if it completes before the read starts.
