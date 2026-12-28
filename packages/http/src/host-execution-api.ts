@@ -4,7 +4,7 @@ import type { createExecutionSession } from "@hyperbot/execution";
 import type { RuntimeStore } from "@hyperbot/persistence";
 import type { Principal } from "@hyperbot/persistence/access";
 import { serveEvents } from "./events.js";
-import { issue, validExpectedAttempt, value } from "./http.js";
+import { issue, requestKey, validExpectedAttempt, value } from "./http.js";
 
 type HostExecutions = NonNullable<ReturnType<typeof createExecutionSession>["hostExecutions"]>;
 
@@ -29,6 +29,31 @@ export function registerHostExecutionApi(app: FastifyInstance, service: HostExec
   app.get<{ Params: { id: string } }>("/v1/host-executions/:id", async ({ params, principal }, reply) => (
     service.get(params.id, principal) ?? issue(reply, 404, "run_not_found")
   ));
+  app.post<{ Params: { id: string } }>("/v1/host-executions/:id/steering", async ({ params, principal, headers, body }, reply) => {
+    const text = value(body, "text");
+    const key = headers["idempotency-key"];
+    const attempt = value(body, "expectedAttempt");
+    if (typeof text !== "string" || !requestKey(key)) return issue(reply, 400, "invalid_steering");
+    if (!validExpectedAttempt(attempt)) return issue(reply, 400, "invalid_run_attempt");
+    const result = service.steer(params.id, principal, text, key, attempt);
+    if (!result) return issue(reply, 404, "run_not_found");
+    if (typeof result === "string") return issue(reply, result.startsWith("invalid_") ? 400 : 409, result);
+    return reply.code(result.replayed ? 200 : 202).send(result.receipt);
+  });
+  app.get<{ Params: { id: string }; Querystring: { attempt?: string } }>("/v1/host-executions/:id/steering",
+    async ({ params, principal, query }, reply) => {
+      const attempt = query.attempt === undefined ? undefined : /^\d+$/.test(query.attempt) ? Number(query.attempt) : NaN;
+      if (!validExpectedAttempt(attempt)) return issue(reply, 400, "invalid_run_attempt");
+      return service.steering(params.id, principal, attempt) ?? issue(reply, 404, "run_not_found");
+    });
+  // A distinct route fails closed against servers that ignore unknown cancel options.
+  app.post<{ Params: { id: string } }>("/v1/host-executions/:id/withdraw", async ({ params, principal, body }, reply) => {
+    const attempt = value(body, "expectedAttempt");
+    if (attempt === undefined || !validExpectedAttempt(attempt)) return issue(reply, 400, "invalid_run_attempt");
+    const result = service.cancel(params.id, principal, attempt, true);
+    if (typeof result === "string") return issue(reply, 409, result);
+    return result ?? issue(reply, 404, "run_not_found");
+  });
   app.post<{ Params: { id: string } }>("/v1/host-executions/:id/cancel", async ({ params, principal, body }, reply) => {
     const expectedAttempt = value(body, "expectedAttempt");
     if (!validExpectedAttempt(expectedAttempt)) return issue(reply, 400, "invalid_run_attempt");

@@ -434,6 +434,8 @@ export const hostExecutionProtectedInstructionsLimit = 96_000;
 export const hostExecutionInputLimit = 64_000;
 export interface HostExecutionRequest {
   version: 1;
+  /** Serialize root executions for this application, service principal and queue. */
+  queueId?: string;
   externalId: string;
   input: string;
   modelRoute?: string;

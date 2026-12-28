@@ -48,7 +48,8 @@ function submittedTools(value: unknown): HostToolSpec[] | undefined {
 }
 
 function parseRequest(value: unknown): HostExecutionRequest | undefined {
-  if (!fields(value, ["version", "externalId", "input", "modelRoute", "model", "toolCatalog", "tools", "context", "budget", "toolResultLimits"]) || value.version !== 1
+  if (!fields(value, ["version", "externalId", "queueId", "input", "modelRoute", "model", "toolCatalog", "tools", "context", "budget", "toolResultLimits"]) || value.version !== 1
+    || (value.queueId !== undefined && !isReference(value.queueId))
     || !isReference(value.externalId) || !isText(value.input, hostExecutionInputLimit)) return;
   const { context, budget, modelRoute, toolResultLimits } = value;
   if (modelRoute !== undefined && !isReference(modelRoute)) return;
@@ -101,6 +102,7 @@ function parseRequest(value: unknown): HostExecutionRequest | undefined {
   }
   const request: HostExecutionRequest = {
     version: 1, externalId: value.externalId, input: value.input,
+    ...(value.queueId !== undefined && { queueId: value.queueId }),
     ...(modelRoute !== undefined && { modelRoute }),
     ...(model && { model }),
     ...(toolCatalog && { toolCatalog }),
@@ -127,7 +129,7 @@ export function parseHostWait(value: unknown) {
   }
   if (value.kind === "child" && value.reference === undefined) {
     const request = parseRequest(value.request);
-    if (request) return { kind: "child" as const, request, timeoutMs };
+    if (request && !request.queueId) return { kind: "child" as const, request, timeoutMs };
   }
   throw new Error("Invalid host tool wait request");
 }
@@ -178,7 +180,7 @@ export function trustedHostExecutionPlugin(profiles: readonly HostExecutionProfi
   };
 }
 
-export function createHostExecutions(store: RuntimeStore, queue: Pick<Queue, "wake" | "cancel">, shutdown: AbortSignal) {
+export function createHostExecutions(store: RuntimeStore, queue: Pick<Queue, "wake" | "cancel" | "canSteerConversation">, shutdown: AbortSignal) {
   if (!store.enqueueHostExecution || !store.getHostExecution || !store.executionEventPage || !store.canSubmitHostExecution) return;
   const enqueue = store.enqueueHostExecution.bind(store);
   const get = store.getHostExecution.bind(store);
@@ -198,13 +200,22 @@ export function createHostExecutions(store: RuntimeStore, queue: Pick<Queue, "wa
       if (typeof result === "object" && result.created) queue.wake();
       return result;
     },
-    cancel(externalId: string, principal: Principal, expectedAttempt?: number) {
+    steer(externalId: string, principal: Principal, text: string, key: string, expectedAttempt?: number) {
+      if (!isText(text, 2000) || !isText(key, 128)) return "invalid_steering" as const;
+      if (expectedAttempt !== undefined && (!Number.isSafeInteger(expectedAttempt) || expectedAttempt < 0))
+        return "invalid_run_attempt" as const;
+      return store.steerHostExecution?.(externalId, principal, text, key, expectedAttempt, run => queue.canSteerConversation(run));
+    },
+    steering(externalId: string, principal: Principal, attempt?: number) {
+      return store.hostExecutionSteering?.(externalId, principal, attempt);
+    },
+    cancel(externalId: string, principal: Principal, expectedAttempt?: number, onlyIfQueued = false) {
       if (expectedAttempt !== undefined && (!Number.isSafeInteger(expectedAttempt) || expectedAttempt < 0)) {
         return "invalid_run_attempt" as const;
       }
       const execution = get(externalId, principal);
       if (!execution) return undefined;
-      const result = store.cancelRun(execution.run, expectedAttempt);
+      const result = store.cancelRun(execution.run, expectedAttempt, onlyIfQueued);
       if (result === "attempt_changed") return "run_attempt_changed" as const;
       for (const stopped of result.stopped) queue.cancel(stopped.runId, stopped.pause);
       return get(externalId, principal);
