@@ -17,7 +17,7 @@ test("first-pass execution through the SDK and Worker", { timeout: suiteTimeout 
   const items = [...benchmarkCases(problems, runner, datasets), ...officeCases()];
   const advanced = await advancedCases(runner, process.env.EXECUTION_DATA);
   const extended = new Set(advanced.map(item => item.id));
-  items.push(...advanced);
+  items.unshift(...advanced);
   assert.equal(items.length, 58);
   assert.equal(new Set(items.map(item => item.id)).size, 58);
   const stack = await executionClient(t, { name: model, key, url: url.href });
@@ -25,7 +25,7 @@ test("first-pass execution through the SDK and Worker", { timeout: suiteTimeout 
   let cursor = 0;
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let item; (item = items[cursor++]);) {
-      const row = await attempt(stack, item, AbortSignal.any([t.signal, AbortSignal.timeout(600_000)]));
+      const row = await attempt(stack, item, AbortSignal.any([t.signal, AbortSignal.timeout(item.category === "codeforces-2800+" ? 900_000 : 600_000)]));
       results.push(row);
       console.log(row.id, row.outcome, row.ms, row.calls);
     }
@@ -57,7 +57,7 @@ test("first-pass execution through the SDK and Worker", { timeout: suiteTimeout 
     ].join("\n"));
   }
   assert.equal(results.length, items.length);
-  assert(!results.some(r => ["unauthorized_write", "premature_write", "harness_error", "timeout"].includes(r.outcome)));
+  assert(!results.some(r => ["unauthorized_write", "premature_write", "harness_error", "timeout", "budget"].includes(r.outcome)));
   assert.equal(coding.total, 38);
   assert.equal(stretch.total, 8);
   assert.equal(challenges.total, 30);

@@ -26,6 +26,8 @@ export interface SandboxResult {
 
 export interface SandboxRunner {
   readonly id: string;
+  /** The working directory and scratch files are discarded after each call. */
+  readonly ephemeralWorkspace?: boolean;
   readonly supportsNetwork?: boolean;
   readonly supportsDeveloperTools?: boolean;
   readonly supportsBash?: boolean;
@@ -106,11 +108,14 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
       const networkHint = runner.supportsNetwork
         ? " Networking is enabled for public downloads and APIs. Do not send private data or credentials."
         : " Networking is unavailable. Use web tools or a granted computer_shell for remote URLs.";
+      const workspaceHint = runner.ephemeralWorkspace
+        ? " Each call starts in a fresh workspace. Repeat artifact_ids and extract archives again on each call. Group related checks in one script."
+        : "";
       const describe = (tool: typeof calculate | typeof shell | typeof exportFile): ToolDefinition => {
         const developerHint = tool.name === shell.name && runner.supportsDeveloperTools === true
           ? " The current default Docker image includes Git, Node.js, npm and pnpm. Run setup and checks in one call. Use --ignore-scripts for untrusted packages. The temporary workspace is noexec. Invoke JavaScript through node."
           : "";
-        const description = tool.description + developerHint + networkHint;
+        const description = tool.description + workspaceHint + developerHint + networkHint;
         if (!canInstall(tool.name)) return { ...tool, description };
         const packages = pipOnly ? {
           ...packageParameter, properties: { pip: packageParameter.properties.pip },
@@ -184,7 +189,8 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
               ...(typeof output === "string" && { output }),
             }, signal);
             const next = result.status !== "completed" ? sandboxRecovery[result.status]
-              : result.exitCode === 0 ? undefined : scriptRecovery(result.stderr, staged.length);
+              : result.exitCode !== 0 ? scriptRecovery(result.stderr, staged.length)
+              : staged.length && !output ? workspaceHint.trim() : undefined;
             const receipt = { ...result, inputs: staged.map(item => item.name), ...(next && { next }),
               ...(packages && result.status === "completed" && { installedPackages: packages }) };
             const content = JSON.stringify(receipt);

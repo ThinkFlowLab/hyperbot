@@ -82,7 +82,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
   return {
     id: packageMirror === "cn" ? runnerId + "-cn" : runnerId,
     toolTimeoutMs: { bash: 120_000, packages: 235_000 },
-    supportsNetwork: network === "bridge",
+    ephemeralWorkspace: true, supportsNetwork: network === "bridge",
     supportsBash: true,
     supportsDeveloperTools: image === defaultSandboxImage,
     supportsPackages: image === defaultSandboxImage,

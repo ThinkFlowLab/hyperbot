@@ -27,7 +27,7 @@ export async function executionClient(t, model) {
       },
     };
     export default { apiVersion: 1, id: "execution-tools", version: "1",
-      // Allow for a reply opening within the ten-call ceiling.
+      // Reserve one admission for optional helper calls.
       plugins: [isolated, xlsxPlugin(), docxPlugin(), nativeToolIterationsPlugin(9),
         modelCapsPlugin({ server: [{ period: "task", calls: 10 }, { period: "day", calls: 330 }] })] };
   `);
@@ -104,8 +104,8 @@ export async function attempt(stack, item, signal) {
   const start = Date.now();
   const metrics = { id: item.id, category: item.category, calls: 0, usageGap: false, turns: 0, sandboxCalls: 0, nonzeroExits: 0 };
   try {
-    const instructions = "Carry out the request. Group related checks and leave time for delivery and confirmation "
-      + "within ten model calls. Use the available file tools for delivery. Respect the user's approval decision.";
+    const instructions = "No preamble. Carry out the request. Group related checks and leave time for delivery and confirmation "
+      + "within nine iterations. Use the available file tools for delivery. Respect the user's approval decision.";
     const bot = await client.createBot("Analyst", instructions,
       { enabledTools: [...new Set(item.turns.map(t => t.tool))] });
     const chat = await client.createConversation(bot.id);

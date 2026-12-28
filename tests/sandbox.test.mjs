@@ -93,6 +93,7 @@ esac
       for (const tool of [...offers.map(o => o.definition), ...file.definitions()]) {
         assert.match(tool.description, expected === "bridge" ? /Networking is enabled/ : /Networking is unavailable/);
         assert.equal(tool.parameters.properties.network, undefined);
+        assert.ok(tool.description.includes("fresh workspace"));
       }
       const result = await scoped.execute(offers[0], { code: "pass", network: "host" }, scope);
       assert.equal(JSON.parse(result.content).exitCode, 0);
@@ -112,7 +113,7 @@ test("sandbox tools stage only authorized input, and file delivery uses a write 
     id: "sandbox-fixture", version: "1", provides: [sandboxRunnerService],
     activate(host) {
       host.provide(sandboxRunnerService, {
-        id: "sandbox-fixture",
+        id: "sandbox-fixture", ephemeralWorkspace: true,
         async run(request) {
           seen.push(request);
           return { status: "completed", exitCode: 0, stdout: "10", stderr: "",
@@ -131,6 +132,8 @@ test("sandbox tools stage only authorized input, and file delivery uses a write 
   assert.equal(seen.length, 0);
   const result = await tools.execute("sandbox_python", { code: "print(10)", artifact_ids: [input] }, scope);
   assert.equal(JSON.parse(result.content).stdout, "10");
+  assert.ok(JSON.parse(result.content).next.includes("artifact_ids"));
+  assert.ok(JSON.parse(result.content).next.includes("extract"));
   assert.equal(seen[0].inputs[0].name, "1-values.csv");
   assert.deepEqual(Buffer.from(seen[0].inputs[0].data, "base64"), csv);
   assert.equal(result.artifact, undefined);
