@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpat
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import type { ArtifactMediaType, ToolDefinition } from "@hyperbot/contracts";
 import { maxDownloadedArtifactBytes, toolServices, type ScopedToolProvider, type ToolResult } from "@hyperbot/core";
-import { imageMediaType } from "@hyperbot/persistence/artifact-media";
+import { imageMediaType, isSvgArtifact } from "@hyperbot/persistence/artifact-media";
 import { type HyperbotPlugin } from "@hyperbot/runtime";
 import { defaultLocalWorkspace, runLocalBash, type LocalBashMode } from "./local.js";
 
@@ -125,6 +125,7 @@ function readWorkspaceFile(root: string, relative: string): { bytes: Buffer } | 
 function exportMediaType(name: string, bytes: Buffer): ArtifactMediaType {
   const image = imageMediaType(bytes);
   if (image) return image;
+  if (isSvgArtifact(name, bytes)) return "image/svg+xml";
   if (bytes.byteLength <= 100_000 && /\.(txt|md|markdown|csv|tsv|json|log)$/i.test(name)) {
     try {
       new TextDecoder("utf-8", { fatal: true }).decode(bytes);

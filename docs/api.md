@@ -614,6 +614,8 @@ Upload local files through `uploadArtifact(name, blob, key, groupId?)`, then pas
 
 Each file can be up to 8 MiB, with up to eight attachments per message or task. PNG, JPEG and WebP uploads have inline previews. The built-in reader accepts images up to 8 MiB for a vision-capable model. The model provider may impose a smaller limit. The Bot can read supported UTF-8 text formats directly. Other file types remain downloadable and can be opened on the Bot's computer using the approved desktop staging tool.
 
+For a UTF-8 `.svg` upload or export up to 1 MiB, Hyperbot checks the XML root and SVG namespace. Documents with a DTD, external processing instructions or more than 128 nested elements are ineligible. The SDK's `artifactImage(id)` returns eligible SVG files as `image/svg+xml` with a sandboxed Content Security Policy and `nosniff`. Use the URL as an image source. Never insert the response into HTML. Chat shows a thumbnail and keeps the original download. The Worker can read the XML as text. SVG is excluded from raster vision inputs.
+
 A file saved as `application/octet-stream` keeps that media type. On an
 authorized `read_artifact` call, the built-in reader can pass it to a vision
 model if its `.png`, `.jpg`, `.jpeg` or `.webp` suffix matches the image

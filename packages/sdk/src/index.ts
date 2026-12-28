@@ -643,6 +643,7 @@ export class HyperbotClient {
     return await this.readJson<Artifact>(response);
   }
 
+  /** Fetch a raster image or sandboxed SVG for use as an image source. */
   artifactImage(id: string): Promise<Response> {
     return this.fetch(`/v1/artifacts/${encodeURIComponent(id)}/image`, {});
   }

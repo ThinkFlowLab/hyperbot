@@ -173,10 +173,13 @@ export function artifactPreviewButton(file: ArtifactReference, canPreview: boole
 }
 
 export function artifactThumbnail(file: ArtifactReference) {
-  if (!/^image\/(png|jpeg|webp)$/.test(file.mediaType)) return "";
+  const svg = file.mediaType === "image/svg+xml";
+  if (!svg && !/^image\/(png|jpeg|webp)$/.test(file.mediaType)) return "";
   const url = `/api/artifacts/${segment(file.id)}/image`;
+  const image = `<img src="${url}" alt="${h(file.name)}" loading="lazy" decoding="async">`;
+  if (svg) return `<span class="artifact-image">${image}</span>`;
   return `<a class="artifact-image" href="${url}" target="_blank" rel="noopener" aria-label="${h(`Open image ${file.name}`)}">
-    <img src="${url}" alt="${h(file.name)}" loading="lazy" decoding="async"></a>`;
+    ${image}</a>`;
 }
 
 export async function uploadAttachments(files: File[], count: number, add: (file: Artifact) => void,

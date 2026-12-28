@@ -3,7 +3,7 @@ import type { BotPermissions } from "@hyperbot/contracts";
 import { canGrant } from "./connection-api.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { canProposeBot } from "@hyperbot/execution/bot-creation";
-import { gmailSearchTool, proposeBotTool, requestConnectorTool, isArtifactImage, maxUploadBytes } from "@hyperbot/contracts";
+import { gmailSearchTool, proposeBotTool, requestConnectorTool, isArtifactImage, maxUploadBytes, svgPreviewPolicy } from "@hyperbot/contracts";
 import { validateBotCreationFields } from "./bot-api.js";
 import type { ActionRequest, ActionResolution, Artifact, ArtifactPreview } from "@hyperbot/contracts";
 import type { ArtifactStore } from "@hyperbot/core";
@@ -14,7 +14,7 @@ import type { ToolRegistry } from "@hyperbot/execution/tools";
 import { featureUnavailable } from "./features.js";
 import { serveEvents } from "./events.js";
 import type { Principal } from "@hyperbot/persistence/access";
-import { imageMediaType } from "@hyperbot/persistence/artifact-media";
+import { imageMediaType, isSvgArtifact } from "@hyperbot/persistence/artifact-media";
 
 const previewByteLimit = 64 * 1024;
 type ArtifactRoute = { Params: { id: string } };
@@ -412,6 +412,7 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
     if (!artifact) return issue(reply, 404, "artifact_not_found");
     const content = readArtifact(artifact);
     if (!content) return issue(reply, 404, "artifact_content_unavailable");
+    if (artifact.mediaType === "image/svg+xml") reply.header("Content-Security-Policy", svgPreviewPolicy);
     const filename = encodeURIComponent(artifact.name).replace(/['()*]/g, (part) => `%${part.charCodeAt(0).toString(16)}`);
     return reply.type(artifact.mediaType).header("X-Content-Type-Options", "nosniff")
       .header("Content-Disposition", `attachment; filename*=UTF-8''${filename}`).send(Buffer.from(content));
@@ -419,9 +420,13 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
   app.get<ArtifactRoute>("/v1/artifacts/:id/image", async (request, reply) => {
     const artifact = readableArtifact(request);
     if (!artifact) return issue(reply, 404, "artifact_not_found");
-    if (!isArtifactImage(artifact.mediaType)) return issue(reply, 415, "artifact_preview_unavailable");
+    const svg = artifact.mediaType === "image/svg+xml";
+    if (!svg && !isArtifactImage(artifact.mediaType)) return issue(reply, 415, "artifact_preview_unavailable");
     const content = readArtifact(artifact);
-    if (!content || imageMediaType(content) !== artifact.mediaType) return issue(reply, 404, "artifact_content_unavailable");
+    if (!content || !(svg ? isSvgArtifact(artifact.name, content) : imageMediaType(content) === artifact.mediaType)) {
+      return issue(reply, 404, "artifact_content_unavailable");
+    }
+    if (svg) reply.header("Content-Security-Policy", svgPreviewPolicy).header("Referrer-Policy", "no-referrer");
     return reply.type(artifact.mediaType).header("X-Content-Type-Options", "nosniff").send(Buffer.from(content));
   });
 }
