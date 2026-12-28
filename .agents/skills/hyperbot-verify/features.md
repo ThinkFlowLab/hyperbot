@@ -189,6 +189,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Desktop keyboard | `node --test apps/chat/test/desktop-keys.test.mjs` after building Chat | Check watch mode, focused takeover, Alt exit, and form dialogs. |
 | Desktop | `pnpm test:desktops` with the Linux image | Real handback and two-Bot isolation, plus [advanced cases](../../../docs/advanced-browser-benchmark.md) |
 | Mention keyboard navigation | Run Chat scenario 50 and the steering test | Check email input, IME, arrows, Escape, Tab, handoff and the active-task cue. |
+| Official GAIA profile | `node --test tests/gaia-run-evidence.test.mjs tests/local-bash.test.mjs` and `python3 tests/support/gaia-official.test.py` | Check the actual model request for isolated code execution, web research, attachments and specialists. Check the application defaults separately and allow only known browser stages in aggregate diagnostics. |
 | GAIA step timing | `python3 tests/support/gaia-official.test.py` | Check bounded delivery reasons, per-step percentiles, malformed receipts, retry isolation and redaction. |
 | GAIA browser delivery | `node --test --test-name-pattern="official delivery" apps/chat/test/gaia.test.mjs` | Require one exact visible final reply after refresh. Exclude provisional, deleted and hidden replies. |
 | GAIA stability | `python3 tests/support/check-gaia-gate.test.py` | Reordered first-pass comparison, level and attachment totals, execution losses and rejected mismatches |

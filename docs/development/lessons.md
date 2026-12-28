@@ -460,3 +460,16 @@ Check both [turn timing](../../tests/memory-idle.test.mjs) and
 [proposal history](../../tests/memory-group.test.mjs) with
 `node --test tests/memory-idle.test.mjs tests/memory-group.test.mjs`.
 Include a valid new message after resumption and a repeated enable request.
+
+## Check the effective Nightly tool set
+
+[GAIA run 34](https://github.com/ThinkFlowLab/hyperbot/actions/runs/51986986784)
+and [run 35](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52149513656)
+each missed one model admission after a browser timeout. Both also recorded
+over 120 sandbox timeouts, up from two in run 32. Check the
+[provider request](../../tests/gaia-run-evidence.test.mjs) with
+`node --test tests/gaia-run-evidence.test.mjs`. The profile hash alone
+misses changes to default plugins and the Docker network. Check
+`harness_error_stages` separately when a model admission is missing.
+Run `python3 tests/support/gaia-official.test.py` to verify that stage
+counts exclude arbitrary receipt text.

@@ -715,7 +715,10 @@ Plugins that contribute run hooks receive the frozen offered tool names alongsid
 
 ## Feature switches
 
-Set the profile’s `disableFeatures` array. Supported values are `subagents`, `session-search`, `group-chat`, `bot-handoff`, `bot-memory`, `context-history`, `local-tools`, `schedules`, `webhooks`, `desktop-cua`, `app-connections`, and `connector-triggers`. Disabling groups also disables handoffs. Disabling app connections also disables connector triggers. Stored history stays available under its existing permissions. A run that depends on a now-disabled capability can be interrupted with an explicit code. Clients should inspect `GET /v1/capabilities` before displaying controls.
+Set the profile’s `disableFeatures` array. Supported values are `subagents`, `session-search`, `group-chat`, `bot-handoff`, `bot-memory`, `context-history`, `local-tools`, `bundled-tools`, `bot-creation`, `run-steering`, `schedules`, `webhooks`, `desktop-cua`, `app-connections`, and `connector-triggers`. Disabling groups also disables handoffs. Disabling app connections also disables connector triggers. Stored history stays available under its existing permissions. A run that depends on a now-disabled capability can be interrupted with an explicit code. Clients should inspect `GET /v1/capabilities` before displaying controls.
+
+Disable `bundled-tools` to omit automatic registration of host Bash, web search and document generators on application and personal profiles. Explicit extensions, attachment reading, session search, specialists and Docker sandbox discovery keep their existing settings. Disable `local-tools` to omit local tool providers entirely.
+
 ## Native web research
 
 The local `examples/web-search-plugin.mjs` extension offers DSH search and the Agent Core webpage reader. Grant `web_search` and `fetch_webpage` independently. Search grants also expose direct public file downloads when the runtime supports them. Enabling the extension does not edit existing Bot grants.

@@ -1,10 +1,39 @@
-import { testDirectory } from "./support/process.mjs";
+import { randomUUID } from "node:crypto";
+import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { officialNoComputer, officialProfile } from "./support/profiles.mjs";
+import { launchStack, testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+
+test("the official no-computer profile keeps web and isolated analysis tools without host shell or Bot creation", { timeout: 40_000 }, async t => {
+  const directory = await testDirectory(t, "gaia-profile-");
+  const { profile, hostEnv } = await officialProfile(directory, officialNoComputer, false);
+  const model = await startFakeModel(t, (body, response) =>
+    modelReply(response, body, { role: "assistant", content: "42" }, { id: randomUUID(), model: "fixture" }));
+  const { client } = await launchStack(t, { database: ":memory:", profile, model: { name: "fixture", url: model.url },
+    env: { server: { DEEPSEEK_API_KEY: "fixture", ...hostEnv } } });
+  const enabledTools = ["web_search", "fetch_webpage", "sandbox_python", "sandbox_bash", "sandbox_python_file"];
+  const bot = await client.createBot("Analyst", "Return the result.", { enabledTools });
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Calculate six times seven.", randomUUID());
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "42");
+  const request = model.requests.find(body => body.stream);
+  const tools = new Map(request.tools.map(({ function: fn }) => [fn.name, fn.description]));
+  // A new application default must not silently change a tracked evaluation.
+  assert.deepEqual(new Set(tools.keys()), new Set([
+    ...enabledTools, "read_artifact", "read_tool_result", "download_public_file",
+    "search_session_history", "search_sessions", "read_session_turn",
+    "spawn_agent", "fork_agent", "list_agents", "wait_agent", "send_message", "interrupt_agent",
+  ]));
+  for (const name of enabledTools.slice(2)) assert.match(tools.get(name), /Networking is unavailable/);
+  const desktop = await officialProfile(directory, "examples/gaia-validation-tools.mjs", true);
+  assert.deepEqual(desktop.hostEnv, {});
+  assert.ok(!desktop.disabled.includes("desktop-cua"));
+});
 
 test("window evidence isolates agent input peaks, switch events and exact repeat calls", t => {
   const db = new DatabaseSync(":memory:");
