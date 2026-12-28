@@ -1,3 +1,4 @@
+import { calculateArithmetic } from "./arithmetic.js";
 import { isDeepStrictEqual } from "node:util";
 import { Ajv, type ValidateFunction } from "ajv";
 import type { HostToolCatalogReference, ToolDefinition } from "@hyperbot/contracts";
@@ -147,6 +148,14 @@ function validCatalogBinding(binding: unknown): binding is string {
 
 const textTools = [
   {
+    name: "calculate_arithmetic", version: "1", effect: "read",
+    description: "Verify a revised total in one exact expression built from the original inputs and ordered changes. Avoid copying intermediate totals from a draft. For an arithmetic series use count*(2*first+(count-1)*step)/2 with numbers substituted. Returns a decimal or exact fraction.",
+    parameters: { type: "object", properties: {
+      expression: { type: "string", minLength: 1, maxLength: 512,
+        description: "Decimal numbers with + - * / and parentheses. No units, variables or code." },
+    }, required: ["expression"], additionalProperties: false },
+  },
+  {
     name: "get_utc_time", version: "1", description: "Read the current time in UTC.", effect: "read",
     parameters: { type: "object", properties: {}, additionalProperties: false },
   },
@@ -175,11 +184,12 @@ const textTools = [
 ] satisfies ToolDefinition[];
 
 export class LocalTextTools implements ToolProvider {
-  privateAssignmentRead(name: string) { return name === "get_utc_time"; }
+  privateAssignmentRead(name: string) { return name === "get_utc_time" || name === "calculate_arithmetic"; }
   definitions(): readonly ToolDefinition[] { return textTools; }
 
   async execute(name: string, parameters: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     context.signal.throwIfAborted();
+    if (name === "calculate_arithmetic") return { content: JSON.stringify(calculateArithmetic(parameters.expression)) };
     if (name === "get_utc_time") return { content: new Date().toISOString() };
     if (name === "save_text_artifact" && /\.(pdf|docx|xlsx|pptx)$/i.test(String(parameters.name).trim())) {
       throw new ToolNotDispatched("This format requires a binary document writer. No file was attached.");

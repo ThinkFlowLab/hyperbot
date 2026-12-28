@@ -334,3 +334,30 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   await read(png);
   assert.match(tools.shift().text, /select a model that supports images/);
 });
+
+test("the isolated slide reader runs without starting the agent harness", async t => {
+  const folder = await testDirectory(t, "slide-parser-");
+  const python = process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python";
+  const { stdout } = await promisify(execFile)(python, ["-I", "-c", `
+import asyncio, io, os, runpy, sys
+from pptx import Presentation
+from zipfile import ZipFile
+reader = runpy.run_path("packages/agent-core/worker/attachment_parser.py")
+os.chdir(sys.argv[1])
+# Loading the agent harness can exhaust the isolated reader's CPU budget.
+sys.modules["openjiuwen.harness"] = None
+deck = Presentation()
+slide = deck.slides.add_slide(deck.slide_layouts[0])
+slide.shapes.title.text = "Standalone slide"
+slide.notes_slide.notes_text_frame.text = "Notes retained"
+buf = io.BytesIO()
+deck.save(buf)
+print(asyncio.run(reader["read_document"]("pptx", buf.getvalue())))
+archive = io.BytesIO()
+with ZipFile(archive, "w") as z:
+    z.writestr("slides.pptx", buf.getvalue())
+print(asyncio.run(reader["read_zip"](archive.getvalue(), "slides.pptx")))
+`, folder]);
+  assert.equal(stdout.split("Standalone slide").length, 3);
+  assert.equal(stdout.split("Notes retained").length, 3);
+});
