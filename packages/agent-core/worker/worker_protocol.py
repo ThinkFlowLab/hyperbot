@@ -22,6 +22,11 @@ class Turn(ProtocolModel):
     output: str = Field(min_length=1, max_length=64000)
 
 
+class HostHistoryMessage(ProtocolModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=64000)
+
+
 class GroupMessage(ProtocolModel):
     authorKind: Literal["user", "bot"]
     authorName: str = Field(min_length=1, max_length=100)
@@ -374,7 +379,8 @@ class ExecutionRequest(RunRequest):
     nativeToolIterations: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | None = None
     teamDrafts: list[TeamDraft] | None = Field(default=None, max_length=4)
     nativeWindowTokens: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | Literal["auto"] | None = None
-    hostHistory: list[Turn] | None = Field(default=None, max_length=256)
+    hostHistory: (Annotated[list[Turn], Field(max_length=256)]
+                  | Annotated[list[HostHistoryMessage], Field(max_length=512)] | None) = None
 
 
 class NativeToolResume(ProtocolModel):
@@ -616,22 +622,22 @@ class HostToolSchemasReply(ProtocolModel):
 
 class HostSteeringPull(ProtocolModel):
     operation: Literal["steeringPull"]
-    afterCount: int | None = Field(default=None, ge=0, le=7)
+    afterCount: int | None = Field(default=None, ge=0, le=15)
 
 
 class HostSteeringMark(ProtocolModel):
     operation: Literal["steeringOffer", "steeringAck"]
-    ids: list[HostIdentifier] = Field(min_length=1, max_length=8)
+    ids: list[HostIdentifier] = Field(min_length=1, max_length=16)
 
 
 class HostSteeringInstruction(ProtocolModel):
     id: HostIdentifier
-    text: str = Field(min_length=1, max_length=2000)
+    text: str = Field(min_length=1, max_length=8000)
     received: bool
 
 
 class HostSteeringReply(ProtocolModel):
-    value: list[HostSteeringInstruction] = Field(max_length=8)
+    value: list[HostSteeringInstruction] = Field(max_length=16)
 
 
 class HostTextWindow(ProtocolModel):

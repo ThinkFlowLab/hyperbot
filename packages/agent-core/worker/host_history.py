@@ -10,7 +10,7 @@ from openjiuwen.harness.persistent_agent.execution.capacity import count_request
 from openjiuwen.harness.persistent_agent.execution.session_state import CONTEXT_ID, CONTEXT_STATE_KEY
 from openjiuwen.harness.rails.base import DeepAgentRail
 
-from worker_protocol import CompactContextRequest, ModelBudgetGrant
+from worker_protocol import CompactContextRequest, HostHistoryMessage, ModelBudgetGrant
 
 
 HOST_HISTORY = "hyperbot_host_history"
@@ -44,8 +44,13 @@ class HostHistoryRail(DeepAgentRail):
     async def prepare_history(self, window):
         from context_compaction import compact_history
 
-        turns = [(UserMessage(content=turn.input), AssistantMessage(content=turn.output))
-                 for turn in self.request.hostHistory]
+        turns = []
+        for turn in self.request.hostHistory:
+            if isinstance(turn, HostHistoryMessage):
+                role = UserMessage if turn.role == "user" else AssistantMessage
+                turns.append((role(content=turn.text),))
+            else:
+                turns.append((UserMessage(content=turn.input), AssistantMessage(content=turn.output)))
         prefix = [message for turn in turns for message in turn]
         fixed = [SystemMessage(content=self.spec.system_prompt), *window, UserMessage(content=self.query)]
         tools = [{"type": "function", "function": {"name": tool.name, "description": tool.description,

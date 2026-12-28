@@ -432,6 +432,7 @@ export interface HostToolSpec extends Omit<ToolDefinition, "effect" | "version">
 export const hostExecutionBodyLimit = 2 * 1024 * 1024;
 export const hostExecutionProtectedInstructionsLimit = 96_000;
 export const hostExecutionInputLimit = 64_000;
+export interface HostHistoryMessage { role: "user" | "assistant"; text: string }
 export interface HostExecutionRequest {
   version: 1;
   /** Serialize root executions for this application, service principal and queue. */
@@ -445,6 +446,8 @@ export interface HostExecutionRequest {
   context: {
     revision: string;
     history: readonly (Turn & { id: string })[];
+    /** Ordered history for a native window. Requires empty history and a windowTokens budget. */
+    messages?: readonly HostHistoryMessage[];
     protectedInstructions?: string;
     /** Put supplied history and new turns in the same Agent Core context window. */
     windowTokens?: number;
@@ -794,6 +797,8 @@ export interface RunSteeringReceipt {
   text: string;
   createdAt: string;
   receivedAt: string | null;
+  /** First verified inclusion in a Worker model window, before the provider replies. */
+  offeredAt?: string;
   status: "pending" | "received" | "not_received" | "unconfirmed";
 }
 
@@ -825,7 +830,7 @@ export interface ExecutionRequest extends ContextModelInput {
   steeringRevision?: string;
   replyPacing?: "adaptive-v1";
   nativeWindowTokens?: number | "auto";
-  hostHistory?: Turn[];
+  hostHistory?: (Turn | HostHistoryMessage)[];
   nativeFinalization?: "final_answer";
   nativeToolIterations?: number;
   teamDrafts?: { author: string; output?: string; status: "available" | "unavailable" }[];

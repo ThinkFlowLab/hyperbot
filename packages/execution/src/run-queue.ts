@@ -706,7 +706,7 @@ export class Queue {
       ...(!hosted && !specialist && this.replyPacing && { replyPacing: this.replyPacing }),
       ...(hosted?.context.protectedInstructions && { protectedInstructions: hosted.context.protectedInstructions }),
       ...(window !== undefined && { nativeWindowTokens: window }),
-      ...(hosted && hostWindow && { hostHistory: hosted.context.history.map(({ input, output }) => ({ input, output })) }),
+      ...(hosted && hostWindow && { hostHistory: hosted.context.messages ? [...hosted.context.messages] : hosted.context.history.map(({ input, output }) => ({ input, output })) }),
       ...(finalization && { nativeFinalization: finalization }),
       ...(toolIterations !== undefined && { nativeToolIterations: toolIterations }),
       ...(run.botProfileVersion ? { botProfileVersion: run.botProfileVersion } : {}),

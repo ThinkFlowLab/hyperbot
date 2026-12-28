@@ -44,7 +44,15 @@ test("host queue, attempt-bound steering and tool completion share the native ru
     },
   };
   const prompts = [];
-  const model = await startFakeModel(t, (body, res) => {
+  const windows = [];
+  const included = Promise.withResolvers(), proceed = Promise.withResolvers();
+  t.after(() => proceed.resolve());
+  const model = await startFakeModel(t, async (body, res) => {
+    windows.push(body.messages);
+    if (JSON.stringify(body.messages).includes("host-amendment-16")) {
+      included.resolve();
+      await proceed.promise;
+    }
     const input = body.messages.filter(m => m.role === "user").map(m => m.content).join(" ");
     prompts.push(input);
     const message = { role:"assistant", content:input.includes("revised") ? "revised" : "ordinary" };
@@ -78,6 +86,19 @@ test("host queue, attempt-bound steering and tool completion share the native ru
   const queued = await client.steerHostExecution("second", "revised before pickup", "queued", 0);
   assert.equal(queued.status, "pending");
   assert.equal((await client.queueHostExecution(request("second"), "one")).run.id, queued.runId);
+  const ordered = { ...request("ordered"), context: { revision: "r", windowTokens: 32000,
+    history: [], messages: [{ role: "user", text: "prior-input" }, { role: "user", text: "quoted-receipt" }] } };
+  for (const change of [{ windowTokens: undefined }, { history: [{ id: "pair", input: "a", output: "b" }] },
+    { messages: [{ role: "system", text: "untrusted" }] }, { messages: [{ role: "user", text: " " }] }]) {
+    await assert.rejects(client.submitHostExecution({ ...ordered, context: { ...ordered.context, ...change } }), { status: 400 });
+  }
+  await client.queueHostExecution(ordered, "one");
+  const amend = (text, key) => client.steerHostExecution("ordered", text, key, 0);
+  await assert.rejects(amend("a".repeat(8001), "long"), { status: 400 });
+  const firstUpdate = await amend("字".repeat(8000), "initial");
+  for (let i = 2; i <= 16; i++) await amend("host-amendment-" + i, "extra-" + i);
+  assert.equal((await amend("字".repeat(8000), "initial")).id, firstUpdate.id);
+  await assert.rejects(amend("over", "over"), { status: 409 });
   await client.queueHostExecution(request("third"), "one");
   await client.queueHostExecution(request("withdraw"), "one");
   await assert.rejects(client.queueHostExecution(first, "two"), { status:409 });
@@ -103,6 +124,16 @@ test("host queue, attempt-bound steering and tool completion share the native ru
   assert.equal((await steer()).status, "received");
   assert.equal((await client.hostExecutionSteering("first", 0))[0].id, receipt.id);
   await assert.rejects(client.steerHostExecution("first", "changed", "key", 0), { status:409 });
+  await included.promise;
+  const offered = await client.hostExecutionSteering("ordered", 0);
+  assert.equal(offered.length, 16);
+  assert(offered.every(item => item.status === "pending" && item.offeredAt && !item.receivedAt));
+  proceed.resolve();
+  assert.equal((await wait("ordered")).state, "succeeded");
+  assert((await client.hostExecutionSteering("ordered")).every(item => item.status === "received"));
+  const messages = windows.find(list => list.some(m => m.content === "prior-input"));
+  assert.deepEqual(messages.filter(m => ["prior-input", "quoted-receipt"].includes(m.content))
+    .map(m => [m.role, m.content]), [["user", "prior-input"], ["user", "quoted-receipt"]]);
   assert.equal((await wait("third")).state, "succeeded");
   assert.equal((await client.getHostExecution("second")).run.output, "revised");
   assert.equal((await client.hostExecutionSteering("second"))[0].status, "received");
