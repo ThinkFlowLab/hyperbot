@@ -485,6 +485,7 @@ test("a second owner turn can amend an active private assignment only from its o
   store.close();
   const started=Promise.withResolvers(), hold=Promise.withResolvers();
   const change = "Use revision "+randomUUID();
+  const conflicts=[];
   const observed = [];
   t.after(()=>hold.resolve());
   const model = await startFakeModel(t, async(body,res)=>{
@@ -505,10 +506,18 @@ test("a second owner turn can amend an active private assignment only from its o
     const last=body.messages.at(-1);
     if (last.role==="tool") {
       const result=JSON.parse(last.content);
+      if (result.error==="project_active") {
+        conflicts.push(result);
+        return call("amend_bot_task",{receipt:result.receipt,instruction:"Add a heading"});
+      }
       return reply(result.reply ?? result.status ?? "failed");
     }
     const update = body.tools?.find(t=>t.function.name==="amend_bot_task");
     if (users.includes("Check visibility")) return reply(update?"unexpected":"absent");
+    if (last.content.includes("Duplicate draft")) {
+      if (!update) return reply("unavailable");
+      return call("send_bot_message",{bot_id:peer.id,project:"  DRAFT ",message:"Add a heading",artifact_ids:[]});
+    }
     if (users.includes("Change the draft")) {
       if (!update) return reply("unavailable");
       const params=update.function.parameters.properties;
@@ -526,6 +535,10 @@ test("a second owner turn can amend an active private assignment only from its o
   try {
     await started.promise;
     assert.equal((await done(await send(other,"Check visibility"))).output,"absent");
+    const conflict=await done(await send(chat,"Duplicate draft"));
+    assert.equal(conflict.output,"pending");
+    assert.equal(conflicts.length,1);
+    assert.equal(conflicts[0].next,"amend_bot_task");
     const key=randomUUID();
     const update=await send(chat,"Change the draft",key);
     const result=await done(update);
@@ -534,5 +547,6 @@ test("a second owner turn can amend an active private assignment only from its o
   } finally { hold.resolve(); }
   assert.equal((await done(first)).output,"New draft");
   assert.equal(observed.filter(s=>s.includes(change)).length,1);
+  assert.equal(observed.find(s=>s.includes(change)).split("Add a heading").length,2);
   assert.equal((await done(await send(chat,"Check visibility"))).output,"absent");
 });
