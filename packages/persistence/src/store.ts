@@ -3390,6 +3390,26 @@ export class Store implements MemoryStore {
     });
   }
 
+  privateCaptureStatus(runId: string) {
+    const run = this.runRecord(runId);
+    if (!this.features.privateSpecialists || !run || run.state !== "running" || !run.conversationId
+        || run.groupId || run.appId !== null || run.parentRunId || run.triggerSource || run.originConnectionId
+        || !run.originMessageId || !this.memoryEnabled(run.botId) || !this.authorized(run)
+        || !this.access.isHuman(run.ownerId) || !this.ownsBot(run.botId,run.ownerId)) return;
+    const message = this.conversations.message(run.conversationId,run.originMessageId);
+    if (message?.authorKind !== "user" || message.authorId !== run.ownerId || message.source !== "chat") return;
+    if (!this.memoryCaptureImplementation || !this.memoryCaptureEnabled(run.botId))
+      return {current:"disabled",pending_previous:false};
+    const eligible = !message.artifacts?.length && !message.replyTo
+      && !this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?",runId)
+      && this.db.get(`SELECT 1 ${captureWindow} AND r.id = ?`,runId);
+    const pending = this.db.get(`SELECT 1 FROM memory_capture_jobs j JOIN runs prior ON prior.id = j.run_id
+      WHERE prior.bot_id = ? AND prior.owner_id = ? AND prior.group_id IS NULL AND prior.application_id IS NULL
+        AND j.implementation = ? AND prior.rowid < (SELECT rowid FROM runs WHERE id = ?) LIMIT 1`,
+      run.botId,run.ownerId,this.memoryCaptureImplementation,runId);
+    return {current:eligible ? "review_after_success" : "ineligible",pending_previous:!!pending};
+  }
+
   configureMemoryCapture(implementation: ContextStrategy, groupCapture = false): void {
     this.groupCapture = groupCapture;
     this.memoryCaptureImplementation = JSON.stringify([implementation.id, implementation.version]);

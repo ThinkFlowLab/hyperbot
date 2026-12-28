@@ -43,12 +43,26 @@ function parseAlternates(query: string, raw: unknown): string[] {
   return alternates;
 }
 
+const captureStatus = {
+  name:"memory_capture_status", version:"1", effect:"read", discovery:"eager",
+  description:"Check automatic private memory review for this request and pending earlier reviews. "
+    + "This does not write a note. Only a current saved note proves persistence.",
+  parameters:{type:"object",properties:{},additionalProperties:false},
+} satisfies ToolDefinition;
+
 export class BotMemorySearch implements ScopedToolProvider {
   readonly privatePeerRecall = true;
   constructor(private store: RuntimeStore, private memories: MemoryStore, private retriever: MemoryRetriever) {}
 
   definitions(scope: ToolScope) {
     if (!this.eligible(scope)) return [];
+    const offers: BoundTool[] = this.noteOffers(scope);
+    if (this.store.privateCaptureStatus?.(scope.runId))
+      offers.push({definition:captureStatus,binding:captureStatus.name});
+    return offers;
+  }
+
+  private noteOffers(scope: ToolScope) {
     if (scope.groupId && (this.retriever.rankGroup || this.retriever.groupReferences)) return this.offers(scope);
     const visibility = memoryVisibility(this.store, scope);
     if (this.memories.hasMemories) {
@@ -80,6 +94,11 @@ export class BotMemorySearch implements ScopedToolProvider {
     signal.throwIfAborted();
     const scope = this.store.toolScope(context.runId);
     if (!scope || scope.botId !== botId || !this.eligible(scope)) throw new Error("Bot memory search unavailable");
+    if (tool?.definition?.name === captureStatus.name) {
+      const status = this.store.privateCaptureStatus?.(context.runId);
+      if (!status) throw new Error("Private memory unavailable");
+      return {content:JSON.stringify(status)};
+    }
     if (tool?.definition?.name === detail.name) {
       if (!this.offers(scope).some(t => t.binding === detail.name)) throw new Error("Owner access required");
       const note = this.memories.findMemories(botId, String(parameters.id)).find(m => m.id === parameters.id && m.botId === botId);

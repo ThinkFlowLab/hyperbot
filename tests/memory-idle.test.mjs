@@ -389,3 +389,41 @@ test("unfinished runs block only their own capture scope and cannot cross a paus
   finish(prePauseRoom);
   assert.equal(store.claimMemoryCapture(), undefined);
 });
+
+test("private memory status distinguishes a pending review from saved notes and honors revocation", async t=>{
+  const {FeatureSwitches} = await import("../packages/persistence/dist/features.js");
+  const {BotMemorySearch} = await import("../packages/execution/dist/memory-search.js");
+  const store = new Store(":memory:",new FeatureSwitches("group-chat",true));
+  t.after(()=>store.close());
+  const bot=store.createBot("Home","Assist");
+  const other=store.createBot("Other","Assist");
+  store.configureMemoryCapture({id:"test",version:"1"});
+  const provider=new BotMemorySearch(store,store,{});
+  const begin=(bot,text)=>{
+    const chat=store.createConversation(bot.id,localAdmin.userId);
+    const {run}=store.enqueue(bot.id,chat.id,text,randomUUID(),localAdmin);
+    const lease=store.claim();
+    assert.equal(run.id,lease.id);
+    const scope=store.toolScope(run.id);
+    const tool=provider.definitions(scope).find(t=>t.definition.name==="memory_capture_status");
+    assert.ok(tool);
+    return {run,lease,read:async()=>JSON.parse((await provider.execute(tool,{}, {...scope,signal:new AbortController().signal})).content)};
+  };
+  store.setMemoryCapture(bot.id,true);
+  const a=begin(bot,"I always prefer the aisle seat.");
+  assert.deepEqual(await a.read(),{current:"review_after_success",pending_previous:false});
+  store.finish(a.run.id,"succeeded","Understood",null);
+  store.releaseRunLease(a.lease);
+  const job=store.claimMemoryCapture();
+  assert.equal(job.runId,a.run.id);
+  const b=begin(bot,"Which seat do I prefer?");
+  assert.deepEqual(await b.read(),{current:"review_after_success",pending_previous:true});
+  const c=begin(other,"I prefer a desk.");
+  assert.equal((await c.read()).pending_previous,false);
+  store.finishMemoryCapture(job);
+  assert.equal((await b.read()).pending_previous,false);
+  store.setMemoryCapture(bot.id,false);
+  assert.deepEqual(await b.read(),{current:"disabled",pending_previous:false});
+  store.setMemoryEnabled(bot.id,false);
+  await assert.rejects(b.read());
+});

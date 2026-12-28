@@ -221,3 +221,5 @@ before the full Chat suite.
 Private specialists — `node --test tests/private-bot-messages.test.mjs` exercises two overlapping owner turns, independent same-role recipients, duplicate delivery, session reuse and disabled profiles.
 
 Private steering — `node --test tests/private-bot-messages.test.mjs tests/steering.test.mjs` blocks the provider during execution, verifies a same-chat update reaches the child once and checks unrelated and terminal conversations.
+
+Private memory feedback — `node --test tests/memory-idle.test.mjs tests/memory-history-search.test.mjs` covers the capture boundary, per-Bot pending work, revocation and history isolation.
