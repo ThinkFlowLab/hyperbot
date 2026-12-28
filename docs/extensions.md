@@ -837,6 +837,11 @@ main text. This keeps later updates and intervening labels in reading order.
 The truncation flag describes the size limits on the selected text and
 response body. A page can still contain other sections outside the selection.
 
+If a malformed link prevents native extraction, the Worker removes the
+unparseable destination and retries extraction once on the same HTML.
+The label remains readable. This step makes no network request and
+keeps the existing checks for unusable pages.
+
 When a link or table cell has no text, the Worker preserves nonempty
 `alt` labels on its images. This lets Agent Core resolve a linked icon to
 its destination and retain a status such as `Closed` in a table. The labels

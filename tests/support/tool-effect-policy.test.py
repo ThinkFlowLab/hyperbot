@@ -52,6 +52,27 @@ class BatchReadTests(unittest.TestCase):
             self.assertEqual(message.content, text)
             self.assertEqual(message.metadata[read_evidence.RECEIPT_KEY]["status"], expected)
 
+    def test_inline_batch_requires_a_complete_failure_summary(self):
+        failed = {"status": "unavailable", "reason": "timeout", "retryable": True}
+        pages = [failed, {"status": "invalid_url"}, {"status": "retrieval_budget_exhausted"}]
+
+        def check(payload, expected="returned_content", tool="fetch_webpage"):
+            text = json.dumps(payload, ensure_ascii=False)
+            message = read_evidence.read_receipt_message("run", tool, "call", True, text)
+            self.assertEqual(message.content, text)
+            self.assertEqual(message.metadata[read_evidence.RECEIPT_KEY]["status"], expected)
+
+        inline = {"pages": pages, "noNewEvidence": True, "next": "Check each source."}
+        check(inline, "no_new_evidence")
+        check(inline, tool="other_reader")
+        check({"pages": pages})
+        check({**inline, "noNewEvidence": 1})
+        check({**inline, "status": "ok"})
+        for invalid in (None, [], [failed] * 17, [failed, None], [failed, {"status": "unknown"}],
+                        [failed, {"status": "ok", "evidence": {"new": 1}}]):
+            with self.subTest(pages=invalid):
+                check({**inline, "pages": invalid})
+
     def test_only_complete_web_batches_mark_a_stall(self):
         header = "Artifact ID: 12345678-1234-1234-1234-123456789abc\n"
         stale = {"status": "ok", "evidence": {"new": 0}}

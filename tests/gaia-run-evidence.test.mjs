@@ -363,3 +363,56 @@ test("GAIA counts completed attachment locations per run without exporting reque
   const other = collectToolEvidence(db, { runId: "other" });
   assert.deepEqual(other.evidence.attachmentReads, { distinct: 1, repeated: 0, unclassified: 0 });
 });
+
+test("unreadable batches count each source without a saved artifact", () => {
+  const failed = { status: "unavailable", reason: "timeout", retryable: true, reused: false, requestedUrl: "https://private.invalid" };
+  const pages = [failed, { status: "invalid_url" }, { status: "retrieval_budget_exhausted" }];
+  const row = value => ({ name: "fetch_webpage", status: "complete", content: JSON.stringify(value) });
+  const input = row({ pages, noNewEvidence: true });
+  const result = evidenceOutcomes({}, [input]);
+  assert.deepEqual(result.webReads.fetch_webpage, { unavailable: 1, invalid_url: 1, retrieval_budget_exhausted: 1 });
+  assert.equal(result.pageFailures.timeout, 1);
+  assert.equal(result.research.unavailable, 2);
+  assert.equal(result.research.budgetExhausted, 1);
+  assert(!JSON.stringify(result).includes("private.invalid"));
+  for (const invalid of [[], Array(17).fill(failed), [null], [failed, { status: "ok" }], [failed, { status: "unknown" }]]) {
+    assert.deepEqual(evidenceOutcomes({}, [row({ pages: invalid, noNewEvidence: true })]).webReads.fetch_webpage, { unclassified: 1 });
+  }
+  assert.deepEqual(evidenceOutcomes({}, [row({ pages, noNewEvidence: 1 })]).webReads.fetch_webpage, { unclassified: 1 });
+});
+
+test("unreadable batches across different URLs trigger the Worker source reminder", { timeout: 40_000 }, async t => {
+  const directory = await testDirectory(t, "unreadable-batches-");
+  const { profile, hostEnv } = await officialProfile(directory, officialNoComputer, false);
+  const model = await startFakeModel(t, (body, response) => {
+    const count = body.messages.filter(m => m.role === "tool").length;
+    // Unsupported ports fail the native reader's URL policy before any network request.
+    const urls = ["https://example.invalid:8443/" + count, "invalid-" + count];
+    const message = body.stream && count < 2 ? { role: "assistant", content: null, tool_calls: [{
+      id: "batch-" + count, type: "function", function: { name: "fetch_webpage", arguments: JSON.stringify({ urls }) },
+    }] } : { role: "assistant", content: "Unavailable." };
+    modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
+  });
+  const database = join(directory, "evidence.sqlite");
+  const { client } = await launchStack(t, { database, profile, model: { name: "fixture", url: model.url },
+    env: { server: { DEEPSEEK_API_KEY: "fixture", ...hostEnv } } });
+  const bot = await client.createBot("Reader", "Check the sources.", { enabledTools: ["fetch_webpage"] });
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Check both sets of sources.", randomUUID());
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Unavailable.");
+  const calls = model.requests.filter(body => body.stream);
+  assert.equal(calls.length, 3);
+  const reminders = i => calls[i].messages.filter(m => m.role === "user" && m.content.includes("Hyperbot read progress:"));
+  for (const message of calls[2].messages.filter(m => m.role === "tool")) {
+    const receipt = JSON.parse(message.content);
+    assert.equal(receipt.noNewEvidence, true);
+    assert.deepEqual(receipt.pages.map(p => p.status), ["unavailable", "invalid_url"]);
+  }
+  assert.equal(reminders(1).length, 0);
+  assert.equal(reminders(2).length, 1);
+  const db = new DatabaseSync(database, { readOnly: true });
+  t.after(() => db.close());
+  const { evidence } = collectToolEvidence(db, { runId: run.id, state: "succeeded" });
+  assert.deepEqual(evidence.webReads.fetch_webpage, { unavailable: 2, invalid_url: 2 });
+  assert.equal(evidence.pageFailures.invalid_source, 2);
+});

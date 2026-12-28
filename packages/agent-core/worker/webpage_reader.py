@@ -197,15 +197,39 @@ def prepare_html(source):
     return str(soup) if changed else source
 
 
+def extract_html(source, url):
+    from openjiuwen.harness.tools.web._common import _parse_html
+    from openjiuwen.harness.tools.web.fetch_webpage import WebFetchWebpageTool
+
+    extract = WebFetchWebpageTool._extract_main_text_from_html
+    prepared = prepare_html(source)
+    try:
+        return extract(prepared, url)
+    except ValueError:
+        # Agent Core resolves links before selecting the article. A malformed
+        # target anywhere on the page can discard otherwise readable text.
+        soup = _parse_html(prepared)
+        changed = False
+        for anchor in soup.select("a[href]"):
+            try:
+                urlsplit(urljoin(url, str(anchor["href"]).strip()))
+            except ValueError:
+                del anchor["href"]
+                changed = True
+        if not changed:
+            raise
+        return extract(str(soup), url)
+
+
 def extract_page(body, content_type, url, status):
     from openjiuwen.harness.tools.web._decode import _decode_response_text
     from openjiuwen.harness.tools.web._quality import challenge_reason
-    from openjiuwen.harness.tools.web.fetch_webpage import WebFetchWebpageTool, _require_text_response
+    from openjiuwen.harness.tools.web.fetch_webpage import _require_text_response
 
     _require_text_response(body, content_type)
     source = _decode_response_text(body, content_type=content_type)
     if "html" in content_type:
-        title, content = WebFetchWebpageTool._extract_main_text_from_html(prepare_html(source), url)
+        title, content = extract_html(source, url)
     else:
         title, content = "", source
     if not content.strip() or challenge_reason(source, title=title, status=status):

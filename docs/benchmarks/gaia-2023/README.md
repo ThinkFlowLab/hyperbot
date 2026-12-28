@@ -123,8 +123,12 @@ status `ok`. These columns contain counts only.
 
 The four counts must add up to the number of successful pages for that
 task. Blank columns indicate a missing or inconsistent breakdown. Previous
-scores cannot supply it. An unreadable batch remains unclassified under
-`web_read_outcomes`. The older `research_evidence` counters recognize JSON
+scores cannot supply it. When every source is unreadable, the tool
+returns an inline summary without a file. A complete summary with
+`noNewEvidence: true` contributes one outcome per source, including
+invalid URLs and exhausted budgets. Older reports counted such batches
+as a single unclassified receipt. Malformed batches remain unclassified
+under `web_read_outcomes`. The older `research_evidence` counters recognize JSON
 search receipts and omit native DSH text. They retain the URL reuse
 estimate for legacy pages without an evidence field. A fresh page does
 not establish relevance or correctness.
