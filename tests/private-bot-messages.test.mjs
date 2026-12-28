@@ -595,6 +595,8 @@ test("a second owner turn can amend an active private assignment only from its o
     assert.equal(persisted.hasAmendedPrivateDelivery(deliveries[0].receipt),false);
   } finally { persisted.close(); }
   assert.deepEqual(deliveryTools,[false,true]);
+  assert.deepEqual(deliveries[0].amendment_outcomes,["Add a heading",change].map(text=>({text,status:"received"})));
+  assert.ok(!("amendment_outcomes" in deliveries[1]));
   assert.equal(deliveries[0].original_assignment,"Prepare draft");
   assert.equal(deliveries[0].verification,"required");
   assert.equal(deliveries[0].next,"deliver_reply");
@@ -778,4 +780,56 @@ test("native private recipient invokes the coordinator's frozen time grant", {ti
   assert.equal(done.output,"Measured");
   assert.equal(evidence.length,1);
   assert.ok(Number.isFinite(Date.parse(evidence[0])));
+});
+
+test("late private update cannot turn an old reply into proof of revision", {timeout:15000}, async t=>{
+  // The embedded test runtime has no worker channel. Simulate a worker which
+  // accepts steering but completes before polling the accepted instruction.
+  class LateWorkerStore extends Store {
+    amendPrivateAssignment(run,call,handle,text) {
+      return super.amendPrivateAssignment(run,call,handle,text,()=>true);
+    }
+  }
+  const store=new LateWorkerStore(":memory:",new FeatureSwitches("group-chat",true));
+  const owner=store.createBot("Owner","Coordinate");
+  const child=store.createBot("Writer","Draft");
+  const token=randomUUID();
+  const hold=Promise.withResolvers(),started=Promise.withResolvers();
+  let handle;
+  const api=createApi({store,token,memories:store,logger:false,retriever:new KeywordMemories(),compressor:new RecentTurns(),
+    runtime:{
+      async execute({runId,input,bot,tools}) {
+        if (bot.id===child.id) {
+          started.resolve();
+          await hold.promise;
+          return {protocol:1,runId,output:"Old version"};
+        }
+        if (input==="update") {
+          handle=tools.find(t=>t.name==="amend_bot_task").parameters.properties.receipt.enum[0];
+          return tool(runId,"amend_bot_task",{receipt:handle,instruction:"Use the new version"});
+        }
+        if (input==="read") return tool(runId,"read_bot_reply",{project:"draft"});
+        return tool(runId,"send_bot_message",{bot_id:child.id,project:"draft",message:"Draft",artifact_ids:[]});
+      },
+      async resume(runId,step,[response]) { return {protocol:1,runId,output:response.content}; }
+    }});
+  t.after(async()=>{hold.resolve();await api.close();});
+  const client=new HyperbotClient(await api.listen({host:"127.0.0.1",port:0}), token);
+  const chat=await client.createConversation(owner.id);
+  const send=input=>client.sendMessage(chat.id,input,randomUUID());
+  const done=async r=>JSON.parse((await client.waitForRun(r.id,undefined,AbortSignal.timeout(6000))).output);
+  const original=await send("first");
+  await started.promise;
+  assert.equal((await done(await send("update"))).status,"pending");
+  hold.resolve();
+  const result=await done(original);
+  assert.equal(result.receipt,handle.split(":")[0]);
+  assert.equal(result.reply,"Old version");
+  assert.deepEqual(result.amendment_outcomes,[{text:"Use the new version",status:"not_received"}]);
+  assert.deepEqual(result.received_amendments,[]);
+  assert.equal(result.next,"report_unconfirmed");
+  assert.equal(store.hasAmendedPrivateDelivery(original.id),true);
+  const read=await done(await send("read"));
+  assert.equal(read.receipt,result.receipt);
+  assert.ok(!("amendment_outcomes" in read));
 });

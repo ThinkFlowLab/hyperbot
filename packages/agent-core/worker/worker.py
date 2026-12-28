@@ -558,6 +558,8 @@ class JiuwenRuntime:
                 " Check the roster in that tool before searching external apps or asking for an ID."
                 " A peer can check its own records. Ask only for the relevant facts. If names are ambiguous, clarify."
                 " When the tool returns, answer the user with the verified result and credit the responding Bot."
+                " For report_unconfirmed, disclose missed or unconfirmed changes in amendment_outcomes."
+                " Never attribute those changes to the recipient. Clearly label any independent correction."
                 " For verification=required, reconcile original_assignment with received_amendments in order."
                 " Preserve unaffected inputs. Recalculate independently using available tools. If you cannot"
                 " verify the revised result, explicitly say so. Acknowledgment alone proves no result."
