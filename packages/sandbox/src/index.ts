@@ -38,8 +38,10 @@ export interface SandboxRunner {
   /** Developer Bash exposes absolute numbered input paths and a private output directory. */
   readonly bashPathVariables?: boolean;
   readonly supportsTaskWorkspace?: boolean;
+  /** Separate Python task workspace with the original Python runner limits. */
+  readonly supportsPythonWorkspace?: boolean;
   closeWorkspaces?(): Promise<void>;
-  workspaceSelection?(runId: string, attempt: number): Pick<TaskWorkspace, "artifactIds" | "workspaceZip"> | undefined;
+  workspaceSelection?(runId: string, attempt: number, language?: "bash" | "python"): Pick<TaskWorkspace, "artifactIds" | "workspaceZip"> | undefined;
   readonly supportsZipWorkspace?: boolean;
   readonly supportsBash?: boolean;
   /** True enables apt and pip on all tools. "pip" limits installation to Python wheels on Python tools. */
@@ -61,7 +63,7 @@ const code = { type: "string", minLength: 1, maxLength: 12_000 };
 const filename = "[A-Za-z0-9][A-Za-z0-9 _.()-]{0,119}";
 const outputName = new RegExp(`^${filename}$`);
 const sandboxRecovery = {
-  invalid_workspace: "Use task or fresh with a supported Bash runner. For a ZIP, select its 1-based position in artifact_ids.",
+  invalid_workspace: "Use task or fresh with a supported runner. ZIP workspaces require Bash and a 1-based index in artifact_ids.",
   invalid_request: "Supply a script up to 12,000 characters and use a simple filename if requesting output.",
   invalid_packages: "Check that the tool supports packages and supply valid apt or pip package names.",
   invalid_artifact_ids: "Supply up to eight distinct artifact IDs from this task.",
@@ -108,7 +110,7 @@ export function dockerPythonSandboxPlugin(options: DockerSandboxOptions = {}): H
   };
 }
 
-export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false } = {}): HyperbotPlugin {
+export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false, taskPython = false } = {}): HyperbotPlugin {
   const { store, artifacts } = persistenceServices;
   return {
     id: "task-sandbox-tools", version: "1",
@@ -133,6 +135,10 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false 
       const workspaceHint = runner.ephemeralWorkspace
         ? " Each call starts in a fresh workspace. Repeat artifact_ids and extract archives again on each call. Group related checks in one script."
         : "";
+      const supportsWorkspace = (name: string) => name === shell.name
+        ? runner.supportsTaskWorkspace && runner.supportsZipWorkspace
+        : (name === calculate.name || name === exportFile.name) && runner.supportsPythonWorkspace;
+      const defaultWorkspace = (name: string) => name === shell.name ? taskBash : taskPython;
       const describe = (tool: typeof calculate | typeof shell | typeof exportFile): ToolDefinition => {
         const developerHint = tool.name === shell.name && runner.supportsDeveloperTools === true
           ? " Git, Node.js, npm and pnpm are available. Use --ignore-scripts for untrusted packages. The workspace is noexec. Invoke JavaScript through node."
@@ -141,25 +147,32 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false 
           ? ' Use "$HB_INPUT_1", "$HB_INPUT_2", etc. in artifact_ids order even after cd. Work in "$TMPDIR" and save to "$HB_OUTPUT_DIR".'
           : "";
         const zip = tool.name === shell.name && runner.supportsZipWorkspace === true;
-        const reusable = zip && runner.supportsTaskWorkspace;
+        const reusable = supportsWorkspace(tool.name);
         const hint = reusable
-          ? " For ZIPs use workspace_zip instead of unpacking manually. Keep files and installs between calls. Set workspace=fresh for a fresh workspace."
+          ? zip ? " For ZIPs use workspace_zip instead of unpacking manually. Keep files and installs between calls. Set workspace=fresh for a fresh workspace."
+            : " Python tools share task files separately from Bash. Each call starts a new interpreter with an empty output directory. Set workspace=fresh for a fresh workspace."
           : zip ? " Each call starts in a fresh workspace. Repeat artifact_ids and any workspace_zip selection." : workspaceHint;
-        const reuse = reusable && taskBash;
+        const reuse = reusable && defaultWorkspace(tool.name);
         const description = tool.description + hint + (reusable ? (reuse
           ? " Your task workspace persists by default. Omit unchanged inputs. Check existing files before setup."
           : " Use workspace=task for multi-step work.") : "") + developerHint + pathHint + networkHint;
-        const properties = zip ? { ...tool.parameters.properties, workspace_zip: reusable ? { ...zipParameter,
-            description: "Start in a ZIP by its 1-based artifact_ids index, with Git initialized. Use workspace=task to keep changes between calls.",
-          } : zipParameter,
+        const properties = {
+          ...tool.parameters.properties,
+          ...(zip && {
+            workspace_zip: reusable ? { ...zipParameter,
+              description: "Start in a ZIP by its 1-based artifact_ids index, with Git initialized. Use workspace=task to keep changes between calls.",
+            } : zipParameter,
+            intermediate_filename: { ...intermediateFile, description: "Save a file to $HB_OUTPUT_DIR/<this name> for reuse by ID or approval via save_text_artifact." },
+          }),
           ...(reusable && { artifact_ids: { ...inputs,
-            description: "Pass IDs when selecting files. Omit to keep the current task selection. An explicit empty list clears it.",
+            description: "Pass IDs when selecting files. Omit to keep the current task selection. An explicit empty list clears it. Use inputs/1-*, inputs/2-* or list inputs/.",
           }, workspace: { type: "string", enum: ["task", "fresh"],
-            description: "task keeps files and home for this task only. Shell variables and outputs reset. Check $HB_WORKSPACE (created or resumed) before setup.",
+            description: zip
+              ? "task keeps files and home for this task only. Shell variables and outputs reset. Check $HB_WORKSPACE (created or resumed) before setup."
+              : "task keeps Python scratch files for this task. fresh runs once in isolation. Variables and output/ reset every call.",
           } }),
-          intermediate_filename: { ...intermediateFile, description: "Save a file to $HB_OUTPUT_DIR/<this name> for reuse by ID or approval via save_text_artifact." },
-        } : tool.parameters.properties;
-        if (!canInstall(tool.name)) return zip
+        };
+        if (!canInstall(tool.name)) return zip || reusable
           ? { ...tool, version: reuse ? "9" : reusable ? "7" : "5", description, parameters: { ...tool.parameters, properties } }
           : { ...tool, description };
         const packages = pipOnly ? {
@@ -210,15 +223,15 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false 
               ? "Omit packages for Bash." : "Use packages.pip with Python wheel names or name==version." }) };
             return sandboxFailure("invalid_packages");
           }
-          const supportsTask = name === shell.name && runner.supportsTaskWorkspace && runner.supportsZipWorkspace;
-          const workspace = parameters.workspace === undefined && supportsTask && (taskBash || parameters.workspace_zip !== undefined)
+          const supportsTask = supportsWorkspace(name);
+          const workspace = parameters.workspace === undefined && supportsTask && (defaultWorkspace(name) || parameters.workspace_zip !== undefined)
             ? "task" : parameters.workspace;
           if (workspace !== undefined && (!supportsTask || (workspace !== "task" && workspace !== "fresh"))) {
             return sandboxFailure("invalid_workspace");
           }
           const attempt = workspace === "task" ? state.getRun(runId)?.attempt : undefined;
           if (workspace === "task" && attempt === undefined) return sandboxFailure("invalid_workspace");
-          const selection = attempt === undefined ? undefined : runner.workspaceSelection?.(runId, attempt);
+          const selection = attempt === undefined ? undefined : runner.workspaceSelection?.(runId, attempt, name === shell.name ? "bash" : "python");
           const ids = parameters.artifact_ids === undefined ? selection?.artifactIds ?? [] : parameters.artifact_ids;
           if (!Array.isArray(ids) || ids.length > 8 || new Set(ids).size !== ids.length
             || ids.some(id => typeof id !== "string")) {
@@ -257,6 +270,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false 
             }, signal);
             const next = result.status !== "completed" ? sandboxRecovery[result.status]
               : result.workspace === "discarded" ? "The task workspace was discarded. Start clean on the next call."
+              : workspace === "task" && name !== shell.name ? "Python scratch files remain in this task. Omit unchanged inputs. Write new files to output/."
               : workspace === "task" ? "Files and local installs remain in this task workspace. Omit unchanged inputs. Use $HB_OUTPUT_DIR for new outputs."
               : result.exitCode !== 0 ? scriptRecovery(result.stderr, staged.length)
               : workspaceZip !== undefined && !output ? "Repeat artifact_ids and workspace_zip for a fresh checkout. Reapply any saved changes."

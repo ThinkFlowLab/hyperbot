@@ -448,3 +448,35 @@ test("GAIA SDK task Bash retains a local module only for the current run", {
     assert.deepEqual(await client.listArtifacts(task.id), []);
   }
 });
+
+test("GAIA SDK task Python reuses scratch files and resets variables, outputs and the next run", {
+  timeout: 120_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const { client } = await nativeSystem(t, ({ replies, tools }) => {
+    const python = tools.find(tool => tool.function.name === "sandbox_python");
+    assert.deepEqual(python.function.parameters.properties.workspace.enum, ["task", "fresh"]);
+    if (replies.length === 2) {
+      const receipt = JSON.parse(replies[1].content);
+      return answer(receipt.workspace === "resumed" && receipt.exitCode === 0 && receipt.stdout.trim() === "42"
+        ? "Verified" : "Lost");
+    }
+    if (replies.length) {
+      const receipt = JSON.parse(replies[0].content);
+      assert.equal(receipt.workspace, "created");
+      assert.equal(receipt.exitCode, 0);
+    }
+    const request = call("sandbox_python", { code: "from pathlib import Path\n" + (replies.length
+      ? "assert 'number' not in globals() and not Path('output/stale').exists()\nprint(Path('result').read_text())"
+      : "assert not Path('result').exists()\nnumber = 42\nPath('result').write_text(str(number))\nPath('output/stale').touch()") });
+    request.tool_calls[0].id = "python-scratch-" + replies.length;
+    return request;
+  });
+  const bot = await client.createBot("Calculator", "Verify scratch file handling.");
+  for (let i = 0; i < 2; i++) {
+    const task = await client.createRun(bot.id, "Verify a new calculation.", randomUUID());
+    const run = await client.waitForRun(task.id, undefined, AbortSignal.timeout(50_000));
+    assert.equal(run.state, "succeeded", run.error);
+    assert.equal(run.output, "Verified");
+    assert.deepEqual(await client.listArtifacts(task.id), []);
+  }
+});

@@ -96,11 +96,15 @@ esac
         assert.match(tool.description, expected === "bridge" ? /Networking is enabled/ : /Networking is unavailable/);
         assert.equal(tool.parameters.properties.network, undefined);
         assert.ok(tool.description.includes("fresh workspace"));
+        assert.match(tool.description, /persists by default/);
+        assert.deepEqual(tool.parameters.properties.workspace.enum, ["task", "fresh"]);
       }
       const bash = offers.find(o => o.definition.name === "sandbox_bash");
       assert.match(bash.definition.description, /HB_INPUT_1/);
       assert.match(bash.definition.description, /TMPDIR/);
-      const result = await scoped.execute(offers[0], { code: "pass", network: "host" }, scope);
+      // This CLI fixture has no active task and exercises the one-shot Docker lifecycle.
+      const result = await scoped.execute(offers[0], { code: "pass", network: "host", workspace: "fresh" },
+        { ...scope, signal: t.signal });
       assert.equal(JSON.parse(result.content).exitCode, 0);
       const args = (await readFile(join(dir, "args"), "utf8")).split("\n");
       assert.deepEqual(args.filter(arg => arg.startsWith("--network")), ["--network=" + expected]);
@@ -961,4 +965,113 @@ test("the built-in Bash profile resumes omitted inputs only after authorizing th
   await run();
   assert.equal(calls[3].taskWorkspace.attempt, 2);
   assert.deepEqual(calls[3].inputs, []);
+});
+
+test("Python workspace selection checks current authorization independently of Bash", async t => {
+  let allowed = true, attempt = 1;
+  const calls = [];
+  const host = await activatePlugins([{
+    ...storage,
+    activate(host) {
+      host.provide(persistenceServices.store, {
+        getRun: () => ({ attempt }), canExecute: () => true,
+        authorizedInputArtifacts: () => allowed ? [{ id: input, name: "items.csv", size: csv.length }] : [],
+        tools: { artifacts: () => [], readContent: () => csv },
+      });
+      host.provide(persistenceServices.artifacts, {});
+    },
+  }, {
+    id: "python-selection", version: "1", provides: [sandboxRunnerService],
+    activate(host) {
+      host.provide(sandboxRunnerService, {
+        id: "fixture", supportsPythonWorkspace: true, ephemeralWorkspace: true,
+        workspaceSelection: (id, number, language) => {
+          assert.equal(language, "python");
+          return id === scope.runId && number === 1 ? { artifactIds: [input] } : undefined;
+        },
+        async run(request) {
+          calls.push(request);
+          return { status: "completed", exitCode: 0, stdout: "", stderr: "", workspace: "resumed" };
+        },
+      });
+    },
+  }, sandboxToolsPlugin({ taskPython: true })]);
+  t.after(() => host.close());
+  const tools = host.collect(toolServices.registered)[0].value;
+  for (const def of tools.definitions(scope)) {
+    assert.deepEqual(def.parameters.properties.workspace.enum, ["task", "fresh"]);
+    assert.equal(def.parameters.properties.workspace_zip, undefined);
+    assert.doesNotMatch(def.description, /starts in a fresh workspace/);
+    assert.match(def.parameters.properties.artifact_ids.description, /inputs\/1-\*/);
+  }
+  const run = async (params = {}, name = "sandbox_python") => JSON.parse((await tools.execute(name,
+    { code: "pass", ...params }, { ...scope, signal: t.signal })).content);
+  assert.equal((await run()).status, "completed");
+  assert.deepEqual(calls[0].taskWorkspace.artifactIds, [input]);
+  assert.equal(calls[0].inputs[0].data, csv.toString("base64"));
+  assert.equal((await run({ workspace_zip: 1 })).status, "invalid_workspace");
+  assert.equal((await run({ workspace: "foreign" })).status, "invalid_workspace");
+  allowed = false;
+  assert.equal((await run()).status, "input_unavailable_or_too_large");
+  assert.equal((await run({ filename: "file.csv" }, "sandbox_python_file")).status, "input_unavailable_or_too_large");
+  assert.equal(calls.length, 1);
+  await run({ artifact_ids: [] });
+  assert.deepEqual(calls[1].taskWorkspace.artifactIds, []);
+  await run({ workspace: "fresh" });
+  assert.equal(calls[2].taskWorkspace, undefined);
+  assert.deepEqual(calls[2].inputs, []);
+  attempt++;
+  assert.equal(calls[0].taskWorkspace.active(), false);
+  await run();
+  assert.equal(calls[3].taskWorkspace.attempt, 2);
+  assert.deepEqual(calls[3].inputs, []);
+});
+
+test("Docker Python keeps only task files, resets staging and isolates Bash, fresh calls and attempts", {
+  timeout: 175_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const { dockerPythonRunner } = await import("../packages/sandbox/dist/docker.js");
+  const runner = await dockerPythonRunner({ cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none" });
+  t.after(() => runner.closeWorkspaces());
+  const taskWorkspace = { runId: "test", attempt: 1, artifactIds: [input], active: () => true };
+  const staged = [{ name: "1-values.csv", data: csv.toString("base64") }];
+  const run = (code, options = {}) => runner.run({
+    taskWorkspace, inputs: staged, output: "file.txt", code: "from pathlib import Path\n" + code, ...options,
+  }, t.signal);
+  const first = await run([
+    "import os",
+    "assert os.geteuid() != 0 and set(os.listdir('/sys/class/net')) <= {'lo'}",
+    "private_value = 10",
+    "Path('cache').write_text('kept')",
+    "Path('inputs/1-values.csv').write_text('changed')",
+    "Path('output/file.txt').write_text('stale')",
+    "Path('task.py').unlink()",
+    "Path('task.py').symlink_to('cache')",
+  ].join("\n"));
+  assert.equal(first.workspace, "created");
+  assert.equal(first.exitCode, 0);
+  assert.equal(Buffer.from(first.file, "base64").toString(), "stale");
+  const second = await run([
+    "assert 'private_value' not in globals()",
+    "assert Path('cache').read_text() == 'kept'",
+    "assert not Path('output/file.txt').exists()",
+    "print(Path('inputs/1-values.csv').read_text(), end='')",
+  ].join("\n"));
+  assert.equal(second.workspace, "resumed");
+  assert.equal(second.stdout, csv.toString());
+  assert.equal(second.file, undefined);
+  const clean = "assert not Path('cache').exists()";
+  const fresh = await run(clean, { taskWorkspace: undefined });
+  assert.equal(fresh.exitCode, 0);
+  assert.equal(fresh.workspace, undefined);
+  const bash = await runner.run({ language: "bash", taskWorkspace, inputs: staged,
+    code: "test ! -e cache && touch bash-only" }, t.signal);
+  assert.equal(bash.exitCode, 0);
+  assert.equal(bash.workspace, "created");
+  const delivery = await run("assert not Path('bash-only').exists()\nPath('output/file.txt').write_text(Path('cache').read_text())");
+  assert.equal(delivery.workspace, "resumed");
+  assert.equal(Buffer.from(delivery.file, "base64").toString(), "kept");
+  const retry = await run(clean, { taskWorkspace: { ...taskWorkspace, attempt: 2 } });
+  assert.equal(retry.workspace, "created");
+  assert.equal(retry.exitCode, 0);
 });

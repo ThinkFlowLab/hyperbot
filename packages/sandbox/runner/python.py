@@ -83,10 +83,12 @@ def prepare_workspace(archive, env, deadline):
 def main():
     request = json.load(sys.stdin)
     mode = sys.argv[4] if len(sys.argv) > 4 else None
+    bash = request.get("language") == "bash"
+    script = ROOT / ("task.sh" if bash else "task.py")
     if mode == "resumed":
         # Rebuild staging paths from authorized bytes. Never follow a link
         # or return a previous call's output as a new artifact.
-        for path in (INPUTS, OUTPUT, ROOT / "task.sh", ROOT / "stdout", ROOT / "stderr"):
+        for path in (INPUTS, OUTPUT, script, ROOT / "stdout", ROOT / "stderr"):
             if path.is_symlink() or not path.is_dir():
                 path.unlink(missing_ok=True)
             else:
@@ -101,8 +103,6 @@ def main():
         path = INPUTS / name
         path.write_bytes(base64.b64decode(member["data"], validate=True))
         paths[f"HB_INPUT_{index}"] = str(path)
-    bash = request.get("language") == "bash"
-    script = ROOT / ("task.sh" if bash else "task.py")
     script.write_text(request["code"], encoding="utf-8")
     command = ["/bin/bash", "--noprofile", "--norc"] if bash else [sys.executable, "-I"]
     env = {"PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath)), "LANG": "C.UTF-8"}

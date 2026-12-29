@@ -54,9 +54,29 @@ Use `workspace: "fresh"` for an independent one-shot check. It leaves
 any retained tree untouched.
 When composing plugins directly, enable `sandboxToolsPlugin({ taskBash: true })`
 for the platform default. Without it, explicitly set `workspace: "task"`
-on each call or select `workspace_zip` to keep a project. Python tools
-always get a fresh directory. Use an intermediate artifact
-to move a file between tools or save work before a long pause.
+on each call or select `workspace_zip` to keep a project.
+
+## Reuse a Python workspace
+
+The built-in Docker profile lets `sandbox_python` and `sandbox_python_file`
+keep scratch files in the same private working directory during one task
+attempt. Each call runs a new isolated Python interpreter. Save intermediate
+work outside `inputs/` and `output/`, which the runner recreates on each
+call. For example, write a cleaned table to `clean.csv` and read it in the
+next Python call. Write the final report to `output/report.csv` on the call
+that requests that file. Conversation delivery still requires approval.
+
+Omit `artifact_ids` to reuse the current Python selection after another
+authorization check. Set `workspace` to `fresh` for a single independent
+calculation. The Python and Bash workspaces have separate files, input
+selections and resource limits. Use a private intermediate artifact to
+transfer data between them or preserve it across a long pause. For direct
+plugin composition, enable `sandboxToolsPlugin({ taskPython: true })` for
+the same default, or select `workspace: "task"` explicitly on each call.
+Custom images and runners without Python workspace support retain their
+existing behavior.
+
+## Workspace lifetime
 
 Each runner keeps up to four task workspaces. Calls for one workspace run
 in sequence. Changing the ordered inputs, ZIP index, effective image or
@@ -157,11 +177,23 @@ defaults from npmmirror and PyPI wheels from Tsinghua TUNA. The default
 uses the upstream registries. The setting does not change apt sources,
 grant network access, or restrict where networked scripts can connect.
 
+### Python without Docker
+
+With the bundled local tools enabled, `local_bash` can run
+`python3 -I -c 'print(6 * 7)'` if the system interpreter is available.
+On Linux, the private shell uses bubblewrap. Each command starts a new
+process. Files in the default private workspace survive across calls in
+that run. The available modules depend on the host. This tool has no
+`artifact_ids` or `packages` parameter. Use `export_local_file` to request
+delivery of a generated binary. If the OS cannot provide the required
+isolation, the command fails without running outside the sandbox.
+
 The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` and points `HOME` and `TMPDIR` at the private workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
 
 ## Reading attached files
 
-Pass `artifact_ids` on each call. The sandbox stages one file per ID in
+For Docker tools, pass `artifact_ids` when selecting files or on each
+one-shot call. The sandbox stages one file per ID in
 the order supplied. Names start with a number and a hyphen. The remaining
 filename can be shortened or have characters replaced. Use the numbered
 prefix to select a file without guessing its full path.
@@ -224,7 +256,8 @@ Set the following optional properties on the runner when registering it.
 | Property | Behavior |
 | --- | --- |
 | `supportsTaskWorkspace` | With ZIP support, offer task-scoped Bash workspaces. Recheck the supplied task scope and never expose its identifiers to scripts. |
-| `workspaceSelection` | Return the selected artifact IDs and ZIP position for this active run attempt. The host revalidates the files before execution. |
+| `supportsPythonWorkspace` | Offer a Python workspace with separate storage and the Python resource limits. |
+| `workspaceSelection` | Return the selected artifact IDs and optional ZIP position for this active run attempt and language. The default language is Bash. The host revalidates the files before execution. |
 | `closeWorkspaces` | Release retained workspaces on plugin shutdown. |
 | `supportsDeveloperTools` | Advertise Git, Node.js, npm and pnpm in the Bash tool description when installed. |
 | `supportsPackages` | Omit or set to `false` to disable installation. Use `true` for apt and pip on all tools, or `"pip"` for Python wheels on Python tools only. |
