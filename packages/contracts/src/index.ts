@@ -787,7 +787,7 @@ export interface AgentHostGrant {
   principalName: string;
   receivedAt: string;
   groupId?: string;
-  modelConnection?: { baseUrl: string; apiKey: string };
+  modelConnection?: { baseUrl: string; apiKey: string; executionScoped?: true };
 }
 
 export interface RunSteeringReceipt {

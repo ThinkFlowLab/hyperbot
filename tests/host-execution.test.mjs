@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -57,6 +58,7 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
     ["/gateway/native-memory-capture/v1/chat/completions", "gateway-model/a"],
   ]);
   const gatewayCalls = [];
+  const scopedSockets = new Set();
   const routeCredentials = new Map([
     ["/host-model/v1/chat/completions", routeKey],
     ["/other-model/v1/chat/completions", secondRouteKey],
@@ -71,6 +73,7 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
     }
     const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
     if (executionModels.has(request.url)) {
+      if (request.url.startsWith("/gateway/scoped-")) scopedSockets.add(request.socket);
       const compacting = body.messages.some(({ role, content }) => role === "system"
         && typeof content === "string" && content.includes("Respond with TEXT ONLY"));
       gatewayCalls.push({ path: request.url, model: body.model, compacting,
@@ -396,6 +399,11 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   await assert.rejects(client.submitHostExecution({ ...routeA, model: modelB }), { status: 409 });
   const scopedResults = await Promise.all(scoped.map(({ run }) => client.waitForRun(run.id, undefined, AbortSignal.timeout(8_000))));
   assert.deepEqual(scopedResults.map(({ output }) => output), ["Gateway handled gateway-model/a.", "Gateway handled gateway-model/b."]);
+  // A different URL per execution would otherwise pin one idle pool per run.
+  assert.ok(scopedSockets.size >= 2);
+  for (const socket of scopedSockets) {
+    if (!socket.closed) await once(socket, "close", { signal: AbortSignal.timeout(2_000) });
+  }
   const laterExecutionPaths = new Set(["/gateway/long-history/v1/chat/completions", "/gateway/native-memory-capture/v1/chat/completions"]);
   assert.deepEqual(new Map(gatewayCalls.filter(({ path }) => !laterExecutionPaths.has(path))
     .map(({ path, model }) => [path, model])), new Map([...executionModels].filter(([path]) => !laterExecutionPaths.has(path))));

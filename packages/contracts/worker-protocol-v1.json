@@ -1684,6 +1684,11 @@
     "HostModelConnection": {
       "additionalProperties": false,
       "properties": {
+        "executionScoped": {
+          "default": false,
+          "title": "Executionscoped",
+          "type": "boolean"
+        },
         "baseUrl": {
           "maxLength": 2048,
           "minLength": 1,

@@ -824,7 +824,8 @@ class JiuwenRuntime:
                 raise ValueError("A host model connection requires a selected model")
             # Never borrow metadata from another provider serving the same model id.
             limits = self.route_limits(request.model) if connection.baseUrl.rstrip("/") == self.api_base.rstrip("/") else (None, None)
-            return persistent_spec(request, system, request.model.id, connection.baseUrl, connection.apiKey, *limits)
+            return persistent_spec(request, system, request.model.id, connection.baseUrl, connection.apiKey, *limits,
+                                   execution_scoped=connection.executionScoped)
         return persistent_spec(request, system, self.selected_name(request.model), self.api_base, self.api_key,
                                *self.route_limits(request.model))
 

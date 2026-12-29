@@ -117,6 +117,7 @@ class CompactContextMessage(ProtocolModel):
 
 
 class HostModelConnection(ProtocolModel):
+    executionScoped: bool = False
     baseUrl: str = Field(min_length=1, max_length=2048)
     apiKey: str = Field(min_length=1, max_length=2048, repr=False)
 

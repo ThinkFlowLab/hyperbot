@@ -77,5 +77,7 @@ async def helper_model(client_config, request_config, grant):
     if grant is None:
         yield Model(client_config, request_config)
     else:
+        if grant.modelConnection and grant.modelConnection.executionScoped:
+            client_config = client_config.model_copy(update={"use_shared_llm_http_client": False})
         async with host_client(grant) as http:
             yield MeteredModel(client_config, request_config, HostPorts(http, grant.url))
