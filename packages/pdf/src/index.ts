@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { openSync } from "fontkit";
 import PDFDocument from "pdfkit";
-import { runHookServices, ToolNotDispatched, toolServices, type ToolProvider } from "@hyperbot/core";
+import { documentToolScope, runHookServices, ToolNotDispatched, toolServices, type ToolProvider } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { skillSources } from "@hyperbot/skills";
@@ -70,7 +70,7 @@ export function pdfPlugin(): HyperbotPlugin {
     activate(host) {
       const store = host.require(persistenceServices.store);
       host.contribute(skillSources, scope => {
-        if (!(scope.conversationId || scope.groupId) || !store.tools.enabled(scope.botId).has(toolName)) return [];
+        if (!documentToolScope(scope) || !(scope.hostToolGrants ?? store.tools.enabled(scope.botId)).has(toolName)) return [];
         return [{ name: "pdf", file: new URL("../skills/SKILL.md", import.meta.url), grants: [{
           botId: scope.botId, userId: scope.userId, applicationId: scope.appId ?? undefined,
           groupId: scope.groupId ?? undefined, automationSource: scope.triggerSource ?? undefined,
@@ -82,7 +82,7 @@ export function pdfPlugin(): HyperbotPlugin {
       const provider: ToolProvider = {
         implementation: { id: "pdf-writer", version: "1" },
         definitions: () => [definition],
-        available: (_name, scope) => !!(scope.conversationId || scope.groupId),
+        available: (_name, scope) => documentToolScope(scope),
         async execute(_name, input, { signal }) {
           signal.throwIfAborted();
           const { filename, text } = input as { filename: string; text: string };

@@ -171,6 +171,7 @@ export function trustedHostExecutionPlugin(profiles: readonly HostExecutionProfi
     const { id, version, botId, appId, userId, modelRoutes = [], toolCatalogs = [], submittedToolCatalogs = [] } = profile;
     const subject = JSON.stringify([appId, userId]);
     if (![id, version, botId, userId].every(isReference) || (appId !== null && !isReference(appId))
+      || (profile.allowStandaloneSchedules !== undefined && typeof profile.allowStandaloneSchedules !== "boolean")
       || subjects.has(subject) || ids.has(id)) throw new Error("Invalid or duplicate trusted host execution profile");
     subjects.add(subject);
     ids.add(id);
@@ -183,6 +184,7 @@ export function trustedHostExecutionPlugin(profiles: readonly HostExecutionProfi
       return Object.freeze(catalog);
     };
     return Object.freeze({ id, version, botId, appId, userId, modelRoutes: bindModelRoutes(modelRoutes),
+      ...(profile.allowStandaloneSchedules && { allowStandaloneSchedules: true }),
       toolCatalogs: Object.freeze(toolCatalogs.map(bindCatalog)), submittedToolCatalogs: Object.freeze(submittedToolCatalogs.map(bindCatalog)) });
   });
   return {

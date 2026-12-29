@@ -1,6 +1,6 @@
 import { skillSources } from "@hyperbot/skills";
 import { createRequire } from "node:module";
-import { runHookServices, ToolNotDispatched, toolServices, type ToolProvider } from "@hyperbot/core";
+import { documentToolScope, runHookServices, ToolNotDispatched, toolServices, type ToolProvider } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
 import { withDeadline, type HyperbotPlugin } from "@hyperbot/runtime";
 import type { PptxRenderer } from "./render.js";
@@ -213,7 +213,7 @@ export function pptxPlugin({ renderer }: { renderer?: PptxRenderer } = {}): Hype
     async activate(host) {
       const store = host.require(persistenceServices.store);
       host.contribute(skillSources, scope => {
-        if (!(scope.conversationId || scope.groupId) || !store.tools.enabled(scope.botId).has(toolName)) return [];
+        if (!documentToolScope(scope) || !(scope.hostToolGrants ?? store.tools.enabled(scope.botId)).has(toolName)) return [];
         return [{ name: skillName, file: skillDocument, grants: [{ botId: scope.botId, userId: scope.userId,
           applicationId: scope.appId ?? undefined, groupId: scope.groupId ?? undefined, automationSource: scope.triggerSource ?? undefined }] }];
       });
@@ -225,7 +225,7 @@ export function pptxPlugin({ renderer }: { renderer?: PptxRenderer } = {}): Hype
         definitions: () => [definition],
         // Finish the local render check before the host's write deadline.
         timeoutMs: () => renderer ? 60_000 : undefined,
-        available: (_name, scope) => !!(scope.conversationId || scope.groupId),
+        available: (_name, scope) => documentToolScope(scope),
         async execute(_name, input, { signal }) {
           signal.throwIfAborted();
           const deck = input as Deck;

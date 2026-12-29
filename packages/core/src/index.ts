@@ -182,6 +182,8 @@ export interface HostExecutionProfile {
   modelRoutes?: readonly HostModelRoute[];
   toolCatalogs?: readonly HostToolCatalogReference[];
   submittedToolCatalogs?: readonly HostToolCatalogReference[];
+  /** Permit a human owner to approve standalone follow-ups with the Bot's schedule grant. */
+  allowStandaloneSchedules?: boolean;
 }
 
 export type HostModelRoute = {
@@ -234,7 +236,14 @@ export const toolServices = Object.freeze({
   attachmentReader: pluginService<AttachmentTextReader>("attachment-text-reader"),
 });
 
+/** A host may grant a separate set of tools to its own approval handler.
+ * These grants are never populated from a model request or ordinary run scope. */
+export function documentToolScope(scope: ToolScope): boolean {
+  return !!(scope.conversationId || scope.groupId || scope.hostExecution || scope.hostToolGrants);
+}
+
 export interface ToolScope {
+  readonly hostToolGrants?: ReadonlySet<string>;
   explicitSkill?: string;
   runId: string;
   botId: string;

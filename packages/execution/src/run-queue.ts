@@ -122,7 +122,9 @@ export class Queue {
       if (desktopRevision ? !computers : this.store.hasDesktopToolHistory(run.id)) return false;
       const enabled = this.store.tools.enabled(run.botId);
       const offers = this.currentTools(run);
-      if (!scope.hostExecution && this.store.tools.loadedSkillBindings(run.id, run.attempt ?? 0)
+      // Deferred host catalogs may reuse the name read_skill without loading a native Skill.
+      if ((!scope.hostExecution || !request.toolCatalog?.entries.some(entry => entry.name === "read_skill"))
+        && this.store.tools.loadedSkillBindings(run.id, run.attempt ?? 0)
         .some(binding => !offers.some(o => o.definition.name === "read_skill" && o.binding === binding))) return false;
       const original = new Map(request.tools?.map((tool) => [tool.name, tool]));
       const catalog = this.snapshotCatalog(request.toolCatalog, toolBindings);
@@ -953,7 +955,7 @@ export class Queue {
     if (!prepared) return;
     if (this.runtime.resume) {
       const loaded = this.store.tools.loadedSkillBindings(run.id, run.attempt ?? 0);
-      if (loaded.length && !this.store.hostExecutionRequest?.(run.id)) {
+      if (loaded.length && !prepared.catalog?.entries.has("read_skill")) {
         const current = this.currentTools(run).find(o => o.definition.name === "read_skill");
         if (loaded.some(binding => binding !== current?.binding)) throw new ContinuationUnavailable();
       }

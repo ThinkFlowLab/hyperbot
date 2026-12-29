@@ -8,6 +8,7 @@ import { computerServices } from "./computers.js";
 
 export { createExecutionSession, createQueue, type ExecutionReports, type ExecutionSessionOptions, type QueueFactory } from "./session.js";
 export { readProgramPlugin } from "./read-program.js";
+export { createHostToolExecutor } from "./host-tool-executor.js";
 export { trustedHostExecutionPlugin } from "./host-execution.js";
 
 export const executionServices = Object.freeze({ queue: pluginService<QueueFactory>("execution-queue"),
