@@ -159,11 +159,11 @@ test("local_bash plugin executes under the configured workspace", async (t) => {
   assert.equal(body.mode, "workspace-write");
 });
 
-test("model shell isolates runs, server data, environment and loopback", async t => {
+test("explicit run scope isolates follow-ups, server data, environment and loopback", async t => {
   const sibling = await testDirectory(t, "hyperbot-private-");
   const files = [".env", "session.json", "hyperbot.sqlite"].map(name => join(sibling, name));
   for (const file of files) await writeFile(file, "fixture-secret");
-  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  const host = await activatePlugins([localBashToolsPlugin({ env: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "run" } })]);
   t.after(() => host.close());
   const provider = host.collect(toolServices.scoped)[0].value;
   const chat = { botId: "bot", userId: "user", appId: null, groupId: null, conversationId: "shared" };
@@ -249,8 +249,8 @@ python3 -c 'import os; os.utime("example.py", (1680200000,)*2); import example; 
   }
 });
 
-test("conversation scratch is opt-in and isolated from other identities, groups, hosted and automated runs", async t => {
-  const host = await activatePlugins([localBashToolsPlugin({ env: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "conversation" } })]);
+test("private scratch defaults to conversation isolation across identities, groups, hosted and automated runs", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
   t.after(() => host.close());
   const provider = host.collect(toolServices.scoped)[0].value;
   const base = { userId: "owner", appId: null, botId: "bot", conversationId: "chat", groupId: null, signal: t.signal };
@@ -274,6 +274,12 @@ test("conversation scratch is opt-in and isolated from other identities, groups,
     assert.equal(result.artifact, undefined);
     const isolated = await exec(scope.runId, "test ! -e file", overrides);
     assert.equal(isolated.exitCode, 0, isolated.stderr);
+    if (scope.groupId || scope.triggerSource || scope.hostExecution || !scope.conversationId) {
+      await exec(scope.runId, "echo private > marker", overrides);
+      const followUp = await exec(scope.runId + "-next", "test ! -e marker", overrides);
+      assert.equal(followUp.workspace, "created");
+      assert.equal(followUp.exitCode, 0, followUp.stderr);
+    }
   }
   const file = await provider.execute(provider.definitions(base)[1], { path: "file" }, { ...base, runId: "two" });
   assert.equal(file.artifact.bytes.toString(), "retained\n");

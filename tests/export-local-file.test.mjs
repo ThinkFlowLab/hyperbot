@@ -297,7 +297,7 @@ test("SDK private follow-ups can patch scratch and a different conversation star
   });
   const { client } = await launchStack(t, {
     profile: fullProfile, database: join(directory, "state.sqlite"), model: { name: "local-project", url: model.url },
-    env: { server: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "conversation", HYPERBOT_LOCAL_WORKSPACE: "",
+    env: { server: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: undefined, HYPERBOT_LOCAL_WORKSPACE: undefined,
       HYPERBOT_DOCKER_COMMAND: "/missing-docker", HYPERBOT_COMPOSIO_API_KEY: "", DEEPSEEK_API_KEY: "fixture" } },
   });
   const bot = await client.createBot("Editor", "Work on the project.", { enabledTools: [] });

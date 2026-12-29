@@ -182,8 +182,8 @@ grant network access, or restrict where networked scripts can connect.
 With the bundled local tools enabled, `local_bash` can run
 `python3 -I -c 'print(6 * 7)'` if the system interpreter is available.
 On Linux, the private shell uses bubblewrap. Each command starts a new
-process. Files in the default private workspace survive across calls in
-that run. The available modules depend on the host. This tool has no
+process. Private chats reuse files across calls and follow-up messages on
+the same host by default. The available modules depend on the host. This tool has no
 `artifact_ids` or `packages` parameter. Use `export_local_file` to request
 delivery of a generated binary. If the OS cannot provide the required
 isolation, the command fails without running outside the sandbox.
@@ -192,10 +192,10 @@ The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` 
 
 ### Continue a private project
 
-By default, each run gets a private scratch directory. To keep local edits
-across messages, set `HYPERBOT_LOCAL_WORKSPACE_SCOPE=conversation` on the API
-host and leave `HYPERBOT_LOCAL_WORKSPACE` unset. Start the server with the
-bundled local tools enabled. In a private chat, ask the Bot to create and test a
+By default, a private conversation keeps its managed local scratch directory
+across messages. Leave both workspace variables unset to use this behavior.
+Set `HYPERBOT_LOCAL_WORKSPACE_SCOPE=run` on the API host to start each run in
+a fresh directory. Start the server with the bundled local tools enabled. In a private chat, ask the Bot to create and test a
 small project. In a follow-up, ask it to change one function and rerun the tests.
 
 The host keys each directory by application, user, Bot and conversation. Group
@@ -204,8 +204,9 @@ Starting another conversation gives you a clean directory. The private
 directory includes local Git configuration and dependencies. Treat previous
 files as untrusted. Scratch lives on one host and is removed on normal plugin
 shutdown. Export work you want to keep before restarting the host.
-The older `HYPERBOT_LOCAL_WORKSPACE` option supplies one shared directory and
-cannot be combined with conversation mode.
+Setting `HYPERBOT_LOCAL_WORKSPACE` overrides managed scratch with one shared
+directory. Existing fixed directories keep their behavior. The host rejects a
+fixed directory combined with an explicit `HYPERBOT_LOCAL_WORKSPACE_SCOPE=conversation` setting.
 
 - The first completed local command in a run reports a sample of available and
   missing system commands in `environment`. The plugin checks the isolated

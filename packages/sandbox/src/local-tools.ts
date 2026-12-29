@@ -161,7 +161,8 @@ export function localBashToolsPlugin(options: {
 } = {}): HyperbotPlugin {
   const env = options.env ?? process.env;
   const configured = options.workspaceRoot ?? env.HYPERBOT_LOCAL_WORKSPACE?.trim();
-  const conversations = env.HYPERBOT_LOCAL_WORKSPACE_SCOPE === "conversation";
+  const scopeSetting = env.HYPERBOT_LOCAL_WORKSPACE_SCOPE?.trim();
+  const conversations = scopeSetting ? scopeSetting === "conversation" : !configured;
   if (conversations && configured) throw new Error("Conversation scratch requires an unset HYPERBOT_LOCAL_WORKSPACE.");
   const privateChat = (scope?: ToolScope) => !configured && scope?.groupId === null
     && (scope.appId === null || !!scope.appId) && !scope.triggerSource && !scope.hostExecution
