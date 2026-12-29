@@ -193,6 +193,7 @@ export function localBashToolsPlugin(options: {
         scratch.clear();
       });
       const provider: ScopedToolProvider = {
+        isolatedWorkspace: !configured && ["linux", "darwin"].includes(process.platform),
         implementation: { id: "dsh-local-bash", version: conversations ? "conversation-1" : "1" },
         timeoutMs: () => 75_000,
         definitions: scope => [
@@ -204,7 +205,7 @@ export function localBashToolsPlugin(options: {
           const { signal, runId } = context;
           signal.throwIfAborted();
           const key = configured ? "configured" : conversations && privateChat(context)
-            ? JSON.stringify(["chat", context.appId, context.userId, context.botId, context.conversationId])
+            ? JSON.stringify(["chat", context.appId, context.userId, context.botId, context.conversationId, context.workspaceGeneration])
             : JSON.stringify(["run", runId]);
           const previous = scratch.get(key);
           if (tool.definition.name === exportLocalFile.name) {

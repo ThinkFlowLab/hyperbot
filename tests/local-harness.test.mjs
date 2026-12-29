@@ -137,7 +137,7 @@ test("native discovery ignores bridges, non-executables and unknown commands and
   await installClis(bin, ["cursor-agent", "gemini", "opencode", "pi", "copilot"]);
   assert.deepEqual(await ids(), ["claude", "cursor", "opencode", "gemini", "pi", "copilot"]);
   for (const harnessId of ["cursor", "gemini", "opencode", "pi", "copilot"]) {
-    const bot = await client.createBot("Test", "Brief", { harnessId });
+    const bot = await client.createBot("Test", "Brief", { harnessId, enabledTools: [] });
     const run = text => client.createRun(bot.id, text, randomUUID()).then(created => wait(client, created));
     const input = '--help; $(echo ignored) "quote" 中文';
     assert.equal((await run(input)).output, [harnessId === "cursor" ? "cursor-agent" : harnessId, "Test", "Brief", input, "", ""].join("|"));

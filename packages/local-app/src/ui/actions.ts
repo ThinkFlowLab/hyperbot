@@ -35,6 +35,11 @@ function approvalDetails(action: ActionRequest, botName: string) {
   const schedule = action.kind === "approval" && action.toolName === "schedule_follow_up";
   let details = `<div class="tool-name">${h(action.toolName)}</div><pre>${h(JSON.stringify(action.parameters, null, 2))}</pre>`;
   if (action.kind === "approval" && action.connectionId) details = connectorReview(action) ?? details;
+  if (action.toolName === "local_bash") details = `<p class="tool-name">Run a command · ${action.parameters.mode === "read-only" ? "Read only" : "Workspace write"}</p><pre>${h(action.parameters.command)}</pre>`;
+  if (action.toolName === "local_apply_patch") details = `<p class="tool-name">Edit workspace files</p><pre>${h(action.parameters.patch)}</pre>
+    ${action.parameters.verify ? `<p>Then run</p><pre>${h(action.parameters.verify)}</pre>` : ""}`;
+  if (action.toolName === "export_local_file") details = `<p class="tool-name">Export a workspace file</p><pre>${h(action.parameters.path)}</pre>
+    ${action.parameters.name ? `<p>Download as ${h(action.parameters.name)}</p>` : ""}`;
   if (action.toolName === "save_text_artifact") details = `<p class="tool-name">Write file · ${h(action.parameters.name)}</p><pre>${h(action.parameters.text)}</pre>`;
   if (action.toolName === "computer_export_file") details = `<p class="tool-name">From ${h(botName)} 's computer as a private artifact</p><pre>${h(action.parameters.path)}</pre>`;
   if (action.toolName === "computer_stage_artifact") details = `<p class="tool-name">Copy attachment to ${h(botName)} 's computer</p>

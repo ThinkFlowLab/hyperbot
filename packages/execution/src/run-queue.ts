@@ -1,4 +1,4 @@
-import { harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
+import { workspaceOffers, harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
 import { openHarnessSession } from "./harness-session.js";
 import { HarnessFailure } from "./harness-types.js";
@@ -42,6 +42,7 @@ const fallbackMemories = new KeywordMemories();
 type PreparedCatalog = { reference: HostToolCatalogReference; entries: ReadonlyMap<string, BoundToolCatalogEntry> };
 
 type PreparedContext = {
+  harnessWorkspace?: string;
   tools: ReadonlyMap<string, ToolOffer>;
   catalog?: PreparedCatalog;
   memoryTexts: readonly string[];
@@ -399,6 +400,7 @@ export class Queue {
           let tools: HarnessTools | undefined;
           if (allowed.length) {
             this.offered.set(run.id, { tools: new Map(original.map(t => [t.definition.name, t])), hooks,
+              harnessWorkspace: binding?.session.workspace ?? run.id,
               memoryTexts: memories, memoryIds: ids, inputArtifactIds: fileIds });
             tools = this.harnessCalls(run, allowed, signal, verify, activity);
           }
@@ -832,7 +834,10 @@ export class Queue {
 
   private currentTools(run: Run): ToolOffer[] {
     const scope = this.store.toolScope(run.id);
-    const offers = scope ? this.registry.available(scope, this.store.tools.enabled(run.botId)) : [];
+    if (!scope) return [];
+    const enabled = this.store.tools.enabled(run.botId);
+    if (this.store.botHarness(run.botId)) return harnessOffers(this.registry, scope, enabled);
+    const offers = workspaceOffers(this.registry.available(scope, enabled), enabled, false);
     const sender = run.conversationId && this.store.privateBotSender?.(run.id);
     if (sender) {
       // Only a human's personal request can consult the recipient's own records.
@@ -1116,6 +1121,9 @@ export class Queue {
         signal.throwIfAborted();
         this.store.parkHostTool!(run, call.id, parseHostWait({ ...approval, kind: "approval" }));
         return "waiting";
+      }
+      if (offer.kind === "scoped" && offer.provider.isolatedWorkspace && this.store.botHarness(run.botId)) {
+        context.workspaceGeneration = this.offered.get(run.id)?.harnessWorkspace ?? run.id;
       }
       const result = await withDeadline(this.registry.execute(offer, call.parameters, context), signal);
       signal.throwIfAborted();

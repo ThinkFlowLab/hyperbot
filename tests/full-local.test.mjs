@@ -167,7 +167,7 @@ test("pnpm full starts API, Worker, and Chat with the full-local profile", { tim
   const { starterTools, preselectTools, localHarnesses } = await (await chat("overview")).json();
   assert.deepEqual(localHarnesses.map(item => item.id), ["codex", "claude"]);
   for (const cli of localHarnesses) assert.deepEqual([...cli.tools].sort(), [
-    "ask_user", "harness_connectors",
+    "ask_user", "harness_connectors", "workspace_ask", "workspace_auto", "workspace_chat",
   ]);
   const local = await (await chat("bots", { name: "Local", instructions: "Brief", harnessId: "claude" })).json();
   const { credential } = JSON.parse(await readFile(join(directory, "chat-access.json"), "utf8"));

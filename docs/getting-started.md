@@ -246,7 +246,7 @@ Only enable agents you trust. They run as the server user and can use local sign
 data to their providers. Each session uses a private directory and receives instructions, history,
 notes and input over stdin or an authenticated loopback connection. Gemini requires temporary workspace trust and an admin policy
 denying tool calls. Hyperbot does not sandbox CLIs. Review their plugins and global settings.
-Only the operator can start a local turn. Scheduled runs, Computer, shell tools and
+Only the operator can start a local turn. Scheduled runs, Computer, unrestricted host shell access and
 model selection are unavailable. Restore a missing CLI to retry or create a new Bot to change runtimes.
 
 Codex runs with a separate temporary `CODEX_HOME`. Hyperbot links the CLI's file-based
@@ -256,13 +256,43 @@ Hyperbot leaves past sessions in place. The first turn after upgrading starts a 
 CLI session with authorized chat history. If you use an OS keychain tied to a specific
 Codex home, run **Test reply** to check authentication. Provider retention still applies.
 
+### Workspace permissions
+
+In **New Bot** or **Bot settings → Tools**, choose a workspace permission for a
+built-in Bot, Codex, Claude Code or Pi. This requires the bundled local tools on
+Linux with bubblewrap or macOS with Seatbelt. A host configured with a shared
+`HYPERBOT_LOCAL_WORKSPACE` cannot offer that directory to a local harness.
+
+| Setting | What the Bot can do |
+| --- | --- |
+| Chat only | Reply without running workspace commands or editing scratch files. |
+| Ask every time | Show each command or patch for approval, including any verification command. |
+| Auto in isolated workspace | Run commands and edit scratch files automatically. New Bots in Chat default to this mode. |
+
+The local shell works offline with system tools. Ask the Bot to check for Python,
+Git or a compiler before building. It cannot use your home directory or sign-in
+credentials. If confinement fails, the command cannot run. A local harness uses
+Hyperbot's tools for these operations. The CLI process itself remains trusted.
+Built-in Bots also apply the setting to sandbox Bash and Python when available.
+Computer access and connected apps have separate controls.
+
+A private chat can continue working with the same files while the host runs.
+Groups use fresh scratch for each run. A new chat, a changed CLI authorization
+or a host restart starts fresh. Changing modes stops active runs and resets the
+workspace. Existing local Bots keep chat-only execution until you opt in.
+Existing built-in Bots keep their previous sandbox access.
+
+Ask for a download before leaving the workspace. Review **Export a workspace file**
+to attach a file, including a binary such as a ZIP, to the conversation. Download
+it from Chat. Exported files remain available after the scratch directory expires.
+
 ### Local tool access
 
 For Codex, Claude Code and Pi, expand **Hyperbot tools & connected apps** in New Bot.
 Select **Ask for clarification**, **Connected apps and MCP tools**, or both. All Bots start with
 these switches off unless you select them. Change them in **Bot settings → Tools**.
 **Test reply** stays tool-free. The CLI handles general tasks. Hyperbot does not add
-clock, web search, page fetch, file generation or PowerPoint tools. Some CLI modes
+clock, web search, page fetch or PowerPoint tools. Some CLI modes
 restrict their own tools, so these tasks may be unavailable. Attachments still work.
 
 Hyperbot disables inherited third-party connectors in the CLI for these turns,
@@ -320,7 +350,7 @@ completion to keep inline downloads out of the preview.
 
 Codex uses its bundled app-server over stdio. Hyperbot disables Codex analytics for
 the child process. Older Codex versions that reject the app-server command can only
-preview completed messages. Gemini starts a new process per turn and resumes the saved
+chat with completed messages and no workspace tools. Gemini starts a new process per turn and resumes the saved
 session. No ACP bridge is required.
 
 With history enabled, Codex, Claude Code and Pi can keep the same process for
@@ -346,7 +376,7 @@ Hyperbot checks file access when sending and resuming a chat.
   document reader requires the Worker for formats such as PDF, DOCX, XLSX and PPTX.
 - Codex, Claude Code, OpenCode, Pi and Copilot can receive PNG, JPEG and WebP images
   with a compatible model (8 MiB total). Gemini and Cursor accept text input only here.
-- The Bot can return up to four UTF-8 files (TXT, Markdown, CSV, TSV, JSON, YAML, XML or
+- An inline reply can return up to four UTF-8 files (TXT, Markdown, CSV, TSV, JSON, YAML, XML or
   LOG), each up to 100,000 bytes. Keep them small enough for the CLI’s 256 KiB output
   limit. The model must follow the requested file format. Hyperbot never imports a local
   path printed by the CLI.

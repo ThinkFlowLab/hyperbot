@@ -49,6 +49,8 @@ export function formatActiveStepBadge(step?: TrajectoryActiveStep): string {
     case "fetch_webpage": return "Reading a page…";
     case "save_text_artifact": return "Saving a file…";
     case "local_bash": return "Running a command…";
+    case "local_apply_patch": return "Editing workspace files…";
+    case "export_local_file": return "Exporting a file…";
     default: return step?.kind === "tool" ? "Using " + toolLabel(step.category) + "…" : "Working…";
   }
 }

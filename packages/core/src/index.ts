@@ -284,6 +284,8 @@ export const steeringServices = Object.freeze({
 });
 
 export interface ToolContext extends ToolScope {
+  /** Host-only scratch generation. Never derived from model arguments. */
+  workspaceGeneration?: string;
   callId: string;
   signal: AbortSignal;
 }
@@ -408,6 +410,8 @@ export interface ScopedToolProvider {
   skillSummaries?(scope: ToolScope): readonly { name: string; description: string; revision: string }[];
   /** Explicitly scoped MCP grants eligible for the local harness bridge. */
   readonly harnessMcp?: boolean;
+  /** Only the offline, OS-confined scratch provider. Excludes configured host directories. */
+  readonly isolatedWorkspace?: boolean;
   /** Synchronous, side-effect-free check before a write approval is recorded. Revalidate at dispatch. */
   validateWrite?(tool: BoundTool, parameters: Readonly<Record<string, unknown>>, scope: ToolScope): boolean;
   timeoutMs?(name: string, parameters: Readonly<Record<string, unknown>>, runId: string): number | undefined;

@@ -54,9 +54,17 @@ provider and resolve the account from the saved binding. Group steps never inclu
 an account label. Revocation invalidates the authorized tool set before another
 call or result can pass through the bridge.
 
+Use a per-Bot permission selector inspired by [Orca](https://github.com/stablyai/orca/blob/main/src/shared/agent-launch/permissions/codex-permission-policy.ts).
+Expose only the managed scratch provider's command, patch and export tools to the
+three native tool adapters. Keep CLI shells disabled. The host applies the same
+mode before discovery and dispatch for built-in Bots, including Docker sandbox
+calls. Manual approval cannot be replaced by an owner or model approval rule.
+Key private scratch by the authorized session generation. Never share scratch
+with another group run or an operator-configured project directory.
+
 Read uploads through the scoped attachment reader. Pass approved text and images to
 the CLI. Accept inline text files in the reply and register them with the existing artifact
-store in the same transaction as the result. Never open a path supplied by the agent.
+store in the same transaction as the result. Ignore paths in replies. Resolve approved exports only inside managed scratch.
 
 ## Consequences
 

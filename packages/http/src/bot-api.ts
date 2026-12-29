@@ -1,4 +1,5 @@
-import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
+import { workspaceModes } from "@hyperbot/contracts";
+import { harnessDefinitions, workspaceSettings } from "@hyperbot/execution/harness-tools";
 import type { LocalHarnesses } from "@hyperbot/execution";
 import { crc32 } from "node:zlib";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -127,23 +128,24 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
       return issue(reply, 400, "invalid_memory_capture_setting");
     }
     const harnessId = value(body, "harnessId");
+    if (harnessId !== undefined && (typeof harnessId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(harnessId))) {
+      return issue(reply, 400, "invalid_bot_harness");
+    }
+    const allowed = harnessId === undefined ? undefined : new Set(harnessDefinitions(harnessId, tools).map(t => t.name));
     const requestedTools = value(body, "enabledTools");
-    const enabledTools = requestedTools === undefined
-      ? (harnessId === undefined ? tools.definitions().map((tool) => tool.name) : [])
-      : requestedTools;
+    const defaults = allowed ? (allowed.has("workspace_auto") ? ["workspace_auto"] : []) : tools.definitions().map(t => t.name);
+    const enabledTools = requestedTools === undefined ? defaults : requestedTools;
     if (!Array.isArray(enabledTools) || !enabledTools.every((tool) => typeof tool === "string")) {
       return issue(reply, 400, "invalid_bot_tools");
     }
-    if (harnessId !== undefined) {
-      if (typeof harnessId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(harnessId)) return issue(reply, 400, "invalid_bot_harness");
-      const allowed = new Set(harnessDefinitions(harnessId, tools).map(t => t.name));
-      if (!enabledTools.every(name => allowed.has(name))) return issue(reply, 400, "invalid_bot_harness");
-    }
+    if (workspaceModes.filter(mode => enabledTools.includes(mode)).length > 1) return issue(reply, 400, "invalid_bot_tools");
+    if (allowed && !enabledTools.every(name => allowed.has(name))) return issue(reply, 400, "invalid_bot_harness");
     const harnessAvailable = harnessId === undefined
       || !!localHarnesses?.list(principal)?.some(entry => entry.id === harnessId && entry.available);
-    const toolsAvailable = harnessId !== undefined || enabledTools.every((tool) => tools.has(tool));
+    const toolsAvailable = harnessId !== undefined || enabledTools.every(tool => tools.has(tool) || workspaceSettings(tools).some(t => t.name === tool));
     if (key !== undefined) {
-      const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable, personalCapture, harnessId, harnessAvailable);
+      const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable,
+        personalCapture, harnessId, harnessAvailable, !!allowed && requestedTools === undefined);
       if (accepted === "conflict") return issue(reply, 409, "idempotency_conflict");
       if (accepted === "local_harness_unavailable") return issue(reply, 409, accepted);
       if (accepted === "invalid_bot_tools") return issue(reply, 400, accepted);

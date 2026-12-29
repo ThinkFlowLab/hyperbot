@@ -265,6 +265,7 @@ export function createApi(options: Options) {
         && memories.deleteMemoryIfVersion && store.access.isHuman(principal.userId) ? ["group-decisions"] : []),
       ...(features.enabled("group-chat") && store.disbandGroup && store.canDisbandGroup?.(principal) ? ["group-disband"] : []),
       ...(principal.scopes.includes("bots") && store.access.isHuman(principal.userId) ? ["permissions"] : []),
+      ...(tools.isolatedWorkspace ? ["workspace-permissions"] : []),
       "run-events", "run-cancel", "actions", "artifacts", "workspaces",
       ...(features.enabled("group-chat") && administrativeWorkspace(store, { principal }) ? ["workspace-admin"] : []),
       ...(hostExecutions?.canSubmit(principal) ? ["host-executions", "host-queue", ...(steeringPolicy && resumable ? ["host-steering"] : [])] : []),

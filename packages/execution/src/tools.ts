@@ -8,10 +8,10 @@ import { isWorkerMessage } from "@hyperbot/agent-core";
 
 type LocalTool = { kind: "local"; definition: ToolDefinition; provider: ToolProvider; binding?: string };
 type RegisteredTool = LocalTool & { validate: ValidateFunction };
-export type ToolOffer = LocalTool | (BoundTool & { kind: "scoped"; provider: ScopedToolProvider; originalBinding?: string });
+export type ToolOffer = { manualApproval?: true } & (LocalTool | (BoundTool & { kind: "scoped"; provider: ScopedToolProvider; originalBinding?: string }));
 
 export function invocationDefinition(offer: ToolOffer, parameters: Record<string, unknown>, runId: string): ToolDefinition {
-  return offer.kind === "local" && offer.definition.effect === "write"
+  return !offer.manualApproval && offer.kind === "local" && offer.definition.effect === "write"
     && offer.provider.producesIntermediate?.(offer.definition.name, parameters, runId)
     ? { ...offer.definition, effect: "read" } : offer.definition;
 }
@@ -44,6 +44,8 @@ export class ToolRegistry {
       }
     }
   }
+
+  get isolatedWorkspace() { return this.scoped.some(provider => provider.isolatedWorkspace); }
 
   definitions(): ToolDefinition[] {
     return Array.from(this.tools.values())

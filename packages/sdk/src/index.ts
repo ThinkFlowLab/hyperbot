@@ -500,8 +500,9 @@ export class HyperbotClient {
     return this.request(`/v1/bots/${encodeURIComponent(botId)}/skills?${query}`, undefined, undefined, signal);
   }
 
-  listBotTools(botId: string, signal?: AbortSignal): Promise<BotTool[]> {
-    return this.request(`/v1/bots/${encodeURIComponent(botId)}/tools`, undefined, undefined, signal);
+  listBotTools(botId: string, signal?: AbortSignal, options?: { includeWorkspace?: boolean }): Promise<BotTool[]> {
+    const query = options?.includeWorkspace ? "?includeWorkspace=true" : "";
+    return this.request(`/v1/bots/${encodeURIComponent(botId)}/tools${query}`, undefined, undefined, signal);
   }
 
   async setBotTool(botId: string, name: string, enabled: boolean): Promise<void> {

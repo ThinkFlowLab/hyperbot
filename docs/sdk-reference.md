@@ -128,7 +128,7 @@ botLocation(botId: string): Promise<SavedLocation | null>;
 setBotLocation(botId: string, location: LocationInput | null): Promise<void>;
 permissions(): Promise<BotPermissions[]>;
 listBotSkills(botId: string, target: { conversationId: string; } | { groupId: string; }, signal?: AbortSignal): Promise<{ name: string; description: string; revision: string; }[]>;
-listBotTools(botId: string, signal?: AbortSignal): Promise<BotTool[]>;
+listBotTools(botId: string, signal?: AbortSignal, options?: { includeWorkspace?: boolean; }): Promise<BotTool[]>;
 setBotTool(botId: string, name: string, enabled: boolean): Promise<void>;
 ```
 

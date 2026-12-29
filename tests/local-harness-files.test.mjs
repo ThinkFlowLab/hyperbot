@@ -31,7 +31,7 @@ test("all seven native CLIs resume the right private session after restart witho
   const first = await start("*");
   const conversations = [];
   for (const { id } of (await first.client.capabilities()).localHarnesses) {
-    const bot = await first.client.createBot(id, "", { harnessId: id });
+    const bot = await first.client.createBot(id, "", { harnessId: id, enabledTools: [] });
     const chat = await first.client.createConversation(bot.id);
     const original = await inspect(first.client, chat);
     if (id === "pi" || id === "claude") assert.deepEqual(await readdir(original.cwd), []);
