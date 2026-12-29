@@ -7,6 +7,116 @@ When local tools are enabled and the installed Docker image `hyperbot-sandbox:py
 - For a requested download, enable `sandbox_python_file` and set `delivery` to `conversation`. The user can approve delivery in the original run. For text, Markdown or HTML, `save_text_artifact` can also request delivery.
 - A successful calculation with `intermediate_filename` or a file call with omitted or `task` delivery creates a private task artifact. Its receipt includes `"delivery":"task"`. The Bot can reuse its ID within the task. Users cannot download it from the conversation.
 
+## Work in a subdirectory
+
+In the default Docker Bash sandbox, use `"$TMPDIR"` for large working
+files. It points at the 512 MiB workspace. The separate `/tmp` mount is
+limited to 16 MiB. The absolute paths `"$HB_INPUT_1"`, `"$HB_INPUT_2"`
+and so on follow the order of the current call's `artifact_ids`. Quote
+the paths to handle spaces. For example, with `intermediate_filename`
+set to `summary.txt`, this script still finds its input after changing
+directories.
+
+```bash
+set -eu
+mkdir "$TMPDIR/analysis"
+cd "$TMPDIR/analysis"
+wc -l < "$HB_INPUT_1" > "$HB_OUTPUT_DIR/summary.txt"
+```
+
+## Keep a project between Bash calls
+
+The built-in platform keeps one Docker Bash workspace per task attempt.
+The runner starts a fresh shell in the same private working tree on
+each call. Local packages, source edits and files under `$HOME` remain available.
+Shell variables, the current directory and background processes do not carry
+over. Pass `artifact_ids` when selecting files. Omit the list and `workspace_zip`
+on later calls to reuse that selection. An explicit empty list starts a
+workspace without the previous inputs. The host checks authorization and
+restores inputs from the original bytes on every call, including calls
+with no file list. The output directory starts empty each time.
+
+For example, run the following in a trusted Node project to prepare its
+dependencies once. The runner sets `HB_WORKSPACE` to `created` or `resumed`
+before the command starts. Check the actual installation when recovering
+from a failed command.
+
+```bash
+set -eu
+if [ "$HB_WORKSPACE" = created ] || [ ! -f .installed ]; then
+  npm ci --ignore-scripts
+  touch .installed
+fi
+node --test
+```
+
+Use `workspace: "fresh"` for an independent one-shot check. It leaves
+any retained tree untouched.
+When composing plugins directly, enable `sandboxToolsPlugin({ taskBash: true })`
+for the platform default. Without it, explicitly set `workspace: "task"`
+on each call or select `workspace_zip` to keep a project. Python tools
+always get a fresh directory. Use an intermediate artifact
+to move a file between tools or save work before a long pause.
+
+Each runner keeps up to four task workspaces. Calls for one workspace run
+in sequence. Changing the ordered inputs, ZIP index, effective image or
+run attempt starts a new workspace. The runner reclaims inactive tasks,
+discards workspaces after five idle minutes, and removes them on shutdown,
+timeout, cancellation or detection of a leftover process. A container also
+expires after one hour. Workspaces are temporary and do not survive worker
+restarts. The receipt reports `created`, `resumed` or `discarded`. To deliver a
+file, use the normal artifact and approval flow.
+
+## Inspect a ZIP in Bash
+
+With the default Docker image, set `workspace_zip` to the 1-based position
+of an archive in `artifact_ids`. For example, pass `1` for the first input.
+The sandbox expands that ZIP into a private directory and records a local
+Git commit before running the script there. The archive's directory
+structure is preserved. These commands can share one call.
+
+```bash
+git ls-files | head -40
+git grep -n -F 'display_name' -- '*.py' '*.md'
+git status --short
+```
+
+Use `"$HB_INPUT_2"` for a second input and `"$HB_OUTPUT_DIR"` for results
+when working inside the checkout. To keep an edit to tracked files, set
+`intermediate_filename` to `edit.patch` and run
+`git diff HEAD > "$HB_OUTPUT_DIR/edit.patch"` after testing it. Stage any
+new files first. To recover in a fresh workspace, supply the original
+archive and the saved patch, set `workspace_zip` to `1` again and run
+`git apply "$HB_INPUT_2"` to resume work.
+
+Setup shares the Bash deadline. Stored and deflated ZIPs can contain up to
+20,000 entries, 64 path components and 128 MiB of expanded data. The usual
+16 MiB combined input limit still applies. The sandbox rejects encrypted
+entries, special files, links, unsafe paths and existing Git metadata.
+On setup failure the script does not run. Omit `workspace_zip` to work
+directly with the staged files.
+
+## Reuse a verified change
+
+For a Bash or Python calculation, set `intermediate_filename` to `fix.patch`
+and write the file to `output/fix.patch`. Exit successfully after checking
+the change. The receipt includes an artifact ID. To test it again, pass the
+original archive and the patch ID in `artifact_ids`, extract the archive
+and run `git apply --check "$HB_INPUT_2"` from the source root.
+
+To deliver the checked file, call `save_text_artifact` with `name`, `format`
+and `source_artifact_id`. Omit `text`. The host accepts a private intermediate
+from a completed tool call in the current run attempt. It checks the stored
+bytes and decodes UTF-8 before presenting the full text for approval. The
+approved copy preserves the original line endings and byte order mark.
+Empty files, NUL bytes, invalid UTF-8 and text longer than 24,000 characters
+are rejected. Inline `text` remains available for writing a file directly.
+
+Docker returns up to 16,000 bytes of standard output and 6,000 bytes of
+standard error. For longer logs the receipt shows the beginning, the number
+of omitted bytes and the end. Narrow the command to the relevant lines to
+inspect the missing section.
+
 ## Docker sandbox networking
 
 Docker tasks use `bridge` networking by default for downloads and API requests.
@@ -33,8 +143,7 @@ keys.
 ### Development tools
 
 Rebuild the default image after upgrading. Its Bash runner includes Git,
-Node.js 24, npm, npx and pnpm. Clone, install and check a project in one
-call. The private home directory and working tree disappear after each call.
+Node.js 24, npm, npx and pnpm. Use a task workspace to clone, install and check a project across calls.
 Use `npm install --ignore-scripts` for untrusted projects. The work directory
 remains mounted with `noexec`. Invoke JavaScript through `node` and expect
 native add-ons and executable downloads to be restricted.
@@ -64,7 +173,7 @@ first, = Path("inputs").glob("1-*")
 print(first.name, first.stat().st_size)
 ```
 
-The receipt lists the staged filenames under `inputs`. A later call gets a
+The receipt lists the staged filenames under `inputs`. A later Python call gets a
 fresh working directory. To reuse a generated file, request its artifact
 ID and pass it on the next call.
 
@@ -83,9 +192,9 @@ The image includes Bash, curl, jq, ripgrep, file, SQLite, ZIP utilities and Popp
 {"packages":{"apt":["tree"],"pip":["six==1.17.0"]},"code":"import six; print(six.__version__)"}
 ```
 
-The Docker provider installs named Debian packages and PyPI wheels in a separate build before starting the task. Only the package names enter that build. Later calls in the same task automatically reuse its last successful package set, including after worker resume. An explicit set replaces the previous selection. A fresh task starts with the base image. Docker caches identical environments across tasks. A failed install returns `package_install_failed` with a diagnostic and skips task execution. Providers using a custom base image expose their own capabilities.
+The Docker provider installs named Debian packages and PyPI wheels in a separate build before starting the task. Only the package names enter that build. Later calls in the same task automatically reuse its last successful package set, including after worker resume. An explicit set replaces the previous selection. A fresh task starts with the base image. Docker caches identical environments across tasks. Concurrent requests on one runner share an in-progress image build for the same base image and package set. Cancelling one request leaves the build running for other callers. A failed install returns `package_install_failed` with a diagnostic and skips task execution. Providers using a custom base image expose their own capabilities.
 
-The Docker provider uses an already installed Python image with a read-only root filesystem, a bounded temporary working directory, and resource limits. It copies only files authorized for the current run. Inputs are available under `inputs/`, and generated files must be written under `output/`. Each call also gets a private 16 MiB memory-backed `/tmp` for scratch files. The mount blocks direct execution, set-user-ID and device nodes. The container and temporary files are removed at completion or cancellation. Pass `artifact_ids` again on each call and repeat any extraction. Group related checks in one script to reuse its working directory.
+The Docker provider uses an already installed Python image with a read-only root filesystem, a bounded temporary working directory, and resource limits. It copies only files authorized for the current run. Inputs are available under `inputs/`, and generated files must be written under `output/`. Each container also gets a private 16 MiB memory-backed `/tmp` for scratch files. The mount blocks direct execution, set-user-ID and device nodes. One-shot containers are removed at completion or cancellation. Pass `artifact_ids` again on each one-shot call. A retained task workspace keeps its selection and extracted files until it is discarded.
 
 ### Diagnose an unavailable Docker sandbox
 
@@ -114,6 +223,9 @@ Set the following optional properties on the runner when registering it.
 
 | Property | Behavior |
 | --- | --- |
+| `supportsTaskWorkspace` | With ZIP support, offer task-scoped Bash workspaces. Recheck the supplied task scope and never expose its identifiers to scripts. |
+| `workspaceSelection` | Return the selected artifact IDs and ZIP position for this active run attempt. The host revalidates the files before execution. |
+| `closeWorkspaces` | Release retained workspaces on plugin shutdown. |
 | `supportsDeveloperTools` | Advertise Git, Node.js, npm and pnpm in the Bash tool description when installed. |
 | `supportsPackages` | Omit or set to `false` to disable installation. Use `true` for apt and pip on all tools, or `"pip"` for Python wheels on Python tools only. |
 | `toolTimeoutMs.python` | Host deadline for Python calculations and file generation without packages. The default is 25,000 ms. |

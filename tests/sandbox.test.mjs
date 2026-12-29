@@ -21,6 +21,8 @@ const storageWithHistory = (completedResultsWithArgument = () => []) => ({
   provides: [persistenceServices.store, persistenceServices.artifacts],
   activate(host) {
     host.provide(persistenceServices.store, {
+      getRun: () => ({ attempt: 1 }),
+      canExecute: () => true,
       authorizedInputArtifacts: (id) => id === scope.runId ? [{ id: input, name: "values.csv", size: csv.length }] : [],
       tools: {
         completedResultsWithArgument,
@@ -95,6 +97,9 @@ esac
         assert.equal(tool.parameters.properties.network, undefined);
         assert.ok(tool.description.includes("fresh workspace"));
       }
+      const bash = offers.find(o => o.definition.name === "sandbox_bash");
+      assert.match(bash.definition.description, /HB_INPUT_1/);
+      assert.match(bash.definition.description, /TMPDIR/);
       const result = await scoped.execute(offers[0], { code: "pass", network: "host" }, scope);
       assert.equal(JSON.parse(result.content).exitCode, 0);
       const args = (await readFile(join(dir, "args"), "utf8")).split("\n");
@@ -295,6 +300,105 @@ test("sandbox tools run Bash with a scoped file and no desktop in explicit offli
   }, { ...scope, signal: AbortSignal.timeout(35_000) });
   assert.equal(JSON.parse(result.content).exitCode, 0);
   assert.equal(JSON.parse(result.content).stdout.trim(), "10");
+});
+
+test("ZIP workspaces are opt-in and select only a staged Bash input", async t => {
+  for (const enabled of [false, true]) {
+    const calls = [];
+    const tools = await provider(t, {
+      id: "archive-fixture", version: "1", provides: [sandboxRunnerService],
+      activate(host) {
+        host.provide(sandboxRunnerService, {
+          id: "archive-fixture", supportsBash: true, supportsZipWorkspace: enabled,
+          async run(request) {
+            calls.push(request);
+            return { status: "completed", exitCode: 0, stdout: "", stderr: "" };
+          },
+        });
+      },
+    });
+    for (const tool of tools.definitions()) {
+      const field = tool.parameters.properties.workspace_zip;
+      assert.equal(!!field, enabled && tool.name === "sandbox_bash");
+    }
+    const run = async (index, ids = [input], name = "sandbox_bash") => {
+      const params = { code: "git status", artifact_ids: ids, workspace_zip: index };
+      return JSON.parse((await tools.execute(name, params, { ...scope, signal: t.signal })).content);
+    };
+    for (const index of [0, -1, 2, 1.1, "1", null, true]) {
+      assert.equal((await run(index)).status, "invalid_workspace");
+    }
+    assert.equal((await run(1, [input], "sandbox_python")).status, "invalid_workspace");
+    assert.equal((await run(1, [])).status, "invalid_workspace");
+    assert.equal((await run(1, ["foreign"])).status, enabled ? "input_unavailable_or_too_large" : "invalid_workspace");
+    assert.equal(calls.length, 0);
+    assert.equal((await run(1)).status, enabled ? "completed" : "invalid_workspace");
+    assert.deepEqual(calls.map(c => c.workspaceZip), enabled ? [1] : []);
+  }
+});
+
+test("Docker Bash batches ZIP inspection, edits and tests against a fresh Git baseline", {
+  timeout: 120_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async () => {
+  const { dockerPythonRunner } = await import("../packages/sandbox/dist/docker.js");
+  const runner = await dockerPythonRunner({ cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none" });
+  const run = (code, inputs = [], output, workspaceZip) => runner.run(
+    { language: "bash", code, inputs, output, workspaceZip }, AbortSignal.timeout(35_000));
+  const pack = await run(`python3 - <<'PY'
+from zipfile import ZipFile
+with ZipFile("output/project.zip", "w") as archive:
+    archive.writestr("lib/data file.txt", "a sample value\\n")
+    archive.writestr("docs/usage.txt", "sample docs\\n")
+PY`, [], "project.zip");
+  assert.ok(pack.file);
+  const inputs = [{ name: "notes.txt", data: csv.toString("base64") }, { name: "project.zip", data: pack.file }];
+  const batch = await run(`set -eu
+    git grep -n sample -- lib docs
+    git ls-files
+    test -z "$(git status --porcelain)"
+    sed -i 's/value/record/' "lib/data file.txt"
+    grep -q 'sample record' "lib/data file.txt"
+    git diff --check
+    git diff > "$HB_OUTPUT_DIR/edit.patch"`, inputs, "edit.patch", 2);
+  assert.equal(batch.exitCode, 0, batch.stderr);
+  assert.match(batch.stdout, /docs\/usage.txt:1:sample docs/);
+  assert.match(batch.stdout, /lib\/data file.txt:1:a sample value/);
+  assert.match(Buffer.from(batch.file, "base64").toString(), /\+a sample record/);
+  const replay = await run(`set -eu
+    test -z "$(git status --porcelain)"
+    git apply --check "$HB_INPUT_2"
+    git apply "$HB_INPUT_2"
+    grep -q 'sample record' "lib/data file.txt"`,
+    [inputs[1], { name: "edit.patch", data: batch.file }], undefined, 1);
+  assert.equal(replay.exitCode, 0, replay.stderr);
+  const invalid = await run("echo ran", inputs, undefined, 1);
+  assert.notEqual(invalid.exitCode, 0);
+  assert.match(invalid.stderr, /ZIP/);
+  assert.equal(invalid.stdout, "");
+});
+
+test("Docker Bash can change directories and still use scoped inputs and outputs", {
+  timeout: 80_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const tools = await provider(t, dockerPythonSandboxPlugin({
+    cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none",
+  }));
+  const execute = parameters => tools.execute("sandbox_bash", parameters,
+    { ...scope, signal: AbortSignal.timeout(35_000) });
+  const result = await execute({
+    artifact_ids: [input, generated.id], intermediate_filename: "computed value.txt",
+    code: [
+      "set -eu",
+      'mkdir "$TMPDIR/project" && cd "$TMPDIR/project"',
+      'test "$HB_INPUT_2" = /work/inputs/2-batch.dat && test -s "$HB_INPUT_2"',
+      'test -z "${HB_INPUT_3-}"',
+      'cp "$HB_INPUT_1" "$HB_OUTPUT_DIR/computed value.txt"',
+    ].join("\n"),
+  });
+  assert.equal(result.artifact?.intermediate, true, result.content);
+  assert.deepEqual(Buffer.from(result.artifact.bytes), csv);
+  const clean = await execute({ code: 'test -z "${HB_INPUT_1-}${HB_INPUT_2-}" && test ! -e "$TMPDIR/project"' });
+  assert.equal(JSON.parse(clean.content).exitCode, 0, clean.content);
 });
 
 test("Docker scripts can stage code in private, non-executable /tmp storage", {
@@ -608,4 +712,253 @@ test("sandbox rejects invalid tool deadlines before accepting tasks", async t =>
       activate(host) { host.provide(sandboxRunnerService, { id: "invalid-timeout", toolTimeoutMs: { python } }); },
     }), /timeout/i);
   }
+});
+
+test("Docker keeps the conclusion of long commands and marks skipped output", {
+  timeout: 60_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const tools = await provider(t, dockerPythonSandboxPlugin({ network: "none", cli: process.env.HYPERBOT_DOCKER_COMMAND }));
+  const run = async code => JSON.parse((await tools.execute("sandbox_bash", { code },
+    { ...scope, signal: AbortSignal.timeout(28_000) })).content);
+  const output = await run("printf '%06000dEND' 0; printf '%03000dLAST' 0 >&2; exit 1");
+  assert.equal(output.exitCode, 1);
+  assert.equal(output.stdout, "0".repeat(6000) + "END");
+  assert.equal(output.stderr, "0".repeat(3000) + "LAST");
+  const long = await run("printf 'BEGIN%020000dEND' 0; printf 'ERROR%010000dLAST' 0 >&2");
+  assert.equal(long.exitCode, 0);
+  assert.match(long.stdout, /^BEGIN0+\n\[\.\.\. 4008 bytes omitted \.\.\.\]\n0+END$/);
+  assert.match(long.stderr, /^ERROR0+\n\[\.\.\. 4009 bytes omitted \.\.\.\]\n0+LAST$/);
+});
+
+test("concurrent package requests share only build work and respect independent cancellation", {
+  timeout: 15_000,
+}, async t => {
+  const { dockerPythonRunner } = await import("../packages/sandbox/dist/docker.js");
+  const { setTimeout: sleep } = await import("node:timers/promises");
+  const dir = await testDirectory(t, "sandbox-packages-");
+  const cli = join(dir, "docker");
+  const log = async () => (await readFile(join(dir, "calls"), "utf8")).trim().split("\n");
+  await writeFile(join(dir, "calls"), "");
+  await writeFile(cli, `#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$1" in
+  image)
+    if [ "$2" = tag ]; then exit 0; fi
+    case "$5" in
+      hyperbot-sandbox-deps:*) test -e "$5" ;;
+      *) echo base >> calls ;;
+    esac
+    echo sha256:${"b".repeat(64)} ;;
+  build)
+    cat > "$4.recipe"
+    echo build >> calls
+    while [ ! -f release ]; do sleep 0.02; done
+    if [ -e failed ]; then exit 1; fi
+    touch "$4" ;;
+  create) echo create >> calls ;;
+  start) cat >/dev/null; echo '{"status":"completed","stdout":"","stderr":"","exitCode":0}' ;;
+  rm) exit 0 ;;
+esac
+`, { mode: 0o700 });
+  const runner = await dockerPythonRunner({ cli, network: "none" });
+  const run = (pip, signal = t.signal) => runner.run({ packages: { apt: [], pip }, code: "pass", inputs: [] }, signal);
+  const a = new AbortController();
+  const first = run(["six", "attrs", "six"], a.signal);
+  const second = run(["attrs", "six"]);
+  const third = run(["attrs"]);
+  try {
+    while ((await log()).filter(x => x === "base").length < 3 || (await log()).filter(x => x === "build").length < 2) {
+      await sleep(20, undefined, { signal: t.signal });
+    }
+    a.abort();
+    await assert.rejects(first, { name: "AbortError" });
+  } finally { await writeFile(join(dir, "release"), ""); }
+  for (const result of await Promise.all([second, third])) assert.equal(result.exitCode, 0);
+  assert.equal((await run(["six", "attrs"])).exitCode, 0);
+  assert.equal((await log()).filter(x => x === "build").length, 2);
+  assert.equal((await log()).filter(x => x === "create").length, 3);
+  await writeFile(join(dir, "failed"), "");
+  assert.equal((await run(["pillow"])).status, "package_install_failed");
+  await (await import("node:fs/promises")).unlink(join(dir, "failed"));
+  assert.equal((await run(["pillow"])).exitCode, 0);
+  assert.equal((await log()).filter(x => x === "build").length, 4);
+});
+
+test("task Bash reuses one checkout and local install while isolating inputs, outputs and subsequent tasks", {
+  timeout: 175_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const { dockerPythonRunner } = await import("../packages/sandbox/dist/docker.js");
+  const runner = await dockerPythonRunner({ cli: process.env.HYPERBOT_DOCKER_COMMAND, network: "none" });
+  t.after(() => runner.closeWorkspaces());
+  const pack = await runner.run({ language: "bash", inputs: [], output: "project.zip", code: `python3 - <<'PY'
+from zipfile import ZipFile
+with ZipFile("output/project.zip", "w") as archive:
+    archive.writestr("lib.txt", "original")
+    archive.writestr("package.json", "{}")
+    archive.writestr("dep/package.json", '{"name":"example","version":"1.0.0"}')
+    archive.writestr("dep/index.js", "module.exports = 42")
+PY` }, t.signal);
+  assert.ok(pack.file);
+  const run = (code, runId = "one", id = "archive", signal = t.signal) => runner.run({
+    language: "bash", workspaceZip: 1, inputs: [{ name: "source.zip", data: pack.file }],
+    taskWorkspace: { runId, attempt: 1, artifactIds: [id], active: () => true }, code: "set -eu\n" + code, output: "draft.txt",
+  }, signal);
+  const first = await run(`
+    test "$HB_WORKSPACE" = created
+    export PREVIOUS_CALL=1
+    npm install --offline --ignore-scripts ./dep
+    echo edited > lib.txt
+    echo first > "$HB_OUTPUT_DIR/draft.txt"
+    echo saved > "$HOME/marker"
+    echo damaged > "$HB_INPUT_1"`);
+  assert.equal(first.exitCode, 0, first.stderr);
+  assert.equal(first.workspace, "created");
+  assert.ok(first.file);
+  const second = await run(`
+    test "$HB_WORKSPACE" = resumed
+    test -z "\${PREVIOUS_CALL-}"
+    test -f "$HOME/marker"
+    test ! -f "$HB_OUTPUT_DIR/draft.txt"
+    unzip -tq "$HB_INPUT_1"
+    node -e "if (require('example') !== 42) process.exit(1)"
+    git diff -- lib.txt | grep -q '^+edited'
+    rm -rf "$HB_OUTPUT_DIR"
+    ln -s "$HOME" "$HB_OUTPUT_DIR"`);
+  assert.equal(second.exitCode, 0, second.stderr);
+  assert.equal(second.workspace, "resumed");
+  assert.equal(second.file, undefined);
+  const third = await run('test ! -L "$HB_OUTPUT_DIR" && test -f "$HOME/marker" && echo new > "$HB_OUTPUT_DIR/draft.txt"');
+  assert.equal(Buffer.from(third.file, "base64").toString(), "new\n");
+  const clean = 'test ! -e node_modules && test ! -e "$HOME/marker" && grep -q original lib.txt';
+  const reset = await run(clean, "one", "replacement");
+  assert.equal(reset.exitCode, 0, reset.stderr);
+  assert.equal(reset.workspace, "created");
+  const stop = new AbortController();
+  const running = run("sleep 60", "one", "replacement", stop.signal);
+  setTimeout(() => stop.abort(), 1500).unref();
+  await assert.rejects(running, { name: "AbortError" });
+  const fresh = await run(clean, "two");
+  assert.equal(fresh.exitCode, 0, fresh.stderr);
+  assert.equal(fresh.workspace, "created");
+  const background = await run("sleep 40 &", "two");
+  assert.equal(background.workspace, "discarded");
+});
+
+test("the task workspace has a bounded lifetime and can never be joined across tasks", async t => {
+  const { Workspaces } = await import("../packages/sandbox/dist/workspaces.js");
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  const removed = [];
+  const pool = new Workspaces(async name => { removed.push(name); });
+  let active = true;
+  const use = (runId, key = "a", fn = async () => ({ status: "completed", workspace: "created" })) =>
+    pool.execute({ runId, artifactIds: [], active: () => active }, key, t.signal, fn);
+  assert.equal((await use("one")).workspace, "created");
+  assert.equal((await use("two")).workspace, "created");
+  assert.equal((await use("one")).workspace, "resumed");
+  assert.equal((await use("one", "b")).workspace, "created");
+  assert.equal(removed.length, 1);
+  const gate = Promise.withResolvers();
+  const running = use("two", "a", () => gate.promise);
+  const queued = use("two");
+  gate.resolve({ status: "timed_out" });
+  assert.equal((await running).workspace, "discarded");
+  assert.equal((await queued).workspace, "created");
+  assert.equal(removed.length, 2);
+  t.mock.timers.tick(305_000);
+  assert.equal(removed.length, 4);
+  assert.equal((await use("one")).workspace, "created");
+  active = false;
+  t.mock.timers.tick(5_000);
+  await assert.rejects(use("one"), /Inactive/);
+  assert.equal(new Set(removed).size, 5);
+  active = true;
+  await use("one");
+  await pool.close();
+  assert.equal(removed.length, 6);
+  await assert.rejects(use("one"), /Inactive/);
+});
+
+test("task Bash rechecks authorization on each call and never accepts a caller's workspace ID", async t => {
+  const calls = [];
+  const tools = await provider(t, {
+    id: "task-bash-fixture", version: "1", provides: [sandboxRunnerService],
+    activate(host) {
+      host.provide(sandboxRunnerService, {
+        id: "fixture", supportsBash: true, supportsZipWorkspace: true, supportsTaskWorkspace: true,
+        async run(request) {
+          calls.push(request.taskWorkspace);
+          return { status: "completed", exitCode: 0, stdout: "", stderr: "" };
+        },
+      });
+    },
+  });
+  const run = async (name, workspace, ids, runId = "run") => JSON.parse((await tools.execute(name,
+    { code: "true", workspace, artifact_ids: ids }, { runId, signal: t.signal })).content);
+  assert.equal((await run("sandbox_python", "task", [])).status, "invalid_workspace");
+  assert.equal((await run("sandbox_bash", "some-other-id", [])).status, "invalid_workspace");
+  assert.equal((await run("sandbox_bash", "task", [input])).status, "completed");
+  assert.equal((await run("sandbox_bash", "task", [input], "other")).status, "input_unavailable_or_too_large");
+  assert.equal((await run("sandbox_bash", "task", ["unknown"])).status, "input_unavailable_or_too_large");
+  assert.equal((await run("sandbox_bash", "fresh", [])).status, "completed");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].artifactIds, [input]);
+  assert.equal(calls[0].runId, "run");
+  assert.equal(calls[1], undefined);
+  const zipped = { code: "true", workspace_zip: 1, artifact_ids: [input] };
+  await tools.execute("sandbox_bash", zipped, { ...scope, signal: t.signal });
+  await tools.execute("sandbox_bash", { ...zipped, workspace: "fresh" }, { ...scope, signal: t.signal });
+  assert.equal(calls[2].attempt, 1);
+  assert.equal(calls[3], undefined);
+});
+
+test("the built-in Bash profile resumes omitted inputs only after authorizing them again", async t => {
+  let allowed = true, attempt = 1;
+  const calls = [];
+  const host = await activatePlugins([{
+    ...storage,
+    activate(host) {
+      host.provide(persistenceServices.store, {
+        getRun: () => ({ attempt }), canExecute: () => true,
+        authorizedInputArtifacts: () => allowed ? [{ id: input, name: "items.zip", size: csv.length }] : [],
+        tools: { artifacts: () => [], readContent: () => csv },
+      });
+      host.provide(persistenceServices.artifacts, {});
+    },
+  }, {
+    id: "workspace-selection", version: "1", provides: [sandboxRunnerService],
+    activate(host) {
+      host.provide(sandboxRunnerService, {
+        id: "fixture", supportsBash: true, supportsZipWorkspace: true, supportsTaskWorkspace: true,
+        workspaceSelection: (id, number) => id === scope.runId && number === 1
+          ? { artifactIds: [input], workspaceZip: 1 } : undefined,
+        async run(request) {
+          calls.push(request);
+          return { status: "completed", exitCode: 0, stdout: "", stderr: "", workspace: "resumed" };
+        },
+      });
+    },
+  }, sandboxToolsPlugin({ taskBash: true })]);
+  t.after(() => host.close());
+  const tools = host.collect(toolServices.registered)[0].value;
+  const run = async (params = {}) => JSON.parse((await tools.execute("sandbox_bash",
+    { code: "true", ...params }, { ...scope, signal: t.signal })).content);
+  assert.equal((await run()).status, "completed");
+  assert.equal(calls[0].workspaceZip, 1);
+  assert.deepEqual(calls[0].taskWorkspace.artifactIds, [input]);
+  assert.equal(calls[0].inputs[0].data, csv.toString("base64"));
+  allowed = false;
+  assert.equal((await run()).status, "input_unavailable_or_too_large");
+  assert.equal(calls.length, 1);
+  await run({ artifact_ids: [] });
+  assert.equal(calls[1].workspaceZip, undefined);
+  assert.deepEqual(calls[1].inputs, []);
+  await run({ workspace: "fresh" });
+  assert.equal(calls[2].taskWorkspace, undefined);
+  assert.deepEqual(calls[2].inputs, []);
+  attempt++;
+  assert.equal(calls[0].taskWorkspace.active(), false);
+  await run();
+  assert.equal(calls[3].taskWorkspace.attempt, 2);
+  assert.deepEqual(calls[3].inputs, []);
 });

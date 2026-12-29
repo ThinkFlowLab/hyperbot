@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { SandboxRequest, SandboxResult, SandboxRunner } from "./index.js";
+import { Workspaces } from "./workspaces.js";
 import { outputLimit } from "./output.js";
 import { parsePackages, type SandboxPackages } from "./packages.js";
 
@@ -43,6 +44,38 @@ export async function hasDefaultSandboxImage(cli = "docker"): Promise<boolean> {
   return installedImage(cli, defaultSandboxImage).then(() => true, () => false);
 }
 
+// A runner owns its CLI, mirror and in-flight builds. Only the normalized
+// recipe can be shared. Task input and execution never enter this map.
+function packageImages(cli: string, mirror: string) {
+  interface Build { controller: AbortController; image: Promise<string>; users: number }
+  const pending = new Map<string, Build>();
+  return async (base: string, packages: SandboxPackages, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const key = JSON.stringify([base, packages.apt, packages.pip]);
+    let build = pending.get(key);
+    if (!build) {
+      const controller = new AbortController();
+      const image = imageWithPackages(cli, base, packages, controller.signal, mirror);
+      build = { controller, image, users: 0 };
+      pending.set(key, build);
+    }
+    const current = build;
+    current.users++;
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const cancel = () => reject(signal.reason);
+        signal.addEventListener("abort", cancel, { once: true });
+        current.image.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+      });
+    } finally {
+      if (--current.users === 0) {
+        pending.delete(key);
+        current.controller.abort();
+      }
+    }
+  };
+}
+
 // Build only from validated package names. No task code, attachments, or host files enter the build context.
 async function imageWithPackages(cli: string, base: string, packages: SandboxPackages, signal: AbortSignal, mirror: string) {
   const baseTag = `hyperbot-sandbox-base:${base.slice(7)}`;
@@ -78,6 +111,11 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
   if (network !== "none" && network !== "bridge") throw new Error("HYPERBOT_SANDBOX_NETWORK must be none or bridge");
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,254}$/.test(image)) throw new Error("Specify an installed Python sandbox image");
   const launcher = await readFile(new URL("../runner/python.py", import.meta.url), "utf8");
+  const prepareImage = packageImages(cli, packageMirror);
+  const remove = async (name: string) => {
+    await exec(cli, ["rm", "-f", name], { timeout: 10_000, maxBuffer: 4096 }).catch(() => undefined);
+  };
+  const workspaces = new Workspaces(remove);
   const runnerId = network === "bridge" ? "docker-python-bridge" : "docker-python";
   return {
     id: packageMirror === "cn" ? runnerId + "-cn" : runnerId,
@@ -85,21 +123,25 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
     ephemeralWorkspace: true, supportsNetwork: network === "bridge",
     supportsBash: true,
     supportsDeveloperTools: image === defaultSandboxImage,
+    bashPathVariables: image === defaultSandboxImage,
+    supportsZipWorkspace: image === defaultSandboxImage,
+    supportsTaskWorkspace: image === defaultSandboxImage,
+    closeWorkspaces: () => workspaces.close(),
+    workspaceSelection: (runId, attempt) => workspaces.selection(runId, attempt),
     supportsPackages: image === defaultSandboxImage,
     async run(request, signal) {
-      const name = `hyperbot-sandbox-${randomUUID()}`;
       const inspecting = performance.now();
       let imageId = await installedImage(cli, image, signal).catch(error => {
         signal.throwIfAborted();
         if (error instanceof DockerFailure) throw error;
         throw commandFailure("inspect", inspecting, error);
       });
-      const { packages, ...task } = request;
+      const { packages, taskWorkspace, ...task } = request;
       if (packages !== undefined) {
         const validated = parsePackages(packages);
         if (!validated || image !== defaultSandboxImage) throw new Error("Unsupported sandbox package request");
         if (validated.apt.length || validated.pip.length) {
-          try { imageId = await imageWithPackages(cli, imageId, validated, signal, packageMirror); }
+          try { imageId = await prepareImage(imageId, validated, signal); }
           catch (error) {
             signal.throwIfAborted();
             const failure = error as { stderr?: string; killed?: boolean };
@@ -112,35 +154,60 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
       }
       const development = task.language === "bash" && image === defaultSandboxImage;
       const memory = development ? "1024m" : "160m";
-      const started = performance.now();
-      try {
+      const args = ["-I", "-c", launcher, network, ...(development ? ["developer", packageMirror] : [])];
+      const create = async (name: string, keep: boolean) => {
+        const started = performance.now();
         await exec(cli, [
-          "create", "-i", "--name", name, "--pull=never", `--network=${network}`, "--read-only",
+          "create", ...(keep ? ["--rm"] : ["-i"]), "--name", name, "--pull=never", `--network=${network}`, "--read-only",
           "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777",
           "--tmpfs", `/work:rw,nosuid,nodev,noexec,size=${development ? "512m" : "32m"},mode=1777`, `--memory=${memory}`,
           `--memory-swap=${memory}`, "--cpus=1", development ? "--pids-limit=64" : "--pids-limit=24", "--cap-drop=ALL",
           "--security-opt=no-new-privileges", "--user=10001:10001", "--workdir=/work",
-          "--entrypoint=python3", imageId, "-I", "-c", launcher, network, ...(development ? ["developer", packageMirror] : []),
-        ], { timeout: image === defaultSandboxImage ? 20_000 : 8000, maxBuffer: 2048 }).catch(error => {
+          "--entrypoint=python3", imageId, ...(keep ? ["-I", "-c", "import time; time.sleep(3600)"] : args),
+        ], { timeout: image === defaultSandboxImage ? 20_000 : 8000, maxBuffer: 2048, signal }).catch(error => {
           throw commandFailure("create", started, error);
         });
         signal.throwIfAborted();
-        return await runContainer(cli, name, task, signal, development ? 100_000 : 24_000);
+      };
+      if (taskWorkspace) {
+        if (!development) throw new Error("Task workspace requires Docker Bash");
+        const fingerprint = createHash("sha256").update(JSON.stringify([
+          imageId, taskWorkspace.attempt, taskWorkspace.artifactIds, task.inputs, task.workspaceZip,
+        ])).digest("hex");
+        return workspaces.execute(taskWorkspace, fingerprint, signal, async (name, resume) => {
+          if (!resume) {
+            await create(name, true);
+            await exec(cli, ["start", name], { timeout: 10_000, signal });
+          }
+          const result = await runContainer(cli, ["exec", "-i", name, "python3", ...args,
+            resume ? "resumed" : "created"], task, signal, 100_000);
+          // Keep the filesystem only. Do not retain background processes.
+          const check = "import os; print(sorted(int(p) for p in os.listdir('/proc') if p.isdigit() and int(p) != os.getpid()))";
+          const { stdout } = await exec(cli, ["exec", name, "python3", "-I", "-c", check],
+            { timeout: 5000, signal, maxBuffer: 1024 });
+          if (stdout.trim() !== "[1]") delete result.workspace;
+          return result;
+        });
+      }
+      const name = `hyperbot-sandbox-${randomUUID()}`;
+      try {
+        await create(name, false);
+        return await runContainer(cli, ["start", "-a", "-i", name], task, signal, development ? 100_000 : 24_000);
       } finally {
-        await exec(cli, ["rm", "-f", name], { timeout: 10_000, maxBuffer: 4096 }).catch(() => undefined);
+        await remove(name);
       }
     },
   };
 }
 
-function runContainer(cli: string, name: string, input: SandboxRequest, signal: AbortSignal, timeout: number): Promise<SandboxResult> {
+function runContainer(cli: string, args: string[], input: SandboxRequest, signal: AbortSignal, timeout: number): Promise<SandboxResult> {
   // Base64 expansion plus JSON-escaped stdout and stderr. The decoded artifact is validated by the plugin.
   const limit = outputLimit(input.output);
-  const maxReceipt = 4 * Math.ceil(limit / 3) + 48_000;
+  const maxReceipt = 4 * Math.ceil(limit / 3) + 6 * (16_000 + 6_000) + 2048;
   const started = performance.now();
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
   return new Promise((resolve, reject) => {
-    const child = spawn(cli, ["start", "-a", "-i", name], { signal: deadline, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(cli, args, { signal: deadline, stdio: ["pipe", "pipe", "ignore"] });
     const output: Buffer[] = [];
     let bytes = 0;
     child.stdout.on("data", (chunk: Buffer) => {

@@ -18,7 +18,7 @@ import { steeringRevision, type AgentStatePort } from "./agent-state.js";
 import type { ClaimedRun, NativeAgentSnapshot, RuntimeStore } from "@hyperbot/persistence";
 import type { SavedArtifact, ToolCallRecord, ToolPause } from "@hyperbot/persistence/tool-store";
 import { ArtifactOutOfScope, AttachmentTools, HandoffTools, hostedAttachmentToolName } from "./task-materials.js";
-import { invocationDefinition, sameToolContract, type ToolOffer, type ToolRegistry } from "./tools.js";
+import { LocalTextTools, invocationDefinition, sameToolContract, type ToolOffer, type ToolRegistry } from "./tools.js";
 import { validComputerFrame } from "@hyperbot/computer-protocol";
 import { imageMediaType, isSvgArtifact } from "@hyperbot/persistence/artifact-media";
 import { WaitingForComputer, type DesktopToolProvider } from "./computer-tools.js";
@@ -585,6 +585,12 @@ export class Queue {
         && this.store.access.isHuman(scope.userId) && call.parameters.timeZone === undefined) {
         const timeZone = this.store.timeZone(scope.userId, scope.appId, scope.botId) ?? "UTC";
         call = { ...call, parameters: { ...call.parameters, timeZone } };
+      }
+      if (call.name === "save_text_artifact" && offer?.provider instanceof LocalTextTools) {
+        const parameters = this.registry.valid(offer, call.parameters) && offer.provider.prepareText(call.parameters,
+          (id, maxBytes) => this.store.tools.readIntermediate(this.artifacts, run.id, id, maxBytes));
+        if (!parameters) return { ...call, definition: undefined, preflightDenied: true };
+        call = { ...call, parameters };
       }
       if (call.name === "computer_browser_fill_secret" && offer && offer.provider === this.desktopTools) {
         const parameters = scope && this.registry.valid(offer, call.parameters)

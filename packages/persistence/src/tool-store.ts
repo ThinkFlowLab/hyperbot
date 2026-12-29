@@ -249,6 +249,15 @@ export class ToolStore {
     }
   }
 
+  readIntermediate(storage: ArtifactStore, runId: string, id: string, maxBytes: number): Uint8Array | undefined {
+    const file = this.db.get<{ id: string; size: number }>(`
+      SELECT a.id, a.size FROM artifacts a JOIN runs r ON r.id = a.run_id
+      JOIN tool_calls c ON c.id = a.id AND c.run_id = r.id AND c.attempt = r.execution_attempt
+      WHERE a.run_id = ? AND a.id = ? AND a.intermediate = 1 AND c.status = 'complete' AND a.size <= ?
+    `, runId, id, maxBytes);
+    return file && this.readContent(storage, file);
+  }
+
   publishArtifact(id: string): boolean {
     return this.db.prepare("UPDATE artifacts SET published = 1 WHERE id = ? AND published = 0 AND intermediate = 0").run(id).changes === 1;
   }

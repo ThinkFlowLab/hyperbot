@@ -365,3 +365,86 @@ test("the SDK can read a later source's final correction in one native attachmen
   assert.equal(reads, 1);
   assert.deepEqual(events.sort(), ["/page", "/update"]);
 });
+
+test("GAIA SDK delivers sandbox Bash drafts exactly after approval and keeps them private across runs", {
+  timeout: 150_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const name = "fix.patch", format = "text";
+  const text = "--- a/code.py\n+++ b/code.py\n@@ -1 +1 @@\n-print(42)\n+print('✓')\n";
+  let id, replay = false;
+  const { client } = await nativeSystem(t, ({ replies }) => {
+    const invoke = (tool, args) => {
+      const next = call(tool, args);
+      next.tool_calls[0].id = "draft-" + replies.length;
+      return next;
+    };
+    if (!replay && !replies.length) return invoke("sandbox_bash", {
+      code: "cat > output/fix.patch <<'PATCH'\n" + text + "PATCH", intermediate_filename: name,
+    });
+    if (!replay && replies.length === 1) {
+      id = replies[0].content.match(/Artifact ID: ([a-f0-9-]+)/)?.[1];
+      assert.ok(id);
+      return invoke("sandbox_bash", { artifact_ids: [id], code: "git apply --stat inputs/1-fix.patch" });
+    }
+    if (!replay && replies.length === 2) assert.match(replies[1].content, /1 insertion/);
+    if (replies.length === (replay ? 0 : 2)) return invoke("save_text_artifact", { name, format, source_artifact_id: id });
+    return answer("Done.");
+  });
+  const bot = await client.createBot("Editor", "Deliver the tested patch.", { enabledTools: ["save_text_artifact"] });
+  for (const decision of ["deny", "approve"]) {
+    const task = await client.createRun(bot.id, "Prepare a diff.", randomUUID());
+    const signal = AbortSignal.timeout(60_000);
+    for (;;) {
+      const current = await client.getRun(task.id, signal);
+      if (current.state === "waiting_user") break;
+      assert(["queued", "running"].includes(current.state), current.error ?? current.state);
+      await sleep(100, undefined, { signal });
+    }
+    const [approval] = await client.listActions(task.id);
+    assert.equal(approval.toolName, "save_text_artifact");
+    assert.deepEqual(approval.parameters, { name, format, text });
+    assert.deepEqual(await client.listArtifacts(task.id), []);
+    await client.resolveAction(approval.id, { decision });
+    await finish(client, task);
+    const files = await client.listArtifacts(task.id);
+    assert.deepEqual(files.map(f => f.name), decision === "deny" ? [] : [name]);
+    if (decision === "approve") assert.equal(await (await client.downloadArtifact(files[0].id)).text(), text);
+  }
+  replay = true;
+  const task = await client.createRun(bot.id, "Reuse a previous private draft.", randomUUID());
+  await finish(client, task);
+  assert.deepEqual(await client.listActions(task.id), []);
+  assert.deepEqual(await client.listArtifacts(task.id), []);
+});
+
+test("GAIA SDK task Bash retains a local module only for the current run", {
+  timeout: 120_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const { client } = await nativeSystem(t, ({ replies, tools }) => {
+    const bash = tools.find(tool => tool.function.name === "sandbox_bash");
+    assert.ok(bash.function.parameters.properties.workspace.enum.includes("task"));
+    if (replies.length === 2) {
+      const receipt = JSON.parse(replies[1].content);
+      return answer(receipt.workspace === "resumed" && receipt.stdout.trim() === "42" ? "Verified" : "Lost");
+    }
+    const setup = "test ! -e local.js && echo 'module.exports = 42' > local.js";
+    if (replies.length) {
+      const receipt = JSON.parse(replies[0].content);
+      assert.equal(receipt.workspace, "created");
+      assert.equal(receipt.exitCode, 0);
+    }
+    const request = call("sandbox_bash", {
+      code: replies.length ? 'node -p "require(\'./local.js\')"' : setup,
+    });
+    request.tool_calls[0].id = "workspace-" + replies.length;
+    return request;
+  });
+  const bot = await client.createBot("Runner", "Test the local module.");
+  for (let i = 0; i < 2; i++) {
+    const task = await client.createRun(bot.id, "Verify a new local module.", randomUUID());
+    const run = await client.waitForRun(task.id, undefined, AbortSignal.timeout(50_000));
+    assert.equal(run.state, "succeeded", run.error);
+    assert.equal(run.output, "Verified");
+    assert.deepEqual(await client.listArtifacts(task.id), []);
+  }
+});

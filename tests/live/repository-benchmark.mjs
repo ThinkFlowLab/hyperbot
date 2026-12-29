@@ -34,8 +34,8 @@ test("investigate and repair real repository issues in two turns", { timeout: 7_
       "## Repository repairs · first pass", "",
       "Resolved " + report.passed + "/8 · Over four hours " + report.hardest + "/3 · Reached repair " + report.inspected + "/8",
       "Model admissions " + report.calls + " · Turns " + report.turns + " · Incomplete usage " + report.usageGaps, "",
-      "| Issue | Result | Investigation calls | Repair calls | Sandbox calls |", "| --- | --- | ---: | ---: | ---: |",
-      ...cases.map(r => [r.id, r.outcome, r.inspectionCalls, r.calls - r.inspectionCalls, r.sandboxCalls].join(" | ")), "",
+      "| Issue | Result | Investigation calls | Repair calls | Sandbox calls | Private drafts |", "| --- | --- | ---: | ---: | ---: | ---: |",
+      ...cases.map(r => [r.id, r.outcome, r.inspectionCalls, r.calls - r.inspectionCalls, r.sandboxCalls, r.drafts].join(" | ")), "",
     ].join("\n"));
   }
   assert.equal(cases.length, 8);

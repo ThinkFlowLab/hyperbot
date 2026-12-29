@@ -41,11 +41,16 @@ export async function executionClient(t, model, { repositories = false } = {}) {
   const db = new DatabaseSync(join(directory, "state.sqlite"), { readOnly: true });
   t.after(() => db.close());
   const evidence = db.prepare(`
-    SELECT count(*) AS calls, count(*) FILTER (WHERE
-      CASE WHEN json_valid(content) THEN json_extract(content, '$.exitCode') = 0 END) AS successful,
+    SELECT count(*) AS calls, count(*) FILTER (WHERE content LIKE 'Artifact ID: %') AS drafts,
       count(*) FILTER (WHERE
-      CASE WHEN json_valid(content) THEN json_extract(content, '$.exitCode') <> 0 END) AS errors
-    FROM tool_calls WHERE run_id = ? AND name IN ('sandbox_python', 'sandbox_bash')
+      CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.exitCode') = 0 END) AS successful,
+      count(*) FILTER (WHERE
+      CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.exitCode') <> 0 END) AS errors
+    FROM (
+      SELECT content, CASE WHEN content LIKE 'Artifact ID: %' THEN substr(content, instr(content, char(10)) + 1)
+        ELSE content END AS receipt
+      FROM tool_calls WHERE run_id = ? AND name IN ('sandbox_python', 'sandbox_bash')
+    )
   `);
   return { client: new HyperbotClient(api.address, tokens.api), evidence, repositories };
 }
@@ -101,6 +106,7 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
     const counts = evidence.get(id);
     metrics.sandboxCalls += counts.calls;
     metrics.nonzeroExits += counts.errors;
+    metrics.drafts += counts.drafts;
     metrics.calls += usage.totals.calls;
     if (turn.inspect) metrics.inspectionCalls = usage.totals.calls;
     if (usage.totals.unknownCalls || usage.totals.unreportedCalls) metrics.usageGap = true;
@@ -110,7 +116,7 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
 export async function attempt(stack, item, signal) {
   const { client } = stack;
   const start = Date.now();
-  const metrics = { id: item.id, category: item.category, calls: 0, usageGap: false, turns: 0, sandboxCalls: 0, nonzeroExits: 0 };
+  const metrics = { id: item.id, category: item.category, calls: 0, usageGap: false, turns: 0, sandboxCalls: 0, nonzeroExits: 0, drafts: 0 };
   try {
     const instructions = stack.repositories
       ? "No preamble. Use the sandbox to investigate, verify your patch and deliver requested files through approval. "
