@@ -190,6 +190,46 @@ isolation, the command fails without running outside the sandbox.
 
 The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` and points `HOME` and `TMPDIR` at the private workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
 
+### Continue a private project
+
+By default, each run gets a private scratch directory. To keep local edits
+across messages, set `HYPERBOT_LOCAL_WORKSPACE_SCOPE=conversation` on the API
+host and leave `HYPERBOT_LOCAL_WORKSPACE` unset. Start the server with the
+bundled local tools enabled. In a private chat, ask the Bot to create and test a
+small project. In a follow-up, ask it to change one function and rerun the tests.
+
+The host keys each directory by application, user, Bot and conversation. Group
+messages, automations and externally hosted runs still get per-run scratch.
+Starting another conversation gives you a clean directory. The private
+directory includes local Git configuration and dependencies. Treat previous
+files as untrusted. Scratch lives on one host and is removed on normal plugin
+shutdown. Export work you want to keep before restarting the host.
+The older `HYPERBOT_LOCAL_WORKSPACE` option supplies one shared directory and
+cannot be combined with conversation mode.
+
+- The first completed local command in a run reports a sample of available and
+  missing system commands in `environment`. The plugin checks the isolated
+  system path once and caches the result until shutdown. This inventory does
+  not include project-specific environments. The `workspace` result indicates
+  whether scratch was created, resumed or explicitly configured.
+- Private chats with managed scratch include `local_apply_patch` in both
+  modes. This tool is omitted for manually configured shared roots. Supply
+  a unified Git diff with `a/` and `b/` paths or a
+  `*** Begin Patch` block ending with `*** End Patch`. For blocks, use one
+  Add, Update or Delete File operation per relative path. The DSH matcher
+  handles up to 24 text files with at most 160 KB of source per file and
+  1 MB of generated diff. Use Git diffs for renames. Both formats accept
+  up to 32,000 characters in `patch` and require Git. The tool sends the
+  diff on stdin to Git in the same scratch directory as `local_bash`. Check
+  the exit code and run tests before requesting delivery. Export still
+  requires approval.
+- Local shell commands and retained Docker tasks disable ordinary Python
+  bytecode writes to prevent stale imports after rapid edits. Python may
+  still read bytecode already included with a project.
+- Docker workspaces stay separate and task-scoped. The Docker work directory
+  belongs to the container user so Git can run directly at its root without
+  changing Git's ownership checks.
+
 ## Reading attached files
 
 For Docker tools, pass `artifact_ids` when selecting files or on each

@@ -1,4 +1,15 @@
-import { existsSync } from "node:fs";
+import { existsSync, readlinkSync, realpathSync } from "node:fs";
+
+// Debian's awk link crosses /etc, which is deliberately outside the sandbox.
+// Recreate only that link to a binary already visible under /usr/bin.
+function awkLink(): string[] {
+  try {
+    const link = readlinkSync("/usr/bin/awk");
+    const target = realpathSync("/usr/bin/awk");
+    if (link === "/etc/alternatives/awk" && target.startsWith("/usr/bin/")) return ["--symlink", target, link];
+  } catch { /* awk may be a regular file or absent. */ }
+  return [];
+}
 
 // DSH selects and probes the OS runner. Its standard write fence intentionally
 // permits host reads. Model commands also need private reads and no network.
@@ -17,7 +28,7 @@ export function privateShell(argv: string[], root: string, writable: boolean): s
     const system = ["/bin", "/usr/bin", "/usr/lib", "/usr/lib64", "/lib", "/lib64"]
       .filter(path => existsSync(path)).flatMap(path => ["--ro-bind", path, path]);
     return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--dev", "/dev",
-      ...system, writable ? "--bind" : "--ro-bind", root, root, "--chdir", root,
+      ...system, ...awkLink(), writable ? "--bind" : "--ro-bind", root, root, "--chdir", root,
       ...argv.slice(argv.indexOf("--"))];
   }
   throw new Error("Private local_bash requires macOS Seatbelt or Linux bubblewrap.");

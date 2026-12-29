@@ -1,10 +1,12 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, rmSync } from "node:fs";
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import type { ArtifactMediaType, ToolDefinition } from "@hyperbot/contracts";
-import { maxDownloadedArtifactBytes, toolServices, type ScopedToolProvider, type ToolResult } from "@hyperbot/core";
+import { maxDownloadedArtifactBytes, toolServices, type ScopedToolProvider, type ToolResult, type ToolScope } from "@hyperbot/core";
 import { imageMediaType, isSvgArtifact } from "@hyperbot/persistence/artifact-media";
 import { type HyperbotPlugin } from "@hyperbot/runtime";
+import { applyLocalPatch } from "./local-patch.js";
 import { defaultLocalWorkspace, runLocalBash, type LocalBashMode } from "./local.js";
+import { inspectLocalEnvironment } from "./local-environment.js";
 
 const modes = new Set<LocalBashMode>(["read-only", "workspace-write"]);
 
@@ -21,13 +23,16 @@ const scratchHint = " Files written in this workspace are scratch files: they ar
   + " file tool confirms it. If no export tool is available or the export fails, say that the downloadable file"
   + " was not delivered.";
 
+const shellDescription = (lifetime: string) =>
+  "Run offline Bash in an isolated workspace. Files persist across calls " + lifetime + ". Prefer sandbox_bash when available."
+  + " The first result lists system commands. Reuse that inventory and batch related checks. Each call starts a new shell."
+  + scratchHint + " " + networkHint;
+
 const localBash = {
   name: "local_bash",
   version: "1",
   effect: "read",
-  description:
-    "Run offline Bash in an isolated workspace. Files persist across calls within this run. Prefer sandbox_bash when available."
-    + scratchHint + " " + networkHint,
+  description: shellDescription("within this run"),
   parameters: {
     type: "object",
     additionalProperties: false,
@@ -41,6 +46,18 @@ const localBash = {
           "File-effect mode. workspace-write (default) confines writes to the workspace. read-only denies host writes.",
       },
     },
+  },
+} satisfies ToolDefinition;
+
+// Like local_bash, this edits private scratch only. Delivery still requires approval.
+const localPatch = {
+  name: "local_apply_patch", version: "1", effect: "read",
+  description: "Edit local_bash scratch with *** Begin Patch, Add/Update/Delete File and *** End Patch using relative paths,"
+    + " or a unified Git diff with a/ and b/ paths."
+    + " Requires git. Check the exit code and verify changes with local_bash. Does not edit Docker files or deliver artifacts.",
+  parameters: {
+    type: "object", additionalProperties: false, required: ["patch"],
+    properties: { patch: { type: "string", minLength: 1, maxLength: 32_000 } },
   },
 } satisfies ToolDefinition;
 
@@ -144,25 +161,38 @@ export function localBashToolsPlugin(options: {
 } = {}): HyperbotPlugin {
   const env = options.env ?? process.env;
   const configured = options.workspaceRoot ?? env.HYPERBOT_LOCAL_WORKSPACE?.trim();
+  const conversations = env.HYPERBOT_LOCAL_WORKSPACE_SCOPE === "conversation";
+  if (conversations && configured) throw new Error("Conversation scratch requires an unset HYPERBOT_LOCAL_WORKSPACE.");
+  const privateChat = (scope?: ToolScope) => !configured && scope?.groupId === null
+    && (scope.appId === null || !!scope.appId) && !scope.triggerSource && !scope.hostExecution
+    && !!scope.userId && !!scope.botId && !!scope.conversationId;
+  const chatShell = { ...localBash, description: shellDescription("in this private conversation until the host stops") };
   return {
     id: "local-bash-tools",
     version: "1",
     contributes: [toolServices.scoped],
     activate(host) {
-      const scratch = new Map<string, string>();
+      const scratch = new Map<string, { root: string; lastRun?: string }>();
+      let inventory: Awaited<ReturnType<typeof inspectLocalEnvironment>>;
       host.onDispose(() => {
-        for (const root of scratch.values()) rmSync(root, { force: true, recursive: true });
+        if (!configured) for (const { root } of scratch.values()) rmSync(root, { force: true, recursive: true });
         scratch.clear();
       });
       const provider: ScopedToolProvider = {
-        implementation: { id: "dsh-local-bash", version: "1" },
+        implementation: { id: "dsh-local-bash", version: conversations ? "conversation-1" : "1" },
         timeoutMs: () => 75_000,
-        definitions: () => [
-          { definition: localBash, binding: "local_bash" },
+        definitions: scope => [
+          { definition: conversations && privateChat(scope) ? chatShell : localBash, binding: "local_bash" },
           { definition: exportLocalFile, binding: "export_local_file" },
+          ...(privateChat(scope) ? [{ definition: localPatch, binding: localPatch.name }] : []),
         ],
-        async execute(tool, parameters, { signal, runId }) {
+        async execute(tool, parameters, context) {
+          const { signal, runId } = context;
           signal.throwIfAborted();
+          const key = configured ? "configured" : conversations && privateChat(context)
+            ? JSON.stringify(["chat", context.appId, context.userId, context.botId, context.conversationId])
+            : JSON.stringify(["run", runId]);
+          const previous = scratch.get(key);
           if (tool.definition.name === exportLocalFile.name) {
             if (typeof parameters.path !== "string" || !parameters.path) {
               return exportFailure("invalid_request", "Supply the relative path of a file in the local_bash workspace.");
@@ -171,7 +201,7 @@ export function localBashToolsPlugin(options: {
             if (!validDownloadName(name)) {
               return exportFailure("invalid_name", "Use a download filename of 1–120 characters without directories.");
             }
-            const workspaceRoot = configured || scratch.get(runId);
+            const workspaceRoot = configured || previous?.root;
             if (!workspaceRoot) {
               return exportFailure("file_unavailable", "No local_bash workspace exists for this run yet. Create the file with local_bash first.");
             }
@@ -193,7 +223,12 @@ export function localBashToolsPlugin(options: {
               }),
             };
           }
-          if (typeof parameters.command !== "string") {
+          const patch = tool.definition.name === localPatch.name;
+          if (patch && (!privateChat(context) || typeof parameters.patch !== "string" || !parameters.patch.trim()
+            || parameters.patch.length > 32_000 || parameters.patch.includes("\0") || Object.keys(parameters).length !== 1)) {
+            return { content: JSON.stringify({ status: "invalid_request", next: "Supply a text patch in a private project workspace." }) };
+          }
+          if (!patch && (tool.definition.name !== localBash.name || typeof parameters.command !== "string")) {
             return {
               content: JSON.stringify({
                 status: "invalid_request",
@@ -201,19 +236,22 @@ export function localBashToolsPlugin(options: {
               }),
             };
           }
-          let workspaceRoot = configured || scratch.get(runId);
-          if (!workspaceRoot) {
-            workspaceRoot = defaultLocalWorkspace({});
-            scratch.set(runId, workspaceRoot);
-          }
-          const result = await runLocalBash({
-            command: parameters.command,
-            workspaceRoot,
-            privateWorkspace: true,
-            mode: mode as LocalBashMode,
-            signal,
-          });
-          return { content: shellReceipt(result) };
+          const entry = previous ?? { root: configured || defaultLocalWorkspace({}) };
+          if (!previous) scratch.set(key, entry);
+          const first = entry.lastRun !== runId;
+          if (first) inventory ??= await inspectLocalEnvironment(entry.root, signal);
+          const result = patch
+            ? await applyLocalPatch(entry.root, parameters.patch as string, signal)
+            : await runLocalBash({
+              command: parameters.command as string, workspaceRoot: entry.root,
+              privateWorkspace: true, mode: mode as LocalBashMode, signal,
+            });
+          if (result.status !== "completed") return { content: shellReceipt(result) };
+          entry.lastRun = runId;
+          return { content: shellReceipt({
+            ...result, workspace: previous ? "resumed" : configured ? "configured" : "created",
+            ...(first && inventory && { environment: inventory }),
+          }) };
         },
       };
       host.contribute(toolServices.scoped, provider);
@@ -225,7 +263,10 @@ export { localBash as localBashToolDefinition, exportLocalFile as exportLocalFil
 
 // Budget the escaped envelope in bytes, including truncation metadata. Keep
 // both channels useful when a verbose command also emits diagnostics.
-function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>>): string {
+function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>> & {
+  workspace?: "created" | "configured" | "resumed";
+  environment?: Awaited<ReturnType<typeof inspectLocalEnvironment>>;
+}): string {
   const { stdout, stderr, ...metadata } = result;
   const encode = (out: string, err: string) => JSON.stringify({
     ...metadata, ...(metadata.next && { next: metadata.next + " " + networkHint }), stdout: out, stderr: err,

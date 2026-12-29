@@ -134,6 +134,7 @@ Hyperbot reads its configuration from environment variables. The launchers `pnpm
 
 | Variable | Default | Enables / purpose |
 | --- | --- | --- |
+| `HYPERBOT_LOCAL_WORKSPACE_SCOPE` | `run` | Set to `conversation` to [continue a private project](docs/sandbox.md#continue-a-private-project) across messages on one host. Leave `HYPERBOT_LOCAL_WORKSPACE` unset for this mode. |
 | `HYPERBOT_LOCAL_WORKSPACE` | Private scratch directory per run | Shared workspace root for `local_bash` (registered by default when `local-tools` is enabled; requires Linux bubblewrap/Landlock or macOS Seatbelt). Use only a dedicated, non-sensitive folder. |
 | `HYPERBOT_SANDBOX_NETWORK` | `bridge` | Docker sandbox networking; `none` keeps `sandbox_python` / `sandbox_bash` offline. Docker sandbox tools load when the image `hyperbot-sandbox:python3.12` is present. |
 | `HYPERBOT_DOCKER_COMMAND` | `docker` | Docker client used for sandbox tools, desktops and desktop backups. |

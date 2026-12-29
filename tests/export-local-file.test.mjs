@@ -12,7 +12,7 @@ import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { localBashToolsPlugin } from "../packages/sandbox/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
-import { spawnApi, start, testDirectory } from "./support/process.mjs";
+import { launchStack, spawnApi, start, testDirectory } from "./support/process.mjs";
 
 const fullProfile = resolve("examples/full-local.profile.json");
 const context = (runId = "run") => ({ runId, signal: AbortSignal.timeout(20_000) });
@@ -271,4 +271,46 @@ print(base64.b64encode(buf.getvalue()).decode())
     assert.ok(downloaded.equals(bytes), name + " bytes differ");
   }
   assert.equal(sheetBytes.subarray(0, 2).toString(), "PK");
+});
+
+test("SDK private follow-ups can patch scratch and a different conversation starts clean", { timeout: 90_000 }, async t => {
+  const directory = await testDirectory(t, "hyperbot-local-followup-");
+  const steps = new Map([
+    ["Start project", ["local_bash", { command: "printf 'a\\nb\\n' > note" }]],
+    ["Edit project", ["local_apply_patch", { patch: "--- a/note\n+++ b/note\n@@ -1,2 +1,2 @@\n a\n-b\n+c" }]],
+    ["Check project", ["local_bash", { command: "cat note" }]],
+    ["Other project", ["local_bash", { command: "test ! -e note" }]],
+  ]);
+  const receipts = [];
+  const model = await startFakeModel(t, (body, response) => {
+    const last = body.messages.at(-1);
+    let message = { role: "assistant", content: "Done." };
+    const prompt = last.role === "user" && last.content.startsWith("{") ? JSON.parse(last.content).current_request : last.content;
+    if (last.role === "user" && steps.has(prompt)) {
+      const [name, args] = steps.get(prompt);
+      assert.ok(body.tools.some(tool => tool.function.name === name), name);
+      message = { role: "assistant", content: null, tool_calls: [{
+        id: randomUUID(), type: "function", function: { name, arguments: JSON.stringify(args) },
+      }] };
+    } else if (last.role === "tool") receipts.push(JSON.parse(last.content));
+    modelReply(response, body, message, { id: randomUUID(), model: "local-project" });
+  });
+  const { client } = await launchStack(t, {
+    profile: fullProfile, database: join(directory, "state.sqlite"), model: { name: "local-project", url: model.url },
+    env: { server: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "conversation", HYPERBOT_LOCAL_WORKSPACE: "",
+      HYPERBOT_DOCKER_COMMAND: "/missing-docker", HYPERBOT_COMPOSIO_API_KEY: "", DEEPSEEK_API_KEY: "fixture" } },
+  });
+  const bot = await client.createBot("Editor", "Work on the project.", { enabledTools: [] });
+  const chat = await client.createConversation(bot.id);
+  for (const prompt of steps.keys()) {
+    const conversationId = prompt === "Other project" ? (await client.createConversation(bot.id)).id : chat.id;
+    const run = await client.createRun(bot.id, prompt, randomUUID(), { conversationId });
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+    const result = receipts.at(-1);
+    if (result.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+    assert.equal(result.exitCode, 0, result.stderr);
+    if (!result.environment.available.includes("git")) return t.skip("Git unavailable");
+  }
+  assert.deepEqual(receipts.map(r => r.workspace), ["created", "resumed", "resumed", "created"]);
+  assert.equal(receipts[2].stdout, "a\nc\n");
 });

@@ -163,7 +163,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
         await exec(cli, [
           "create", ...(keep ? ["--rm"] : ["-i"]), "--name", name, "--pull=never", `--network=${network}`, "--read-only",
           "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777",
-          "--tmpfs", `/work:rw,nosuid,nodev,noexec,size=${development ? "512m" : "32m"},mode=1777`, `--memory=${memory}`,
+          "--tmpfs", `/work:rw,nosuid,nodev,noexec,size=${development ? "512m" : "32m"},mode=1777,uid=10001,gid=10001`, `--memory=${memory}`,
           `--memory-swap=${memory}`, "--cpus=1", development ? "--pids-limit=64" : "--pids-limit=24", "--cap-drop=ALL",
           "--security-opt=no-new-privileges", "--user=10001:10001", "--workdir=/work",
           "--entrypoint=python3", imageId, ...(keep ? ["-I", "-c", "import time; time.sleep(3600)"] : args),
