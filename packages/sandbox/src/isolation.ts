@@ -27,8 +27,11 @@ export function privateShell(argv: string[], root: string, writable: boolean): s
   if (process.platform === "linux" && argv[0] === "bwrap" && argv.includes("--")) {
     const system = ["/bin", "/usr/bin", "/usr/lib", "/usr/lib64", "/lib", "/lib64"]
       .filter(path => existsSync(path)).flatMap(path => ["--ro-bind", path, path]);
+    // Keep temporary projects outside the checkout so they cannot inherit
+    // its configuration. Bind the checkout last, as it can live under /tmp.
+    const scratch = writable ? ["--size", "268435456", "--tmpfs", "/tmp", "--setenv", "TMPDIR", "/tmp"] : [];
     return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--dev", "/dev",
-      ...system, ...awkLink(), writable ? "--bind" : "--ro-bind", root, root, "--chdir", root,
+      ...system, ...awkLink(), ...scratch, writable ? "--bind" : "--ro-bind", root, root, "--chdir", root,
       ...argv.slice(argv.indexOf("--"))];
   }
   throw new Error("Private local_bash requires macOS Seatbelt or Linux bubblewrap.");
