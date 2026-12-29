@@ -90,7 +90,7 @@ class SteerableModel:
         rail = self.rail
         count = len(rail.instructions)
         async with aclosing(self.model.stream(*args, **kwargs)) as provider:
-            if count >= 8 or rail.finalizing:
+            if count >= 16 or rail.finalizing:
                 async for chunk in provider:
                     yield chunk
                 return

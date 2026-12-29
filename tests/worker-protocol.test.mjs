@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { serveFixture } from "./support/openai.mjs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { WorkerRuntime } from "../packages/agent-core/dist/index.js";
 import { agentHostReplySchemas, isWorkerMessage } from "../packages/agent-core/dist/index.js";
@@ -15,6 +16,13 @@ for (const fixture of JSON.parse(await readFile(new URL("./fixtures/skill-size-b
   fixtures.push({ ...fixture, value });
 }
 const sample = (name) => fixtures.find((entry) => entry.name === name).value;
+
+test("ExecutionRequest requires a single host history format at compile time", async () => {
+  await promisify(execFile)(process.execPath, [
+    fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
+    "--strict", "--noEmit", "--module", "nodenext", "--skipLibCheck", "tests/fixtures/worker-history.mts",
+  ]);
+});
 
 test("TypeScript and Python accept the same versioned Worker protocol fixtures", async () => {
   for (const { name, schema, value, valid } of fixtures) {
@@ -61,6 +69,7 @@ test("WorkerRuntime validates wire messages before accepting or sending them", a
   });
   const runtime = new WorkerRuntime(new URL(origin), "fixture-token");
   await assert.rejects(runtime.execute({ ...request, protocol: 2 }), /Invalid Worker execute request/);
+  await assert.rejects(runtime.execute(sample("mixed host history")), /Invalid Worker execute request/);
   assert.equal(requests.length, 0);
 
   const output = [];

@@ -268,8 +268,8 @@ An authenticated host can use the following controls with its own external IDs. 
 |---|---|
 | `POST /v1/host-executions` with optional `queueId` | Root requests in the same application, service principal and queue start in FIFO order. Use an identifier of 1–128 characters matching the external ID format. Omit it for independent work. The queue orders execution only. The caller still supplies history at submission. |
 | `POST /v1/host-executions/:id/withdraw` | Supply `expectedAttempt`. If pickup already happened, return the current execution unchanged. Explicit cancellation remains separate. |
-| `POST /v1/host-executions/:id/steering` | Send an `Idempotency-Key` header, `text` (up to 2,000 characters) and the optional `expectedAttempt`. The policy must permit this host. Up to eight updates per attempt, including while queued. A new receipt returns 202 and replay returns 200. Conflicts return 409. |
-| `GET /v1/host-executions/:id/steering?attempt=0` | Return receipts in submission order. Omit the query to read the current attempt. Only `received` confirms Worker consumption. |
+| `POST /v1/host-executions/:id/steering` | Send an `Idempotency-Key` header, `text` (up to 8,000 Unicode code points) and the optional `expectedAttempt`. The policy must permit this host. Up to 16 host updates per attempt, including while queued. A new receipt returns 202 and replay returns 200. Conflicts return 409. |
+| `GET /v1/host-executions/:id/steering?attempt=0` | Return receipts in submission order. Omit the query to read the current attempt. Optional `offeredAt` records when the Worker first verified inclusion in the outgoing model window. It may be present while pending. Only `received` confirms consumption after a provider reply. |
 
 Install `trustedHostExecutionPlugin` from `@hyperbot/execution` in the server or embedded profile. Each configured
 entry binds an authenticated application and user to an existing execution Bot. The run uses that Bot's granted tools.
@@ -310,6 +310,11 @@ base and its credential on the profile. Submit the route alias and a `model` wit
 The Worker calls `<base>/<externalId>/v1/chat/completions` with the selected model. The gateway can use the
 external ID to look up that execution's provider and authorization. Fixed routes continue to select their
 model from the profile.
+For ordered history with consecutive messages of the same role, supply `context.messages`
+as up to 512 objects with `role` (`user` or `assistant`) and nonblank `text` (up to 64,000 UTF-16 units).
+Set `context.history` to `[]` and provide `context.windowTokens`. Supply the current input separately.
+The Worker imports the ordered prefix once and applies the same window and compaction policy as for paired turns.
+
 Set `context.windowTokens` to the input window after reserving model output if the host wants supplied turns
 and in-flight messages to share the native Agent Core window. The Worker imports the supplied turns once.
 It compacts older turns when they would fill the initial window and applies native window management as

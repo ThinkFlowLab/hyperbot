@@ -59,12 +59,23 @@ function parseRequest(value: unknown): HostExecutionRequest | undefined {
   if (value.toolCatalog !== undefined && !toolCatalog) return;
   const tools = submittedTools(value.tools);
   if (value.tools !== undefined && (!toolCatalog || !tools)) return;
-  if (!fields(context, ["revision", "history", "protectedInstructions", "windowTokens"]) || !isReference(context.revision)
+  if (!fields(context, ["revision", "history", "messages", "protectedInstructions", "windowTokens"]) || !isReference(context.revision)
     || !Array.isArray(context.history) || context.history.length > 256) return;
   const { protectedInstructions, windowTokens } = context;
   if (windowTokens !== undefined && (typeof windowTokens !== "number" || !Number.isSafeInteger(windowTokens)
     || windowTokens <= 0)) return;
   if (protectedInstructions !== undefined && !isText(protectedInstructions, hostExecutionProtectedInstructionsLimit)) return;
+  let messages: HostExecutionRequest["context"]["messages"];
+  if (context.messages !== undefined) {
+    if (!windowTokens || context.history.length || !Array.isArray(context.messages) || context.messages.length > 512) return;
+    const ordered: NonNullable<typeof messages>[number][] = [];
+    for (const item of context.messages as unknown[]) {
+      if (!fields(item, ["role", "text"]) || (item.role !== "user" && item.role !== "assistant")
+        || !isText(item.text, hostExecutionInputLimit)) return;
+      ordered.push({ role: item.role, text: item.text });
+    }
+    messages = ordered;
+  }
   const ids = new Set<string>();
   const history: HostExecutionRequest["context"]["history"][number][] = [];
   for (const turn of context.history as unknown[]) {
@@ -106,7 +117,7 @@ function parseRequest(value: unknown): HostExecutionRequest | undefined {
     ...(modelRoute !== undefined && { modelRoute }),
     ...(model && { model }),
     ...(toolCatalog && { toolCatalog }),
-    context: { revision: context.revision, history, ...(protectedInstructions !== undefined && { protectedInstructions }),
+    context: { revision: context.revision, history, ...(messages && { messages }), ...(protectedInstructions !== undefined && { protectedInstructions }),
       ...(windowTokens !== undefined && { windowTokens }) },
     ...(maxModelCalls !== undefined && { budget: { maxModelCalls } }),
     ...(parsedToolResultLimits && { toolResultLimits: parsedToolResultLimits }),
@@ -201,7 +212,7 @@ export function createHostExecutions(store: RuntimeStore, queue: Pick<Queue, "wa
       return result;
     },
     steer(externalId: string, principal: Principal, text: string, key: string, expectedAttempt?: number) {
-      if (!isText(text, 2000) || !isText(key, 128)) return "invalid_steering" as const;
+      if (!isText(text, 16_000) || [...text].length > 8_000 || !isText(key, 128)) return "invalid_steering" as const;
       if (expectedAttempt !== undefined && (!Number.isSafeInteger(expectedAttempt) || expectedAttempt < 0))
         return "invalid_run_attempt" as const;
       return store.steerHostExecution?.(externalId, principal, text, key, expectedAttempt, run => queue.canSteerConversation(run));

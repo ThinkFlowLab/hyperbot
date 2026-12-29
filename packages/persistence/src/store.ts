@@ -1012,7 +1012,7 @@ export class Store implements MemoryStore {
     return this.db.transaction(() => {
       const run = this.getHostExecution(externalId, principal)?.run;
       if (!run) return;
-      return this.steering.submit(run, attempt, key, text, permits(run), true);
+      return this.steering.submit(run, attempt, key, text, permits(run), true, 16);
     });
   }
 

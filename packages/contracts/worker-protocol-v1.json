@@ -916,6 +916,13 @@
               "type": "array"
             },
             {
+              "items": {
+                "$ref": "#/$defs/HostHistoryMessage"
+              },
+              "maxItems": 512,
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
@@ -1550,6 +1557,31 @@
         "value"
       ],
       "title": "HostGroupReply",
+      "type": "object"
+    },
+    "HostHistoryMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 64000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "title": "HostHistoryMessage",
       "type": "object"
     },
     "HostHistoryReply": {
@@ -2417,7 +2449,7 @@
           "type": "string"
         },
         "text": {
-          "maxLength": 2000,
+          "maxLength": 8000,
           "minLength": 1,
           "title": "Text",
           "type": "string"
@@ -2451,7 +2483,7 @@
             "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
             "type": "string"
           },
-          "maxItems": 8,
+          "maxItems": 16,
           "minItems": 1,
           "title": "Ids",
           "type": "array"
@@ -2475,7 +2507,7 @@
         "afterCount": {
           "anyOf": [
             {
-              "maximum": 7,
+              "maximum": 15,
               "minimum": 0,
               "type": "integer"
             },
@@ -2500,7 +2532,7 @@
           "items": {
             "$ref": "#/$defs/HostSteeringInstruction"
           },
-          "maxItems": 8,
+          "maxItems": 16,
           "title": "Value",
           "type": "array"
         }

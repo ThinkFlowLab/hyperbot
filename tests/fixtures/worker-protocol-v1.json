@@ -1,4 +1,9 @@
 [
+  {"name":"ordered history messages","schema":"ExecutionRequest","value":{"protocol":1,"runId":"r","input":"Next","bot":{"id":"b","name":"Bot","instructions":"Help"},"history":[],"memories":[],"nativeWindowTokens":32000,"hostHistory":[{"role":"user","text":"First"},{"role":"user","text":"Second"}]},"valid":true},
+  {"name":"mixed host history","schema":"ExecutionRequest","value":{"protocol":1,"runId":"r","input":"Next","bot":{"id":"b","name":"Bot","instructions":"Help"},"history":[],"memories":[],"nativeWindowTokens":32000,"hostHistory":[{"input":"Ask","output":"Reply"},{"role":"user","text":"First"}]},"valid":false},
+  {"name":"message followed by a turn","schema":"ExecutionRequest","value":{"protocol":1,"runId":"r","input":"Next","bot":{"id":"b","name":"Bot","instructions":"Help"},"history":[],"memories":[],"nativeWindowTokens":32000,"hostHistory":[{"role":"user","text":"First"},{"input":"Ask","output":"Reply"}]},"valid":false},
+  {"name":"no system role in imported messages","schema":"ExecutionRequest","value":{"protocol":1,"runId":"r","input":"Next","bot":{"id":"b","name":"Bot","instructions":"Help"},"history":[],"memories":[],"nativeWindowTokens":32000,"hostHistory":[{"role":"system","text":"First"}]},"valid":false},
+  {"name":"wait after eight host updates","schema":"HostRequest","value":{"operation":"steeringPull","afterCount":8},"valid":true},
   {"name":"selected peers","schema":"HostRequest","value":{"operation":"selectSpeakers","names":["Orion","Vega"]},"valid":true},
   {"name":"empty selection","schema":"HostRequest","value":{"operation":"selectSpeakers","names":[]},"valid":false},
   {"name":"committed route","schema":"WorkerRouted","value":{"protocol":1,"runId":"route","routed":true},"valid":true},
@@ -1857,7 +1862,7 @@
   {
     "name": "cannot wait beyond the last steering slot",
     "schema": "HostRequest",
-    "value": { "operation": "steeringPull", "afterCount": 8 },
+    "value": { "operation": "steeringPull", "afterCount": 16 },
     "valid": false
   },
   {
