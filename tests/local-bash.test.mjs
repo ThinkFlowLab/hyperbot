@@ -180,7 +180,15 @@ test("explicit run scope isolates follow-ups, server data, environment and loopb
   assert.equal(first.exitCode, 0, first.stderr);
   assert.notEqual(first.stdout.trim(), process.cwd());
   const paths = await run('printf "%s\\n" "$PATH" "$HOME" "$TMPDIR"');
-  assert.deepEqual(paths.stdout.trim().split("\n"), ["/usr/bin:/bin", first.stdout.trim(), first.stdout.trim()]);
+  const work = first.stdout.trim();
+  assert.deepEqual(paths.stdout.trim().split("\n"), ["/usr/bin:/bin", work, process.platform === "linux" ? "/tmp" : work]);
+  if (process.platform === "linux") {
+    const scratch = await run('test "$TMPDIR" != "$PWD" && echo temporary > "$TMPDIR/probe" && test -s "$TMPDIR/probe"');
+    assert.equal(scratch.exitCode, 0, scratch.stderr);
+    assert.equal((await run('test ! -e "$TMPDIR/probe"')).exitCode, 0);
+    const readOnly = await run('printf "%s" "$TMPDIR"', "one", "read-only");
+    assert.equal(readOnly.stdout, work);
+  }
   const result = await run("cat marker; echo $HYPERBOT_TEST_PYTHON; cat " + files.map(f => JSON.stringify(f)).join(" "));
   assert.equal(result.stdout, "here\n\n");
   assert.notEqual(result.exitCode, 0);
