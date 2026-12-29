@@ -416,3 +416,35 @@ test("GAIA SDK delivers sandbox Bash drafts exactly after approval and keeps the
   assert.deepEqual(await client.listActions(task.id), []);
   assert.deepEqual(await client.listArtifacts(task.id), []);
 });
+
+test("GAIA SDK task Bash retains a local module only for the current run", {
+  timeout: 120_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const { client } = await nativeSystem(t, ({ replies, tools }) => {
+    const bash = tools.find(tool => tool.function.name === "sandbox_bash");
+    assert.ok(bash.function.parameters.properties.workspace.enum.includes("task"));
+    if (replies.length === 2) {
+      const receipt = JSON.parse(replies[1].content);
+      return answer(receipt.workspace === "resumed" && receipt.stdout.trim() === "42" ? "Verified" : "Lost");
+    }
+    const setup = "test ! -e local.js && echo 'module.exports = 42' > local.js";
+    if (replies.length) {
+      const receipt = JSON.parse(replies[0].content);
+      assert.equal(receipt.workspace, "created");
+      assert.equal(receipt.exitCode, 0);
+    }
+    const request = call("sandbox_bash", {
+      code: replies.length ? 'node -p "require(\'./local.js\')"' : setup,
+    });
+    request.tool_calls[0].id = "workspace-" + replies.length;
+    return request;
+  });
+  const bot = await client.createBot("Runner", "Test the local module.");
+  for (let i = 0; i < 2; i++) {
+    const task = await client.createRun(bot.id, "Verify a new local module.", randomUUID());
+    const run = await client.waitForRun(task.id, undefined, AbortSignal.timeout(50_000));
+    assert.equal(run.state, "succeeded", run.error);
+    assert.equal(run.output, "Verified");
+    assert.deepEqual(await client.listArtifacts(task.id), []);
+  }
+});

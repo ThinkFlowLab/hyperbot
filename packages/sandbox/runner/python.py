@@ -82,6 +82,15 @@ def prepare_workspace(archive, env, deadline):
 
 def main():
     request = json.load(sys.stdin)
+    mode = sys.argv[4] if len(sys.argv) > 4 else None
+    if mode == "resumed":
+        # Rebuild staging paths from authorized bytes. Never follow a link
+        # or return a previous call's output as a new artifact.
+        for path in (INPUTS, OUTPUT, ROOT / "task.sh", ROOT / "stdout", ROOT / "stderr"):
+            if path.is_symlink() or not path.is_dir():
+                path.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(path)
     INPUTS.mkdir()
     OUTPUT.mkdir()
     paths = {}
@@ -100,10 +109,14 @@ def main():
     development = bash and sys.argv[2:3] == ["developer"]
     if development:
         home = ROOT / ".home"
-        home.mkdir(mode=0o700)
+        if home.is_symlink():
+            raise ValueError("Invalid task home")
+        home.mkdir(mode=0o700, exist_ok=mode == "resumed")
+        if mode:
+            env["HB_WORKSPACE"] = mode
         env.update(paths, HB_OUTPUT_DIR=str(OUTPUT), HOME=str(home), TMPDIR=str(ROOT), GIT_TERMINAL_PROMPT="0", PNPM_MAX_WORKERS="1",
                    npm_config_audit="false", npm_config_fund="false", PIP_DISABLE_PIP_VERSION_CHECK="1")
-        if sys.argv[3:] == ["cn"]:
+        if sys.argv[3:4] == ["cn"]:
             env.update(npm_config_registry="https://registry.npmmirror.com/",
                        pnpm_config_registry="https://registry.npmmirror.com/",
                        PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple")
@@ -122,7 +135,12 @@ def main():
                 if not development or type(index) is not int or not 1 <= index <= len(paths):
                     return {"status": "completed", "exitCode": 2, "stdout": "", "stderr": "Invalid ZIP input index."}
                 try:
-                    cwd = prepare_workspace(paths[f"HB_INPUT_{index}"], env, deadline)
+                    if mode == "resumed":
+                        cwd = ROOT / "project"
+                        if cwd.is_symlink() or not cwd.is_dir():
+                            raise ValueError("The project directory was removed or replaced.")
+                    else:
+                        cwd = prepare_workspace(paths[f"HB_INPUT_{index}"], env, deadline)
                 except ValueError as error:
                     return {"status": "completed", "exitCode": 2, "stdout": "", "stderr": str(error)}
             process = subprocess.run(
@@ -134,6 +152,8 @@ def main():
         else:
             result = {"status": "completed", "exitCode": process.returncode}
         result.update(stdout=preview(stdout, 16_000), stderr=preview(stderr, 6_000))
+    if mode:
+        result["workspace"] = mode
     name = request.get("output")
     if result["exitCode"] == 0 and valid_name(name):
         try:

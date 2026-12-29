@@ -1,3 +1,4 @@
+import type { TaskWorkspace } from "./workspaces.js";
 import type { ToolDefinition } from "@hyperbot/contracts";
 import { toolServices, type ToolProvider } from "@hyperbot/core";
 import { imageMediaType } from "@hyperbot/persistence/artifact-media";
@@ -8,6 +9,8 @@ import { DockerFailure, dockerPythonRunner, type DockerSandboxOptions } from "./
 import { packageParameter, parsePackages, type SandboxPackages } from "./packages.js";
 
 export interface SandboxRequest {
+  /** Internal scope, supplied only after authorization. Never passed to the container. */
+  taskWorkspace?: TaskWorkspace;
   packages?: SandboxPackages;
   code: string;
   language?: "bash";
@@ -23,6 +26,7 @@ export interface SandboxResult {
   stderr: string;
   file?: string;
   outputSize?: number;
+  workspace?: "created" | "resumed" | "discarded";
 }
 
 export interface SandboxRunner {
@@ -33,6 +37,9 @@ export interface SandboxRunner {
   readonly supportsDeveloperTools?: boolean;
   /** Developer Bash exposes absolute numbered input paths and a private output directory. */
   readonly bashPathVariables?: boolean;
+  readonly supportsTaskWorkspace?: boolean;
+  closeWorkspaces?(): Promise<void>;
+  workspaceSelection?(runId: string, attempt: number): Pick<TaskWorkspace, "artifactIds" | "workspaceZip"> | undefined;
   readonly supportsZipWorkspace?: boolean;
   readonly supportsBash?: boolean;
   /** True enables apt and pip on all tools. "pip" limits installation to Python wheels on Python tools. */
@@ -54,7 +61,7 @@ const code = { type: "string", minLength: 1, maxLength: 12_000 };
 const filename = "[A-Za-z0-9][A-Za-z0-9 _.()-]{0,119}";
 const outputName = new RegExp(`^${filename}$`);
 const sandboxRecovery = {
-  invalid_workspace: "Select one staged ZIP by its 1-based position in artifact_ids on a supported Bash runner.",
+  invalid_workspace: "Use task or fresh with a supported Bash runner. For a ZIP, select its 1-based position in artifact_ids.",
   invalid_request: "Supply a script up to 12,000 characters and use a simple filename if requesting output.",
   invalid_packages: "Check that the tool supports packages and supply valid apt or pip package names.",
   invalid_artifact_ids: "Supply up to eight distinct artifact IDs from this task.",
@@ -101,7 +108,7 @@ export function dockerPythonSandboxPlugin(options: DockerSandboxOptions = {}): H
   };
 }
 
-export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotPlugin {
+export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false } = {}): HyperbotPlugin {
   const { store, artifacts } = persistenceServices;
   return {
     id: "task-sandbox-tools", version: "1",
@@ -111,6 +118,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
       const state = host.require(store);
       const storage = host.require(artifacts);
       const runner = host.require(sandboxRunnerService);
+      if (runner.closeWorkspaces) host.onDispose(() => runner.closeWorkspaces!());
       const deadlines = { ...runner.toolTimeoutMs };
       for (const ms of [deadlines.python, deadlines.bash, deadlines.packages]) {
         if (ms !== undefined && (!Number.isSafeInteger(ms) || ms < 1 || ms > 2_147_483_647)) {
@@ -133,19 +141,32 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
           ? ' Use "$HB_INPUT_1", "$HB_INPUT_2", etc. in artifact_ids order even after cd. Work in "$TMPDIR" and save to "$HB_OUTPUT_DIR".'
           : "";
         const zip = tool.name === shell.name && runner.supportsZipWorkspace === true;
-        const hint = zip ? " Each call starts in a fresh workspace. Repeat artifact_ids and any workspace_zip selection." : workspaceHint;
-        const description = tool.description + hint + developerHint + pathHint + networkHint;
-        const properties = zip ? { ...tool.parameters.properties, workspace_zip: zipParameter,
+        const reusable = zip && runner.supportsTaskWorkspace;
+        const hint = reusable
+          ? " For ZIPs use workspace_zip instead of unpacking manually. Keep files and installs between calls. Set workspace=fresh for a fresh workspace."
+          : zip ? " Each call starts in a fresh workspace. Repeat artifact_ids and any workspace_zip selection." : workspaceHint;
+        const reuse = reusable && taskBash;
+        const description = tool.description + hint + (reusable ? (reuse
+          ? " Your task workspace persists by default. Omit unchanged inputs. Check existing files before setup."
+          : " Use workspace=task for multi-step work.") : "") + developerHint + pathHint + networkHint;
+        const properties = zip ? { ...tool.parameters.properties, workspace_zip: reusable ? { ...zipParameter,
+            description: "Start in a ZIP by its 1-based artifact_ids index, with Git initialized. Use workspace=task to keep changes between calls.",
+          } : zipParameter,
+          ...(reusable && { artifact_ids: { ...inputs,
+            description: "Pass IDs when selecting files. Omit to keep the current task selection. An explicit empty list clears it.",
+          }, workspace: { type: "string", enum: ["task", "fresh"],
+            description: "task keeps files and home for this task only. Shell variables and outputs reset. Check $HB_WORKSPACE (created or resumed) before setup.",
+          } }),
           intermediate_filename: { ...intermediateFile, description: "Save a file to $HB_OUTPUT_DIR/<this name> for reuse by ID or approval via save_text_artifact." },
         } : tool.parameters.properties;
         if (!canInstall(tool.name)) return zip
-          ? { ...tool, version: "5", description, parameters: { ...tool.parameters, properties } }
+          ? { ...tool, version: reuse ? "9" : reusable ? "7" : "5", description, parameters: { ...tool.parameters, properties } }
           : { ...tool, description };
         const packages = pipOnly ? {
           ...packageParameter, properties: { pip: packageParameter.properties.pip },
           description: "Install Python wheels by name or name==version. Omit packages to reuse the task's last set.",
         } : packageParameter;
-        return { ...tool, version: zip ? "6" : tool.name === shell.name || pipOnly ? "4" : "2",
+        return { ...tool, version: reuse ? "10" : reusable ? "8" : zip ? "6" : tool.name === shell.name || pipOnly ? "4" : "2",
           description: description + (pipOnly ? " Declare Python wheels in packages.pip."
             : " Declare missing tools or libraries in packages. Use them directly in code. The same task reuses its last installed set."),
           parameters: { ...tool.parameters, properties: { ...properties, packages } } };
@@ -189,12 +210,24 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
               ? "Omit packages for Bash." : "Use packages.pip with Python wheel names or name==version." }) };
             return sandboxFailure("invalid_packages");
           }
-          const ids = parameters.artifact_ids ?? [];
+          const supportsTask = name === shell.name && runner.supportsTaskWorkspace && runner.supportsZipWorkspace;
+          const workspace = parameters.workspace === undefined && supportsTask && (taskBash || parameters.workspace_zip !== undefined)
+            ? "task" : parameters.workspace;
+          if (workspace !== undefined && (!supportsTask || (workspace !== "task" && workspace !== "fresh"))) {
+            return sandboxFailure("invalid_workspace");
+          }
+          const attempt = workspace === "task" ? state.getRun(runId)?.attempt : undefined;
+          if (workspace === "task" && attempt === undefined) return sandboxFailure("invalid_workspace");
+          const selection = attempt === undefined ? undefined : runner.workspaceSelection?.(runId, attempt);
+          const ids = parameters.artifact_ids === undefined ? selection?.artifactIds ?? [] : parameters.artifact_ids;
           if (!Array.isArray(ids) || ids.length > 8 || new Set(ids).size !== ids.length
             || ids.some(id => typeof id !== "string")) {
             return sandboxFailure("invalid_artifact_ids");
           }
-          const workspaceZip = parameters.workspace_zip;
+          const sameInputs = selection && ids.length === selection.artifactIds.length
+            && ids.every((id, i) => id === selection.artifactIds[i]);
+          const workspaceZip = parameters.workspace_zip === undefined && sameInputs
+            ? selection.workspaceZip : parameters.workspace_zip;
           if (workspaceZip !== undefined && (name !== shell.name || !runner.supportsZipWorkspace
             || typeof workspaceZip !== "number" || !Number.isInteger(workspaceZip) || workspaceZip < 1 || workspaceZip > ids.length)) {
             return sandboxFailure("invalid_workspace");
@@ -214,11 +247,17 @@ export function sandboxToolsPlugin({ defaultReadTools = false } = {}): HyperbotP
           }
           try {
             const { file, outputSize, ...result } = await runner.run({
+              ...(attempt !== undefined && { taskWorkspace: {
+                runId, attempt, artifactIds: [...ids], workspaceZip,
+                active: () => state.canExecute(runId) && state.getRun(runId)?.attempt === attempt,
+              } }),
               ...(workspaceZip !== undefined && { workspaceZip }),
               code: parameters.code, inputs: staged, ...(packages && { packages }), ...(name === shell.name && { language: "bash" as const }),
               ...(typeof output === "string" && { output }),
             }, signal);
             const next = result.status !== "completed" ? sandboxRecovery[result.status]
+              : result.workspace === "discarded" ? "The task workspace was discarded. Start clean on the next call."
+              : workspace === "task" ? "Files and local installs remain in this task workspace. Omit unchanged inputs. Use $HB_OUTPUT_DIR for new outputs."
               : result.exitCode !== 0 ? scriptRecovery(result.stderr, staged.length)
               : workspaceZip !== undefined && !output ? "Repeat artifact_ids and workspace_zip for a fresh checkout. Reapply any saved changes."
               : staged.length && !output ? workspaceHint.trim() : undefined;
