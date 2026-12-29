@@ -830,7 +830,7 @@ export interface ExecutionRequest extends ContextModelInput {
   steeringRevision?: string;
   replyPacing?: "adaptive-v1";
   nativeWindowTokens?: number | "auto";
-  hostHistory?: (Turn | HostHistoryMessage)[];
+  hostHistory?: Turn[] | HostHistoryMessage[];
   nativeFinalization?: "final_answer";
   nativeToolIterations?: number;
   teamDrafts?: { author: string; output?: string; status: "available" | "unavailable" }[];
