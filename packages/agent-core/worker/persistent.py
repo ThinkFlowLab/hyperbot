@@ -24,6 +24,7 @@ from openjiuwen.core.foundation.tool import ToolCard, ToolOutput
 from openjiuwen.core.session.agent import create_agent_session
 from openjiuwen.core.session.checkpointer import NoopCheckpointer
 from openjiuwen.core.single_agent import AgentCard
+from openjiuwen.core.single_agent.ability_manager import AbilityManager
 from openjiuwen.core.single_agent.rail.base import MODEL_VISIBLE_OUTPUT_EMITTED_KEY
 from openjiuwen.core.single_agent.interrupt.response import InterruptKind, InterruptRequest
 from openjiuwen.harness.persistent_agent import (
@@ -586,7 +587,8 @@ class HostWindowStore(BaseKVStore):
         return BasedKVStorePipeline(execute)
 
 
-def persistent_spec(request, system, model_name, api_base, api_key, capacity=None, route_output=None):
+def persistent_spec(request, system, model_name, api_base, api_key, capacity=None, route_output=None, *,
+                    execution_scoped=False):
     paced = request.replyPacing == "adaptive-v1" and supports_thinking_switch(model_name) and not request.triggerSource
     card = AgentCard(id=request.bot.id, name=request.bot.name, description="Hyperbot task")
     model = TeamModelConfig(
@@ -597,6 +599,9 @@ def persistent_spec(request, system, model_name, api_base, api_key, capacity=Non
         # hosted gateway path can finish; overall request timeout still applies.
         model_client_config=ModelClientConfig(client_id=f"hyperbot-{request.bot.id}", client_provider="OpenAI",
                                               api_key=api_key, api_base=api_base, verify_ssl=True,
+                                              # A gateway URL containing an execution ID is never reused
+                                              # across runs. Let Core close its pool after each request.
+                                              use_shared_llm_http_client=not execution_scoped,
                                               stream_idle_timeout=None),
         model_request_config=fast_model_config(model_name) if paced else ModelRequestConfig(model_name=model_name),
     )
@@ -670,6 +675,16 @@ def matches_agent_core_0_1_21(spec, fingerprint):
     return sha256(encoded.encode()).hexdigest() == fingerprint
 
 
+def matches_previous_transport(spec, fingerprint):
+    """Match approvals issued before execution routes stopped sharing clients."""
+    config = spec.model.model_client_config
+    if config.use_shared_llm_http_client:
+        return False
+    shared = config.model_copy(update={"use_shared_llm_http_client": True})
+    model = spec.model.model_copy(update={"model_client_config": shared})
+    return spec.model_copy(update={"model": model}).fingerprint() == fingerprint
+
+
 def previous_dialogue_specs(spec):
     """Fingerprint-only variants for approvals paused before role-based history."""
     rails = list(spec.rails or ())
@@ -712,7 +727,8 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id, 
                 spec = candidate
                 break
             # Restore the saved Agent Core window, never rerun the retired input rewriter.
-            if (matches_agent_core_0_1_21(candidate, ending.spec_fingerprint)
+            if (matches_previous_transport(candidate, ending.spec_fingerprint)
+                    or matches_agent_core_0_1_21(candidate, ending.spec_fingerprint)
                     or any(old.fingerprint() == ending.spec_fingerprint or matches_agent_core_0_1_21(old, ending.spec_fingerprint)
                            for old in previous_dialogue_specs(candidate))):
                 # Translate only this exact read. Native execution owns the next durable commit.
@@ -761,9 +777,12 @@ async def invocation_events(events, binding):
     finally:
         if agent is None and binding.agent_ref is not None:
             agent = binding.agent_ref()
+        # Core only captures declared tools. A rail can register tool_search
+        # even before the factory publishes its weak agent reference. In that
+        # case use Core's owner-tag sweep for this unique construction binding.
+        abilities = agent.ability_manager if agent is not None else AbilityManager(binding.owner_id)
+        abilities.teardown_tools()
         if agent is not None:
-            # Both namespaces belong to this invocation, even when another
-            # instance of the same Bot is running concurrently.
             for instance in (agent.react_agent, agent):
                 if instance is not None:
                     await instance.agent_callback_manager.clear()

@@ -1052,7 +1052,7 @@ export class Store implements MemoryStore {
     return row?.catalog ? JSON.parse(row.catalog) as HostExecutionRequest["tools"] : undefined;
   }
 
-  hostModelConnection(runId: string): { baseUrl: string; apiKey: string } | undefined {
+  hostModelConnection(runId: string): { baseUrl: string; apiKey: string; executionScoped?: true } | undefined {
     const request = this.hostExecutionRequest(runId);
     if (!request?.modelRoute) return undefined;
     const run = this.runRecord(runId);
@@ -1062,7 +1062,7 @@ export class Store implements MemoryStore {
     if (route.mode !== "execution") return { baseUrl: route.baseUrl, apiKey: route.apiKey };
     const gateway = new URL(route.baseUrl);
     gateway.pathname = `${gateway.pathname.replace(/\/+$/, "")}/${encodeURIComponent(request.externalId)}/v1`;
-    return { baseUrl: gateway.href, apiKey: route.apiKey };
+    return { baseUrl: gateway.href, apiKey: route.apiKey, executionScoped: true };
   }
 
   private hostExecutionKey({ appId, userId }: ApplicationSubject, externalId: string): string {

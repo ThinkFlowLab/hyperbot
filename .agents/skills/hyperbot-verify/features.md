@@ -5,6 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
+| Worker resource lifetime | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/host-execution.test.mjs tests/worker-protocol.test.mjs` | Check dynamic tools after completion, early close and error. Verify sibling tools survive, execution routes release model clients, fixed routes share them and prior approvals match only the same publication. |
 | Host document tools | `node --test tests/host-native-tools.test.mjs tests/host-execution.test.mjs` | Check approved run artifacts without chats, revoked grants, standalone schedules, mismatched and closed claims and host-controlled delivery. |
 | Hosted Chat | `node --test apps/chat/test/hosted-sessions.test.mjs tests/composio.test.mjs` | Check organization sign-in, membership, origin, credential mismatch, private Bots, connector scope, personal projects, group member selection, candidate privacy and logout. |
 | Native GitHub | `node --test tests/native-github.test.mjs tests/github-device.test.mjs apps/chat/test/connected-apps-catalog.test.mjs` | Check device login, owner-only group issue and comment approvals, grant opt-outs, CLI session rotation across errors and restarts, concurrent reads, proxy and CA inheritance, popup fallback, cancellation, write approvals, local linking, private and group reads, credential isolation, App token renewal, redirects, provider diagnostics, restart and revocation with fixtures. |

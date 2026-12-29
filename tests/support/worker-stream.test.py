@@ -1185,13 +1185,13 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         request = Record(model=Record(id="fixture"), bot=Record(name="Bot", id="bot"), replyPacing=None,
                          runId="run", tools=[], toolCatalog=None, runHooks=None, steeringRevision=None,
                          hostHistory=None, nativeToolIterations=3, nativeFinalization=None, triggerSource=None)
-        for connection in (None, Record(baseUrl=runtime.api_base, apiKey="fixture")):
+        for connection in (None, Record(baseUrl=runtime.api_base, apiKey="fixture", executionScoped=False)):
             for tokens, expected in (("auto", 20480), (32768, 20480), (24576, 10240)):
                 request.nativeWindowTokens = tokens
                 spec = runtime.native_spec(request, "fixture", Record(groupId="group", modelConnection=connection))
                 self.assertEqual(spec.context_engine_config["context_window_tokens"], expected)
         self.assertEqual(runtime.route_limits(request.model), (32768, 16384))
-        other = Record(baseUrl="https://other.invalid/v1", apiKey="fixture")
+        other = Record(baseUrl="https://other.invalid/v1", apiKey="fixture", executionScoped=False)
         spec = runtime.native_spec(request, "fixture", Record(groupId="group", modelConnection=other))
         self.assertEqual(spec.context_engine_config["context_window_tokens"], 24576)
 
@@ -1417,7 +1417,34 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await submit("first"), first)
         self.assertEqual(len(references), 2)
 
+    async def test_execution_routes_do_not_accumulate_model_pools(self):
+        from types import SimpleNamespace
+        from worker_protocol import HostModelConnection
+        from persistent import matches_previous_transport
+        from model_budget import helper_model
+
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="hello", memories=[], history=[],
+            model=dict(id="fixture", acceptsImages=False), bot=dict(id="id-a", name="bot-a", instructions="test"))
+        route = HostModelConnection(baseUrl="http://127.0.0.1:1234/gateway/run/v1", apiKey="fixture")
+        grant = SimpleNamespace(modelConnection=route, url="http://127.0.0.1:1234/internal/v1/agent-state", token="test")
+        fixed = runtime.native_spec(request, "system", grant)
+        config = fixed.model.model_client_config
+        self.assertTrue(config.use_shared_llm_http_client)
+        grant.modelConnection = route.model_copy(update={"executionScoped": True})
+        scoped = runtime.native_spec(request, "system", grant)
+        self.assertFalse(scoped.model.model_client_config.use_shared_llm_http_client)
+        self.assertTrue(matches_previous_transport(scoped, fixed.fingerprint()))
+        other = runtime.native_spec(request, "changed", grant)
+        self.assertFalse(matches_previous_transport(other, fixed.fingerprint()))
+        async with helper_model(config, ModelRequestConfig(model_name="fixture"), grant) as helper:
+            self.assertFalse(helper.model_client_config.use_shared_llm_http_client)
+        self.assertTrue(config.use_shared_llm_http_client)
+
     async def test_native_callback_cleanup_is_scoped_to_one_invocation(self):
+        from openjiuwen.core.runner import Runner
+        from openjiuwen.core.single_agent.ability_manager import AbilityManager
+        from tool_discovery import HostToolDiscoveryRail, HostToolSearchTool
         from types import SimpleNamespace
         from uuid import uuid4
         from openjiuwen.core.single_agent.agent_callback_manager import AgentCallbackManager
@@ -1429,19 +1456,29 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         async def callback(ctx):
             pass
 
-        for ending in ("complete", "early", "error"):
+        for ending in ("complete", "early", "error", "build_error"):
             with self.subTest(ending=ending):
                 outer, inner, peer = [AgentCallbackManager("same-bot", uuid4().hex) for _ in range(3)]
                 for manager in (outer, inner, peer):
                     await manager.register_callback(event, callback)
                     self.addAsyncCleanup(manager.clear)
-                agent = SimpleNamespace(agent_callback_manager=outer,
+                owner = uuid4().hex
+                manager, sibling = AbilityManager(owner), AbilityManager(uuid4().hex)
+                self.addCleanup(manager.teardown_tools)
+                self.addCleanup(sibling.teardown_tools)
+                own, other = (HostToolSearchTool(HostToolDiscoveryRail("same-run", [])) for _ in range(2))
+                manager.add_ability(own.card, own)
+                sibling.add_ability(other.card, other)
+                self.assertIs(Runner.resource_mgr.get_tool(own.card.id), own)
+                agent = SimpleNamespace(ability_manager=manager, agent_callback_manager=outer,
                                         react_agent=SimpleNamespace(agent_callback_manager=inner))
-                binding = SimpleNamespace(agent_ref=None)
+                binding = SimpleNamespace(agent_ref=None, owner_id=owner)
                 closed = []
 
                 async def events():
                     try:
+                        if ending == "build_error":
+                            raise ValueError("factory failed")
                         binding.agent_ref = lambda: agent
                         yield "first"
                         if ending == "error":
@@ -1450,6 +1487,12 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                         closed.append(outer.has_hooks(event) and inner.has_hooks(event))
 
                 stream = invocation_events(events(), binding)
+                if ending == "build_error":
+                    with self.assertRaisesRegex(ValueError, "factory failed"):
+                        await anext(stream)
+                    self.assertIsNone(Runner.resource_mgr.get_tool(own.card.id))
+                    self.assertIs(Runner.resource_mgr.get_tool(other.card.id), other)
+                    continue
                 self.assertEqual(await anext(stream), "first")
                 if ending == "early":
                     await stream.aclose()
@@ -1460,6 +1503,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(outer.has_hooks(event))
                 self.assertFalse(inner.has_hooks(event))
                 self.assertTrue(peer.has_hooks(event))
+                self.assertIsNone(Runner.resource_mgr.get_tool(own.card.id))
+                self.assertIs(Runner.resource_mgr.get_tool(other.card.id), other)
 
     async def test_replay_failure_and_cancellation(self):
         runtime = worker.JiuwenRuntime("fixture", "", "")
