@@ -43,6 +43,38 @@ export async function hasDefaultSandboxImage(cli = "docker"): Promise<boolean> {
   return installedImage(cli, defaultSandboxImage).then(() => true, () => false);
 }
 
+// A runner owns its CLI, mirror and in-flight builds. Only the normalized
+// recipe can be shared. Task input and execution never enter this map.
+function packageImages(cli: string, mirror: string) {
+  interface Build { controller: AbortController; image: Promise<string>; users: number }
+  const pending = new Map<string, Build>();
+  return async (base: string, packages: SandboxPackages, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const key = JSON.stringify([base, packages.apt, packages.pip]);
+    let build = pending.get(key);
+    if (!build) {
+      const controller = new AbortController();
+      const image = imageWithPackages(cli, base, packages, controller.signal, mirror);
+      build = { controller, image, users: 0 };
+      pending.set(key, build);
+    }
+    const current = build;
+    current.users++;
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const cancel = () => reject(signal.reason);
+        signal.addEventListener("abort", cancel, { once: true });
+        current.image.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+      });
+    } finally {
+      if (--current.users === 0) {
+        pending.delete(key);
+        current.controller.abort();
+      }
+    }
+  };
+}
+
 // Build only from validated package names. No task code, attachments, or host files enter the build context.
 async function imageWithPackages(cli: string, base: string, packages: SandboxPackages, signal: AbortSignal, mirror: string) {
   const baseTag = `hyperbot-sandbox-base:${base.slice(7)}`;
@@ -78,6 +110,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
   if (network !== "none" && network !== "bridge") throw new Error("HYPERBOT_SANDBOX_NETWORK must be none or bridge");
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,254}$/.test(image)) throw new Error("Specify an installed Python sandbox image");
   const launcher = await readFile(new URL("../runner/python.py", import.meta.url), "utf8");
+  const prepareImage = packageImages(cli, packageMirror);
   const runnerId = network === "bridge" ? "docker-python-bridge" : "docker-python";
   return {
     id: packageMirror === "cn" ? runnerId + "-cn" : runnerId,
@@ -101,7 +134,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
         const validated = parsePackages(packages);
         if (!validated || image !== defaultSandboxImage) throw new Error("Unsupported sandbox package request");
         if (validated.apt.length || validated.pip.length) {
-          try { imageId = await imageWithPackages(cli, imageId, validated, signal, packageMirror); }
+          try { imageId = await prepareImage(imageId, validated, signal); }
           catch (error) {
             signal.throwIfAborted();
             const failure = error as { stderr?: string; killed?: boolean };

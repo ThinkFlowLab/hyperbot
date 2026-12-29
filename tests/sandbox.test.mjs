@@ -727,3 +727,58 @@ test("Docker keeps the conclusion of long commands and marks skipped output", {
   assert.match(long.stdout, /^BEGIN0+\n\[\.\.\. 4008 bytes omitted \.\.\.\]\n0+END$/);
   assert.match(long.stderr, /^ERROR0+\n\[\.\.\. 4009 bytes omitted \.\.\.\]\n0+LAST$/);
 });
+
+test("concurrent package requests share only build work and respect independent cancellation", {
+  timeout: 15_000,
+}, async t => {
+  const { dockerPythonRunner } = await import("../packages/sandbox/dist/docker.js");
+  const { setTimeout: sleep } = await import("node:timers/promises");
+  const dir = await testDirectory(t, "sandbox-packages-");
+  const cli = join(dir, "docker");
+  const log = async () => (await readFile(join(dir, "calls"), "utf8")).trim().split("\n");
+  await writeFile(join(dir, "calls"), "");
+  await writeFile(cli, `#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$1" in
+  image)
+    if [ "$2" = tag ]; then exit 0; fi
+    case "$5" in
+      hyperbot-sandbox-deps:*) test -e "$5" ;;
+      *) echo base >> calls ;;
+    esac
+    echo sha256:${"b".repeat(64)} ;;
+  build)
+    cat > "$4.recipe"
+    echo build >> calls
+    while [ ! -f release ]; do sleep 0.02; done
+    if [ -e failed ]; then exit 1; fi
+    touch "$4" ;;
+  create) echo create >> calls ;;
+  start) cat >/dev/null; echo '{"status":"completed","stdout":"","stderr":"","exitCode":0}' ;;
+  rm) exit 0 ;;
+esac
+`, { mode: 0o700 });
+  const runner = await dockerPythonRunner({ cli, network: "none" });
+  const run = (pip, signal = t.signal) => runner.run({ packages: { apt: [], pip }, code: "pass", inputs: [] }, signal);
+  const a = new AbortController();
+  const first = run(["six", "attrs", "six"], a.signal);
+  const second = run(["attrs", "six"]);
+  const third = run(["attrs"]);
+  try {
+    while ((await log()).filter(x => x === "base").length < 3 || (await log()).filter(x => x === "build").length < 2) {
+      await sleep(20, undefined, { signal: t.signal });
+    }
+    a.abort();
+    await assert.rejects(first, { name: "AbortError" });
+  } finally { await writeFile(join(dir, "release"), ""); }
+  for (const result of await Promise.all([second, third])) assert.equal(result.exitCode, 0);
+  assert.equal((await run(["six", "attrs"])).exitCode, 0);
+  assert.equal((await log()).filter(x => x === "build").length, 2);
+  assert.equal((await log()).filter(x => x === "create").length, 3);
+  await writeFile(join(dir, "failed"), "");
+  assert.equal((await run(["pillow"])).status, "package_install_failed");
+  await (await import("node:fs/promises")).unlink(join(dir, "failed"));
+  assert.equal((await run(["pillow"])).exitCode, 0);
+  assert.equal((await log()).filter(x => x === "build").length, 4);
+});
