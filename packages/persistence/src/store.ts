@@ -1114,6 +1114,26 @@ export class Store implements MemoryStore {
     });
   }
 
+  /** Resolve a host-approved operation from a live invocation, never a caller-provided Bot or chat. */
+  claimedHostToolScope(principal: Principal, contextRevision: string, modelToolCallId: string, dispatcher: string, tool: string) {
+    if (!this.canSubmitHostExecution(principal)) return;
+    const rows = this.db.all<{ runId: string; callId: string; claimant: string }>(`
+      SELECT w.run_id AS runId, w.call_id AS callId, c.claimant
+      FROM host_tool_waits w JOIN host_tool_claims c ON c.call_id = w.call_id
+      JOIN runs r ON r.id = w.run_id AND r.execution_attempt = w.attempt
+      JOIN tool_calls t ON t.id = w.call_id AND t.run_id = r.id AND t.attempt = w.attempt
+      JOIN host_executions h ON h.run_id = r.id
+      WHERE r.owner_id = ? AND r.application_id IS ? AND t.model_call_id = ? AND t.name = ?
+        AND json_extract(t.parameters, '$.tool') = ? AND t.status = 'executing'
+        AND w.cancelled = 0 AND w.resolution_hash IS NULL
+        AND w.expires_at > ? AND c.claimant IS NOT NULL AND json_extract(h.request, '$.context.revision') = ?
+      LIMIT 2`, principal.userId, principal.appId, modelToolCallId, dispatcher, tool, Date.now(), contextRevision);
+    if (rows.length !== 1) return;
+    const [{ runId, callId, claimant }] = rows;
+    const scope = this.toolScope(runId);
+    if (scope?.hostExecution) return { scope, callId, claimant };
+  }
+
   claimHostTool(externalId: string, callId: string, principal: Principal, claimant: string) {
     return this.db.transaction(() => {
       const run = this.getHostExecution(externalId, principal)?.run;
@@ -1336,7 +1356,10 @@ export class Store implements MemoryStore {
   acceptsConversationSchedule(scope: Readonly<ToolScope>): boolean {
     if (!this.features.enabled("schedules")) return false;
     const run = this.runRecord(scope.runId);
-    return !!run && !run.triggerSource && !run.parentRunId && this.access.isHuman(run.ownerId) && !!(run.conversationId || run.groupId)
+    const standalone = scope.hostExecution && this.hostProfile(scope)?.allowStandaloneSchedules
+      && this.tools.enabled(scope.botId).has(conversationScheduleTool) && this.hostExecutionRequest(scope.runId);
+    return !!run && !run.triggerSource && !run.parentRunId && this.access.isHuman(run.ownerId)
+      && !!(run.conversationId || run.groupId || standalone)
       && run.ownerId === scope.userId && run.appId === scope.appId && run.botId === scope.botId
       && run.conversationId === scope.conversationId && run.groupId === scope.groupId
       && this.authorized(run) && this.canConfigureAutomation(scope, scope.botId, scope);
@@ -1366,7 +1389,8 @@ export class Store implements MemoryStore {
       const due = nextScheduledAt(spec, now);
       if (due === null) return finish("failed", "The approved schedule time has already passed.");
       const rule = this.schedules.create(spec, context, due, cadence === "once");
-      return finish("complete", `Scheduled ${rule.id} (${rule.cadence}). Next run: ${rule.nextRunAt} in UTC. Results return here.`);
+      const destination = context.hostExecution ? "Results are available in schedule history." : "Results return here.";
+      return finish("complete", `Scheduled ${rule.id} (${rule.cadence}). Next run: ${rule.nextRunAt} in UTC. ${destination}`);
     });
   }
 

@@ -63,7 +63,10 @@ export function conversationSchedulesPlugin({ botIds }: { botIds?: readonly stri
       host.contribute(toolServices.scoped, {
         definitions: (scope) => {
           if (!permits(scope)) return [];
-          if (!scope.conversationId || scope.groupId || scope.hostExecution) return [offer];
+          if (scope.hostExecution) return [{ ...offer, definition: { ...offer.definition,
+            description: offer.definition.description.replace("in this conversation", "as a standalone Bot run in schedule history"),
+          } }];
+          if (!scope.conversationId || scope.groupId) return [offer];
           return [{ ...offer, definition: { ...offer.definition,
             description: offer.definition.description + " Omit timeZone only to use a saved private time zone.",
             parameters: { ...offer.definition.parameters, required: ["name", "instruction", "startAtLocal", "cadence"] },

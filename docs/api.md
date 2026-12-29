@@ -277,6 +277,25 @@ The host supplies the run input, history, and context revision directly. Dedicat
 conversation. The host supplies the history and granted tool catalog. The selected profile controls Bot memory recall and extraction; use a dedicated Bot per trust boundary and configure its memory policy explicitly.
 When the host subject owns that Bot, Hyperbot also mounts `search_bot_memory` / `read_bot_memory` on the host run—memories stay Bot-scoped, not conversation-scoped. Group chats and automation triggers still omit these tools.
 
+The document plugins expose `generate_pptx`, `generate_docx`, `generate_xlsx` and `generate_pdf` and their Skills
+when the corresponding Bot grants are enabled. The ordinary action flow requires human approval for writes.
+Use `listArtifacts(run.id)` and `downloadArtifact(id)` for the resulting files. To permit standalone follow-ups,
+set `allowStandaloneSchedules: true` on the trusted profile and grant `schedule_follow_up` to the Bot.
+Only a human Bot owner can approve these runs. Provide an explicit time zone. Results appear in schedule history.
+
+An embedded host that owns approval and file delivery can instead use `createHostToolExecutor` from
+`@hyperbot/execution`. Supply the store, authenticated subject, Bot ID, dispatcher name, selected local and
+scoped providers, and a separate list of grants. Register only pure reads and artifact builders. The adapter's
+`definitions()` advertises their schemas without adding them to the model's Bot grants.
+Use a submitted dispatcher with a string `tool` parameter naming the approved tool. After claiming the wait,
+authorize the original arguments in the host and pass its trusted context revision, model call ID, tool name and
+parameters to `execute(principal, request, signal)`. Use a unique revision per active task. A missing, ambiguous,
+expired or settled invocation fails closed. The host owns argument binding, deduplication, publishing returned
+bytes and resolving the wait. Keep this adapter in the trusted process.
+
+The Worker flag `HYPERBOT_ACTIVE_WINDOW_TOOL=1` opts into the active window tool on openJiuwen 0.1.23.
+Use a dedicated Worker for this process-wide switch. The runtime still decides when a window can change.
+
 ```ts
 const execution = await client.submitHostExecution({
   version: 1,

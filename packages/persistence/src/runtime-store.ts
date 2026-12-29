@@ -11,7 +11,7 @@ type TeamStorage = Pick<Store, "groupSettings" | "updateGroupSettings" | "create
 type ArchiveStorage = Pick<Store, "canArchiveChat" | "archiveChat" | "canDisbandGroup" | "disbandGroup">;
 type ExecutionEventStorage = Pick<Store, "canReadExecutionEvents" | "executionEventPage">;
 type HostExecutionStorage = Pick<Store, "canSubmitHostExecution" | "enqueueHostExecution" | "getHostExecution" | "retryHostExecution"
-  | "steerHostExecution" | "hostExecutionSteering" | "hostExecutionRequest" | "hostModelConnection" | "hostSubmittedTools" | "parkHostTool" | "claimHostTool" | "resolveHostTool">;
+  | "steerHostExecution" | "hostExecutionSteering" | "hostExecutionRequest" | "hostModelConnection" | "hostSubmittedTools" | "parkHostTool" | "claimedHostToolScope" | "claimHostTool" | "resolveHostTool">;
 
 /** Public state operations and transaction semantics shared by runtime storage providers. */
 export type RuntimeStore = Omit<Store, keyof StorePorts | keyof TeamStorage | "authorizedConversationUploads" | "answerChatQuestion" | keyof ArchiveStorage | keyof ExecutionEventStorage | keyof HostExecutionStorage>

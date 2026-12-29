@@ -26,6 +26,14 @@ from openjiuwen.core.common.logging.log_config import configure_log_config
 # Configure this before importing Agent Core modules that initialize their loggers.
 configure_log_config({"level": logging.CRITICAL + 1, "output": [], "interface_output": [], "performance_output": []})
 
+# Opt in only within this worker process. Agent Core's persistent window
+# manager still checks the execution boundary before accepting a handoff.
+if os.environ.get("HYPERBOT_ACTIVE_WINDOW_TOOL") == "1":
+    from openjiuwen.harness.persistent_agent.schema import spec as window_spec
+    if version("openjiuwen") != "0.1.23" or not hasattr(window_spec, "ACTIVE_WINDOW_SWITCH_ENABLED"):
+        raise RuntimeError("Unsupported persistent window adapter")
+    window_spec.ACTIVE_WINDOW_SWITCH_ENABLED = True
+
 from openjiuwen.core.runner.callback import decorator as callback_decorator, framework as callback_framework
 from persistent_group import automatic_coordinator, coordinator_turn, TEAM_VOICE
 from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
