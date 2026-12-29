@@ -849,9 +849,13 @@ test("native private recipient invokes the coordinator's frozen time grant", {ti
   const store = new Store(database);
   const owner = store.createBot("Owner", "Coordinate the time request.");
   store.tools.setEnabled(owner.id,"get_utc_time",true);
+  // Simulate an existing database from before the arithmetic tool was removed.
+  const retired = "calculate_arithmetic";
+  store.tools.setEnabled(owner.id, retired, true);
   store.close();
-  const evidence = [];
+  const evidence = [], catalogs = [];
   const model = await startFakeModel(t, async(body,res)=>{
+    catalogs.push(body.tools?.map(t => t.function.name) ?? []);
     const reply = (content,extra={})=>modelReply(res,body,{role:"assistant",content,...extra},
       {id:randomUUID(),model:"peer"});
     const call=(name,args)=>reply(null,{tool_calls:[{type:"function",id:randomUUID(),
@@ -872,10 +876,14 @@ test("native private recipient invokes the coordinator's frozen time grant", {ti
   });
   const {client}=await launchStack(t,{model:{name:"peer",url:model.url},database,profile:"personal",
     env:{server:{HYPERBOT_PRIVATE_SPECIALISTS:"1"}}});
+  const available = await client.listBotTools(owner.id);
+  assert(!available.some(tool => tool.name === retired));
+  await assert.rejects(client.setBotTool(owner.id, retired, true), {status:404, code:"tool_not_found"});
   const chat=await client.createConversation(owner.id);
   const first=await client.sendMessage(chat.id,"Check with a private time specialist",randomUUID());
   const done=await client.waitForRun(first.id,undefined,AbortSignal.timeout(14000));
   assert.equal(done.output,"Measured");
+  assert(catalogs.every(names => !names.includes(retired)));
   assert.equal(evidence.length,1);
   assert.ok(Number.isFinite(Date.parse(evidence[0])));
 });

@@ -963,16 +963,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name="amend_bot_task"),
                                                     ConfirmPayload(approved=ok))
             receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
-            calculator = [SimpleNamespace(name="calculate_arithmetic")]
-            self.assertEqual(await offered("r", [receipt], calculator), [] if pending else calculator)
+            clock = [SimpleNamespace(name="get_utc_time")]
+            self.assertEqual(await offered("r", [receipt], clock), [] if pending else clock)
             if pending:
                 notice.assert_awaited_once()
                 hint = notice.await_args.args[0]
                 self.assertEqual(hint.metadata[OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA], "hyperbot_submission_ack")
                 self.assertIn("one short sentence", hint.content)
-                self.assertEqual(await offered("r", [receipt, hint], calculator), [])
+                self.assertEqual(await offered("r", [receipt, hint], clock), [])
             notice.assert_not_awaited()
-            self.assertEqual(await offered("next", [receipt], calculator), calculator)
+            self.assertEqual(await offered("next", [receipt], clock), clock)
             notice.assert_not_awaited()
             self.assertEqual(await offered("r", [receipt]), [] if pending else tools[1:3])
             self.assertEqual(await offered("r", [receipt], tools[2:3]), [] if pending else tools[2:3])
@@ -992,7 +992,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             resolved = await gate.resolve_interrupt(None, SimpleNamespace(id="a", name=names[0]),
                                                     ConfirmPayload(approved=True))
             receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
-            verification = [SimpleNamespace(name="calculate_arithmetic")]
+            verification = [SimpleNamespace(name="get_utc_time")]
             self.assertEqual(await offered("r", [receipt], verification), verification)
             self.assertEqual(await offered("r", [receipt]), tools[1:3] if changed else tools[1:])
             self.assertEqual(await offered("next", [receipt]), tools)
