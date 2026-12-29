@@ -106,6 +106,12 @@ def main():
     script.write_text(request["code"], encoding="utf-8")
     command = ["/bin/bash", "--noprofile", "--norc"] if bash else [sys.executable, "-I"]
     env = {"PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath)), "LANG": "C.UTF-8"}
+    # Same-second, same-length edits can otherwise reuse timestamp-based bytecode.
+    if mode:
+        if bash:
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+        else:
+            command.append("-B")
     development = bash and sys.argv[2:3] == ["developer"]
     if development:
         home = ROOT / ".home"

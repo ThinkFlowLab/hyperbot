@@ -552,6 +552,11 @@ test("Docker Bash can use Git and install local JS packages offline in a fresh w
   };
   const stdout = await run(`set -eu
     test "$(ls /sys/class/net)" = lo
+    git init -q .
+    echo original > tracked.txt
+    git add tracked.txt
+    echo edited > tracked.txt
+    git diff -- tracked.txt | grep -q '^+edited'
     git init -q repo
     git clone -q repo copy
     mkdir dep
@@ -811,6 +816,8 @@ PY` }, t.signal);
   const first = await run(`
     test "$HB_WORKSPACE" = created
     export PREVIOUS_CALL=1
+    echo 'value = 1' > stamp.py
+    python3 -c 'import os; os.utime("stamp.py", (1680200000,)*2); import stamp; assert stamp.value == 1'
     npm install --offline --ignore-scripts ./dep
     echo edited > lib.txt
     echo first > "$HB_OUTPUT_DIR/draft.txt"
@@ -823,6 +830,8 @@ PY` }, t.signal);
     test "$HB_WORKSPACE" = resumed
     test -z "\${PREVIOUS_CALL-}"
     test -f "$HOME/marker"
+    echo 'value = 2' > stamp.py
+    python3 -c 'import os; os.utime("stamp.py", (1680200000,)*2); import stamp; assert stamp.value == 2'
     test ! -f "$HB_OUTPUT_DIR/draft.txt"
     unzip -tq "$HB_INPUT_1"
     node -e "if (require('example') !== 42) process.exit(1)"
@@ -1041,6 +1050,8 @@ test("Docker Python keeps only task files, resets staging and isolates Bash, fre
   const first = await run([
     "import os",
     "assert os.geteuid() != 0 and set(os.listdir('/sys/class/net')) <= {'lo'}",
+    "import sys",
+    "assert sys.dont_write_bytecode",
     "private_value = 10",
     "Path('cache').write_text('kept')",
     "Path('inputs/1-values.csv').write_text('changed')",

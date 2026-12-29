@@ -89,7 +89,7 @@ cp -n .env.example .env   # set DEEPSEEK_API_KEY
 pnpm full
 ```
 
-Open the printed Chat URL and sign in with the printed access key. New Bots enable all server-available tools by default (including `web_search`, `fetch_webpage`, Word/Excel/PowerPoint generation, and `local_bash` under OS confinement). Write and desktop actions still ask for approval. Each run gets an offline scratch directory, removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
+Open the printed Chat URL and sign in with the printed access key. New Bots enable all server-available tools by default (including `web_search`, `fetch_webpage`, Word/Excel/PowerPoint generation, and `local_bash` under OS confinement). Write and desktop actions still ask for approval. Private chats keep their offline scratch directory across follow-ups on the same host. Other runs get separate directories. Managed directories are removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
 
 In **New Bot**, choose **Runtime → Local harness** to run an [installed CLI](docs/getting-started.md#local-agent-harnesses). The built-in runtime remains the default.
 
@@ -134,7 +134,8 @@ Hyperbot reads its configuration from environment variables. The launchers `pnpm
 
 | Variable | Default | Enables / purpose |
 | --- | --- | --- |
-| `HYPERBOT_LOCAL_WORKSPACE` | Private scratch directory per run | Shared workspace root for `local_bash` (registered by default when `local-tools` is enabled; requires Linux bubblewrap/Landlock or macOS Seatbelt). Use only a dedicated, non-sensitive folder. |
+| `HYPERBOT_LOCAL_WORKSPACE_SCOPE` | `conversation` for managed private chats | [Continue a private project](docs/sandbox.md#continue-a-private-project) across messages on one host. Set to `run` for a fresh managed directory per run. |
+| `HYPERBOT_LOCAL_WORKSPACE` | Unset | Shared workspace root for `local_bash` (registered by default when `local-tools` is enabled; requires Linux bubblewrap/Landlock or macOS Seatbelt). Use only a dedicated, non-sensitive folder. |
 | `HYPERBOT_SANDBOX_NETWORK` | `bridge` | Docker sandbox networking; `none` keeps `sandbox_python` / `sandbox_bash` offline. Docker sandbox tools load when the image `hyperbot-sandbox:python3.12` is present. |
 | `HYPERBOT_DOCKER_COMMAND` | `docker` | Docker client used for sandbox tools, desktops and desktop backups. |
 | `HYPERBOT_LOCAL_HARNESSES` | Unset (off); `pnpm full` local operator uses `*` | Comma-separated local CLI IDs (`codex`, `claude`, `cursor`, `gemini`, `opencode`, `pi`, `copilot`) that Bots may run as [local harnesses](docs/getting-started.md#local-agent-harnesses). `*` allows all installed ones; an empty value disables them. |

@@ -159,15 +159,17 @@ test("local_bash plugin executes under the configured workspace", async (t) => {
   assert.equal(body.mode, "workspace-write");
 });
 
-test("model shell isolates runs, server data, environment and loopback", async t => {
+test("explicit run scope isolates follow-ups, server data, environment and loopback", async t => {
   const sibling = await testDirectory(t, "hyperbot-private-");
   const files = [".env", "session.json", "hyperbot.sqlite"].map(name => join(sibling, name));
   for (const file of files) await writeFile(file, "fixture-secret");
-  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  const host = await activatePlugins([localBashToolsPlugin({ env: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "run" } })]);
   t.after(() => host.close());
   const provider = host.collect(toolServices.scoped)[0].value;
+  const chat = { botId: "bot", userId: "user", appId: null, groupId: null, conversationId: "shared" };
+  assert.equal(provider.definitions(chat)[2].definition.name, "local_apply_patch");
   const run = async (command, runId = "one", mode) => JSON.parse((await provider.execute(
-    provider.definitions()[0], { command, mode }, { runId, signal: AbortSignal.timeout(20000) },
+    provider.definitions(chat)[0], { command, mode }, { ...chat, runId, signal: AbortSignal.timeout(20000) },
   )).content);
   assert.equal((await run("echo unsafe", "one", "danger-full-access")).status, "invalid_request");
   const first = await run("echo here > marker && pwd");
@@ -183,6 +185,11 @@ test("model shell isolates runs, server data, environment and loopback", async t
   assert.equal(result.stdout, "here\n\n");
   assert.notEqual(result.exitCode, 0);
   assert.notEqual((await run("cat marker", "two")).exitCode, 0);
+  const edit = provider.definitions(chat)[2];
+  const isolated = await provider.execute(edit, { patch: "*** Begin Patch\n*** Delete File: marker\n*** End Patch" },
+    { ...chat, runId: "two", signal: t.signal });
+  assert.equal(JSON.parse(isolated.content).status, "invalid_request");
+  assert.equal((await run("cat marker")).stdout, "here\n");
   assert.notEqual((await run("touch second", "one", "read-only")).exitCode, 0);
   const { createServer } = await import("node:net");
   const server = createServer(socket => socket.end());
@@ -209,4 +216,192 @@ test("oversized local_bash receipts preserve JSON and both channels", async t =>
   assert.match(receipt.stdout, /^📚"\n/);
   assert.match(receipt.stderr, /^错误\t/);
   assert.ok(receipt.stdout.isWellFormed() && receipt.stderr.isWellFormed());
+});
+
+test("private local commands report the confined toolchain once and observe same-size Python edits", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const run = async (command, runId = "one") => JSON.parse((await provider.execute(
+    provider.definitions()[0], { command }, { runId, signal: t.signal },
+  )).content);
+  const first = await run("command -v grep; command -v rg || true; echo ready");
+  if (first.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  assert.equal(first.workspace, "created");
+  assert.ok(first.environment.available.includes("grep"));
+  assert.equal(first.environment.available.includes("rg"), first.stdout.includes("/rg\n"));
+  assert.equal(first.environment.missing.includes("rg"), !first.stdout.includes("/rg\n"));
+  assert.equal(first.stdout.trim().split("\n").at(-1), "ready");
+  const second = await run("ls | grep -q '^missing$' || echo ok");
+  assert.equal(second.workspace, "resumed");
+  assert.equal(second.environment, undefined);
+  assert.equal(second.stdout, "ok\n");
+  assert.deepEqual((await run("true", "two")).environment, first.environment);
+  if (first.environment.available.includes("python3")) {
+    const read = n => run(`echo 'value = ${n}' > example.py
+python3 -c 'import os; os.utime("example.py", (1680200000,)*2); import example; print(example.value)'`);
+    assert.equal((await read(1)).stdout, "1\n");
+    assert.equal((await read(2)).stdout, "2\n");
+  }
+  if (process.platform === "linux" && first.environment.available.includes("mawk")) {
+    const { existsSync } = await import("node:fs");
+    if (existsSync("/usr/bin/awk")) assert.equal((await run("echo ok | awk '{print $1}'")).stdout, "ok\n");
+  }
+});
+
+test("private scratch defaults to conversation isolation across identities, groups, hosted and automated runs", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const base = { userId: "owner", appId: null, botId: "bot", conversationId: "chat", groupId: null, signal: t.signal };
+  const exec = async (runId, command, overrides = {}) => {
+    const scope = { ...base, runId, ...overrides };
+    return JSON.parse((await provider.execute(provider.definitions(scope)[0], { command }, scope)).content);
+  };
+  const first = await exec("one", "echo retained > file; pwd");
+  if (first.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  const next = await exec("two", "cat file");
+  assert.equal(next.stdout, "retained\n");
+  assert.equal(next.workspace, "resumed");
+  assert.ok(next.environment.available.includes("ls"));
+  assert.match(provider.definitions(base)[0].definition.description, /private conversation/);
+  const other = [{ userId: "other" }, { appId: "app" }, { botId: "other" }, { conversationId: "other" },
+    { groupId: "group" }, { triggerSource: "schedule" }, { hostExecution: {} }, { conversationId: undefined }];
+  for (const [i, overrides] of other.entries()) {
+    const scope = { ...base, ...overrides, runId: "other-" + i };
+    const exportTool = provider.definitions(scope)[1];
+    const result = await provider.execute(exportTool, { path: "file" }, scope);
+    assert.equal(result.artifact, undefined);
+    const isolated = await exec(scope.runId, "test ! -e file", overrides);
+    assert.equal(isolated.exitCode, 0, isolated.stderr);
+    if (scope.groupId || scope.triggerSource || scope.hostExecution || !scope.conversationId) {
+      await exec(scope.runId, "echo private > marker", overrides);
+      const followUp = await exec(scope.runId + "-next", "test ! -e marker", overrides);
+      assert.equal(followUp.workspace, "created");
+      assert.equal(followUp.exitCode, 0, followUp.stderr);
+    }
+  }
+  const file = await provider.execute(provider.definitions(base)[1], { path: "file" }, { ...base, runId: "two" });
+  assert.equal(file.artifact.bytes.toString(), "retained\n");
+  await host.close();
+  await assert.rejects(readFile(join(first.stdout.trim(), "file")), { code: "ENOENT" });
+});
+
+test("private local_apply_patch applies literal diffs, rejects bad context and checks scope again", async t => {
+  const env = { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "conversation" };
+  assert.throws(() => localBashToolsPlugin({ env, workspaceRoot: "/tmp" }), /unset HYPERBOT_LOCAL_WORKSPACE/);
+  const host = await activatePlugins([localBashToolsPlugin({ env })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const scope = { userId: "owner", botId: "bot", appId: null, groupId: null, conversationId: "chat", runId: "edit", signal: t.signal };
+  const [shell, , patch] = provider.definitions(scope);
+  assert.equal(patch.definition.name, "local_apply_patch");
+  const execute = async (tool, args, overrides) => JSON.parse((await provider.execute(tool, args, { ...scope, ...overrides })).content);
+  const diff = "--- a/note\n+++ b/note\n@@ -1,2 +1,2 @@\n before\n-old\n+$(touch injected) 'literal'";
+  for (const overrides of [{ groupId: "g" }, { triggerSource: "schedule" }, { hostExecution: {} }]) {
+    assert.equal(provider.definitions({ ...scope, ...overrides }).length, 2);
+    assert.equal((await execute(patch, { patch: diff }, overrides)).status, "invalid_request");
+  }
+  for (const args of [{ patch: "" }, { patch: diff, command: "touch injected" }, { patch: "a".repeat(32_001) }]) {
+    assert.equal((await execute(patch, args)).status, "invalid_request");
+  }
+  const start = await execute(shell, { command: "printf 'before\\nold\\n' > note" }, { runId: "first" });
+  if (start.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  if (!start.environment.available.includes("git")) return t.skip("Git unavailable");
+  const invalid = diff + "\n--- a/absent\n+++ b/absent\n@@ -1 +1 @@\n-old\n+new";
+  assert.notEqual((await execute(patch, { patch: invalid })).exitCode, 0);
+  assert.equal((await execute(shell, { command: "cat note" })).stdout, "before\nold\n");
+  const changed = await execute(patch, { patch: diff });
+  assert.equal(changed.exitCode, 0, changed.stderr);
+  assert.equal((await execute(shell, { command: "test ! -e injected && cat note" }, { runId: "last" })).stdout,
+    "before\n$(touch injected) 'literal'\n");
+  assert.notEqual((await execute(patch, { patch: diff })).exitCode, 0);
+});
+
+test("private project pipelines surface failures through a successful output filter", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const scope = { userId: "owner", botId: "bot", appId: null, groupId: null, conversationId: "chat", runId: "edit", signal: t.signal };
+  const exec = async (command, overrides) => {
+    const context = { ...scope, ...overrides };
+    return JSON.parse((await provider.execute(provider.definitions(context)[0], { command }, context)).content);
+  };
+  const pipeline = "(echo failed >&2; exit 7) 2>&1 | tail -n 1";
+  const failed = await exec(pipeline);
+  if (failed.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  assert.equal(failed.stdout, "failed\n");
+  assert.equal(failed.exitCode, 7);
+  assert.equal((await exec("set +o pipefail; " + pipeline)).exitCode, 0);
+  assert.equal((await exec(pipeline, { groupId: "group", runId: "group" })).exitCode, 0);
+  if (failed.environment.available.includes("python3")) {
+    const tests = "import unittest\nclass Example(unittest.TestCase):\n    def test_bad(self): self.fail('expected')";
+    const result = await exec("cat > test_project.py <<'PY'\n" + tests + "\nPY\npython3 -m unittest -v test_project 2>&1 | tail -25");
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stdout, /FAILED/);
+  }
+});
+
+test("private patches verify only after success and separate test failures from edit failures", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const scope = { userId: "owner", botId: "bot", appId: null, groupId: null, conversationId: "chat", runId: "edit", signal: t.signal };
+  const [shell, , patch] = provider.definitions(scope);
+  const exec = async (tool, args, overrides) => JSON.parse((await provider.execute(tool, args, { ...scope, ...overrides })).content);
+  const add = "*** Begin Patch\n*** Add File: data\n+old\n*** End Patch";
+  const run = verify => exec(patch, { patch: add, verify });
+  for (const bad of [null, 1, " ", "true\0false", "a".repeat(12_001)]) {
+    assert.equal((await run(bad)).status, "invalid_request");
+  }
+  assert.equal((await exec(patch, { patch: add, verify: "touch leaked" }, { groupId: "group" })).status, "invalid_request");
+  const created = await run("(cat data; echo failed >&2; exit 7) | tail -n 1");
+  if (created.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  if (!created.environment.available.includes("git")) return t.skip("Git unavailable");
+  assert.equal(created.patchApplied, true);
+  assert.equal(created.exitCode, 7);
+  assert.equal(created.stdout, "old\n");
+  assert.equal(created.stderr, "failed\n");
+  assert.notEqual(created.enforcement, "none");
+  assert.equal((await run("touch unexpected")).patchApplied, false);
+  assert.equal((await exec(patch, { patch: "*** Begin Patch", verify: "touch unexpected" })).patchApplied, false);
+  const edited = await exec(patch, {
+    patch: "--- a/data\n+++ b/data\n@@ -1 +1 @@\n-old\n+new",
+    verify: "test ! -e unexpected && grep -x new data",
+  }, { runId: "next" });
+  assert.equal(edited.workspace, "resumed");
+  assert.equal(edited.patchApplied, true);
+  assert.equal(edited.exitCode, 0);
+  assert.equal(edited.stdout, "new\n");
+  assert.equal((await exec(shell, { command: "cat data" })).stdout, "new\n");
+});
+
+test("DSH patch blocks edit sandbox files together and reject missing context or unsafe paths", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "conversation" } })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const scope = { userId: "owner", botId: "bot", appId: null, groupId: null, conversationId: "chat", runId: "edit", signal: t.signal };
+  const [shell, , patch] = provider.definitions(scope);
+  const exec = async command => JSON.parse((await provider.execute(shell, { command }, scope)).content);
+  const apply = async body => JSON.parse((await provider.execute(patch, {
+    patch: "*** Begin Patch\n" + body + "\n*** End Patch",
+  }, scope)).content);
+  const first = await exec("pwd; printf 'old\\r\\n' > win; printf abc > short; ln -s win link");
+  if (first.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  if (!first.environment.available.includes("git")) return t.skip("Git unavailable");
+  const add = "*** Add File: folder/new file\n+one\n+two\n*** Add File: literal\n+$(touch unexpected)";
+  const created = await apply(add);
+  assert.equal(created.exitCode, 0, created.stderr);
+  assert.notEqual((await apply(add)).exitCode, 0);
+  assert.equal((await exec("test ! -e unexpected && cat literal")).stdout, "$(touch unexpected)\n");
+  const change = "*** Update File: folder/new file\n@@\n one\n-two\n+three";
+  for (const bad of ["*** Update File: win\n@@\n-missing\n+new", "*** Delete File: ../outside",
+    "*** Add File: /outside\n+x", "*** Update File: link\n@@\n-old\n+new", "*** Delete File: .git/config"]) {
+    assert.equal((await apply(change + "\n" + bad)).status, "invalid_request");
+    assert.equal((await exec("cat 'folder/new file'")).stdout, "one\ntwo\n");
+  }
+  const changed = await apply([change, "*** Delete File: literal", "*** Update File: " + first.stdout.trim() + "/win",
+    "@@", "-old", "+new", "*** Update File: short", "@@", "-abc", "+def"].join("\n"));
+  assert.equal(changed.exitCode, 0, changed.stderr);
+  assert.equal((await exec("test ! -e literal && cat 'folder/new file' win short")).stdout, "one\nthree\nnew\r\ndef\n");
 });

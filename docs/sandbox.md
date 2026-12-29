@@ -182,13 +182,63 @@ grant network access, or restrict where networked scripts can connect.
 With the bundled local tools enabled, `local_bash` can run
 `python3 -I -c 'print(6 * 7)'` if the system interpreter is available.
 On Linux, the private shell uses bubblewrap. Each command starts a new
-process. Files in the default private workspace survive across calls in
-that run. The available modules depend on the host. This tool has no
+process. Private chats reuse files across calls and follow-up messages on
+the same host by default. The available modules depend on the host. This tool has no
 `artifact_ids` or `packages` parameter. Use `export_local_file` to request
 delivery of a generated binary. If the OS cannot provide the required
 isolation, the command fails without running outside the sandbox.
 
 The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` and points `HOME` and `TMPDIR` at the private workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
+
+### Continue a private project
+
+By default, a private conversation keeps its managed local scratch directory
+across messages. Leave both workspace variables unset to use this behavior.
+Set `HYPERBOT_LOCAL_WORKSPACE_SCOPE=run` on the API host to start each run in
+a fresh directory. Start the server with the bundled local tools enabled. In a private chat, ask the Bot to create and test a
+small project. In a follow-up, ask it to change one function and rerun the tests.
+
+The host keys each directory by application, user, Bot and conversation. Group
+messages, automations and externally hosted runs still get per-run scratch.
+Starting another conversation gives you a clean directory. The private
+directory includes local Git configuration and dependencies. Treat previous
+files as untrusted. Scratch lives on one host and is removed on normal plugin
+shutdown. Export work you want to keep before restarting the host.
+Setting `HYPERBOT_LOCAL_WORKSPACE` overrides managed scratch with one shared
+directory. Existing fixed directories keep their behavior. The host rejects a
+fixed directory combined with an explicit `HYPERBOT_LOCAL_WORKSPACE_SCOPE=conversation` setting.
+
+- The first completed local command in a run reports a sample of available and
+  missing system commands in `environment`. The plugin checks the isolated
+  system path once and caches the result until shutdown. This inventory does
+  not include project-specific environments. The `workspace` result indicates
+  whether scratch was created, resumed or explicitly configured.
+- Private chats with managed scratch include `local_apply_patch` in both
+  modes. This tool is omitted for manually configured shared roots. Supply
+  a unified Git diff with `a/` and `b/` paths or a
+  `*** Begin Patch` block ending with `*** End Patch`. For blocks, use one
+  Add, Update or Delete File operation per relative path. The DSH matcher
+  handles up to 24 text files with at most 160 KB of source per file and
+  1 MB of generated diff. Use Git diffs for renames. Both formats accept
+  up to 32,000 characters in `patch` and require Git. The tool sends the
+  diff on stdin to Git in the same scratch directory as `local_bash`.
+  Optionally include a `verify` Bash command (up to 12,000 characters) to run
+  tests after Git applies the patch. The command runs in a separate offline
+  shell with the same workspace write access. When `patchApplied` is true,
+  the exit code and output describe the check. A failed check leaves the
+  edits in place. If the patch fails, verification is skipped. Export still
+  requires approval.
+- Managed conversation shells and patch verification commands enable Bash
+  `pipefail`. A failing test piped to `tail` still reports a nonzero exit
+  code. Use `set +o pipefail` when you intentionally want only the last
+  command's status, for example when a reader stops early. For a sequence
+  of checks, use `&&` so later commands cannot mask earlier failures.
+- Local shell commands and retained Docker tasks disable ordinary Python
+  bytecode writes to prevent stale imports after rapid edits. Python may
+  still read bytecode already included with a project.
+- Docker workspaces stay separate and task-scoped. The Docker work directory
+  belongs to the container user so Git can run directly at its root without
+  changing Git's ownership checks.
 
 ## Reading attached files
 

@@ -14,6 +14,7 @@ export interface LocalBashRequest {
   signal: AbortSignal;
   timeoutMs?: number;
   privateWorkspace?: boolean;
+  pipefail?: boolean;
 }
 
 export interface LocalBashResult {
@@ -70,17 +71,25 @@ async function spawnArgv(
   signal: AbortSignal,
   timeoutMs: number,
   isolated: boolean,
+  input?: string,
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   return await new Promise((resolve, reject) => {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd,
-      env: isolated ? { PATH: "/usr/bin:/bin", HOME: cwd, TMPDIR: cwd, LANG: "C" } : process.env,
+      env: isolated ? { PATH: "/usr/bin:/bin", HOME: cwd, TMPDIR: cwd, LANG: "C", PYTHONDONTWRITEBYTECODE: "1" } : process.env,
       signal: deadline,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
-    const stdout = collect(child.stdout, maxOutput);
-    const stderr = collect(child.stderr, maxOutput);
+    if (input !== undefined && child.stdin) {
+      // Git or the sandbox can exit before consuming an invalid patch.
+      child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE") reject(error);
+      });
+      child.stdin.end(input);
+    }
+    const stdout = collect(child.stdout!, maxOutput);
+    const stderr = collect(child.stderr!, maxOutput);
     child.once("error", error => {
       if ((error as NodeJS.ErrnoException).name === "AbortError") {
         resolve({ exitCode: null, stdout: stdout.text(), stderr: stderr.text(), timedOut: true });
@@ -103,6 +112,25 @@ async function spawnArgv(
 
 /** Run a host Bash command under DSH local OS confinement, or unconfined for explicit danger-full-access. */
 export async function runLocalBash(request: LocalBashRequest): Promise<LocalBashResult> {
+  return executeBash(request);
+}
+
+// Keep diff text out of shell syntax and arguments. Only the fixed command runs.
+export function readPatchSource(workspaceRoot: string, path: string, signal: AbortSignal): Promise<LocalBashResult> {
+  return executeBash({
+    workspaceRoot, signal, privateWorkspace: true, mode: "read-only", timeoutMs: 2000,
+    command: 'IFS= read -r file && test -f "$file" && test ! -L "$file" && cat -- "./$file"',
+  }, path + "\n");
+}
+
+export function applyGitDiff(workspaceRoot: string, patch: string, signal: AbortSignal): Promise<LocalBashResult> {
+  return executeBash({
+    workspaceRoot, signal, privateWorkspace: true, mode: "workspace-write",
+    command: "git apply --verbose --recount --whitespace=nowarn -",
+  }, patch.endsWith("\n") ? patch : patch + "\n");
+}
+
+async function executeBash(request: LocalBashRequest, input?: string): Promise<LocalBashResult> {
   const mode = request.mode ?? "workspace-write";
   if (typeof request.command !== "string" || !request.command.trim() || request.command.length > maxCommand) {
     return {
@@ -127,7 +155,10 @@ export async function runLocalBash(request: LocalBashRequest): Promise<LocalBash
   }
 
   const isolated = request.privateWorkspace === true;
-  const argv = isolated ? ["/bin/bash", "--noprofile", "--norc", "-c", request.command] : ["bash", "-lc", request.command];
+  const options = request.pipefail ? ["-o", "pipefail"] : [];
+  const argv = isolated
+    ? ["/bin/bash", "--noprofile", "--norc", ...options, "-c", request.command]
+    : ["bash", ...options, "-lc", request.command];
   const timeoutMs = request.timeoutMs ?? 60_000;
   try {
     request.signal.throwIfAborted();
@@ -143,7 +174,7 @@ export async function runLocalBash(request: LocalBashRequest): Promise<LocalBash
       spawnArgvList = isolated ? privateShell(confined.argv, workspaceRoot, mode === "workspace-write") : confined.argv;
       enforcement = confined.enforcement;
     }
-    const result = await spawnArgv(spawnArgvList, workspaceRoot, request.signal, timeoutMs, isolated);
+    const result = await spawnArgv(spawnArgvList, workspaceRoot, request.signal, timeoutMs, isolated, input);
     if (result.timedOut) {
       return {
         status: "timed_out",
