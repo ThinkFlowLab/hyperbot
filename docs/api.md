@@ -1057,10 +1057,6 @@ With the administration plugin installed, a direct human owner can use the follo
 
 When capabilities include `queue-only-steering`, `POST /v1/runs/{id}/steering` accepts an optional boolean `onlyIfQueued` alongside `text` and `expectedAttempt`. In the SDK use `steerRun(id, text, key, attempt, { onlyIfQueued: true })`. The owner check, steering policy and attempt limit still apply. The service admits a new queue-only instruction only while the attempt is queued. A lost pickup race returns HTTP 409 with `steering_unavailable`. Replaying an accepted key with the same text and attempt returns the original receipt even after pickup. Read `runSteering` for actual consumption. Omitting the flag preserves active-run steering.
 
-### Exact arithmetic
-
-The local tools plugin provides `calculate_arithmetic` to verify numeric results without a process sandbox. Bots that use the default HTTP tool set receive it automatically. For a custom tool list, include the name explicitly. Small windows can load the schema through `tool_search`. The read-only tool takes one `expression` string with decimal literals, parentheses, unary minus and the four operators `+ - * /`. The limit is 512 characters with at most 32 nested parentheses or unary signs. It returns the expression and an exact string `value`, using a fraction when 32 decimal places would lose precision. Invalid input or division by zero returns `invalid_arithmetic`. A successful evaluation checks the expression supplied by the caller. The caller must still check its inputs against the task and any revisions.
-
 ### Private specialists
 
 After an amendment attempt, the same turn cannot dispatch a replacement task. An expired handle can leave the edit unconfirmed. A subsequent private send in that turn returns `amendment_unconfirmed` if no change was recorded. Ask the owner before starting a replacement in a later turn.
