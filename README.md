@@ -97,6 +97,8 @@ In **New Bot**, Chat preselects all server-available tools by default (set `HYPE
 
 Install the [GitHub CLI](https://cli.github.com/) on the local API host and select **Connected apps → GitHub CLI → Connect**. [Enter the device code on GitHub](docs/operations.md#sign-in-with-a-device-code). The default local operator can use this connector without Composio.
 
+For offline Python and NumPy without Docker, install [uv](https://docs.astral.sh/uv/getting-started/installation/), run `pnpm setup:local-python` and restart Hyperbot. See [Python in a private shell](docs/sandbox.md#python-in-a-private-shell).
+
 Optional: `docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image` for Docker sandbox tools. Docker tasks use [bridge networking](docs/sandbox.md#docker-sandbox-networking) by default. Set `HYPERBOT_SANDBOX_NETWORK=none` for offline tasks. Set `HYPERBOT_DESKTOP_IMAGE` for persistent Bot computers, and `HYPERBOT_COMPOSIO_API_KEY` for connected apps.
 
 `localBashToolsPlugin` from `@hyperbot/sandbox`, web research (`@hyperbot/web-search`), and Office document generation (`@hyperbot/docx`, `@hyperbot/xlsx`, `@hyperbot/pptx`) are registered by default whenever `local-tools` is enabled and the optional packages are installed. `local_bash` requires Linux bubblewrap/Landlock or macOS Seatbelt and fails closed if private filesystem and network isolation are unavailable.

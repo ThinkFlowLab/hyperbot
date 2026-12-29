@@ -10,7 +10,7 @@ import { inspectLocalEnvironment } from "./local-environment.js";
 
 const modes = new Set<LocalBashMode>(["read-only", "workspace-write"]);
 
-const networkHint = "Outbound networking is disabled. PATH=/usr/bin:/bin. HOME and TMPDIR point to the workspace. "
+const networkHint = "Outbound networking is disabled. PATH=/usr/bin:/bin with optional dedicated Python commands first. HOME and TMPDIR point to the workspace. "
   + "Host CLIs outside these system paths, user configuration, credentials and host environment tokens are unavailable. "
   + "Do not probe for them. Use web_search or fetch_webpage for public data, or a granted connected-app tool. "
   + "If no tool supports the action, explain the missing permission.";
@@ -26,6 +26,7 @@ const scratchHint = " Files written in this workspace are scratch files: they ar
 const shellDescription = (lifetime: string) =>
   "Run offline Bash in an isolated workspace. Files persist across calls " + lifetime + ". Prefer sandbox_bash when available."
   + " The first result lists system commands. Reuse that inventory and batch related checks. Each call starts a new shell."
+  + " Use environment.python for the tested interpreter and NumPy availability. Verify the actual source before claiming it passed."
   + scratchHint + " " + networkHint;
 
 const localBash = {

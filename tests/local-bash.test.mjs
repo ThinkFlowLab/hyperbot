@@ -2,7 +2,7 @@ import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { toolServices } from "../packages/core/dist/index.js";
@@ -180,7 +180,12 @@ test("explicit run scope isolates follow-ups, server data, environment and loopb
   assert.equal(first.exitCode, 0, first.stderr);
   assert.notEqual(first.stdout.trim(), process.cwd());
   const paths = await run('printf "%s\\n" "$PATH" "$HOME" "$TMPDIR"');
-  assert.deepEqual(paths.stdout.trim().split("\n"), ["/usr/bin:/bin", first.stdout.trim(), first.stdout.trim()]);
+  const [path, home, temp] = paths.stdout.trim().split("\n");
+  const commands = process.platform === "linux" ? "/opt/hyperbot-python/commands"
+    : join(homedir(), ".local", "share", "hyperbot", "shell-python", "commands");
+  assert.ok(path === "/usr/bin:/bin" || path === commands + ":/usr/bin:/bin");
+  assert.equal(home, first.stdout.trim());
+  assert.equal(temp, home);
   const result = await run("cat marker; echo $HYPERBOT_TEST_PYTHON; cat " + files.map(f => JSON.stringify(f)).join(" "));
   assert.equal(result.stdout, "here\n\n");
   assert.notEqual(result.exitCode, 0);
