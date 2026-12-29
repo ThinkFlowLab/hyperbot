@@ -188,7 +188,7 @@ the same host by default. The available modules depend on the host. This tool ha
 delivery of a generated binary. If the OS cannot provide the required
 isolation, the command fails without running outside the sandbox.
 
-The separate host tool `local_bash` stays offline. It uses `/usr/bin:/bin` plus the optional dedicated Python commands and points `HOME` and `TMPDIR` at the private workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
+The separate host tool `local_bash` stays offline. It uses `/usr/bin:/bin` plus the optional dedicated Python commands and points `HOME` at the private workspace. On Linux, each private `workspace-write` command gets an isolated 256 MiB `/tmp` mount as `TMPDIR`. Temporary files disappear when the command exits. Keep reusable files in the workspace. In read-only mode and on macOS, `TMPDIR` points to the workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
 
 ### Continue a private project
 

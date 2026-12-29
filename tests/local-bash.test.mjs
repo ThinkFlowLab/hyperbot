@@ -180,12 +180,20 @@ test("explicit run scope isolates follow-ups, server data, environment and loopb
   assert.equal(first.exitCode, 0, first.stderr);
   assert.notEqual(first.stdout.trim(), process.cwd());
   const paths = await run('printf "%s\\n" "$PATH" "$HOME" "$TMPDIR"');
+  const work = first.stdout.trim();
   const [path, home, temp] = paths.stdout.trim().split("\n");
   const commands = process.platform === "linux" ? "/opt/hyperbot-python/commands"
     : join(homedir(), ".local", "share", "hyperbot", "shell-python", "commands");
   assert.ok(path === "/usr/bin:/bin" || path === commands + ":/usr/bin:/bin");
-  assert.equal(home, first.stdout.trim());
-  assert.equal(temp, home);
+  assert.equal(home, work);
+  assert.equal(temp, process.platform === "linux" ? "/tmp" : work);
+  if (process.platform === "linux") {
+    const scratch = await run('test "$TMPDIR" != "$PWD" && echo temporary > "$TMPDIR/probe" && test -s "$TMPDIR/probe"');
+    assert.equal(scratch.exitCode, 0, scratch.stderr);
+    assert.equal((await run('test ! -e "$TMPDIR/probe"')).exitCode, 0);
+    const readOnly = await run('printf "%s" "$TMPDIR"', "one", "read-only");
+    assert.equal(readOnly.stdout, work);
+  }
   const result = await run("cat marker; echo $HYPERBOT_TEST_PYTHON; cat " + files.map(f => JSON.stringify(f)).join(" "));
   assert.equal(result.stdout, "here\n\n");
   assert.notEqual(result.exitCode, 0);

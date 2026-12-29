@@ -49,8 +49,11 @@ export function privateShell(argv: string[], root: string, writable: boolean): s
       .filter(path => existsSync(path)).flatMap(path => ["--ro-bind", path, path]);
     const runtime = python ? ["--ro-bind", python, "/opt/hyperbot-python",
       "--setenv", "PATH", "/opt/hyperbot-python/commands:/usr/bin:/bin"] : [];
+    // Keep temporary projects outside the checkout so they cannot inherit
+    // its configuration. Bind the checkout last, as it can live under /tmp.
+    const scratch = writable ? ["--size", "268435456", "--tmpfs", "/tmp", "--setenv", "TMPDIR", "/tmp"] : [];
     return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--dev", "/dev",
-      ...system, ...awkLink(), ...runtime, writable ? "--bind" : "--ro-bind", root, root, "--chdir", root,
+      ...system, ...awkLink(), ...runtime, ...scratch, writable ? "--bind" : "--ro-bind", root, root, "--chdir", root,
       ...argv.slice(argv.indexOf("--"))];
   }
   throw new Error("Private local_bash requires macOS Seatbelt or Linux bubblewrap.");

@@ -10,7 +10,10 @@ import { inspectLocalEnvironment } from "./local-environment.js";
 
 const modes = new Set<LocalBashMode>(["read-only", "workspace-write"]);
 
-const networkHint = "Outbound networking is disabled. PATH=/usr/bin:/bin with optional dedicated Python commands first. HOME and TMPDIR point to the workspace. "
+const networkHint = "Outbound networking is disabled. PATH=/usr/bin:/bin with optional dedicated Python commands first. HOME points to the workspace. "
+  + (process.platform === "linux"
+    ? "In workspace-write mode TMPDIR is cleared after each command. Keep reusable files in the workspace. "
+    : "TMPDIR points to the workspace. ")
   + "Host CLIs outside these system paths, user configuration, credentials and host environment tokens are unavailable. "
   + "Do not probe for them. Use web_search or fetch_webpage for public data, or a granted connected-app tool. "
   + "If no tool supports the action, explain the missing permission.";
