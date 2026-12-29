@@ -8,6 +8,7 @@
   "engines": { "node": ">=24 <25" },
   "scripts": {
     "build": "tsc -b",
+    "setup:local-python": "node packages/sandbox/setup-local-python.mjs",
     "try:minimal": "node examples/try-minimal.mjs",
     "try:sdk": "node examples/try-minimal.mjs --sdk",
     "docs:sdk": "tsc -b packages/sdk && node tests/support/sdk-reference.mjs",

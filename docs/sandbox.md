@@ -188,7 +188,7 @@ the same host by default. The available modules depend on the host. This tool ha
 delivery of a generated binary. If the OS cannot provide the required
 isolation, the command fails without running outside the sandbox.
 
-The separate host tool `local_bash` stays offline. It sets `PATH=/usr/bin:/bin` and points `HOME` at the private workspace. On Linux, each private `workspace-write` command gets an isolated 256 MiB `/tmp` mount as `TMPDIR`. Temporary files disappear when the command exits. Keep reusable files in the workspace. In read-only mode and on macOS, `TMPDIR` points to the workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
+The separate host tool `local_bash` stays offline. It uses `/usr/bin:/bin` plus the optional dedicated Python commands and points `HOME` at the private workspace. On Linux, each private `workspace-write` command gets an isolated 256 MiB `/tmp` mount as `TMPDIR`. Temporary files disappear when the command exits. Keep reusable files in the workspace. In read-only mode and on macOS, `TMPDIR` points to the workspace. It does not inherit the host user’s configuration, credentials or environment tokens. Use a granted connector for remote actions. It accepts only `read-only` and `workspace-write`. The plugin rejects `danger-full-access` before execution, even if a caller bypasses the tool schema. The low-level `runLocalBash` helper accepts that mode only outside private workspaces. Never pass model input directly to this helper.
 
 ### Continue a private project
 
@@ -239,6 +239,16 @@ fixed directory combined with an explicit `HYPERBOT_LOCAL_WORKSPACE_SCOPE=conver
 - Docker workspaces stay separate and task-scoped. The Docker work directory
   belongs to the container user so Git can run directly at its root without
   changing Git's ownership checks.
+
+### Python in a private shell
+
+On macOS, `/usr/bin/python3` can be a launcher that reports an `xcode-select` error inside Seatbelt. The Worker runs separately. Installing packages into its virtual environment does not make them available to `local_bash`.
+
+To enable offline Python with NumPy on macOS or Linux, install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run `pnpm setup:local-python` from the repository root as the account that starts Hyperbot. Restart the server. Setup downloads standalone CPython 3.12 and a pinned NumPy wheel. Repeating the command checks the existing installation. No packages are installed during a Bot run.
+
+The private shell prepends the dedicated `python` and `python3` commands to the system path. It gets read access to `~/.local/share/hyperbot/shell-python` only for this runtime. Keep that directory outside any configured workspace and free of private files. The Bot cannot write to the runtime. No host virtual environment or package cache is mounted. Docker and the Worker use their own environments.
+
+The shell checks that Python can execute code in confinement. `environment.python.command` is null if neither interpreter starts. `environment.python.numpy` reports a successful import in isolated mode, excluding project-specific modules. A launcher that fails the check appears in `environment.unusable`.
 
 ## Reading attached files
 

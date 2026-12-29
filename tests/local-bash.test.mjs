@@ -2,7 +2,7 @@ import { testDirectory } from "./support/process.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { toolServices } from "../packages/core/dist/index.js";
@@ -181,7 +181,12 @@ test("explicit run scope isolates follow-ups, server data, environment and loopb
   assert.notEqual(first.stdout.trim(), process.cwd());
   const paths = await run('printf "%s\\n" "$PATH" "$HOME" "$TMPDIR"');
   const work = first.stdout.trim();
-  assert.deepEqual(paths.stdout.trim().split("\n"), ["/usr/bin:/bin", work, process.platform === "linux" ? "/tmp" : work]);
+  const [path, home, temp] = paths.stdout.trim().split("\n");
+  const commands = process.platform === "linux" ? "/opt/hyperbot-python/commands"
+    : join(homedir(), ".local", "share", "hyperbot", "shell-python", "commands");
+  assert.ok(path === "/usr/bin:/bin" || path === commands + ":/usr/bin:/bin");
+  assert.equal(home, work);
+  assert.equal(temp, process.platform === "linux" ? "/tmp" : work);
   if (process.platform === "linux") {
     const scratch = await run('test "$TMPDIR" != "$PWD" && echo temporary > "$TMPDIR/probe" && test -s "$TMPDIR/probe"');
     assert.equal(scratch.exitCode, 0, scratch.stderr);
