@@ -277,7 +277,7 @@ test("SDK private follow-ups can patch scratch and a different conversation star
   const directory = await testDirectory(t, "hyperbot-local-followup-");
   const steps = new Map([
     ["Start project", ["local_bash", { command: "printf 'a\\nb\\n' > note" }]],
-    ["Edit project", ["local_apply_patch", { patch: "--- a/note\n+++ b/note\n@@ -1,2 +1,2 @@\n a\n-b\n+c" }]],
+    ["Edit project", ["local_apply_patch", { patch: "--- a/note\n+++ b/note\n@@ -1,2 +1,2 @@\n a\n-b\n+c", verify: "grep -x c note" }]],
     ["Check project", ["local_bash", { command: "cat note" }]],
     ["Other project", ["local_bash", { command: "test ! -e note" }]],
   ]);
@@ -312,5 +312,7 @@ test("SDK private follow-ups can patch scratch and a different conversation star
     if (!result.environment.available.includes("git")) return t.skip("Git unavailable");
   }
   assert.deepEqual(receipts.map(r => r.workspace), ["created", "resumed", "resumed", "created"]);
+  assert.equal(receipts[1].patchApplied, true);
+  assert.equal(receipts[1].stdout, "c\n");
   assert.equal(receipts[2].stdout, "a\nc\n");
 });

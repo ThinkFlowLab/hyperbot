@@ -54,10 +54,18 @@ const localPatch = {
   name: "local_apply_patch", version: "1", effect: "read",
   description: "Edit local_bash scratch with *** Begin Patch, Add/Update/Delete File and *** End Patch using relative paths,"
     + " or a unified Git diff with a/ and b/ paths."
-    + " Requires git. Check the exit code and verify changes with local_bash. Does not edit Docker files or deliver artifacts.",
+    + " Requires git. Combine related implementation and regression test edits in one patch. Include verify to run focused checks"
+    + " immediately after a successful edit. If patchApplied is true, the exit code and output describe verification."
+    + " Does not edit Docker files or deliver artifacts.",
   parameters: {
     type: "object", additionalProperties: false, required: ["patch"],
-    properties: { patch: { type: "string", minLength: 1, maxLength: 32_000 } },
+    properties: {
+      patch: { type: "string", minLength: 1, maxLength: 32_000 },
+      verify: {
+        ...localBash.parameters.properties.command,
+        description: "Optional offline Bash command in the same writable scratch directory. A failed check leaves the edit in place.",
+      },
+    },
   },
 } satisfies ToolDefinition;
 
@@ -167,7 +175,12 @@ export function localBashToolsPlugin(options: {
   const privateChat = (scope?: ToolScope) => !configured && scope?.groupId === null
     && (scope.appId === null || !!scope.appId) && !scope.triggerSource && !scope.hostExecution
     && !!scope.userId && !!scope.botId && !!scope.conversationId;
-  const chatShell = { ...localBash, description: shellDescription("in this private conversation until the host stops") };
+  const chatShell = {
+    ...localBash,
+    description: shellDescription("in this private conversation until the host stops")
+      + " Continue from existing files. Inspect relevant source, tests and Git state together in one command."
+      + " Prefer local_apply_patch with verify for focused edits. Reuse passing checks while inputs are unchanged.",
+  };
   return {
     id: "local-bash-tools",
     version: "1",
@@ -225,9 +238,15 @@ export function localBashToolsPlugin(options: {
             };
           }
           const patch = tool.definition.name === localPatch.name;
+          const verify = patch ? parameters.verify : undefined;
           if (patch && (!privateChat(context) || typeof parameters.patch !== "string" || !parameters.patch.trim()
-            || parameters.patch.length > 32_000 || parameters.patch.includes("\0") || Object.keys(parameters).length !== 1)) {
+            || parameters.patch.length > 32_000 || parameters.patch.includes("\0")
+            || Object.keys(parameters).some(key => key !== "patch" && key !== "verify"))) {
             return { content: JSON.stringify({ status: "invalid_request", next: "Supply a text patch in a private project workspace." }) };
+          }
+          if (verify !== undefined && (typeof verify !== "string" || !verify.trim() || verify.includes("\0")
+            || verify.length > localBash.parameters.properties.command.maxLength)) {
+            return { content: JSON.stringify({ status: "invalid_request", next: "Supply a nonempty verify command up to 12,000 characters." }) };
           }
           if (!patch && (tool.definition.name !== localBash.name || typeof parameters.command !== "string")) {
             return {
@@ -241,16 +260,21 @@ export function localBashToolsPlugin(options: {
           if (!previous) scratch.set(key, entry);
           const first = entry.lastRun !== runId;
           if (first) inventory ??= await inspectLocalEnvironment(entry.root, signal);
-          const result = patch
+          const editOrCommand = patch
             ? await applyLocalPatch(entry.root, parameters.patch as string, signal)
             : await runLocalBash({
               command: parameters.command as string, workspaceRoot: entry.root,
               privateWorkspace: true, mode: mode as LocalBashMode, signal,
             });
-          if (result.status !== "completed") return { content: shellReceipt(result) };
+          const applied = editOrCommand.status === "completed" && editOrCommand.exitCode === 0;
+          const result = verify && applied
+            ? await runLocalBash({ command: verify, workspaceRoot: entry.root, privateWorkspace: true, mode: "workspace-write", signal })
+            : editOrCommand;
+          const verification = verify ? { patchApplied: applied } : {};
+          if (editOrCommand.status !== "completed") return { content: shellReceipt({ ...result, ...verification }) };
           entry.lastRun = runId;
           return { content: shellReceipt({
-            ...result, workspace: previous ? "resumed" : configured ? "configured" : "created",
+            ...result, ...verification, workspace: previous ? "resumed" : configured ? "configured" : "created",
             ...(first && inventory && { environment: inventory }),
           }) };
         },
@@ -265,6 +289,7 @@ export { localBash as localBashToolDefinition, exportLocalFile as exportLocalFil
 // Budget the escaped envelope in bytes, including truncation metadata. Keep
 // both channels useful when a verbose command also emits diagnostics.
 function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>> & {
+  patchApplied?: boolean;
   workspace?: "created" | "configured" | "resumed";
   environment?: Awaited<ReturnType<typeof inspectLocalEnvironment>>;
 }): string {

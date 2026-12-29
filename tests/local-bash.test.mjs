@@ -318,6 +318,40 @@ test("private local_apply_patch applies literal diffs, rejects bad context and c
   assert.notEqual((await execute(patch, { patch: diff })).exitCode, 0);
 });
 
+test("private patches verify only after success and separate test failures from edit failures", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const scope = { userId: "owner", botId: "bot", appId: null, groupId: null, conversationId: "chat", runId: "edit", signal: t.signal };
+  const [shell, , patch] = provider.definitions(scope);
+  const exec = async (tool, args, overrides) => JSON.parse((await provider.execute(tool, args, { ...scope, ...overrides })).content);
+  const add = "*** Begin Patch\n*** Add File: data\n+old\n*** End Patch";
+  const run = verify => exec(patch, { patch: add, verify });
+  for (const bad of [null, 1, " ", "true\0false", "a".repeat(12_001)]) {
+    assert.equal((await run(bad)).status, "invalid_request");
+  }
+  assert.equal((await exec(patch, { patch: add, verify: "touch leaked" }, { groupId: "group" })).status, "invalid_request");
+  const created = await run("cat data; echo failed >&2; exit 7");
+  if (created.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  if (!created.environment.available.includes("git")) return t.skip("Git unavailable");
+  assert.equal(created.patchApplied, true);
+  assert.equal(created.exitCode, 7);
+  assert.equal(created.stdout, "old\n");
+  assert.equal(created.stderr, "failed\n");
+  assert.notEqual(created.enforcement, "none");
+  assert.equal((await run("touch unexpected")).patchApplied, false);
+  assert.equal((await exec(patch, { patch: "*** Begin Patch", verify: "touch unexpected" })).patchApplied, false);
+  const edited = await exec(patch, {
+    patch: "--- a/data\n+++ b/data\n@@ -1 +1 @@\n-old\n+new",
+    verify: "test ! -e unexpected && grep -x new data",
+  }, { runId: "next" });
+  assert.equal(edited.workspace, "resumed");
+  assert.equal(edited.patchApplied, true);
+  assert.equal(edited.exitCode, 0);
+  assert.equal(edited.stdout, "new\n");
+  assert.equal((await exec(shell, { command: "cat data" })).stdout, "new\n");
+});
+
 test("DSH patch blocks edit sandbox files together and reject missing context or unsafe paths", async t => {
   const host = await activatePlugins([localBashToolsPlugin({ env: { HYPERBOT_LOCAL_WORKSPACE_SCOPE: "conversation" } })]);
   t.after(() => host.close());

@@ -221,8 +221,12 @@ fixed directory combined with an explicit `HYPERBOT_LOCAL_WORKSPACE_SCOPE=conver
   handles up to 24 text files with at most 160 KB of source per file and
   1 MB of generated diff. Use Git diffs for renames. Both formats accept
   up to 32,000 characters in `patch` and require Git. The tool sends the
-  diff on stdin to Git in the same scratch directory as `local_bash`. Check
-  the exit code and run tests before requesting delivery. Export still
+  diff on stdin to Git in the same scratch directory as `local_bash`.
+  Optionally include a `verify` Bash command (up to 12,000 characters) to run
+  tests after Git applies the patch. The command runs in a separate offline
+  shell with the same workspace write access. When `patchApplied` is true,
+  the exit code and output describe the check. A failed check leaves the
+  edits in place. If the patch fails, verification is skipped. Export still
   requires approval.
 - Local shell commands and retained Docker tasks disable ordinary Python
   bytecode writes to prevent stale imports after rapid edits. Python may
