@@ -102,11 +102,11 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
           await import("@hyperbot/sandbox");
         if (bundledTools && !external.has("local-bash-tools")) replaceable.push(localBashToolsPlugin({ env }));
         if (!external.has("task-sandbox-tools")) {
-          if (provides(sandboxRunnerService)) replaceable.push(sandboxToolsPlugin({ defaultReadTools: true, taskBash: true }));
+          if (provides(sandboxRunnerService)) replaceable.push(sandboxToolsPlugin({ defaultReadTools: true, taskBash: true, taskPython: true }));
           else if (await hasDefaultSandboxImage(env.HYPERBOT_DOCKER_COMMAND)) {
             replaceable.push(dockerPythonSandboxPlugin({ cli: env.HYPERBOT_DOCKER_COMMAND, network: env.HYPERBOT_SANDBOX_NETWORK,
         packageMirror: env.HYPERBOT_SANDBOX_PACKAGE_MIRROR }),
-              sandboxToolsPlugin({ defaultReadTools: true, taskBash: true }));
+              sandboxToolsPlugin({ defaultReadTools: true, taskBash: true, taskPython: true }));
           }
         }
       }

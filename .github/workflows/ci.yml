@@ -195,7 +195,7 @@ jobs:
       - name: Verify approval and sandbox delivery through the public SDK
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
-          node --test --test-name-pattern='^GAIA SDK delivers sandbox' --test-reporter=spec --test-reporter-destination=stdout \
+          node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))' --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml tests/gaia-capability-system.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python

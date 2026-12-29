@@ -116,6 +116,8 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
     await exec(cli, ["rm", "-f", name], { timeout: 10_000, maxBuffer: 4096 }).catch(() => undefined);
   };
   const workspaces = new Workspaces(remove);
+  // One bounded pool, separate filesystems and resource limits for each language.
+  const workspaceKey = (runId: string, language: "bash" | "python") => JSON.stringify([runId, language]);
   const runnerId = network === "bridge" ? "docker-python-bridge" : "docker-python";
   return {
     id: packageMirror === "cn" ? runnerId + "-cn" : runnerId,
@@ -126,8 +128,9 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
     bashPathVariables: image === defaultSandboxImage,
     supportsZipWorkspace: image === defaultSandboxImage,
     supportsTaskWorkspace: image === defaultSandboxImage,
+    supportsPythonWorkspace: image === defaultSandboxImage,
     closeWorkspaces: () => workspaces.close(),
-    workspaceSelection: (runId, attempt) => workspaces.selection(runId, attempt),
+    workspaceSelection: (runId, attempt, language = "bash") => workspaces.selection(workspaceKey(runId, language), attempt),
     supportsPackages: image === defaultSandboxImage,
     async run(request, signal) {
       const inspecting = performance.now();
@@ -154,7 +157,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
       }
       const development = task.language === "bash" && image === defaultSandboxImage;
       const memory = development ? "1024m" : "160m";
-      const args = ["-I", "-c", launcher, network, ...(development ? ["developer", packageMirror] : [])];
+      const args = ["-I", "-c", launcher, network, development ? "developer" : "standard", packageMirror];
       const create = async (name: string, keep: boolean) => {
         const started = performance.now();
         await exec(cli, [
@@ -170,17 +173,20 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
         signal.throwIfAborted();
       };
       if (taskWorkspace) {
-        if (!development) throw new Error("Task workspace requires Docker Bash");
+        if (!taskWorkspace.runId || image !== defaultSandboxImage || (!development && task.workspaceZip !== undefined)) {
+          throw new Error("Unsupported task workspace");
+        }
+        const scope = { ...taskWorkspace, runId: workspaceKey(taskWorkspace.runId, task.language ?? "python") };
         const fingerprint = createHash("sha256").update(JSON.stringify([
           imageId, taskWorkspace.attempt, taskWorkspace.artifactIds, task.inputs, task.workspaceZip,
         ])).digest("hex");
-        return workspaces.execute(taskWorkspace, fingerprint, signal, async (name, resume) => {
+        return workspaces.execute(scope, fingerprint, signal, async (name, resume) => {
           if (!resume) {
             await create(name, true);
             await exec(cli, ["start", name], { timeout: 10_000, signal });
           }
           const result = await runContainer(cli, ["exec", "-i", name, "python3", ...args,
-            resume ? "resumed" : "created"], task, signal, 100_000);
+            resume ? "resumed" : "created"], task, signal, development ? 100_000 : 24_000);
           // Keep the filesystem only. Do not retain background processes.
           const check = "import os; print(sorted(int(p) for p in os.listdir('/proc') if p.isdigit() and int(p) != os.getpid()))";
           const { stdout } = await exec(cli, ["exec", name, "python3", "-I", "-c", check],
