@@ -14,6 +14,7 @@ export interface LocalBashRequest {
   signal: AbortSignal;
   timeoutMs?: number;
   privateWorkspace?: boolean;
+  pipefail?: boolean;
 }
 
 export interface LocalBashResult {
@@ -154,7 +155,10 @@ async function executeBash(request: LocalBashRequest, input?: string): Promise<L
   }
 
   const isolated = request.privateWorkspace === true;
-  const argv = isolated ? ["/bin/bash", "--noprofile", "--norc", "-c", request.command] : ["bash", "-lc", request.command];
+  const options = request.pipefail ? ["-o", "pipefail"] : [];
+  const argv = isolated
+    ? ["/bin/bash", "--noprofile", "--norc", ...options, "-c", request.command]
+    : ["bash", ...options, "-lc", request.command];
   const timeoutMs = request.timeoutMs ?? 60_000;
   try {
     request.signal.throwIfAborted();

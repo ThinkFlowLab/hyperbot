@@ -63,7 +63,7 @@ const localPatch = {
       patch: { type: "string", minLength: 1, maxLength: 32_000 },
       verify: {
         ...localBash.parameters.properties.command,
-        description: "Optional offline Bash command in the same writable scratch directory. A failed check leaves the edit in place.",
+        description: "Optional offline Bash command with pipefail in the same writable scratch directory. A failed check leaves the edit in place.",
       },
     },
   },
@@ -178,7 +178,7 @@ export function localBashToolsPlugin(options: {
   const chatShell = {
     ...localBash,
     description: shellDescription("in this private conversation until the host stops")
-      + " Continue from existing files. Inspect relevant source, tests and Git state together in one command."
+      + " Bash pipefail is on. Continue from existing files. Inspect relevant source, tests and Git state together in one command."
       + " Prefer local_apply_patch with verify for focused edits. Reuse passing checks while inputs are unchanged.",
   };
   return {
@@ -264,11 +264,13 @@ export function localBashToolsPlugin(options: {
             ? await applyLocalPatch(entry.root, parameters.patch as string, signal)
             : await runLocalBash({
               command: parameters.command as string, workspaceRoot: entry.root,
-              privateWorkspace: true, mode: mode as LocalBashMode, signal,
+              privateWorkspace: true, pipefail: conversations && privateChat(context), mode: mode as LocalBashMode, signal,
             });
           const applied = editOrCommand.status === "completed" && editOrCommand.exitCode === 0;
           const result = verify && applied
-            ? await runLocalBash({ command: verify, workspaceRoot: entry.root, privateWorkspace: true, mode: "workspace-write", signal })
+            ? await runLocalBash({
+              command: verify, workspaceRoot: entry.root, privateWorkspace: true, pipefail: true, mode: "workspace-write", signal,
+            })
             : editOrCommand;
           const verification = verify ? { patchApplied: applied } : {};
           if (editOrCommand.status !== "completed") return { content: shellReceipt({ ...result, ...verification }) };

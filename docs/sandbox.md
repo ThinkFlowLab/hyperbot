@@ -228,6 +228,11 @@ fixed directory combined with an explicit `HYPERBOT_LOCAL_WORKSPACE_SCOPE=conver
   the exit code and output describe the check. A failed check leaves the
   edits in place. If the patch fails, verification is skipped. Export still
   requires approval.
+- Managed conversation shells and patch verification commands enable Bash
+  `pipefail`. A failing test piped to `tail` still reports a nonzero exit
+  code. Use `set +o pipefail` when you intentionally want only the last
+  command's status, for example when a reader stops early. For a sequence
+  of checks, use `&&` so later commands cannot mask earlier failures.
 - Local shell commands and retained Docker tasks disable ordinary Python
   bytecode writes to prevent stale imports after rapid edits. Python may
   still read bytecode already included with a project.

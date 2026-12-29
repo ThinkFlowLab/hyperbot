@@ -318,6 +318,30 @@ test("private local_apply_patch applies literal diffs, rejects bad context and c
   assert.notEqual((await execute(patch, { patch: diff })).exitCode, 0);
 });
 
+test("private project pipelines surface failures through a successful output filter", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const scope = { userId: "owner", botId: "bot", appId: null, groupId: null, conversationId: "chat", runId: "edit", signal: t.signal };
+  const exec = async (command, overrides) => {
+    const context = { ...scope, ...overrides };
+    return JSON.parse((await provider.execute(provider.definitions(context)[0], { command }, context)).content);
+  };
+  const pipeline = "(echo failed >&2; exit 7) 2>&1 | tail -n 1";
+  const failed = await exec(pipeline);
+  if (failed.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
+  assert.equal(failed.stdout, "failed\n");
+  assert.equal(failed.exitCode, 7);
+  assert.equal((await exec("set +o pipefail; " + pipeline)).exitCode, 0);
+  assert.equal((await exec(pipeline, { groupId: "group", runId: "group" })).exitCode, 0);
+  if (failed.environment.available.includes("python3")) {
+    const tests = "import unittest\nclass Example(unittest.TestCase):\n    def test_bad(self): self.fail('expected')";
+    const result = await exec("cat > test_project.py <<'PY'\n" + tests + "\nPY\npython3 -m unittest -v test_project 2>&1 | tail -25");
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stdout, /FAILED/);
+  }
+});
+
 test("private patches verify only after success and separate test failures from edit failures", async t => {
   const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
   t.after(() => host.close());
@@ -331,7 +355,7 @@ test("private patches verify only after success and separate test failures from 
     assert.equal((await run(bad)).status, "invalid_request");
   }
   assert.equal((await exec(patch, { patch: add, verify: "touch leaked" }, { groupId: "group" })).status, "invalid_request");
-  const created = await run("cat data; echo failed >&2; exit 7");
+  const created = await run("(cat data; echo failed >&2; exit 7) | tail -n 1");
   if (created.status === "sandbox_unavailable") return t.skip("Private shell unavailable");
   if (!created.environment.available.includes("git")) return t.skip("Git unavailable");
   assert.equal(created.patchApplied, true);
