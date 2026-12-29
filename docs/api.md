@@ -102,6 +102,31 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 
 `POST /v1/bots` requires `name`. `instructions` is optional: when it is omitted, `null`, empty or blank, the Bot stores the default instructions `Help the user with their requests. Ask a short question when an important detail is missing.` (`defaultBotInstructions` in `@hyperbot/contracts`). The default is applied before idempotency hashing, so retrying one `Idempotency-Key` with omitted, blank or explicitly default instructions returns the same Bot. Supplied instructions are trimmed and stored as before, and non-string or over-long values still return `400 invalid_bot`. In the SDK, `client.createBot(name)` omits `instructions`. Creating a Bot does not call a model. Chat uses this to let **New Bot** take only a name; a new private chat with a Bot that still has the default instructions then shows a local onboarding greeting with suggested starting points. Choosing one sends it as the first user message and does not change the Bot profile.
 
+### Workspace permissions
+
+Hosts with `workspace-permissions` in `capabilities().features` expose
+[workspace permissions](getting-started.md#workspace-permissions) for built-in Bots.
+For local CLIs, check the selected entry's `tools` for `workspace_auto`.
+
+Pass at most one of `workspace_auto`, `workspace_ask` or `workspace_chat` in
+`enabledTools` at Bot creation. Conflicting modes return `400 invalid_bot_tools`.
+These names represent mutually exclusive settings and never become callable tools.
+Built-in Bots default to automatic sandbox execution. A supported CLI defaults to
+automatic execution when `enabledTools` is omitted. An explicit CLI tool list without
+a workspace setting retains chat-only execution.
+
+Use `GET /v1/bots/:id/tools?includeWorkspace=true` to include the three settings.
+The enabled one is the effective mode. The normal tool list remains unchanged.
+Enable a new mode with one tool update. Disabling the current mode selects chat only.
+A change stops active runs, invalidates outstanding approvals and resets CLI sessions.
+
+```ts
+const settings = await client.listBotTools(bot.id, undefined, { includeWorkspace: true });
+if (settings.some(t => t.name === "workspace_ask")) {
+  await client.setBotTool(bot.id, "workspace_ask", true);
+}
+```
+
 ### Local agent harnesses
 
 For an authorized local operator, `GET /v1/capabilities` and `client.capabilities()` include
@@ -125,7 +150,7 @@ conversation is created. See [check limitations](getting-started.md#local-agent-
 Pass an available ID in `POST /v1/bots` as `harnessId`. The ID is immutable, appears in Bot responses
 and participates in creation idempotency. Omit it for the built-in runtime. A malformed ID or a
 tool outside the harness's advertised `tools` array returns `400 invalid_bot_harness`.
-A missing `tools` array means this CLI does not support Hyperbot tools. All start disabled.
+A missing `tools` array means this CLI does not support Hyperbot tools. Connections and clarification start disabled.
 
 ```ts
 const bot = await client.createBot("Reader", "Use the connected repo.", {

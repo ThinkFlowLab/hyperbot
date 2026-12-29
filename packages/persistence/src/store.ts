@@ -1,3 +1,4 @@
+import { workspaceModes, workspaceMode } from "@hyperbot/contracts";
 import { visibleReferences } from "./visible-references.js";
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
@@ -342,17 +343,23 @@ export class Store implements MemoryStore {
   }
 
   createBotOnce(name: string, instructions: string, principal: Principal, avatar: Uint8Array | null,
-                enabledTools: readonly string[], key: string, toolsAvailable: boolean, personalCapture?: boolean, harnessId?: string, harnessAvailable = true) {
+                enabledTools: readonly string[], key: string, toolsAvailable: boolean, personalCapture?: boolean, harnessId?: string, harnessAvailable = true, implicitHarnessTools = false) {
     const scope = principal.appId ?? "";
-    const requestHash = createHash("sha256").update(JSON.stringify([name, instructions,
-      avatar && Buffer.from(avatar).toString("base64"), [...new Set(enabledTools)].sort(), ...(personalCapture === undefined ? [] : [personalCapture]),
+    const hash = (tools: readonly string[]) => createHash("sha256").update(JSON.stringify([name, instructions,
+      avatar && Buffer.from(avatar).toString("base64"), [...new Set(tools)].sort(), ...(personalCapture === undefined ? [] : [personalCapture]),
       ...(harnessId ? [harnessId] : [])])).digest("hex");
+    const requestHash = hash(enabledTools);
     return this.db.transaction(() => {
       const receipt = this.db.get<{ botId: string; requestHash: string }>(`
         SELECT bot_id AS botId, request_hash AS requestHash FROM bot_creation_requests
         WHERE owner_id = ? AND application_scope = ? AND request_key = ?
       `, principal.userId, scope, key);
-      if (receipt) return receipt.requestHash === requestHash && this.ownsBot(receipt.botId, principal.userId) ? { bot: this.getBot(receipt.botId)!, created: false } : "conflict";
+      if (receipt) {
+        // Hosts can gain or lose scratch support. Replay an omitted list without changing the saved grants.
+        const match = receipt.requestHash === requestHash || (implicitHarnessTools
+          && (receipt.requestHash === hash([]) || receipt.requestHash === hash(["workspace_auto"])));
+        return match && this.ownsBot(receipt.botId, principal.userId) ? { bot: this.getBot(receipt.botId)!, created: false } : "conflict";
+      }
       if (!harnessAvailable) return "local_harness_unavailable";
       if (!toolsAvailable) return "invalid_bot_tools";
       const bot = this.insertBot(name, instructions, principal.userId, avatar, enabledTools, personalCapture, harnessId);
@@ -937,9 +944,13 @@ export class Store implements MemoryStore {
       const previous = !artifactIds.length && conversationId
         ? replyToMessageId ? this.conversations.message(conversationId, replyToMessageId) : this.conversations.lastMessage(conversationId)
         : undefined;
+      // A workspace download can be binary or too large for CLI prompt extraction.
+      // Keep it downloadable without implicitly re-uploading it on the next turn.
+      const skipExports = previous?.artifacts?.length && !replyToMessageId && this.botHarness(botId);
       const recentIds = previous?.authorKind === "bot" && previous.authorId === botId
         ? (previous.artifacts ?? []).filter(({ id }) => replyToMessageId || !previous.sourceArtifactIds?.includes(id))
           .slice(0, 8).flatMap(({ id }) => {
+            if (skipExports && this.db.get("SELECT 1 FROM tool_calls WHERE id=? AND name='export_local_file'", id)) return [];
             const file = this.tools.artifact(id);
             return file && file.runId === previous.runId && this.canReferencePrivateArtifact(file, principal) ? [id] : [];
           })
@@ -1845,9 +1856,12 @@ export class Store implements MemoryStore {
     for (const { id } of actions) this.addDetailEvent(runId, "action.required", id);
   }
 
+  // Same lifetime as managed scratch. A revoked workspace must not reappear after re-enabling.
+  private workspaceGenerations = new Map<string, string>();
+
   toolContext(runId: string, callId: string, signal: AbortSignal): ToolContext | undefined {
     const scope = this.toolScope(runId);
-    return scope && { ...scope, callId, signal };
+    return scope && { ...scope, callId, signal, workspaceGeneration: this.workspaceGenerations.get(scope.botId) };
   }
 
   private waitingPeer(id: string) {
@@ -2275,6 +2289,17 @@ export class Store implements MemoryStore {
 
   setBotTool(botId: string, name: string, enabled: boolean): { runId: string; pause?: ToolPause }[] {
     return this.db.transaction(() => {
+      if (workspaceModes.some(mode => mode === name)) {
+        const previous = workspaceMode(this.tools.enabled(botId), !!this.botHarness(botId));
+        const next = enabled ? name : "workspace_chat";
+        if ((!enabled && previous !== name) || next === previous) return [];
+        for (const mode of workspaceModes) this.tools.setEnabled(botId, mode, mode === next);
+        this.workspaceGenerations.set(botId, randomUUID());
+        this.db.prepare("DELETE FROM harness_sessions WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
+        return this.settleRevokedRuns(this.db.all<Run>(`
+          SELECT ${runColumns} FROM runs WHERE bot_id = ? AND state = 'running' AND NOT ${hasHandoffChild}
+        `, botId));
+      }
       this.tools.setEnabled(botId, name, enabled);
       if (enabled) return [];
       const jobs = this.db.all<Run>(`

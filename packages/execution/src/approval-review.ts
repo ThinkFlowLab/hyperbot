@@ -1,3 +1,4 @@
+import { workspaceTool } from "./harness-tools.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ActionRequest } from "@hyperbot/contracts";
@@ -39,7 +40,7 @@ export function approvalReviewer(options: Options): HyperbotPlugin {
     host.onDispose(async () => { unsubscribe(); control.abort(); await Promise.all(tasks); });
 
     function plan(action: ActionRequest) {
-      if (action.toolName === "computer_browser_fill_secret" || action.toolName === "pause_memory_use") return;
+      if (action.toolName === "computer_browser_fill_secret" || action.toolName === "pause_memory_use" || workspaceTool(action.toolName)) return;
       const scope = store.toolScope(action.runId);
       if (!scope || scope.groupId || scope.triggerSource || scope.hostExecution
         || !store.access.isHuman(scope.userId) || !store.ownsBot(scope.botId, scope.userId)
@@ -63,7 +64,7 @@ export function approvalReviewer(options: Options): HyperbotPlugin {
       return { rule, source, grant: allow?.id, descriptor: { tool, operation, risk, fingerprint } } as const;
     }
     function ownerApproved(action: ActionRequest) {
-      if (!apps.size || action.kind !== "approval" || action.toolName === "computer_browser_fill_secret" || action.toolName === "pause_memory_use"
+      if (!apps.size || action.kind !== "approval" || action.toolName === "computer_browser_fill_secret" || action.toolName === "pause_memory_use" || workspaceTool(action.toolName)
         || rules.some(rule => rule.tool === action.toolName && !("operation" in rule))) return false;
       const scope = store.toolScope(action.runId);
       if (!scope || scope.triggerSource || scope.hostExecution || !supportsOwnerAutoApproval(scope.appId)

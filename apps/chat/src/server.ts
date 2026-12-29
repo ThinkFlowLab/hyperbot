@@ -204,7 +204,8 @@ export function createChatApp(options: LocalAppOptions & {
     reply.header("Cache-Control", "no-store");
     return localClient.permissions();
   });
-  app.get<Id>("/api/bots/:id/tools", ({ params, localClient: client }) => client.listBotTools(params.id));
+  app.get<Id & { Querystring: { includeWorkspace?: string } }>("/api/bots/:id/tools", ({ params, localClient: client, query }) =>
+    client.listBotTools(params.id, undefined, { includeWorkspace: query.includeWorkspace === "true" }));
   app.put<WithBody<{ name: string; enabled: boolean }>>("/api/bots/:id/tools", async ({ params, body, localClient: client }, reply) => {
     await client.setBotTool(params.id, body.name, body.enabled);
     return reply.code(204).send();

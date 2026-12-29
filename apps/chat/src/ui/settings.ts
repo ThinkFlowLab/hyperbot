@@ -10,6 +10,23 @@ import { $, ChatError, api, avatar, choiceOptions, controls, errorMessage, formV
 import { copyText, showCopyFeedback } from "./copy.js";
 import { bindPanelTabs, panelTabBar } from "./panel-tabs.js";
 
+const workspaceLabels = {
+  workspace_chat: "Chat only",
+  workspace_ask: "Ask every time",
+  workspace_auto: "Auto in isolated workspace",
+};
+export function workspaceSetting(name: string) { return Object.hasOwn(workspaceLabels, name); }
+
+export function workspaceField(selected = "workspace_auto") {
+  return `<div data-workspace-field>
+    <label>Workspace permissions<select name="workspaceMode">
+      ${Object.entries(workspaceLabels).map(([name, label]) =>
+        `<option value="${name}" ${name === selected ? "selected" : ""}>${label}</option>`).join("")}
+    </select></label>
+    <small class="muted">Controls commands and file edits. Exports need approval. Connected apps and Computer have separate permissions.</small>
+  </div>`;
+}
+
 export function botAvatarUrl(bot?: Pick<Bot, "id" | "hasAvatar" | "profileVersion">) {
   return bot?.hasAvatar ? `/api/bots/${segment(bot.id)}/avatar?v=${bot.profileVersion ?? 1}` : undefined;
 }
@@ -67,8 +84,8 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
   const path = `/api/bots/${segment(botId)}`;
   const local = bots.find(item => item.id === botId)?.harnessId;
   const availableModels = local ? undefined : api<BotModelCatalog>("/api/models").catch(() => undefined);
-  const [bot, tools, memories, capture, owner, memoryUse, position] = await Promise.all([
-    api<Bot>(path), api<BotTool[]>(`${path}/tools`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
+  const [bot, settings, memories, capture, owner, memoryUse, position] = await Promise.all([
+    api<Bot>(path), api<BotTool[]>(`${path}/tools?includeWorkspace=true`), memoryEnabled ? api<Memory[]>(`${path}/memories`) : [],
     captureAvailable ? api<MemoryCaptureStatus>(`${path}/memory-capture`) : undefined,
     memoryEnabled ? api<OwnerMemory>("/api/me/memory").catch(error => {
       if (!(error instanceof ChatError && [403, 404].includes(error.status))) throw error;
@@ -80,6 +97,8 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       return undefined;
     }),
   ]);
+  const tools = settings.filter(tool => !workspaceSetting(tool.name));
+  const workspace = settings.find(tool => workspaceSetting(tool.name) && tool.enabled);
   const reopen = (memoryId?: string, previous?: typeof undo) => botSettings(botId, memoryEnabled, captureAvailable, user, onSaved, bots, canConnect, groups, memoryId, view.dataset.activePanel, previous, onDelete, scoped);
   const topics = [...new Set(memories.flatMap(note => note.tags))].sort();
   const editing = memories.find(({ id }) => id === editingId);
@@ -138,6 +157,7 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       <p class="muted">Permanently delete this Bot and its private chats.</p>
       <button type="button" class="danger" id="delete-bot">Delete Bot</button></div>` : ""}</section>
     <section class="settings-section panel-section" id="bot-tools-panel" hidden>
+    ${workspace ? workspaceField(workspace.name) + '<small class="muted">Changing this stops active runs and starts a fresh workspace.</small>' : ""}
     <div class="tools-search">
       <input id="bot-tool-query" type="search" aria-label="Find a tool" data-settings-tool-search placeholder="Search tools…" autocomplete="off">
       ${canConnect ? '<button data-cmd="connections" type="button" aria-haspopup="dialog">Manage apps</button>' : ""}
@@ -233,6 +253,18 @@ export async function botSettings(botId: string, memoryEnabled: boolean, capture
       if (dialog.open) noticeError(error);
     }
   };
+  if (workspace) {
+    const field = $<HTMLSelectElement>("[name=workspaceMode]", view);
+    let saved = workspace.name;
+    field.onchange = async () => {
+      field.disabled = true;
+      try {
+        await api(`${path}/tools`, { name: field.value, enabled: true }, "PUT");
+        saved = field.value;
+      } catch (error) { field.value = saved; noticeError(error); }
+      finally { field.disabled = false; }
+    };
+  }
   const search = $<HTMLInputElement>("[data-settings-tool-search]", view);
   const noMatch = $("[data-settings-tool-empty]", view);
   const filters = [...view.querySelectorAll<HTMLButtonElement>(".tool-filter button")];

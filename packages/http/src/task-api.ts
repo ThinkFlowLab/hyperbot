@@ -1,4 +1,5 @@
-import { harnessDefinitions } from "@hyperbot/execution/harness-tools";
+import { workspaceMode, workspaceModes } from "@hyperbot/contracts";
+import { harnessDefinitions, workspaceSettings } from "@hyperbot/execution/harness-tools";
 import type { BotPermissions } from "@hyperbot/contracts";
 import { canGrant } from "./connection-api.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -114,7 +115,7 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
         ...(policy && { approvalSettings: { enabled: true, mode: policy.mode ?? "auto_review", rules: policy.rules } }),
         botId,
         ...(rules.length && { rules }),
-        tools: (harness ? harnessDefinitions(harness, registry) : definitions).filter(tool => enabled.has(tool.name)).map(({ name, effect }) => ({
+        tools: (harness ? harnessDefinitions(harness, registry) : definitions).filter(tool => enabled.has(tool.name) && !workspaceModes.some(mode => mode === tool.name)).map(({ name, effect }) => ({
           name, effect, approval: effect === "write" ? "write" : effect === "user_input" ? "question"
             : effect === "desktop" ? "provider" : "none",
         })),
@@ -143,19 +144,24 @@ export function registerTaskApi(app: FastifyInstance, store: RuntimeStore, regis
       return registry.skillSummaries({ botId, userId, appId, conversationId: conversationId ?? null, groupId: groupId ?? null });
     });
 
-  app.get<{ Params: { id: string } }>("/v1/bots/:id/tools", async ({ params, principal }, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { includeWorkspace?: string } }>("/v1/bots/:id/tools", async ({ params, principal, query }, reply) => {
     if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
     const enabled = tools.enabled(params.id);
     const id = store.botHarness(params.id);
     if (id && !localHarnesses?.list(principal)) return [];
-    return (id ? harnessDefinitions(id, registry) : registry.definitions()).map((tool) => ({ ...tool, enabled: enabled.has(tool.name) }));
+    const selected = workspaceMode(enabled, !!id);
+    const definitions = id ? harnessDefinitions(id, registry) : [...workspaceSettings(registry), ...registry.definitions()];
+    return definitions.flatMap(tool => {
+      if (!workspaceModes.some(mode => mode === tool.name)) return [{ ...tool, enabled: enabled.has(tool.name) }];
+      return query.includeWorkspace === "true" ? [{ ...tool, enabled: selected === tool.name }] : [];
+    });
   });
 
   app.put<{ Params: { id: string; name: string } }>("/v1/bots/:id/tools/:name", async ({ params, body, principal }, reply) => {
     if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
     const id = store.botHarness(params.id);
     const available = id ? localHarnesses?.list(principal) && harnessDefinitions(id, registry).some(t => t.name === params.name)
-      : registry.has(params.name);
+      : registry.has(params.name) || workspaceSettings(registry).some(t => t.name === params.name);
     if (!available) return issue(reply, 404, "tool_not_found");
     const enabled = value(body, "enabled");
     if (typeof enabled !== "boolean") return issue(reply, 400, "invalid_tool_state");

@@ -24,7 +24,7 @@ test("native MCP is opt-in, authenticated, bounded to the current session and re
   await installMcp(dir);
   const { client: c } = await start("*");
   for (const harnessId of ["codex", "claude", "pi"]) {
-    const bot = await c.createBot("Tools", "", { harnessId });
+    const bot = await c.createBot("Tools", "", { harnessId, enabledTools: [] });
     const conversation = await c.createConversation(bot.id);
     const ask = async (...calls) => result(c, await c.sendMessage(conversation.id, JSON.stringify(calls), randomUUID()));
     assert.deepEqual((await ask()).names, []);

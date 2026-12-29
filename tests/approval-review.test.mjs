@@ -278,6 +278,8 @@ test("owner auto-approval preserves questions, website logins, host policy and r
   assert.equal(start()("restricted"), "pending");
   assert.equal(start()("computer_browser_fill_secret"), "pending");
   assert.equal(start()("pause_memory_use"), "pending");
+  for (const name of ["local_bash", "local_apply_patch", "export_local_file", "sandbox_python", "sandbox_bash", "sandbox_python_file"])
+    assert.equal(start()(name), "pending", name);
   assert.equal(start()("ask_user", "user_input"), "pending");
   const inFlight = start();
   store.approvalRules.setOwnerAutoApproval(scope, false);

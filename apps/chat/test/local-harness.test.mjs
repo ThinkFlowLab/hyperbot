@@ -33,6 +33,9 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   const runtime = form.getByLabel("Runtime");
   const picker = form.getByRole("combobox", { name: "Harness", exact: true });
   assert.equal(await runtime.inputValue(), "builtin");
+  const permissions = form.getByLabel("Workspace permissions");
+  assert.equal(await permissions.inputValue(), "workspace_auto");
+  assert.equal(await permissions.locator("option").count(), 3);
   await form.getByLabel("Name").fill("Writer");
   await runtime.selectOption("local");
   await picker.selectOption("codex");
@@ -80,19 +83,28 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   const [bot] = await client.listBots();
   assert.equal(bot.harnessId, "claude");
   assert.equal(await page.locator("#workspace-controls [data-cmd=desktop], #bot-inspector [data-computer], #bot-inspector [data-suggest-open=routine]").count(), 0);
-  assert.ok(!(await client.listBotTools(bot.id)).some(tool => tool.enabled));
+  const selected = async () => (await client.listBotTools(bot.id, undefined, { includeWorkspace: true })).filter(t => t.enabled).map(t => t.name);
+  assert.deepEqual(await selected(), ["workspace_auto"]);
   assert.ok(await page.locator("#attach-files").isVisible());
   await page.setViewportSize({ width: 1024, height: 760 });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Writer settings" });
   assert.ok(await settings.getByLabel("Local harness", { exact: true }).isDisabled());
   await settings.getByRole("tab", { name: "Tools" }).click();
+  const permission = settings.getByLabel("Workspace permissions");
+  assert.equal(await permission.inputValue(), "workspace_auto");
+  for (const mode of ["workspace_ask", "workspace_chat"]) {
+    const saved = page.waitForResponse(r => r.url().endsWith("/tools") && r.request().method() === "PUT");
+    await permission.selectOption(mode);
+    assert.ok((await saved).ok());
+    assert.deepEqual(await selected(), [mode]);
+  }
   const connections = settings.locator("[data-tool=harness_connectors]");
   assert.equal(await connections.isChecked(), false);
   const savedTools = page.waitForResponse(r => r.url().endsWith("/tools") && r.request().method() === "PUT");
   await connections.check();
   assert.ok((await savedTools).ok());
-  assert.ok((await client.listBotTools(bot.id)).find(t => t.name === "harness_connectors").enabled);
+  assert.ok((await client.listBotTools(bot.id, undefined, { includeWorkspace: true })).find(t => t.name === "harness_connectors").enabled);
   await connections.uncheck();
   await settings.getByRole("tab", { name: "Memory" }).click();
   assert.ok(await settings.getByLabel("Use saved memories").isChecked());
@@ -186,6 +198,24 @@ test("New Bot selects a native CLI, sends text and names a missing CLI", { timeo
   await runtime.selectOption("local");
   await form.getByText(/No local harness is available/).waitFor();
   assert.equal(await picker.evaluate(el => el.checkValidity()), false);
+  assert.ok(await permissions.isHidden());
+  await runtime.selectOption("builtin");
+  await permissions.selectOption("workspace_ask");
+  await form.getByLabel("Name").fill("Native");
+  await form.getByRole("button", { name: "Create and chat" }).click();
+  await page.getByRole("heading", { name: "Native", exact: true, level: 1 }).waitFor();
+  await page.setViewportSize({ width: 1024, height: 760 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const native = page.getByRole("dialog", { name: "Native settings" });
+  await native.getByRole("tab", { name: "Tools" }).click();
+  const access = native.getByLabel("Workspace permissions");
+  assert.equal(await access.inputValue(), "workspace_ask");
+  const nativeSaved = page.waitForResponse(r => r.url().endsWith("/tools") && r.request().method() === "PUT");
+  await access.selectOption("workspace_chat");
+  assert.ok((await nativeSaved).ok());
+  const builtIn = (await client.listBots()).find(item => item.name === "Native");
+  const tools = await client.listBotTools(builtIn.id, undefined, { includeWorkspace: true });
+  assert.deepEqual(tools.filter(t => t.enabled && t.name.startsWith("workspace_")).map(t => t.name), ["workspace_chat"]);
 });
 
 test("mobile clarification keeps the current step through answer, completion and reload", { timeout: 45000 }, async t => {

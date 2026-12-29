@@ -2952,8 +2952,8 @@ function runFailure(run: Run) {
 async function newEntry(kind: "bot" | "group", example?: typeof botExamples[number]) {
   const bot = kind === "bot";
   const harnesses = bot && overview.localHarnesses;
-  const [{ toolTitle }, harnessMod] = await Promise.all([
-    bot ? loadSettingsModule() : Promise.resolve({ toolTitle: (t: string) => t }),
+  const [{ toolTitle, workspaceField, workspaceSetting }, harnessMod] = await Promise.all([
+    bot ? loadSettingsModule() : Promise.resolve({ toolTitle: (t: string) => t, workspaceField: () => "", workspaceSetting: () => false }),
     harnesses ? import("./harness-check.js") : Promise.resolve(undefined),
   ]);
   const dialog = controls(bot ? "New Bot" : "New group", `<form class="sheet-body" id="new-entry">
@@ -2982,9 +2982,10 @@ async function newEntry(kind: "bot" | "group", example?: typeof botExamples[numb
         <small>Tool results go to this CLI and its model. Groups can only read apps explicitly shared with them. Writes require approval.</small>
       </details>
       <small>${harnesses.some(item => item.available)
-        ? `Hyperbot sends messages, attachments, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It may save sessions and runs with the server user’s permissions. Hyperbot tools are off by default.`
+        ? `Hyperbot sends messages, attachments, recent history${has("bot-memory") ? " and relevant saved memories" : ""} to the agent. It may save sessions and runs with the server user’s permissions. Connected apps are off by default.`
         : "No local harness is available. Put codex, claude, cursor-agent, gemini, opencode, pi or copilot on the server’s PATH, sign in and refresh Chat."}</small>
     </div>` : ""}
+    ${bot && has("workspace-permissions") ? workspaceField() : ""}
     ${bot ? `<details class="bot-customize"${example ? " open" : ""}><summary>Customize instructions &amp; tools</summary>
     <details class="bot-templates"><summary>Start from a template</summary>
       ${exampleCards()}<small role="status" hidden>Clear your instructions to use a template.</small></details>
@@ -3041,8 +3042,16 @@ async function newEntry(kind: "bot" | "group", example?: typeof botExamples[numb
     const capture = form.querySelector<HTMLInputElement>("[name=personalCapture]");
     const check = harnessMod!.harnessChecks(form, picker);
     const localTools = $<HTMLDetailsElement>("[data-local-tools]", form);
+    const workspace = form.querySelector<HTMLSelectElement>("[name=workspaceMode]");
+    const selectedTools = () => harnesses.find(item => item.id === picker.value)?.tools ?? [];
+    const updateWorkspace = () => {
+      if (!workspace) return;
+      workspace.disabled = runtime.value === "local" && !selectedTools().includes("workspace_auto");
+      workspace.closest<HTMLElement>("[data-workspace-field]")!.hidden = workspace.disabled;
+    };
     picker.addEventListener("change", () => {
-      const names = harnesses.find(item => item.id === picker.value)?.tools ?? [];
+      updateWorkspace();
+      const names = selectedTools().filter(name => !workspaceSetting(name));
       localTools.hidden = !names.length;
       localTools.open = false;
       $(".starter-grid", localTools).innerHTML = names.map(name => `<label class="inline-form">
@@ -3052,6 +3061,7 @@ async function newEntry(kind: "bot" | "group", example?: typeof botExamples[numb
       const local = runtime.value === "local";
       $("[data-local-harness]", form).hidden = !local;
       picker.disabled = !local;
+      updateWorkspace();
       check();
       if (starters) starters.hidden = local;
       if (capture) capture.closest("label")!.hidden = local;
@@ -3086,6 +3096,7 @@ async function newEntry(kind: "bot" | "group", example?: typeof botExamples[numb
         const personalCapture = harnessId ? undefined : form.querySelector<HTMLInputElement>("[name=personalCapture]")?.checked;
         const selection = harnessId ? "[name=localTool]:checked" : "[name=tool]:checked";
         const enabledTools = [...form.querySelectorAll<HTMLInputElement>(selection)].map(input => input.value);
+        if (get("workspaceMode")) enabledTools.push(get("workspaceMode"));
         const pending = has("bot-creation-idempotency") ? await pendingBotCreations.prepare(
           [overview.user.id, name, instructions ?? "", String(personalCapture), ...(harnessId ? ["harness", harnessId] : []), ...enabledTools]) : undefined;
         const entry = await api<Bot>("/api/bots", { name, instructions, key: pending?.key, harnessId, personalCapture, enabledTools });

@@ -104,10 +104,10 @@ export async function harnessHost(t, model) {
   const tokens = { api: randomUUID(), worker: randomUUID() };
   await installClis(dir);
   const worker = model ? await spawnWorker(t, tokens.worker, model) : { address: "http://127.0.0.1:1" };
-  async function start(selection = "codex,claude") {
+  async function start(selection = "codex,claude", extra = {}) {
     const server = await spawnApi(t, worker, tokens, join(dir, "state.sqlite"), {
       HYPERBOT_PROFILE: "application", AWS_SECRET_ACCESS_KEY: "fixture-private", HOME: dir, CODEX_HOME: join(dir, ".codex"), CLAUDE_CONFIG_DIR: join(dir, ".claude"), PATH: dir + ":" + dirname(process.execPath), HYPERBOT_LOCAL_HARNESSES: selection,
-      HYPERBOT_DOCKER_COMMAND: "no-docker", HYPERBOT_LOG_LEVEL: "warn",
+      HYPERBOT_DOCKER_COMMAND: "no-docker", HYPERBOT_LOG_LEVEL: "warn", ...extra,
     });
     return { ...server, client: new HyperbotClient(server.address, tokens.api) };
   }

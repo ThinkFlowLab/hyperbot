@@ -1,3 +1,10 @@
+// Exclusive Bot settings, never callable tools.
+export const workspaceModes = ["workspace_chat", "workspace_ask", "workspace_auto"] as const;
+export type WorkspaceMode = typeof workspaceModes[number];
+export function workspaceMode(enabled: Set<string>, local: boolean): WorkspaceMode {
+  return workspaceModes.find(name => enabled.has(name)) ?? (local ? "workspace_chat" : "workspace_auto");
+}
+
 export interface LocalHarness { id: string; name: string; available: boolean; tools?: string[] }
 
 export type LocalHarnessCheck =
