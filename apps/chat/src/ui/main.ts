@@ -3063,9 +3063,9 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
     const avatarName = message.authorKind === "bot" ? nameOf(message.authorId, message.authorName) : message.authorName;
     const parallel = !message.routing && message.mentionedBotIds.length > 1 && !runs.some(run => run.parentRunId || current.invitations.has(run.id));
     const route = runs.length > 1 ? runs.map(run => nameOf(run.botId)).join(parallel ? " + " : " → ") : "";
-    const activePlan = route && !completed.has(message.id) && runs.some(run => !isDone(run.state))
-      ? `<small class="byline group-progress">${runs.filter(run => isDone(run.state)).length}/${runs.length} finished · ${h(route)}</small>` : "";
     const routeLabel = route.length > 58 ? `${runs.length} ${parallel ? "parallel tasks" : "steps"}` : route;
+    const activePlan = route && !completed.has(message.id) && runs.some(run => !isDone(run.state))
+      ? `<small class="byline group-progress" title="${h(route)}">${h(routeLabel)} · ${runs.filter(run => isDone(run.state)).length} finished</small>` : "";
     const html = `<article class="turn room-turn" data-room-turn="${h(message.id)}"><div class="line ${mine ? "own" : "answer"}">
       ${mine ? "" : avatar(avatarName, message.authorKind, memberAvatarUrl(current, message.authorId))}
       <div ${messageAnchor(message)}>

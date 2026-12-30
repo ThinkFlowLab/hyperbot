@@ -643,7 +643,7 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   const { runs } = await sdk.groupChat(group.id);
   assert(runs.some(({ sourceMessageId, run }) => sourceMessageId === turn.id && run.botId === atlas.id));
 }, members);
-scenario("50b-group-recipients", "Eight explicit recipients keep the draft and send control visible on phones", async (page, { sdk, group, atlas, quill }) => {
+scenario("50b-group-recipients", "Eight explicit recipients keep the draft and send control visible on phones", async (page, { sdk, group, atlas, quill, release }) => {
   const members = [atlas, quill];
   for (let i = 0; i < 6; i++) {
     const bot = await sdk.createBot(`Reviewer ${i} ${"department".repeat(5)}`, "Review the plan.");
@@ -665,7 +665,7 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
   await message(page).fill("Discuss `@everyone`");
   await limit.waitFor({ state: "hidden" });
   assert(await sendButton(page).isEnabled());
-  const draft = "请检查发布计划";
+  const draft = "Stream a report";
   await message(page).fill(draft);
   await limit.waitFor({ state: "hidden" });
   await trigger.click();
@@ -685,7 +685,13 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert(send.y >= 0 && send.y + send.height <= height && send.x + send.width <= width);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
+  await page.setViewportSize({ width: 320, height: 568 });
   await sendButton(page).click();
+  const progress = page.locator(".group-progress").filter({ hasText: "8 parallel tasks" });
+  try {
+    await progress.waitFor();
+    assert(await progress.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  } finally { release.resolve(); }
   await page.locator(".room-activity").waitFor();
   const chat = await sdk.groupChat(group.id);
   const sent = chat.messages.find(m => m.text === draft);
