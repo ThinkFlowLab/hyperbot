@@ -131,7 +131,7 @@ export class ConversationStore {
   addMember(conversationId: string, kind: MemberKind, id: string, role: ConversationMember["role"] = "member"): boolean {
     return this.db.cached(`INSERT INTO conversation_members (conversation_id, kind, member_id, role, joined_at)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT (conversation_id, kind, member_id) DO UPDATE SET
-      joined_at = excluded.joined_at, left_at = NULL WHERE conversation_members.left_at IS NOT NULL`)
+      joined_at = excluded.joined_at, left_at = NULL, responsibility = NULL WHERE conversation_members.left_at IS NOT NULL`)
       .run(conversationId, kind, id, role, new Date().toISOString()).changes === 1;
   }
 
@@ -173,15 +173,16 @@ export class ConversationStore {
   }
 
   members(conversationId: string): ConversationMember[] {
-    return this.db.all<Omit<ConversationMember, "hasAvatar"> & { hasAvatar: number; isService: number | null }>(`
+    return this.db.all<Omit<ConversationMember, "hasAvatar"> & { hasAvatar: number; isService: number | null; label: string | null }>(`
       SELECT m.kind, m.member_id AS id, COALESCE(u.name, b.name) AS name, b.avatar IS NOT NULL AS hasAvatar,
-        u.principal_kind = 'service' AS isService, m.role, m.joined_at AS joinedAt
+        u.principal_kind = 'service' AS isService, m.responsibility AS label, m.role, m.joined_at AS joinedAt
       FROM conversation_members m
       LEFT JOIN users u ON m.kind = 'user' AND u.id = m.member_id
       LEFT JOIN bots b ON m.kind = 'bot' AND b.id = m.member_id
       WHERE m.conversation_id = ? AND m.left_at IS NULL
         AND (m.kind = 'bot' OR (u.id IS NOT NULL AND u.workspace_removed_at IS NULL)) ORDER BY m.joined_at, m.rowid
-    `, conversationId).map(({ hasAvatar, isService, ...member }) => ({
+    `, conversationId).map(({ hasAvatar, isService, label, ...member }) => ({
+      ...(label ? { responsibility: label } : {}),
       ...member, ...(hasAvatar ? { hasAvatar: true } : {}), ...(isService ? { subjectKind: "service" } : {}),
     }));
   }

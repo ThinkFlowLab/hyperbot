@@ -127,3 +127,48 @@ test("only the owner's first routed Bot can learn an unmentioned decision and pa
   store.setMemoryCapture(routed, false);
   assert.deepEqual(send(), []);
 });
+
+test("SDK roles and reply policy are room scoped, validated and durable", async t => {
+  const file = join(await testDirectory(t, "group-replies-"), "state.db");
+  const token = randomUUID();
+  const store = new Store(file);
+  const api = createApi({ store, token, compressor: new RecentTurns(), retriever: new KeywordMemories(), logger: false,
+    runtime: { async execute({ runId }) { return { protocol: 1, runId, output: "OK" }; } } });
+  const sdk = new HyperbotClient(await api.listen({ host: "127.0.0.1", port: 0 }), token);
+  const { id } = await sdk.createGroup("Planning");
+  const other = await sdk.createGroup("Other");
+  const a = await sdk.createBot("Guide", "Private instructions");
+  const b = await sdk.createBot("Reviewer", "Check drafts");
+  const botRole = { botId: a.id, label: "  Research  " };
+  const key = randomUUID();
+  const message = { input: "Review", mentionedBotIds: [b.id, a.id], replyMode: "sequential" };
+  let initial;
+  try {
+    await assert.rejects(sdk.updateGroupSettings(id, { mentionsOnly: true, botRole }), { status: 404 });
+    assert.equal((await sdk.groupSettings(id)).mentionsOnly, undefined);
+    for (const edit of [{ mentionsOnly: 1 }, { botRole: null }, { botRole: { botId: a.id, label: "x".repeat(61) } }])
+      await assert.rejects(sdk.updateGroupSettings(id, edit), { status: 400 });
+    for (const bot of [a, b]) await sdk.addGroupMember(id, "bot", bot.id);
+    await sdk.addGroupMember(other.id, "bot", a.id);
+    assert.equal(store.updateGroupSettings(id, "outsider", { mentionsOnly: true, botRole }), undefined);
+    await sdk.updateGroupSettings(id, { mentionsOnly: true, botRole });
+    assert.equal((await sdk.groupChat(id)).mentionsOnly, true);
+    assert.equal((await sdk.listGroupMembers(other.id)).find(m => m.id === a.id).responsibility, undefined);
+    await assert.rejects(sdk.postGroupMessage(id, { ...message, replyMode: "unknown" }, key), { status: 400 });
+    initial = await sdk.postGroupMessage(id, message, key);
+    assert.deepEqual(initial.runs.map(r => r.botId), message.mentionedBotIds);
+    for (const run of initial.runs) await sdk.waitForRun(run.id, undefined, AbortSignal.timeout(6000));
+    await assert.rejects(sdk.postGroupMessage(id, { ...message, replyMode: "parallel" }, key), { status: 409 });
+  } finally { await api.close(); }
+  const reopened = new Store(file);
+  t.after(() => reopened.close());
+  assert.equal(reopened.groupSettings(id).mentionsOnly, true);
+  const member = () => reopened.groups.members(id).find(m => m.id === a.id);
+  assert.equal(member().responsibility, "Research");
+  assert.equal(member().instructions, undefined);
+  const replay = reopened.postGroup(id, message.input, message.mentionedBotIds, null, key, localAdmin, [], undefined, "sequential");
+  assert.deepEqual(replay.dispatch.runs.map(r => r.id), initial.runs.map(r => r.id));
+  reopened.groups.removeMember(id, "bot", a.id);
+  reopened.groups.addMember(id, "bot", a.id);
+  assert.equal(member().responsibility, undefined);
+});

@@ -6,7 +6,7 @@ type EventContent = Pick<Extract<GroupEvent, { type: "group.message.created" }>,
   | Pick<Extract<GroupEvent, { type: "group.run.state_changed" }>, "type" | "run" | "sourceMessageId" | "invitationMessageId">
   | Pick<Extract<GroupEvent, { type: "group.run.output_changed" }>, "type" | "runId" | "attempt" | "change">
   | Pick<Extract<GroupEvent, { type: "group.artifact.published" }>, "type" | "artifact">
-  | Pick<GroupSettingsEvent, "type" | "name" | "learningEnabled">
+  | Pick<GroupSettingsEvent, "type" | "name" | "learningEnabled" | "mentionsOnly">
   | Pick<GroupMembershipEvent, "type">
   | Pick<GroupDeliveryEvent, "type" | "runId" | "delivery">;
 
@@ -108,7 +108,8 @@ export class GroupStore {
 
   turnHistory(groupId: string, messageId: string): GroupMessage[] {
     const history = this.before(groupId, messageId).reverse();
-    if ((this.message(groupId, messageId)?.mentionedBotIds.length ?? 0) > 1) return history;
+    const source = this.message(groupId, messageId);
+    if (source && source.mentionedBotIds.length > 1 && !source.routing) return history;
     return [...history, ...this.conversations.roundReplies(groupId, messageId).map(groupMessage)];
   }
 

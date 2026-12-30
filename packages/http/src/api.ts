@@ -461,6 +461,7 @@ export function createApi(options: Options) {
     const quote = value(request.body, "replyToMessageId");
     if (quote !== undefined && !isConversationResourceId(quote)) return issue(reply, 400, "invalid_message_reference");
     if (canonical) {
+      if (value(request.body, "replyMode") !== undefined) return issue(reply, 400, "invalid_mentions");
       const mentions = value(request.body, "mentionedBotIds");
       if (mentions !== undefined && (!Array.isArray(mentions) || mentions.length)) return issue(reply, 400, "invalid_mentions");
       if (value(request.body, "handoffBotId") !== undefined) return issue(reply, 400, "invalid_handoff");

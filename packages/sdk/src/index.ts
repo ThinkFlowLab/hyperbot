@@ -340,7 +340,7 @@ export class HyperbotClient {
     return this.request(`/v1/groups/${encodeURIComponent(id)}/settings`);
   }
 
-  /** Rename a group or change its learning policy as the owner. */
+  /** Update group name, learning, mentions-only replies or a public Bot role as the owner. */
   async updateGroupSettings(id: string, edit: GroupSettingsEdit): Promise<GroupSettings> {
     return this.readJson(await this.fetch(`/v1/groups/${encodeURIComponent(id)}/settings`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(edit),

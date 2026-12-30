@@ -1,5 +1,5 @@
 import type { GroupMember, GroupSettings, Memory } from "@hyperbot/contracts";
-import { $, api, avatar, controls, errorMessage, h, noticeError, segment, submitted } from "@hyperbot/local-app/view";
+import { $, api, avatar, choiceOptions, controls, errorMessage, h, noticeError, segment, submitted } from "@hyperbot/local-app/view";
 import { confirmDialog } from "./confirm.js";
 import { bindPanelTabs, panelTabBar } from "./panel-tabs.js";
 
@@ -10,6 +10,7 @@ export function groupSettings(group: GroupSettings, userId: string, members: Gro
   const owner = group.ownerId === userId;
   const ownerName = members.find(m => m.kind === "user" && m.id === group.ownerId)?.name;
   const canReview = owner && decisions;
+  const bots = members.filter(m => m.kind === "bot");
   const memory = group.learningEnabled !== undefined || canReview;
   const dialog = controls("Group settings", `<div class="settings-shell" data-group-settings>
     ${panelTabBar("Group settings", [
@@ -26,6 +27,14 @@ export function groupSettings(group: GroupSettings, userId: string, members: Gro
           <label>Group name<input name="name" required maxlength="100" value="${h(group.name)}" ${owner ? "" : "readonly"}></label>
           ${owner ? '<div class="group-save"><output class="muted"></output><button type="submit" class="primary">Save changes</button></div>' : '<p class="muted">Only the group owner can change the name.</p>'}
         </form>
+        <label class="inline-form memory-toggle">
+          <input id="mentions-only" type="checkbox" ${group.mentionsOnly ? "checked" : ""} ${owner ? "" : "disabled"}>Mentions only</label>
+        <p class="muted">Keep ordinary messages in the group without starting tasks. Pick a Bot or reply to its message.</p>
+        ${owner && bots.length ? `<form id="group-responsibility">
+          <label>Bot<select name="bot">${choiceOptions(bots)}</select></label>
+          <label>Public role in this group<input name="label" maxlength="60" placeholder="Research, editing…"></label>
+          <div class="group-save"><output class="muted"></output><button type="submit">Save role</button></div>
+        </form>` : ""}
         ${owner && disband ? `<div class="danger-zone"><p class="muted">Close this group for everyone and stop its tasks and automations.</p>
           <button type="button" class="danger" data-disband>Disband group</button></div>` : ""}
       </section>
@@ -69,6 +78,42 @@ export function groupSettings(group: GroupSettings, userId: string, members: Gro
       } finally { input.readOnly = false; }
     });
   };
+  const policy = $<HTMLInputElement>("#mentions-only", view);
+  if (owner) policy.onchange = async () => {
+    policy.disabled = true;
+    const requested = policy.checked;
+    try {
+      const updated = await api<GroupSettings>(path + "/settings", { mentionsOnly: requested }, "PATCH");
+      policy.checked = !!updated.mentionsOnly;
+    } catch (error) {
+      policy.checked = !requested;
+      if (live()) noticeError(error);
+    } finally { policy.disabled = false; }
+  };
+  const roles = view.querySelector<HTMLFormElement>("#group-responsibility");
+  if (roles) {
+    const picker = $<HTMLSelectElement>("select", roles);
+    const label = $<HTMLInputElement>("input", roles);
+    const saved = $("output", roles);
+    const select = () => {
+      label.value = bots.find(m => m.id === picker.value)?.responsibility ?? "";
+      saved.textContent = "";
+    };
+    select();
+    picker.onchange = select;
+    label.oninput = () => { saved.textContent = ""; };
+    roles.onsubmit = event => {
+      event.preventDefault();
+      const bot = bots.find(m => m.id === picker.value);
+      if (!bot) return;
+      const botRole = { botId: bot.id, label: label.value.trim() };
+      void submitted(roles, async () => {
+        await api(path + "/settings", { botRole }, "PATCH");
+        bot.responsibility = botRole.label;
+        if (picker.value === bot.id && label.value.trim() === botRole.label) saved.textContent = "Saved";
+      });
+    };
+  }
   const remove = view.querySelector<HTMLButtonElement>("[data-disband]");
   if (remove && disband) remove.onclick = async () => {
     remove.disabled = true;
