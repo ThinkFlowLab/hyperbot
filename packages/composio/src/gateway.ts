@@ -4,7 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
 import { gmailSearchTool, requestConnectorTool, type ConnectorToolkit, type ToolDefinition } from "@hyperbot/contracts";
-import { defaultToolInlineLimit, ToolNotDispatched, ConnectorFailure, platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
+import { defaultToolInlineLimit, ToolReadFailed, ToolNotDispatched, ConnectorFailure, platformServices, type BoundTool, type ConnectorTransport, type ToolContext, type ToolResult, type ToolScope } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import { publicConnectorAuthConfigId, connectorServices, type ConnectorGateway, type ConnectorPolicy, type ConnectorToolkitPolicy } from "@hyperbot/persistence/connector-gateway";
 import { persistenceServices, type RuntimeStore } from "@hyperbot/persistence/ports";
@@ -259,6 +259,12 @@ export class ComposioProvider implements ConnectorGateway {
     return toolkit === "github" && githubReads.has(tool) ? "read" : "write";
   }
 
+  scheduleAccount(scope: Pick<ToolScope, "userId" | "appId" | "botId" | "conversationId" | "groupId">, toolkit: string) {
+    if (!this.privateOwner(scope) || this.store.botHarness(scope.botId)) return;
+    const active = this.store.connections.list(scope.userId).filter(a => a.status === "active");
+    return this.automaticAccount(toolkit, active);
+  }
+
   definitions(scope: ToolScope): BoundTool[] {
     if (!this.configuredFor(scope.userId)) return [];
     const tools = this.visibleGrants(scope).map(({ definition, id }) => ({
@@ -280,7 +286,7 @@ export class ComposioProvider implements ConnectorGateway {
       }
       return tools;
     }
-    if ((!this.discovery && !this.native.size) || scope.hostExecution || !this.canRequestConnector(scope)) return tools;
+    if ((!this.discovery && !this.native.size) || scope.hostExecution || !this.canDiscover(scope)) return tools;
     const active = this.store.connections.list(scope.userId).filter(a => a.status === "active");
     for (const toolkit of new Set(active.map(a => a.toolkit))) {
       const link = this.connected(scope, toolkit, active);
@@ -310,10 +316,11 @@ export class ComposioProvider implements ConnectorGateway {
         || !this.store.ownsBot(scope.botId, scope.userId) || !this.store.access.canUse(scope, "connections")
         || !this.store.groups.hasMember(scope.groupId, "user", scope.userId)
         || !this.store.groups.hasMember(scope.groupId, "bot", scope.botId)) return;
-    } else if (!this.canRequestConnector(scope)) return;
+    } else if (!this.canDiscover(scope)) return;
     const id = this.automaticAccount(toolkit, active ?? this.store.connections.list(scope.userId).filter(a => a.status === "active"));
     const account = id && this.store.connections.account(id);
     if (!account || account.userId !== scope.userId || account.status !== "active") return;
+    if (scope.triggerSource && !this.store.schedules.apps.allows(scope, account.id)) return;
     return { account, binding: "connected:" + account.id,
       manual: this.store.connections.toolGrantHistory(account.id, scope.botId, scope.groupId),
       superseded: toolkit === "github" ? this.supersededLegacyReads(account, scope.botId) : new Set<string>() };
@@ -324,7 +331,17 @@ export class ComposioProvider implements ConnectorGateway {
   }
 
   canRequestConnector(scope: ToolScope): boolean {
-    return this.configuredFor(scope.userId) && scope.groupId === null && !!scope.conversationId && !scope.triggerSource
+    return !scope.triggerSource && this.privateOwner(scope);
+  }
+
+  // Scheduling never enables account listing, OAuth or other interactive setup.
+  // connected() additionally checks the exact account bound at enqueue time.
+  private canDiscover(scope: ToolScope): boolean {
+    return (!scope.triggerSource || scope.triggerSource === "schedule") && this.privateOwner(scope);
+  }
+
+  private privateOwner(scope: Pick<ToolScope, "userId" | "appId" | "botId" | "conversationId" | "groupId">): boolean {
+    return this.configuredFor(scope.userId) && scope.groupId === null && !!scope.conversationId
       && this.store.access.isHuman(scope.userId) && this.store.ownsBot(scope.botId, scope.userId)
       && this.store.access.canUse(scope, "connections");
   }
@@ -452,7 +469,7 @@ export class ComposioProvider implements ConnectorGateway {
         || scope.conversationId !== context.conversationId || scope.groupId !== context.groupId) return;
       if (scope.groupId) {
         if (toolkit !== "github_native" || !direct || direct.effect !== "write" || !groupGitHubProposals.has(direct.name)) return;
-      } else if (!this.canRequestConnector(context)) return;
+      } else if (!this.canDiscover(context) || scope.triggerSource !== context.triggerSource) return;
       const link = this.connected(scope, toolkit);
       return link && link.binding === tool.binding && (!link.manual.has(slug)
         || (!!direct && link.superseded.has(slug))) ? link : undefined;
@@ -505,13 +522,22 @@ export class ComposioProvider implements ConnectorGateway {
     }
     const schema = await transport.loadTool(slug).catch(() => undefined);
     // Never let a model-supplied slug or a stale search result decide the effect.
-    if (schema?.toolkit !== account.toolkit || schema.parameters.type !== "object"
-      || (definition === read && schema.readOnlyHint !== true)
-      || !new Ajv({ strict: false }).validate(schema.parameters, input) || !allowed()) throw new Error("Connected tool unavailable");
+    if (schema?.toolkit !== account.toolkit || schema.parameters.type !== "object" || !allowed()) {
+      throw new Error("Connected tool unavailable");
+    }
+    if (definition === read && schema.readOnlyHint !== true) {
+      throw new ToolReadFailed("This action is not verified as read-only. Find a verified read or request separate approval.");
+    }
+    if (!new Ajv({ strict: false }).validate(schema.parameters, input)) {
+      throw new ToolReadFailed(`Look up the exact slug with ${find.name} and retry with arguments matching its schema.`);
+    }
     return async () => {
       if (!allowed()) throw new ToolNotDispatched("Connected account unavailable.");
       const text = await this.resultText(account, slug, input, context.signal, allowed);
       if (!allowed()) throw new Error("Connection permission was removed");
+      // Let the runtime paginate long reads. Cutting here silently drops the
+      // rest of a mailbox page before read_tool_result can retrieve it.
+      if (definition === read && text) return { content: text };
       return { content: (text || "Composio tool completed.").slice(0, defaultToolInlineLimit).toWellFormed() };
     };
   }

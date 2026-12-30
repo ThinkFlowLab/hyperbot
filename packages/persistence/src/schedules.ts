@@ -1,3 +1,4 @@
+import { ScheduleApps, type ScheduleAccount } from "./schedule-apps.js";
 import { ScheduleMonitor } from "./schedule-checks.js";
 import { createHash, randomUUID } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
@@ -86,6 +87,7 @@ function recentMissedOccurrences(spec: WallClock, firstDue: number, before: numb
 }
 
 export interface ScheduleUpdateSpec {
+  accounts?: ScheduleAccount[];
   name: string;
   instruction: string;
   startAtLocal: string;
@@ -103,7 +105,8 @@ export class ScheduleStore implements ScheduleSource {
   private readonly deleteReceipts = new Set<string>();
 
   readonly monitor: ScheduleMonitor;
-  constructor(private db: Sqlite) { this.monitor = new ScheduleMonitor(db); }
+  readonly apps: ScheduleApps;
+  constructor(private db: Sqlite) { this.monitor = new ScheduleMonitor(db); this.apps = new ScheduleApps(db); }
 
   private receiptKey(principal: Pick<Principal, "userId" | "appId">, id: string, key: string): string {
     return `${principal.userId}\0${principal.appId ?? ""}\0${id}\0${key}`;
@@ -125,24 +128,25 @@ export class ScheduleStore implements ScheduleSource {
     this.deleteReceipts.add(key);
   }
 
-  create(spec: ScheduleSpec, principal: Pick<Principal, "userId" | "appId">, nextDue: number, catchUp = false): Schedule {
+  create(spec: ScheduleSpec & { accounts?: ScheduleAccount[] }, principal: Pick<Principal, "userId" | "appId">, nextDue: number, catchUp = false): Schedule {
     const id = randomUUID();
     this.db.prepare(`
       INSERT INTO schedules (id, owner_id, application_id, name, bot_id, conversation_id, group_id, handoff_bot_id, instruction,
         start_at_local, time_zone, cadence, next_due, catch_up) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(id, principal.userId, principal.appId, spec.name, spec.botId, spec.conversationId ?? null, spec.groupId ?? null, spec.handoffBotId ?? null,
       spec.instruction, spec.startAtLocal, spec.timeZone, spec.cadence, nextDue, Number(catchUp));
+    if (spec.accounts?.length) this.apps.replace(id, spec.accounts);
     return this.view(this.get(id)!);
   }
 
-  register(spec: ScheduleSpec, principal: Principal, now: number, key?: string) {
+  register(spec: ScheduleSpec & { accounts?: ScheduleAccount[] }, principal: Principal, now: number, key?: string) {
     if (key === undefined) {
       const next = nextScheduledAt(spec, now);
       return next === null ? undefined : { schedule: this.create(spec, principal, next), created: true };
     }
     const scope = principal.appId ?? "";
     const hash = createHash("sha256").update(JSON.stringify([spec.name, spec.botId, spec.instruction,
-      spec.conversationId, spec.groupId, spec.handoffBotId, spec.startAtLocal, spec.timeZone, spec.cadence])).digest("hex");
+      spec.conversationId, spec.groupId, spec.handoffBotId, spec.startAtLocal, spec.timeZone, spec.cadence, ...(spec.accounts?.length ? [spec.accounts] : [])])).digest("hex");
     return this.db.transaction(() => {
       const receipt = this.db.get<{ scheduleId: string; hash: string }>(`
         SELECT schedule_id AS scheduleId, request_hash AS hash FROM schedule_creation_requests
@@ -188,7 +192,7 @@ export class ScheduleStore implements ScheduleSource {
     const receiptId = key !== undefined ? this.receiptKey(principal, id, key) : undefined;
     const hash = receiptId ? createHash("sha256").update(JSON.stringify([
       spec.name, spec.instruction, spec.conversationId ?? null, spec.groupId ?? null,
-      spec.handoffBotId ?? null, spec.startAtLocal, spec.timeZone, spec.cadence,
+      spec.handoffBotId ?? null, spec.startAtLocal, spec.timeZone, spec.cadence, spec.accounts,
     ])).digest("hex") : undefined;
     return this.db.transaction(() => {
       const rule = this.get(id);
@@ -216,6 +220,7 @@ export class ScheduleStore implements ScheduleSource {
         spec.name, spec.conversationId ?? null, spec.groupId ?? null, spec.handoffBotId ?? null,
         spec.instruction, spec.startAtLocal, spec.timeZone, spec.cadence, nextDue, catchUp, id,
       );
+      if (spec.accounts) this.apps.replace(id, spec.accounts);
       const updated = this.view(this.get(id)!);
       if (receiptId && hash) this.rememberUpdate(receiptId, { hash, schedule: updated });
       return updated;
@@ -253,6 +258,7 @@ export class ScheduleStore implements ScheduleSource {
     const entry = { id: randomUUID(), scheduledAt: new Date(date).toISOString(), mode, status, runId };
     this.db.prepare("INSERT INTO schedule_occurrences VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(entry.id, id, key, entry.scheduledAt, mode, status, runId);
+    if (runId) this.apps.bind(id, runId);
     return entry;
   }
 
@@ -272,7 +278,8 @@ export class ScheduleStore implements ScheduleSource {
   }
 
   view({ id, name, botId, conversationId, groupId, handoffBotId, instruction, startAtLocal, timeZone, cadence, enabled, nextDue }: ScheduleRecord): Schedule {
-    return { id, name, botId, conversationId, groupId, handoffBotId, instruction, startAtLocal, timeZone, cadence,
+    const readApps = this.apps.selected(id).map(a => a.toolkit);
+    return { ...(readApps.length ? { readApps } : {}), id, name, botId, conversationId, groupId, handoffBotId, instruction, startAtLocal, timeZone, cadence,
       enabled: !!enabled, nextRunAt: nextDue === null ? null : new Date(nextDue).toISOString() };
   }
 }

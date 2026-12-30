@@ -11,7 +11,7 @@ function isCadence(input: unknown): input is ScheduleCadence {
 }
 
 const scheduleEditFields = new Set([
-  "name", "instruction", "startAtLocal", "timeZone", "cadence", "conversationId", "groupId", "handoffBotId",
+  "readApps", "name", "instruction", "startAtLocal", "timeZone", "cadence", "conversationId", "groupId", "handoffBotId",
 ]);
 
 function parseEditableDestination(body: object, botId: string): { conversationId?: string; groupId?: string; handoffBotId?: string } | undefined {
@@ -98,7 +98,10 @@ export function registerScheduleApi(app: FastifyInstance, store: RuntimeStore, w
     if (!store.canConfigureAutomation(principal, botId, target)) {
       return issue(reply, 404, "automation_destination_unavailable");
     }
-    const spec = { name, botId, instruction, startAtLocal, timeZone, cadence, ...target };
+    const readApps = value(body, "readApps");
+    const accounts = readApps === undefined ? [] : schedules.apps.validate({ ...principal, ...target, groupId: target.groupId ?? null, botId }, readApps);
+    if (!accounts || (accounts.length && !principal.scopes.includes("connections"))) return issue(reply, 403, "schedule_app_unavailable");
+    const spec = { accounts, name, botId, instruction, startAtLocal, timeZone, cadence, ...target };
     const accepted = schedules.register(spec, principal, clock(), key);
     if (!accepted) return issue(reply, 400, "schedule_must_be_in_future");
     if (accepted === "conflict") return issue(reply, 409, "idempotency_conflict");
@@ -135,7 +138,20 @@ export function registerScheduleApi(app: FastifyInstance, store: RuntimeStore, w
     if (!store.canConfigureAutomation(principal, rule.botId, target)) {
       return issue(reply, 404, "automation_destination_unavailable");
     }
+    const requested = value(body, "readApps");
+    const current = schedules.apps.selected(id);
+    if ((requested !== undefined || current.length) && (principal.appId !== rule.appId || !principal.scopes.includes("connections"))) {
+      return issue(reply, 403, "schedule_app_unavailable");
+    }
+    if (current.length && requested === undefined && target.conversationId !== (rule.conversationId ?? undefined)) {
+      return issue(reply, 400, "schedule_apps_confirmation_required");
+    }
+    const accounts = requested === undefined ? undefined : schedules.apps.validate({
+      ...principal, botId: rule.botId, conversationId: target.conversationId, groupId: target.groupId ?? null,
+    }, requested);
+    if (requested !== undefined && !accounts) return issue(reply, 403, "schedule_app_unavailable");
     const updated = schedules.update(id, {
+      accounts,
       name, instruction, startAtLocal, timeZone, cadence: rawCadence, ...target,
     }, principal, clock(), key);
     if (!updated) return issue(reply, 404, "schedule_not_found");

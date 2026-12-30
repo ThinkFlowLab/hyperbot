@@ -10,7 +10,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
+import { migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -301,7 +301,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -1395,7 +1395,9 @@ export class Store implements MemoryStore {
         || (cadence !== "once" && cadence !== "daily" && cadence !== "weekly" && cadence !== "weekdays")) {
         return finish("failed", "The approved schedule has an invalid local date, time zone, cadence, or instruction.");
       }
-      const spec = { name, instruction, startAtLocal, timeZone, cadence, botId: context.botId,
+      const accounts = this.schedules.apps.validate(context, call.parameters.readApps ?? []);
+      if (!accounts) return finish("failed", "Reconnect the requested apps and approve a new schedule in private chat.");
+      const spec = { name, instruction, startAtLocal, timeZone, cadence, accounts, botId: context.botId,
         conversationId: context.conversationId ?? undefined, groupId: context.groupId ?? undefined } as const;
       const due = nextScheduledAt(spec, now);
       if (due === null) return finish("failed", "The approved schedule time has already passed.");
@@ -1539,7 +1541,7 @@ export class Store implements MemoryStore {
       let occurrence: ScheduleOccurrence;
       if (this.features.destination(rule.groupId, rule.handoffBotId)) {
         occurrence = this.schedules.recordOccurrence(id, key, due, "automatic", "capability_unavailable", null);
-      } else if (!this.canConfigureAutomation(rule, rule.botId, rule)) {
+      } else if (!this.canConfigureAutomation(rule, rule.botId, rule) || !this.schedules.apps.available(rule)) {
         occurrence = this.schedules.recordOccurrence(id, key, due, "automatic", "authorization_revoked", null);
       } else if (this.schedules.hasActiveRun(id)) {
         occurrence = this.schedules.recordOccurrence(id, key, due, "automatic", "busy", null);
@@ -1564,6 +1566,7 @@ export class Store implements MemoryStore {
       const occurrenceKey = `manual:${key}`;
       const prior = this.schedules.findOccurrence(id, occurrenceKey);
       if (prior) return prior;
+      if (!this.schedules.apps.available(rule)) return this.schedules.recordOccurrence(id, occurrenceKey, now, "manual", "authorization_revoked", null);
       const run = this.enqueueAutomation(rule, "schedule", rule.instruction, `schedule:${id}:${occurrenceKey}`);
       return this.schedules.recordOccurrence(id, occurrenceKey, now, "manual", "enqueued", run.id);
     });

@@ -25,6 +25,21 @@ Choose `once`, `daily`, `weekdays`, or `weekly`. The local start time uses an IA
 
 Use `setScheduleEnabled` to pause or resume and `scheduleHistory` for recent occurrences. The scheduler skips missed occurrences during downtime and avoids overlapping runs for the same schedule. An idempotency key on creation or **Run now** recovers the original rule or occurrence if a response is lost.
 
+### Read connected apps on a schedule
+
+In **Automations → Schedules**, create or edit a schedule and choose a private conversation in **Deliver to**. Select only the apps needed under **Connected apps**. When a Bot proposes a schedule in chat, review the app names on its approval card. These permissions apply to future runs of that schedule. Existing schedules start without added app access.
+
+For example, when both mail accounts are connected, grant reads to an existing private schedule and test delivery in the original conversation.
+
+```ts
+await client.updateSchedule(privateSchedule.id, { readApps: ["gmail", "outlook"] }, randomUUID());
+await client.runScheduleNow(privateSchedule.id, randomUUID());
+```
+
+The host binds each app to its current account. It verifies the action schema and read-only classification before a dynamic read. A write or unclassified action still needs its own approval. Explicit Bot restrictions remain in force. The schedule cannot start a new login.
+
+If an account is disconnected or ambiguous, the run history shows **Authorization revoked**. Reconnect the account, edit the schedule, review the selection and save again. Clear the selection or pass `readApps: []` to revoke the additional access. Changing the selection cannot add permissions to an already queued run. Group, standalone and webhook runs do not inherit this access.
+
 ### Follow-ups from a conversation
 
 The default, personal, and full-local profiles load `conversationSchedulesPlugin` without `botIds` when schedules and local tools are enabled. Any Bot whose tool grants enable `schedule_follow_up` can then propose a follow-up. The personal launcher grants it to a new Bot, and the full-local launcher enables it on its Bot. An existing personal Bot keeps its grants, so enable `schedule_follow_up` for it in the Bot tool settings. An extension that registers its own `conversation-schedules` plugin replaces this default.

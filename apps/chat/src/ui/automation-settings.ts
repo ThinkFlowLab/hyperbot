@@ -64,10 +64,25 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     schedulesEnabled ? api<Schedule[]>("/api/schedules") : [],
     webhooksEnabled ? api<WebhookRule[]>("/api/webhooks") : [],
     connectorsEnabled ? api<ConnectorTrigger[]>("/api/connector-triggers") : [],
-    connectorsEnabled ? api<AppConnection[]>("/api/connections") : [],
+    connectorsEnabled || (schedulesEnabled && features.includes("app-connections")) ? api<AppConnection[]>("/api/connections") : [],
     connectorsEnabled ? api<ConnectorToolkit[]>("/api/connectors") : [],
   ]);
   if (previousView && (!previousView.isConnected || !previousView.closest("dialog")?.open)) return;
+  const readable = accounts.filter(a => a.status === "active" && a.automaticTools).map(a => a.toolkit);
+  function appPicker(selected: string[] = []) {
+    const apps = [...new Set([...selected, ...readable])];
+    if (!apps.length) return "";
+    return `<fieldset data-read-apps hidden><legend>Connected apps</legend>
+      <small>Allow verified reads on every run. Writes need separate approval.</small>
+      ${apps.map(slug => `<label class="inline-form"><input type="checkbox" name="readApps" value="${h(slug)}"
+        ${selected.includes(slug) ? "checked" : ""}>${h(slug)}${readable.includes(slug) ? "" : " (unavailable)"}</label>`).join("")}
+    </fieldset>`;
+  }
+  function appSelection(form: HTMLFormElement, previous?: string[]) {
+    const selected = formValues(form)("destination").startsWith("private:")
+      ? [...form.querySelectorAll<HTMLInputElement>('[name="readApps"]:checked')].map(input => input.value) : [];
+    return selected.length || previous?.length ? { readApps: selected } : {};
+  }
   const triggerChoices = (toolkit: string) => toolkits.find(({ slug }) => slug === toolkit)?.triggers ?? [];
   const triggerAccounts = accounts.filter(({ status, toolkit }) => status === "active" && triggerChoices(toolkit).length > 0);
   const botOptions = choiceOptions(bots, '<option value="">Select a Bot</option>');
@@ -114,6 +129,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       <small>${h(botName(schedule.botId))} · ${h(destination(schedule))} · ${h(cadenceLabel(schedule.cadence))}</small>
       <small data-next-run>Next run · ${schedule.enabled ? h(localSchedule(schedule)) : "Paused"}</small>
       ${latestSummary(schedule.latestResult)}
+      ${schedule.readApps?.length ? `<small>Verified reads · ${h(schedule.readApps.join(", "))}</small>` : ""}
       ${scheduleCheck(schedule)}
       <div class="actions"><button type="button" data-schedule="${h(schedule.id)}" data-mode="toggle" data-enabled="${schedule.enabled}">
         ${schedule.enabled ? "Pause" : "Resume"}</button><button type="button" data-schedule="${h(schedule.id)}" data-mode="run">Run now</button>
@@ -123,7 +139,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       <div class="schedule-editor" data-schedule-editor hidden></div>
       <div class="schedule-delete-confirm" data-schedule-delete-confirm hidden></div>
       <div class="history" hidden></div></li>`).join("")}</ul>` : '<p class="panel-empty">No schedules yet.</p>'}
-    ${bots.length ? `<details class="panel-disclosure"><summary>New schedule</summary><form id="new-schedule">${common}
+    ${bots.length ? `<details class="panel-disclosure"><summary>New schedule</summary><form id="new-schedule">${common}${appPicker()}
       <div class="form-row"><label>Start time<input name="startAtLocal" type="datetime-local" required></label>
       <label>Time zone<input name="timeZone" required value="${h(Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label></div>
       <label>Repeat<select name="cadence"><option value="once">Once</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option>
@@ -207,6 +223,8 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
     let destinations: AutomationDestinations | undefined;
     if (authorizedDestinations) target.disabled = true;
     async function refreshHandoff(preferredHandoff?: string) {
+      const picker = form?.querySelector<HTMLElement>("[data-read-apps]");
+      if (picker) picker.hidden = !target.value.startsWith("private:");
       if (!handoffField) return;
       const current = ++handoffRevision;
       const selection = $<HTMLSelectElement>("select", handoffField);
@@ -379,6 +397,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       await zoneReady;
       const value = formValues(scheduleForm);
       await actions.createSchedule({
+        ...appSelection(scheduleForm),
         ...inputFields(value),
         startAtLocal: value("startAtLocal"), timeZone: value("timeZone"), cadence: value("cadence") as ScheduleCadence,
       }, reload);
@@ -444,6 +463,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
       <label>Name<input name="name" required maxlength="100" value="${h(schedule.name)}"></label>
       <label>Deliver to<select name="destination">${destinationOptions()}</select></label>
       ${features.includes("bot-handoff") ? `<label data-handoff hidden>Handoff Bot<select name="handoffBotId">${emptyHandoff}</select></label>` : ""}
+      ${appPicker(schedule.readApps)}
       <label>Task instructions<textarea name="instruction" rows="3" required maxlength="8000">${h(schedule.instruction)}</textarea></label>
       <div class="form-row"><label>Start time<input name="startAtLocal" type="datetime-local" required value="${h(schedule.startAtLocal)}"></label>
       <label>Time zone<input name="timeZone" required value="${h(schedule.timeZone)}"></label></div>
@@ -476,6 +496,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
             ? { conversationId: null, groupId: dest.slice("group:".length), handoffBotId: value("handoffBotId") || null }
             : { conversationId: null, groupId: null, handoffBotId: null };
         await actions.updateSchedule(schedule.id, {
+          ...appSelection(editForm, schedule.readApps),
           name: value("name"),
           instruction: value("instruction"),
           startAtLocal: value("startAtLocal"),
@@ -541,6 +562,7 @@ export async function automations(bots: Bot[], groups: Group[], features: readon
         await reload();
       } else {
         const receipt = mode === "run" ? await actions.runSchedule(id) : undefined;
+        if (receipt?.status === "authorization_revoked") notice("Review the schedule destination and reconnect or remove unavailable apps.");
         await showAutomationHistory(button, async () => {
           const history = await api<ScheduleOccurrence[]>(`${path}/history`).catch((error: unknown) => {
             if (!receipt) throw error;

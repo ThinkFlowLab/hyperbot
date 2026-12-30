@@ -185,6 +185,8 @@ const errors: Record<string, string> = {
   invalid_automation_source: "Select a supported automation trigger.",
   invalid_schedule: "Check the schedule name, instructions, date, and time zone.",
   invalid_schedule_state: "The requested schedule state is invalid. Refresh Automations.",
+  schedule_app_unavailable: "Select a private conversation and reconnect the required apps, or remove them from the schedule.",
+  schedule_apps_confirmation_required: "Review app access before changing the delivery conversation.",
   schedule_must_be_in_future: "Choose a scheduled time in the future.",
   schedule_not_found: "This schedule is unavailable. Refresh Automations.",
   invalid_webhook_rule: "Check the Webhook name, instructions, authentication and destination.",

@@ -271,6 +271,8 @@ export interface AutomationDelivery {
 }
 export type ScheduleCadence = "once" | "daily" | "weekly" | "weekdays";
 export interface ScheduleSpec extends AutomationDestination {
+  /** Connected app slugs approved for verified reads in this private conversation. */
+  readApps?: string[];
   name: string;
   botId: string;
   instruction: string;
@@ -279,6 +281,8 @@ export interface ScheduleSpec extends AutomationDestination {
   cadence: ScheduleCadence;
 }
 export interface ScheduleEdit {
+  /** Connected app slugs approved for verified reads in this private conversation. */
+  readApps?: string[];
   name?: string;
   instruction?: string;
   startAtLocal?: string;

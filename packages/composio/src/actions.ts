@@ -13,7 +13,7 @@ export function actionTools(toolkit: string): ToolDefinition[] {
       description: `First fetch the exact action schema using find_${toolkit}_tools. Request approval with the returned slug and matching arguments.`,
       parameters },
     { name: "read_" + toolkit + "_tool", version: "1", effect: "read",
-      description: `Run a verified read returned by find_${toolkit}_tools with its exact slug and arguments. Writes require approval via use_${toolkit}_tool.`,
+      description: `Run a verified read returned by find_${toolkit}_tools with its exact slug and arguments. Look up each exact slug before use. For lists, request small pages and only the fields needed. Follow pagination and fetch details when results contain only IDs. Writes require approval via use_${toolkit}_tool.`,
       parameters },
   ];
 }

@@ -68,8 +68,11 @@ export function conversationSchedulesPlugin({ botIds }: { botIds?: readonly stri
           } }];
           if (!scope.conversationId || scope.groupId) return [offer];
           return [{ ...offer, definition: { ...offer.definition,
-            description: offer.definition.description + " Omit timeZone only to use a saved private time zone.",
-            parameters: { ...offer.definition.parameters, required: ["name", "instruction", "startAtLocal", "cadence"] },
+            description: offer.definition.description + " Omit timeZone only to use a saved private time zone. "
+              + "For recurring or one-time work that needs connected apps, include only the required app slugs in readApps for owner approval. Writes still need separate approval.",
+            parameters: { ...offer.definition.parameters, properties: { ...offer.definition.parameters.properties as object,
+              readApps: { type: "array", uniqueItems: true, maxItems: 16, items: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,52}$" } },
+            }, required: ["name", "instruction", "startAtLocal", "cadence"] },
           } }];
         },
         async execute(tool, _parameters, context) {
