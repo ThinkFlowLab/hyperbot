@@ -1,4 +1,4 @@
-"""Check Bench history (GAIA + LongMemEval) and report attribution with the patched dashboard collector."""
+"""Check Bench history (GAIA, memory and execution) and report attribution with the patched dashboard collector."""
 
 from io import BytesIO
 import json
@@ -7,6 +7,7 @@ import unittest
 from zipfile import ZipFile
 
 from gsb.project import (
+    collect_execution_bench,
     collect_gaia_bench,
     collect_longmemeval_bench,
     parse_gaia_aggregate_zip,
@@ -24,6 +25,13 @@ def workflow_run(run_id, *, conclusion="failure", status="completed", attempt=1,
             "created_at": "2026-12-03T11:24:00Z", "run_started_at": "2026-12-03T11:25:00Z",
             "updated_at": "2026-12-03T11:35:00Z", "run_attempt": attempt,
             "html_url": f"https://github.com/Test/hyperbot/actions/runs/{run_id}"}
+
+
+def zip_json(filename, payload):
+    buf = BytesIO()
+    with ZipFile(buf, "w") as z:
+        z.writestr(filename, json.dumps(payload))
+    return buf.getvalue()
 
 
 def report_zip(counts):
@@ -143,6 +151,63 @@ class GaiaBenchTest(unittest.TestCase):
         self.assertEqual(parsed["provenance"]["model"], "deepseek-flash")
         self.assertNotIn("task_id", json.dumps(parsed))
 
+    def test_execution_history_keeps_independent_scores_and_excludes_stale_reports(self):
+        class ExecutionActions:
+            def get(self, path, params):
+                assert path == "/repos/Test/hyperbot/actions/workflows/execution-nightly.yml/runs"
+                assert params == {"branch": "main", "event": "schedule", "per_page": 12}
+                return {"workflow_runs": [
+                    workflow_run(4, status="in_progress", conclusion=None),
+                    workflow_run(3, attempt=2),
+                    workflow_run(2, conclusion="success"),
+                    workflow_run(1, conclusion="success"),
+                ]}
+
+            def paginate(self, path, key, **_):
+                run = int(path.split("/")[-2])
+                assert run != 4
+                return [
+                    {"name": "execution-first-pass", "id": run, "created_at": "2026-12-03T11:24:30Z"},
+                    {"name": "repository-first-pass", "id": run + 10, "created_at": "2026-12-03T11:32:00Z"},
+                    {"name": "repository-first-pass", "id": 99, "expired": True},
+                    {"name": "unrelated", "id": 100},
+                ]
+
+            def download_artifact(self, _repo, artifact_id, **_):
+                assert artifact_id in (1, 2, 11, 12, 13)
+                if artifact_id == 11:
+                    return b"bad zip"
+                if artifact_id < 10:
+                    return zip_json("execution-results.json", {
+                        "version": 1, "passed": artifact_id, "total": 4,
+                        "coding": {"passed": 1, "total": 2, "extra": "private"},
+                        "challenges": {"passed": 0, "total": 1},
+                        "base": {"passed": True, "total": 3}, "calls": 6,
+                        "stretch": {"passed": 2, "total": 1}, "usageGaps": 0,
+                        "cases": [{"id": "private"}],
+                    })
+                return zip_json("repository-results.json", {
+                    "version": 1, "passed": 0, "total": 1, "hardest": 0, "inspected": 1,
+                    "cases": [{"category": ">4 hours", "id": "private"}],
+                })
+
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
+        data = collect_execution_bench(ExecutionActions(), config, "execution-nightly.yml", "main")
+        pending, retry, latest, earlier = data["runs"]
+        self.assertNotIn("execution", pending)
+        self.assertNotIn("execution", retry)
+        self.assertEqual(retry["repository"]["score"], {"correct": 0, "total": 1})
+        self.assertEqual(retry["attempt"], 2)
+        self.assertEqual(latest["execution"]["score"], {"correct": 2, "total": 4})
+        self.assertEqual(latest["execution"]["coding"], {"correct": 1, "total": 2})
+        self.assertEqual(latest["execution"]["challenges"]["correct"], 0)
+        self.assertNotIn("base", latest["execution"])
+        self.assertNotIn("stretch", latest["execution"])
+        self.assertEqual(latest["repository"]["hardest"], {"correct": 0, "total": 1})
+        self.assertEqual(earlier["execution"]["score"]["correct"], 1)
+        self.assertNotIn("repository", earlier)
+        self.assertNotIn("private", json.dumps(data))
+
     def test_longmemeval_and_synthetic_memory_collection(self):
         lme_doc = {
             "model": "deepseek-flash", "total": 84, "correct": 74, "pass": False,
@@ -158,12 +223,6 @@ class GaiaBenchTest(unittest.TestCase):
             "stats": {"sessions": {"passed": 20, "total": 20}, "chinese": {"passed": 20, "total": 20}},
             "failures": [], "recallMisses": {},
         }
-
-        def zip_json(filename, payload):
-            buf = BytesIO()
-            with ZipFile(buf, "w") as z:
-                z.writestr(filename, json.dumps(payload))
-            return buf.getvalue()
 
         class LmeActions:
             def get(self, path, params):

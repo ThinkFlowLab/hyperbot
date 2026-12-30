@@ -498,7 +498,7 @@ index 0604f1148..8b077f354 100644
              raise GitHubError(f"artifact blob download failed: HTTP {err.code}", kind="error", url=url) from None
          except (urllib.error.URLError, TimeoutError) as err:
 diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
-index f32ecc163..37c6b6188 100644
+index f32ecc163..85d4a03a8 100644
 --- a/single-repo/gsb/project.py
 +++ b/single-repo/gsb/project.py
 @@ -3,12 +3,14 @@ from __future__ import annotations
@@ -792,7 +792,7 @@ index f32ecc163..37c6b6188 100644
                      for key in ("commands", "packages"):
                          if key in parsed:
                              entry[key] = parsed[key]
-@@ -157,6 +390,191 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
+@@ -157,6 +390,248 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
      return run
  
  
@@ -934,7 +934,65 @@ index f32ecc163..37c6b6188 100644
 +    return out
 +
 +
++def parse_execution_zip(data: bytes, track: str):
++    """Only expose aggregate metrics from a versioned first-pass report."""
++    try:
++        with zipfile.ZipFile(io.BytesIO(data)) as archive:
++            info = archive.getinfo(f"{track}-results.json")
++            if info.file_size > 1024 * 1024:
++                return None
++            doc = json.loads(archive.read(info))
++    except (zipfile.BadZipFile, KeyError, ValueError, RuntimeError, OSError, RecursionError):
++        return None
++
++    def score(group):
++        if isinstance(group, dict):
++            passed, total = _int(group.get("passed")), _int(group.get("total"))
++            if passed is not None and total and 0 <= passed <= total:
++                return {"correct": passed, "total": total}
++
++    if not isinstance(doc, dict) or _int(doc.get("version")) != 1 or not (overall := score(doc)):
++        return None
++    out = {"score": overall}
++    if isinstance(doc.get("model"), str):
++        out["model"] = doc["model"].strip()[:120]
++    for key in ("calls", "turns", "usageGaps"):
++        if (count := _int(doc.get(key))) is not None and count >= 0:
++            out[key] = count
++    if track == "execution":
++        for key in ("coding", "challenges", "base", "stretch"):
++            if (group := score(doc.get(key))) and group["total"] <= overall["total"]:
++                out[key] = group
++    else:
++        inspected = _int(doc.get("inspected"))
++        if inspected is not None and 0 <= inspected <= overall["total"]:
++            out["inspected"] = inspected
++        cases = doc.get("cases")
++        if isinstance(cases, list) and len(cases) == overall["total"]:
++            hard = sum(isinstance(c, dict) and c.get("category") == ">4 hours" for c in cases)
++            if group := score({"passed": doc.get("hardest"), "total": hard}):
++                out["hardest"] = group
++    return out
++
++
++def collect_execution_bench(gh, cfg, workflow, branch):
++    try:
++        return _scheduled_bench(gh, cfg, workflow, branch, {
++            "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
++            "repository-first-pass": ("repository", lambda data: parse_execution_zip(data, "repository")),
++        })
++    except GitHubError:
++        return {"runs": [], "unavailable": True}
++
++
 +def collect_longmemeval_bench(gh, cfg, workflow, branch):
++    return _scheduled_bench(gh, cfg, workflow, branch, {
++        LONGMEMEVAL_ARTIFACT: (None, parse_longmemeval_zip),
++        MEMORY_RESULTS_ARTIFACT: ("synthetic_memory", parse_memory_results_zip),
++    })
++
++
++def _scheduled_bench(gh, cfg, workflow, branch, parsers):
 +    workflow = quote(workflow, safe="")
 +    base = f"/repos/{cfg.repo}/actions/workflows/{workflow}"
 +    raw_runs = gh.get(f"{base}/runs", {"branch": branch, "event": "schedule", "per_page": 12}).get("workflow_runs", [])
@@ -948,6 +1006,7 @@ index f32ecc163..37c6b6188 100644
 +            "duration_s": duration(run),
 +            "score": None,
 +        }
++        entry["number"] = raw.get("run_number", run["id"])
 +        if run["status"] != "completed":
 +            return entry
 +        try:
@@ -956,7 +1015,7 @@ index f32ecc163..37c6b6188 100644
 +            return entry
 +        for artifact in artifacts:
 +            name = artifact.get("name")
-+            if name not in (LONGMEMEVAL_ARTIFACT, MEMORY_RESULTS_ARTIFACT):
++            if name not in parsers:
 +                continue
 +            if artifact.get("expired") or artifact.get("size_in_bytes", 0) > cfg.artifact_max_bytes:
 +                continue
@@ -966,14 +1025,12 @@ index f32ecc163..37c6b6188 100644
 +                blob = gh.download_artifact(cfg.repo, artifact["id"], max_bytes=cfg.artifact_max_bytes)
 +            except (GitHubError, ValueError):
 +                continue
-+            if name == LONGMEMEVAL_ARTIFACT:
-+                parsed = parse_longmemeval_zip(blob)
-+                if parsed:
++            field, parse = parsers[name]
++            if parsed := parse(blob):
++                if field:
++                    entry[field] = parsed
++                else:
 +                    entry.update(parsed)
-+            elif name == MEMORY_RESULTS_ARTIFACT:
-+                parsed = parse_memory_results_zip(blob)
-+                if parsed:
-+                    entry["synthetic_memory"] = parsed
 +        return entry
 +
 +    with ThreadPoolExecutor(max_workers=3) as pool:
@@ -984,7 +1041,7 @@ index f32ecc163..37c6b6188 100644
  def build_project(gh, repo, settings=None):
      if not REPO_RE.fullmatch(repo):
          raise ValueError("expected owner/repository")
-@@ -182,9 +600,9 @@ def build_project(gh, repo, settings=None):
+@@ -182,9 +657,9 @@ def build_project(gh, repo, settings=None):
                  notes = value.pop("notes", [])
                  doc[section] = value
                  if notes:
@@ -996,7 +1053,7 @@ index f32ecc163..37c6b6188 100644
      rules = settings.get("workflows", {})
      tagged = TaggedStore()
      try:
-@@ -208,7 +626,7 @@ def build_project(gh, repo, settings=None):
+@@ -208,7 +683,7 @@ def build_project(gh, repo, settings=None):
          doc["quality"]["status"] = "available"
      except GitHubError:
          doc["quality"]["status"] = "unavailable"
@@ -1005,7 +1062,7 @@ index f32ecc163..37c6b6188 100644
      try:
          branch = quote(meta["default_branch"], safe="")
          branch_meta = gh.get(f"/repos/{repo}/branches/{branch}")
-@@ -233,10 +651,18 @@ def build_project(gh, repo, settings=None):
+@@ -233,10 +708,20 @@ def build_project(gh, repo, settings=None):
                                      "published_at": release.get("published_at"), "url": release["html_url"], "sha": sha,
                                      "validation_run_ids": [r["id"] for r in matched]})
      except GitHubError:
@@ -1019,6 +1076,8 @@ index f32ecc163..37c6b6188 100644
 +        lme_workflow = settings.get("longmemeval_workflow")
 +        def _collect_bench():
 +            data = collect_gaia_bench(gh, cfg, gaia_workflow, meta["default_branch"], doc["quality"]["runs"])
++            if workflow := settings.get("execution_workflow"):
++                data["execution"] = collect_execution_bench(gh, cfg, workflow, meta["default_branch"])
 +            if lme_workflow:
 +                data["longmemeval"] = collect_longmemeval_bench(gh, cfg, lme_workflow, meta["default_branch"])
 +            return data
@@ -1253,7 +1312,7 @@ index 5b44e00f9..6b0426f56 100644
      dimensions = []
      for group in order:
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index 87eda8570..e6bbd8647 100644
+index 87eda8570..7be6b9193 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
 @@ -1,12 +1,12 @@
@@ -1686,7 +1745,7 @@ index 87eda8570..e6bbd8647 100644
 -  const TREND_RANGES = [[7, '近 7 天'], [30, '近 30 天'], [90, '近 90 天'], ['all', '全部']];
 +  const TREND_RANGES = [[7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], ['all', 'All']];
    // Range and hidden series live in memory per tab: a reload starts again at the last 30 days.
-+  STATE.benchSuite = new URLSearchParams(location.search).get('suite') === 'longmemeval' ? 'longmemeval' : 'gaia';
++  STATE.benchSuite = new URLSearchParams(location.search).get('suite') || 'gaia';
 +  STATE.benchRunId = { gaia: null, longmemeval: null };
    STATE.trend = { issues: { range: 30, from: '', to: '', hidden: new Set() }, prs: { range: 30, from: '', to: '', hidden: new Set() } };
    const trendData = (kind) => STATE.snap?.sections?.[kind]?.data?.trend || null;
@@ -1890,7 +1949,7 @@ index 87eda8570..e6bbd8647 100644
      ], d.recent_merged, { limit: 15 })}</div>`;
      return html;
    }
-@@ -710,151 +711,801 @@
+@@ -710,151 +711,883 @@
      if (!d) return html;
      const rateTone = (r) => (r == null ? '' : r >= 80 ? 'good' : r >= 50 ? 'warn' : 'bad');
      html += tiles([
@@ -2194,36 +2253,118 @@ index 87eda8570..e6bbd8647 100644
 +      </div>`;
 +    };
 +
-+    const cards = [gaiaCard(), lmeCard()].filter(Boolean).join('');
++    const tracks = bench.execution ? Object.keys(executionTracks).map((key) => executionOverview(bench.execution, key)) : [];
++    const cards = [gaiaCard(), lmeCard(), ...tracks].filter(Boolean).join('');
 +    return sectionHead('Nightly Bench', 'Latest scheduled benchmark summary · Click to open full trends and diagnostics')
 +      + `<div class="bench-overview-grid">${cards}</div>`;
 +  }
 +
++  const executionTracks = {
++    execution: {
++      title: 'Task execution', unit: 'Tasks passed',
++      groups: { coding: 'Coding', challenges: 'Challenges', base: 'Base', stretch: 'Advanced' },
++      note: 'Coding and challenges overlap. Base and advanced partition the full set.',
++    },
++    repository: {
++      title: 'Repository repairs', unit: 'Issues resolved',
++      groups: { hardest: 'Over 4 hours' },
++      note: 'Two-turn repairs on SWE-bench Verified. Difficulty reflects estimated human effort.',
++    },
++  };
++  const scoreRatio = (s) => s ? `${n(s.correct)} / ${n(s.total)}` : '—';
++  const trackRuns = (data, track) => data.runs.map((r) => ({ ...r, ...r[track] }));
++
++  function executionOverview(data, track) {
++    const { title, groups, unit } = executionTracks[track];
++    const [latest, prev] = trackRuns(data, track).filter((r) => r.score);
++    if (!latest) return '';
++    const pills = Object.entries(groups).filter(([key]) => latest[key]).map(([key, label]) =>
++      `<span class="bench-pill">${label} <strong>${scoreRatio(latest[key])}</strong></span>`).join('');
++    return `<div class="bench-ov-card">
++      <div class="bench-ov-top">
++        <div class="bench-ov-title">${title} ${conclusionBadge(latest.conclusion)}</div>
++        <span class="muted small">${shortDate(latest.created_at)} · ${benchSha(latest)}</span>
++      </div>
++      <div class="bench-ov-score">
++        <span class="bench-ov-big">${pct(benchAcc(latest.score))}</span>
++        ${benchDeltaHtml(benchAcc(latest.score), benchAcc(prev?.score))}
++        <span class="bench-ov-sub">${scoreRatio(latest.score)} ${unit.toLowerCase()}</span>
++      </div>
++      <div class="bench-pills">${pills}</div>
++      <div class="bench-ov-meta">
++        <span>${esc(latest.model || '')}</span>
++        <a href="#bench" data-bench-jump="${track}">View ${title.toLowerCase()} →</a>
++      </div>
++    </div>`;
++  }
++
++  function renderExecutionBench(data, track) {
++    const { title, groups, unit, note } = executionTracks[track];
++    const runs = trackRuns(data, track);
++    if (!runs.length) return card(title, empty(data.unavailable ? 'Run history unavailable' : 'No scheduled runs yet'));
++    const [latest, prev] = runs.filter((r) => r.score);
++    const first = runs[0];
++    const status = (r) => conclusionBadge(r.status === 'completed' ? r.conclusion : r.status);
++    let html = `<div class="bench-meta-strip"><div class="bench-meta-items">
++      <span>Latest run ${link(first.url, '#' + n(first.number))} ${status(first)}</span>
++      ${!first.score ? '<span>Score unavailable</span>' : ''}
++      ${latest ? `<span>Latest score · ${shortDateTime(latest.created_at)} · ${esc(latest.model || '')} · ${benchSha(latest)}</span>` : ''}
++      </div>${link(data.workflow_url, 'Execution nightly ↗')}</div>`;
++    if (latest) {
++      html += tiles([
++        { label: unit, value: scoreRatio(latest.score), sub: `${pct(benchAcc(latest.score))} ${benchDeltaHtml(benchAcc(latest.score), benchAcc(prev?.score))}` },
++        ...Object.entries(groups).slice(0, 2).map(([key, label]) => ({
++          label, value: scoreRatio(latest[key]), sub: pct(benchAcc(latest[key])),
++        })),
++        ...(track === 'repository' ? [{ label: 'Reached repair', value: latest.inspected ?? '—', sub: 'Second turn' }] : []),
++        { label: 'Model calls', value: latest.calls ?? '—', sub: `${latest.turns ?? '—'} turns · ${latest.usageGaps ?? '—'} usage gaps` },
++      ]);
++    }
++    const series = [['score', unit], ...Object.entries(groups).slice(0, 2)].map(([key, label], i) => ({
++      label, color: `var(--s${i + 1})`, primary: i === 0, get: (r) => benchAcc(r[key]),
++    }));
++    const columns = [
++      { key: 'number', label: 'Run', render: (r) => link(r.url, `#${n(r.number)}${r.attempt > 1 ? ' · Attempt ' + n(r.attempt) : ''}`) },
++      { key: 'created_at', label: 'Local time', render: (r) => shortDateTime(r.created_at) },
++      { key: 'status', label: 'Workflow', render: status },
++      { key: 'score', label: unit, num: true, render: (r) => r.score ? `<strong>${scoreRatio(r.score)}</strong> · ${pct(benchAcc(r.score))}` : '—', sort: (r) => benchAcc(r.score) },
++      ...Object.entries(groups).map(([key, label]) => ({ key, label, num: true, render: (r) => scoreRatio(r[key]), sort: (r) => benchAcc(r[key]) })),
++      { key: 'calls', label: 'Calls', num: true, render: (r) => r.calls ?? '—' },
++      { key: 'sha', label: 'Commit', sortable: false, render: benchSha },
++    ];
++    html += `<div class="grid one" style="margin-top:12px">
++      ${card(title + ' · Scheduled history', table('bench-' + track, columns, runs), { sub: 'First-pass reports from the latest attempt of each run. A dash indicates missing data.' })}
++      ${card(title + ' · Pass rate', benchTrendSvg(runs, series), { sub: note })}
++    </div>`;
++    return html;
++  }
++
 +  function renderBench(sec) {
 +    const data = sec.data;
-+    const hasLme = !!(data?.longmemeval?.runs?.length);
-+    if (!hasLme && STATE.benchSuite === 'longmemeval') STATE.benchSuite = 'gaia';
-+    const gLatestScored = (data?.runs || []).find((r) => r.score);
-+    const lLatestScored = (data?.longmemeval?.runs || []).find((r) => r.score);
-+
 +    const head = sectionHead('Nightly Bench', 'Daily benchmark · Trends, breakdowns, and tool/model diagnostics');
 +    let html = head + sectionState(sec, 'Bench');
 +    if (!data) return html;
 +
-+    if (hasLme) {
-+      html += `<div class="bench-switcher" role="group" aria-label="Choose benchmark suite">
-+        <button type="button" data-bench-suite="gaia" aria-pressed="${STATE.benchSuite === 'gaia'}">
-+          GAIA 2023 Validation ${gLatestScored ? `<span class="bench-sw-score">${pct(benchAcc(gLatestScored.score))}</span>` : ''}
-+        </button>
-+        <button type="button" data-bench-suite="longmemeval" aria-pressed="${STATE.benchSuite === 'longmemeval'}">
-+          LongMemEval_S &amp; Memory benchmark ${lLatestScored ? `<span class="bench-sw-score">${pct(benchAcc(lLatestScored.score))}</span>` : ''}
-+        </button>
-+      </div>`;
++    const suites = [['gaia', 'GAIA 2023 Validation', data.runs || []]];
++    if (data.longmemeval?.runs?.length) suites.push(['longmemeval', 'LongMemEval_S &amp; Memory benchmark', data.longmemeval.runs]);
++    if (data.execution) {
++      for (const [key, track] of Object.entries(executionTracks)) {
++        suites.push([key, track.title, trackRuns(data.execution, key)]);
++      }
 +    }
-+
-+    return html + (STATE.benchSuite === 'longmemeval' && hasLme
-+      ? renderLongMemEvalBench(data.longmemeval)
-+      : renderGaiaBench(data));
++    if (!suites.some(([key]) => STATE.benchSuite === key)) STATE.benchSuite = 'gaia';
++    if (suites.length > 1) {
++      const buttons = suites.map(([key, title, runs]) => {
++        const latest = runs.find((r) => r.score);
++        return `<button type="button" data-bench-suite="${key}" aria-pressed="${STATE.benchSuite === key}">
++          ${title} ${latest ? `<span class="bench-sw-score">${pct(benchAcc(latest.score))}</span>` : ''}
++        </button>`;
++      });
++      html += `<div class="bench-switcher" role="group" aria-label="Choose benchmark suite">${buttons.join('')}</div>`;
++    }
++    if (STATE.benchSuite === 'gaia') return html + renderGaiaBench(data);
++    if (STATE.benchSuite === 'longmemeval') return html + renderLongMemEvalBench(data.longmemeval);
++    return html + renderExecutionBench(data.execution, STATE.benchSuite);
 +  }
 +
 +  function renderGaiaBench(data) {
@@ -2766,7 +2907,7 @@ index 87eda8570..e6bbd8647 100644
      return html;
    }
  
-@@ -863,15 +1514,15 @@
+@@ -863,15 +1596,15 @@
      'research-team': 'Research Team', 'evolve-compression': 'PUCT Compression',
    };
    const scoreText = (metric) => {
@@ -2785,7 +2926,7 @@ index 87eda8570..e6bbd8647 100644
    const realCaseHref = (caseName) => `./real-e2e.html?line=${encodeURIComponent(currentLine(STATE.snap).key)}&case=${encodeURIComponent(caseName)}`;
    const scoreTick = (value, unit) => unit === 'percent' ? `${value.toFixed(1)}%`
      : unit === 'score100' ? value.toFixed(1) : unit === 'ratio' ? value.toFixed(3)
-@@ -881,13 +1532,13 @@
+@@ -881,13 +1614,13 @@
      return Number.isFinite(timestamp) ? new Date(timestamp + 8 * 3600000).toISOString().slice(0, 10) : null;
    };
    const metricKey = (metric) => `${metric.label}\u0000${metric.unit}`;
@@ -2803,7 +2944,7 @@ index 87eda8570..e6bbd8647 100644
    const REAL_MARK = { passed: '✓', failed: '×', unknown: '?' };
    const realStatus = (delivery) => delivery === 'passed' || delivery === 'failed' ? delivery : 'unknown';
    // One small chart per metric, points evenly spaced in run order like the marks above it.
-@@ -937,11 +1588,11 @@
+@@ -937,11 +1670,11 @@
        if (index < firstSuccess || firstSuccess < 0) return '';
        if (value == null) {
          const status = entry(point)?.status;
@@ -2818,7 +2959,7 @@ index 87eda8570..e6bbd8647 100644
        if (!duration && point.delivery === 'failed') return cross(index, yAt(value), label);
        return `<circle class="score-dot${reused(index) ? ' carried' : ''}" cx="${xAt(index).toFixed(1)}" cy="${yAt(value).toFixed(1)}" r="3.5"${tip(label)}><title>${esc(label)}</title></circle>`;
      }).join('');
-@@ -949,7 +1600,7 @@
+@@ -949,7 +1682,7 @@
      const axis = points.length > 1
        ? `<text x="${xAt(0).toFixed(1)}" y="${h - 6}" text-anchor="start">${esc(day(0))}</text><text x="${xAt(points.length - 1).toFixed(1)}" y="${h - 6}" text-anchor="end">${esc(day(points.length - 1))}</text>`
        : `<text x="${xAt(0).toFixed(1)}" y="${h - 6}" text-anchor="middle">${esc(day(0))}</text>`;
@@ -2827,7 +2968,7 @@ index 87eda8570..e6bbd8647 100644
    }
    function realCaseGroups(report, history) {
      const latestRows = new Map((report?.scores || []).map((row) => [row.case, row]));
-@@ -973,7 +1624,7 @@
+@@ -973,7 +1706,7 @@
      const marks = item.points.map((point) => {
        const state = realStatus(point.delivery);
        const scores = (point.metrics || []).map((metric) => `${metric.label} ${scoreText(metric)}${scoreSource(metric)}`).join(' · ');
@@ -2836,7 +2977,7 @@ index 87eda8570..e6bbd8647 100644
        const content = `<span class="e2e-status-mark ${state}" aria-hidden="true">${REAL_MARK[state]}</span>`;
        return `<li class="e2e-history-point ${state}" data-real-run="${esc(point.run_id)}">${/^https:\/\//.test(point.url || '')
          ? `<a class="e2e-point" href="${esc(point.url)}" target="_blank" rel="noopener"${tip(description)} aria-label="${esc(description)}">${content}</a>`
-@@ -981,22 +1632,22 @@
+@@ -981,22 +1714,22 @@
      }).join('');
      const metrics = new Map();
      for (const point of item.points) for (const metric of point.metrics || []) if (!metrics.has(metricKey(metric))) metrics.set(metricKey(metric), { label: metric.label, unit: metric.unit });
@@ -2866,7 +3007,7 @@ index 87eda8570..e6bbd8647 100644
      // own point; cases without a point for the run are hidden for clarity.
      const viewRunId = String(STATE.perfRunId || '');
      const groups = viewRunId
-@@ -1005,51 +1656,51 @@
+@@ -1005,51 +1738,51 @@
            return basis ? [{ ...item, basis }] : [];
          }) })).filter((group) => group.items.length)
        : realCaseGroups(report, history);
@@ -2935,7 +3076,7 @@ index 87eda8570..e6bbd8647 100644
    const E2E_TONE = { failed: 'bad', flaky: 'warn', skipped: '', passed: 'good' };
    const E2E_ORDER = ['failed', 'flaky', 'skipped', 'passed'];
    const E2E_MARK = { failed: '×', flaky: '↻', skipped: '−', passed: '✓' };
-@@ -1099,7 +1750,7 @@
+@@ -1099,7 +1832,7 @@
        slice, cases: [...cases.values()].map(c => {
          c.history.sort((a, b) => time(a.record) - time(b.record) || Number(a.record.artifact_id) - Number(b.record.artifact_id) || a.position - b.position);
          return c;
@@ -2944,7 +3085,7 @@ index 87eda8570..e6bbd8647 100644
      }));
    }
    function e2eDailyHistory(history) {
-@@ -1127,11 +1778,11 @@
+@@ -1127,11 +1860,11 @@
      return { day, ...counts, executed, passing, runs: recordIds.size, rate: executed ? passing / executed * 100 : null };
    }
    function e2eHistoryCell(item, point) {
@@ -2958,7 +3099,7 @@ index 87eda8570..e6bbd8647 100644
      const content = `<span class="e2e-status-mark ${esc(c.status)}" aria-hidden="true">${E2E_MARK[c.status]}</span><small>${msText(c.duration_ms)}</small>`;
      return `<td class="e2e-day-cell ${esc(c.status)}" data-e2e-artifact="${esc(record.artifact_id)}">${href
        ? `<a class="e2e-day-result" href="${esc(viewer)}" target="_blank" rel="noopener"${tip(description)} aria-label="${esc(description)}">${content}</a>`
-@@ -1142,50 +1793,50 @@
+@@ -1142,50 +1875,50 @@
        const daily = e2eDailyHistory(item.history);
        const byDay = new Map(daily.map((point) => [point.day, point]));
        const latest = item.history.at(-1).c;
@@ -3031,7 +3172,7 @@ index 87eda8570..e6bbd8647 100644
      return html;
    }
    const e2eRecordsSection = () => `<div id="e2e-records">${e2eHistoryContent()}</div>`;
-@@ -1202,7 +1853,7 @@
+@@ -1202,7 +1935,7 @@
    };
    function nightlyViewStatus() {
      const selected = String(STATE.perfRunId || '');
@@ -3040,7 +3181,7 @@ index 87eda8570..e6bbd8647 100644
      const testsData = STATE.snap?.sections?.tests?.data || {};
      const perfPoint = Object.values(STATE.performance?.cases || {}).flatMap((c) => c.points || []).find((p) => dmSameRun(p.run_id, selected));
      const scorePoint = Object.values(testsData.score_history || {}).flatMap((points) => points || []).find((p) => dmSameRun(p.run_id, selected));
-@@ -1210,7 +1861,7 @@
+@@ -1210,7 +1943,7 @@
      const when = run?.created_at || perfPoint?.finished_at || scorePoint?.created_at;
      const version = dmVersionOf(when);
      const hasPerf = Boolean(perfPoint), hasScore = Boolean(scorePoint);
@@ -3049,7 +3190,7 @@ index 87eda8570..e6bbd8647 100644
    }
    function applyNightlyView(runId) {
      const value = String(runId || '').trim().replace(/[^0-9]/g, '');
-@@ -1223,12 +1874,12 @@
+@@ -1223,12 +1956,12 @@
    function nightlyCollectionEntry() {
      if (String(STATE.snap?.repo || '').toLowerCase() !== 'openjiuwen-ai/digitalmate') return '';
      const selected = String(STATE.perfRunId || '');
@@ -3064,7 +3205,7 @@ index 87eda8570..e6bbd8647 100644
    }
    function renderE2EHistory() {
      const box = $('#e2e-records');
-@@ -1286,13 +1937,13 @@
+@@ -1286,13 +2019,13 @@
    // Nightly performance: one duration point per case per Beijing calendar day.
    // The file is optional, so boards that do not publish it simply omit this section.
    const PERF_STATUS = {
@@ -3084,7 +3225,7 @@ index 87eda8570..e6bbd8647 100644
    const perfMs = (ms) => (ms == null ? '—' : msText(ms));
    const perfDot = (status) => `<span class="perf-dot ${perfStatus(status)[1] || 'unknown'}" aria-hidden="true"></span>`;
    const perfDevice = (device) => {
-@@ -1318,7 +1969,7 @@
+@@ -1318,7 +2051,7 @@
    function perfChart(points) {
      const rows = (points || []).filter((p) => p && p.date);
      const vals = rows.map((p) => p.query_ms).filter((v) => v != null);
@@ -3093,7 +3234,7 @@ index 87eda8570..e6bbd8647 100644
      const W = 760, H = 230, L = 52, R = 16, T = 16, B = 30;
      const max = Math.max(...vals);
      const mag = Math.pow(10, Math.floor(Math.log10(max || 1)));
-@@ -1339,27 +1990,27 @@
+@@ -1339,27 +2072,27 @@
      const dots = rows.map((p, i) => {
        if (p.query_ms == null) return '';
        const [label, tone] = perfStatus(p.status);
@@ -3129,7 +3270,7 @@ index 87eda8570..e6bbd8647 100644
      const base = Number(stages[0].at_ms);
      const lastIndex = stages.map((s) => s.name).lastIndexOf('last_text');
      const visible = lastIndex >= 0 ? stages.slice(0, lastIndex + 1) : stages;
-@@ -1375,13 +2026,13 @@
+@@ -1375,13 +2108,13 @@
  
    function perfQueries(latest) {
      const queries = Array.isArray(latest?.queries) ? latest.queries : [];
@@ -3146,7 +3287,7 @@ index 87eda8570..e6bbd8647 100644
    }
  
    const perfBytes = (value) => {
-@@ -1425,8 +2076,8 @@
+@@ -1425,8 +2158,8 @@
    }
  
    function perfHistoryTable(points, viewRunId = '') {
@@ -3157,7 +3298,7 @@ index 87eda8570..e6bbd8647 100644
        const [label, tone] = perfStatus(p.status);
        return `<tr${viewRunId && dmSameRun(p.run_id, viewRunId) ? ' class="perf-view-run"' : ''}><td class="nowrap">${esc(p.date)}</td><td>${badge(label, tone)}</td><td class="num nowrap">${perfMs(p.query_ms)}</td><td class="num">${n(p.query_count ?? 0)}</td><td>${dmVersionBadge(p.finished_at || p.date)}<code>${esc(p.run_id || '—')}</code></td><td class="mono">${esc((p.commit || '').slice(0, 7) || '—')}</td></tr>`;
      }).join('')}</tbody></table></div>`;
-@@ -1442,8 +2093,8 @@
+@@ -1442,8 +2175,8 @@
      const showStale = newestRun && (!latestCaseAt || String(newestRun.createdAt || '') >= latestCaseAt);
      const failedE2E = showStale && ['failed', 'blocked'].includes(newestRun.status) ? newestRun : null;
      const pausedE2E = showStale && newestRun.status === 'skipped' ? newestRun : null;
@@ -3168,7 +3309,7 @@ index 87eda8570..e6bbd8647 100644
    }
  
    function performanceSectionInner() {
-@@ -1451,7 +2102,7 @@
+@@ -1451,7 +2184,7 @@
      const cases = history?.cases && typeof history.cases === 'object' ? Object.values(history.cases) : [];
      if (!cases.length) return '';
      cases.sort((a, b) => String(b.latest?.finished_at || '').localeCompare(String(a.latest?.finished_at || '')) || String(a.id).localeCompare(String(b.id)));
@@ -3177,7 +3318,7 @@ index 87eda8570..e6bbd8647 100644
      // per-case read below then uses that run's point instead of `latest`.
      const viewRunId = String(STATE.perfRunId || '');
      const runPoint = (item, runId) => (Array.isArray(item.points) ? item.points : []).find((p) => dmSameRun(p.run_id, runId));
-@@ -1476,8 +2127,8 @@
+@@ -1476,8 +2209,8 @@
        STATE.perfCase = scopedIds.has('DM-WF-BACK-01') ? 'DM-WF-BACK-01' : scoped[0]?.id;
      }
      if (!scoped.length) {
@@ -3188,7 +3329,7 @@ index 87eda8570..e6bbd8647 100644
      }
      const selected = history.cases[STATE.perfCase] || scoped[0];
      const latest = basis(selected) || {};
-@@ -1501,40 +2152,40 @@
+@@ -1501,40 +2234,40 @@
      const caseButtons = scoped.map((c) => {
        const active = c.id === selected.id;
        const at = basis(c);
@@ -3249,7 +3390,7 @@ index 87eda8570..e6bbd8647 100644
    const DIGITALMATE_VERSION_PLAN = [
      ['2026-11-03', 'v0.1.7'], ['2026-11-05', 'v0.1.8'], ['2026-11-07', 'v0.1.9'],
      ['2026-11-10', 'v0.1.10'], ['2026-11-12', 'v0.1.11'], ['2026-11-14', 'v0.1.12'],
-@@ -1546,7 +2197,7 @@
+@@ -1546,7 +2279,7 @@
      ['2026-12-22', 'v0.1.28'], ['2026-12-24', 'v0.1.29'], ['2026-12-26', 'v0.1.30'],
      ['2026-12-29', 'v0.1.31'], ['2026-12-31', 'v0.1.32'],
    ];
@@ -3258,7 +3399,7 @@ index 87eda8570..e6bbd8647 100644
    function dmVersionOf(iso) {
      if (!iso || String(STATE.snap?.repo || '').toLowerCase() !== 'openjiuwen-ai/digitalmate') return null;
      const day = scoreDay(iso);
-@@ -1568,9 +2219,9 @@
+@@ -1568,9 +2301,9 @@
    // published as digitalmate/st-history@1 by the collect-digitalmate-st workflow.
    function renderSt() {
      const d = STATE.st;
@@ -3270,7 +3411,7 @@ index 87eda8570..e6bbd8647 100644
      const newest = runs[0];
      const hasData = (r) => Boolean((r.st.cases || []).length || (r.st.liveWire || []).length || (r.st.component || []).length);
      const latest = runs.find(hasData) || newest;
-@@ -1602,8 +2253,8 @@
+@@ -1602,8 +2335,8 @@
      };
      const fmtMs = (ms) => (ms == null ? '—' : ms >= 60000 ? `${(ms / 60000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`);
      const stBadge = (s) => {
@@ -3281,7 +3422,7 @@ index 87eda8570..e6bbd8647 100644
        return badge(label, tone);
      };
      const countedRuns = runs.filter((r) => !['skipped', 'cancelled'].includes(r.conclusion));
-@@ -1628,13 +2279,13 @@
+@@ -1628,13 +2361,13 @@
      const latestSummary = runSummary(latest);
      let html = '';
      if (!hasData(newest)) {
@@ -3300,7 +3441,7 @@ index 87eda8570..e6bbd8647 100644
      ]);
  
      const byDay = new Map();
-@@ -1647,16 +2298,16 @@
+@@ -1647,16 +2380,16 @@
      // Runs are newest-first. Prefer the latest data-bearing run each day, but
      // keep a paused/cancelled day visible when none of its runs produced cases.
      const mruns = [...byDay.entries()].map(([day, dayRuns]) => ({ ...(dayRuns.find(hasData) || dayRuns[0]), day, dayRuns: dayRuns.length })).slice(0, 12);
@@ -3326,7 +3467,7 @@ index 87eda8570..e6bbd8647 100644
      // The collector publishes the full registered scenario set (catalog): direct
      // scenes run every nightly, the live-wire and boundary-injection scenes are
      // explicit-only and stay grey here so coverage gaps are visible.
-@@ -1668,12 +2319,12 @@
+@@ -1668,12 +2401,12 @@
      const verdict = (status) => (status === 'passed' ? badge('✓', 'good') : status === 'failed' ? badge('✕', 'bad') : status === 'blocked' ? badge('!', 'warn') : status === 'skipped' ? badge('−', '') : status === 'cancelled' ? badge('■', '') : badge('?', 'warn'));
      const cell = (r, name) => {
        const result = caseResult(r, name);
@@ -3342,7 +3483,7 @@ index 87eda8570..e6bbd8647 100644
      const matrixRowsFor = (rows) => rows.map((c) => ({
        html: `${esc(c.title || c.name)}${c.coverageId ? ` <span class="muted">${esc(c.coverageId)}</span>` : ''}${c.nightly === false ? ' ' + requirement(c) : ''}`,
        cells: mruns.map((r) => cell(r, c.name)),
-@@ -1682,20 +2333,20 @@
+@@ -1682,20 +2415,20 @@
      const componentOrder = catalog ? catalog.filter((c) => c.group === 'component') : [];
      const nightlyCount = businessOrder.filter((c) => c.nightly !== false).length;
      const explicitCount = businessOrder.length - nightlyCount;
@@ -3371,7 +3512,7 @@ index 87eda8570..e6bbd8647 100644
      ], cases)}</div>`;
  
      const component = latest.st.component || [];
-@@ -1706,38 +2357,38 @@
+@@ -1706,38 +2439,38 @@
        ]);
        const caseRows = rows.filter((r) => r.kind === 'case');
        const fixtureRows = rows.filter((r) => r.kind === 'fixture');
@@ -3428,7 +3569,7 @@ index 87eda8570..e6bbd8647 100644
        { key: 'sha', label: 'commit', render: (r) => `<code>${esc(r.headSha || '—')}</code>` },
      ], runs, { defaultSort: null })}</div>`;
      return html;
-@@ -1745,23 +2396,23 @@
+@@ -1745,23 +2478,23 @@
  
    // --- UI E2E Full (35-scenario nightly cluster) ---
    const UI_E2E_DIM_LABEL = {
@@ -3466,7 +3607,7 @@ index 87eda8570..e6bbd8647 100644
    const uiE2eDimName = (dim) => UI_E2E_DIM_LABEL[dim] || dim;
    const uiE2eIsDataRun = (r) => Boolean(r && ((r.counts?.executed || 0) > 0 || (Array.isArray(r.cases) && r.cases.length > 0)));
    const uiE2eReportHref = (run, item) => {
-@@ -1773,7 +2424,7 @@
+@@ -1773,7 +2506,7 @@
      if (curr == null || prev == null || !Number.isFinite(Number(curr)) || !Number.isFinite(Number(prev))) return '';
      const diff = Number(curr) - Number(prev);
      const eps = digits >= 2 ? 0.005 : 0.05;
@@ -3475,7 +3616,7 @@ index 87eda8570..e6bbd8647 100644
      const up = diff > 0;
      const good = invert ? !up : up;
      const sign = up ? '+' : '';
-@@ -1832,7 +2483,7 @@
+@@ -1832,7 +2565,7 @@
          else if (c.outcome === 'blocked') item.blocked += 1;
          else item.fail += 1;
          if (!item.lastReason && c.outcome !== 'pass') {
@@ -3484,7 +3625,7 @@ index 87eda8570..e6bbd8647 100644
          }
          hotspots.set(c.id, item);
        }
-@@ -1844,7 +2495,7 @@
+@@ -1844,7 +2577,7 @@
      return { regressed, recovered, persistent, streaks, rankedHotspots, regressedIds: new Set(regressed.map((x) => x.curr.id)), recoveredIds: new Set(recovered.map((x) => x.curr.id)) };
    }
    function uiE2ePassTrendChart(dailyAsc) {
@@ -3493,7 +3634,7 @@ index 87eda8570..e6bbd8647 100644
      const W = 640, H = 236, L = 44, R = 16, T = 18, B = 34;
      const plotW = W - L - R, plotH = H - T - B;
      const count = dailyAsc.length;
-@@ -1885,14 +2536,14 @@
+@@ -1885,14 +2618,14 @@
        const cx = xAt(i);
        const rate = r.counts?.passRate;
        const deployLabel = (r.deployBuilds || []).join(', ');
@@ -3514,7 +3655,7 @@ index 87eda8570..e6bbd8647 100644
        ].filter(Boolean).join('\n');
        if (rate != null) {
          const cy = yPct(rate);
-@@ -1917,14 +2568,14 @@
+@@ -1917,14 +2650,14 @@
        if (i !== 0 && i !== count - 1 && i % labelStep !== 0) return '';
        return `<text class="ue2e-axis-txt" x="${xAt(i).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(r.day.slice(5).replace('-', '/'))}</text>`;
      }).join('');
@@ -3533,7 +3674,7 @@ index 87eda8570..e6bbd8647 100644
      const W = 640, H = 236, L = 42, R = 44, T = 18, B = 34;
      const plotW = W - L - R, plotH = H - T - B;
      const count = dailyAsc.length;
-@@ -1951,11 +2602,11 @@
+@@ -1951,11 +2684,11 @@
        const aiDrop = ai != null && prevAi != null && (prevAi - ai) >= 0.5;
        const deployLabel = (r.deployBuilds || []).join(', ');
        const tipText = [
@@ -3550,7 +3691,7 @@ index 87eda8570..e6bbd8647 100644
        ].filter(Boolean).join('\n');
  
        if (cp != null) {
-@@ -1990,8 +2641,8 @@
+@@ -1990,8 +2723,8 @@
        return `<text class="ue2e-axis-txt" x="${xAt(i).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(r.day.slice(5).replace('-', '/'))}</text>`;
      }).join('');
  
@@ -3561,7 +3702,7 @@ index 87eda8570..e6bbd8647 100644
    }
    function uiE2eDimensionsStrip(currentRun, prevRun) {
      const dims = currentRun?.ai?.dimensions || {};
-@@ -2015,20 +2666,20 @@
+@@ -2015,20 +2748,20 @@
      const activeCat = STATE.uiE2eView.category;
  
      const catBar = catSummary.length
@@ -3589,7 +3730,7 @@ index 87eda8570..e6bbd8647 100644
          </div>`
        : '';
  
-@@ -2042,23 +2693,23 @@
+@@ -2042,23 +2775,23 @@
            ? `<div class="ue2e-issue-cps">${c.failedCheckpoints.map((cp) => `<span class="ue2e-cp-chip">${esc(cp)}</span>`).join('')}</div>`
            : '';
          const detail = isBlocked
@@ -3619,7 +3760,7 @@ index 87eda8570..e6bbd8647 100644
              </div>
            </div>
            ${cps}
-@@ -2069,34 +2720,34 @@
+@@ -2069,34 +2802,34 @@
  
      let body = catBar + changeStrip;
      if ((currentRun?.issues || []).length) {
@@ -3668,7 +3809,7 @@ index 87eda8570..e6bbd8647 100644
    }
    function uiE2eScenarioMatrix(catalog, currentRun, dailyDesc, diff) {
      const view = STATE.uiE2eView;
-@@ -2130,27 +2781,27 @@
+@@ -2130,27 +2863,27 @@
      filtered.sort((a, b) => outcomeRank(a.id) - outcomeRank(b.id) || a.id.localeCompare(b.id));
  
      const toolbar = `<div class="ue2e-matrix-bar">
@@ -3706,7 +3847,7 @@ index 87eda8570..e6bbd8647 100644
      }).join('');
  
      const rows = filtered.map((item) => {
-@@ -2169,13 +2820,13 @@
+@@ -2169,13 +2902,13 @@
          const href = uiE2eReportHref(r, c);
          const detail = [
            `${r.day} · ${item.name} (${item.id})`,
@@ -3727,7 +3868,7 @@ index 87eda8570..e6bbd8647 100644
          ].filter(Boolean).join('\n');
          const inner = `<span class="ue2e-mark ${tone}">${mark}</span>${sub ? `<small>${esc(sub)}</small>` : ''}`;
          return `<td class="ue2e-cell ${c.outcome}">${href
-@@ -2183,36 +2834,36 @@
+@@ -2183,36 +2916,36 @@
            : `<span class="ue2e-cell-link" tabindex="0"${tip(detail)}>${inner}</span>`}</td>`;
        }).join('');
        const rateBadge = winRun ? `<span class="muted">${Math.round((winPass / winRun) * 100)}% (${winPass}/${winRun})</span>` : '';
@@ -3780,7 +3921,7 @@ index 87eda8570..e6bbd8647 100644
      ], entries, { defaultSort: null })}</details>`;
    }
    function uiE2eFullSection() {
-@@ -2221,13 +2872,13 @@
+@@ -2221,13 +2954,13 @@
      if (!doc && !isDigitalMate) return '';
      if (!doc || !Array.isArray(doc.runs) || !doc.runs.length) {
        return `<div id="ui-e2e-full" data-ui-e2e-full class="ue2e-section">
@@ -3799,7 +3940,7 @@ index 87eda8570..e6bbd8647 100644
            </div>
          </div>
        </div>`;
-@@ -2279,18 +2930,18 @@
+@@ -2279,18 +3012,18 @@
      const deployText = (currentRun?.deployBuilds || []).join(', ') || '—';
  
      const statusHero = c.executed === 0
@@ -3825,7 +3966,7 @@ index 87eda8570..e6bbd8647 100644
            ${branches.map((b) => {
              const on = selectedBranches.has(b);
              return `<button type="button" class="ue2e-branch-chip${on ? ' on' : ''}" data-ue2e-branch-toggle="${esc(b)}" aria-pressed="${on}"><span class="ue2e-chk" aria-hidden="true">${on ? '✓' : ''}</span><code>${esc(b)}</code><span class="muted">(${n(branchCounts.get(b) || 0)})</span></button>`;
-@@ -2302,71 +2953,71 @@
+@@ -2302,71 +3035,71 @@
        <div class="ue2e-controls-left">
          <div class="ue2e-meta-line">
            ${statusHero}
@@ -3919,7 +4060,7 @@ index 87eda8570..e6bbd8647 100644
        ${newestBanner}
        <div class="card ue2e-hero-card">${controls}</div>
        ${kpiHtml}
-@@ -2392,22 +3043,52 @@
+@@ -2392,22 +3125,52 @@
    }
    // --- End UI E2E Full ---
  
@@ -3979,7 +4120,7 @@ index 87eda8570..e6bbd8647 100644
      const tree = d.tree;
      html += `<div id="legacy-nightly-perf">${nightlyCollectionEntry()}${performanceSection()}</div>`;
      if (STATE.e2e || !isDigitalMate) html += e2eRecordsSection();
-@@ -2420,25 +3101,25 @@
+@@ -2420,25 +3183,25 @@
        const layerSegs = Object.entries(tree.by_layer).map(([k, v]) => ({ name: LAYER_NAME[k] || k, value: v, color: LAYER_COLOR[k] || 'var(--muted)' }));
        const pkgs = tree.by_package.slice(0, 20).map((p) => ({ label: p.package, value: p.files, segments: Object.entries(p.layers).map(([k, v]) => ({ name: LAYER_NAME[k] || k, value: v, color: LAYER_COLOR[k] })) }));
        assetsHtml += `<div class="grid wide" style="margin-top:12px">
@@ -4017,7 +4158,7 @@ index 87eda8570..e6bbd8647 100644
      } else {
        html += assetsHtml;
      }
-@@ -2468,14 +3149,14 @@
+@@ -2468,14 +3231,14 @@
        });
        node.files.push({ name: parts[parts.length - 1], path: entry.path, totals: entry.totals, files: groups ? files : null });
      }
@@ -4035,7 +4176,7 @@ index 87eda8570..e6bbd8647 100644
      const row = (label, totals, files, path) => `<span class="cov-name"${tip(describe(path, totals))}>${label}</span>${cells(totals, files)}`;
      // Lowest line coverage first when asked; paths without lines go last, then by name.
      const lineRate = (item) => percent(item.totals?.lines) ?? Infinity;
-@@ -2484,10 +3165,10 @@
+@@ -2484,10 +3247,10 @@
        const key = `${language}:${dir.path}`, open = query || STATE.covOpen.has(key);
        return `<details class="cov-dir" data-cov-path="${esc(key)}"${open ? ' open' : ''} style="--depth:${depth}"><summary class="cov-row">${row(`<span class="cov-toggle" aria-hidden="true"></span>${esc(dir.name)}/`, dir.totals, dir.count, dir.path)}</summary>${branch(dir, depth + 1)}</details>`;
      }).join('') + node.files.slice().sort(order).map((file) => `<div class="cov-row cov-file${groups ? ' cov-group' : ''}" style="--depth:${depth}">${row(groups ? `${esc(file.name)}/` : esc(file.name), file.totals, file.files, file.path)}</div>`).join('');
@@ -4048,7 +4189,7 @@ index 87eda8570..e6bbd8647 100644
  
    function renderCoverage(sec, line) {
      const d = sec?.data;
-@@ -2496,10 +3177,10 @@
+@@ -2496,10 +3259,10 @@
      const cov = d.coverage || {};
      if (!cov.source) {
        const steps = `<ul class="steps">${(cov.attempts || []).map((a) => `<li><span class="mark ${a.ok ? 'ok' : 'no'}">${a.ok ? '✓' : '✗'}</span><span><b>${esc(a.step)}</b> <span class="muted">${esc(a.detail)}</span></span></li>`).join('')}</ul>`;
@@ -4063,7 +4204,7 @@ index 87eda8570..e6bbd8647 100644
          + `<div class="card" style="margin-top:12px">${steps}</div>`;
      }
      const languages = cov.languages || {};
-@@ -2510,58 +3191,58 @@
+@@ -2510,58 +3273,58 @@
          .map((row) => [Number(row.number), row.base]),
      );
      if (!Object.keys(languages).length) {
@@ -4146,7 +4287,7 @@ index 87eda8570..e6bbd8647 100644
          ]))}
        </div>`;
        // Without per-file totals the tree stops at the summary's groups (directories).
-@@ -2569,27 +3250,27 @@
+@@ -2569,27 +3332,27 @@
        const byFile = sources.length > 0, entries = byFile ? sources : groups;
        // One source for the whole tree: the newest result any path took its numbers from.
        const latest = (current.groups || []).reduce((a, g) => ((g.updated_at || '') > (a?.updated_at || '') ? g : a), null);
@@ -4187,7 +4328,7 @@ index 87eda8570..e6bbd8647 100644
        return body;
      };
      html += renderLanguage('node', 'Node.js');
-@@ -2614,33 +3295,36 @@
+@@ -2614,33 +3377,36 @@
      for (const [name, src] of Object.entries(DIGITALMATE_TABS)) {
        const tab = document.querySelector(`[data-tab="${name}"]`);
        if (!tab) continue;
@@ -4236,7 +4377,7 @@ index 87eda8570..e6bbd8647 100644
      banner.className='banner '+(message?'warn':'hidden');banner.textContent=message;
      document.querySelectorAll('#tabs a').forEach(a=>{
        const active=a.dataset.tab===STATE.tab;a.classList.toggle('active',active);
-@@ -2652,12 +3336,12 @@
+@@ -2652,12 +3418,12 @@
      const snap = STATE.snap;
      const render = (id, fn) => { const el = $(`#tab-${id}`); if (el) el.innerHTML = fn(); };
      if (!snap) {
@@ -4251,7 +4392,7 @@ index 87eda8570..e6bbd8647 100644
      const keep = lanePositions();
      safe('overview', () => renderOverview(snap));
      safe('issues', () => renderIssues(snap.sections.issues));
-@@ -2665,8 +3349,11 @@
+@@ -2665,8 +3431,11 @@
      const line = currentLine(snap);
      safe('ci', () => lineBar(snap) + renderCI(lineSection(snap, 'ci'), line));
      safe('tests', () => lineBar(snap) + renderTests(lineSection(snap, 'tests'), line));
@@ -4264,7 +4405,7 @@ index 87eda8570..e6bbd8647 100644
      pinLanes(keep);
      try { if (window.GSBBoard) window.GSBBoard.onSnapshot(snap); } catch (err) { console.error(err); }
      mountBoard();
-@@ -2692,7 +3379,7 @@
+@@ -2692,7 +3461,7 @@
    // ------------------------------------------------------------ data flow
    // Every request has a hard timeout and every code path ends in schedulePoll(), so a hung
    // request, a proxy that drops a response, or a render exception can never freeze the page
@@ -4273,7 +4414,7 @@ index 87eda8570..e6bbd8647 100644
    const FETCH_TIMEOUT_MS = 20000;
    async function fetchJson(url, opts = {}) {
      const ctrl = new AbortController();
-@@ -2760,7 +3447,7 @@
+@@ -2760,7 +3529,7 @@
        // hourly snapshot updates.
        const bucket = Math.floor(Date.now()/6e5);
        const doc = await fetchSnapshotJson('./data/snapshot.json?m='+bucket);
@@ -4282,7 +4423,7 @@ index 87eda8570..e6bbd8647 100644
        STATE.snap=doc;STATE.status={refreshing:false};
        if ((returnFocus.pending || returnFocus.e2ePending) && (doc.lines || []).some((line) => line.key === returnFocus.line)) STATE.line = returnFocus.line;
        window.GSBLocalBoard?.setSnapshot(doc);
-@@ -2779,8 +3466,8 @@
+@@ -2779,8 +3548,8 @@
        STATE.e2eErrors.clear();
      } catch (err) {
        STATE.clientError = err.name === 'AbortError'
@@ -4293,7 +4434,7 @@ index 87eda8570..e6bbd8647 100644
        STATE.status = { ...(STATE.status || {}), refreshing: false };
      }
      try {
-@@ -2807,7 +3494,7 @@
+@@ -2807,7 +3576,7 @@
      const banner = $('#global-banner');
      const where = err && err.stack ? esc(err.stack.split('\n').slice(0, 3).join(' | ')) : esc(String(err));
      banner.className = 'banner error';
@@ -4302,7 +4443,7 @@ index 87eda8570..e6bbd8647 100644
      console.error(err);
    }
    // ------------------------------------------------------------ events
-@@ -2900,17 +3587,17 @@
+@@ -2900,17 +3669,17 @@
        const runId = manualRunId || input?.value;
        const status = $('[data-nightly-collect-status]');
        if (!runId) {
@@ -4324,7 +4465,7 @@ index 87eda8570..e6bbd8647 100644
        });
        return;
      }
-@@ -2939,7 +3626,25 @@
+@@ -2939,7 +3708,26 @@
        renderTabs();
        return;
      }
@@ -4332,6 +4473,7 @@ index 87eda8570..e6bbd8647 100644
 +    const benchJump = ev.target.closest('[data-bench-jump]');
 +    if (benchJump) {
 +      STATE.benchSuite = benchJump.dataset.benchJump;
++      renderTabs();
 +      return;
 +    }
 +    const benchSuiteBtn = ev.target.closest('[data-bench-suite]');
@@ -4351,7 +4493,7 @@ index 87eda8570..e6bbd8647 100644
      if (th) {
        const id = th.dataset.table, key = th.dataset.key;
        const cur = STATE.sort[id];
-@@ -2990,7 +3695,13 @@
+@@ -2990,7 +3778,13 @@
      const act = ev.target.closest('[data-action="refresh"]');
      if (act) { ev.preventDefault(); refresh(); }
    });
@@ -4812,7 +4954,7 @@ index 4f801c858..de3e1605a 100644
      }).catch(() => { frame.src = report.href; });
    } else {
 diff --git a/single-repo/static/index.html b/single-repo/static/index.html
-index 2dbdc5ec3..1af573e9e 100644
+index 2dbdc5ec3..9729794fa 100644
 --- a/single-repo/static/index.html
 +++ b/single-repo/static/index.html
 @@ -1,35 +1,35 @@
@@ -4883,7 +5025,7 @@ index 2dbdc5ec3..1af573e9e 100644
  <dialog id="board-settings" class="settings"></dialog>
  <div id="tooltip" class="tooltip hidden"></div>
 -<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261203.10"></script>
-+<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261225.1"></script>
++<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261230.1"></script>
  <script src="./board.js?v=20261203.10"></script>
  <script src="./gitcode-sync.js?v=20261203.10"></script>
  </body>
