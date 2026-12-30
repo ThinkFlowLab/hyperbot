@@ -437,6 +437,39 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .artifact-image { flex-basis: 100%; }
 .artifact-image img { display: block; width: 280px; max-width: 100%; aspect-ratio: 4 / 3; contain: size; border-radius: 8px; object-fit: contain; }
 
+/* Generated images are part of the reply, with the same left edge as the text. */
+.reply-image {
+  position: relative; display: block; width: fit-content; max-width: min(100%, 560px);
+  margin-top: 8px; padding: 0; border-radius: var(--radius-lg); background: var(--soft);
+}
+.reply-image .artifact-image { display: block; width: fit-content; max-width: 100%; border-radius: inherit; }
+.reply-image a.artifact-image { cursor: zoom-in; }
+.reply-image .artifact-image img { width: 480px; border-radius: inherit; }
+.reply-image.loaded img {
+  width: auto; max-height: min(58vh, 480px); aspect-ratio: auto; contain: none;
+}
+.reply-image .image-controls {
+  position: absolute; top: 10px; right: 10px; display: flex; gap: 6px;
+}
+.image-controls :is(a[download], button) {
+  justify-content: center; align-items: center; display: inline-flex; padding: 0;
+  width: 34px; height: 34px; border-radius: 50%; border: 0; color: var(--user-text);
+  background: color-mix(in srgb, var(--preview-dark) 70%, transparent); backdrop-filter: blur(10px);
+}
+.image-controls :is(a[download], button):is(:hover, :focus-visible) { background: var(--preview-dark); }
+.image-controls svg { display: block; pointer-events: none; }
+.image-controls .image-name, .reply-image.unavailable .artifact-image { display: none; }
+.reply-image:is(.unavailable, .small) { background: transparent; }
+.reply-image.unavailable .image-name { display: inline; }
+.reply-image.unavailable a[download] { width: auto; border-radius: 18px; gap: 6px; padding: 0 12px; }
+.reply-image:is(.unavailable, .small) .image-controls { position: static; margin-top: 4px; max-width: 100%; }
+@media (hover: hover) and (pointer: fine) {
+  .reply-image.loaded:not(:hover, :focus-within, .small) .image-controls { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .image-controls :is(a[download], button) { width: 40px; height: 40px; }
+}
+
 .composer-wrap { padding: 8px 24px max(18px, env(safe-area-inset-bottom)); background: var(--canvas); contain: style; }
 .composer {
   margin: 0 auto; max-width: var(--lane); border: 1px solid var(--border); border-radius: 22px;

@@ -1254,6 +1254,24 @@ function drawWorkspace(current: Thread) {
     input.onpaste = (event) => addFiles(Array.from(event.clipboardData?.files ?? []));
   }
   const chatLog = $("#chat-log");
+  // Let the preview take its natural shape after loading, preserving the
+  // reader's position if a delayed image above the viewport changes height.
+  function sizeReplyImage(event: Event) {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    const card = img.closest(".reply-image");
+    if (!card) return;
+    const following = atLogEnd(chatLog);
+    const before = card.getBoundingClientRect();
+    const above = before.bottom <= chatLog.getBoundingClientRect().top;
+    const top = chatLog.scrollTop;
+    card.classList.add(img.naturalWidth ? "loaded" : "unavailable");
+    if (img.clientWidth < 128 || img.clientHeight < 80) card.classList.add("small");
+    if (following) followLogEnd(chatLog);
+    else if (above) chatLog.scrollTop = top + card.getBoundingClientRect().height - before.height;
+  }
+  chatLog.addEventListener("load", sizeReplyImage, true);
+  chatLog.addEventListener("error", sizeReplyImage, true);
   const jumpButton = document.querySelector<HTMLButtonElement>("#jump-to-bottom");
   let jumpScrollFrame: number | undefined;
   chatLog.addEventListener("scroll", () => {
@@ -2764,9 +2782,10 @@ function renderPrivateEntries(current: Thread): { key: string; html: string }[] 
             ${reply ? `<time datetime="${h(reply.at)}">${time(reply.at)}</time>` : ""}
             ${replySteps ? stepButton(current, run) : ""}</div>
             ${replySteps ? stepPanel(current, run) : ""}
-            ${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>${quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output)))}` :
+            ${renderQuote(current, reply?.replyTo)}<div class="message-text markdown">${renderMarkdown(shownText(reply, run.output))}</div>` :
           outputPreview(run, current.name)}
-        ${files.map((file) => fileLink(file, has("run-input-artifacts"))).join("")}
+        ${files.map(replyFile).join("")}
+        ${run.output && !isHidden(reply) ? quoteAction(reply, false, copyAction(`output:${run.id}`, shownText(reply, run.output))) : ""}
         ${sources.length ? `<details data-sources="${h(run.id)}"><summary>Sources (${sources.length})</summary>
           ${sources.map(file => fileLink(file, has("run-input-artifacts"))).join("")}</details>` : ""}
         ${runCard(current, run, true, replyFiles)}
@@ -2902,6 +2921,22 @@ function fileLabel(name: string) {
   const chars = Array.from(name);
   if (chars.length <= 42) return h(name);
   return `<span>${h(chars.slice(0, -14).join(""))}</span>${h(chars.slice(-14).join(""))}`;
+}
+
+function replyFile(file: ArtifactReference) {
+  const thumbnail = artifactThumbnail(file);
+  const reference = has("run-input-artifacts");
+  if (!thumbnail) return fileLink(file, reference);
+  return `<div class="artifact reply-image">${thumbnail}
+    <div class="image-controls">
+      <a href="/api/artifacts/${segment(file.id)}/download" download aria-label="${h(file.name)}" title="Download ${h(file.name)}">
+        ${navIcon("M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4")}
+        <span class="image-name">${h(file.name)}</span></a>
+      ${reference ? `<button type="button" data-cmd="reference-artifact" data-id="${h(file.id)}"
+        aria-label="Reference ${h(file.name)}" title="Reference in next message">
+        ${navIcon("M20 11.5 12 19.5a6 6 0 0 1-8.5-8.5l8.7-8.7a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.8-7.8")}
+      </button>` : ""}
+    </div></div>`;
 }
 
 function fileLink(file: ArtifactReference, reference = false) {
