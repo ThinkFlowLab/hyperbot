@@ -376,6 +376,9 @@ Hyperbot checks file access when sending and resuming a chat.
   document reader requires the Worker for formats such as PDF, DOCX, XLSX and PPTX.
 - Codex, Claude Code, OpenCode, Pi and Copilot can receive PNG, JPEG and WebP images
   with a compatible model (8 MiB total). Gemini and Cursor accept text input only here.
+- When Codex reports a completed image generation through its app server, Chat shows
+  a preview and a download link. A turn can attach up to four PNG, JPEG or WebP images
+  (8 MiB total). Images stay with the reply after a refresh or restart.
 - An inline reply can return up to four UTF-8 files (TXT, Markdown, CSV, TSV, JSON, YAML, XML or
   LOG), each up to 100,000 bytes. Keep them small enough for the CLI’s 256 KiB output
   limit. The model must follow the requested file format. Hyperbot never imports a local

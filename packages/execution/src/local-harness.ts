@@ -1,3 +1,4 @@
+import type { GeneratedImage } from "./codex-images.js";
 import { chatOnly } from "./chat-only.js";
 import type { Activity, Preview } from "./harness-stream.js";
 import type { HarnessTools } from "./harness-tools.js";
@@ -23,7 +24,8 @@ export interface LocalHarnesses {
   list(subject: ApplicationSubject): LocalHarness[] | undefined;
   check?(subject: ApplicationSubject, id: string, kind: LocalHarnessCheck["kind"]): Promise<LocalHarnessCheck | undefined>;
   run(subject: ApplicationSubject, id: string, turn: Turn, signal: AbortSignal,
-      checkContext: () => void, session?: HarnessSession, onOutput?: Preview, tools?: HarnessTools, activity?: Activity): Promise<string>;
+      checkContext: () => void, session?: HarnessSession, onOutput?: Preview, tools?: HarnessTools, activity?: Activity,
+      onImage?: (image: GeneratedImage) => void): Promise<string>;
 }
 
 export const localHarnessService = pluginService<LocalHarnesses>("local-harnesses");
@@ -88,11 +90,11 @@ export function localHarnessPlugin(selection: string, operatorFile?: string): Hy
           const result = await pending;
           return allowed(subject) ? result : undefined;
         },
-        async run(subject, id, turn, signal, checkContext, session, onOutput, tools, activity) {
+        async run(subject, id, turn, signal, checkContext, session, onOutput, tools, activity, onImage) {
           const profile = allowed(subject) && profiles.find(item => item.id === id);
           const cli = profile && executable(profile.command ?? profile.id);
           if (!profile || !cli) throw new HarnessFailure("local_harness_unavailable");
-          return runCli(cli, profile, turn, signal, checkContext, opencode, stdio, session, onOutput, tools, activity);
+          return runCli(cli, profile, turn, signal, checkContext, opencode, stdio, session, onOutput, tools, activity, onImage);
         },
       });
     },
@@ -178,7 +180,8 @@ function cliEnvironment(id: string) {
 
 async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Turn | string, signal: AbortSignal,
                       checkContext: () => void, opencode: OpenCodeServers, stdio: NativeStdioSessions, session?: HarnessSession,
-                      onOutput?: Preview, tools?: HarnessTools, activity?: Activity): Promise<string> {
+                      onOutput?: Preview, tools?: HarnessTools, activity?: Activity,
+                      onImage?: (image: GeneratedImage) => void): Promise<string> {
   if (session && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(session.workspace)) {
     throw new HarnessFailure("local_harness_failed");
   }
@@ -201,7 +204,7 @@ async function runCli(cli: string, profile: typeof cliProfiles[number], turn: Tu
   let instructions = promptFor(!!tools?.definitions.some(t => t.name === "local_bash"));
   const env = cliEnvironment(profile.id);
   const request = { id: profile.id, cli, args, env, cwd, session, prompt: instructions,
-    files: inputs, tools, activity, signal, check: checkContext, emit: onOutput };
+    files: inputs, tools, activity, onImage, signal, check: checkContext, emit: onOutput };
   if (profile.id === "codex" || ((tools || session || typeof turn === "string") && ["claude", "pi"].includes(profile.id))) {
     const output = await stdio.run(request);
     if (output) return output;

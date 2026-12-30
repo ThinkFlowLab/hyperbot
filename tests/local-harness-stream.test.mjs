@@ -6,6 +6,7 @@ import test from "node:test";
 import { assistantDelta, assistantPhase, harnessPreview } from "../packages/execution/dist/harness-stream.js";
 import { harnessHost, installClis } from "./support/local-harness.mjs";
 import { installStream } from "./support/harness-stream.mjs";
+import { rgbPng } from "./support/png.mjs";
 
 async function setup(t, cli) {
   const { dir, start } = await harnessHost(t);
@@ -195,4 +196,17 @@ test("phase mapping ignores replayed, nested and untyped activity", () => {
   assert.equal(assistantPhase("pi", { type: "auto_retry_start" }), "retrying");
   assert.equal(assistantPhase("copilot", { type: "assistant.reasoning_delta", data: { parentToolCallId: "other" } }), undefined);
   assert.equal(assistantPhase("gemini", { type: "thinking" }), undefined);
+});
+
+test("Codex never attaches a generated image from a cancelled turn", async t => {
+  const { c, bot, dir, release } = await setup(t, "codex");
+  await writeFile(join(dir, "sample.png"), rgbPng(1, 1, Buffer.alloc(3)));
+  const chat = await c.createConversation(bot.id);
+  const run = await c.sendMessage(chat.id, "draw", randomUUID());
+  await first(c, run);
+  assert.deepEqual(await c.listArtifacts(run.id), []);
+  await c.cancelRun(run.id);
+  await release();
+  assert.equal((await c.waitForRun(run.id)).state, "cancelled");
+  assert.deepEqual(await c.listArtifacts(run.id), []);
 });

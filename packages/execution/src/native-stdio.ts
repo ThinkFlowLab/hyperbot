@@ -5,13 +5,15 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir, rm, rmdir } from "node:fs/promises";
+import { maxUploadBytes } from "@hyperbot/contracts";
+import type { codexImages, GeneratedImage } from "./codex-images.js";
 import { codexStream } from "./codex-stream.js";
 import { claudeMessage, stageImages } from "./harness-files.js";
 import { assistantDelta, assistantPhase, harnessPreview, type Activity, type Preview } from "./harness-stream.js";
 import { HarnessFailure, type HarnessFile, type HarnessSession } from "./harness-types.js";
 
 const failure = () => new HarnessFailure("local_harness_failed");
-type Result = { output: string; sessionId?: string };
+type Result = { output: string; sessionId?: string; generated?: ReturnType<typeof codexImages> };
 type Turn = {
   receive: (line: string) => void;
   reject: (error: unknown) => void;
@@ -22,11 +24,14 @@ type Turn = {
 // A process is private to one authorized workspace. Only the session ID is
 // durable. Losing an idle child just means the next turn must resume from disk.
 function launch(cli: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, version?: string, mcp?: Awaited<ReturnType<typeof harnessMcp>>) {
+  // Codex may repeat a completed item's base64 payload in the final turn summary.
+  // Keep stderr and ordinary CLIs on the original budget.
+  const maxBytes = 4 * 1024 * 1024 + (args[0] === "app-server" ? Math.ceil(maxUploadBytes / 3) * 8 : 0);
   const grouped = process.platform !== "win32";
   const child = spawn(cli, args, { cwd, env, detached: grouped, stdio: "pipe" });
   const closed = Promise.withResolvers<void>();
   let current: Turn | undefined, stopped = false;
-  let received = false, diagnostics = "", pending = "", bytes = 0;
+  let received = false, diagnostics = "", pending = "", bytes = 0, stderrBytes = 0;
   function stop() {
     if (!stopped) {
       stopped = true;
@@ -64,24 +69,31 @@ function launch(cli: string, args: string[], env: NodeJS.ProcessEnv, cwd: string
     void rm(cwd, { force: true, recursive: true }).then(closed.resolve, closed.resolve);
   });
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-    if ((bytes += Buffer.byteLength(chunk)) > 4 * 1024 * 1024) return failed();
+    const size = Buffer.byteLength(chunk);
+    if ((stderrBytes += size) > 4 * 1024 * 1024 || (bytes += size) > maxBytes) return failed();
     if (!received && diagnostics.length < 4096) diagnostics += chunk.slice(0, 4096);
   });
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
     received = true;
     diagnostics = "";
-    if ((bytes += Buffer.byteLength(chunk)) > 4 * 1024 * 1024) return failed();
-    const lines = (pending + chunk).split("\n");
+    if ((bytes += Buffer.byteLength(chunk)) > maxBytes) return failed();
+    // Accumulate large image events without rescanning the partial line per chunk.
+    if (!chunk.includes("\n")) { pending += chunk; return; }
+    const lines = chunk.split("\n");
+    lines[0] = pending + lines[0];
     pending = lines.pop()!;
     for (const line of lines) {
       if (!current || !line.trim()) continue;
-      try { current.receive(line); } catch { current.reject(failure()); return; }
+      try { current.receive(line); } catch (error) {
+        current.reject(error instanceof HarnessFailure ? error : failure());
+        return;
+      }
     }
   });
   return {
     version, mcp, stop, closed: closed.promise, sessionId: undefined as string | undefined,
     alive: () => !stopped && child.exitCode === null && !child.signalCode,
-    begin(turn: Turn) { current = turn; bytes = 0; },
+    begin(turn: Turn) { current = turn; bytes = stderrBytes = 0; },
     end() { current = undefined; },
     sendOnce(prompt: string) { child.stdin.end(prompt); },
     write(line: string) { child.stdin.write(line); },
@@ -92,7 +104,7 @@ type Connection = ReturnType<typeof launch>;
 type Request = {
   id: string; cli: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv;
   tools?: HarnessTools; session?: HarnessSession; prompt: string; files: HarnessFile[]; signal: AbortSignal;
-  check: () => void; emit?: Preview; activity?: Activity;
+  check: () => void; emit?: Preview; activity?: Activity; onImage?: (image: GeneratedImage) => void;
 };
 
 function piAnswer(message: { role: string; stopReason: string; content: { type: string; text?: string }[] }) {
@@ -171,6 +183,12 @@ async function dispatch(conn: Connection, request: Request, signal: AbortSignal)
     if (typeof result.output !== "string" || !result.output.trim() || Buffer.byteLength(result.output) > 256 * 1024) throw failure();
     signal.throwIfAborted();
     check();
+    if (result.generated?.count && result.sessionId && request.onImage) {
+      const images = await result.generated.read(cwd, result.sessionId);
+      signal.throwIfAborted();
+      check();
+      images.forEach(request.onImage);
+    }
     preview.end(true);
     if (session && result.sessionId) session.id = result.sessionId;
     return result.output.trim();

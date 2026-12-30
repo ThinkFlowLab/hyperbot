@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readdir, stat, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { harnessOutput } from "../packages/execution/dist/harness-files.js";
 import { localOwnerId } from "../packages/persistence/dist/access.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { pdfWithText } from "./support/attachment-reader.mjs";
+import { installStream } from "./support/harness-stream.mjs";
 import { rgbPng } from "./support/png.mjs";
 import { harnessHost, installClis } from "./support/local-harness.mjs";
 import { stop } from "./support/process.mjs";
@@ -176,4 +177,40 @@ test("downloads require valid inline text and never treat paths as files", () =>
     pack({ ...valid, text: "茶".repeat(33334) })]) {
     assert.throws(() => harnessOutput(invalid), { code: "local_harness_attachment_unsupported" });
   }
+});
+
+test("Codex attaches only current completed images, including file references and image-only turns", async t => {
+  const { dir, start } = await harnessHost(t);
+  await installStream(dir, "codex");
+  await writeFile(dir + "/release", "");
+  const image = rgbPng(3, 2, Buffer.alloc(18, 95));
+  await writeFile(dir + "/sample.png", image);
+  const { client: c } = await start("codex");
+  const bot = await c.createBot("Studio", "", { harnessId: "codex", enabledTools: [] });
+  const chat = await c.createConversation(bot.id);
+  const pair = await send(c, chat, "draw pair");
+  assert.equal(pair.output, "早上好 🌲", pair.error);
+  const files = await c.listArtifacts(pair.id);
+  assert.deepEqual(files.map(f => f.name).sort(), ["image-1.png", "image-2.png"]);
+  for (const file of files) {
+    assert.equal(file.mediaType, "image/png");
+    assert.deepEqual(Buffer.from(await (await c.downloadArtifact(file.id)).arrayBuffer()), image);
+  }
+  assert.doesNotMatch(JSON.stringify(await Array.fromAsync(c.events(pair.id))), /iVBORw0K|generated_images|file-2/);
+  const next = await send(c, chat, "Hi");
+  assert.equal(next.state, "succeeded");
+  assert.deepEqual(await c.listArtifacts(next.id), []);
+  const invalid = await send(c, chat, "draw invalid");
+  assert.equal(invalid.error, "local_harness_attachment_unsupported");
+  assert.deepEqual(await c.listArtifacts(invalid.id), []);
+
+  // A valid event can exceed the ordinary 4 MiB stdio budget in base64.
+  const large = rgbPng(1100, 1100, randomBytes(1100 * 1100 * 3));
+  await writeFile(dir + "/sample.png", large);
+  const only = await send(c, chat, "draw only");
+  assert.equal(only.output, "Image attached.", only.error);
+  const attachments = await c.listArtifacts(only.id);
+  assert.equal(attachments.length, 1);
+  const [file] = attachments;
+  assert.deepEqual(Buffer.from(await (await c.downloadArtifact(file.id)).arrayBuffer()), large);
 });

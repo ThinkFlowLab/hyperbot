@@ -6,6 +6,7 @@ import test from "node:test";
 import { chromium } from "playwright";
 import { installMcp } from "../../../tests/support/harness-mcp.mjs";
 import { installStream } from "../../../tests/support/harness-stream.mjs";
+import { rgbPng } from "../../../tests/support/png.mjs";
 import { harnessHost } from "../../../tests/support/local-harness.mjs";
 import { createChatApp } from "../dist/server.js";
 
@@ -300,4 +301,37 @@ test("group members see the local reply while only the requester can expand its 
   await owner.page.locator(".step-panel:visible").getByText("Thinking").waitFor();
   assert.equal(await member.page.locator("[data-cmd=steps], [data-cmd=run-trajectory]").count(), 0);
   assert.deepEqual(member.requests, []);
+});
+
+test("Codex image is visible in Chat, survives reload and downloads intact", { timeout: 45000 }, async t => {
+  const { dir, start, credential } = await harnessHost(t);
+  await installStream(dir, "codex");
+  const image = rgbPng(48, 32, Buffer.alloc(48 * 32 * 3, 128));
+  await writeFile(join(dir, "sample.png"), image);
+  await writeFile(join(dir, "release"), "");
+  const { address, client } = await start("codex");
+  const bot = await client.createBot("Studio", "", { harnessId: "codex" });
+  const room = await client.createConversation(bot.id);
+  const accessKey = randomUUID();
+  const chat = createChatApp({ baseUrl: address, credential, accessKey });
+  t.after(() => chat.close());
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const base = await chat.listen({ host: "127.0.0.1", port: 0 });
+  await page.goto(`${base}/#bot/${bot.id}/${room.id}`);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#message-text").fill("draw");
+  await page.locator("#send-message").click();
+  const preview = page.locator('.artifact-image img[alt="image-1.png"]');
+  await preview.waitFor();
+  assert.equal(await preview.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 48);
+  await page.reload();
+  await preview.waitFor();
+  assert.equal(await preview.evaluate(async img => { await img.decode(); return img.naturalHeight; }), 32);
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("link", { name: "image-1.png", exact: true }).first().click();
+  assert.deepEqual(await readFile(await (await downloading).path()), image);
 });
