@@ -28,7 +28,7 @@ import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
 import { explicitBotAddresses, quotedAddress, roomAddresses, roomMember, routingText, unconfirmedHandoff } from "./room-address.js";
-import { containsRoomProtocol, namedPeers } from "./room-turn.js";
+import { containsRoomProtocol, inlineRelay, namedPeers, requestsRelay, requestsTextOnly } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
 import { NativeGroupPublisher, ResultDeliveries } from "./result-deliveries.js";
@@ -2602,6 +2602,22 @@ export class Store implements MemoryStore {
     ).map(({ id }) => id));
   }
 
+  // Audience selection needs the frozen delegate roster, even on a text-only turn.
+  canOmitGroupTools(id: string): boolean {
+    const run = this.runRecord(id);
+    if (!run?.groupId || !run.originMessageId || run.originConnectionId) return false;
+    const input = routingText(run.input);
+    if (!requestsTextOnly(input) || this.automaticTeam(run.groupId)) return false;
+    const source = this.groups.message(run.groupId, run.originMessageId);
+    if (!source) return false;
+    if (source.replyTo || source.mentionedBotIds.length || source.routing?.kind === "multiple" || run.roomReply) return true;
+    const members = this.groups.members(run.groupId).filter(m => m.kind === "bot");
+    const audience = this.roomAudience(run, source, members);
+    // When the user explicitly asks the addressed speaker to invite a peer,
+    // let that public reply dispatch the next turn. Do not preselect it too.
+    return !audience || (audience.directed && requestsRelay(input) && /点名|\b(?:invite|tag)\b/iu.test(input));
+  }
+
   private roomAudience(run: RunRecord, entry: GroupMessage, members: { id: string; name: string }[]) {
     const eligible = !run.parentRunId && !run.roomReply && !run.triggerSource && !run.originConnectionId
       && !entry.replyTo && !entry.mentionedBotIds.length && entry.routing?.kind === "respond"
@@ -2752,9 +2768,15 @@ export class Store implements MemoryStore {
     const collective = this.collectiveSpeakers(run, members);
     if (collective.length) invited = collective;
     else if (this.policies.messageRouter?.addresses === roomAddresses) {
+      if (!invited.length && /[@＠]/u.test(text)) invited = inlineRelay(routingText(run.input), routingText(text), members, run.botId);
       invited = invited.filter(id => !members.some(m => m.id === id && quotedAddress(run.input, m.name)));
     }
     if (!invited.length) return;
+    // Bound a public round even if the Bots keep varying the request.
+    // Count persisted runs under the same write lock as insertion.
+    let remaining = 32 - this.db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM runs WHERE group_id = ? AND origin_message_id = ?", groupId, originMessageId,
+    )!.n;
     const spoken = this.roundSpeakers(run);
     // Only a direct public @ can re-open a completed turn. Keep the existing
     // broadcast, parallel SDK, and implicit routing semantics. Never wake self.
@@ -2762,8 +2784,17 @@ export class Store implements MemoryStore {
       ? explicitBotAddresses(text, members) : []);
     const principal = { userId, appId };
     for (const botId of new Set(invited)) {
+      if (remaining <= 0) break;
       if (botId === run.botId || !members.some(m => m.id === botId)) continue;
       if (direct.has(botId)) {
+        // A second identical pass from the same sender to the same Bot
+        // would reopen work on stale evidence. A changed draft may return.
+        if (spoken.has(botId) && this.db.get(`SELECT 1 FROM runs prior
+          JOIN messages m ON m.run_id = prior.id AND m.conversation_id = prior.group_id
+          JOIN runs next ON next.group_id = prior.group_id AND next.origin_message_id = prior.origin_message_id
+            AND next.request_key = 'room-reply:' || prior.id || ':' || next.bot_id
+          WHERE prior.group_id = ? AND prior.origin_message_id = ? AND prior.bot_id = ?
+            AND next.bot_id = ? AND m.text = ?`, groupId, originMessageId, run.botId, botId, text)) continue;
         // The sender run, not the human round, is the idempotency boundary.
         // Do not queue behind a sibling that is already answering this round.
         if (this.db.get(`SELECT 1 FROM runs WHERE group_id = ? AND origin_message_id = ? AND bot_id = ?
@@ -2774,6 +2805,7 @@ export class Store implements MemoryStore {
       } else if (spoken.size >= 8 || spoken.has(botId)) continue;
       if (!this.handoffAllowed(principal, groupId, run.botId, botId)) continue;
       this.insertRun({ botId, groupId, originMessageId, principal, input: run.input, key: `room-reply:${run.id}:${botId}` });
+      remaining--;
       spoken.add(botId);
     }
   }
@@ -4553,8 +4585,10 @@ export class Store implements MemoryStore {
     const message = agentGroupMessage(entry);
     const snapshot = JSON.parse(frozen.snapshot) as ContextSnapshot;
     const allowed = new Set(snapshot.fragments.flatMap((fragment) => fragment.kind === "source" ? [fragment.sourceId] : []));
-    const messages = run.parentRunId ? []
-      : this.groups.turnHistory(group.id, message.id).filter(({ id }) => allowed.has(id)).map(agentGroupMessage);
+    const visible = run.parentRunId ? []
+      : this.groups.turnHistory(group.id, message.id).filter(({ id }) => allowed.has(id));
+    const messages = visible.map(agentGroupMessage);
+    const roundReplyIds = visible.filter(m => m.authorKind === "bot" && m.replyTo?.messageId === message.id).slice(-8).map(m => m.id);
     const { members, invitation, collective, assigned } = this.roomSchedule(run, entry);
     if (invitation) {
       const source = { ...agentGroupMessage(invitation), mentionedBotIds: [run.botId] };
@@ -4595,6 +4629,7 @@ export class Store implements MemoryStore {
         deliveryProjects: Object.fromEntries(deliveries.map(row => [row.id, row.project])),
       } : {}),
       ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, ...(audience?.directed && { directed: true }), members: members.map(m => m.name) } } : {}),
+      ...(assigned.length && roundReplyIds.length ? { roundReplyIds } : {}),
       ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
       ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };
   }

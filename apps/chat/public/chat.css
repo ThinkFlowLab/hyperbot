@@ -1360,6 +1360,13 @@ form[data-grant] [data-presets] { display: grid; gap: 8px; font-size: .87rem; }
 .room-turn .line.own .message-content > .message-text .mentioned {
   color: inherit; background: color-mix(in srgb, var(--user-hover) 65%, transparent);
 }
+.room-turn .message-text .mentioned[data-delivery="mention"] {
+  background: none; padding: 0; color: inherit; font-weight: 500;
+  text-decoration: underline dotted; text-underline-offset: .2em;
+}
+.relay-receipt { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--mention); overflow-wrap: anywhere; }
+.room-turn .byline .earlier-request { font-weight: 600; color: var(--mention); }
+.arrival-hint { white-space: nowrap; }
 .room-turn .message-text > .mentioned:first-child { margin-right: 4px; }
 .room-turn .message-text > .room-recipients.mentioned {
   width: fit-content; max-width: 100%; margin: 0 0 5px; padding: 0 7px; font-size: .82rem; white-space: normal;

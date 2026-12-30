@@ -1388,6 +1388,15 @@
           ],
           "default": null
         },
+        "roundReplyIds": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Roundreplyids",
+          "type": "array"
+        },
         "speakerNames": {
           "items": {
             "maxLength": 100,

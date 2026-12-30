@@ -1,3 +1,15 @@
+import type { Message } from "@hyperbot/contracts";
+
+// Keep publication order in the timeline. A late reply to an older question
+// must not replace the current discussion in either lazy or live previews.
+export function groupPreview<T extends Pick<Message, "id" | "authorKind" | "replyTo">>(messages: readonly T[]) {
+  const last = messages.at(-1);
+  if (last?.authorKind !== "bot" || !last.replyTo) return last;
+  const request = messages.findLast(m => m.authorKind === "user");
+  if (!request || last.replyTo.messageId === request.id) return last;
+  return messages.findLast(m => m.authorKind === "bot" && m.replyTo?.messageId === request.id) ?? request;
+}
+
 export function navIcon(path: string) {
   return `<span aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span>`;

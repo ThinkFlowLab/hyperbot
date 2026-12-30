@@ -132,6 +132,7 @@ test("host-assigned group replies skip redundant participation calls", { timeout
   const multiple = await ask({ input: "Review", mentionedBotIds: [a.id, b.id] }, [a, b]);
   const quoted = await ask({ input: "Continue", replyToMessageId: quote.id }, [a]);
   const open = await ask({ input: "What next?" }, [a]);
+  assert.deepEqual(await ask({ input: "Who should answer? No tools." }, [a]), ["audience", "answer"]);
   assert.deepEqual({ addressed, multiple, quoted, open }, {
     addressed: ["answer"], multiple: ["answer", "answer"], quoted: ["answer"], open: ["audience", "answer"],
   });
@@ -176,4 +177,59 @@ test("Agent Core resolves natural assignments before any Bot publishes and never
   const explicit = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bots[0]] }, randomUUID());
   await client.waitForRun(explicit.runs[0].id, undefined, t.signal);
   assert.equal(calls.length, 1);
+});
+
+test("text-only room turns omit host tools and bind short upstream results to the current assignment", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const prompt = body.messages.findLast(m => m.role === "user").content;
+    const tools = (body.tools ?? []).map(t => t.function.name);
+    calls.push({ prompt, tools });
+    return answer(calls.length === 1 ? "Previous draft" : "Value ZR47");
+  });
+  const a = await client.createBot("Atlas", "Write.");
+  const b = await client.createBot("Reviewer", "Check.");
+  const group = await client.createGroup("Two stages");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+  const post = async message => {
+    const { runs } = await client.postGroupMessage(group.id, message, randomUUID());
+    for (const r of runs) assert.equal((await client.waitForRun(r.id, undefined, t.signal)).state, "succeeded");
+  };
+  await post({ input: "Discuss the example “No tools.”", mentionedBotIds: [a.id] });
+  await post({ input: "Write then check. No tools.", mentionedBotIds: [a.id, b.id], replyMode: "sequential" });
+  await post({ input: "Continue", mentionedBotIds: [a.id] });
+  assert.equal(calls.length, 4);
+  assert(calls[0].tools.includes("delegate"));
+  assert(calls[3].tools.includes("delegate"));
+  for (const call of calls.slice(1, 3)) {
+    assert(!call.tools.includes("delegate"));
+    assert(call.tools.length < calls[0].tools.length);
+  }
+  assert(!calls[1].prompt.includes("Previous draft"));
+  assert(calls[2].prompt.includes('[["Atlas","Value ZR47"]]'));
+  assert(!calls[2].prompt.includes("Previous draft"));
+});
+
+test("a persisted public relay uses one model call per speaker", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const prompt = body.messages.at(-1).content;
+    calls.push(prompt);
+    if (!body.stream) return answer("");
+    return answer(prompt.includes("Total 533") ? "Verified 533" : "Total 533，@Reviewer 接棒");
+  }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" } });
+  const a = await client.createBot("Atlas", "Write.");
+  const b = await client.createBot("Reviewer", "Check.");
+  const group = await client.createGroup("Relay");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+  const { runs: [first] } = await client.postGroupMessage(group.id, {
+    input: "@Atlas 接力，每人只发一行。点名 Reviewer 接棒。不用工具，不访问文件。",
+  }, randomUUID());
+  await client.waitForRun(first.id, undefined, t.signal);
+  const invited = (await client.groupChat(group.id)).runs.find(r => r.invitationMessageId);
+  assert.equal(invited?.run.botId, b.id);
+  const result = await client.waitForRun(invited.run.id, undefined, t.signal);
+  assert.equal(result.output, "Verified 533");
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /Total 533/);
 });
