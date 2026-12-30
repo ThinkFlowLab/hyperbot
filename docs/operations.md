@@ -162,7 +162,7 @@ await chat.listen({ host: "127.0.0.1", port: 8710 });
 
 ## Diagnose and recover
 
-Start with `GET /v1/health` and `GET /v1/capabilities`. Check worker readiness and configured features. Use `runSummary` for the current failure stage, run events for prior attempts, and `listResultDeliveries` for delivery problems. Structured server logs include run, bot, attempt, and execution identifiers.
+Start with the [liveness and readiness probes](reference/launchers.md#check-the-running-api). The deployment owner can inspect `GET /v1/health` for Worker status and queue counts. Check `GET /v1/capabilities` with the affected application credential. [Recover a run](how-to/recover-a-run.md) walks through an interrupted client and missing results. Use `runSummary` for the current failure stage, run events for prior attempts, and `listResultDeliveries` for delivery problems. Structured server logs include run, bot, attempt, and execution identifiers.
 
 When a fixed Worker model receives a retryable HTTP 429 with a positive
 `Retry-After` or `retry-after-ms` of at most 60 seconds, other agent calls

@@ -1,5 +1,19 @@
 # Errors and recovery
 
+## Find the failing step
+
+| Symptom | First check | Recovery |
+| --- | --- | --- |
+| `python3.12` missing during a rehearsal | Run `python3.12 --version` in the same shell. Both rehearsals create their own environment. | [Add the interpreter to PATH](quickstart.md#prerequisites). |
+| `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY` | pnpm wants confirmation to replace installed modules in a noninteractive session. | Use a clean checkout for the rehearsal, or run `pnpm install --frozen-lockfile` interactively and review the prompt. |
+| Login succeeded but the wrong Bot list appears | Compare the API address, data directory and caller. | [Identify the running launcher](reference/launchers.md#why-did-my-bot-disappear). |
+| `403 owner_required` on `/v1/health` | Check whether the caller uses an application credential. | [Probe readiness](reference/launchers.md#check-the-running-api) and use `currentUser()` for identity. |
+| `403 scope_required` or `503 capability_unavailable` | Check the app's scopes and the active profile respectively. | Verify the [app registration](getting-started.md#register-a-browser-application) and [profile](extensions.md#profiles). |
+| `409 idempotency_conflict` | Compare the saved submission with the retried payload. | [Recover the original request](tutorials/python-run.md#simulate-a-lost-response). |
+| Client timeout or missing group reply | Find the last accepted run ID and its state. | [Recover a run](how-to/recover-a-run.md) and check the publication receipt. |
+
+## Interpret errors
+
 The API returns an HTTP status and a stable `error` code. A disabled feature returns `503 capability_unavailable` with its `feature` ID. SDK callers can read `HyperbotHttpError.status`, `.code` and `.feature`. If an HTTP failure has an unreadable body or no usable code, the SDK reports `request_failed` with the original status. An unreadable success payload or event frame is reported as `502 invalid_response`. Network errors and aborts propagate from fetch.
 
 An accepted task can fail later. Check its `state`, `error` and, where available, `failureStage` in the run summary and events. Share the HTTP status, error code, and run ID or attempt when reporting a problem. Keep credentials, prompts, tool inputs and provider response bodies out of the report.

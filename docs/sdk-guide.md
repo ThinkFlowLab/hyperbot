@@ -4,7 +4,7 @@ Use `@hyperbot/sdk` to connect a trusted application process to the Hyperbot HTT
 
 ## Install the client
 
-In a Node.js 24 project, download the SDK and its matching contracts package:
+Use Node.js 24. If your server runs from source, [pack both client packages from the same checkout](sdk-first-app.md#approve-a-file-and-recover-a-lost-response). For a published release, download the SDK and matching contracts package into your client project.
 
 ```sh
 gh release download v0.0.5 --repo ThinkFlowLab/hyperbot --pattern 'hyperbot-sdk-*.tgz' --pattern 'hyperbot-contracts-*.tgz'
@@ -23,16 +23,17 @@ pnpm add ./hyperbot-sdk-0.0.5.tgz ./hyperbot-contracts-0.0.5.tgz
 
 ## Authenticate and inspect the deployment
 
-Issue an [application credential](getting-started.md#browser-applications) for the application, user and scopes that need access. Store it in the application's trusted process. A browser frontend can sign in to that process with its own session. Provider keys and the Composio project key belong on the Hyperbot server.
+Issue an [application credential](getting-started.md#register-a-browser-application) for the application, user and scopes that need access. Store it in the application's trusted process. A browser frontend can sign in to that process with its own session. Provider keys and the Composio project key belong on the Hyperbot server.
 
 ```ts
 import { HyperbotClient } from "@hyperbot/sdk";
 
 const client = new HyperbotClient(apiUrl, appCredential);
-const health = await client.health();
 const user = await client.currentUser();
 const capabilities = await client.capabilities();
 ```
+
+Application credentials can inspect identity and capabilities. `client.health()` calls the owner-only `GET /v1/health` route and throws `HyperbotHttpError` with status `403` and code `owner_required` for an application credential. Use the [public readiness probe](reference/launchers.md#check-the-running-api) to check a service.
 
 Supply the third argument `{ origin }` if the registered application uses an origin allowlist. Check deployment capabilities before rendering feature controls. To determine which tools an individual Bot can use, also inspect its tool settings, active connections and grants. Execution can still require an approval for the specific request.
 
@@ -411,6 +412,8 @@ Attach the returned file ID to the intended message. Check the selected model's 
 | Host-owned execution | Submit the versioned task with `submitHostExecution` and observe `hostExecutionEvents`. For host-owned tools, claim the request with `claimHostTool` and complete it with `resolveHostTool`. Retain the original execution ID and expected attempt on retry. [Host example](../examples/trusted-host/README.md) |
 
 ## Handle failures
+
+For a working diagnostic client and a lost-response walkthrough, see [Recover a run](how-to/recover-a-run.md).
 
 A successful HTTP request can return a failed run. Read `const run = await client.getRun(runId)`
 and use `run.error` for recovery logic. For `execution_failed`, show a hint

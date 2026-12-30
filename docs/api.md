@@ -2,7 +2,7 @@
 
 The API uses `/v1` paths. Pass `Authorization: Bearer <credential>` and send `Content-Type: application/json` for JSON requests. An application with allowed origins also sends a matching `Origin` header. Use `GET /v1/capabilities` to discover the server features and tools available to the credential.
 
-Use the [installation guide](getting-started.md#browser-applications) to issue a scoped credential. Application credentials stay on the server. Reference clients give browsers a separate session.
+Use the [installation guide](getting-started.md#register-a-browser-application) to issue a scoped credential. Application credentials stay on the server. Reference clients give browsers a separate session.
 
 For the SDK integration guide and complete signatures, see [TypeScript SDK guide](sdk-guide.md) and [method index](sdk-reference.md). For a runnable external project using release tarballs, see [Build a conversation](sdk-first-app.md).
 
@@ -33,7 +33,9 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 
 | Use | Main endpoints | SDK |
 | --- | --- | --- |
-| Health and identity | `GET /v1/health`, `/v1/capabilities`, `/v1/me` | `health`, `capabilities`, `currentUser` |
+| [Service probes](reference/launchers.md#check-the-running-api) | `GET /health/live`, `/health/ready` | Unauthenticated HTTP |
+| Queue health | `GET /v1/health` | `health` (deployment owner only) |
+| Identity and capabilities | `GET /v1/me`, `/v1/capabilities` | `currentUser`, `capabilities` |
 | Private archives & group disband | `DELETE /v1/bots/:id`, `DELETE /v1/conversations/:id`, `DELETE /v1/groups/:id` | `deleteBot`, `deleteConversation`, `deleteGroup` |
 | Bot profiles | `GET/POST /v1/bots`, `GET/PATCH /v1/bots/:id` | `listBots`, `createBot`, `getBot`, `updateBot` |
 | Bot model choices | `GET /v1/models` | `listModels` |
@@ -448,6 +450,8 @@ when the Bot reads a skill.
 
 ## Groups and handoffs
 
+For a worked example of independent replies and sequential review, see [Review a draft with two Bots](how-to/group-review.md).
+
 When capabilities include `automatic-teams`, a human owner with bots and groups scopes
 can use `POST /v1/groups/automatic` with `{ name, homeBotId }` and a required
 `Idempotency-Key`. Replay returns the same group. Changing name or Home with
@@ -793,6 +797,8 @@ Arguments and tool results remain outside this report. The attempt filter
 applies to both arrays using the parent attempt for specialist work.
 
 ## Python client
+
+[Run a complete Python example](tutorials/python-run.md) to submit a task once, exit and read the result in a new process.
 
 From a checkout, install the async client with Python 3.12 or later and
 `python -m pip install ./packages/python-sdk`. The client uses the HTTP API.

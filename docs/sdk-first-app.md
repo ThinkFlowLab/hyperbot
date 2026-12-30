@@ -39,7 +39,7 @@ to practice resuming a pending approval across restarts.
   for `@hyperbot/sdk` and `@hyperbot/contracts` using the
   [pnpm example](../examples/trusted-host/README.md). Set `HYPERBOT_API_URL`
   to the server address and `HYPERBOT_APP_TOKEN` to a human operator's
-  [application credential](getting-started.md#browser-applications) with the `bots` scope.
+  [application credential](getting-started.md#register-a-browser-application) with the `bots` scope.
 
 Save the following as `first-chat.mjs` in the client project. For a separate server run `node first-chat.mjs` there. For the personal launcher run `node examples/personal-sdk.mjs "$project/first-chat.mjs"` from the repository root. The example creates a Bot with an empty tool list, saves a preference, sends a message and confirms that the finished reply belongs to the original conversation.
 

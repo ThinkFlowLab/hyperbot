@@ -4,7 +4,9 @@ For a pinned prebuilt Linux x64 server and standalone client packages, follow th
 
 ## Full local app
 
-After the [quickstart](../README.md#quickstart) build and `pnpm build:chat`, run `pnpm full` to start the API, Worker, and Chat with web search and the other bundled plugins. `local_bash` is available without Docker; build `hyperbot-sandbox:python3.12` only if you also want the Docker sandbox tools. Details are in the [README](../README.md#full-local-app).
+For the default single-user setup, [create a checklist in Chat](tutorials/chat-checklist.md). After [preparing the source](quickstart.md#prepare-the-source-tree) and [choosing a model](quickstart.md#configure-a-model), run `pnpm build:chat` and `pnpm full`. This launcher starts the API, Worker and Chat, registers a local operator and saves the browser key. Skip manual registration and go to [using Chat](#browser-applications).
+
+The full profile includes bundled plugins. `local_bash` can run without Docker on supported hosts. Build `hyperbot-sandbox:python3.12` only if you also want the Docker sandbox tools. See the [launcher comparison](reference/launchers.md) for addresses and data directories.
 
 ### Connect apps locally
 
@@ -16,15 +18,13 @@ Custom profiles, managed credentials, multi-user Chat and environment-based setu
 
 ## Personal bot
 
-Complete the [quickstart](../README.md#quickstart) and keep `pnpm bot:serve` running. Each `pnpm bot` command uses the same private conversation. The launcher generates local credentials and starts the API and worker on loopback. Set `HYPERBOT_PERSONAL_DIR` to choose a data directory, or `HYPERBOT_PYTHON` to select a different Python 3.12 executable.
+Complete the [personal service setup](quickstart.md#start-the-personal-service) and keep `pnpm bot:serve` running. Each `pnpm bot` command uses the same private conversation. The launcher generates local credentials and starts the API and worker on loopback. Set `HYPERBOT_PERSONAL_DIR` to choose a data directory, or `HYPERBOT_PYTHON` to select a different Python 3.12 executable.
 
 The terminal displays clarification questions and write approvals. If you leave a task pending, run `pnpm bot --resume <run-id>` to return to it. When using an existing endpoint, set `HYPERBOT_API_URL` and `HYPERBOT_API_TOKEN`. Set `HYPERBOT_BOT_ID` when multiple bots are available.
 
-In Chat, open the Bot settings and save a **Time zone** for private chats and new schedules. Confirm the detected zone or choose an IANA name such as `Asia/Shanghai`. You can override it for each schedule. Changing or clearing the setting leaves existing schedules and pending proposals unchanged.
-
 ## Separate API and worker
 
-Install and build as in the quickstart. Set these values in your ignored `.env` file before starting the services.
+Complete [source setup](quickstart.md#prepare-the-source-tree). Set these values in your ignored `.env` file before starting the services.
 
 | Variable | Use |
 | --- | --- |
@@ -57,6 +57,12 @@ The API defaults to `127.0.0.1:8701` and the worker to `127.0.0.1:8702`. To chan
 
 ## Browser applications
 
+Use the [full local app](#full-local-app) for a single-user Chat session. For an existing API or Task Workbench, [register a browser application](#register-a-browser-application) first.
+
+### Tasks and files
+
+Open **Needs attention** for approvals, questions, and computer requests. In the Workbench, create a standalone task or link it to a private conversation, inspect its execution history, and download delivered files. Two apps authorized for the same user can work on the same task.
+
 With one active task, use the square stop button in the empty message box. Start typing to adjust the task or send a follow-up. If several tasks are active, open **Task details** on the one you want to stop.
 
 Open **Task details** (•••) beside a task for its trajectory, computer, instructions and files when available. Files generated in a group appear with the matching Bot reply. If the reply is missing or hidden, look on the original task card. To let the group use a private file in follow-ups, choose **Not shared ▾** next to the file, then **Share with the group**.
@@ -67,11 +73,15 @@ While a reply streams, Chat switches to plain text after 6,000 characters. Markd
 
 In group chat, Chat highlights `@Name` for member Bots. When a Bot invites a teammate, the teammate’s progress appears below the inviting reply. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
+### Permissions and usage
+
 In **Chat settings → Permissions**, choose a Bot to inspect its tools and provider rules. Select **Revoke** and confirm to remove a tool, location or connection grant. Profile policies are read-only here.
 
 In **Chat settings**, **Model usage** shows calls, reported tokens and cached input. Choose the last seven days, this week or this month (UTC), then group by source, Bot, routine or model. The share bar and daily chart use reported tokens. A dash means cached input was unavailable. Quotas show only your visible contribution to a shared limit. **Trajectory** shows run timing for the current thread or all accessible runs. On a phone, open the navigation menu first. Both entries require a server with resumable execution and a credential with the `bots` or `groups` scope.
 
-Use **+** beside the message to attach files. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
+### Attachments and mentions
+
+Use **+** beside the message to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
 
 In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select **Mention a Bot** in an empty group. Repeat to select up to eight Bots. With one Bot selected, use **Handoff Bot** beside its name when handoff is available. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
 
@@ -79,36 +89,21 @@ In Chat, **Load earlier messages** keeps your current message in view as
 image previews load. While you type a clarification, background replies
 appear when you leave the answer field. Your draft stays in the card.
 
-Create an application and a credential for a human user. For a local development instance, use the built SDK from a Node.js shell script in the repository root.
+### Bot settings and follow-ups
 
-```js
-import { HyperbotClient } from "./packages/sdk/dist/index.js";
-
-const admin = new HyperbotClient("http://127.0.0.1:8701", process.env.HYPERBOT_API_TOKEN);
-const user = await admin.createUser("Local operator");
-const app = await admin.createApplication("Local Chat", ["bots", "groups", "computers", "connections"]);
-const token = await admin.issueAppCredential(app.id, user.id);
-console.log(token);
-```
-
-Run the script with `node --env-file=.env your-script.mjs`. Store the resulting token server-side in `HYPERBOT_CHAT_CREDENTIAL`. Generate a separate `HYPERBOT_CHAT_ACCESS_KEY` for browser sign-in. For the Workbench, register a second app for the same user and set `HYPERBOT_TASK_CREDENTIAL` and `HYPERBOT_TASK_ACCESS_KEY`. Give each application only the scopes it needs.
-
-Export `.env` in the terminal that starts each app, as shown above.
-
-| App | Start | Open |
-| --- | --- | --- |
-| Chat | `pnpm build:chat && pnpm chat` | [localhost:8710](http://127.0.0.1:8710) |
-| Task Workbench | `pnpm build:task && pnpm task` | [localhost:8720](http://127.0.0.1:8720) |
-
-In Chat, select **+** at the top of the sidebar to create a Bot or group. Select the search icon to find an existing conversation. In **New Bot**, expand **Start from a template** to try meeting notes, research or editing instructions. Review the name, instructions and tools before creating the Bot. Templates leave tool selection unchanged. Use **+** beside the message field to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. Open **Needs attention** for approvals, questions, and computer requests. In the Workbench, create a standalone task or link it to a private conversation, inspect its execution history, and download delivered files. Two apps authorized for the same user can work on the same task.
+In Chat, select **+** at the top of the sidebar to create a Bot or group. Select the search icon to find an existing conversation. In **New Bot**, expand **Customize instructions & tools → Start from a template** to try meeting notes, research or editing instructions. Review the name, instructions and tools before creating the Bot. Templates leave tool selection unchanged.
 
 Select your name at the bottom of the sidebar to open **Chat settings**. Choose **Light**, **Dark** or **System** and set the send shortcut to **Enter** or **Ctrl / ⌘ + Enter**. Shift + Enter always adds a line. These preferences stay in this browser.
+
+In Chat, open the Bot settings and save a **Time zone** for private chats and new schedules. Confirm the detected zone or choose an IANA name such as `Asia/Shanghai`. You can override it for each schedule. Changing or clearing the setting leaves existing schedules and pending proposals unchanged.
 
 Under **Queued messages**, **Queue** keeps private follow-ups separate by default. Choose **Send Immediately** to use the send shortcut or arrow to steer the active task. The other button lets you **Queue** or **Steer** once. If steering is unavailable, for example with a local harness, a quote, an attachment or more than 2,000 characters, the follow-up stays separate. Group shortcuts are unchanged.
 
 In a Bot’s **Settings**, select the avatar to preview the square crop. Choose **Undo** to discard a replacement or removal, or **Save profile** to apply it. Location has separate controls. **Tools** shows how many tools are enabled and saves each switch immediately. Under **Memory**, use **+ Add memory** for a note on this Bot or **My private Bots** for shared preferences.
 
 To copy notes, choose **Settings → Memory → Import memories**. Paste one note per line, a bulleted list or a JSON array from `exportMemories`. Choose **Preview notes**. Edit or deselect oversized entries, check visibility, tags and pinning, then choose **Import selected**. Previewing makes no changes. The owner can import up to 100 ordinary notes per batch. Duplicate text is skipped. Expiring, group-scoped and structured notes need separate handling.
+
+### Connected accounts and group access
 
 Open **Settings → Tools → Manage apps** to configure Composio and connect accounts without leaving the Bot’s settings. The current Bot is selected for grants. Close the app panel to return to your filters and drafts.
 
@@ -128,6 +123,8 @@ Personal and application profiles require the `connections` scope. Managed serve
 
 If Gmail is not yet connected, ask your Bot to search for specific messages in private chat. The conversation shows the query and opens Composio authorization. Choose **Search once** to run the pending query. After linking, new private requests use the account’s automatic tools when available.
 
+### Sidebar and drafts
+
 The Chat sidebar marks pending decisions before unseen failures, working
 tasks and unread replies, in that order. While the tab is in the background,
 its title counts pending decisions and unread threads. Return to a thread
@@ -145,6 +142,33 @@ thread or mark it read. Use the arrow keys to navigate and Escape to return.
 Pin a row to keep it at the top. Choose **Move to new section** and enter a
 new or existing section name. To restore a hidden row, search for its name
 and choose **Show in sidebar**. These settings are local to this user and browser.
+
+### Register a browser application
+
+Use this procedure with a separately managed API. The default `pnpm full` launcher already handles registration. The example assumes a standalone API on port 8701. Replace the URL if necessary and set `HYPERBOT_API_URL` on the app server to the same address.
+
+Create an application and a credential for a human user. For a local development instance, use the built SDK from a Node.js shell script in the repository root.
+
+```js
+import { HyperbotClient } from "./packages/sdk/dist/index.js";
+
+const admin = new HyperbotClient("http://127.0.0.1:8701", process.env.HYPERBOT_API_TOKEN);
+const user = await admin.createUser("Local operator");
+const app = await admin.createApplication("Local Chat", ["bots", "groups", "computers", "connections"]);
+const token = await admin.issueAppCredential(app.id, user.id);
+console.log(token);
+```
+
+Run the script with `node --env-file=.env your-script.mjs`. The script prints a secret. Run it in a private terminal and store the resulting token server-side in `HYPERBOT_CHAT_CREDENTIAL`. Generate a separate `HYPERBOT_CHAT_ACCESS_KEY` of at least 24 characters for browser sign-in, for example with `openssl rand -hex 32`. For the Workbench, register a second app for the same user and set `HYPERBOT_TASK_CREDENTIAL` and `HYPERBOT_TASK_ACCESS_KEY`. Give each application only the scopes it needs.
+
+Export `.env` in the terminal that starts each app, as shown above.
+
+| App | Start | Open |
+| --- | --- | --- |
+| Chat | `pnpm build:chat && pnpm chat` | [localhost:8710](http://127.0.0.1:8710) |
+| Task Workbench | `pnpm build:task && pnpm task` | [localhost:8720](http://127.0.0.1:8720) |
+
+Open the application URL and sign in with the matching browser access key. Confirm the displayed identity. See [which credential goes where](reference/launchers.md#which-credential-goes-where) if the expected Bots are missing.
 
 ### Multiple users
 
@@ -165,7 +189,7 @@ With `DEEPSEEK_API_KEY` set, the Worker defaults to `https://api.deepseek.com` a
 
 ### Local model server
 
-Complete the [source setup](quickstart.md#start-the-personal-service) through installation of the Worker dependencies. Keep your model server on the same machine as the Worker. For Ollama, start the app or run `ollama serve`, then use a second terminal to fetch a tool-capable model and confirm its ID.
+Complete the [source setup](quickstart.md#prepare-the-source-tree). Keep your model server on the same machine as the Worker. For Ollama, start the app or run `ollama serve`, then use a second terminal to fetch a tool-capable model and confirm its ID.
 
 ```sh
 ollama pull qwen3:8b
@@ -194,6 +218,8 @@ Other OpenAI-compatible servers use the same settings. Check the actual port and
 | LM Studio | `http://127.0.0.1:1234/v1` |
 
 By default, HTTP works only on loopback (`127.0.0.1`, `localhost` or `[::1]`). Use HTTPS elsewhere. The Worker fixes `verify_ssl=True`, so an untrusted self-signed certificate fails verification. The Worker reads `context_length` or `context_window` from the model catalog. If the server omits both and Agent Core has no known limit for that model, the window is unknown. Test streaming and tool calls with your chosen model and server. A successful greeting verifies only basic generation.
+
+## Manage approvals and private chats
 
 ### Save an approval rule
 
