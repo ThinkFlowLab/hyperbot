@@ -52,24 +52,60 @@ export function prompt(templates, q, reply) {
   return templates[idx].replace(/\{\}/g, () => args.shift());
 }
 
+const failureCodes = new Set([
+  "model_http_5xx", "model_timeout", "model_transport", "model_context_overflow",
+  "output_truncated", "model_unavailable", "model_budget_exceeded",
+]);
+
 export function runFailure(result) {
   if (result?.state === "succeeded") return result.output?.trim() ? undefined : "empty";
-  const code = result?.error;
-  return typeof code === "string" && /^(model_http_[45][0-9]{2}|model_timeout|model_unavailable|model_budget_exceeded)$/.test(code)
+  if (result?.state === "interrupted" && ["worker_timeout", "worker_disconnected"].includes(result.error)) {
+    return result.error;
+  }
+  if (result?.state === "failed" && ["agent_context_unfit", "agent_iteration_limit"].includes(result.error)) {
+    return result.error;
+  }
+  // Use only the owner-visible category for the last primary call of this attempt.
+  const code = result?.state === "failed" && result.error === "execution_failed"
+    ? result.lastModelFailure : result?.error;
+  return failureCodes.has(code) || (typeof code === "string" && /^model_http_[45][0-9]{2}$/.test(code))
     ? code : "failed";
 }
 
-export async function judge(model, content) {
+function judgeBackoff(headers, attempt) {
+  if (headers.get("x-should-retry")?.toLowerCase() === "false") return;
+  const ms = headers.get("retry-after-ms");
+  const seconds = headers.get("retry-after");
+  const hint = ms ?? seconds;
+  if (hint === null) return 1000 * 2 ** attempt;
+  if (!/^\d+(?:\.\d+)?$/.test(hint)) return;
+  const wait = Math.ceil(Number(hint) * (ms === null ? 1000 : 1));
+  if (wait <= 20_000) return wait;
+}
+
+export async function judge(model, content, retries = {}) {
   const deadline = AbortSignal.timeout(90_000);
-  const response = await fetch(model.url.replace(/\/$/, "") + "/chat/completions", {
+  const request = {
     method: "POST", redirect: "error", signal: deadline,
     headers: { authorization: "Bearer " + model.key, "content-type": "application/json" },
     body: JSON.stringify({ model: model.name, messages: [{ role: "user", content }],
       // Gateways can count internal reasoning toward the same response budget.
       temperature: 0, max_tokens: 3072, thinking: { type: "disabled" } }),
-  }).catch(() => null);
-  if (!response) return { error: deadline.aborted ? "timeout" : "transport" };
-  if (!response.ok) return { error: "http_" + response.status };
+  };
+  // Only a rejected request can be retried. Never regenerate an answer or regrade a verdict.
+  const url = model.url.replace(/\/$/, "") + "/chat/completions";
+  let response;
+  for (let attempt = 0; ; attempt++) {
+    response = await fetch(url, request).catch(() => null);
+    if (!response) return { error: deadline.aborted ? "timeout" : "transport" };
+    if (response.ok) break;
+    await response.body?.cancel().catch(() => {});
+    const wait = response.status === 429 && attempt < 2 ? judgeBackoff(response.headers, attempt) : undefined;
+    if (wait === undefined) return { error: "http_" + response.status };
+    await delay(wait, undefined, { signal: deadline }).catch(() => {});
+    if (deadline.aborted) return { error: "timeout" };
+    retries.http_429 = (retries.http_429 ?? 0) + 1;
+  }
   const result = await response.json().catch(() => null);
   if (deadline.aborted) return { error: "timeout" };
   const choice = result?.choices?.[0];
@@ -121,7 +157,7 @@ export async function evaluate(t, folder, full, model, {
   } finally { store.close(); }
   const { client } = await launchStack(t, { model, database, profile,
     env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "4" } } });
-  const judgeFailures = {}, runFailures = {}, deadlines = {};
+  const judgeFailures = {}, judgeRetries = {}, runFailures = {}, deadlines = {};
   const stats = Object.fromEntries(categories.map(k => [k, { correct: 0, total: 0, runErrors: 0, judgeErrors: 0 }]));
   await Promise.all(Array.from({ length: 4 }, async () => {
     while (queue.length) {
@@ -143,7 +179,7 @@ export async function evaluate(t, folder, full, model, {
           continue;
         }
         status = "judgeErrors";
-        const verdict = await judge(model, prompt(templates, q, result.output));
+        const verdict = await judge(model, prompt(templates, q, result.output), judgeRetries);
         if (verdict.error) {
           bucket.judgeErrors++;
           judgeFailures[verdict.error] = (judgeFailures[verdict.error] ?? 0) + 1;
@@ -163,10 +199,11 @@ export async function evaluate(t, folder, full, model, {
   const correct = counts.reduce((n, b) => n + b.correct, 0);
   const pass = correct >= total * 0.70 && stats.abstain.correct >= stats.abstain.total * 0.75
     && counts.every(b => b.total && !b.runErrors && !b.judgeErrors);
-  writeFileSync(reportPath, JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, deadlines, pass }, null, 2));
+  writeFileSync(reportPath, JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, judgeRetries, deadlines, pass }, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     ["## LongMemEval_S · " + correct + "/" + total, "", "| Category | Correct | Total | Run errors | Judge errors |",
       "|---|---:|---:|---:|---:|", ...Object.entries(stats).map(([k,b]) => ["", k, ...Object.values(b), ""].join("|")), "",
-      "Run failures " + JSON.stringify(runFailures), "Deadline cleanup " + JSON.stringify(deadlines), "", "Judge failures " + JSON.stringify(judgeFailures), ""].join("\n"));
+      "Run failures " + JSON.stringify(runFailures), "Deadline cleanup " + JSON.stringify(deadlines), "", "Judge failures " + JSON.stringify(judgeFailures),
+      "Judge retries " + JSON.stringify(judgeRetries), ""].join("\n"));
   return pass;
 }

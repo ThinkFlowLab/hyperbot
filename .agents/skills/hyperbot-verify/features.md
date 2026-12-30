@@ -5,6 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
+| LongMemEval | `node --test tests/{memory-cases,usage}.test.mjs` | Check bounded judge retries with the original answer and deadline, opt-outs, abort and final errors. Verify the last model failure from the SDK without provider text. Report live accuracy, abstention, run errors, judge errors and retries separately. |
 | Private preference capture (RA-33) | `node --test tests/memory.test.mjs` and `.venv/bin/python tests/support/worker-stream.test.py` | With a trusted provider, run `node --test --test-name-pattern="DeepSeek captures a grounded" tests/live/deepseek.test.mjs`. Verify the original private note, measured capture and exact recall in a new conversation. Report pending interactions separately from timeouts. |
 | History and handoff continuity | `node --test tests/continuity.test.mjs tests/decision-archive.test.mjs tests/agent-capabilities.test.mjs` and `.venv/bin/python tests/support/worker-stream.test.py` | Check a throttled summary, steering and next-day recall, explicit note search and a reviewer retry after restart. Use trusted integration for live HX-61, HX-65, HX-69, HX-73 and HB-094. |
 | Shared model rate limits | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/usage.test.mjs tests/steering.test.mjs` | Exercise a staggered HTTP 429 across Bots, route isolation, bounded provider delays and cancellation before budget admission. |

@@ -66,7 +66,7 @@ test("LongMemEval requires a visible verdict even when the gateway spends tokens
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const body = JSON.parse(init.body);
     observations.push([url, init.redirect, body.thinking, body.messages]);
-    if (verdict === "busy") return new Response("private response", { status: 429 });
+    if (verdict === "busy") return new Response("private response", { status: 503 });
     if (verdict === "network") throw new Error("private response");
     if (verdict === "broken") return new Response("private response");
     const clipped = body.max_tokens <= 1024 || verdict === "truncated";
@@ -79,16 +79,77 @@ test("LongMemEval requires a visible verdict even when the gateway spends tokens
     [{ role: "user", content: "original template" }]]]);
   verdict = "Yes.";
   assert.deepEqual(await run(), { correct: true });
-  for (const [value, error] of [["busy", "http_429"], ["truncated", "truncated"], ["network", "transport"],
+  for (const [value, error] of [["busy", "http_503"], ["truncated", "truncated"], ["network", "transport"],
     ["broken", "malformed"], ["yesterday", "missing_verdict"], [null, "missing_verdict"]]) {
     verdict = value;
     assert.deepEqual(await run(), { error });
   }
 });
 
+test("LongMemEval retries only rejected judge calls under the original deadline", async t => {
+  const { judge } = await import("./support/long-memory.mjs");
+  const requests = [];
+  const replies = [
+    new Response("private", { status: 429, headers: { "retry-after-ms": "1" } }),
+    new Response("private", { status: 429, headers: { "retry-after": "0" } }),
+    Response.json({ choices: [{ message: { content: "No" } }] }),
+  ];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push(init);
+    return replies.shift();
+  });
+  const retries = {};
+  const verdict = await judge({ url: "https://example.invalid" }, "original answer", retries);
+  assert.deepEqual(verdict, { correct: false });
+  assert.equal(requests.length, 3);
+  assert.deepEqual(retries, { http_429: 2 });
+  for (const request of requests) {
+    assert.equal(request.signal, requests[0].signal);
+    assert.equal(request.body, requests[0].body);
+  }
+});
+
+test("LongMemEval respects judge retry limits, provider opt-out and abort", async t => {
+  const { judge } = await import("./support/long-memory.mjs");
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => controller.signal);
+  let calls, headers;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return new Response("private", { status: 429, headers });
+  });
+  const run = () => judge({ url: "https://example.invalid" }, "original answer");
+  for (const [value, expected] of [
+    [{ "retry-after": "0" }, 3],
+    [{ "x-should-retry": "false", "retry-after": "0" }, 1],
+    [{ "retry-after": "120" }, 1],
+    [{ "retry-after-ms": "-1" }, 1],
+    [{ "retry-after-ms": "21000" }, 1],
+  ]) {
+    headers = value;
+    calls = 0;
+    assert.deepEqual(await run(), { error: "http_429" });
+    assert.equal(calls, expected);
+  }
+  calls = 0;
+  headers = {};
+  const pending = run();
+  setImmediate(() => controller.abort());
+  assert.deepEqual(await pending, { error: "timeout" });
+  assert.equal(calls, 1);
+});
+
 test("LongMemEval distinguishes timeouts and run failures without exposing provider messages", async t => {
   const { runFailure, judge } = await import("./support/long-memory.mjs");
-  assert.equal(runFailure({ state: "failed", error: "private token" }), "failed");
+  const failed = { state: "failed", error: "execution_failed" };
+  for (const reason of ["model_http_429", "model_http_5xx", "model_transport", "output_truncated", "model_context_overflow"]) {
+    assert.equal(runFailure({ ...failed, lastModelFailure: reason }), reason);
+  }
+  assert.equal(runFailure({ ...failed, lastModelFailure: "model_http_429 private" }), "failed");
+  assert.equal(runFailure({ state: "failed", error: "private token", lastModelFailure: "model_http_429" }), "failed");
+  assert.equal(runFailure({ state: "interrupted", error: "worker_timeout" }), "worker_timeout");
+  assert.equal(runFailure({ state: "interrupted", error: "worker_timeout private" }), "failed");
+  assert.equal(runFailure({ state: "failed", error: "agent_context_unfit" }), "agent_context_unfit");
   assert.equal(runFailure({ state: "failed", error: "model_http_524" }), "model_http_524");
   assert.equal(runFailure({ state: "succeeded", output: " " }), "empty");
   assert.equal(runFailure({ state: "succeeded", output: "Answer" }), undefined);
