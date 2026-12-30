@@ -269,6 +269,17 @@ showed only scores. Check the [same-commit evidence](../../tests/support/ci-evid
 with `python tests/support/ci-evidence.test.py`. Keep incomplete usage
 and unmatched settings separate from measured cost regressions.
 
+## Keep LongMemEval failures attributable
+
+The [December 28](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52354668264)
+and [December 29](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52582321591)
+reports grouped four and one execution errors respectively under `failed`.
+The first also lost a verdict to HTTP 429. Check the SDK's last model
+failure against the [provider fixtures](../../tests/usage.test.mjs) and
+exercise the [judge retry limits](../../tests/memory-cases.test.mjs) with
+`node --test tests/{memory-cases,usage}.test.mjs`. Preserve the original
+answer and deadline, count extra judge calls and keep the zero-error gate.
+
 ## Failed model calls in GAIA
 
 Local HTTP 401 and 402 responses produced usage records but left users with
@@ -534,14 +545,3 @@ approving anything. Exercise both [pending actions](../../tests/memory.test.mjs)
 with `node --test tests/memory.test.mjs`. For [live RA-33](../../tests/live/deepseek.test.mjs),
 run `node --test --test-name-pattern="DeepSeek captures a grounded" tests/live/deepseek.test.mjs`
 with the default tools and retain first-attempt results.
-
-## Keep LongMemEval failures attributable
-
-The [December 28](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52354668264)
-and [December 29](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52582321591)
-reports grouped four and one execution errors respectively under `failed`.
-The first also lost a verdict to HTTP 429. Check the SDK's last model
-failure against the [provider fixtures](../../tests/usage.test.mjs) and
-exercise the [judge retry limits](../../tests/memory-cases.test.mjs) with
-`node --test tests/{memory-cases,usage}.test.mjs`. Preserve the original
-answer and deadline, count extra judge calls and keep the zero-error gate.
