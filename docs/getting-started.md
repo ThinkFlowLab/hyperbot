@@ -1,6 +1,6 @@
 # Getting started
 
-For a pinned prebuilt Linux x64 server and standalone client packages, follow the [release install guide](releases/v0.0.4.md).
+For a pinned prebuilt Linux x64 server and standalone client packages, follow the [release install guide](releases/v0.0.5.md).
 
 ## Full local app
 

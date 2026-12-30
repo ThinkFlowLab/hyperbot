@@ -145,7 +145,7 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     const toolsAvailable = harnessId !== undefined || enabledTools.every(tool => tools.has(tool) || workspaceSettings(tools).some(t => t.name === tool));
     if (key !== undefined) {
       const accepted = store.createBotOnce(name, instructions, principal, avatar ?? null, enabledTools, key, toolsAvailable,
-        personalCapture, harnessId, harnessAvailable, !!allowed && requestedTools === undefined);
+        personalCapture, harnessId, harnessAvailable, requestedTools === undefined);
       if (accepted === "conflict") return issue(reply, 409, "idempotency_conflict");
       if (accepted === "local_harness_unavailable") return issue(reply, 409, accepted);
       if (accepted === "invalid_bot_tools") return issue(reply, 400, accepted);

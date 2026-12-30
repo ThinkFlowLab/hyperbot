@@ -1,5 +1,13 @@
 # Hyperbot changelog
 
+## [v0.0.5](docs/releases/v0.0.5.md)
+
+- Local harness Bots and built-in Bots can take turns in the same room and invite one another by name.
+- Chat can search message history, reopen earlier files and display Codex images alongside their captions.
+- Group owners can rename rooms and manage memory capture. Private chats can queue follow-ups or steer active work.
+- The benchmark dashboard includes execution and repository editing results alongside GAIA.
+- SQLite upgrades from schema 92 to 99. Back up the database and storage before upgrading.
+
 ## [v0.0.4](docs/releases/v0.0.4.md)
 
 - Chat can delete Bots and disband group chats, and can re-approve an expired write-tool approval.
