@@ -12,6 +12,7 @@ import { agentServices, KeywordMemories, RecentTurns } from "../packages/core/di
 import { activatePlugins } from "../packages/runtime/dist/index.js";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
+import { waitForMemoryTurn } from "./support/memory-acceptance.mjs";
 import { testDirectory, spawnWorker, start } from "./support/process.mjs";
 
 test("opt-in memory capture survives restart and only saves grounded private Bot preferences", { timeout: 25_000 }, async (t) => {
@@ -962,4 +963,48 @@ test("native private capture uses the selected evidence in a fresh chat and stop
   await client.deleteMemory(bot.id, notes[0].id, notes[0].version);
   assert.equal(await fresh(bot.id, request), "No preference");
   assert.deepEqual(lookups, [[], [preference], []]);
+});
+
+test("unattended memory checks surface pending interactions without answering them", async (t) => {
+  const store = new Store(":memory:");
+  const token = "memory-interaction-test-owner";
+  const api = createApi({
+    store, token, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(), logger: false,
+    runtime: {
+      async resume() { assert.fail("Unattended checks must not resume a pending action"); },
+      async execute({ runId, input }) {
+        const parameters = input === "ask_user"
+          ? { question: "Private question?" }
+          : { name: "Private name", instructions: "Private instructions" };
+        return { protocol: 1, runId, continuation: "pending",
+          tools: [{ name: input, callId: "call", interruptId: "interrupt", parameters }] };
+      },
+    },
+  });
+  t.after(() => api.close());
+  const client = new HyperbotClient(await api.listen({ host: "127.0.0.1", port: 0 }), token);
+  const bot = await client.createBot("Guide", "Help the owner.", { enabledTools: ["ask_user"] });
+  for (const [stage, tool] of [["source", "ask_user"], ["recall", "propose_bot"]]) {
+    const conversation = await client.createConversation(bot.id);
+    const run = await client.sendMessage(conversation.id, tool, randomUUID());
+    await assert.rejects(waitForMemoryTurn(client, run.id, stage, 5000), {
+      message: `Memory ${stage} blocked in waiting_user (${tool})`,
+    });
+    assert.equal((await client.getRun(run.id)).state, "waiting_user");
+    const [action] = await client.listActions(run.id);
+    assert.equal(action.status, "pending");
+    assert.equal(action.toolName, tool);
+  }
+});
+
+test("memory checks distinguish a slow model from a request for user input", async () => {
+  const client = {
+    async waitForRun(id, onEvent, signal) {
+      onEvent({ type: "run.state_changed", state: "running" });
+      await sleep(1000, undefined, { signal });
+    },
+  };
+  await assert.rejects(waitForMemoryTurn(client, "run", "recall", 10), {
+    message: "Memory recall timed out after 10 ms (state=running)",
+  });
 });

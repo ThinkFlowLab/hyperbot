@@ -27,6 +27,7 @@ import { platformServices } from "../../packages/core/dist/index.js";
 import { openHyperbot } from "../../packages/platform/dist/index.js";
 import { runtimeStorageFixture } from "../support/runtime-storage.mjs";
 import { forwardDeepSeek, deepSeekSettings } from "../support/live-dependencies.mjs";
+import { waitForMemoryTurn } from "../support/memory-acceptance.mjs";
 import { writePerformanceReport } from "../support/performance.mjs";
 import { spawnApi, spawnWorker, start, stop } from "../support/process.mjs";
 
@@ -302,25 +303,34 @@ test("DeepSeek captures a grounded Bot preference and recalls it in a new conver
   const original = await client.createConversation(bot.id);
   const uniqueLabel = `LARCH-${randomInt(100000, 999999)}`;
   const preference = `I always prefer the title ${uniqueLabel} for my setup instructions.`;
+  const sourceStart = performance.now();
   const source = await client.sendMessage(original.id, preference, randomUUID());
-  assert.equal((await client.waitForRun(source.id, undefined, AbortSignal.timeout(50_000))).state, "succeeded");
-  const signal = AbortSignal.timeout(45_000);
+  await waitForMemoryTurn(client, source.id, "source", 50_000);
+  const replied = performance.now();
+  const captureTimeoutMs = 45_000;
+  const signal = AbortSignal.timeout(captureTimeoutMs);
   let captured;
   while (!captured) {
     captured = (await client.listMemories(bot.id)).find(({ text }) => text === preference);
     if (!captured) {
       try { await sleep(250, undefined, { signal }); }
-      catch { assert.fail(`Bot preference was not saved. Model usage: ${JSON.stringify(await client.runUsage(source.id))}`); }
+      catch {
+        const usage = await client.runUsage(source.id).catch(() => undefined);
+        const calls = usage?.buckets.find(b => b.key === "memory_capture")?.measuredCalls;
+        assert.fail(`Memory capture timed out after ${captureTimeoutMs} ms (measured calls=${calls ?? "unknown"})`);
+      }
     }
   }
+  const saved = performance.now();
   assert.equal(captured.createdFrom.runId, source.id);
   assert.equal(captured.visibility, "private");
   const usage = await client.runUsage(source.id);
   assert(usage.buckets.find(({ key }) => key === "memory_capture")?.measuredCalls > 0);
   const next = await client.createConversation(bot.id);
+  const requested = performance.now();
   const query = await client.sendMessage(next.id, "What title do I prefer for my setup instructions? Return only the title.", randomUUID());
-  const result = await client.waitForRun(query.id, undefined, AbortSignal.timeout(45_000));
-  assert.equal(result.state, "succeeded", result.error);
+  const result = await waitForMemoryTurn(client, query.id, "recall", 45_000);
+  t.diagnostic(`Memory source ${Math.round(replied - sourceStart)} ms, capture observed after ${Math.round(saved - replied)} ms, recall ${Math.round(performance.now() - requested)} ms`);
   const runContext = await client.runContext(query.id);
   assert.equal(runContext.model.id, model);
   assert.deepEqual(runContext.memoryRecall, { strategy: { id: "agent-core-bm25", version: "1" }, selectedCount: 1 });

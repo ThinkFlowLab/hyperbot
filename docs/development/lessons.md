@@ -520,3 +520,17 @@ private markers in model inputs and delivered replies.
 Run the [live regression](../../apps/chat/test/bot-basics-live.browser.mjs)
 with the trusted provider configured and
 `HYPERBOT_GAIA_MODEL_MODE=live HYPERBOT_BASICS_CASE=^HX-63$ node --test apps/chat/test/bot-basics-live.browser.mjs`.
+
+## Distinguish an unanswered question from a slow memory write
+
+RA-33 timed out on [attempt one](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52730662822/attempts/1)
+and [attempt two](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52730662822/attempts/2).
+Those reports did not record the phase. Live replays reproduced a source
+turn waiting for clarification or a Bot proposal before capture could begin.
+A standalone preference needs no new assignment. Keep interactive tools
+available for real requests. In unattended tests, fail on `waiting_user`
+and report the stage and action type without logging private inputs or
+approving anything. Exercise both [pending actions](../../tests/memory.test.mjs)
+with `node --test tests/memory.test.mjs`. For [live RA-33](../../tests/live/deepseek.test.mjs),
+run `node --test --test-name-pattern="DeepSeek captures a grounded" tests/live/deepseek.test.mjs`
+with the default tools and retain first-attempt results.

@@ -706,6 +706,40 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prompt(inputArtifacts=[attachment], quotedMessage=quote), prompt())
         self.assertEqual(prompt(nativeWindowTokens=4096)[0], static)
 
+    def test_standalone_preference_respects_scope_and_checkpoint_compatibility(self):
+        from types import SimpleNamespace
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        rule = "When the user simply states a preference"
+        for name in ("ask_user", "propose_bot"):
+            request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Je préfère les unités métriques.",
+                memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+                tools=[dict(name=name, version="1", effect="user_input", description=name, parameters={})])
+            current, _ = runtime.agent_inputs(request)
+            self.assertIn(rule, current)
+            self.assertNotIn(rule, runtime.agent_inputs(request, native_group=True)[0])
+            denied = request.model_copy(update={"runHooks": SimpleNamespace(deniedTools=[name])})
+            self.assertNotIn(rule, runtime.agent_inputs(denied)[0])
+            previous = runtime.agent_inputs(request, prior_preferences=True)[0]
+            self.assertNotIn(rule, previous)
+            old = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+            self.assertEqual(old.system_prompt, previous)
+            # Routing belongs to the model. The same tools and policy remain available for real work.
+            changed = request.model_copy(update={"input": "Create a new Bot to review my drafts."})
+            self.assertEqual(current, runtime.agent_inputs(changed)[0])
+
+    def test_preference_guidance_shrinks_with_automatic_tool_discovery(self):
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Hello", memories=[], history=[],
+            bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name=name, version="1", effect="read", description=name, parameters={})
+                   for name in ("ask_user", "search_sessions", "list_files", "read_file", "get_utc_time")])
+        normal, _ = worker.JiuwenRuntime.agent_inputs(request)
+        small = request.model_copy(update={"nativeWindowTokens": 4096})
+        compact, _ = worker.JiuwenRuntime.agent_inputs(small)
+        self.assertIn("Acknowledge standalone preferences without tools.", compact)
+        self.assertLess(len(compact), len(normal))
+        self.assertNotIn("Acknowledge standalone preferences", normal)
+
     def test_private_send_without_an_active_amendment_requires_replacement_consent(self):
         from types import SimpleNamespace
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Update the proposal",
