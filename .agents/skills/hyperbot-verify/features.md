@@ -17,7 +17,7 @@ from the [quickstart](../../../docs/quickstart.md).
 | Chat permissions | `node --test apps/chat/test/private-settings.test.mjs` | Cancel and confirm targeted revocation of tool and location grants. |
 | Private follow-ups | `node --test --test-name-pattern="Chat separates steering" apps/chat/test/chat.test.mjs` | Check persisted send mode, explicit overrides, length fallback and group behavior. |
 | Composer actions | `HYPERBOT_BROWSER_CASE=97- node --test apps/chat/test/scenarios.test.mjs` | Check upload, handoff eligibility, keyboard navigation, dismissal and focus at 320px. |
-| Conversation search | `node --test tests/{memory-history-search,chat-archive-api,sqlite-baseline}.test.mjs` and Chat case 71 | Check long EN and CJK histories, app isolation, archives and deep links. |
+| Conversation search | `node --test tests/{memory-history-search,chat-archive-api,sqlite-baseline}.test.mjs` and Chat case 71 | Check newest-first FTS streaming, sparse and common request/reply matches, alternate-query overflow, long EN and CJK histories, app isolation, archives and deep links. |
 | Chat history anchor | `HYPERBOT_BROWSER_CASE=82- node --test apps/chat/test/scenarios.test.mjs` | Force a late initial scroll, verify a stable visible anchor before paging and check 4px drift across delayed images and streaming. |
 | Sidebar actions | `HYPERBOT_BROWSER_CASE=92- node --test apps/chat/test/scenarios.test.mjs` | Check pointer, keyboard focus, read state, conversation IDs and routes for Bots and groups. |
 | Static asset recovery | `node --test apps/chat/test/asset-fallback.test.mjs` | Check truncated or mismatched variants, concurrent cold requests and same-size file replacement. |

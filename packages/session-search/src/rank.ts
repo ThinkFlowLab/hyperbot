@@ -1,4 +1,4 @@
-import { historyPage, parseAsOf } from "./history-page.js";
+import { historyCandidateLimit, historyPage, parseAsOf } from "./history-page.js";
 import type { AgentCoreRuntime } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence/ports";
 
@@ -40,6 +40,9 @@ export async function search(searchTurns: Search, runtime: AgentCoreRuntime | un
     for (const q of [phrase, ...alternates].filter((s): s is string => !!s)) {
       for (const t of searchTurns(run, { ...baseFilter, query: q, candidates: expanded || undefined })) {
         if (!pool.has(t.id)) pool.set(t.id, t);
+        // Keep one overflow item for pagination guidance. Later queries cannot
+        // change the first candidates, but still participate in ranking below.
+        if (pool.size > historyCandidateLimit) return [...pool.values()];
       }
     }
     return [...pool.values()];

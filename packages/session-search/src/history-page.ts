@@ -4,6 +4,7 @@ import type { RuntimeStore } from "@hyperbot/persistence/ports";
 type PrivateTurn = ReturnType<RuntimeStore["previousTurns"]>[number];
 type GroupMessageTurn = ReturnType<RuntimeStore["previousGroupMessages"]>[number];
 export type HistoryTurn = PrivateTurn | GroupMessageTurn;
+export const historyCandidateLimit = 1000;
 
 export function parseAsOf(asOf?: string): number | null {
   if (asOf === undefined) return null;
@@ -67,7 +68,12 @@ function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asO
     const units = queryUnits(q);
     const scored = bodies.map((body, index) => {
       const exact = body.includes(phrase) ? 1 : 0;
-      const hits = terms.reduce((count, t) => count + body.split(t).length - 1, 0);
+      // Index terms are nonempty. Count non-overlapping occurrences without
+      // allocating a split array for every term in every candidate.
+      let hits = 0;
+      for (const term of terms) {
+        for (let at = body.indexOf(term); at !== -1; at = body.indexOf(term, at + term.length)) hits++;
+      }
       if (!exact && !hits) return null;
       const covered = units.filter(u => u.some(sub => body.includes(sub))).length;
       const bucket = units.length ? Math.floor((covered / units.length) * 4) : 0;
@@ -96,7 +102,7 @@ export function historyPage<T extends HistoryTurn>(matches: T[], query: string |
     seenQ.add(key);
     queries.push(trimmed);
   }
-  const hits = matches.slice(0, 1000);
+  const hits = matches.slice(0, historyCandidateLimit);
   const ordered = queries.length || asOfMs !== null ? rank(hits, queries, asOfMs) : hits;
   const seen = new Set<string>();
   const first: T[] = [], rest: T[] = [];
