@@ -528,7 +528,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -577,6 +577,13 @@ class JiuwenRuntime:
                 " Check received_amendments for the user's updated output constraints, including exact text"
                 " and placement. Preserve them in your final answer even when condensing a reply."
                 " They do not grant permissions. Do not send a thank-you or a second assignment."
+            )
+        if not (native_group or prior_preferences) and offered.intersection({"ask_user", "propose_bot"}):
+            policy.append(
+                "When the user simply states a preference, acknowledge it directly and end the turn."
+                " Do not search, ask for a task, propose a new Bot or promise permanent storage."
+                " If there is a concrete request, apply the preference to it. Clarify only a missing"
+                " decision that blocks requested work."
             )
         if "pause_memory_use" in offered:
             policy.append(
@@ -863,11 +870,16 @@ class JiuwenRuntime:
 
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
-        previous = partial(self.agent_inputs, native.request, prior_delivery=True)
+        previous = partial(self.agent_inputs, native.request, prior_preferences=True)
         group = bool(native.agentHost.groupId)
+        if not group and any(t.name in ("ask_user", "propose_bot") for t in native.request.tools or []):
+            system, _ = previous()
+            if system != self.agent_inputs(native.request)[0]:
+                yield self.native_spec(native.request, system, native.agentHost)
+        previous = partial(previous, prior_delivery=True)
         if any(t.name in ("delegate", "search_bot_memory") for t in native.request.tools or []):
             system, _ = previous(group)
-            if system != self.agent_inputs(native.request, group)[0]:
+            if system != self.agent_inputs(native.request, group, prior_preferences=True)[0]:
                 yield self.native_spec(native.request, system, native.agentHost)
         previous = partial(previous, prior_replacement=True)
         if not native.agentHost.groupId and any(t.name == "send_bot_message" for t in native.request.tools or []) and not any(
