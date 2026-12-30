@@ -1134,6 +1134,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await room_choice(snapshot, model, object(), "One"))
             system, query = invoke.call_args.args[0]
             self.assertNotIn("accepts_offer", system["content"])
+            self.assertIn("publish the draft and delegate", system["content"])
             data = json.loads(query["content"])
             self.assertEqual(data["history"][-1]["text"], "Should I send it?")
             self.assertEqual(data["new_message"]["text"], "ok")

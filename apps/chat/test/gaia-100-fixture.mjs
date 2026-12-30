@@ -107,6 +107,10 @@ function replyToModel(body, reviewerId) {
   const system = messages.find(({ role }) => role === "system")?.content ?? "";
   const answer = content => ({ role: "assistant", content });
   if (system.startsWith("Write a brief opening line")) return answer("");
+  if (system.startsWith("Choose the audience")) {
+    // The writer must publish its contribution before calling delegate.
+    return answer(JSON.stringify({ intent: "draft then review", audience: "ONE", names: [], confidence: "high" }));
+  }
   if (messages.some(({ content }) => typeof content === "string" && content.includes('"decision":"ignore|respond|intervene"'))) {
     return answer(JSON.stringify({ decision: "respond", effort: "quick", reason: "User requested a contribution" }));
   }
