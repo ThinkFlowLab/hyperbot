@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { request, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { harnessPreview, type Activity } from "./harness-stream.js";
+import { harnessPreview, nativeTurnDeadline, type Activity } from "./harness-stream.js";
 import { HarnessFailure, type HarnessFile, type HarnessSession } from "./harness-types.js";
 
 const failure = () => new HarnessFailure("local_harness_failed");
@@ -118,9 +118,9 @@ export class OpenCodeServers {
 
   async run(cli: string, env: NodeJS.ProcessEnv, directory: string, session: HarnessSession, prompt: string, files: HarnessFile[],
             signal: AbortSignal, check: () => void, emit?: (delta: string) => void, activity?: Activity) {
-    const deadline = AbortSignal.timeout(120_000);
+    const deadline = nativeTurnDeadline(activity);
     const cancel = new AbortController();
-    const abort = AbortSignal.any([signal, deadline, cancel.signal, this.closing.signal]);
+    const abort = AbortSignal.any([signal, deadline.signal, cancel.signal, this.closing.signal]);
     const preview = harnessPreview(text => {
       try { check(); emit?.(text); } catch (error) { cancel.abort(error); }
     });
@@ -145,12 +145,14 @@ export class OpenCodeServers {
         if (abort.aborted) return;
         if (type === "session.status" && p.status?.type === "retry") activity?.("retrying");
         if (type === "message.part.updated" && p.part?.type === "reasoning" && messages.has(p.part.messageID))
-          activity?.("thinking");
+          deadline.activity("thinking");
         if (type === "message.updated" && p.info?.role === "assistant") messages.add(p.info.id);
         if (type === "message.part.updated" && p.part?.type === "text" && !p.part.synthetic && !p.part.ignored &&
             messages.has(p.part.messageID)) text.add(p.part.id);
-        if (type === "message.part.delta" && p.field === "text" && messages.has(p.messageID) && text.has(p.partID))
+        if (type === "message.part.delta" && p.field === "text" && messages.has(p.messageID) && text.has(p.partID)) {
+          if (typeof p.delta === "string" && p.delta) deadline.progress();
           preview.add(p.delta);
+        }
       }).catch(() => cancel.abort(failure()));
       check();
       const parts: object[] = [{ type: "text", text: prompt }];
@@ -174,9 +176,9 @@ export class OpenCodeServers {
       return output;
     } catch (error) {
       await server?.stop();
-      if (deadline.aborted) throw new HarnessFailure("local_harness_timeout");
+      if (deadline.signal.aborted && abort.reason === deadline.signal.reason) throw abort.reason;
       if (cancel.signal.aborted) throw cancel.signal.reason;
       throw error;
-    } finally { preview.end(false); cancel.abort(); }
+    } finally { deadline.close(); preview.end(false); cancel.abort(); }
   }
 }

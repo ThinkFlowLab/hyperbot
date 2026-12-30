@@ -1565,7 +1565,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_execution_routes_do_not_accumulate_model_pools(self):
         from types import SimpleNamespace
         from worker_protocol import HostModelConnection
-        from persistent import matches_previous_transport
+        from persistent import matches_previous_transport, previous_timeout_spec
         from model_budget import helper_model
 
         runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
@@ -1575,6 +1575,13 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         grant = SimpleNamespace(modelConnection=route, url="http://127.0.0.1:1234/internal/v1/agent-state", token="test")
         fixed = runtime.native_spec(request, "system", grant)
         config = fixed.model.model_client_config
+        self.assertEqual(config.timeout, 1800)
+        self.assertEqual(config.stream_first_chunk_timeout, 1800)
+        self.assertIsNone(config.stream_idle_timeout)
+        prior = config.model_copy(update={"timeout": 360.0, "stream_first_chunk_timeout": 300.0})
+        old = fixed.model_copy(update={"model": fixed.model.model_copy(update={"model_client_config": prior})})
+        self.assertEqual(previous_timeout_spec(fixed).fingerprint(), old.fingerprint())
+        self.assertNotEqual(previous_timeout_spec(runtime.native_spec(request, "changed", grant)).fingerprint(), old.fingerprint())
         self.assertTrue(config.use_shared_llm_http_client)
         grant.modelConnection = route.model_copy(update={"executionScoped": True})
         scoped = runtime.native_spec(request, "system", grant)
