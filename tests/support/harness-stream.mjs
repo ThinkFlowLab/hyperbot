@@ -76,6 +76,28 @@ async function fixture() {
       if (method !== "turn/start") continue;
       assert.equal(params.threadId, threadId);
       event({ id, result: { turn: { id: turnId } } });
+      const prompt = JSON.parse(params.input.at(-1).text.split("\n").at(-1));
+      if (prompt.input.startsWith("draw")) {
+        const image = fs.readFileSync(process.env.HOME + "/sample.png");
+        const item = { type: "imageGeneration", status: "completed", id: "ig_1", result: image.toString("base64") };
+        notify("item/completed", { item });
+        if (prompt.input === "draw pair") {
+          notify("item/completed", { turnId: "past", item: { ...item, id: "past" } });
+          notify("item/completed", { threadId: "other", item: { ...item, id: "other" } });
+          notify("item/completed", { item: { ...item, id: "bad", status: "failed" } });
+          const folder = process.env.CODEX_HOME + "/generated_images/" + threadId;
+          fs.mkdirSync(folder, { recursive: true });
+          const savedPath = folder + "/ig_2.png";
+          fs.writeFileSync(savedPath, image);
+          notify("item/completed", { item: { ...item, id: "ig_2", result: undefined, fileId: "file-2", savedPath } });
+        }
+        if (prompt.input === "draw invalid")
+          notify("item/completed", { item: { ...item, id: "bad-path", result: undefined, savedPath: process.env.HOME + "/sample.png" } });
+        if (prompt.input === "draw only") {
+          notify("turn/completed", { turn: { id: turnId, status: "completed", items: [item] } });
+          continue;
+        }
+      }
       notify("item/started", { item: { type: "agentMessage", id: itemId } });
       notify("item/started", { turnId: "another", item: { type: "commandExecution" } });
       for (let i = 0; i < 50; i++) notify("item/reasoning/textDelta", { delta: "hidden" });

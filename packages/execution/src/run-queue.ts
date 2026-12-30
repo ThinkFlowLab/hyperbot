@@ -394,6 +394,7 @@ export class Queue {
         if (!this.store.saveRunContext(run, snapshot)) throw new Error("Execution authorization or lease was removed");
         this.store.beginRunDispatch(run);
         enterExecution();
+        const generated: NonNullable<ToolResult["artifact"]>[] = [];
         let reply: string;
         const verify = () => { checkContext(); checkTools(); };
         try {
@@ -411,12 +412,13 @@ export class Queue {
             activity("writing");
             replacePreview = phase === "replace";
             target.onOutput?.(delta);
-          }, tools, activity);
+          }, tools, activity, image => generated.push(image));
           checkTools();
         } finally { this.offered.delete(run.id); }
         signal.throwIfAborted();
         checkContext();
         const result = harnessOutput(reply);
+        result.files.push(...generated);
         if (result.files.length) activity("files");
         const attachments = result.files.map(file => this.saveArtifact(run, randomUUID(), file));
         this.store.finish(run.id, "succeeded", result.output, null, { harness: binding?.commit(), attachments });

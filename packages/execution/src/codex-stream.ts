@@ -1,3 +1,4 @@
+import { codexImages } from "./codex-images.js";
 import type { Activity } from "./harness-stream.js";
 
 // Codex exec --json only reports completed messages. The bundled app-server
@@ -5,6 +6,7 @@ import type { Activity } from "./harness-stream.js";
 export function codexStream(cwd: string, prompt: string, images: string[], persistent: boolean,
                             resume: string | undefined, emit: (delta: string) => void, servers: object = {},
                             activity?: Activity, next?: () => void) {
+  const generated = codexImages();
   let threadId: string | undefined, turnId: string | undefined, itemId: string | undefined;
   let answer = "", complete = false, awaiting = 1;
   let write: (line: string) => void;
@@ -52,10 +54,14 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
       } else if (threadId && turnId && params?.threadId === threadId) {
         if (method === "turn/completed" && params.turn?.id === turnId) {
           if (params.turn.status !== "completed") throw new Error();
+          for (const item of params.turn.items ?? []) {
+            if (item?.type === "imageGeneration") generated.add(item);
+          }
           complete = true;
           finish();
         } else if (params.turnId === turnId) {
           const item = params.item;
+          if (method === "item/completed" && item?.type === "imageGeneration") generated.add(item);
           if (method === "item/started") {
             if (item?.type === "reasoning") activity?.("thinking");
             if (item?.type === "plan") activity?.("planning");
@@ -77,7 +83,9 @@ export function codexStream(cwd: string, prompt: string, images: string[], persi
       }
     },
     result() {
-      if (complete && typeof answer === "string" && answer.trim()) return { output: answer.trim(), sessionId: threadId };
+      if (complete && typeof answer === "string" && (answer.trim() || generated.count)) {
+        return { output: answer.trim() || "Image attached.", sessionId: threadId, generated };
+      }
     },
   };
 }
