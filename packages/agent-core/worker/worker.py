@@ -1196,6 +1196,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 page = self.await_worker(read_webpage(request.url, request.extended), WEBPAGE_TIMEOUT + 1)
                 response = WebpageReadReply(protocol=1, runId=request.runId, **page)
             elif isinstance(request, AttachmentReadRequest):
+                # The parsed request owns the Base64 payload. Do not retain the
+                # wire copy while a large attachment waits for a parser slot.
+                del raw
                 from attachment_parser import AUDIO_FORMATS, AUDIO_PROCESS_TIMEOUT, read_attachment
                 timeout = AUDIO_PROCESS_TIMEOUT + 10 if request.format in AUDIO_FORMATS else 18
                 read = read_attachment(request, complete_pdf=self.headers.get("x-hyperbot-complete-pdf") == "1")
