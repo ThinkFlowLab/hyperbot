@@ -306,7 +306,7 @@ test("group members see the local reply while only the requester can expand its 
 test("Codex image is visible in Chat, survives reload and downloads intact", { timeout: 45000 }, async t => {
   const { dir, start, credential } = await harnessHost(t);
   await installStream(dir, "codex");
-  const image = rgbPng(48, 32, Buffer.alloc(48 * 32 * 3, 128));
+  const image = rgbPng(800, 800, Buffer.alloc(800 * 800 * 3, 128));
   await writeFile(join(dir, "sample.png"), image);
   await writeFile(join(dir, "release"), "");
   const { address, client } = await start("codex");
@@ -327,10 +327,28 @@ test("Codex image is visible in Chat, survives reload and downloads intact", { t
   await page.locator("#send-message").click();
   const preview = page.locator('.artifact-image img[alt="image-1.png"]');
   await preview.waitFor();
-  assert.equal(await preview.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 48);
+  assert.equal(await preview.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 800);
+  const card = page.locator(".reply-image.loaded");
+  await card.waitFor();
+  const layout = await preview.evaluate(img => {
+    const message = img.closest(".message-content");
+    const bounds = img.getBoundingClientRect();
+    const text = message.querySelector(".message-text").getBoundingClientRect();
+    const toolbar = message.querySelector(".message-actions").getBoundingClientRect();
+    return { width: bounds.width, height: bounds.height, aligned: bounds.x === text.x,
+      together: bounds.top >= text.bottom && bounds.top - text.bottom <= 12 && bounds.bottom <= toolbar.top };
+  });
+  assert(layout.width > 300 && layout.width === layout.height && layout.aligned && layout.together);
+  await card.hover();
+  await card.getByRole("button", { name: "Reference image-1.png" }).click();
+  await page.locator('[data-cmd="remove-file-reference"]').click();
+  await page.setViewportSize({ width: 360, height: 740 });
   await page.reload();
   await preview.waitFor();
-  assert.equal(await preview.evaluate(async img => { await img.decode(); return img.naturalHeight; }), 32);
+  assert.equal(await preview.evaluate(async img => { await img.decode(); return img.naturalHeight; }), 800);
+  await card.waitFor();
+  assert(await preview.evaluate(img => img.width === img.height && img.getBoundingClientRect().right <= innerWidth));
+  await card.hover();
   const downloading = page.waitForEvent("download");
   await page.getByRole("link", { name: "image-1.png", exact: true }).first().click();
   assert.deepEqual(await readFile(await (await downloading).path()), image);
