@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import { spawn } from "node:child_process";
 import { privateShell } from "./isolation.js";
 import { tmpdir } from "node:os";
@@ -22,6 +23,7 @@ export interface LocalBashResult {
   exitCode: number | null;
   stdout: string;
   stderr: string;
+  truncation?: { stdout: boolean; stderr: boolean };
   mode: LocalBashMode;
   enforcement?: "full" | "partial" | "none";
   next?: string;
@@ -44,26 +46,46 @@ function resolveWorkspace(root: string): string | undefined {
   }
 }
 
-function collect(stream: NodeJS.ReadableStream, limit: number): { text: () => string; truncated: () => boolean } {
+// Keep a fixed prefix and rotate the second half only after the stream overflows.
+// Small commands keep their chunks without allocating a full capture buffer.
+function collect(stream: NodeJS.ReadableStream, limit: number) {
   const chunks: Buffer[] = [];
+  const head = Math.floor(limit / 2);
+  const capacity = limit - head;
   let bytes = 0;
-  let truncated = false;
+  let ring: Buffer | undefined;
+  let cursor = 0;
   stream.on("data", (chunk: Buffer) => {
-    if (truncated) return;
-    if (bytes + chunk.length > limit) {
-      chunks.push(chunk.subarray(0, Math.max(0, limit - bytes)));
-      bytes = limit;
-      truncated = true;
+    if (!ring) {
+      const take = Math.min(limit - bytes, chunk.length);
+      chunks.push(chunk.subarray(0, take));
+      bytes += take;
+      if (take === chunk.length) return;
+      ring = Buffer.concat(chunks);
+      chunks.length = 0;
+      chunk = chunk.subarray(take);
+    }
+    if (chunk.length >= capacity) {
+      chunk.copy(ring, head, chunk.length - capacity);
+      cursor = 0;
       return;
     }
-    chunks.push(chunk);
-    bytes += chunk.length;
+    const written = chunk.copy(ring, head + cursor);
+    if (written < chunk.length) chunk.copy(ring, head, written);
+    cursor = (cursor + chunk.length) % capacity;
   });
-  return {
-    text: () => Buffer.concat(chunks).toString("utf8"),
-    truncated: () => truncated,
+  const text = () => {
+    if (!ring) return Buffer.concat(chunks).toString("utf8");
+    const tail = Buffer.concat([ring.subarray(head + cursor), ring.subarray(head, head + cursor)]);
+    let start = 0;
+    while (start < tail.length && (tail[start]! & 0xc0) === 0x80) start++;
+    const prefix = new StringDecoder("utf8").write(ring.subarray(0, head));
+    return prefix + omittedOutput + tail.toString("utf8", start);
   };
+  return { text, truncated: () => !!ring };
 }
+
+export const omittedOutput = "\n[... output omitted ...]\n";
 
 async function spawnArgv(
   argv: readonly string[],
@@ -72,7 +94,7 @@ async function spawnArgv(
   timeoutMs: number,
   isolated: boolean,
   input?: string,
-): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+): Promise<Pick<LocalBashResult, "exitCode" | "stdout" | "stderr" | "truncation"> & { timedOut: boolean }> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   return await new Promise((resolve, reject) => {
     const child = spawn(argv[0]!, argv.slice(1), {
@@ -90,20 +112,23 @@ async function spawnArgv(
     }
     const stdout = collect(child.stdout!, maxOutput);
     const stderr = collect(child.stderr!, maxOutput);
+    const output = () => ({
+      stdout: stdout.text(), stderr: stderr.text(),
+      ...((stdout.truncated() || stderr.truncated()) && {
+        truncation: { stdout: stdout.truncated(), stderr: stderr.truncated() },
+      }),
+    });
     child.once("error", error => {
       if ((error as NodeJS.ErrnoException).name === "AbortError") {
-        resolve({ exitCode: null, stdout: stdout.text(), stderr: stderr.text(), timedOut: true });
+        resolve({ exitCode: null, ...output(), timedOut: true });
         return;
       }
       reject(error);
     });
     child.once("close", code => {
-      const textOut = stdout.text() + (stdout.truncated() ? "\n...[stdout truncated]" : "");
-      const textErr = stderr.text() + (stderr.truncated() ? "\n...[stderr truncated]" : "");
       resolve({
         exitCode: typeof code === "number" ? code : null,
-        stdout: textOut,
-        stderr: textErr,
+        ...output(),
         timedOut: deadline.aborted && !signal.aborted,
       });
     });
@@ -174,13 +199,11 @@ async function executeBash(request: LocalBashRequest, input?: string): Promise<L
       spawnArgvList = isolated ? privateShell(confined.argv, workspaceRoot, mode === "workspace-write") : confined.argv;
       enforcement = confined.enforcement;
     }
-    const result = await spawnArgv(spawnArgvList, workspaceRoot, request.signal, timeoutMs, isolated, input);
-    if (result.timedOut) {
+    const { timedOut, ...result } = await spawnArgv(spawnArgvList, workspaceRoot, request.signal, timeoutMs, isolated, input);
+    if (timedOut) {
       return {
         status: "timed_out",
-        exitCode: result.exitCode,
-        stdout: result.stdout,
-        stderr: result.stderr,
+        ...result,
         mode,
         enforcement,
         next: recovery.timed_out,
@@ -188,9 +211,7 @@ async function executeBash(request: LocalBashRequest, input?: string): Promise<L
     }
     return {
       status: "completed",
-      exitCode: result.exitCode,
-      stdout: result.stdout,
-      stderr: result.stderr,
+      ...result,
       mode,
       enforcement,
       ...(result.exitCode !== 0

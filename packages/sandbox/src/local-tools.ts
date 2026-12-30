@@ -5,7 +5,7 @@ import { maxDownloadedArtifactBytes, toolServices, type ScopedToolProvider, type
 import { imageMediaType, isSvgArtifact } from "@hyperbot/persistence/artifact-media";
 import { type HyperbotPlugin } from "@hyperbot/runtime";
 import { applyLocalPatch } from "./local-patch.js";
-import { defaultLocalWorkspace, runLocalBash, type LocalBashMode } from "./local.js";
+import { defaultLocalWorkspace, omittedOutput, runLocalBash, type LocalBashMode } from "./local.js";
 import { inspectLocalEnvironment } from "./local-environment.js";
 
 const modes = new Set<LocalBashMode>(["read-only", "workspace-write"]);
@@ -300,24 +300,35 @@ function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>> & {
   workspace?: "created" | "configured" | "resumed";
   environment?: Awaited<ReturnType<typeof inspectLocalEnvironment>>;
 }): string {
-  const { stdout, stderr, ...metadata } = result;
+  const { stdout, stderr, truncation, ...metadata } = result;
   const encode = (out: string, err: string) => JSON.stringify({
     ...metadata, ...(metadata.next && { next: metadata.next + " " + networkHint }), stdout: out, stderr: err,
     truncation: {
-      stdout: out.length < stdout.length || stdout.endsWith("\n...[stdout truncated]"),
-      stderr: err.length < stderr.length || stderr.endsWith("\n...[stderr truncated]"),
+      stdout: out !== stdout || !!truncation?.stdout,
+      stderr: err !== stderr || !!truncation?.stderr,
     },
   });
   const full = encode(stdout, stderr);
   if (Buffer.byteLength(full) <= 128_000) return full;
-  const out = Array.from(stdout);
-  const err = Array.from(stderr);
+  // Slice the original strings directly. Expanding long logs to per-character
+  // arrays and joining them on each budget probe is expensive.
+  const preview = (text: string, length: number) => {
+    if (length >= text.length) return text;
+    const half = Math.floor(length / 2);
+    const split = (index: number) => {
+      const code = text.charCodeAt(index);
+      return code >= 0xdc00 && code <= 0xdfff;
+    };
+    const end = split(half) ? half - 1 : half;
+    const start = text.length - half;
+    return text.slice(0, end) + omittedOutput + text.slice(split(start) ? start + 1 : start);
+  };
   let low = 0;
-  let high = Math.max(out.length, err.length);
+  let high = Math.max(stdout.length, stderr.length);
   let receipt = encode("", "");
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    const candidate = encode(out.slice(0, mid).join(""), err.slice(0, mid).join(""));
+    const candidate = encode(preview(stdout, mid), preview(stderr, mid));
     if (Buffer.byteLength(candidate) > 128_000) high = mid - 1;
     else {
       receipt = candidate;

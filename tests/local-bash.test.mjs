@@ -418,3 +418,39 @@ test("DSH patch blocks edit sandbox files together and reject missing context or
   assert.equal(changed.exitCode, 0, changed.stderr);
   assert.equal((await exec("test ! -e literal && cat 'folder/new file' win short")).stdout, "one\nthree\nnew\r\ndef\n");
 });
+
+test("local_bash preserves both ends of large streams through capture and JSON limits", async t => {
+  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
+  t.after(() => host.close());
+  const provider = host.collect(toolServices.scoped)[0].value;
+  const { content } = await provider.execute(provider.definitions()[0], {
+    command: `printf 'BEGIN-out'; printf 'BEGIN-err' >&2
+      for ((i=0;i<40000;i++)); do printf '🍏abc'; printf '⚠️123' >&2; done
+      printf 'END-out'; printf 'END-err' >&2; exit 7`,
+  }, { runId: "diagnostics", signal: AbortSignal.timeout(20000) });
+  const receipt = JSON.parse(content);
+  assert.equal(receipt.exitCode, 7);
+  assert.ok(Buffer.byteLength(content) <= 128000);
+  for (const key of ["out", "err"]) {
+    const text = receipt["std" + key];
+    assert.ok(text.startsWith("BEGIN-" + key));
+    assert.ok(text.endsWith("END-" + key));
+    assert.ok(text.isWellFormed() && !text.includes("�"));
+    assert.equal(receipt.truncation["std" + key], true);
+  }
+});
+
+test("command capture rotates the suffix only above the per-stream byte limit", async t => {
+  const workspaceRoot = await testDirectory(t, "hyperbot-log-limit-");
+  const body = "abcdefghij".repeat(20000);
+  const other = body + "xyz" + "0123456789".repeat(35000);
+  await writeFile(join(workspaceRoot, "a"), body);
+  await writeFile(join(workspaceRoot, "b"), other);
+  const result = await runLocalBash({
+    command: "cat a; cat b >&2", workspaceRoot, mode: "read-only", signal: AbortSignal.timeout(20000),
+  });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(result.truncation, { stdout: false, stderr: true });
+  assert.ok(result.stdout === body);
+  assert.ok(result.stderr === other.slice(0, 100000) + "\n[... output omitted ...]\n" + other.slice(-100000));
+});

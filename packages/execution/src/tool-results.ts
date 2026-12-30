@@ -41,6 +41,20 @@ function progressHint(content: string) {
   } catch { /* Plain text and truncated results have no structured hint. */ }
 }
 
+// Include terminal diagnostics on the first page without modifying the stored
+// result or its offsets. Only copy bounded text from native shell receipts.
+function shellTails(call: ToolCallRecord, content: string, limit: number) {
+  if (call.hostWait || (call.name !== "local_bash" && call.name !== "local_apply_patch")) return;
+  try {
+    const { stdout, stderr } = JSON.parse(content);
+    if (typeof stdout !== "string" || typeof stderr !== "string") return;
+    // Leave room for the page even when every character needs a JSON escape.
+    const size = Math.min(1024, Math.floor(limit / 24));
+    const tail = (text: string) => text.slice(endAt(text, Math.max(0, text.length - size))).toWellFormed();
+    return { stdout_tail: tail(stdout), stderr_tail: tail(stderr) };
+  } catch { return; }
+}
+
 function page(id: string, text: string, offset: number, limits?: ToolResultLimits, first?: { status: "partial"; noNewEvidence?: boolean }) {
   const inlineLimit = limits?.inlineLimit ?? defaultToolInlineLimit;
   const pageSize = limits?.pageSize ?? defaultPageSize;
@@ -68,8 +82,17 @@ export function toolReply(call: ToolCallRecord, canPage: boolean, limits?: ToolR
   const inlineLimit = effectiveInlineLimit(limits, Boolean(call.hostWait), call.name);
   const content = call.content ?? "The tool did not complete.";
   if (content.length <= inlineLimit) return content;
-  if (canPage && call.status === "complete") {
-    return page(call.id, content, 0, limits, { status: "partial", ...(call.effect === "read" && progressHint(content)) });
+  if (call.status === "complete") {
+    const tails = shellTails(call, content, inlineLimit);
+    if (canPage) {
+      return page(call.id, content, 0, limits, {
+        status: "partial", ...(call.effect === "read" && progressHint(content)), ...tails,
+      });
+    }
+    if (tails) {
+      const suffix = "\n[Output truncated. Final stream excerpts follow.]\n" + JSON.stringify(tails);
+      return content.slice(0, inlineLimit - suffix.length).toWellFormed() + suffix;
+    }
   }
   return `${content.slice(0, inlineLimit - 72).toWellFormed()}\n[Output exceeded the inline limit; remaining text is unavailable.]`;
 }
