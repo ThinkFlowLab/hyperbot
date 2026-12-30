@@ -432,8 +432,9 @@ previously supplied note content or access to a referenced file can also start a
 Keep private details out of Bot instructions because groups see them too.
 
 Hyperbot sends up to five relevant notes, including eligible owner preferences, to the CLI and
-its provider. In private chat, send `记住：我喜欢薄荷茶` or `remember: I prefer mint tea.` and ask
-in a new chat. Use `忘掉：我喜欢薄荷茶` or `forget: I prefer mint tea.` with the exact saved text.
+its provider. In private chat, send `remember: I prefer mint tea.` Then open a new chat
+with the same Bot and ask which tea you prefer. To remove the note, send
+`forget: I prefer mint tea.` using the exact saved text. Both shortcuts also support Chinese.
 
 Open **Settings → Memory** to view, add, edit, pin or delete notes and see revision history.
 Notes default to private. **Only group** limits a note to one group. **Private chat and all Bot
