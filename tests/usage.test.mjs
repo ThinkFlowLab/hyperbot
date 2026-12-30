@@ -356,6 +356,39 @@ test("context overflow is distinct from throttling and later turns recover", { t
   assert.ok(!JSON.stringify(upstream.requests).includes("private diagnostic"));
 });
 
+test("shared Worker model respects a provider cooldown before admitting a second Bot", { timeout: 45_000 }, async t => {
+  const busy = Promise.withResolvers();
+  const received = [];
+  const upstream = await startFakeModel(t, (body, response) => {
+    received.push(performance.now());
+    if (received.length === 1) {
+      response.writeHead(429, { "content-type": "application/json", "retry-after-ms": "1500" });
+      response.end(JSON.stringify({ error: { code: "rate_limit_exceeded", message: "Rate limit exceeded." } }));
+      busy.resolve();
+      return;
+    }
+    modelReply(response, body, { role: "assistant", content: "Ready." }, { id: randomUUID(), model: "fixture" });
+  });
+  const { client } = await launchStack(t, {
+    model: { name: "fixture", url: upstream.url }, database: ":memory:", profile: "application",
+    env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "2" } },
+  });
+  const chats = await Promise.all(["First", "Second"].map(async name =>
+    client.createConversation((await client.createBot(name, "Reply briefly.")).id)));
+  const send = async chat => {
+    const run = await client.sendMessage(chat.id, "Confirm.", randomUUID());
+    return client.waitForRun(run.id, undefined, t.signal);
+  };
+  const first = send(chats[0]);
+  await busy.promise;
+  // Allow the first response to reach the Worker, then overlap the native retry.
+  await sleep(200);
+  const runs = await Promise.all([first, send(chats[1])]);
+  assert.deepEqual(runs.map(run => run.output), ["Ready.", "Ready."]);
+  assert.equal(received.length, 3);
+  assert.ok(received[1] - received[0] >= 1450, "a second request arrived during the provider cooldown");
+});
+
 test("owner usage attributes child calls to their source and returns daily routine totals", { timeout: 45_000 }, async t => {
   const database = join(await testDirectory(t, "usage-sources-"), "usage.sqlite");
   const upstream = await startFakeModel(t, () => assert.fail("reporting must not invoke a model"));

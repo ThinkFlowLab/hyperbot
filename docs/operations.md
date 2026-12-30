@@ -164,6 +164,14 @@ await chat.listen({ host: "127.0.0.1", port: 8710 });
 
 Start with `GET /v1/health` and `GET /v1/capabilities`. Check worker readiness and configured features. Use `runSummary` for the current failure stage, run events for prior attempts, and `listResultDeliveries` for delivery problems. Structured server logs include run, bot, attempt, and execution identifiers.
 
+When a fixed Worker model receives a retryable HTTP 429 with a positive
+`Retry-After` or `retry-after-ms` of at most 60 seconds, other agent calls
+to that model on the same Worker wait before reserving a model call. A wait
+lasts at most 60 seconds and can be cancelled. The deadline stays in memory
+and does not apply to other models, host-supplied connections, or other
+Workers. Agent Core still controls retry counts and reports each actual
+attempt. A missing delay does not create a shared wait.
+
 If a note used by a paused task expires, the host can interrupt the run with
 `memory_context_unavailable` before the next model request. Review the current
 notes and start fresh work with valid context. Extending the original note's

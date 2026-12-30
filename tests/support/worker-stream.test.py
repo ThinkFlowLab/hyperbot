@@ -42,6 +42,50 @@ class WorkerStartupTests(unittest.TestCase):
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_cooldown_respects_provider_limits_and_route_isolation(self):
+        import httpx
+        from types import SimpleNamespace
+        from persistent import HostPorts
+        from unittest.mock import AsyncMock
+
+        runtime = worker.JiuwenRuntime("a", "https://example.org", "fixture")
+        shared = SimpleNamespace(modelConnection=None)
+        request = SimpleNamespace(model=None)
+        gate = runtime.model_cooldown(request, shared)
+        self.assertIs(gate, runtime.model_cooldown(SimpleNamespace(model=SimpleNamespace(id="a")), shared))
+        self.assertIsNot(gate, runtime.model_cooldown(SimpleNamespace(model=SimpleNamespace(id="b")), shared))
+        self.assertIsNone(runtime.model_cooldown(request, SimpleNamespace(modelConnection=object())))
+        other = worker.JiuwenRuntime("a", "https://example.org", "different")
+        self.assertIsNot(gate, other.model_cooldown(request, shared))
+
+        def reject(code=429, **headers):
+            req = httpx.Request("POST", "https://example.org")
+            response = httpx.Response(code, headers=headers, request=req)
+            gate.observe(httpx.HTTPStatusError("busy", request=req, response=response))
+
+        for value in ("0", "-1", "61", "NaN", "invalid"):
+            reject(**{"retry-after": value})
+        reject()
+        reject(503, **{"retry-after": "3"})
+        reject(**{"retry-after": "2", "x-should-retry": "false"})
+        self.assertEqual(gate.until, 0)
+        reject(**{"retry-after": "3"})
+        until = gate.until
+        self.assertGreater(until, asyncio.get_running_loop().time())
+        reject(**{"retry-after-ms": "100"})
+        self.assertEqual(gate.until, until)
+
+        host = HostPorts(None, "", cooldown=gate)
+        host.call = AsyncMock()
+        waiting = asyncio.create_task(host.admit(None, "cancelled"))
+        await asyncio.sleep(0)
+        self.assertFalse(waiting.done())
+        waiting.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await waiting
+        host.call.assert_not_awaited()
+        self.assertEqual(gate.until, until)
+
     async def test_stream_visibility_is_attempt_local_and_requires_complete_observation(self):
         from types import SimpleNamespace
         from persistent import CacheUsageRail
