@@ -173,7 +173,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         from reply_pacing import REPLY_PACING, ReplyPacingRail, needs_deep_reply
         for text in ("Do not look up earlier releases. Return just the label, with no explanation or formatting.",
                      "Review the record. Just reply with its name.", "Compare both. Output just one number.",
-                     "Review this. Reply with exactly the release number.", "分析这段话，只回复一个数字"):
+                     "Review this. Reply with exactly the release number.", "分析这段话，只回复一个数字",
+                     "按顺序接力，每人只发一行。", "接力完成后仅回一行。", "Review the draft. One line only."):
             request = SimpleNamespace(input=text, inputArtifacts=[], quotedMessage=None,
                                       bot=SimpleNamespace(instructions="Help."), triggerSource=None)
             self.assertTrue(needs_deep_reply(request))

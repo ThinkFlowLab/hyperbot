@@ -19,7 +19,7 @@ _ACTION = re.compile(
 _CODE = re.compile(r"```|https?://|[\w-]+\.(?:py|tsx?|jsx?|sql|pdf|docx|xlsx)\b", re.I)
 _NO_OPENING = re.compile(
     r"\b(?:(?:only|exactly|just)\s+(?:return|output|reply)|(?:return|output|reply)\s+(?:with\s+)?(?:only|exactly|just)|"
-    r"no preamble|no commentary)\b|只(?:输出|回复|返回|给)|仅(?:输出|回复|返回|给)|"
+    r"no preamble|no commentary|one line only|only one line)\b|(?:只|仅)(?:输出|回复|返回|给|[发回]一行)|"
     r"无需(?:开场|解释)|不要(?:开场|解释|前言)", re.I,
 )
 
