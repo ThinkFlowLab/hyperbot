@@ -364,6 +364,7 @@ class CacheUsageRail(DeepAgentRail):
         self.request, self.spec, _, grant, resumed = context.extras[HOST_HISTORY]
         self.group = context.ports.group_chat if grant.groupId and not resumed else None
         self.observe = not (resumed or grant.modelConnection or grant.groupId)
+        self.replanned = False
 
     async def before_invoke(self, _ctx):
         if self.group:
@@ -374,6 +375,13 @@ class CacheUsageRail(DeepAgentRail):
             self.prefix = None
 
     async def before_model_call(self, ctx):
+        if ctx.extra.pop("hyperbot_tool_recovery", False):
+            await ctx.context.add_messages(UserMessage(
+                content="Hyperbot recovery: the last tool batch reached the output limit before dispatch. "
+                        "None of that batch ran. Follow the latest instructions using smaller complete calls. "
+                        "For long files, use incremental writes when supported and verify the assembled file. "
+                        "Respect all original constraints and approvals.",
+                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "hyperbot_tool_recovery"}))
         # Pinned Agent Core marks reasoning as visible. PersistentAgent only
         # publishes content. Observe flags, never retain either chunk payload.
         ctx.extra["_hyperbot_stream"] = {"chunks": 0, "reasoning": False, "visible": False}
@@ -402,13 +410,31 @@ class CacheUsageRail(DeepAgentRail):
 
             response = ctx.inputs.response
             content = getattr(response, "content", None)
-            if getattr(response, "finish_reason", None) == "length":
-                # Preserve token accounting and stop before dispatching incomplete arguments.
+            if getattr(response, "finish_reason", None) in ("length", "max_tokens"):
                 self.host.usage_details[call]["reason"] = "output_truncated"
-                self.control.mark_fatal(RuntimeError("output_truncated"))
+                if not self.replan_truncated_tools(ctx, response):
+                    self.control.mark_fatal(RuntimeError("output_truncated"))
             elif isinstance(content, str) and not content.strip() and not getattr(response, "tool_calls", None):
                 # Match Agent Core's empty-turn condition. It owns retry and termination.
                 self.host.usage_details[call]["reason"] = "empty_response"
+
+    def replan_truncated_tools(self, ctx, response):
+        # A hosted gateway may replace incomplete arguments with a valid ticket.
+        # Discard the whole batch before the interrupt rail can publish a wait.
+        # Never finish partial JSON or guess which calls were complete.
+        if (not getattr(response, "tool_calls", None) or self.request.toolCatalog is None
+                or self.replanned or ctx.extra.get("_finalizing_max_iterations")
+                or response.content or ctx.extra.get("_hyperbot_stream", {}).get("visible")):
+            return False
+        self.replanned = True
+        response.tool_calls = []
+        response.reasoning_content = None
+        response.finish_reason = "null"
+        response.content = "The incomplete tool batch was discarded."
+        ctx.extra["hyperbot_tool_recovery"] = True
+        # The native loop rechecks steering, iteration limits and budget admission.
+        ctx.request_model_continue()
+        return True
 
     async def on_model_exception(self, ctx):
         # Leave retry classification, limits and admission to the native rails.

@@ -61,6 +61,7 @@ MAX_PACKED_RECEIPTS = 1024
 MAX_PACKED_BYTES = 8192
 STEP_STREAM = "application/x-ndjson"
 STREAM_HEARTBEAT_SECONDS = 10
+DEFAULT_STEP_WAIT_SECONDS = 15
 control_timeout_setting = os.environ.get("HYPERBOT_WORKER_CONTROL_TIMEOUT_SECONDS", "0")
 if not re.fullmatch(r"[0-9]+", control_timeout_setting) or int(control_timeout_setting) > 3600:
     raise ValueError("Invalid worker control timeout")
@@ -338,7 +339,8 @@ class JiuwenRuntime:
         receipt = self.lookup_receipt(execution_id)
         return receipt if receipt and receipt.run_id == run_id else None
 
-    async def begin_step(self, request: RunRequest, handler, execution_id: str | None, fingerprint: bytes, streaming: bool):
+    async def begin_step(self, request: RunRequest, handler, execution_id: str | None, fingerprint: bytes, streaming: bool,
+                         *, deadline: float | None = None):
         await self.prune()
         run_id = request.runId
         cancelled = self.cancelled_executions.get(execution_id) if execution_id else None
@@ -357,6 +359,10 @@ class JiuwenRuntime:
             raise WorkerBusy()
         if execution_id and len(self.receipts) >= MAX_LIVE_RECEIPTS:
             raise WorkerBusy()
+        # A stalled event loop may schedule this coroutine before it processes
+        # the HTTP thread's cancellation. Never start new work after admission expired.
+        if deadline is not None and monotonic() >= deadline:
+            raise TimeoutError()
         output = StepOutput()
         control = PersistentControl()
         task = asyncio.create_task(handler(request, output if streaming else None, control))
@@ -529,7 +535,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -804,6 +810,22 @@ class JiuwenRuntime:
                            " Disclose meaningful gaps. Keep drafts private unless the user requests attribution.")
         if context:
             sections.append("## Current Turn\n" + "\n".join(context))
+        # A hosted gateway can expand a ticket dispatcher into individual tools
+        # only at the model boundary. The Worker cannot rewrite those commands.
+        if not prior_host_commands and request.toolCatalog and any(
+            t.name in offered and (t.name == "bash" or (
+                isinstance(fields := t.parameters.get("properties"), dict) and {"ticket", "tool"} <= fields.keys()
+            )) for t in request.tools
+        ):
+            sections.append(
+                "## Hosted tools\n"
+                "For long files prefer incremental writes when supported. Verify the complete file before delivery.\n"
+                "If using bash, search only the task workspace. Split slow operations into small steps."
+                " For scripts, conversions or other slow commands, put a timeout INSIDE the command string"
+                " even when the tool has a timeout parameter. With a 45s limit, for example,"
+                " use `timeout -k 2s 30s COMMAND` if available. Keep termination and cleanup well below the host deadline."
+                " Check partial outputs after a timeout. Never replay an unconfirmed command."
+            )
         if request.protectedInstructions is not None:
             sections.append("Instructions supplied by the trusted host for this run:\n" + request.protectedInstructions)
         system = "\n\n".join(sections)
@@ -873,16 +895,21 @@ class JiuwenRuntime:
 
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
-        previous = partial(self.agent_inputs, native.request, prior_preferences=True)
         group = bool(native.agentHost.groupId)
+        previous = partial(self.agent_inputs, native.request, prior_host_commands=True)
+        if native.request.toolCatalog:
+            system, _ = previous(group)
+            if system != self.agent_inputs(native.request, group)[0]:
+                yield self.native_spec(native.request, system, native.agentHost)
+        previous = partial(previous, prior_preferences=True)
         if not group and any(t.name in ("ask_user", "propose_bot") for t in native.request.tools or []):
             system, _ = previous()
-            if system != self.agent_inputs(native.request)[0]:
+            if system != previous(prior_preferences=False)[0]:
                 yield self.native_spec(native.request, system, native.agentHost)
         previous = partial(previous, prior_delivery=True)
         if any(t.name in ("delegate", "search_bot_memory") for t in native.request.tools or []):
             system, _ = previous(group)
-            if system != self.agent_inputs(native.request, group, prior_preferences=True)[0]:
+            if system != previous(group, prior_delivery=False)[0]:
                 yield self.native_spec(native.request, system, native.agentHost)
         previous = partial(previous, prior_replacement=True)
         if not native.agentHost.groupId and any(t.name == "send_bot_message" for t in native.request.tools or []) and not any(
@@ -1129,14 +1156,15 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self.send_error_reply(400, "invalid_request")
             return
         try:
+            step_wait = CONTROL_TIMEOUT_SECONDS or DEFAULT_STEP_WAIT_SECONDS
             is_step = self.path in {"/internal/v1/execute", "/internal/v1/resume"}
             if self.path == "/internal/v1/execution-receipt":
                 if not execution_id or not worker_id:
-                    self.send_error_reply(400, "missing_execution_binding")
+                    self.send_error_reply(400, "invalid_request")
                     return
-                receipt = self.await_worker(self.runtime.execution_receipt(request.runId, execution_id), CONTROL_TIMEOUT_SECONDS or 2)
+                receipt = self.await_worker(self.runtime.execution_receipt(request.runId, execution_id), step_wait)
                 if receipt is None:
-                    self.send_error_reply(404, "receipt_unavailable")
+                    self.send_error_reply(404, "not_found")
                     return
                 self.send_stream(receipt, request.runId, execution_id, heartbeat=True)
                 return
@@ -1227,8 +1255,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 streaming = STEP_STREAM in (value.strip() for value in self.headers.get("Accept", "").split(","))
                 fingerprint = sha256(self.path.encode() + b"\0" + raw).digest()
                 mode = self.headers.get("X-Hyperbot-Stream-Mode")
-                receipt = self.await_worker(self.runtime.begin_step(request, handler, execution_id, fingerprint,
-                                                                  streaming and mode != "result"), CONTROL_TIMEOUT_SECONDS or 2)
+                admission = self.runtime.begin_step(request, handler, execution_id, fingerprint,
+                                                    streaming and mode != "result", deadline=monotonic() + step_wait)
+                receipt = self.await_worker(admission, step_wait)
                 if streaming:
                     self.send_stream(receipt, request.runId, execution_id, heartbeat=mode in {"progress", "result"})
                     return
@@ -1306,7 +1335,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         send(OutputFrame(type="output", text=text))
                     if done:
                         break
-                result = self.step_reply(run_id, self.await_worker(receipt.result(), CONTROL_TIMEOUT_SECONDS or 1), streaming=True)
+                answer = self.await_worker(receipt.result(), CONTROL_TIMEOUT_SECONDS or DEFAULT_STEP_WAIT_SECONDS)
+                result = self.step_reply(run_id, answer, streaming=True)
             except (BrokenPipeError, ConnectionResetError):
                 return
             except Exception as error:

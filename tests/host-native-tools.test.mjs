@@ -29,7 +29,16 @@ test("native host tools use the Bot grant, human approval and run artifacts with
   const ref = { id: "host", version: "1" };
   let selected, offered, readSkill;
   const dispatch = "dispatch_document";
+  const relay = "dispatch_host_tool";
+  const relayRequests = [];
   const upstream = await startFakeModel(t, (body, response) => {
+    if (selected === relay) {
+      relayRequests.push(body);
+      modelReply(response, body, { role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function",
+        function: { name: relay, arguments: JSON.stringify({ ticket: "opaque", tool: "bash" }) } }] },
+        { id: randomUUID(), model: "fixture" });
+      return;
+    }
     const tool = body.messages.findLast(m => m.role === "tool");
     const names = body.tools?.map(t => t.function.name) ?? [];
     if (!tool) offered = names;
@@ -120,4 +129,31 @@ test("native host tools use the Bot grant, human approval and run artifacts with
   await assert.rejects(invoke(), /unavailable/);
   assert.equal((await client.waitForRun(hosted.run.id, undefined, signal)).state, "succeeded");
   assert.deepEqual(await client.listArtifacts(hosted.run.id), []);
+
+  // The host may cancel after claiming a command whose outcome it cannot prove.
+  // Its gateway owns the actual command. The Worker only sees an opaque ticket.
+  selected = relay;
+  const command = { version: 1, externalId: randomUUID(), input: "Check my file", toolCatalog: ref,
+    context: { revision: "commands", history: [], windowTokens: 32000 },
+    tools: [{ name: relay, description: "Dispatch a tool.", parameters: {
+      type: "object", properties: { ticket: { type: "string" }, tool: { type: "string" } },
+      required: ["ticket", "tool"], additionalProperties: false,
+    } }] };
+  const accepted = await client.submitHostExecution(command);
+  const externalId = command.externalId;
+  let callId;
+  for await (const event of client.hostExecutionEvents(externalId, 0, AbortSignal.timeout(8000))) {
+    if (event.type === "tool.waiting") { callId = event.wait.callId; break; }
+  }
+  assert.ok(callId);
+  assert.deepEqual((await client.claimHostTool(externalId, callId, claimant)).parameters, { ticket: "opaque", tool: "bash" });
+  assert.equal((await client.cancelHostExecution(externalId, 0)).run.state, "cancelled");
+  assert.equal((await client.submitHostExecution(command)).run.id, accepted.run.id);
+  await assert.rejects(client.claimHostTool(externalId, callId, claimant), { status: 409, code: "host_tool_wait_closed" });
+  await assert.rejects(client.resolveHostTool(externalId, callId, { claimant, ok: true, content: "late" }),
+    { status: 409, code: "host_tool_wait_closed" });
+  const trail = await Array.fromAsync(client.hostExecutionEvents(externalId, 0));
+  assert.equal(trail.filter(e => e.type === "tool.waiting").length, 1);
+  assert.equal(relayRequests.length, 1);
+  assert(relayRequests[0].messages.some(m => m.role === "system" && m.content.includes("below the host deadline")));
 });

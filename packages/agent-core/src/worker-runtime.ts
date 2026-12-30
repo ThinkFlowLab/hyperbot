@@ -413,10 +413,13 @@ export class WorkerRuntime implements AgentCoreRuntime {
     const read = (response: Response, output?: ExecutionTarget["onOutput"]) => this.stepResponse(response, () => timer.refresh(), output);
     try {
       let result: unknown;
+      let response: Response | undefined;
       try {
-        result = await read(await this.send(path, request, target?.workerId, target?.executionId, !!target?.onOutput, signal), target?.onOutput);
+        response = await this.send(path, request, target?.workerId, target?.executionId, !!target?.onOutput, signal);
+        result = await read(response, target?.onOutput);
       } catch (error) {
-        if (!(error instanceof WorkerInterrupted) || error.code !== "worker_disconnected" || signal.aborted
+        // HTTP 504 can race acceptance. A timeout *frame* already reports a terminal result.
+        if (!(error instanceof WorkerInterrupted) || (error.code !== "worker_disconnected" && response?.status !== 504) || signal.aborted
             || !target?.executionId || !target.workerId) throw error;
         // Reattach only to the same worker's already accepted step. This endpoint cannot dispatch work.
         const startedMs = Date.now();
@@ -511,6 +514,8 @@ export class WorkerRuntime implements AgentCoreRuntime {
     const deadline = isStep ? undefined : AbortSignal.timeout(path === "review-memory" ? 20_000 : path === "extract-memory" ? 27_000 : path === "compact-context" ? 258_000 : path === "read-webpage" ? 24_000 : path === "download-public-file" ? 23_000 : audio ? 124_000 : path === "read-attachment" ? 21_000 : path === "load-skill" ? 7_000
         : path === "mcp-call" || path === "mcp-read-resource" ? 23_000
         : path === "mcp-discover" || path === "mcp-discover-resources" ? 13_000
+        // Allow the Worker's three-second native shutdown inside the five-second queue deadline.
+        : path === "cancel" || path === "cancel-execution" ? 4_000
         : path === "continuation" && executionId ? Math.max(8_000, controlBudgetMs() + 2_000) : 2_000);
     try {
       return await fetch(new URL(`/internal/v1/${path}`, this.baseUrl), {
