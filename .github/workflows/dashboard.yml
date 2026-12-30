@@ -56,6 +56,7 @@ jobs:
       - name: Collect public repository data and build the site
         if: github.event_name != 'pull_request'
         env:
+          HYPERBOT_TEST_CHECKOUT: ${{ github.workspace }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python dashboard-upstream/single-repo/publish.py \

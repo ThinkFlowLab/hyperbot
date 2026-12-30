@@ -498,13 +498,15 @@ index 0604f1148..8b077f354 100644
              raise GitHubError(f"artifact blob download failed: HTTP {err.code}", kind="error", url=url) from None
          except (urllib.error.URLError, TimeoutError) as err:
 diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
-index f32ecc163..85d4a03a8 100644
+index f32ecc163..45434efa2 100644
 --- a/single-repo/gsb/project.py
 +++ b/single-repo/gsb/project.py
-@@ -3,12 +3,14 @@ from __future__ import annotations
+@@ -2,13 +2,15 @@
+ from __future__ import annotations
  
  from concurrent.futures import ThreadPoolExecutor
- from datetime import datetime, timezone
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
 +import csv
 +import io
  import json
@@ -792,7 +794,7 @@ index f32ecc163..85d4a03a8 100644
                      for key in ("commands", "packages"):
                          if key in parsed:
                              entry[key] = parsed[key]
-@@ -157,6 +390,248 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
+@@ -157,6 +390,279 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None):
      return run
  
  
@@ -985,14 +987,38 @@ index f32ecc163..85d4a03a8 100644
 +        return {"runs": [], "unavailable": True}
 +
 +
++# Canonical reports only. The local report and Chat repeat cases in the joined reports.
++SCENARIO_REPORTS = {
++    "advanced-product-e2e-results": "Product fixtures",
++    "advanced-sdk-e2e-results": "SDK fixtures",
++    "desktop-e2e-results": "Linux desktop",
++    "advanced-desktop-e2e-results": "Linux desktop",
++    "bot-basics-live-results": "Live Bot",
++    "gaia-100-browser-results": "Live browser",
++}
++
++
++def scenario_results(blob):
++    """Keep only stable identifiers, case names and outcomes, never traces."""
++    try:
++        report = parse_report_zip(blob) or {}
++    except (ValueError, OSError, RuntimeError, zipfile.BadZipFile):
++        return []
++    rows = []
++    for case in report.get("cases", []):
++        if match := re.match(r"^(HX-\d{2}|HB-\d{3})\b\s*(.*)", case["name"]):
++            rows.append({"id": match[1], "title": match[2], "status": case["status"]})
++    return rows
++
++
 +def collect_longmemeval_bench(gh, cfg, workflow, branch):
 +    return _scheduled_bench(gh, cfg, workflow, branch, {
 +        LONGMEMEVAL_ARTIFACT: (None, parse_longmemeval_zip),
 +        MEMORY_RESULTS_ARTIFACT: ("synthetic_memory", parse_memory_results_zip),
-+    })
++    }, scenarios_since=(datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat())
 +
 +
-+def _scheduled_bench(gh, cfg, workflow, branch, parsers):
++def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None):
 +    workflow = quote(workflow, safe="")
 +    base = f"/repos/{cfg.repo}/actions/workflows/{workflow}"
 +    raw_runs = gh.get(f"{base}/runs", {"branch": branch, "event": "schedule", "per_page": 12}).get("workflow_runs", [])
@@ -1015,7 +1041,10 @@ index f32ecc163..85d4a03a8 100644
 +            return entry
 +        for artifact in artifacts:
 +            name = artifact.get("name")
-+            if name not in parsers:
++            scenario = scenarios_since and (run["created_at"] or "")[:10] >= scenarios_since and name in SCENARIO_REPORTS
++            if name not in parsers and not scenario:
++                continue
++            if (artifact.get("workflow_run") or {}).get("head_sha") not in (None, sha):
 +                continue
 +            if artifact.get("expired") or artifact.get("size_in_bytes", 0) > cfg.artifact_max_bytes:
 +                continue
@@ -1024,6 +1053,10 @@ index f32ecc163..85d4a03a8 100644
 +            try:
 +                blob = gh.download_artifact(cfg.repo, artifact["id"], max_bytes=cfg.artifact_max_bytes)
 +            except (GitHubError, ValueError):
++                continue
++            if scenario:
++                for case in scenario_results(blob):
++                    entry.setdefault("scenarios", []).append(dict(case, environment=SCENARIO_REPORTS[name]))
 +                continue
 +            field, parse = parsers[name]
 +            if parsed := parse(blob):
@@ -1041,7 +1074,7 @@ index f32ecc163..85d4a03a8 100644
  def build_project(gh, repo, settings=None):
      if not REPO_RE.fullmatch(repo):
          raise ValueError("expected owner/repository")
-@@ -182,9 +657,9 @@ def build_project(gh, repo, settings=None):
+@@ -182,9 +688,9 @@ def build_project(gh, repo, settings=None):
                  notes = value.pop("notes", [])
                  doc[section] = value
                  if notes:
@@ -1053,7 +1086,7 @@ index f32ecc163..85d4a03a8 100644
      rules = settings.get("workflows", {})
      tagged = TaggedStore()
      try:
-@@ -208,7 +683,7 @@ def build_project(gh, repo, settings=None):
+@@ -208,7 +714,7 @@ def build_project(gh, repo, settings=None):
          doc["quality"]["status"] = "available"
      except GitHubError:
          doc["quality"]["status"] = "unavailable"
@@ -1062,7 +1095,7 @@ index f32ecc163..85d4a03a8 100644
      try:
          branch = quote(meta["default_branch"], safe="")
          branch_meta = gh.get(f"/repos/{repo}/branches/{branch}")
-@@ -233,10 +708,20 @@ def build_project(gh, repo, settings=None):
+@@ -233,10 +739,20 @@ def build_project(gh, repo, settings=None):
                                      "published_at": release.get("published_at"), "url": release["html_url"], "sha": sha,
                                      "validation_run_ids": [r["id"] for r in matched]})
      except GitHubError:
@@ -1086,10 +1119,26 @@ index f32ecc163..85d4a03a8 100644
      if ci is not None:
          runs = doc["quality"]["runs"]
 diff --git a/single-repo/gsb/public_sections.py b/single-repo/gsb/public_sections.py
-index 85f5e13a6..9cc232c9d 100644
+index 85f5e13a6..ace5018cf 100644
 --- a/single-repo/gsb/public_sections.py
 +++ b/single-repo/gsb/public_sections.py
-@@ -23,10 +23,10 @@ def envelope(fn):
+@@ -2,13 +2,14 @@
+ from concurrent.futures import ThreadPoolExecutor
+ from collections import defaultdict
+ import json
++import os
+ import re
+ from datetime import datetime, timedelta, timezone
+
+ from .board import BoardStore
+ from .collectors import collect_ci, _coverage_probe, _tree_paths, OPS_BLOCKS
+ from .github import GitHubError
+-from .testparse import summarize_tree, package_of
++from .testparse import summarize_tree, package_of, link_test_files
+ from .real_e2e_definitions import definition as real_e2e_definition
+
+
+@@ -23,10 +24,10 @@ def envelope(fn):
      try:
          result = fn()
          notes = result.pop('notes', [])
@@ -1102,7 +1151,7 @@ index 85f5e13a6..9cc232c9d 100644
  
  
  def public_ops(ctx):
-@@ -165,6 +165,29 @@ def latest_score_report(runs):
+@@ -165,11 +166,36 @@ def latest_score_report(runs):
      return None
  
  
@@ -1132,7 +1181,14 @@ index 85f5e13a6..9cc232c9d 100644
  def public_tests(ctx, runs, owns=None, coverage_eligible=None):
      """Test evidence of ``runs``; filter coverage by branch and run policy."""
      notes = []
-@@ -200,7 +223,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+     paths, source = _tree_paths(ctx, notes)
+     tree = summarize_tree(paths) if paths else None
++    if tree and (checkout := os.environ.get("HYPERBOT_TEST_CHECKOUT")):
++        link_test_files(tree, checkout)
+     scripts = {}
+     try:
+         pkg = ctx.gh.get_text_file(ctx.repo, 'package.json', ctx.default_branch)
+@@ -200,7 +226,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
                          entry['failed'] += case['status'] == 'failed'
              by_file = defaultdict(lambda: {'specs': 0, 'passed': 0, 'failed': 0, 'skipped': 0, 'flaky': 0, 'timedOut': 0, 'duration_ms': None})
              for case in report.get('cases', []):
@@ -1141,7 +1197,7 @@ index 85f5e13a6..9cc232c9d 100644
                  row['specs'] += 1
                  row[case['status']] += 1
              executed.append({'artifact': report['name'], 'layer': 'ut' if report['layer'] == 'unit' else report['layer'],
-@@ -213,7 +236,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+@@ -213,7 +239,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
                                          'stats': {'expected': (counts or {}).get('passed'), 'unexpected': (counts or {}).get('failed'), 'flaky': (counts or {}).get('flaky')},
                                          'projects': sorted({c['project'] for c in report.get('cases', []) if c.get('project')}),
                                          **{k: report[k] for k in ('commands', 'packages') if k in report}},
@@ -1150,7 +1206,7 @@ index 85f5e13a6..9cc232c9d 100644
      try:
          store = ctx.coverage_store
          paginate = getattr(ctx.gh, 'paginate', None)
-@@ -243,7 +266,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+@@ -243,7 +269,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
      coverage = _coverage_probe(ctx, coverage_artifacts, paths, {}, notes) if hasattr(ctx.gh, 'get') else {
          'source': None,
          'value': None,
@@ -1159,7 +1215,7 @@ index 85f5e13a6..9cc232c9d 100644
      }
      # Preserve the generic run-level fallback for repositories that expose
      # coverage through an existing test artifact rather than our summary
-@@ -256,12 +279,13 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+@@ -256,12 +282,13 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
              coverage_source = f"Actions run {run['id']} / attempt {run['attempt']} · {run['sha'][:12]}"
              coverage.update(source=coverage_source, value=values[0])
              coverage.setdefault('attempts', []).insert(0, {
@@ -1174,7 +1230,7 @@ index 85f5e13a6..9cc232c9d 100644
              'score_history': score_history(runs), 'score_report': latest_score_report(runs), 'coverage': coverage}
  
  
-@@ -269,7 +293,7 @@ def extend_project(doc, ctx):
+@@ -269,7 +296,7 @@ def extend_project(doc, ctx):
      meta = ctx.repo_meta
      repo = {key: meta.get(key) for key in ('description', 'default_branch', 'language', 'pushed_at')}
      repo.update(stars=meta.get('stargazers_count'), forks=meta.get('forks_count'), license=(meta.get('license') or {}).get('spdx_id'))
@@ -1311,8 +1367,104 @@ index 5b44e00f9..6b0426f56 100644
  
      dimensions = []
      for group in order:
+diff --git a/single-repo/gsb/testparse.py b/single-repo/gsb/testparse.py
+index 85c63483a..40857f7cd 100644
+--- a/single-repo/gsb/testparse.py
++++ b/single-repo/gsb/testparse.py
+@@ -17,10 +17,11 @@ import json
+ import re
+ import zipfile
+ from collections import defaultdict
++from pathlib import Path
+ from xml.etree import ElementTree
+
+ # Bump when parser output changes so cached artifact parses are redone.
+-PARSER_VERSION = 5
++PARSER_VERSION = 6
+
+ # ---------------------------------------------------------------------- tree
+ TEST_FILE_RE = re.compile(
+@@ -333,6 +334,52 @@ def parse_junit_xml(text: str) -> dict | None:
+ COVERAGE_FILE_RE = re.compile(r"(coverage-summary\.json|coverage-final\.json|lcov\.info|coverage\.xml|cobertura.*\.xml|clover\.xml|\.coverage\.json)$", re.I)
+
+
++def link_test_files(tree, checkout):
++    """Link explicit workspace references in tracked suites, never run their code."""
++    root = Path(checkout).resolve()
++    links = defaultdict(set)
++    for test in tree["files"]:
++        path = test["path"]
++        if not re.search(r"\.(?:test|spec|browser|e2e)\.(?:[cm]?[jt]s|py)$", path):
++            continue
++        file = (root / path).resolve()
++        if not file.is_relative_to(root) or not file.is_file():
++            continue
++        links[test["package"]].add(path)
++        text = file.read_text(encoding="utf-8", errors="replace")
++        if re.search(r"^from hyperbot(?:\.| import )", text, re.M):
++            links["packages/python-sdk"].add(path)
++        # The team fixture builds both entry points from a list of plugin names.
++        if path == "apps/chat/test/group-team.test.mjs" and '"group-team"' in text:
++            links["packages/group-team"].add(path)
++        # Workspace imports, compiled dist paths, Worker and desktop entry points.
++        if file.suffix == ".py":
++            references = re.findall(r"""(?:parents\[\d+\]|ROOT)\s*/\s*["'](apps|packages)["']\s*/\s*["']([\w-]+)["']""", text)
++        else:
++            references = re.findall(
++                r"""(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\(\s*|\bnew URL\(\s*)["'](?:\.\./)+(apps|packages)/([\w-]+)(?=/|["'])""", text)
++            references += [("packages", name) for name in re.findall(
++                r"""(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\(\s*)["']@hyperbot/([\w-]+)(?=/|["'])""", text)]
++        for group, name in references:
++            links[group + "/" + name].add(path)
++    for row in tree["inventory"]:
++        files = sorted(links[row["package"]])
++        row.update(linked_tests=files, tested=bool(files))
++
++
++def lcov_metrics(text):
++    metrics = {}
++    for label, found_key, hit_key in (
++        ("lines", "LF", "LH"), ("branches", "BRF", "BRH"), ("functions", "FNF", "FNH"),
++    ):
++        found = sum(int(x) for x in re.findall(rf"^{found_key}:(\d+)", text, re.M))
++        hit = sum(int(x) for x in re.findall(rf"^{hit_key}:(\d+)", text, re.M))
++        metrics[f"{label}_pct"] = round(hit * 100 / found, 2) if found else None
++        metrics[f"{label}_found"] = found
++        metrics[f"{label}_hit"] = hit
++    return metrics
++
++
+ def parse_coverage_file(name: str, data: bytes) -> dict | None:
+     """Best-effort coverage percentages from common formats."""
+     lower = name.lower()
+@@ -345,18 +392,13 @@ def parse_coverage_file(name: str, data: bytes) -> dict | None:
+                     "branches_pct": total.get("branches", {}).get("pct"), "functions_pct": total.get("functions", {}).get("pct")}
+         if lower.endswith("lcov.info"):
+             text = data.decode("utf-8", "replace")
+-            metrics = {}
+-            for label, found_key, hit_key in (
+-                ("lines", "LF", "LH"),
+-                ("branches", "BRF", "BRH"),
+-                ("functions", "FNF", "FNH"),
+-            ):
+-                found = sum(int(x) for x in re.findall(rf"^{found_key}:(\d+)", text, re.M))
+-                hit = sum(int(x) for x in re.findall(rf"^{hit_key}:(\d+)", text, re.M))
+-                metrics[f"{label}_pct"] = round(hit * 100 / found, 2) if found else None
+-                metrics[f"{label}_found"] = found
+-                metrics[f"{label}_hit"] = hit
+-            return {"format": "lcov", **metrics}
++            groups = defaultdict(list)
++            for record in text.split("end_of_record"):
++                source = re.search(r"^SF:(.+)$", record, re.M)
++                if source and (match := re.search(r"(?:^|/)((?:packages|apps)/[\w-]+)/", source[1].replace("\\", "/"))):
++                    groups[match[1]].append(record)
++            return {"format": "lcov", **lcov_metrics(text),
++                    "by_package": {key: lcov_metrics("\n".join(records)) for key, records in groups.items()}}
+         if lower.endswith(".xml"):
+             root = ElementTree.fromstring(data)
+             if root.tag == "coverage" and root.get("line-rate") is not None:
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index 87eda8570..7be6b9193 100644
+index 87eda8570..0666a9681 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
 @@ -1,12 +1,12 @@
@@ -4060,7 +4212,7 @@ index 87eda8570..7be6b9193 100644
        ${newestBanner}
        <div class="card ue2e-hero-card">${controls}</div>
        ${kpiHtml}
-@@ -2392,22 +3125,52 @@
+@@ -2392,22 +3125,96 @@
    }
    // --- End UI E2E Full ---
  
@@ -4068,6 +4220,8 @@ index 87eda8570..7be6b9193 100644
 +    const labels = {
 +      'chat-e2e-results': 'Chat Browser E2E',
 +      'task-e2e-results': 'Task Browser E2E',
++      'advanced-sdk-e2e-results': 'Advanced SDK E2E',
++      'desktop-e2e-results': 'Linux desktop E2E',
 +      'advanced-product-e2e-results': 'Advanced product E2E',
 +      'advanced-desktop-e2e-results': 'Advanced Linux desktop E2E',
 +      'gaia-100-browser-results': 'GAIA-inspired Browser tests',
@@ -4093,6 +4247,41 @@ index 87eda8570..7be6b9193 100644
 +    return card(title, table(`test-history-${layer}`, columns, rows, { limit: 30, emptyText: 'No readable test reports' }), { sub });
 +  }
 +
++  function nightlyScenarios(snap) {
++    const runs = snap.sections?.bench?.data?.longmemeval?.runs || [];
++    const today = Date.parse(snap.generated_at);
++    if (!Number.isFinite(today)) return '';
++    const days = Array.from({ length: 7 }, (_, i) => new Date(today - (6 - i) * 86400000).toISOString().slice(0, 10));
++    const cases = new Map();
++    for (const run of [...runs].sort((a, b) => a.id - b.id)) {
++      const day = run.created_at?.slice(0, 10);
++      if (!days.includes(day)) continue;
++      for (const c of run.scenarios || []) {
++        if (!cases.has(c.id)) cases.set(c.id, { id: c.id, history: {} });
++        const row = cases.get(c.id);
++        row.title = c.title;
++        row.environment = c.environment;
++        row.history[day] = { status: c.status, url: run.url };
++      }
++    }
++    const rows = [...cases.values()];
++    for (const row of rows) {
++      const executed = Object.values(row.history).filter(p => p.status !== 'skipped');
++      row.total = executed.length;
++      row.passed = executed.filter(p => ['passed', 'flaky'].includes(p.status)).length;
++      row.rate = row.total ? row.passed * 100 / row.total : null;
++    }
++    const cell = p => p ? link(p.url, badge({ passed: '✓', failed: '✗', skipped: 'Skip', flaky: 'Retry' }[p.status] || '?',
++      { passed: 'good', failed: 'bad', flaky: 'warn' }[p.status])) : '—';
++    return card('Nightly scenarios · last 7 days', table('scenario-week', [
++      { key: 'id', label: 'Case' }, { key: 'environment', label: 'Environment' },
++      { key: 'title', label: 'Scenario' },
++      { key: 'rate', label: 'Pass rate', render: r => r.rate == null ? '—' : badge(pct(r.rate) + ' (' + r.passed + '/' + r.total + ')', r.rate === 100 ? 'good' : 'warn') },
++      ...days.map(day => ({ key: day, label: day.slice(5), sortable: false, render: r => cell(r.history[day]) })),
++    ], rows, { defaultSort: { key: 'rate', dir: 'asc' }, emptyText: 'No readable nightly scenario reports this week.' }),
++    { sub: 'HX and HB cases · UTC · last reported result per day. ✓ passed, ✗ failed, Retry passed on retry. Skips and missing reports (—) are excluded.' });
++  }
++
    function renderTests(sec, line) {
      const d = sec?.data;
      const isDigitalMate = String(STATE.snap?.repo || '').toLowerCase() === 'openjiuwen-ai/digitalmate';
@@ -4116,11 +4305,18 @@ index 87eda8570..7be6b9193 100644
      }
      html += uiE2eFullSection();
      if (!d) return html;
++    if (String(STATE.snap?.repo).toLowerCase() === 'thinkflowlab/hyperbot') {
++      const missing = (d.executed || []).filter(r => ['gaia-100-browser-results', 'bot-basics-live-results'].includes(r.artifact) && !r.totals);
++      for (const r of missing) html += `<div class="banner warn">Missing report for ${link(r.url, esc(r.artifact))} · run ${esc(r.run_id)}. Excluded from pass rates.</div>`;
++      html += testHistoryTable(d.test_history, 'e2e');
++      html += nightlyScenarios(STATE.snap);
++      return html;
++    }
 +    if (!isDigitalMate) html += testHistoryTable(d.test_history, 'e2e');
      const tree = d.tree;
      html += `<div id="legacy-nightly-perf">${nightlyCollectionEntry()}${performanceSection()}</div>`;
      if (STATE.e2e || !isDigitalMate) html += e2eRecordsSection();
-@@ -2420,25 +3183,25 @@
+@@ -2420,25 +3227,15 @@
        const layerSegs = Object.entries(tree.by_layer).map(([k, v]) => ({ name: LAYER_NAME[k] || k, value: v, color: LAYER_COLOR[k] || 'var(--muted)' }));
        const pkgs = tree.by_package.slice(0, 20).map((p) => ({ label: p.package, value: p.files, segments: Object.entries(p.layers).map(([k, v]) => ({ name: LAYER_NAME[k] || k, value: v, color: LAYER_COLOR[k] })) }));
        assetsHtml += `<div class="grid wide" style="margin-top:12px">
@@ -4132,8 +4328,7 @@ index 87eda8570..7be6b9193 100644
      }
  
 -    assetsHtml += sectionHead('按包的测试结构', '源文件数不含测试与 .d.ts；CI 用例只显示可映射到包的报告数量；覆盖率见 Coverage 页');
-+    assetsHtml += sectionHead('Test structure by package', 'Source file counts exclude tests and .d.ts; CI tests only show report counts that map to a package; see the Coverage tab for coverage');
-     assetsHtml += `<div class="card">${table('t-inv', [
+-    assetsHtml += `<div class="card">${table('t-inv', [
 -      { key: 'package', label: '包', render: (p) => `<code>${esc(p.package)}</code>` },
 -      { key: 'tested', label: '状态', render: (p) => (p.tested ? badge('有测试', 'good') : badge('无测试', 'bad')), sort: (p) => (p.tested ? 1 : 0) },
 -      { key: 'source_files', label: '源文件', num: true },
@@ -4141,14 +4336,7 @@ index 87eda8570..7be6b9193 100644
 -      { key: 'ratio', label: '测试/源 比', num: true, render: (p) => (p.ratio == null ? '—' : `${ratioBar(Math.min(p.ratio, 1) * 100, p.ratio >= 0.5 ? 'good' : p.ratio > 0 ? 'warn' : 'bad')}${p.ratio.toFixed(2)}`) },
 -      { key: 'ci_cases', label: 'CI 用例', num: true, render: (p) => (p.ci_cases == null ? '<span class="muted">—</span>' : `${n(p.ci_cases)}${p.ci_failed ? ` <span class="bad">(${p.ci_failed} 失败)</span>` : ''}`) },
 -      { key: 'layers', label: '层', render: (p) => Object.entries(p.layers).map(([k, v]) => `${k} ${v}`).join(' · '), sortable: false },
-+      { key: 'package', label: 'Package', render: (p) => `<code>${esc(p.package)}</code>` },
-+      { key: 'tested', label: 'Status', render: (p) => (p.tested ? badge('Has tests', 'good') : badge('No tests', 'bad')), sort: (p) => (p.tested ? 1 : 0) },
-+      { key: 'source_files', label: 'Source files', num: true },
-+      { key: 'test_files', label: 'Test files', num: true },
-+      { key: 'ratio', label: 'Test/source ratio', num: true, render: (p) => (p.ratio == null ? '—' : `${ratioBar(Math.min(p.ratio, 1) * 100, p.ratio >= 0.5 ? 'good' : p.ratio > 0 ? 'warn' : 'bad')}${p.ratio.toFixed(2)}`) },
-+      { key: 'ci_cases', label: 'CI Tests', num: true, render: (p) => (p.ci_cases == null ? '<span class="muted">—</span>' : `${n(p.ci_cases)}${p.ci_failed ? ` <span class="bad">(${p.ci_failed} Failed)</span>` : ''}`) },
-+      { key: 'layers', label: 'Layer', render: (p) => Object.entries(p.layers).map(([k, v]) => `${k} ${v}`).join(' · '), sortable: false },
-     ], d.inventory, { defaultSort: { key: 'ratio', dir: 'asc' } })}</div>`;
+-    ], d.inventory, { defaultSort: { key: 'ratio', dir: 'asc' } })}</div>`;
 -    if (Object.keys(d.test_scripts || {}).length) assetsHtml += `<div class="card" style="margin-top:12px"><h3>根 package.json 测试脚本</h3>${kv(Object.entries(d.test_scripts).map(([k, v]) => [k, `<code>${esc(v)}</code>`]))}</div>`;
 +    if (Object.keys(d.test_scripts || {}).length) assetsHtml += `<div class="card" style="margin-top:12px"><h3>Root package.json test scripts</h3>${kv(Object.entries(d.test_scripts).map(([k, v]) => [k, `<code>${esc(v)}</code>`]))}</div>`;
  
@@ -4158,7 +4346,7 @@ index 87eda8570..7be6b9193 100644
      } else {
        html += assetsHtml;
      }
-@@ -2468,14 +3231,14 @@
+@@ -2468,14 +3265,14 @@
        });
        node.files.push({ name: parts[parts.length - 1], path: entry.path, totals: entry.totals, files: groups ? files : null });
      }
@@ -4176,7 +4364,7 @@ index 87eda8570..7be6b9193 100644
      const row = (label, totals, files, path) => `<span class="cov-name"${tip(describe(path, totals))}>${label}</span>${cells(totals, files)}`;
      // Lowest line coverage first when asked; paths without lines go last, then by name.
      const lineRate = (item) => percent(item.totals?.lines) ?? Infinity;
-@@ -2484,10 +3247,10 @@
+@@ -2484,22 +3281,44 @@
        const key = `${language}:${dir.path}`, open = query || STATE.covOpen.has(key);
        return `<details class="cov-dir" data-cov-path="${esc(key)}"${open ? ' open' : ''} style="--depth:${depth}"><summary class="cov-row">${row(`<span class="cov-toggle" aria-hidden="true"></span>${esc(dir.name)}/`, dir.totals, dir.count, dir.path)}</summary>${branch(dir, depth + 1)}</details>`;
      }).join('') + node.files.slice().sort(order).map((file) => `<div class="cov-row cov-file${groups ? ' cov-group' : ''}" style="--depth:${depth}">${row(groups ? `${esc(file.name)}/` : esc(file.name), file.totals, file.files, file.path)}</div>`).join('');
@@ -4186,11 +4374,34 @@ index 87eda8570..7be6b9193 100644
    }
 -  const COVERAGE_METRIC = { lines: '行', branches: '分支', functions: '函数' };
 +  const COVERAGE_METRIC = { lines: 'Lines', branches: 'Branch', functions: 'Functions' };
++
++  function packageCoverage(d) {
++    const groups = d.coverage?.value?.by_package || {};
++    const rows = (d.inventory || []).map(row => ({ ...row, ...groups[row.package] }));
++    const metric = (key, label) => ({
++      key: key + '_pct', label, num: true, render: row => {
++        const value = row[key + '_pct'];
++        return value == null ? '—' : `<span class="${coverageTone(value)}">${pct(value)}</span> <small class="muted">${n(row[key + '_hit'])}/${n(row[key + '_found'])}</small>`;
++      },
++    });
++    return card('Coverage by package', table('t-inv', [
++      { key: 'package', label: 'Package', render: row => `<code>${esc(row.package)}</code>` },
++      { key: 'source_files', label: 'Source files', num: true },
++      { key: 'linked_tests', label: 'Linked suites', sort: row => row.linked_tests?.length,
++        render: row => row.linked_tests == null ? '—' : row.linked_tests.length
++          ? `<details><summary>${n(row.linked_tests.length)} ${row.linked_tests.length === 1 ? 'file' : 'files'}</summary>${row.linked_tests.map(path => `<code>${esc(path)}</code>`).join('<br>')}</details>`
++          : '<span class="muted">No direct link</span>' },
++      metric('lines', 'Lines'), metric('branches', 'Branches'), metric('functions', 'Functions'),
++    ], rows, { defaultSort: { key: 'lines_pct', dir: 'asc' } }),
++    { sub: 'Linked suites are colocated or reference a package directly. One suite may link to several packages. V8 measures compiled JavaScript included in LCOV. A dash means no measurement.' });
++  }
  
    function renderCoverage(sec, line) {
      const d = sec?.data;
-@@ -2496,10 +3259,10 @@
+     let html = sectionState(sec, 'Coverage');
+     if (!d) return html;
      const cov = d.coverage || {};
++    html += packageCoverage(d);
      if (!cov.source) {
        const steps = `<ul class="steps">${(cov.attempts || []).map((a) => `<li><span class="mark ${a.ok ? 'ok' : 'no'}">${a.ok ? '✓' : '✗'}</span><span><b>${esc(a.step)}</b> <span class="muted">${esc(a.detail)}</span></span></li>`).join('')}</ul>`;
 -      const repoName = STATE.snap?.repository?.name || '本仓';
@@ -4204,13 +4415,14 @@ index 87eda8570..7be6b9193 100644
          + `<div class="card" style="margin-top:12px">${steps}</div>`;
      }
      const languages = cov.languages || {};
-@@ -2510,58 +3273,58 @@
+@@ -2510,58 +3329,58 @@
          .map((row) => [Number(row.number), row.base]),
      );
      if (!Object.keys(languages).length) {
 -      const labels = { lines_pct: '行覆盖率', branches_pct: '分支覆盖率', functions_pct: '函数覆盖率', statements_pct: '语句覆盖率' };
+-      const rows = Object.entries(cov.value || {}).filter(([key, value]) => key !== 'format' && value != null)
 +      const labels = { lines_pct: 'Line coverage', branches_pct: 'Branch coverage', functions_pct: 'Function coverage', statements_pct: 'Statement coverage' };
-       const rows = Object.entries(cov.value || {}).filter(([key, value]) => key !== 'format' && value != null)
++      const rows = Object.entries(cov.value || {}).filter(([key, value]) => key !== 'format' && key !== 'by_package' && value != null)
          .map(([key, value]) => [labels[key] || key, typeof value === 'number' && key.endsWith('_pct') ? pct(value) : esc(String(value))]);
 -      return html + sectionHead('Coverage', `来源 ${esc(cov.source)}`) + `<div class="card">${kv(rows)}</div>`;
 +      return html + sectionHead('Coverage', `Source ${esc(cov.source)}`) + `<div class="card">${kv(rows)}</div>`;
@@ -4287,7 +4499,7 @@ index 87eda8570..7be6b9193 100644
          ]))}
        </div>`;
        // Without per-file totals the tree stops at the summary's groups (directories).
-@@ -2569,27 +3332,27 @@
+@@ -2569,27 +3388,27 @@
        const byFile = sources.length > 0, entries = byFile ? sources : groups;
        // One source for the whole tree: the newest result any path took its numbers from.
        const latest = (current.groups || []).reduce((a, g) => ((g.updated_at || '') > (a?.updated_at || '') ? g : a), null);
@@ -4328,7 +4540,7 @@ index 87eda8570..7be6b9193 100644
        return body;
      };
      html += renderLanguage('node', 'Node.js');
-@@ -2614,33 +3377,36 @@
+@@ -2614,33 +3433,36 @@
      for (const [name, src] of Object.entries(DIGITALMATE_TABS)) {
        const tab = document.querySelector(`[data-tab="${name}"]`);
        if (!tab) continue;
@@ -4377,7 +4589,7 @@ index 87eda8570..7be6b9193 100644
      banner.className='banner '+(message?'warn':'hidden');banner.textContent=message;
      document.querySelectorAll('#tabs a').forEach(a=>{
        const active=a.dataset.tab===STATE.tab;a.classList.toggle('active',active);
-@@ -2652,12 +3418,12 @@
+@@ -2652,12 +3474,12 @@
      const snap = STATE.snap;
      const render = (id, fn) => { const el = $(`#tab-${id}`); if (el) el.innerHTML = fn(); };
      if (!snap) {
@@ -4392,7 +4604,7 @@ index 87eda8570..7be6b9193 100644
      const keep = lanePositions();
      safe('overview', () => renderOverview(snap));
      safe('issues', () => renderIssues(snap.sections.issues));
-@@ -2665,8 +3431,11 @@
+@@ -2665,8 +3487,11 @@
      const line = currentLine(snap);
      safe('ci', () => lineBar(snap) + renderCI(lineSection(snap, 'ci'), line));
      safe('tests', () => lineBar(snap) + renderTests(lineSection(snap, 'tests'), line));
@@ -4405,7 +4617,7 @@ index 87eda8570..7be6b9193 100644
      pinLanes(keep);
      try { if (window.GSBBoard) window.GSBBoard.onSnapshot(snap); } catch (err) { console.error(err); }
      mountBoard();
-@@ -2692,7 +3461,7 @@
+@@ -2692,7 +3517,7 @@
    // ------------------------------------------------------------ data flow
    // Every request has a hard timeout and every code path ends in schedulePoll(), so a hung
    // request, a proxy that drops a response, or a render exception can never freeze the page
@@ -4414,7 +4626,7 @@ index 87eda8570..7be6b9193 100644
    const FETCH_TIMEOUT_MS = 20000;
    async function fetchJson(url, opts = {}) {
      const ctrl = new AbortController();
-@@ -2760,7 +3529,7 @@
+@@ -2760,7 +3585,7 @@
        // hourly snapshot updates.
        const bucket = Math.floor(Date.now()/6e5);
        const doc = await fetchSnapshotJson('./data/snapshot.json?m='+bucket);
@@ -4423,7 +4635,7 @@ index 87eda8570..7be6b9193 100644
        STATE.snap=doc;STATE.status={refreshing:false};
        if ((returnFocus.pending || returnFocus.e2ePending) && (doc.lines || []).some((line) => line.key === returnFocus.line)) STATE.line = returnFocus.line;
        window.GSBLocalBoard?.setSnapshot(doc);
-@@ -2779,8 +3548,8 @@
+@@ -2779,8 +3604,8 @@
        STATE.e2eErrors.clear();
      } catch (err) {
        STATE.clientError = err.name === 'AbortError'
@@ -4434,7 +4646,7 @@ index 87eda8570..7be6b9193 100644
        STATE.status = { ...(STATE.status || {}), refreshing: false };
      }
      try {
-@@ -2807,7 +3576,7 @@
+@@ -2807,7 +3632,7 @@
      const banner = $('#global-banner');
      const where = err && err.stack ? esc(err.stack.split('\n').slice(0, 3).join(' | ')) : esc(String(err));
      banner.className = 'banner error';
@@ -4443,7 +4655,7 @@ index 87eda8570..7be6b9193 100644
      console.error(err);
    }
    // ------------------------------------------------------------ events
-@@ -2900,17 +3669,17 @@
+@@ -2900,17 +3725,17 @@
        const runId = manualRunId || input?.value;
        const status = $('[data-nightly-collect-status]');
        if (!runId) {
@@ -4465,7 +4677,7 @@ index 87eda8570..7be6b9193 100644
        });
        return;
      }
-@@ -2939,7 +3708,26 @@
+@@ -2939,7 +3764,26 @@
        renderTabs();
        return;
      }
@@ -4493,7 +4705,7 @@ index 87eda8570..7be6b9193 100644
      if (th) {
        const id = th.dataset.table, key = th.dataset.key;
        const cur = STATE.sort[id];
-@@ -2990,7 +3778,13 @@
+@@ -2990,7 +3834,13 @@
      const act = ev.target.closest('[data-action="refresh"]');
      if (act) { ev.preventDefault(); refresh(); }
    });
@@ -4954,7 +5166,7 @@ index 4f801c858..de3e1605a 100644
      }).catch(() => { frame.src = report.href; });
    } else {
 diff --git a/single-repo/static/index.html b/single-repo/static/index.html
-index 2dbdc5ec3..9729794fa 100644
+index 2dbdc5ec3..b1cda7e88 100644
 --- a/single-repo/static/index.html
 +++ b/single-repo/static/index.html
 @@ -1,35 +1,35 @@
@@ -5025,7 +5237,7 @@ index 2dbdc5ec3..9729794fa 100644
  <dialog id="board-settings" class="settings"></dialog>
  <div id="tooltip" class="tooltip hidden"></div>
 -<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261203.10"></script>
-+<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261230.1"></script>
++<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261230.2"></script>
  <script src="./board.js?v=20261203.10"></script>
  <script src="./gitcode-sync.js?v=20261203.10"></script>
  </body>
