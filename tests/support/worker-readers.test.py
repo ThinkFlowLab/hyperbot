@@ -42,6 +42,7 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         slots = asyncio.Semaphore(2)
         with (patch.object(attachment_parser, "PARSERS", slots),
               patch.object(attachment_parser, "EXTRACTION_CACHE", attachment_parser.OrderedDict()),
+              patch.object(attachment_parser, "b64decode", wraps=attachment_parser.b64decode) as decode,
               patch("asyncio.create_subprocess_exec", return_value=child) as spawn):
             cancelled = asyncio.create_task(read())
             await started.wait()
@@ -58,9 +59,63 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
             # A cache hit must complete even when every parser slot is occupied.
             async with slots, slots, asyncio.timeout(1):
                 self.assertEqual((await read())["nextOffset"], 1000)
+            self.assertEqual(decode.call_count, 1)
             await read(run="second")
+            self.assertEqual(decode.call_count, 2)
             self.assertEqual(spawn.await_count, 2)
             self.assertFalse(attachment_parser._pending)
+
+    async def test_cached_pdf_pages_keep_byte_limits_and_reject_invalid_data(self):
+        from base64 import b64encode
+        child = SimpleNamespace(returncode=0, communicate=AsyncMock(
+            return_value=(json.dumps({"text": "a" * 8000}).encode(), None)))
+
+        async def read(data, offset=0):
+            request = SimpleNamespace(runId="limits", format="pdf", member=None, data=data, offset=offset)
+            return await attachment_parser.read_attachment(request)
+
+        with (patch.object(attachment_parser, "MAX_FILE", 4), patch.object(attachment_parser, "MAX_PDF", 5),
+              patch.object(attachment_parser, "EXTRACTION_CACHE", attachment_parser.OrderedDict()),
+              patch("asyncio.create_subprocess_exec", return_value=child) as spawn):
+            for raw, size in [(b"abcd", 1000), (b"abcde", 6000)]:
+                data = b64encode(raw).decode()
+                self.assertEqual((await read(data))["nextOffset"], size)
+                self.assertEqual((await read(data, 10))["nextOffset"], size + 10)
+            for data in ("YWJjZGVm", "YWJjZGVmZw==", "AA=A", "文ABC", ""):
+                self.assertEqual((await read(data))["text"], attachment_parser.UNREADABLE)
+            self.assertEqual(spawn.await_count, 2)
+            self.assertFalse(attachment_parser._pending)
+
+    async def test_disabled_audio_still_rejects_malformed_input(self):
+        with (patch.dict(os.environ, {"AUDIO_API_KEY": "", "AUDIO_TRANSCRIPTION_MODEL": ""}),
+              patch("asyncio.create_subprocess_exec") as spawn):
+            for data, message in [("AAAAA", attachment_parser.UNREADABLE), ("YWJj", attachment_parser.AUDIO_DISABLED)]:
+                request = SimpleNamespace(runId="audio", format="mp3", member=None, data=data, offset=0)
+                self.assertEqual((await attachment_parser.read_attachment(request))["text"], message)
+            spawn.assert_not_awaited()
+
+    async def test_attachment_expiry_clears_idle_data_and_cancels_evicted_timers(self):
+        cache = attachment_parser.OrderedDict()
+        child = SimpleNamespace(returncode=0, communicate=AsyncMock(
+            return_value=(json.dumps({"text": "ok"}).encode(), None)))
+
+        async def read(scope):
+            request = SimpleNamespace(runId=scope, format="pdf", member=None, data="YWJj", offset=0)
+            return await attachment_parser.read_attachment(request)
+
+        with (patch.object(attachment_parser, "MAX_CACHED_DOCUMENTS", 1),
+              patch.object(attachment_parser, "EXTRACTION_CACHE", cache),
+              patch("asyncio.create_subprocess_exec", return_value=child)):
+            await read("first")
+            expiry = next(iter(cache.values())).expiry
+            await read("second")
+            self.assertTrue(expiry.cancelled())
+            self.assertEqual(len(cache), 1)
+            with patch.object(attachment_parser, "EXTRACTION_TTL", 0):
+                await read("first")
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                self.assertFalse(cache)
 
     async def test_last_cancelled_attachment_reader_stops_child_and_releases_slot(self):
         from unittest.mock import Mock
@@ -482,8 +537,7 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(spawn.await_count, 1)
             # A busy parser must not serialize a slow batch. Hold the first
             # reply until another process finishes, without timing assertions.
-            child = pool.idle.get_nowait()
-            pool.idle.put_nowait(child)
+            child = next(iter(pool.idle))
             entered, release = asyncio.Event(), asyncio.Event()
             readline = child.stdout.readline
 
@@ -496,8 +550,7 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
                 async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
                     held = tasks.create_task(pool.parse(*args))
                     await entered.wait()
-                    pool.expiry.cancel()
-                    pool.expire_idle()
+                    pool.expire_idle(child)
                     self.assertIsNone(child.returncode)
                     batch = await asyncio.gather(pool.parse(*args), pool.parse(*args))
                     self.assertEqual(batch, [first, first])
@@ -510,14 +563,69 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(pool.close)
         args = (b"<article>Example text.</article>", "text/html", "https://example.org/", 200)
         first = await pool.parse(*args)
-        child = pool.idle.get_nowait()
-        pool.idle.put_nowait(child)
+        child = next(iter(pool.idle))
         await asyncio.wait_for(child.wait(), 10)
-        self.assertTrue(pool.idle.empty())
+        self.assertFalse(pool.idle)
         self.assertEqual(await pool.parse(*args), first)
         await pool.close()
         self.assertFalse(pool.retiring)
-        self.assertIsNone(pool.expiry)
+        self.assertFalse(pool.homes)
+
+    async def test_staggered_parser_returns_retire_only_the_idle_child(self):
+        pool = HtmlParsers(size=2, idle_seconds=0)
+        self.addAsyncCleanup(pool.close)
+        body = b"<article>Keep the hot reader and retire the other one.</article>"
+        args = (body, "text/html", "https://example.org/", 200)
+        # Deliver two replies in the same event-loop turn with different idle deadlines.
+        from unittest.mock import Mock
+
+        def parser():
+            return Mock(
+                stdin=SimpleNamespace(writelines=lambda _: None, drain=AsyncMock()),
+                stdout=SimpleNamespace(readline=AsyncMock(return_value=b'["","ok",false]')),
+                returncode=None, kill=lambda: None, wait=AsyncMock(),
+            )
+
+        cold, hot = parser(), parser()
+        stopped = asyncio.Event()
+        cold.wait.side_effect = stopped.set
+        await pool.parse_frame(cold, *args, False)
+        pool.idle_seconds = 300
+        await pool.parse_frame(hot, *args, False)
+        await asyncio.wait_for(stopped.wait(), 1)
+        cold.wait.assert_awaited_once()
+        hot.wait.assert_not_awaited()
+        self.assertIs(await pool.acquire(), hot)
+        await pool.stop(hot)
+
+    async def test_failed_html_parser_start_cleans_up(self):
+        import tempfile
+        pool = HtmlParsers(size=1)
+        self.addAsyncCleanup(pool.close)
+        with (TemporaryDirectory() as root, patch.object(tempfile, "tempdir", root),
+              patch("asyncio.create_subprocess_exec", side_effect=OSError("start failed"))):
+            with self.assertRaisesRegex(OSError, "start failed"):
+                await pool.parse(b"failed", "text/html", "https://example.org/", 200)
+            self.assertFalse(pool.homes)
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    async def test_html_parser_parent_reclaims_working_directories(self):
+        import tempfile
+        pool = HtmlParsers(size=1)
+        spawn = asyncio.create_subprocess_exec
+        with TemporaryDirectory() as root:
+            async def launch(*args, **kwargs):
+                kwargs["env"].setdefault("TMPDIR", root)
+                return await spawn(*args, **kwargs)
+
+            with patch.object(tempfile, "tempdir", root), patch("asyncio.create_subprocess_exec", launch):
+                try:
+                    args = (b"<article>Temporary working directory.</article>", "text/html", "https://example.org/", 200)
+                    await pool.parse(*args)
+                    self.assertTrue(list(Path(root).iterdir()))
+                finally:
+                    await pool.close()
+                self.assertEqual(list(Path(root).iterdir()), [])
 
     async def test_html_parsers_release_cancelled_work_and_preserve_native_text(self):
         pool = HtmlParsers(size=1)

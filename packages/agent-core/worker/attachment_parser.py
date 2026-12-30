@@ -40,23 +40,45 @@ UNREADABLE = "Unable to extract text from this document. It may be invalid, encr
 @dataclass
 class _PendingExtraction:
     task: asyncio.Task
+    byte_count: int
     readers: int = 0
+
+
+class _CachedExtraction(NamedTuple):
+    deadline: float
+    extracted: dict
+    byte_count: int
+    expiry: asyncio.TimerHandle
 
 
 _pending = {}
 
 
+def attachment_digest(encoded):
+    # Hash the exact wire payload in chunks. Cache hits and concurrent readers
+    # should not allocate a decoded file or a second full ASCII copy.
+    digest = sha256()
+    chunk = 256 * 1024
+    for start in range(0, len(encoded), chunk):
+        digest.update(encoded[start:start + chunk].encode("ascii"))
+    return digest.digest()
+
+
 async def read_attachment(request, *, complete_pdf=False):
-    try:
-        data = b64decode(request.data, validate=True)
-    except ValueError:
-        return {"text": UNREADABLE, "nextOffset": None}
-    if not 0 < len(data) <= (MAX_PDF if request.format == "pdf" else MAX_FILE):
+    limit = MAX_PDF if request.format == "pdf" else MAX_FILE
+    if not request.data or len(request.data) > 4 * ((limit + 2) // 3) or not request.data.isascii():
         return {"text": UNREADABLE, "nextOffset": None}
 
-    def page(extracted):
+    def decode():
+        try:
+            data = b64decode(request.data, validate=True)
+        except ValueError:
+            return None
+        return data if 0 < len(data) <= limit else None
+
+    def page(extracted, byte_count):
         # Cache the extraction only. Older hosts and resumed offsets keep their original pages.
-        large_pdf = request.format == "pdf" and len(data) > MAX_FILE
+        large_pdf = request.format == "pdf" and byte_count > MAX_FILE
         short_pdf = complete_pdf and request.format == "pdf" and request.offset == 0 and fits_short_pdf(extracted)
         return document_page(extracted, request.offset, PDF_PAGE_SIZE if large_pdf or short_pdf else PAGE_SIZE)
 
@@ -64,23 +86,26 @@ async def read_attachment(request, *, complete_pdf=False):
     audio = request.format in AUDIO_FORMATS
     if audio:
         if not os.environ.get("AUDIO_API_KEY") or not os.environ.get("AUDIO_TRANSCRIPTION_MODEL"):
-            return {"text": AUDIO_DISABLED, "nextOffset": None}
+            return {"text": AUDIO_DISABLED if decode() is not None else UNREADABLE, "nextOffset": None}
         env.update({name: os.environ[name] for name in
                     ("AUDIO_API_KEY", "AUDIO_BASE_URL", "AUDIO_TRANSCRIPTION_MODEL", "SSL_CERT_FILE")
                     if os.environ.get(name)})
-    key = request.runId, request.format, request.member, sha256(data).digest()
+    key = request.runId, request.format, request.member, attachment_digest(request.data)
     now = monotonic()
-    while EXTRACTION_CACHE and next(iter(EXTRACTION_CACHE.values()))[0] <= now:
-        EXTRACTION_CACHE.popitem(last=False)
+    while EXTRACTION_CACHE and next(iter(EXTRACTION_CACHE.values())).deadline <= now:
+        EXTRACTION_CACHE.popitem(last=False)[1].expiry.cancel()
     cached = EXTRACTION_CACHE.get(key)
     if cached is not None:
-        return page(cached[1])
+        return page(cached.extracted, cached.byte_count)
 
     # Scope in-flight work exactly like the cache. Pagination and cancellation
     # belong to each reader, while the isolated subprocess belongs to the run.
     pending = _pending.get(key)
     if pending is None:
-        pending = _PendingExtraction(asyncio.create_task(_extract(request, data, env, audio, key)))
+        data = decode()
+        if data is None:
+            return {"text": UNREADABLE, "nextOffset": None}
+        pending = _PendingExtraction(asyncio.create_task(_extract(request, data, env, audio, key)), len(data))
         _pending[key] = pending
     pending.readers += 1
     try:
@@ -94,7 +119,7 @@ async def read_attachment(request, *, complete_pdf=False):
                 await asyncio.gather(pending.task, return_exceptions=True)
     if extracted is None:
         return {"text": AUDIO_FAILED if audio else UNREADABLE, "nextOffset": None}
-    return page(extracted)
+    return page(extracted, pending.byte_count)
 
 
 async def _extract(request, data, env, audio, key):
@@ -110,9 +135,11 @@ async def _extract(request, data, env, audio, key):
                 output, _ = await asyncio.wait_for(child.communicate(data), timeout=AUDIO_PROCESS_TIMEOUT if audio else 14)
                 if child.returncode == 0:
                     extracted = json.loads(output)
-                    EXTRACTION_CACHE[key] = monotonic() + EXTRACTION_TTL, extracted
+                    # Drop idle previews even when no further tool call arrives.
+                    expiry = asyncio.get_running_loop().call_later(EXTRACTION_TTL, EXTRACTION_CACHE.pop, key, None)
+                    EXTRACTION_CACHE[key] = _CachedExtraction(monotonic() + EXTRACTION_TTL, extracted, len(data), expiry)
                     while len(EXTRACTION_CACHE) > MAX_CACHED_DOCUMENTS:
-                        EXTRACTION_CACHE.popitem(last=False)
+                        EXTRACTION_CACHE.popitem(last=False)[1].expiry.cancel()
                     return extracted
             except (TimeoutError, ValueError):
                 pass

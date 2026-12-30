@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 import socket
+from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urljoin, urlsplit
 
 # The bundled Worker installs its dependencies beside this module. The HTML
@@ -248,24 +249,43 @@ class HtmlParsers:
     def __init__(self, size=2, idle_seconds=300):
         self.closed = False
         self.slots = asyncio.Semaphore(size)
-        self.idle = asyncio.LifoQueue()
-        self.warmed = False
+        self.idle = {}
+        self.available = asyncio.Event()
         self.idle_seconds = idle_seconds
-        self.expiry = None
+        self.homes = {}
         self.retiring = set()
 
     async def acquire(self):
-        if not self.idle.empty():
-            return self.idle.get_nowait()
-        if self.warmed:
-            # A short page often finishes while a second interpreter would
-            # still be importing Agent Core. Never serialize a slow batch.
+        if not self.idle and self.homes:
+            # Give a busy child a brief chance to return before spawning another.
+            self.available.clear()
             try:
                 async with asyncio.timeout(0.05):
-                    return await self.idle.get()
+                    await self.available.wait()
             except TimeoutError:
                 pass
-        return None
+        if not self.idle:
+            return None
+        child, expiry = self.idle.popitem()
+        expiry.cancel()
+        return child
+
+    async def start(self):
+        # The child may be killed during a parse, skipping its own cleanup.
+        # Keep its temporary files under a directory owned by the parent.
+        home = TemporaryDirectory(prefix="hyperbot-reader-")
+        try:
+            child = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", str(Path(__file__).resolve()),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, limit=2 * 1024 * 1024,
+                env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "TMPDIR": home.name},
+            )
+        except BaseException:
+            home.cleanup()
+            raise
+        self.homes[child] = home
+        return child
 
     async def parse(self, body, content_type, url, status, extended=False):
         async with self.slots:
@@ -278,13 +298,11 @@ class HtmlParsers:
         try:
             if self.closed:
                 raise RuntimeError("HTML parsers are closed")
-            if child is None or child.returncode is not None:
-                child = await asyncio.create_subprocess_exec(
-                    sys.executable, "-I", str(Path(__file__).resolve()),
-                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL, limit=2 * 1024 * 1024,
-                    env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
-                )
+            if child is not None and child.returncode is not None:
+                await self.stop(child)
+                child = None
+            if child is None:
+                child = await self.start()
             header = json.dumps([len(body), content_type, url, status, extended]).encode() + b"\n"
             child.stdin.writelines([header, body])
             await child.stdin.drain()
@@ -293,42 +311,43 @@ class HtmlParsers:
             if child is not None:
                 await self.stop(child)
             raise
-        self.warmed = True
         if self.closed:
             await self.stop(child)
         else:
-            self.idle.put_nowait(child)
-            if self.expiry is not None:
-                self.expiry.cancel()
-            self.expiry = asyncio.get_running_loop().call_later(self.idle_seconds, self.expire_idle)
+            # Reuse the newest idle child without extending the life of its siblings.
+            self.idle[child] = asyncio.get_running_loop().call_later(self.idle_seconds, self.expire_idle, child)
+            self.available.set()
         if reply is None:
             raise ValueError("Unusable HTML source")
         return reply
 
-    def expire_idle(self):
-        # Remove idle children synchronously before yielding to a new lease.
-        # A long-running parse owns its child until it returns or is cancelled.
-        self.expiry = None
-        while not self.idle.empty():
-            self.warmed = False
-            task = asyncio.create_task(self.stop(self.idle.get_nowait()))
-            self.retiring.add(task)
-            task.add_done_callback(self.retiring.discard)
+    def expire_idle(self, child):
+        expiry = self.idle.pop(child, None)
+        if expiry is None:
+            return
+        expiry.cancel()
+        task = asyncio.create_task(self.stop(child))
+        self.retiring.add(task)
+        task.add_done_callback(self.retiring.discard)
 
-    @staticmethod
-    async def stop(child):
-        if child.returncode is None:
-            try:
-                child.kill()
-            except ProcessLookupError:
-                pass
-        await child.wait()
+    async def stop(self, child):
+        home = self.homes.pop(child, None)
+        try:
+            if child.returncode is None:
+                try:
+                    child.kill()
+                except ProcessLookupError:
+                    pass
+            await child.wait()
+        finally:
+            if home is not None:
+                home.cleanup()
 
     async def close(self):
         self.closed = True
-        if self.expiry is not None:
-            self.expiry.cancel()
-        self.expire_idle()
+        self.available.set()
+        for child in list(self.idle):
+            self.expire_idle(child)
         if self.retiring:
             await asyncio.gather(*self.retiring)
 
@@ -515,8 +534,6 @@ async def download_public_file(url):
 
 
 if __name__ == "__main__":
-    from tempfile import TemporaryDirectory
-
     # The isolated child receives no HOME and a numeric container UID may have no passwd entry.
     with TemporaryDirectory(prefix="hyperbot-parser-") as home:
         os.environ["HOME"] = home
