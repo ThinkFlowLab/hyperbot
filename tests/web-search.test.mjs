@@ -791,3 +791,52 @@ test("structured search skips long URLs after interleaving query results", async
   const data = JSON.parse((await tool.execute(["a", "b"], t.signal)).content);
   assert.deepEqual(data.untrustedSources.map(source => source.title), ["b", "a"]);
 });
+
+test("search clears completed deadlines and releases timed-out queries without provider cooperation", async t => {
+  const { searchTool } = await import("../packages/web-search/dist/search-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sessions = new ResearchSessions();
+  t.after(() => sessions.close());
+  const progress = sessions.forRun("timeout");
+  const signals = [];
+  const tool = searchTool({ id: "fixture", async search(query, limit, signal) {
+    signals.push(signal);
+    if (signals.length === 2) return new Promise(() => {});
+    return { status: "ok", sources: [] };
+  } }, 2, false);
+  const run = query => tool.execute([query], t.signal, progress).then(reply => JSON.parse(reply.content).status);
+  assert.equal(await run("fast"), "empty");
+  const pending = run("slow");
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(60_000);
+  assert.equal(signals[0].aborted, false);
+  assert.equal(signals[1].reason?.name, "TimeoutError");
+  assert.equal(await pending, "unavailable");
+  assert.equal(await run("slow"), "empty");
+  assert.equal(signals.length, 3);
+});
+
+test("cancelling a shared page wait leaves the original read usable", async t => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  t.after(() => sessions.close());
+  const progress = sessions.forRun("shared");
+  const url = "https://example.org/shared";
+  const reply = Promise.withResolvers();
+  let calls = 0;
+  const get = (input, signal) => fetchPages(() => { calls++; return reply.promise; }, progress, 1, input, signal);
+  const original = get({ url }, t.signal);
+  const stop = new AbortController();
+  const waiting = [get({ url }, stop.signal), get({ urls: [url] }, stop.signal)];
+  stop.abort();
+  const aborted = Promise.all(waiting.map(request => assert.rejects(request, { name: "AbortError" })));
+  const cancelled = await Promise.race([aborted.then(() => true), new Promise(resolve => setImmediate(() => resolve(false)))]);
+  reply.resolve({ status: "ok", title: "", text: "Result", url, truncated: false });
+  await aborted;
+  assert.equal(cancelled, true);
+  assert.equal(JSON.parse((await original).content).untrustedPage.text, "Result");
+  assert.equal(JSON.parse((await get({ url }, t.signal)).content).reused, true);
+  assert.equal(calls, 1);
+});

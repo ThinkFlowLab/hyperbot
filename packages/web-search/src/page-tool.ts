@@ -64,6 +64,8 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     const cached = progress.pages.get(key);
     // Only a new tool call may spend a retry. Share in-flight reads and all slices of one batch.
     let earlier = extendedPages.get(key) ?? (cached?.retry === "available" ? undefined : cached?.preview);
+    // A caller can stop waiting without cancelling the owner of the shared read.
+    if (earlier) earlier = withDeadline(earlier, signal);
     if (batch && earlier && !extendedPages.has(key) && (await earlier).truncated) earlier = extendedPages.get(key);
     if (!cached && progress.pages.size >= budget) {
       return { status: "retrieval_budget_exhausted", next: "Use the sources already read." };

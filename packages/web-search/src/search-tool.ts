@@ -76,7 +76,11 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
     definition: upstream.definition,
     async execute(queries: unknown, signal: AbortSignal, progress?: ResearchProgress) {
       const turn: Turn = { progress, failed: new Set(), reused: 0, omitted: 0, admitted: 0 };
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+      // Release the timer as soon as the call settles, including cache hits.
+      const timeout = new AbortController();
+      const deadline = AbortSignal.any([signal, timeout.signal]);
+      const timer = setTimeout(() => timeout.abort(new DOMException("Search timed out", "TimeoutError")), 60_000);
+      timer.unref();
       try {
         const { result, rendered } = await turns.run(turn, () => withDeadline(upstream.execute(queries, deadline), deadline));
         if (!turn.admitted && turn.omitted) return { content: JSON.stringify({ status: "retrieval_budget_exhausted",
@@ -111,6 +115,8 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
         signal.throwIfAborted();
         const status = error instanceof Error && error.message === "missing_credentials" ? "missing_credentials" : "unavailable";
         return { content: JSON.stringify({ status, untrustedSources: [] }) };
+      } finally {
+        clearTimeout(timer);
       }
     },
   };
