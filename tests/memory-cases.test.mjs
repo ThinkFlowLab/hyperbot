@@ -147,6 +147,9 @@ test("LongMemEval distinguishes timeouts and run failures without exposing provi
   }
   assert.equal(runFailure({ ...failed, lastModelFailure: "model_http_429 private" }), "failed");
   assert.equal(runFailure({ state: "failed", error: "private token", lastModelFailure: "model_http_429" }), "failed");
+  assert.equal(runFailure({ state: "interrupted", error: "worker_timeout" }), "worker_timeout");
+  assert.equal(runFailure({ state: "interrupted", error: "worker_timeout private" }), "failed");
+  assert.equal(runFailure({ state: "failed", error: "agent_context_unfit" }), "agent_context_unfit");
   assert.equal(runFailure({ state: "failed", error: "model_http_524" }), "model_http_524");
   assert.equal(runFailure({ state: "succeeded", output: " " }), "empty");
   assert.equal(runFailure({ state: "succeeded", output: "Answer" }), undefined);

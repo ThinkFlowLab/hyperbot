@@ -59,6 +59,12 @@ const failureCodes = new Set([
 
 export function runFailure(result) {
   if (result?.state === "succeeded") return result.output?.trim() ? undefined : "empty";
+  if (result?.state === "interrupted" && ["worker_timeout", "worker_disconnected"].includes(result.error)) {
+    return result.error;
+  }
+  if (result?.state === "failed" && ["agent_context_unfit", "agent_iteration_limit"].includes(result.error)) {
+    return result.error;
+  }
   // Use only the owner-visible category for the last primary call of this attempt.
   const code = result?.state === "failed" && result.error === "execution_failed"
     ? result.lastModelFailure : result?.error;
