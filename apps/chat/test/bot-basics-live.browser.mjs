@@ -296,6 +296,8 @@ add("HX-61", "durable preference and a one-time exception", {}, async env => {
   const exception = await env.client.createConversation(bot.id);
   const local = await env.finish(await env.send("For this board briefing only, use American spelling. Output the spelling of colour as a single word.", { chatId: exception.id }));
   assert.match(local.output.toLowerCase(), /\bcolor\b/);
+  await eventually(() => !env.sql("SELECT 1 FROM memory_capture_jobs WHERE run_id = ?", local.id).length);
+  assert.equal((await env.client.listMemories(bot.id)).find(entry => entry.id === captured.id)?.text, newer);
   await env.restart();
   const next = await env.client.createConversation(bot.id);
   const report = await env.finish(await env.send("For my board briefing, apply my saved spelling preference. Output only the word color in the preferred spelling.", { chatId: next.id }));
@@ -774,17 +776,21 @@ add("HX-72", "strict output and cancellation isolate a delayed reply", { browser
 
 add("HX-73", "recall and apply a buried Bot preference in a new conversation", { browser: true }, async env => {
   const marker = `LARK-${randomUUID().slice(0, 8)}`;
-  await env.finish(await env.send(`Remember: The cobalt release brief uses the signature ${marker}.`, { ui: true }));
+  const preference = `The cobalt release brief uses the signature ${marker}.`;
+  await env.finish(await env.send(`Remember: ${preference}`, { ui: true }));
+  // Explicit commands save synchronously, independently of automatic extraction.
+  assert((await env.client.listMemories(env.bot.id)).some(entry => entry.text === preference),
+    "The private Chat command must persist the signature before the archive is populated");
   for (const note of archiveNotes) await env.client.addMemory(env.bot.id, note);
 
   async function check(chatId, ui) {
     const run = await env.finish(await env.send(signatureRequest, { chatId, ui }));
-    assert.equal(run.output.trim(), marker);
     assert((await env.client.runContext(run.id)).memoryRecall.selectedCount > 0);
     const calls = env.sql("SELECT name, status, content FROM tool_calls WHERE run_id = ? AND name = 'search_bot_memory'", run.id);
     const hits = calls.filter(call => call.status === "complete").map(call => JSON.parse(call.content).matches);
     assert(hits.some(matches => matches.some(hit => hit.text.includes(marker))),
       JSON.stringify({ ui, searches: calls.length, completed: hits.length, matchCounts: hits.map(matches => matches.length) }));
+    assert.equal(run.output.trim(), marker);
   }
 
   const next = await env.client.createConversation(env.bot.id);

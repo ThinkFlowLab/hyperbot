@@ -18,11 +18,17 @@ test("HX-65 compacts each decision before the next phase at 16K", { timeout: 60_
     export default { apiVersion: 1, id: "archive-window", version: "1", plugins: [nativeWindowPlugin(16384)] };`);
   const database = join(root, "archive.sqlite");
   const name = "decision-fixture";
-  let summaries = 0;
+  let summaries = 0, throttled;
   const fixture = await startFakeModel(t, (body, response) => {
     const prompt = body.messages.map(m => m.content).join("\n");
     const helper = prompt.includes("Respond with TEXT ONLY");
-    if (helper) summaries++;
+    if (helper && ++summaries === 1) {
+      throttled = prompt;
+      response.writeHead(429, { "content-type": "application/json", "retry-after-ms": "10" });
+      response.end(JSON.stringify({ error: { message: "Busy", type: "rate_limit_error" } }));
+      return;
+    }
+    if (helper && summaries === 2) assert.equal(prompt, throttled);
     const facts = ["DEC-12", "DEC-29"].filter(id => prompt.includes(id)).join(" ");
     const content = helper ? `<summary>${facts}</summary>` : facts;
     modelReply(response, body, { role: "assistant", content }, {
@@ -53,7 +59,8 @@ test("HX-65 compacts each decision before the next phase at 16K", { timeout: 60_
     assert.equal(result.state, "succeeded", result.error);
     assert(summaries > before, id + " must trigger compaction");
     assert.equal(result.output.trim(), origins.length === 1 ? "DEC-12" : "DEC-12 DEC-29");
-    const { fragments } = await client.runContext(run.id);
+    const { fragments, fallbackFrom } = await client.runContext(run.id);
+    assert.equal(fallbackFrom, undefined);
     for (const origin of origins) assert(fragments.some(f => f.kind === "summary" && f.sourceIds.includes(origin)));
   }
 });
