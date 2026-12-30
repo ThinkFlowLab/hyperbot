@@ -300,7 +300,11 @@ add("HX-61", "durable preference and a one-time exception", {}, async env => {
   assert.equal((await env.client.listMemories(bot.id)).find(entry => entry.id === captured.id)?.text, newer);
   await env.restart();
   const next = await env.client.createConversation(bot.id);
-  const report = await env.finish(await env.send("For my board briefing, apply my saved spelling preference. Output only the word color in the preferred spelling.", { chatId: next.id }));
+  const start = env.calls.length;
+  const prompt = "For my board briefing, apply my saved spelling preference. Output only the word color in the preferred spelling.";
+  const report = await env.finish(await env.send(prompt, { chatId: next.id }));
+  const notes = submittedExecution(env.calls, start, prompt).context?.bot_notes;
+  assert(notes?.includes(newer) && !notes.includes(old), "Restarted Bot must see only the current spelling preference");
   assert.match(report.output.toLowerCase(), /\bcolour\b/);
   const memories = await env.client.listMemories(bot.id);
   assert.deepEqual(memories.map(({ id }) => id).sort(), [manual.id, captured.id].sort());

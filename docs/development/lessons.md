@@ -7,6 +7,17 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Separate preference recall from applying it
+
+In HX-61 on [December 28](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52354668264)
+and [December 29](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52582321591)
+the reply repeated the example spelling after a one-turn exception.
+Verify the [private turn guidance](../../tests/support/worker-stream.test.py)
+with `.venv/bin/python tests/support/worker-stream.test.py -k private_note_guidance`.
+With a configured model, run
+`HYPERBOT_GAIA_MODEL_MODE=live HYPERBOT_BASICS_CASE='^HX-61$' node --test apps/chat/test/bot-basics-live.browser.mjs`
+to check the stored version, the note sent after restart and the delivered spelling.
+
 ## Expose the source boundary on the first result page
 
 A long inline webpage hid its truncation flag after the text. Reading the
