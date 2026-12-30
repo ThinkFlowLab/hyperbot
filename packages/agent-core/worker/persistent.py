@@ -1,6 +1,6 @@
 """Agent Core PersistentAgent adapter for executions backed by the Hyperbot host."""
 
-from asyncio import CancelledError, to_thread
+from asyncio import CancelledError, get_running_loop, sleep, to_thread
 from base64 import b64decode, b64encode
 from contextlib import aclosing
 from dataclasses import replace
@@ -35,6 +35,7 @@ from openjiuwen.harness.persistent_agent import (
 from openjiuwen.harness.persistent_agent.schema.events import AgentEvent
 from openjiuwen.harness.persistent_agent.schema.session_record import SessionStateRecord, decode_interruption
 from openjiuwen.harness.rails.base import DeepAgentRail
+from openjiuwen.harness.rails.model_anomaly_detection_rail import _classify_transient_failure
 from openjiuwen.harness.rails.interrupt.confirm_rail import ConfirmPayload
 from openjiuwen.harness.rails.interrupt.interrupt_base import BaseInterruptRail, RejectResult
 from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig, register_rail_provider
@@ -327,6 +328,29 @@ def model_failure_reason(error):
     return fallback
 
 
+class ModelCooldown:
+    """Share only a monotonic deadline between calls on one fixed Worker model."""
+
+    def __init__(self):
+        self.until = 0.0
+
+    def observe(self, error):
+        # Use the pinned Agent Core classifier, including its Retry-After
+        # parsing and opt-outs. Do not infer a quota window from error text.
+        decision = _classify_transient_failure(error)
+        delay = decision.retry_after_seconds
+        status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else decision.status_code
+        if decision.retryable and status == 429 and delay is not None and 0 < delay <= 60:
+            self.until = max(self.until, get_running_loop().time() + delay)
+
+    async def wait(self):
+        # Bound each wait even if other in-flight calls extend the cooldown.
+        loop = get_running_loop()
+        limit = loop.time() + 60
+        while (remaining := min(self.until, limit) - loop.time()) > 0:
+            await sleep(remaining)
+
+
 class CacheUsageRail(DeepAgentRail):
     # Capture provider metadata before PersistentModelCallRail reduces it to input/output.
     priority = 100
@@ -394,7 +418,10 @@ class CacheUsageRail(DeepAgentRail):
             ctx.extra[MODEL_VISIBLE_OUTPUT_EMITTED_KEY] = False
         call = ctx.extra.get("_persistent_model_call_id")
         if call:
-            self.host.usage_details[call] = {"reason": model_failure_reason(ctx.exception)}
+            reason = model_failure_reason(ctx.exception)
+            self.host.usage_details[call] = {"reason": reason}
+            if reason == "model_http_429" and self.host.cooldown is not None:
+                self.host.cooldown.observe(ctx.exception)
 
 
 register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(context))
@@ -421,7 +448,8 @@ install_host_participation()
 
 
 class HostPorts:
-    def __init__(self, http: httpx.AsyncClient, url: str, spec=None):
+    def __init__(self, http: httpx.AsyncClient, url: str, spec=None, cooldown=None):
+        self.cooldown = cooldown
         self.http = http
         self.url = url
         self.spec = spec
@@ -463,6 +491,10 @@ class HostPorts:
         return tuple(AgentEvent.model_validate(event) for event in events)
 
     async def admit(self, execution, model_call_id):
+        # Wait before reserving a call. Cancellation, steering and the native
+        # retry budget keep their normal behavior during the wait.
+        if self.cooldown is not None:
+            await self.cooldown.wait()
         admitted = await self.call("admit", modelCallId=model_call_id)
         return BudgetAdmission(**InvocationRef.from_execution(execution).model_dump(), model_call_id=model_call_id,
                                **({"status": "admitted", "reservation_ref": model_call_id} if admitted else
@@ -788,7 +820,8 @@ async def invocation_events(events, binding):
                     await instance.agent_callback_manager.clear()
 
 
-async def run_persistent(request, spec, query, grant, progress, accepts_images, control, previous_execution_id=None, replies=None, legacy_spec=None):
+async def run_persistent(request, spec, query, grant, progress, accepts_images, control,
+                         previous_execution_id=None, replies=None, legacy_spec=None, *, cooldown=None):
     execution = ExecutionContext(
         namespace_id="hyperbot", agent_id=request.bot.id, session_id=grant.sessionId or request.runId, request_id=request.runId,
         execution_id=grant.executionId, source_ref=request.runId, principal_ref=grant.principalId,
@@ -797,7 +830,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         capability_snapshot=spec.enabled_features,
     )
     async with host_client(grant) as http:
-        host = HostPorts(http, grant.url, spec)
+        host = HostPorts(http, grant.url, spec, cooldown)
         host.auxiliary_models = grant.auxiliaryModels if not grant.modelConnection else None
         host.steerable = bool(request.steeringRevision)
         window = HostWindowStore(host, request.runId)

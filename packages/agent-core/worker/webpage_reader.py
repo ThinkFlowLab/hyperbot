@@ -247,15 +247,34 @@ class HtmlParsers:
     """Lease one native parser per process so a busy DOM cannot stall Agent Core."""
     def __init__(self, size=2):
         self.closed = False
-        self.slots = asyncio.Queue()
-        for _ in range(size):
-            self.slots.put_nowait(None)
+        self.slots = asyncio.Semaphore(size)
+        self.idle = asyncio.LifoQueue()
+        self.warmed = False
+
+    async def acquire(self):
+        if not self.idle.empty():
+            return self.idle.get_nowait()
+        if self.warmed:
+            # A short page often finishes while a second interpreter would
+            # still be importing Agent Core. Never serialize a slow batch.
+            try:
+                async with asyncio.timeout(0.05):
+                    return await self.idle.get()
+            except TimeoutError:
+                pass
+        return None
 
     async def parse(self, body, content_type, url, status, extended=False):
-        if self.closed:
-            raise RuntimeError("HTML parsers are closed")
-        child = await self.slots.get()
+        async with self.slots:
+            if self.closed:
+                raise RuntimeError("HTML parsers are closed")
+            child = await self.acquire()
+            return await self.parse_frame(child, body, content_type, url, status, extended)
+
+    async def parse_frame(self, child, body, content_type, url, status, extended):
         try:
+            if self.closed:
+                raise RuntimeError("HTML parsers are closed")
             if child is None or child.returncode is not None:
                 child = await asyncio.create_subprocess_exec(
                     sys.executable, "-I", str(Path(__file__).resolve()),
@@ -270,12 +289,12 @@ class HtmlParsers:
         except BaseException:
             if child is not None:
                 await self.stop(child)
-            child = None
             raise
-        finally:
-            if self.closed and child is not None:
-                await self.stop(child)
-            self.slots.put_nowait(child if not self.closed else None)
+        self.warmed = True
+        if self.closed:
+            await self.stop(child)
+        else:
+            self.idle.put_nowait(child)
         if reply is None:
             raise ValueError("Unusable HTML source")
         return reply
@@ -291,10 +310,8 @@ class HtmlParsers:
 
     async def close(self):
         self.closed = True
-        while not self.slots.empty():
-            child = self.slots.get_nowait()
-            if child is not None:
-                await self.stop(child)
+        while not self.idle.empty():
+            await self.stop(self.idle.get_nowait())
 
 
 html_parsers = HtmlParsers()

@@ -3,6 +3,7 @@
 import asyncio
 from base64 import b64decode, b64encode
 from collections import OrderedDict
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
@@ -36,6 +37,15 @@ AUDIO_FAILED = "The audio provider could not transcribe this attachment."
 UNREADABLE = "Unable to extract text from this document. It may be invalid, encrypted, or outside the reader limits."
 
 
+@dataclass
+class _PendingExtraction:
+    task: asyncio.Task
+    readers: int = 0
+
+
+_pending = {}
+
+
 async def read_attachment(request, *, complete_pdf=False):
     try:
         data = b64decode(request.data, validate=True)
@@ -59,13 +69,36 @@ async def read_attachment(request, *, complete_pdf=False):
                     ("AUDIO_API_KEY", "AUDIO_BASE_URL", "AUDIO_TRANSCRIPTION_MODEL", "SSL_CERT_FILE")
                     if os.environ.get(name)})
     key = request.runId, request.format, request.member, sha256(data).digest()
+    now = monotonic()
+    while EXTRACTION_CACHE and next(iter(EXTRACTION_CACHE.values()))[0] <= now:
+        EXTRACTION_CACHE.popitem(last=False)
+    cached = EXTRACTION_CACHE.get(key)
+    if cached is not None:
+        return page(cached[1])
+
+    # Scope in-flight work exactly like the cache. Pagination and cancellation
+    # belong to each reader, while the isolated subprocess belongs to the run.
+    pending = _pending.get(key)
+    if pending is None:
+        pending = _PendingExtraction(asyncio.create_task(_extract(request, data, env, audio, key)))
+        _pending[key] = pending
+    pending.readers += 1
+    try:
+        extracted = await asyncio.shield(pending.task)
+    finally:
+        pending.readers -= 1
+        if not pending.readers:
+            del _pending[key]
+            if not pending.task.done():
+                pending.task.cancel()
+                await asyncio.gather(pending.task, return_exceptions=True)
+    if extracted is None:
+        return {"text": AUDIO_FAILED if audio else UNREADABLE, "nextOffset": None}
+    return page(extracted)
+
+
+async def _extract(request, data, env, audio, key):
     async with AUDIO_PARSERS if audio else PARSERS:
-        now = monotonic()
-        while EXTRACTION_CACHE and next(iter(EXTRACTION_CACHE.values()))[0] <= now:
-            EXTRACTION_CACHE.popitem(last=False)
-        cached = EXTRACTION_CACHE.get(key)
-        if cached is not None:
-            return page(cached[1])
         with TemporaryDirectory(prefix="hyperbot-attachment-") as directory:
             child = await asyncio.create_subprocess_exec(
                 sys.executable, "-I", str(Path(__file__).resolve()), request.format,
@@ -80,7 +113,7 @@ async def read_attachment(request, *, complete_pdf=False):
                     EXTRACTION_CACHE[key] = monotonic() + EXTRACTION_TTL, extracted
                     while len(EXTRACTION_CACHE) > MAX_CACHED_DOCUMENTS:
                         EXTRACTION_CACHE.popitem(last=False)
-                    return page(extracted)
+                    return extracted
             except (TimeoutError, ValueError):
                 pass
             finally:
@@ -90,7 +123,7 @@ async def read_attachment(request, *, complete_pdf=False):
                     except ProcessLookupError:
                         pass
                     await child.wait()
-    return {"text": AUDIO_FAILED if audio else UNREADABLE, "nextOffset": None}
+    return None
 
 
 class PartialExtraction(NamedTuple):

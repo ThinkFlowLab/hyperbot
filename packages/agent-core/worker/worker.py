@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import CancelledError as RequestCancelled
 from dataclasses import dataclass
-from functools import partial
+from functools import lru_cache, partial
 from hashlib import sha256
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,7 +36,7 @@ if os.environ.get("HYPERBOT_ACTIVE_WINDOW_TOOL") == "1":
 
 from openjiuwen.core.runner.callback import decorator as callback_decorator, framework as callback_framework
 from persistent_group import automatic_coordinator, coordinator_turn, TEAM_VOICE
-from persistent import CheckpointUnavailable, PersistentControl, persistent_spec, run_persistent, validate_persistent
+from persistent import CheckpointUnavailable, ModelCooldown, PersistentControl, persistent_spec, run_persistent, validate_persistent
 from visible_reply import VisibleReply, visible_text
 from model_window import effective_window, model_window
 from catalog_transport import catalog_transport, sharing_enabled
@@ -234,6 +234,9 @@ class JiuwenRuntime:
         self.model_name = model_name
         self.api_base = api_base
         self.api_key = api_key
+        # One provider and credential per runtime. Never let a host-supplied
+        # connection impose a wait on this route or another user.
+        self._cooldowns = lru_cache(maxsize=128)(lambda name: ModelCooldown())
         self.official_deepseek = is_official_deepseek(api_base)
         self.vision_override = vision_override
         self.accepts_images = accepts_images
@@ -835,6 +838,9 @@ class JiuwenRuntime:
             return "deepseek-flash"
         return name
 
+    def model_cooldown(self, request, grant):
+        return None if grant.modelConnection else self._cooldowns(self.selected_name(request.model))
+
     def supports_images(self, request: ExecutionRequest) -> bool:
         if self.vision_override is False:
             return False
@@ -845,7 +851,7 @@ class JiuwenRuntime:
         system, query = self.agent_inputs(request, bool(grant.groupId))
         with tool_effect_scope(request):
             return await run_persistent(request, self.native_spec(request, system, grant), query, grant, progress,
-                                        self.supports_images(request), control)
+                                        self.supports_images(request), control, cooldown=self.model_cooldown(request, grant))
 
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
@@ -901,7 +907,8 @@ class JiuwenRuntime:
             with tool_effect_scope(native.request):
                 return await run_persistent(native.request, self.native_spec(native.request, system, native.agentHost), query,
                                             native.agentHost, progress, self.supports_images(native.request), control,
-                                            native.previousExecutionId, request.replies, partial(self._legacy_specs, native))
+                                            native.previousExecutionId, request.replies, partial(self._legacy_specs, native),
+                                            cooldown=self.model_cooldown(native.request, native.agentHost))
         except (CheckpointUnavailable, ValueError) as error:
             raise ContinuationUnavailable() from error
 

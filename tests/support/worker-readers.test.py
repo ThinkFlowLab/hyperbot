@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile, ZipInfo
@@ -20,11 +21,69 @@ from aiohttp.test_utils import TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "agent-core" / "worker"))
 from attachment_parser import MAX_TEXT, PartialExtraction, bounded_text, document_page, readable_member, read_zip
+import attachment_parser
 import webpage_reader
 from webpage_reader import HtmlParsers, PublicResolver, download_public_file, extract_page, public_address, public_url, read_webpage
 
 
 class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
+    async def test_attachment_waiters_share_extraction_but_not_pages_or_run_scope(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        async def communicate(data):
+            started.set()
+            await release.wait()
+            return json.dumps({"text": "a" * 1000 + "b" * 500}).encode(), None
+
+        def read(run="first", offset=0, complete=False):
+            request = SimpleNamespace(runId=run, format="pdf", data="YWJj", member=None, offset=offset)
+            return attachment_parser.read_attachment(request, complete_pdf=complete)
+
+        child = SimpleNamespace(returncode=0, communicate=communicate)
+        slots = asyncio.Semaphore(2)
+        with (patch.object(attachment_parser, "PARSERS", slots),
+              patch.object(attachment_parser, "EXTRACTION_CACHE", attachment_parser.OrderedDict()),
+              patch("asyncio.create_subprocess_exec", return_value=child) as spawn):
+            cancelled = asyncio.create_task(read())
+            await started.wait()
+            page = asyncio.create_task(read(offset=1000))
+            full = asyncio.create_task(read(complete=True))
+            await asyncio.sleep(0)
+            cancelled.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await cancelled
+            release.set()
+            self.assertEqual((await page)["text"], "b" * 500)
+            self.assertEqual(len((await full)["text"]), 1500)
+            self.assertEqual(spawn.await_count, 1)
+            # A cache hit must complete even when every parser slot is occupied.
+            async with slots, slots, asyncio.timeout(1):
+                self.assertEqual((await read())["nextOffset"], 1000)
+            await read(run="second")
+            self.assertEqual(spawn.await_count, 2)
+            self.assertFalse(attachment_parser._pending)
+
+    async def test_last_cancelled_attachment_reader_stops_child_and_releases_slot(self):
+        from unittest.mock import Mock
+        started = asyncio.Event()
+        async def communicate(data):
+            started.set()
+            await asyncio.Future()
+
+        child = SimpleNamespace(returncode=None, communicate=communicate, kill=Mock(), wait=AsyncMock())
+        request = SimpleNamespace(runId="cancel", format="pdf", data="YWJj", member=None, offset=0)
+        slot = asyncio.Semaphore(1)
+        with (patch.object(attachment_parser, "PARSERS", slot),
+              patch("asyncio.create_subprocess_exec", return_value=child)):
+            reader = asyncio.create_task(attachment_parser.read_attachment(request))
+            await started.wait()
+            reader.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await reader
+            child.kill.assert_called_once()
+            child.wait.assert_awaited_once()
+            self.assertFalse(slot.locked())
+            self.assertFalse(attachment_parser._pending)
+
     async def test_xlsx_formula_supplement_preserves_cached_values_and_respects_limits(self):
         from attachment_parser import check_office, parse, spreadsheet_formulas
         from openpyxl import Workbook
@@ -411,6 +470,37 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         _, full, clipped = webpage_reader.bounded_text(*args, extended=True)
         self.assertFalse(clipped)
         self.assertTrue(full.endswith("Amendment"))
+
+    async def test_html_parsers_start_only_for_overlapping_reads(self):
+        pool = HtmlParsers(size=2)
+        self.addAsyncCleanup(pool.close)
+        body = b"<article>Example article text with enough content for a preview.</article>"
+        args = (body, "text/html", "https://example.org/", 200)
+        with patch("webpage_reader.asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as spawn:
+            first = await pool.parse(*args)
+            self.assertEqual(await pool.parse(*args), first)
+            self.assertEqual(spawn.await_count, 1)
+            # A busy parser must not serialize a slow batch. Hold the first
+            # reply until another process finishes, without timing assertions.
+            child = pool.idle.get_nowait()
+            pool.idle.put_nowait(child)
+            entered, release = asyncio.Event(), asyncio.Event()
+            readline = child.stdout.readline
+
+            async def hold_reply():
+                entered.set()
+                await release.wait()
+                return await readline()
+
+            with patch.object(child.stdout, "readline", hold_reply):
+                async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
+                    held = tasks.create_task(pool.parse(*args))
+                    await entered.wait()
+                    batch = await asyncio.gather(pool.parse(*args), pool.parse(*args))
+                    self.assertEqual(batch, [first, first])
+                    release.set()
+                self.assertEqual(held.result(), first)
+            self.assertEqual(spawn.await_count, 2)
 
     async def test_html_parsers_release_cancelled_work_and_preserve_native_text(self):
         pool = HtmlParsers(size=1)
