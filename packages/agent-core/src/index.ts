@@ -1,3 +1,4 @@
+export { roomChoice, roomChoicePrompt, roomVoice, type RoomTurn, type RoomAudience } from "./room.js";
 export { AgentCoreMemoryRecall } from "./memory-recall.js";
 export { WorkerRuntime, ContinuationUnavailable, WorkerInterrupted, WorkerUnavailable } from "./worker-runtime.js";
 export { agentHostReplySchemas, isWorkerMessage, type AgentHostEvent, type AgentHostRequest,

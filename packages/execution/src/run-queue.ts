@@ -1,3 +1,4 @@
+import { roomChoice, roomChoicePrompt } from "@hyperbot/agent-core";
 import { workspaceOffers, harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
 import { openHarnessSession } from "./harness-session.js";
@@ -353,6 +354,23 @@ export class Queue {
           this.store.recordHarnessPhase(run, phase);
         };
         activity("context");
+        const group = run.groupId && this.store.harnessRoom?.(run);
+        if (group && group.floor && this.localHarnesses.chooseRoom) {
+          const floor = group.floor;
+          const recent = this.store.features.enabled("context-history")
+            ? this.contexts.recentTurns(this.store.historyBefore(run)).modelHistory.groupHistory : undefined;
+          const verifyRoute = () => {
+            signal.throwIfAborted();
+            if (!this.store.canExecute(run.id) || !this.localHarnesses?.list(scope)?.some(h => h.id === harnessId && h.available))
+              throw new ContinuationUnavailable();
+          };
+          const timeout = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
+          const advice = await this.localHarnesses.chooseRoom(scope, harnessId, roomChoicePrompt(floor, recent ?? []),
+            timeout, verifyRoute).catch(() => undefined);
+          verifyRoute();
+          const choice = !timeout.aborted && advice && roomChoice(advice, floor);
+          if (choice && group.apply(choice) && choice !== "ALL") return;
+        }
         const files = await readHarnessFiles(this.registry, scope, inputArtifacts ?? [], signal);
         const input = delegatedInput ?? run.input;
         const specialist = !run.conversationId && !!this.store.specialist(run.id);
@@ -407,7 +425,7 @@ export class Queue {
           }
           activity(binding?.session.id ? "resuming" : "starting");
           reply = await this.localHarnesses.run(scope, harnessId, {
-            bot, input, ...context, ...modelHistory, memories, files,
+            bot, input, ...context, ...modelHistory, memories, files, ...(group && { room: group.room }),
           }, signal, verify, binding?.session, (delta, phase) => {
             activity("writing");
             replacePreview = phase === "replace";
