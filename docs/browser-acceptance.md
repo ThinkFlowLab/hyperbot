@@ -275,6 +275,9 @@ HX-69 checks each submitted message at its first execution call, after
 any opening or compaction. Later tool turns may contain a user-role
 progress reminder. That reminder belongs to the same run. The attachment
 must still reach the model after compaction, with thinking enabled.
+The follow-up asks for the record number from the earlier upload. Require
+the exact identifier in the delivered reply. This gives the Bot a concrete
+task it can finish without waiting for the user to clarify the handover.
 Run `node --test tests/read-evidence.test.mjs` to verify the distinction
 offline with a Worker that receives repeated empty or duplicate results.
 

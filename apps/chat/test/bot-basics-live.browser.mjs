@@ -620,7 +620,7 @@ add("HX-69", "identical greetings share context policy with and without an attac
   const policy = (await env.client.runContext(plain.id)).strategy;
   assert.equal(policy.id, "agent-core-full-compact");
   await env.page.locator("#attachment-picker").setInputFiles({
-    name: "handover.txt", mimeType: "text/plain", buffer: Buffer.from("Handover record RC-1725."),
+    name: "handover.txt", mimeType: "text/plain", buffer: Buffer.from(`Handover record ${tokenText}.`),
   });
   await env.page.getByRole("button", { name: "Remove reference handover.txt" }).waitFor();
   const attachedStart = env.calls.length;
@@ -632,10 +632,11 @@ add("HX-69", "identical greetings share context policy with and without an attac
   assert.equal(main.thinking, "enabled");
   assert(main.at >= releasedAt);
   assert.equal(main.context.input_artifacts[0].name, "handover.txt");
-  const followup = "你好，接着整理上次的交接。";
+  const followup = "你好，接着整理上次的交接。请从上次上传的交接文件中找出记录编号，只回复编号。";
   const continuedStart = env.calls.length;
   const continued = await env.finish(await env.send(followup, { ui: true }));
   submittedExecution(env.calls, continuedStart, followup);
+  assert.equal(continued.output.trim(), tokenText);
   assert.equal((await env.client.runContext(continued.id)).strategy.id, "agent-core-full-compact");
 });
 
