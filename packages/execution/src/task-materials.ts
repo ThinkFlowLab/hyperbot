@@ -16,7 +16,7 @@ const readArtifact = {
   // Hosted discovery may defer other native tools until tool_search. Attachment
   // reading stays on the first model call, including the read_hyperbot_artifact alias.
   description: "Read a task file by ID, including images, text, CSV, JSON, JSON-LD, GeoJSON, JSONL and NDJSON. "
-    + "Use the Artifact ID returned by a tool to inspect its file directly. Continue at next_offset. For plain text and JSON, find locates a case-insensitive literal from offset.",
+    + "Use the Artifact ID returned by a tool to inspect its file directly. A next_offset means this is one page. For totals or exhaustive lists, follow it as offset on the same file and member or process the full file. For plain text and JSON, find locates a case-insensitive literal from offset.",
   parameters: { type: "object", additionalProperties: false, required: ["artifact_id"],
     properties: { artifact_id: artifactId, offset: { type: "integer", minimum: 0, maximum: maxOffset },
       find: { type: "string", minLength: 1, maxLength: 80, pattern: "\\S" } } },

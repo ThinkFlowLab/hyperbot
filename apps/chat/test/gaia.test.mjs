@@ -34,6 +34,30 @@ test("official delivery checks visible paragraphs without accepting an incomplet
   assert.equal(await verifyOfficialReply(page, { ...run, output: run.output.replace("42", "41") }, 200), false);
 });
 
+test("official delivery verifies Chat Markdown, including links, without accepting hidden or changed answers", async t => {
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const check = output => officialDelivery(page, { id: "md", output }, 100, renderMarkdown);
+  const show = output => page.setContent(`<article data-run-anchor="md"><div class="line answer">
+    <div class="message-text markdown">${renderMarkdown(output)}</div></div></article>`);
+  for (const output of ["**42**", "Value: `42`", "$42$", "- North\n- 42", "North\n\nSouth 42", "[42](https://example.org/)"]) {
+    await show(output);
+    assert.equal(await check(output), "verified");
+    assert.equal(await check(output.replace("42", "41")), "mismatch");
+  }
+  assert.equal(await check("[42](https://example.com/)"), "mismatch");
+  await show("North $42$");
+  await page.addStyleTag({ content: ".markdown mn { visibility: hidden }" });
+  assert.equal(await check("North $42$"), "mismatch");
+  await show("North **42**");
+  await page.addStyleTag({ content: ".markdown strong { display: none }" });
+  assert.equal(await check("North **42**"), "mismatch");
+  await show("**42**");
+  await page.locator(".markdown").evaluate(node => node.after(node.cloneNode(true)));
+  assert.equal(await check("**42**"), "ambiguous");
+});
+
 test("official delivery waits for the exact final render and excludes pending, deleted and hidden copies", async t => {
   const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
   t.after(() => browser.close());

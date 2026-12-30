@@ -906,6 +906,9 @@ test("task Bash rechecks authorization on each call and never accepts a caller's
       });
     },
   });
+  const bash = tools.definitions(scope).find(tool => tool.name === "sandbox_bash");
+  assert.match(bash.description, /workspace=task on each call/);
+  assert.match(bash.parameters.properties.artifact_ids.description, /Repeat artifact_ids on every fresh call/);
   const run = async (name, workspace, ids, runId = "run") => JSON.parse((await tools.execute(name,
     { code: "true", workspace, artifact_ids: ids }, { runId, signal: t.signal })).content);
   assert.equal((await run("sandbox_python", "task", [])).status, "invalid_workspace");
@@ -947,6 +950,8 @@ test("the built-in Bash profile resumes omitted inputs only after authorizing th
           ? { artifactIds: [input], workspaceZip: 1 } : undefined,
         async run(request) {
           calls.push(request);
+          if (request.code === "bad path") return { status: "completed", exitCode: 1, stdout: "",
+            stderr: "FileNotFoundError: inputs/items.csv", workspace: "resumed" };
           return { status: "completed", exitCode: 0, stdout: "", stderr: "", workspace: "resumed" };
         },
       });
@@ -974,6 +979,9 @@ test("the built-in Bash profile resumes omitted inputs only after authorizing th
   await run();
   assert.equal(calls[3].taskWorkspace.attempt, 2);
   assert.deepEqual(calls[3].inputs, []);
+  allowed = true;
+  assert.match((await run({ code: "bad path" })).next, /No inputs were staged/);
+  assert.match((await run({ code: "bad path", artifact_ids: [input] })).next, /numbered filenames/);
 });
 
 test("Python workspace selection checks current authorization independently of Bash", async t => {
@@ -1000,6 +1008,8 @@ test("Python workspace selection checks current authorization independently of B
         },
         async run(request) {
           calls.push(request);
+          if (request.code === "bad path") return { status: "completed", exitCode: 1, stdout: "",
+            stderr: "FileNotFoundError: inputs/items.csv", workspace: "resumed" };
           return { status: "completed", exitCode: 0, stdout: "", stderr: "", workspace: "resumed" };
         },
       });
@@ -1034,6 +1044,9 @@ test("Python workspace selection checks current authorization independently of B
   await run();
   assert.equal(calls[3].taskWorkspace.attempt, 2);
   assert.deepEqual(calls[3].inputs, []);
+  allowed = true;
+  assert.match((await run({ code: "bad path" })).next, /No inputs were staged/);
+  assert.match((await run({ code: "bad path", artifact_ids: [input] })).next, /numbered filenames/);
 });
 
 test("Docker Python keeps only task files, resets staging and isolates Bash, fresh calls and attempts", {

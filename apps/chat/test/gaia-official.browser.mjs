@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases, officialDelivery } from "../../../tests/support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases, officialDelivery } from "../../../tests/support/gaia-run-evidence.mjs";
 import test from "node:test";
 import { chromium } from "playwright";
 import { maxUploadBytes } from "../../../packages/contracts/dist/index.js";
@@ -17,6 +17,7 @@ import { recordedContext } from "../../../tests/support/browser-recording.mjs";
 import { start, stop } from "../../../tests/support/process.mjs";
 import { officialNoComputer, officialProfile } from "../../../tests/support/profiles.mjs";
 import { gaiaSettings } from "../../../tests/support/live-dependencies.mjs";
+import { renderMarkdown } from "../dist/ui/markdown.js";
 import { createChatApp } from "../dist/server.js";
 
 const root = resolve(process.env.HYPERBOT_GAIA_OFFICIAL_DIR || "test-results/gaia-official");
@@ -72,7 +73,7 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
     result.answer = run.output;
     result.error = run.error;
     if (run.state === "succeeded") {
-      result.browserDelivery = await officialDelivery(page, run);
+      result.browserDelivery = await officialDelivery(page, run, undefined, renderMarkdown);
       result.browserVerified = result.browserDelivery === "verified";
       await sleep(650);
     }
@@ -95,7 +96,10 @@ async function recordCase({ entry, client, botId, browser, chatUrl, accessKey, d
           if (result.state === "succeeded" && result.usage?.unknownCalls) {
             result.unknownAgentReasons = unknownAgentReasons(db, result.runId);
           }
-          if (result.state === "failed") result.lastAgentCall = lastAgentCall(db, result.runId);
+          if (result.state === "failed") {
+            result.lastAgentCall = lastAgentCall(db, result.runId);
+            Object.assign(result, failedRunEvidence(db, result.runId));
+          }
         } finally { db.close(); }
       } catch {
         result.evidenceError = "receipt_store_unavailable";

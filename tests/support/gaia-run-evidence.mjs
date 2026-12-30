@@ -8,7 +8,7 @@ const unavailable = new Set(["unavailable", "invalid_url", "missing_credentials"
 
 // Markdown paragraphs have no blank line in textContent. Compare what
 // Chromium displays, without rewriting the answer passed to the scorer.
-export async function officialDelivery(page, run, timeout = 7_000) {
+export async function officialDelivery(page, run, timeout = 7_000, renderMarkdown) {
   const expected = run.output?.trim();
   if (!expected) return "empty";
   const replies = page.locator(`[data-run-anchor="${run.id}"] .line.answer .message-text`
@@ -16,11 +16,29 @@ export async function officialDelivery(page, run, timeout = 7_000) {
   const until = performance.now() + timeout;
   let outcome = "missing";
   try {
+    const markup = renderMarkdown?.(run.output);
     do {
       // The SDK can finish before Chat replaces its last progress render.
-      const texts = await replies.evaluateAll(nodes => nodes.map(node => node.innerText.trim()));
-      if (texts.length === 1 && texts[0] === expected) return "verified";
-      if (texts.length) outcome = texts.length > 1 ? "ambiguous" : "mismatch";
+      const observed = await replies.evaluateAll((nodes, { expected, markup }) => {
+        if (!nodes.length) return "missing";
+        if (nodes.length !== 1) return "ambiguous";
+        const [node] = nodes;
+        const text = node.innerText.trim();
+        const markdown = markup && node.classList.contains("markdown");
+        // MathML carries a hidden copy of the TeX source. It still has to
+        // match the renderer below, alongside the visible expression.
+        const visible = element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+          || (markdown && element.matches('math > semantics > annotation[encoding="application/x-tex"]'));
+        if (!text || !visible(node) || !Array.from(node.querySelectorAll("*")).every(visible)) return "mismatch";
+        if (!markdown) return text === expected ? "verified" : "mismatch";
+        // Parse Chat's sanitized renderer output inertly. Compare the entire
+        // tree, including link targets, without stripping any answer syntax.
+        const template = document.createElement("template");
+        template.innerHTML = markup;
+        return node.innerHTML === template.innerHTML ? "verified" : "mismatch";
+      }, { expected, markup });
+      if (observed === "verified") return observed;
+      if (observed !== "missing") outcome = observed;
       await sleep(75);
     } while (performance.now() < until);
     return outcome;
@@ -128,6 +146,19 @@ function* pageReceipts(receipts) {
   }
 }
 
+export function failedRunEvidence(db, runId) {
+  const { event, stage } = db.prepare(`
+    SELECT (SELECT type FROM agent_events WHERE run_id = ? ORDER BY rowid DESC LIMIT 1) AS event,
+      (SELECT json_extract(payload, '$.failureStage') FROM events
+       WHERE run_id = ? AND state = 'failed' ORDER BY id DESC LIMIT 1) AS stage
+  `).get(runId, runId);
+  const knownEvent = ["execution.started", "model.completed", "tool.intent", "tool.completed", "execution.paused",
+    "execution.final", "window.switched", "progress.updated", "reply.delta"].includes(event);
+  const knownStage = ["authorization", "configuration", "context", "execution", "human_input", "tool",
+    "handoff", "worker"].includes(stage);
+  return { lastAgentEvent: knownEvent ? event : event == null ? "none" : "unknown", failureStage: knownStage ? stage : null };
+}
+
 export function lastAgentCall(db, runId) {
   const call = db.prepare(`
     SELECT denied, json_extract(usage, '$.status') AS status, json_extract(usage, '$.reason') AS reason
@@ -190,7 +221,7 @@ function attachmentLocation(parameters) {
   const { artifact_id, member, offset = 0 } = input;
   if (member !== undefined && (typeof member !== "string" || !member)) return;
   if (!Number.isSafeInteger(offset) || offset < 0) return;
-  return JSON.stringify([artifact_id, member, offset]);
+  return { key: position => JSON.stringify([artifact_id, member, position]), offset, find: input.find !== undefined };
 }
 
 // Match the requested URL before redirects, as in the web plugin. The set
@@ -277,7 +308,7 @@ function sandboxOutcome(content) {
   } catch { return "unknown"; }
   if (data?.status === "timed_out") return "timed_out";
   if (data?.status === "package_install_failed") return "install_failed";
-  if (["invalid_request", "invalid_packages", "invalid_artifact_ids", "input_unavailable_or_too_large",
+  if (["invalid_request", "invalid_workspace", "invalid_packages", "invalid_artifact_ids", "input_unavailable_or_too_large",
     "sandbox_unavailable", "output_too_large", "output_unavailable"].includes(data?.status)) return "tool_error";
   if (data?.status !== "completed" || !Number.isInteger(data.exitCode)) return "unknown";
   if (data.exitCode === 0) return "ok";
@@ -301,6 +332,8 @@ export function evidenceOutcomes(result, receipts) {
   const searchOutcomes = { distinct: 0, repeated: 0, partial: 0, empty: 0,
     unavailable: 0, missing_credentials: 0, budget_exhausted: 0, unknown: 0 };
   const locations = new Set();
+  const offered = new Set(), pagesRead = new Set();
+  let lastSandboxOutcome = null;
   const attachmentReads = { distinct: 0, repeated: 0, unclassified: 0 };
   const research = { new: 0, repeated: 0, empty: 0, unavailable: 0, budgetExhausted: 0 };
   const clipped = new Set();
@@ -315,15 +348,26 @@ export function evidenceOutcomes(result, receipts) {
   const failed = { failed: 0, denied: 0, unknown: 0 };
   for (const receipt of pageReceipts(receipts)) {
     if (receipt.status === "complete" && sandboxTools.has(receipt.name)) {
-      sandboxOutcomes[sandboxOutcome(receipt.content)]++;
+      lastSandboxOutcome = sandboxOutcome(receipt.content);
+      sandboxOutcomes[lastSandboxOutcome]++;
     }
     if (receipt.name === "read_artifact" && receipt.status === "complete") {
       const location = attachmentLocation(receipt.parameters);
       if (!location) attachmentReads.unclassified++;
-      else if (locations.has(location)) attachmentReads.repeated++;
       else {
-        locations.add(location);
-        attachmentReads.distinct++;
+        const { key, offset, find } = location;
+        const here = key(offset);
+        if (locations.has(here)) attachmentReads.repeated++;
+        else attachmentReads.distinct++;
+        locations.add(here);
+        // Parallel reads may arrive out of order. A find query can skip
+        // text after the requested offset, so it cannot confirm coverage.
+        let page;
+        try { page = JSON.parse(receipt.content); } catch { /* e.g. an image */ }
+        if (typeof page?.text === "string" && !page.status) {
+          if (!find) pagesRead.add(here);
+          if (Number.isSafeInteger(page.next_offset) && page.next_offset > offset) offered.add(key(page.next_offset));
+        }
       }
     }
     if (webReaders.has(receipt.name)) {
@@ -373,6 +417,8 @@ export function evidenceOutcomes(result, receipts) {
     pageFailures,
     pageRetries: retryCoverage ? pageRetries : null,
     attachmentReads,
+    unfollowedAttachmentOffsets: attachmentReads.unclassified ? null : offered.difference(pagesRead).size,
+    lastSandboxOutcome,
     webReads,
     toolFailures: failed,
     delivery: result.state === "succeeded" ? (result.browserVerified ? "verified" : "unverified") : "not_reached",

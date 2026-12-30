@@ -80,6 +80,16 @@ def classify_receipt(ok, text, tool=None):
     if isinstance(data, dict):
         error = data.get("error")
         status = data.get("status")
+        if tool == "read_artifact" and status == "not_found":
+            return "empty", None
+        if tool in ("sandbox_python", "sandbox_bash"):
+            # A successful dispatch can still be a failed script. Keep the
+            # original diagnostics intact, including expected negative tests.
+            if status in ("invalid_request", "invalid_workspace", "invalid_packages", "invalid_artifact_ids",
+                          "input_unavailable_or_too_large", "sandbox_unavailable", "timed_out",
+                          "package_install_failed", "output_unavailable", "output_too_large") or (
+                    status == "completed" and type(data.get("exitCode")) is int and data["exitCode"] != 0):
+                return "sandbox_error", None
         if tool == "web_search":
             if status in ("unavailable", "missing_credentials"):
                 return "read_failed", None
@@ -185,9 +195,17 @@ def read_progress_notice(messages, run_id):
             return None
         notice = (
             "Several searches have run since the last successful source read. "
-            "Identify the specific missing fact. If already supported, answer now. "
+            "Check the source against the requested entity, date and units where relevant. If supported, answer now. "
             "Otherwise inspect the strongest primary source or use a different evidence path "
             "before trying more query variants."
+        )
+        return UserMessage(content=notice, metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
+
+    if latest["status"] == "sandbox_error":
+        notice = (
+            "Check the sandbox status, exit code, stderr and recovery hint. If the failure was unexpected, "
+            "correct the cause before retrying or use another source. For missing files check artifact_ids "
+            "and the numbered inputs. Verify the result before relying on it."
         )
         return UserMessage(content=notice, metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
 
