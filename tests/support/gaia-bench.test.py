@@ -1,6 +1,8 @@
 """Check Bench history (GAIA, memory and execution) and report attribution with the patched dashboard collector."""
 
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import json
 from types import SimpleNamespace
 import unittest
@@ -15,8 +17,10 @@ from gsb.project import (
     parse_memory_results_zip,
     run_details,
     slim_run,
+    scenario_results,
 )
 from gsb.public_sections import test_history
+from gsb.testparse import link_test_files, parse_coverage_file, summarize_tree
 
 
 def workflow_run(run_id, *, conclusion="failure", status="completed", attempt=1, name="Hyperbot GAIA nightly"):
@@ -285,6 +289,56 @@ class GaiaBenchTest(unittest.TestCase):
             self.assertEqual((row["artifact"], row["layer"], row["event"], row["duration_ms"]),
                              (name + "-results", "e2e", "schedule", number * 8))
             self.assertEqual(row["counts"], {"tests": 2, "passed": 1, "failed": 1, "skipped": 0, "flaky": 0})
+
+
+class PackageEvidenceTests(unittest.TestCase):
+    def test_shared_imports_are_unique_per_package_and_helpers_are_not_tests(self):
+        paths = ["packages/core/src/index.ts", "packages/sdk/src/index.ts", "apps/server/src/main.ts"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/both.test.mjs").write_text(
+                'import { Client } from "../packages/sdk/dist/index.js";\n'
+                'import { run } from "@hyperbot/core";\nawait import("../packages/sdk/dist/client.js");')
+            (root / "tests/helper.mjs").write_text('import "../apps/server/dist/main.js";')
+            tree = summarize_tree(paths + ["tests/both.test.mjs", "tests/helper.mjs"])
+            link_test_files(tree, tmp)
+            rows = {row["package"]: row for row in tree["inventory"]}
+            self.assertEqual(rows["packages/sdk"]["linked_tests"], ["tests/both.test.mjs"])
+            self.assertTrue(rows["packages/core"]["tested"])
+            self.assertEqual(rows["apps/server"]["linked_tests"], [])
+            self.assertEqual(tree["total"], 2)
+
+    def test_repository_evidence(self):
+        root = Path(__file__).resolve().parents[2]
+        paths = ["tests/channel-telegram.test.mjs", "tests/support/desktop-proxy.test.py",
+                 "packages/channel-telegram/src/index.ts", "apps/computer-image/desktop_proxy.py"]
+        tree = summarize_tree(paths)
+        link_test_files(tree, root)
+        self.assertEqual([row["linked_tests"] for row in tree["inventory"]], [[paths[1]], [paths[0]]])
+
+    def test_lcov_weights_files_and_distinguishes_zero_from_unknown(self):
+        report = parse_coverage_file("lcov.info", (
+            b"SF:/runner/packages/sdk/dist/a.js\nLF:9\nLH:9\nBRF:4\nBRH:3\nend_of_record\n"
+            b"SF:packages/sdk/dist/b.js\nLF:1\nLH:0\nBRF:1\nBRH:0\nend_of_record\n"
+            b"SF:C:\\src\\packages\\core\\dist\\index.js\nLF:2\nLH:0\nend_of_record\n"))
+        self.assertEqual(report["lines_pct"], 75)
+        groups = report["by_package"]
+        self.assertEqual(groups["packages/sdk"]["lines_pct"], 90)
+        self.assertEqual(groups["packages/sdk"]["branches_pct"], 60)
+        self.assertEqual(groups["packages/core"]["lines_pct"], 0)
+        self.assertIsNone(groups["packages/core"]["branches_pct"])
+
+    def test_scenario_reports_ignore_parents_and_private_diagnostics(self):
+        buf = BytesIO()
+        with ZipFile(buf, "w") as z:
+            z.writestr("gaia-100-results.xml", '<testsuites><testsuite name="parent">'
+                       '<testcase name="HB-094 Review"><failure>private</failure></testcase>'
+                       '<testcase name="HX-61 Exception"><skipped/></testcase></testsuite></testsuites>')
+        self.assertEqual(scenario_results(buf.getvalue()), [
+            {"id": "HB-094", "title": "Review", "status": "failed"},
+            {"id": "HX-61", "title": "Exception", "status": "skipped"}])
+        self.assertEqual(scenario_results(b"broken"), [])
 
 
 if __name__ == "__main__":
