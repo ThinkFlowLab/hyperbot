@@ -80,3 +80,19 @@ test("#744 invalid creation values still return invalid_bot", async (t) => {
   await assert.rejects(admin.updateBot(bot.id, { instructions: " ", expectedVersion: bot.profileVersion }), { status: 400 });
   assert.equal((await admin.getBot(bot.id)).instructions, defaultBotInstructions);
 });
+
+test("an omitted built-in tool list replays across catalog changes without modifying grants", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const { localAdmin } = await import("../packages/persistence/dist/access.js");
+  const create = (names, implicit, key = "replay") => store.createBotOnce("Guide", "Help", localAdmin, null,
+    names, key, true, undefined, undefined, true, implicit);
+  const { bot } = create(["original"], true);
+  assert.deepEqual(create(["replacement"], true), { bot, created: false });
+  assert.deepEqual([...store.tools.enabled(bot.id)], ["original"]);
+  assert.equal(create(["replacement"], false), "conflict");
+  assert.equal(create([], false), "conflict");
+  const legacy = create(["original"], false, "legacy");
+  assert.equal(create(["original"], true, "legacy").bot.id, legacy.bot.id);
+  assert.equal(create(["replacement"], true, "legacy"), "conflict");
+});

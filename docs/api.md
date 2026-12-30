@@ -103,6 +103,8 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 
 `POST /v1/bots` requires `name`. `instructions` is optional: when it is omitted, `null`, empty or blank, the Bot stores the default instructions `Help the user with their requests. Ask a short question when an important detail is missing.` (`defaultBotInstructions` in `@hyperbot/contracts`). The default is applied before idempotency hashing, so retrying one `Idempotency-Key` with omitted, blank or explicitly default instructions returns the same Bot. Supplied instructions are trimmed and stored as before, and non-string or over-long values still return `400 invalid_bot`. In the SDK, `client.createBot(name)` omits `instructions`. Creating a Bot does not call a model. Chat uses this to let **New Bot** take only a name; a new private chat with a Bot that still has the default instructions then shows a local onboarding greeting with suggested starting points. Choosing one sends it as the first user message and does not change the Bot profile.
 
+For a built-in Bot, omitting `enabledTools` uses the server's current default tools. Pass `enabledTools: []` to start without tools. New creation receipts distinguish an omitted list from an explicit one. Retrying an omitted list with the same idempotency key returns the existing Bot without changing its grants, even when the server's plugins have changed. Older receipts can match only their recorded tool list.
+
 ### Workspace permissions
 
 Hosts with `workspace-permissions` in `capabilities().features` expose

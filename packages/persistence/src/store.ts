@@ -344,21 +344,25 @@ export class Store implements MemoryStore {
   }
 
   createBotOnce(name: string, instructions: string, principal: Principal, avatar: Uint8Array | null,
-                enabledTools: readonly string[], key: string, toolsAvailable: boolean, personalCapture?: boolean, harnessId?: string, harnessAvailable = true, implicitHarnessTools = false) {
+                enabledTools: readonly string[], key: string, toolsAvailable: boolean, personalCapture?: boolean, harnessId?: string, harnessAvailable = true, implicitTools = false) {
     const scope = principal.appId ?? "";
-    const hash = (tools: readonly string[]) => createHash("sha256").update(JSON.stringify([name, instructions,
-      avatar && Buffer.from(avatar).toString("base64"), [...new Set(tools)].sort(), ...(personalCapture === undefined ? [] : [personalCapture]),
+    const hash = (tools: readonly string[] | null) => createHash("sha256").update(JSON.stringify([name, instructions,
+      avatar && Buffer.from(avatar).toString("base64"), tools && [...new Set(tools)].sort(), ...(personalCapture === undefined ? [] : [personalCapture]),
       ...(harnessId ? [harnessId] : [])])).digest("hex");
-    const requestHash = hash(enabledTools);
+    // Built-in defaults depend on the installed plugins. Record omission
+    // separately from an explicit list so a restore can safely replay it.
+    const implicitBuiltIn = implicitTools && !harnessId;
+    const requestHash = hash(implicitBuiltIn ? null : enabledTools);
     return this.db.transaction(() => {
       const receipt = this.db.get<{ botId: string; requestHash: string }>(`
         SELECT bot_id AS botId, request_hash AS requestHash FROM bot_creation_requests
         WHERE owner_id = ? AND application_scope = ? AND request_key = ?
       `, principal.userId, scope, key);
       if (receipt) {
-        // Hosts can gain or lose scratch support. Replay an omitted list without changing the saved grants.
-        const match = receipt.requestHash === requestHash || (implicitHarnessTools
-          && (receipt.requestHash === hash([]) || receipt.requestHash === hash(["workspace_auto"])));
+        // Older receipts hashed resolved defaults. Never reapply grants on replay.
+        const match = receipt.requestHash === requestHash
+          || (implicitBuiltIn && receipt.requestHash === hash(enabledTools))
+          || (implicitTools && harnessId && (receipt.requestHash === hash([]) || receipt.requestHash === hash(["workspace_auto"])));
         return match && this.ownsBot(receipt.botId, principal.userId) ? { bot: this.getBot(receipt.botId)!, created: false } : "conflict";
       }
       if (!harnessAvailable) return "local_harness_unavailable";

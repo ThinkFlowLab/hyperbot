@@ -41,7 +41,7 @@ to practice resuming a pending approval across restarts.
   to the server address and `HYPERBOT_APP_TOKEN` to a human operator's
   [application credential](getting-started.md#browser-applications) with the `bots` scope.
 
-Save the following as `first-chat.mjs` in the client project. For a separate server run `node first-chat.mjs` there. For the personal launcher run `node examples/personal-sdk.mjs "$project/first-chat.mjs"` from the repository root. The example creates a Bot, saves a preference, sends a message and confirms that the finished reply belongs to the original conversation.
+Save the following as `first-chat.mjs` in the client project. For a separate server run `node first-chat.mjs` there. For the personal launcher run `node examples/personal-sdk.mjs "$project/first-chat.mjs"` from the repository root. The example creates a Bot with an empty tool list, saves a preference, sends a message and confirms that the finished reply belongs to the original conversation.
 
 ```js
 import assert from "node:assert/strict";
@@ -51,7 +51,7 @@ import { HyperbotClient } from "@hyperbot/sdk";
 const { HYPERBOT_API_URL, HYPERBOT_APP_TOKEN } = process.env;
 assert(HYPERBOT_API_URL && HYPERBOT_APP_TOKEN, "Set the API URL and application credential");
 const client = new HyperbotClient(HYPERBOT_API_URL, HYPERBOT_APP_TOKEN);
-const bot = await client.createBot("Release assistant", "Answer in one concise sentence.");
+const bot = await client.createBot("Release assistant", "Answer in one concise sentence.", { enabledTools: [] });
 const chat = await client.createConversation(bot.id);
 await client.addMemory(bot.id, "Use the label Kestrel for my release notes.", { pinned: true });
 const run = await client.sendMessage(chat.id, "Which label should I use for release notes?", randomUUID());
