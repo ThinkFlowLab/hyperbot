@@ -36,7 +36,7 @@ export function eraseCheckpoint(db: Sqlite, authorize: () => { id: string; exter
     // No valid submission can equal this marker. Existing readers still have the
     // external identity and context revision needed to reject stale submissions.
     db.run(`UPDATE host_executions SET request = ?, submitted_tool_catalog = NULL, route_version = NULL
-      WHERE run_id = ?`, JSON.stringify({ erased: true, externalId, context: { revision } }), id);
+      WHERE run_id = ?`, JSON.stringify({ erased: true, version: 1, externalId, input: "", context: { revision, history: [] } }), id);
     return "erased" as const;
   });
   if (result !== "erased") return result;

@@ -778,6 +778,8 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   assert.equal(erase(), "erased");
   assert.equal(erase(), "erased");
   assert(!readFileSync(database).includes("Research receipt accepted."));
+  const reader = new Store(database);
+  try { assert.deepEqual(reader.historyBefore(reader.getRun(first.run.id)), []); } finally { reader.close(); }
   const clean = new DatabaseSync(database, { readOnly: true });
   try {
     assert.deepEqual(clean.prepare("PRAGMA foreign_key_check").all(), []);
