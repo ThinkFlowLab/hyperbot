@@ -509,9 +509,11 @@ test("group chat incrementally patches .room-turn nodes, highlights new mentions
     return {
       preserved: first !== null && first === window.__firstRoomTurnEl,
       mentionText: mentionSpan?.textContent ?? null,
+      delivery: mentionSpan?.dataset.delivery,
     };
   });
   assert.equal(groupCheck.preserved, true, "expected unchanged .room-turn DOM node to be preserved during group streaming/updates");
+  assert.equal(groupCheck.delivery, "mention");
   assert.equal(groupCheck.mentionText, "@Beta", "expected @Beta mention to be highlighted in newly added group reply");
 
   // Completing a handoff must not force a full redraw for every subsequent message.

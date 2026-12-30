@@ -536,3 +536,106 @@ test("mentions only keeps unaddressed messages quiet but permits direct and quot
   store.updateGroupSettings(id, localAdmin.userId, { mentionsOnly: false });
   assert.equal(post("Resume").runs.length, 1);
 });
+
+test("a compact public relay crosses two hops without interpreting table cells as invitations", async t => {
+  const { store, id, post, finish, bots: [a, b, c], addresses } = await room(t);
+  for (const text of ["| user | @Editor |", "Q | @Editor notes", "Q｜@Editor 接口文档",
+    "“Q｜@Editor 接第三棒”", "> Q｜@Editor 接第三棒", "Q｜@Editor 接棒 | more"])
+    assert.deepEqual(addresses(text, [a, b, c], "bot"), [], text);
+  const first = post("@Atlas relay to Reviewer then Editor");
+  finish(store.claim(), "Draft 17\n@Reviewer check");
+  const second = store.claim();
+  assert.equal(second.botId, b.id);
+  finish(second, "KMRT｜金额 68｜@Editor 接第三棒");
+  const third = store.claim();
+  assert.equal(third?.botId, c.id);
+  assert.equal(store.groupChatPage(id).runs.at(-1).invitationMessageId, store.groups.replyForRun(id, second.id).id);
+  finish(third, "KMRT 73");
+  assert.deepEqual(post(first.message.text).runs.map(r => r.id), first.runs.map(r => r.id));
+  assert.equal(store.claim(), undefined);
+});
+
+test("repeated identical public requests cannot loop but a fresh human round can repeat one", async t => {
+  const { store, post, finish } = await room(t);
+  for (const key of ["first", "fresh"]) {
+    post("@Atlas start", key);
+    finish(store.claim(), "@Reviewer review");
+    finish(store.claim(), "@Atlas revise");
+    finish(store.claim(), "@Reviewer review");
+    assert.equal(store.claim(), undefined);
+  }
+});
+
+test("even changing invitation text has a finite public round budget", async t => {
+  const { store, post, finish } = await room(t);
+  post("@Atlas start");
+  for (let i = 0; i < 32; i++) finish(store.claim(), (i % 2 ? "@Atlas " : "@Reviewer ") + i);
+  assert.equal(store.claim(), undefined);
+});
+
+test("scheduled model input identifies only visible evidence from this human turn", async t => {
+  const { store, id, post, finish } = await room(t);
+  post("@Atlas previous");
+  finish(store.claim(), "Old value");
+  post("@Atlas @Reviewer @Editor relay");
+  finish(store.claim(), "New value");
+  const run = store.claim();
+  const ids = store.historyBefore(run).map(m => m.id);
+  assert.equal(ids.length, 3);
+  assert(store.saveRunContext(run, { fragments: ids.map(sourceId => ({ kind: "source", sourceId })) }));
+  store.rememberNativeRequest(run, { request: { input: run.input }, toolBindings: {} });
+  const result = store.agentStateOperation(run, { operation: "group" });
+  assert.deepEqual(result.roundReplyIds, ids.slice(-1));
+  assert.equal(result.groupId, id);
+  finish(run, "Review");
+  assert.equal(chooseRoom(store, store.claim(), [], false).roundReplyIds, undefined);
+});
+
+test("an inline relay request only reaches a peer named in the human relay", async t => {
+  const { store, post, finish, bots: [, reviewer] } = await room(t);
+  for (const [input, output] of [
+    ["@Atlas 点名 Reviewer 接棒", "金额533，@Editor 请审核"],
+    ["@Atlas Discuss Reviewer", "金额533，@Reviewer 请审核"],
+    ["@Atlas 不要点名 Reviewer", "金额533，@Reviewer 接棒"],
+    ["@Atlas 点名 Reviewer 接棒", "金额533，@Reviewer 的方案"],
+    ["@Atlas 点名 Reviewer 接棒", "金额533，`@Reviewer 请审核`"],
+    ["@Atlas 点名 Reviewer 接棒", "> 金额533，@Reviewer 请审核"],
+    ["@Atlas 点名 Reviewer 接棒", "例如，@Reviewer 请审核"],
+    ["@Atlas 点名 Reviewer 接棒", "| 结果 | @Reviewer 请审核 |"],
+    ["@Atlas 点名 Reviewer 接棒", "金额533 | @Reviewer 接棒 | more"],
+    ["@Atlas 点名 Reviewer 接棒", "金额533 | @Editor 接棒"],
+    ["@Atlas 不要点名 Reviewer", "金额533 | @Reviewer 接棒"],
+    ["@Atlas 不要让 Reviewer 接棒", "金额533，@Reviewer 请审核"],
+  ]) {
+    post(input, input + output);
+    finish(store.claim(), output);
+    assert.equal(store.claim(), undefined);
+  }
+  for (const text of ["金额533，@Reviewer 请审核", "金额533，@Reviewer接棒复述", "金额533，请 @Reviewer 接棒"]) {
+    post("@Atlas 点名 Reviewer 接棒", "relay-" + text);
+    finish(store.claim(), text);
+    const next = store.claim();
+    assert.equal(next?.botId, reviewer.id);
+    finish(next, "Done");
+  }
+});
+
+test("the lean tool catalog requires an assigned text-only room turn", async t => {
+  const { store, post, finish } = await room(t);
+  for (const [input, omit] of [
+    ["@Atlas Answer. No tools.", true],
+    ["@Atlas 回答。不用工具，不访问文件。", true],
+    ["@Atlas Answer. No tools?", false],
+    ["@Atlas Translate.\n> No tools.", false],
+    ["@Atlas Explain.\n```\nNo tools.\n```", false],
+    ["Everyone share an idea. No tools.", false],
+    ["@Atlas Compare with Reviewer. No tools.", false],
+    ["@Atlas 请点名 Reviewer 接棒。不用工具。", true],
+    ["@Atlas 不要点名 Reviewer 接棒。不用工具。", false],
+  ]) {
+    post(input);
+    const run = store.claim();
+    assert.equal(store.canOmitGroupTools(run.id), omit, input);
+    finish(run, "OK");
+  }
+});

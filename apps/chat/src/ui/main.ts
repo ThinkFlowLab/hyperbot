@@ -3,10 +3,10 @@ import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./nav
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupSettings, GroupSettingsEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
-import { groupAddresses, hostExecutionInputLimit } from "@hyperbot/contracts";
+import { groupAddresses, roomMember, hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
-import { navIcon } from "./navigation.js";
+import { groupPreview, navIcon } from "./navigation.js";
 import { preferences, sendsImmediately, sendsMessage } from "./preferences.js";
 import { renderMarkdown, renderStreamPreview, streamPreviewInterval, updateStreamPreview } from "./markdown.js";
 import { needsOnboarding, onboardingCopy, onboardingOptions } from "./onboarding.js";
@@ -739,7 +739,8 @@ function excerpt(text: string) {
 }
 
 function previewThread(current: Thread) {
-  const last = [...current.messages.values()].at(-1);
+  const messages = [...current.messages.values()];
+  const last = current.kind === "group" ? groupPreview(messages) : messages.at(-1);
   showSnippet(current.id, { id: last?.id, text: last?.text ?? "", conversationId: current.conversationId });
 }
 
@@ -1405,6 +1406,7 @@ function previewGroupPlan(current: Thread, text: string) {
       <option value="sequential"${mode === "sequential" ? " selected" : ""}>In sequence</option></select>
       ${mode === "sequential" ? `<select aria-label="Move Bot to start" id="reply-first">
         ${ids.map((id, i) => `<option value="${h(id)}">${i ? "Move first" : "First"} · ${h(nameOf(id))}</option>`).join("")}</select>` : ""}
+      ${mode === "parallel" ? '<span class="arrival-hint">Shown as ready</span>' : ""}
       ${!current.mentions.size ? `<span class="plan-names">${h(names(ids))}</span>` : ""}`;
   } else if (current.quote || (current.mentionsOnly && !ids.length)) {
     const quote = current.quote && threadMessage(current, current.quote.messageId);
@@ -2953,7 +2955,7 @@ function highlightMentions(root: HTMLElement, members: GroupMember[]) {
     pattern = mentionRegexCache.pattern;
   } else {
     const escaped = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
+    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?:(?![\p{L}\p{N}_-]|\.[\w])|(?=接(?:棒|力|第[一二三四五六七八九十0-9]+棒)))`, "giu");
     mentionRegexCache = { key, pattern };
   }
   const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");
@@ -2961,6 +2963,9 @@ function highlightMentions(root: HTMLElement, members: GroupMember[]) {
     // Mention spans would split the text node used for incremental appends.
     if (block.hasAttribute("data-plain-preview")) continue;
     if (!/[@＠]/.test(block.textContent ?? "")) continue;
+    const sent = block.dataset.relayIds;
+    const recipients: string[] | undefined = sent ? JSON.parse(sent) : undefined;
+    const bots = recipients && members.filter(m => m.kind === "bot");
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     const nodes: Text[] = [];
     while (walker.nextNode()) nodes.push(walker.currentNode as Text);
@@ -2972,6 +2977,12 @@ function highlightMentions(root: HTMLElement, members: GroupMember[]) {
         const tag = document.createElement("span");
         tag.className = "mentioned";
         tag.textContent = match[0];
+        if (bots && recipients) {
+          const bot = roomMember(bots, match[0].slice(1));
+          const assigned = bot && recipients.includes(bot.id);
+          tag.dataset.delivery = assigned ? "assigned" : "mention";
+          tag.title = assigned ? "Task assigned" : "Mention only · no linked task";
+        }
         parts.push(node.data.slice(start, match.index), tag);
         start = match.index + match[0].length;
       }
@@ -3018,6 +3029,7 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
   const activity = new Map<string, string>();
   const progress = new Map<string, string>();
   const completed = new Set<string>();
+  const relays = new Map<string, Run[]>();
   for (const [source, runs] of byMessage) {
     const request = visible.get(source);
     if (!request) continue;
@@ -3036,6 +3048,11 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
     for (const run of runs) {
       const card = runCard(current, run, owned, replyFiles.get(run.id));
       const target = current.invitations.get(run.id) ?? (run.parentRunId && replies.get(run.parentRunId)?.id);
+      if (target && visible.has(target)) {
+        const receivers = relays.get(target) ?? [];
+        receivers.push(run);
+        relays.set(target, receivers);
+      }
       if (!compact && target && visible.has(target)) {
         progress.set(target, (progress.get(target) ?? "") + card);
       } else {
@@ -3043,6 +3060,7 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
       }
     }
   }
+  let latestRequest: string | undefined;
   let precedingRequest: string | undefined;
   const entries: { key: string; html: string }[] = [];
   for (const message of timeline) {
@@ -3052,7 +3070,16 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
       ? threadMessage(current, current.source.get(message.runId) ?? "") : undefined;
     const reference = message.replyTo ?? (origin && { messageId: origin.id, authorName: origin.authorName, text: origin.text });
     // Show the question again whenever concurrent replies switch discussions.
+    if (message.authorKind === "user") latestRequest = message.id;
+    const earlier = message.authorKind === "bot" && latestRequest && reference && reference.messageId !== latestRequest;
     const quote = message.authorKind === "bot" && reference?.messageId === precedingRequest ? undefined : reference;
+    const receivers = relays.get(message.id) ?? [];
+    const relayIds = message.authorKind === "bot" && /[@＠]/u.test(message.text)
+      ? ` data-relay-ids="${h(JSON.stringify(receivers.map(r => r.botId)))}"` : "";
+    const receipt = receivers.map(r => {
+      const status = replies.has(r.id) ? "Replied" : r.state === "succeeded" ? "Completed" : labels[r.state];
+      return `<span>→ ${h(nameOf(r.botId))} · ${h(status)}</span>`;
+    }).join("");
     precedingRequest = message.authorKind === "user" ? message.id : reference?.messageId;
     const owned = origin?.authorKind === "user" && origin.authorId === overview.user.id;
     const files = message.authorKind === "bot" && message.runId ? replyFiles.get(message.runId) : undefined;
@@ -3064,19 +3091,21 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
     const parallel = !message.routing && message.mentionedBotIds.length > 1 && !runs.some(run => run.parentRunId || current.invitations.has(run.id));
     const route = runs.length > 1 ? runs.map(run => nameOf(run.botId)).join(parallel ? " + " : " → ") : "";
     const routeLabel = route.length > 58 ? `${runs.length} ${parallel ? "parallel tasks" : "steps"}` : route;
+    const queued = runs.filter(run => run.state === "queued").length;
     const activePlan = route && !completed.has(message.id) && runs.some(run => !isDone(run.state))
-      ? `<small class="byline group-progress" title="${h(route)}">${h(routeLabel)} · ${runs.filter(run => isDone(run.state)).length} finished</small>` : "";
+      ? `<small class="byline group-progress" title="${h(route)}">${h(routeLabel)} · ${runs.filter(run => isDone(run.state)).length} finished${queued ? ` · ${queued} queued` : ""}</small>` : "";
     const html = `<article class="turn room-turn" data-room-turn="${h(message.id)}"><div class="line ${mine ? "own" : "answer"}">
       ${mine ? "" : avatar(avatarName, message.authorKind, memberAvatarUrl(current, message.authorId))}
       <div ${messageAnchor(message)}>
         ${mine ? `<span class="sr-only">${h(message.authorName)}</span>` : `<div class="byline"><strong>${h(message.authorName)}</strong>
           ${summary ? "<span>Team summary</span>" : message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
-          ${timestamp}</div>`}
+          ${earlier ? '<span class="earlier-request">Earlier request</span>' : ""}${timestamp}</div>`}
         ${renderQuote(current, quote)}
-        ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${recipientLabel(message)}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
+        ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}"${relayIds}>${recipientLabel(message)}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
         ${files?.filter(file => !message.artifacts?.some(ref => ref.id === file.id))
           .map(file => groupFileLink(file, owned, pending)).join("") ?? ""}
+        ${receipt ? `<small class="relay-receipt" aria-label="Assigned replies">${receipt}</small>` : ""}
         ${message.routing?.kind === "quiet" && mine ? '<small class="byline">No Bot assigned</small>' : ""}
         ${message.routing?.kind === "coordinator" ? `<small class="byline">Coordinator · ${h(nameOf(message.routing.botIds[0]))}</small>` : ""}
         ${quoteAction(message, mine, copyAction(`message:${message.id}`, shownText(message, message.text)))}

@@ -726,6 +726,7 @@ class HostGroupContext(ProtocolModel):
     deliveryProjects: dict[HostIdentifier, Annotated[str, Field(max_length=100)]] = Field(default_factory=dict, max_length=32)
     deliveredMessageIds: list[HostIdentifier] = Field(default_factory=list, max_length=32)
     openFloor: HostOpenFloor | None = None
+    roundReplyIds: list[HostIdentifier] = Field(default_factory=list, max_length=8)
     speakerNames: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=8)
     publicDraft: str | None = Field(default=None, max_length=12_000)
     groupId: HostIdentifier

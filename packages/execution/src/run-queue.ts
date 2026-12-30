@@ -707,7 +707,12 @@ export class Queue {
     const window = hostWindow ?? (hosted && this.nativeWindowTokens === "auto" ? undefined : this.nativeWindowTokens);
     const teamDraft = this.store.isTeamDraft(run.id);
     const { notes, memoryRecall } = await this.recall(run, scope, input, signal, !!specialist || !!peer);
-    const offers = this.runtime.resume ? this.currentTools(run)
+    // Honor an explicit text-only turn before expanding scoped providers.
+    // Keep file work, automation, private delegations and managed teams intact.
+    const textOnly = run.groupId && !run.parentRunId && !run.triggerSource && !hosted && !teamDraft
+      && !context.inputArtifacts?.length
+      && this.store.canOmitGroupTools?.(run.id);
+    const offers = this.runtime.resume && !textOnly ? this.currentTools(run)
       .filter(({ definition }) => !teamDraft || this.store.teamDraftToolAllowed(run.id, definition.name, definition.effect)) : [];
     const tools = offers.map(({ definition }) => definition);
     const reference = hosted?.toolCatalog;

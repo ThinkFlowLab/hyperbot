@@ -127,7 +127,7 @@ export interface WorkerMessages {
   HostGroupReply: { value: { groupId: string; name: string; source: GroupMessage; messages: GroupMessage[];
     deliveredMessageIds?: string[]; deliveryProjects?: Record<string, string>;
     projectRefs?: {botId: string; name: string; messageId: string; project: string}[];
-    openFloor?: { members: string[]; text: string; directed?: boolean } | null; speakerNames?: string[]; publicDraft?: string | null } };
+    openFloor?: { members: string[]; text: string; directed?: boolean } | null; roundReplyIds?: string[]; speakerNames?: string[]; publicDraft?: string | null } };
   HostError: { error: "not_found" | "invalid_execution_grant" | "invalid_agent_state" | "agent_state_conflict" };
 }
 

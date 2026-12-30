@@ -1,6 +1,7 @@
 import type { VaultInput, VaultRevision, ApprovalSettings, ApprovalRule, LocationInput, OwnerMemoryEdit, BotEdit, ConnectionGrantSpec, ConnectorTriggerSpec, GroupMessageInput, GroupSettingsEdit, MemberKind, MemoryEdit, MemorySettings, ScheduleEdit, ScheduleSpec, TrajectoryQuery, UsageQuery, WebhookSpec } from "@hyperbot/contracts";
 import { bytes, mountActions, mountAssets, mountDesktop, mountEventMultiplexer, mountPrivateConversations, memberKind, openLocalApp, resolveActionStream, resourceId, stream, validKey,
   type Cursor, type Id, type Key, type LocalApp, type LocalAppOptions, type WithBody } from "@hyperbot/local-app";
+import { groupPreview } from "./ui/navigation.js";
 
 const starterOrder = [
   "web_search", "fetch_webpage", "ask_user", "save_text_artifact", "get_utc_time",
@@ -112,8 +113,8 @@ export function createChatApp(options: LocalAppOptions & {
     return reply.code(204).send();
   });
 
-  // includePreview is a first-prompt label. Sidebar snippets use the latest
-  // visible message instead and never forward the rest of the page.
+  // includePreview is a first-prompt label. Sidebar snippets use the current
+  // discussion and never forward the rest of the page.
   app.get<Id>("/api/sidebar/bot/:id", async ({ params, localClient: client }) => {
     const [current] = await client.listConversations(params.id);
     const last = current && (await client.conversationChat(current.id)).messages.at(-1);
@@ -123,7 +124,7 @@ export function createChatApp(options: LocalAppOptions & {
     const [page, members] = await Promise.all([
       client.groupChat(params.id), client.listGroupMembers(params.id).catch(() => []),
     ]);
-    const last = page.messages.at(-1);
+    const last = groupPreview(page.messages);
     return { id: last?.id, members: members.slice(0, 4), text: last?.text.replace(/\s+/gu, " ").trim().slice(0, 160).toWellFormed() ?? "" };
   });
   app.post<{ Body: { id: string; kind: "login" | "reply" } }>("/api/local-harnesses/check", ({ body, localClient }, reply) => {

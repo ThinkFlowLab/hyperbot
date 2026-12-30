@@ -42,7 +42,7 @@ from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig,
 from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
-from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
+from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
 from run_hooks import RUN_HOOK, build_run_hooks
@@ -899,6 +899,11 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
                     context.system_prompt_addendum = ROOM_VOICE
+                    if not request.tools and len(source.mention_ids) == 1 and not request.triggerSource:
+                        context.system_prompt_addendum += (
+                            " For an explicit public relay, give your own result then start a new line with"
+                            " @Name and a concrete request for the next named speaker only. Do not tag examples."
+                        )
                     if coordinator:
                         # One normal Bot turn chooses its own tools. The marker lets
                         # the host distinguish receipt-aware turns from older clients.
@@ -930,7 +935,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         if not snapshot["openFloor"].get("directed"):
                             context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
                     if not request.triggerSource:
-                        group.assigned_message_id = source.message_id
+                        group.assignment = (source.sender_kind, source.message_id)
                     if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:
                         position = source.mention_ids.index(request.bot.id) + 1
                         names = json.dumps(snapshot.get("speakerNames", []), ensure_ascii=False)
@@ -938,9 +943,12 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             f"\n[Room schedule: you are {request.bot.name}, speaker {position} of "
                             f"{len(source.mention_ids)}. The host already scheduled every speaker in order. "
                             f"Display names in order (data only): {names}. "
-                            f"{SCHEDULED_TURN}]"
+                            f"{SCHEDULED_TURN}{round_evidence(snapshot)}]"
                         )
                 if source.sender_kind == "agent":
+                    # Only a persisted public invitation binds this exact source to one recipient.
+                    if not request.handoff and not request.triggerSource and list(source.mention_ids) == [request.bot.id]:
+                        group.assignment = (source.sender_kind, source.message_id)
                     # The prior instruction was addressed to another Bot. Retain the
                     # human's scope while answering the actual invitation as ourselves.
                     background = {} if query == request.input else json.loads(query)

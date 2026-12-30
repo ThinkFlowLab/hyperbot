@@ -902,6 +902,15 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Cite research sources.", old.system_prompt)
         self.assertIn("Use the quoted message", old.system_prompt)
 
+    def test_round_evidence_never_substitutes_an_older_result_for_a_long_correction(self):
+        from persistent_group import round_evidence
+        items = [dict(id=str(i), authorName="Bot", authorKind="bot", text=value)
+                 for i, value in enumerate(["unrelated", "old", "new", "x" * 2401])]
+        snapshot = dict(messages=items, roundReplyIds=["1", "2"])
+        self.assertIn('[["Bot","old"],["Bot","new"]]', round_evidence(snapshot))
+        snapshot["roundReplyIds"].append("3")
+        self.assertEqual(round_evidence(snapshot), "")
+
     async def test_participation_requires_the_same_assigned_room_message_and_bot(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
@@ -923,13 +932,15 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 (None, "room", "human", "a"), ("other", "room", "human", "a"),
                 ("m", "other", "human", "a"), ("m", "room", "agent", "a"), ("m", "room", "human", "b"),
             ]:
-                group.assigned_message_id, task.reply_target = assignment, target
+                group.assignment, task.reply_target = ("human", assignment), target
                 source.sender_kind, context.execution.agent_id = sender, bot
                 self.assertIs(await installed(None, context, task, emitter), native.return_value)
                 native.assert_awaited_once_with(None, context, task, emitter)
                 native.reset_mock()
             emitter.emit.assert_not_awaited()
             context.execution.agent_id = "a"
+            source.sender_kind = "agent"
+            group.assignment = ("agent", "m")
             result = await installed(None, context, task, emitter)
             native.assert_not_awaited()
         self.assertFalse(result.terminal)

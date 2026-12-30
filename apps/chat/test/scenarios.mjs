@@ -730,6 +730,11 @@ scenario("50c-group-order", "Interleaved replies keep publication order, quotes 
   assert(await gap() <= 2);
   release.resolve();
   await turns.nth(3).getByText("Final report").waitFor();
+  assert.equal(await turns.nth(3).locator(".earlier-request").innerText(), "Earlier request");
+  assert.equal(await turns.nth(2).locator(".earlier-request").count(), 0);
+  assert.equal(await page.locator(`#nav-items [data-id="${group.id}"] .nav-label`).getAttribute("data-preview"), "Completed: Check the dates");
+  const sidebar = await page.evaluate(async id => (await fetch("/api/sidebar/group/" + id)).json(), group.id);
+  assert.equal(sidebar.text, "Completed: Check the dates");
   const ids = (await sdk.groupChat(group.id)).messages.map(m => m.id);
   assert.deepEqual(await order(), ids);
   assert.equal(await turns.nth(3).locator("button.quote").getAttribute("data-id"), first.message.id);
@@ -747,6 +752,8 @@ scenario("50c-group-order", "Interleaved replies keep publication order, quotes 
   });
   await page.reload();
   await turns.nth(4).waitFor();
+  assert.equal(await turns.nth(3).locator(".earlier-request").count(), 1);
+  assert.equal(await turns.nth(4).locator(".earlier-request").count(), 0);
   assert.deepEqual(await order(), [...ids, "another-reply"]);
   const quote = turns.nth(4).locator("button.quote");
   assert.equal(await quote.getAttribute("data-id"), second.message.id);

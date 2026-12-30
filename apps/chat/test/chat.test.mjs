@@ -484,6 +484,8 @@ test("an application group answers without a mention and hands off to a teammate
       const position = await bounds.jsonValue();
       assert(position.sameTurn && position.top >= position.bottom && position.right <= width, JSON.stringify(position));
       assert.equal(await invitation.locator(".mentioned").innerText(), "@Quill");
+      assert.equal(await invitation.locator(".mentioned").getAttribute("data-delivery"), "assigned");
+      assert.match(await page.locator(".relay-receipt").first().innerText(), /Quill/);
       assert.equal(await publishedText.filter({ hasText: "invite a comment" }).locator(".mentioned").innerText(), "＠Atlas");
     }
   } finally { allowComment.resolve(); }
@@ -496,6 +498,7 @@ test("an application group answers without a mention and hands off to a teammate
   assert.equal(turn.invitation, "Autumn sunset.\n@Quill Thoughts?");
   assert.equal(turn.original_request, "＠Atlas invite a comment");
   await publishedText.filter({ hasText: "Final check complete." }).waitFor();
+  await page.locator(".relay-receipt").filter({ hasText: "Quill · Replied" }).first().waitFor();
   const after = await client.groupChat(groupId);
   const source = after.messages.find(m => m.text === "＠Atlas invite a comment");
   const speakers = after.runs.filter(r => r.sourceMessageId === source.id);
