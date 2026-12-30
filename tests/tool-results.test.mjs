@@ -161,3 +161,38 @@ test("only complete top-level read hints survive paging within the encoded limit
     assert.equal(page(other).noNewEvidence, undefined);
   }
 });
+
+test("paged local command and patch verification replies expose diagnostics without changing offsets", async () => {
+  const stdout = "first line\n" + "🌱\\\n".repeat(10000) + "stdout summary";
+  const stderr = "\u0001".repeat(5000) + "final error";
+  const content = JSON.stringify({ exitCode: 1, stdout, stderr, other: "not part of the preview" });
+  for (const name of ["local_bash", "local_apply_patch"]) {
+    const call = completedCall(content, { name });
+    const reply = toolReply(call, true);
+    const first = JSON.parse(reply);
+    assert.equal(first.status, "partial");
+    assert.ok(first.stdout_tail.endsWith("stdout summary"));
+    assert.ok(first.stderr_tail.endsWith("final error"));
+    assert.ok(first.stdout_tail.isWellFormed());
+    assert.equal(first.text, content.slice(0, first.next_offset));
+    assert.equal(first.result_id, call.id);
+    assert.ok(!reply.includes("not part of the preview"));
+    const reader = new ToolResultPages({ tools: { completedResult: () => content } });
+    let text = first.text;
+    let offset = first.next_offset;
+    while (offset !== null) {
+      const next = JSON.parse((await reader.execute(undefined, { result_id: call.id, offset },
+        { runId: "run", signal: AbortSignal.timeout(2000) })).content);
+      assert.equal(next.stderr_tail, undefined);
+      text += next.text;
+      offset = next.next_offset;
+    }
+    assert.equal(text, content);
+    const small = toolReply(call, true, { inlineLimit: 1024 });
+    assert.ok(small.length <= 1024 && JSON.parse(small).next_offset > 0);
+    const noPager = toolReply(call, false, { inlineLimit: 1024 });
+    assert.ok(noPager.length <= 1024 && noPager.includes("final error") && noPager.includes("stdout summary"));
+    assert.equal(JSON.parse(toolReply({ ...call, hostWait: true }, true)).stderr_tail, undefined);
+  }
+  assert.equal(JSON.parse(toolReply(completedCall(content, { name: "read_skill" }), true)).stderr_tail, undefined);
+});

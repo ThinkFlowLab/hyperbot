@@ -197,6 +197,14 @@ Unicode character. Keep the original `result_id` and pass each returned
 `next_offset` to `read_tool_result` until the offset is null. Offsets count
 UTF-16 code units. The server checks access against the current run.
 
+For long `local_bash` commands and `local_apply_patch` verification, the first
+page also includes `stdout_tail` and `stderr_tail`. These excerpts help identify
+the last diagnostic without running the command again. They do not affect
+page offsets. When the local capture or stored receipt reaches its limit,
+the affected stream keeps its beginning and end with an omission marker.
+Check `truncation.stdout` and `truncation.stderr` before assuming the log is
+complete. Paging can recover only the retained text.
+
 To locate a passage without another provider call, pass a literal phrase
 to `read_tool_result`, for example
 `{ "result_id": "<returned ID>", "offset": 0, "find": "Batch [7]" }`.
