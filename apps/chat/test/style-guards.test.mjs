@@ -29,7 +29,7 @@ function checkUI(file, text) {
   const footer = /<footer class="composer-wrap">[\s\S]*?<\/footer>/.exec(text);
   assert.ok(footer, "main.ts missing composer");
   const slots = new Set(["form#composer", "div#composer-quote", "textarea#message-text", "div#composer-files",
-    "div.composer-actions", "div.actions", "div#mention-controls", "input#attachment-picker", "button#attach-files",
+    "div.composer-actions", "div.actions", "div#mention-controls", "input#attachment-picker", "button#attach-files", "button#mention-bot",
     "button#steer-message", "button#stop-message", "button#send-message", "span"]);
   for (const tag of footer[0].matchAll(/<([a-z][\w-]*)\b([^>]*)>/gi)) {
     if (tag.index === 0) continue;

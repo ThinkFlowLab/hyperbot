@@ -341,6 +341,12 @@ test("group files follow the matching Bot reply after an intervening message and
     await turns.nth(2).getByRole("img", { name: "second.png" }).evaluate(img => img.decode());
     assert.equal(await turns.locator(".artifact").count(), 2);
     assert.equal(await turns.first().locator(".artifact").count(), 0);
+    const activity = turns.first().locator(".room-activity");
+    const delivered = runs.toReversed();
+    const names = delivered.map(run => bots.find(bot => bot.id === run.botId).name);
+    assert.equal(await activity.locator(":scope > summary").getAttribute("title"), names.join(" + "));
+    assert.deepEqual(await activity.locator("[data-run-id]").evaluateAll(cards => cards.map(c => c.dataset.runId)),
+      delivered.map(run => run.id));
   }
   await checkFiles();
   await page.reload();
@@ -497,6 +503,7 @@ test("an application group answers without a mention and hands off to a teammate
   const activity = page.locator(`[data-message-id="${source.id}"] .room-activity`);
   await activity.waitFor();
   assert.equal(await activity.locator(".run-card:visible").count(), 0);
+  assert.equal(await activity.locator(":scope > summary").getAttribute("title"), "Atlas → Quill → Atlas → Quill");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 780 });
     const header = await page.locator(".workspace-heading").boundingBox();

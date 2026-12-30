@@ -625,6 +625,10 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   await list.waitFor();
   await field.press("Enter");
   await page.getByLabel("Handoff Bot").selectOption({ label: "Quill" });
+  await select(page, "Atlas");
+  await select(page, "Editorial team");
+  await button(page, "Remove mention of Atlas").waitFor();
+  assert.equal(await page.getByLabel("Handoff Bot").locator("option:checked").textContent(), "Quill");
   await field.pressSequentially("@qu");
   await field.press("Enter");
   await button(page, "Remove mention of Atlas").waitFor();
@@ -639,6 +643,181 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   const { runs } = await sdk.groupChat(group.id);
   assert(runs.some(({ sourceMessageId, run }) => sourceMessageId === turn.id && run.botId === atlas.id));
 }, members);
+scenario("50b-group-recipients", "Eight explicit recipients keep the draft and send control visible on phones", async (page, { sdk, group, atlas, quill }) => {
+  const members = [atlas, quill];
+  for (let i = 0; i < 6; i++) {
+    const bot = await sdk.createBot(`Reviewer ${i} ${"department".repeat(5)}`, "Review the plan.");
+    await sdk.addGroupMember(group.id, "bot", bot.id);
+    members.push(bot);
+  }
+  await select(page, "Editorial team");
+  await page.setViewportSize({ width: 320, height: 568 });
+  const trigger = button(page, "Add a Bot mention");
+  const list = page.getByRole("listbox", { name: "Mention a Bot" });
+  const extra = await sdk.createBot("Observer", "Read the plan.");
+  await sdk.addGroupMember(group.id, "bot", extra.id);
+  const limit = page.getByRole("status").filter({ hasText: "This group has 9 Bots" });
+  for (const input of ["@everyone Review", "＠所有人，请确认"]) {
+    await message(page).fill(input);
+    await limit.waitFor();
+  }
+  const draft = "请检查发布计划";
+  await message(page).fill(draft);
+  await limit.waitFor({ state: "hidden" });
+  await trigger.click();
+  await message(page).press("Escape");
+  assert.equal(await message(page).inputValue(), draft);
+  for (const [index, bot] of members.entries()) {
+    await trigger.click();
+    assert.equal(await list.getByRole("option").count(), members.length + 1 - index);
+    await list.getByRole("option", { name: bot.name, exact: true }).click();
+    assert.equal(await message(page).inputValue(), draft);
+  }
+  assert.equal(await page.locator("[data-unmention]").count(), 8);
+  assert(await trigger.isHidden());
+  for (const [width, height] of [[320, 568], [740, 320]]) {
+    await page.setViewportSize({ width, height });
+    const send = await sendButton(page).boundingBox();
+    assert(send.y >= 0 && send.y + send.height <= height && send.x + send.width <= width);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await sendButton(page).click();
+  await page.locator(".room-activity").waitFor();
+  const chat = await sdk.groupChat(group.id);
+  const sent = chat.messages.find(m => m.text === draft);
+  assert.deepEqual(sent.mentionedBotIds.toSorted(), members.map(bot => bot.id).sort());
+  assert.deepEqual(chat.runs.map(({ run }) => run.botId).sort(), sent.mentionedBotIds.toSorted());
+  const mention = page.locator(".own .message-text > .mentioned").first();
+  assert(await mention.evaluate(n => getComputedStyle(n).color === getComputedStyle(n.parentElement).color));
+  await page.setViewportSize({ width: 320, height: 568 });
+  const recipients = mention.locator("summary");
+  assert.equal(await recipients.innerText(), "@ 8 Bots");
+  assert(await recipients.evaluate(n => getComputedStyle(n).color === getComputedStyle(n.closest(".message-text")).color));
+  const activity = page.locator(".room-activity > summary");
+  await activity.getByText("8 parallel tasks", { exact: false }).waitFor();
+  await activity.click();
+  assert((await activity.boundingBox()).height < 80);
+  await activity.click();
+  assert((await mention.locator("..").boundingBox()).height < 120);
+  await recipients.focus();
+  await recipients.press("Enter");
+  assert.deepEqual((await mention.locator(":scope > span").allInnerTexts()).sort(), members.map(bot => "@" + bot.name).sort());
+  await recipients.press("Enter");
+  assert.equal(await mention.locator(":scope > span:visible").count(), 0);
+}, members);
+
+scenario("50c-group-order", "Interleaved replies keep publication order, quotes and the bottom edge", async (page, { sdk, group, atlas, quill, release }) => {
+  await select(page, "Editorial team");
+  await page.setViewportSize({ width: 320, height: 420 });
+  const post = (input, bot) => sdk.postGroupMessage(group.id, { input, mentionedBotIds: [bot.id] }, randomUUID());
+  const turns = page.locator("#chat-log .room-turn");
+  const order = async () => turns.evaluateAll(nodes => nodes.map(n => n.dataset.roomTurn));
+  const gap = async () => page.locator("#chat-log").evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop);
+  const first = await post("Stream a report", atlas);
+  await turns.first().getByText("Drafting now").waitFor();
+  const second = await post("Check the dates", quill);
+  await turns.nth(2).getByText("Completed: Check the dates").waitFor();
+  assert(await gap() <= 2);
+  release.resolve();
+  await turns.nth(3).getByText("Final report").waitFor();
+  const ids = (await sdk.groupChat(group.id)).messages.map(m => m.id);
+  assert.deepEqual(await order(), ids);
+  assert.equal(await turns.nth(3).locator("button.quote").getAttribute("data-id"), first.message.id);
+  // A later peer can return to the second question after the first Bot finally replied.
+  await page.route("**/api/groups/*/chat*", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const [question, followup, reply, late] = json.messages;
+    const peer = { ...reply, id: "another-reply", runId: null, text: "Dates confirmed",
+      replyTo: { messageId: followup.id, authorName: followup.authorName, text: followup.text } };
+    // Persisted order is authoritative even when timestamps tie or the clock steps back.
+    late.at = new Date(Date.parse(question.at) - 1000).toISOString();
+    json.messages.push(peer);
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  await turns.nth(4).waitFor();
+  assert.deepEqual(await order(), [...ids, "another-reply"]);
+  const quote = turns.nth(4).locator("button.quote");
+  assert.equal(await quote.getAttribute("data-id"), second.message.id);
+  await quote.click();
+  await turns.nth(1).locator(".quote-highlight").waitFor();
+}, members);
+
+scenario("50d-delayed-group-events", "A fast POST cannot jump ahead of earlier group events", async (page, { sdk, group, atlas }) => {
+  // Delay delivery to Chat while retaining the browser's real subscription.
+  await page.addInitScript(() => {
+    const queue = [];
+    let paused = true;
+    window.resumeGroupEvents = () => {
+      paused = false;
+      for (const deliver of queue.splice(0)) deliver();
+    };
+    window.EventSource = class extends EventSource {
+      set onmessage(handler) {
+        super.onmessage = event => {
+          const { channel } = JSON.parse(event.data);
+          if (paused && channel?.startsWith("/api/groups/")) queue.push(() => handler(event));
+          else handler(event);
+        };
+      }
+    };
+  });
+  await page.reload();
+  await select(page, "Editorial team");
+  await page.locator('#connection-state[data-status="connected"]').waitFor();
+  const prior = await sdk.postGroupMessage(group.id, { input: "Other tab", mentionedBotIds: [atlas.id] }, randomUUID());
+  await sdk.waitForRun(prior.runs[0].id, undefined, AbortSignal.timeout(5000));
+  await message(page).fill("Current tab");
+  await sendButton(page).click();
+  const turns = page.locator("#chat-log .room-turn");
+  await turns.first().getByText("Current tab", { exact: true }).waitFor();
+  assert.equal(await turns.count(), 1);
+  await page.evaluate(() => window.resumeGroupEvents());
+  const ids = (await sdk.groupChat(group.id)).messages.map(m => m.id);
+  const check = async () => {
+    await turns.nth(2).getByText("Current tab", { exact: true }).waitFor();
+    assert.deepEqual(await turns.evaluateAll(nodes => nodes.map(n => n.dataset.roomTurn)), ids);
+  };
+  await check();
+  await page.reload();
+  await check();
+}, members);
+
+scenario("50e-group-inflight", "Changing recipients during a slow send keeps the next group draft scoped", async (page, { sdk, group, atlas, quill }) => {
+  await select(page, "Editorial team");
+  const pick = async name => {
+    await button(page, "Add a Bot mention").click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  const wait = Promise.withResolvers();
+  const received = Promise.withResolvers();
+  await page.route("**/api/groups/*/messages", async route => {
+    received.resolve();
+    await wait.promise;
+    await route.continue();
+  }, { times: 1 });
+  await pick("Atlas");
+  await message(page).fill("First request");
+  await sendButton(page).click();
+  await received.promise;
+  try {
+    await button(page, "Remove mention of Atlas").click();
+    await pick("Quill");
+    await page.getByLabel("Handoff Bot").selectOption({ label: "Atlas" });
+    await message(page).fill("Second request");
+  } finally { wait.resolve(); }
+  await text(page, "Completed: First request").waitFor();
+  await page.locator('#composer:not([aria-busy="true"])').waitFor();
+  assert.equal(await message(page).inputValue(), "Second request");
+  assert.equal(await button(page, "Remove mention of Quill").count(), 1);
+  assert.equal(await page.getByLabel("Handoff Bot").inputValue(), atlas.id);
+  await sendButton(page).click();
+  await page.locator(".room-activity").nth(1).waitFor();
+  const { messages } = await sdk.groupChat(group.id);
+  assert.deepEqual(messages.filter(m => m.authorKind === "user").map(m => m.mentionedBotIds), [[atlas.id], [quill.id]]);
+}, members);
+
 scenario("51-group-files-empty", "The empty group files panel displays a useful empty state", async (page) => {
   await select(page, "Editorial team");
   const panel = await sheet(page, "Group files");
