@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { withDeadline } from "@hyperbot/runtime";
 import { artifactTextLimits, type AgentCoreRuntime } from "@hyperbot/core";
-import { trimResearchCache, type CachedPage, type ResearchProgress } from "./research-progress.js";
+import { previewText, trimResearchCache, type CachedPage, type ResearchProgress } from "./research-progress.js";
 
 const dnsHint = "DNS returned a non-public address, possibly from a fake-IP proxy. The reader blocked the connection. Report the DNS or proxy limitation if the source cannot be verified.";
 const stopHint = "DNS blocked multiple hosts. Previously readable hosts may still work. Report skipped sources as untested. Stop trying mirrors or searching for copies. Report the network or proxy limitation and ask for the source text.";
@@ -27,6 +28,7 @@ function evidenceDelta(text: string, route: string, progress: ResearchProgress, 
   try {
     const value = JSON.parse(text);
     const rows = Array.isArray(value) ? value : [value?.notes, value?.results, value?.items].find(Array.isArray);
+    if (reused && rows) return { kind: "records", observed: rows.length, new: 0 };
     records = rows?.map(recordKey);
   } catch { /* Compare HTML, truncated JSON and excessively nested records as text. */ }
   const keys = records ?? (text.trim() ? [text.trim()] : []);
@@ -62,6 +64,8 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     const cached = progress.pages.get(key);
     // Only a new tool call may spend a retry. Share in-flight reads and all slices of one batch.
     let earlier = extendedPages.get(key) ?? (cached?.retry === "available" ? undefined : cached?.preview);
+    // A caller can stop waiting without cancelling the owner of the shared read.
+    if (earlier) earlier = withDeadline(earlier, signal);
     if (batch && earlier && !extendedPages.has(key) && (await earlier).truncated) earlier = extendedPages.get(key);
     if (!cached && progress.pages.size >= budget) {
       return { status: "retrieval_budget_exhausted", next: "Use the sources already read." };
@@ -73,7 +77,7 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
         remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined };
     }
     signal.throwIfAborted();
-    const pending = earlier ?? readPage(key, signal, batch).catch(() => ({
+    const pending = earlier ?? withDeadline(readPage(key, signal, batch), signal).catch(() => ({
       status: "unavailable" as const, reason: "reader_error", httpStatus: undefined, url: key, title: "", text: "", truncated: false,
     }));
     const retried = !earlier && cached?.retry === "available";
@@ -83,10 +87,17 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
       const entry: CachedPage = { preview: pending, extended: batch };
       if (cached?.retry) entry.retry = "spent";
       entry.preview = pending.then(page => {
+        // Cancellation must not replace a usable preview or strand a page slot.
+        // Leave any newer request for the same URL alone.
+        if (signal.aborted && progress.pages.get(key) === entry) {
+          if (cached) progress.pages.set(key, cached);
+          else progress.pages.delete(key);
+          return page;
+        }
         if (!entry.retry && page.status === "unavailable" && page.httpStatus == null &&
             (page.reason === "timeout" || page.reason === "transport_error")) entry.retry = "available";
         return !batch || page.text.length <= 12000 ? page :
-          { ...page, text: page.text.slice(0, 12000).toWellFormed(), truncated: true };
+          { ...page, text: previewText(page.text, 12000), truncated: true };
       });
       progress.pages.set(key, entry);
     }

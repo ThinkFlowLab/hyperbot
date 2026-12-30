@@ -496,11 +496,28 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
                 async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
                     held = tasks.create_task(pool.parse(*args))
                     await entered.wait()
+                    pool.expiry.cancel()
+                    pool.expire_idle()
+                    self.assertIsNone(child.returncode)
                     batch = await asyncio.gather(pool.parse(*args), pool.parse(*args))
                     self.assertEqual(batch, [first, first])
                     release.set()
                 self.assertEqual(held.result(), first)
             self.assertEqual(spawn.await_count, 2)
+
+    async def test_html_parsers_retire_idle_children_and_restart(self):
+        pool = HtmlParsers(size=1, idle_seconds=0)
+        self.addAsyncCleanup(pool.close)
+        args = (b"<article>Example text.</article>", "text/html", "https://example.org/", 200)
+        first = await pool.parse(*args)
+        child = pool.idle.get_nowait()
+        pool.idle.put_nowait(child)
+        await asyncio.wait_for(child.wait(), 10)
+        self.assertTrue(pool.idle.empty())
+        self.assertEqual(await pool.parse(*args), first)
+        await pool.close()
+        self.assertFalse(pool.retiring)
+        self.assertIsNone(pool.expiry)
 
     async def test_html_parsers_release_cancelled_work_and_preserve_native_text(self):
         pool = HtmlParsers(size=1)
