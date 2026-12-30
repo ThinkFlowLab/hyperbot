@@ -514,6 +514,24 @@ test("group chat incrementally patches .room-turn nodes, highlights new mentions
   assert.equal(groupCheck.preserved, true, "expected unchanged .room-turn DOM node to be preserved during group streaming/updates");
   assert.equal(groupCheck.mentionText, "@Beta", "expected @Beta mention to be highlighted in newly added group reply");
 
+  // Completing a handoff must not force a full redraw for every subsequent message.
+  const handoff = await sdk.postGroupMessage(group.id, {
+    input: "Review and pass it on", mentionedBotIds: [botA.id], handoffBotId: botB.id,
+  }, "r3-handoff");
+  const done = await sdk.waitForRun(handoff.runs[0].id, undefined, AbortSignal.timeout(6000));
+  assert.equal(done.state, "succeeded");
+  assert.ok(done.childRunId);
+  const summary = page.locator(`[data-message-id="${handoff.message.id}"] .room-activity`);
+  await summary.locator(":scope > summary").click();
+  assert.equal(await summary.locator(".run-card:visible").count(), 2);
+  const next = await sdk.postGroupMessage(group.id, {
+    input: "A new topic", mentionedBotIds: [botA.id],
+  }, "r3-after-handoff");
+  await page.locator(`[data-message-id="${next.message.id}"] .room-activity`).waitFor();
+  assert.equal(await page.evaluate(() => window.__firstRoomTurnEl.isConnected), true);
+  assert.equal(await summary.locator(".run-card:visible").count(), 2);
+  assert.equal(await page.locator(`[data-run-id="${done.childRunId}"]`).count(), 1);
+
   // Switch away to Alpha (primes inspector cache) -> Group R3 -> Alpha and verify cached group artifacts & inspector endpoints are not refetched
   await page.locator("#nav-items button", { hasText: "Alpha" }).first().click();
   await page.getByRole("heading", { name: "Alpha", exact: true, level: 1 }).waitFor();
