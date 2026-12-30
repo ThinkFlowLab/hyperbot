@@ -73,6 +73,90 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   assert.deepEqual((await call({ id: first }, "read_session_turn")).turns, []);
 });
 
+test("conversation search streams newest readable hits without sorting the entire FTS result", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const bot = store.createBot("Guide", "Assist.");
+  const chat = () => store.createConversation(bot.id, localAdmin.userId).id;
+  const allowed = chat(), hidden = chat();
+  const post = (conversationId, text) => store.conversations.insert({
+    conversationId, text, authorId: localAdmin.userId, authorName: "Owner", authorKind: "user",
+  }).id;
+  post(allowed, "Sunrise 计划 old");
+  const second = post(allowed, "Sunrise 计划 middle");
+  const first = post(allowed, "Sunrise 计划 latest");
+  post(hidden, "Sunrise 计划 hidden");
+  post(hidden, "Sunrise 计划 hidden again");
+  const cached = store.db.cached.bind(store.db);
+  let sql;
+  store.db.cached = query => {
+    if (query.includes("chat_fts MATCH")) sql = query;
+    return cached(query);
+  };
+  for (const q of ["sunri", "计划"]) {
+    const checked = [];
+    const hits = store.searchConversationMessages(q, localAdmin, id => {
+      checked.push(id);
+      return id === allowed;
+    }, 2);
+    assert.deepEqual(hits.map(hit => hit.messageId), [first, second]);
+    assert.deepEqual(checked, [hidden, allowed]);
+  }
+  const plan = store.db.prepare("EXPLAIN QUERY PLAN " + sql).all().map(row => row.detail);
+  assert.doesNotMatch(plan.join("\n"), /TEMP B-TREE FOR ORDER BY/);
+});
+
+test("private search returns each matching request or reply once across the sparse lookup threshold", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const bot = store.createBot("Guide", "Assist.");
+  const chat = () => store.createConversation(bot.id, localAdmin.userId).id;
+  const older = chat(), active = chat();
+  function seed(input, output) {
+    const { run } = store.enqueue(bot.id, older, input, randomUUID(), localAdmin);
+    const lease = store.claim();
+    store.finish(run.id, "succeeded", output, null);
+    store.releaseRunLease(lease);
+    return run.id;
+  }
+  const both = seed("Mercury 交付", "Mercury 交付");
+  const reply = seed("Question", "Mercury 交付");
+  const request = seed("Mercury 交付", "Answer");
+  const { run } = store.enqueue(bot.id, active, "Recall", randomUUID(), localAdmin);
+  store.claim();
+  const find = (query, extra = {}) => store.previousTurns(run.id, { query, candidates: true, ...extra }).map(t => t.id);
+  for (let count = 4; count <= 129; count++) {
+    if ([4, 128, 129].includes(count)) {
+      for (const query of ["mercury", "交付"]) {
+        assert.deepEqual(find(query), [request, reply, both]);
+        assert.deepEqual(find(query, { session: active }), []);
+        assert.deepEqual(find(query, { current: true }), []);
+      }
+    }
+    if (count < 129) store.conversations.insert({ conversationId: active, text: "Mercury 交付",
+      authorId: localAdmin.userId, authorName: "Owner", authorKind: "user" });
+  }
+  assert.deepEqual(find("absent"), []);
+});
+
+test("alternate searches stop only after a distinct overflow hit and still rank by every query", async t => {
+  const { search } = await import("../packages/session-search/dist/rank.js");
+  const rows = Array.from({ length: 1000 }, (_, i) => ({
+    id: String(i), session: String(i), input: i === 1 ? "blue amber" : "blue", output: "",
+  }));
+  const calls = [];
+  const page = await search((_, { query }) => {
+    calls.push(query);
+    if (query === "blue") return rows;
+    if (query === "duplicate") return [rows[0]];
+    return [{ ...rows[0], id: "extra" }];
+  }, undefined, "run", { query: "blue", alternates: ["duplicate", "extra", "amber"] }, t.signal);
+  assert.deepEqual(calls, ["blue", "duplicate", "extra"]);
+  assert.match(page.guidance, /Narrow/);
+  assert.equal(page.turns[0].id, "1");
+  assert.equal(page.next_offset, 12);
+});
+
 test("history pagination preserves literal matches within the inline and candidate budgets", async () => {
   const { historyPage } = await import("../packages/session-search/dist/history-page.js");
   const matches = Array.from({ length: 1001 }, (_, i) => ({

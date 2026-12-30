@@ -632,6 +632,8 @@ export class Store implements MemoryStore {
   searchConversationMessages?(query: string, principal: Principal, readable: (id: string) => boolean, limit: number) {
     const match = chatMatch(query);
     if (!match) return [];
+    // The FTS rowid equals the message sequence. Let FTS emit newest hits first
+    // so the iterator can stop after enough readable messages without a full sort.
     const rows = this.db.cached(`SELECT m.id AS messageId, m.text, m.at, m.conversation_id AS conversationId,
         c.bot_id AS botId, c.kind, m.author_name AS authorName
       FROM chat_fts JOIN messages m ON m.sequence = chat_fts.rowid JOIN conversations c ON c.id = m.conversation_id
@@ -639,7 +641,7 @@ export class Store implements MemoryStore {
         AND ((c.kind = 'private' AND c.owner_id = ? AND (c.application_id IS NULL OR c.application_id = ?))
           OR (c.kind = 'group' AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = c.id
             AND cm.kind = 'user' AND cm.member_id = ? AND cm.left_at IS NULL)))
-      ORDER BY m.sequence DESC`);
+      ORDER BY chat_fts.rowid DESC`);
     const hits = [];
     const checked = new Map<string, boolean>();
     for (const row of rows.iterate("terms:(" + match + ")", this.access.workspaceOf(principal.userId) ?? null,
@@ -4066,8 +4068,22 @@ export class Store implements MemoryStore {
     const tokens = !detail && value ? chatMatch(value) : "";
     const match = tokens && !/\p{Script=Han}/u.test(value) && /\s/.test(value)
       ? 'body:"' + value.normalize("NFKC").replaceAll('"', '""') + '"' : tokens;
-    const hits = "SELECT rowid FROM chat_fts WHERE chat_fts MATCH ?";
     if (!detail && value && !match) return [];
+    // Sparse terms should drive indexed run lookups, not a walk through every
+    // run in the application. For common terms keep the newest-first LIMIT.
+    // Probe only for the plan. Both paths recheck matches and scope together.
+    const hits = "SELECT rowid FROM chat_fts WHERE chat_fts MATCH ?";
+    const sparseLimit = 128;
+    const hitCount = match ? this.db.get<{ n: number }>(`SELECT count(*) AS n FROM (${hits} LIMIT ?)`, match, sparseLimit + 1)!.n : undefined;
+    if (hitCount === 0) return [];
+    const sparse = hitCount !== undefined && hitCount <= sparseLimit;
+    const matchingRuns = sparse ? `r.rowid IN (
+      SELECT source.rowid FROM chat_fts JOIN messages m ON m.sequence = chat_fts.rowid
+        JOIN runs source ON source.origin_message_id = m.id WHERE chat_fts MATCH ?
+      UNION ALL
+      SELECT response.rowid FROM chat_fts JOIN messages m ON m.sequence = chat_fts.rowid
+        JOIN runs response ON response.id = m.run_id WHERE chat_fts MATCH ?
+    )` : `(request.sequence IN (${hits}) OR reply.sequence IN (${hits}))`;
     const rows = this.db.all<Turn & { session: string; id: string; at: string; attempt: number }>(`
       SELECT r.id, r.conversation_id AS session, request.at, r.execution_attempt AS attempt, request.text AS input, COALESCE(reply.text, r.output) AS output
       FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
@@ -4080,12 +4096,13 @@ export class Store implements MemoryStore {
         AND (? IS NULL OR EXISTS (SELECT 1 FROM tool_calls c WHERE c.run_id = r.id
           AND c.attempt = r.execution_attempt AND c.name = ?))
         AND (? IS NULL OR r.conversation_id = ?)
-        AND ${detail ? "r.id = ?" : match ? `(request.sequence IN (${hits}) OR reply.sequence IN (${hits}))` : "1"}
+        AND ${detail ? "r.id = ?" : match ? matchingRuns : "1"}
       ORDER BY r.rowid DESC LIMIT ?`, scope.userId, scope.appId, scope.botId, scope.conversationId, runId,
       since, since === null ? null : new Date(since).toISOString(),
       until, until === null ? null : new Date(until).toISOString(), tool, tool, session, session, ...(detail ? [value] : match ? [match, match] : []), expanded ? 1001 : 5);
+    const needle = value.toLowerCase();
     function excerpt(text: string) {
-      const start = Math.max(0, text.toLowerCase().indexOf(value.toLowerCase()) - 80);
+      const start = Math.max(0, text.toLowerCase().indexOf(needle) - 80);
       return text.slice(start, start + 320);
     }
     return rows.map(({ id, input, output, at, attempt, session }) => {
