@@ -729,6 +729,35 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             changed = request.model_copy(update={"input": "Create a new Bot to review my drafts."})
             self.assertEqual(current, runtime.agent_inputs(changed)[0])
 
+    def test_private_note_guidance_preserves_user_overrides_and_system_prompt(self):
+        import json
+        from types import SimpleNamespace
+        request = worker.ExecutionRequest(protocol=1, runId="fixture",
+            input="Convert this example using my saved display units.",
+            memories=["Use kilometres for route reports."], history=[],
+            bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name=name, version="1", effect="read", description=name, parameters={})
+                   for name in ("search_bot_memory", "ask_user", "search_sessions", "list_files", "read_file")])
+        render = worker.JiuwenRuntime.agent_inputs
+        system, query = render(request)
+        turn = json.loads(query)
+        self.assertEqual(turn["current_request"], request.input)
+        self.assertEqual(turn["bot_notes"], request.memories)
+        self.assertNotIn(request.memories[0], system)
+        self.assertIn("bot_notes", " ".join(turn.get("turn_guidance", [])))
+        self.assertIn("override", " ".join(turn["turn_guidance"]))
+        self.assertIn("search_bot_memory", " ".join(turn["turn_guidance"]))
+        small = request.model_copy(update={"nativeWindowTokens": 5200})
+        compact = json.loads(render(small)[1])
+        self.assertEqual(compact["bot_notes"], request.memories)
+        self.assertNotIn("turn_guidance", compact)
+        empty = request.model_copy(update={"memories": []})
+        self.assertEqual(render(empty), (system, request.input))
+        denied = request.model_copy(update={"runHooks": SimpleNamespace(deniedTools=["search_bot_memory"])})
+        hosted = request.model_copy(update={"hostHistory": []})
+        for _, other in [render(request, native_group=True), render(denied), render(hosted), render(request, turn_hints=True)]:
+            self.assertNotIn("turn_guidance", json.loads(other))
+
     def test_preference_guidance_shrinks_with_automatic_tool_discovery(self):
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Hello", memories=[], history=[],
             bot=dict(id="id", name="Bot", instructions="Help."),

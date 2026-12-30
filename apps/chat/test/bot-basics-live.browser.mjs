@@ -300,7 +300,11 @@ add("HX-61", "durable preference and a one-time exception", {}, async env => {
   assert.equal((await env.client.listMemories(bot.id)).find(entry => entry.id === captured.id)?.text, newer);
   await env.restart();
   const next = await env.client.createConversation(bot.id);
-  const report = await env.finish(await env.send("For my board briefing, apply my saved spelling preference. Output only the word color in the preferred spelling.", { chatId: next.id }));
+  const start = env.calls.length;
+  const prompt = "For my board briefing, apply my saved spelling preference. Output only the word color in the preferred spelling.";
+  const report = await env.finish(await env.send(prompt, { chatId: next.id }));
+  const notes = submittedExecution(env.calls, start, prompt).context?.bot_notes;
+  assert(notes?.includes(newer) && !notes.includes(old), "Restarted Bot must see only the current spelling preference");
   assert.match(report.output.toLowerCase(), /\bcolour\b/);
   const memories = await env.client.listMemories(bot.id);
   assert.deepEqual(memories.map(({ id }) => id).sort(), [manual.id, captured.id].sort());
@@ -616,7 +620,7 @@ add("HX-69", "identical greetings share context policy with and without an attac
   const policy = (await env.client.runContext(plain.id)).strategy;
   assert.equal(policy.id, "agent-core-full-compact");
   await env.page.locator("#attachment-picker").setInputFiles({
-    name: "handover.txt", mimeType: "text/plain", buffer: Buffer.from("Handover record RC-1725."),
+    name: "handover.txt", mimeType: "text/plain", buffer: Buffer.from(`Handover record ${tokenText}.`),
   });
   await env.page.getByRole("button", { name: "Remove reference handover.txt" }).waitFor();
   const attachedStart = env.calls.length;
@@ -628,10 +632,11 @@ add("HX-69", "identical greetings share context policy with and without an attac
   assert.equal(main.thinking, "enabled");
   assert(main.at >= releasedAt);
   assert.equal(main.context.input_artifacts[0].name, "handover.txt");
-  const followup = "你好，接着整理上次的交接。";
+  const followup = "你好，接着整理上次的交接。请从上次上传的交接文件中找出记录编号，只回复编号。";
   const continuedStart = env.calls.length;
   const continued = await env.finish(await env.send(followup, { ui: true }));
   submittedExecution(env.calls, continuedStart, followup);
+  assert.equal(continued.output.trim(), tokenText);
   assert.equal((await env.client.runContext(continued.id)).strategy.id, "agent-core-full-compact");
 });
 
@@ -784,7 +789,11 @@ add("HX-73", "recall and apply a buried Bot preference in a new conversation", {
   for (const note of archiveNotes) await env.client.addMemory(env.bot.id, note);
 
   async function check(chatId, ui) {
+    const before = env.calls.length;
     const run = await env.finish(await env.send(signatureRequest, { chatId, ui }));
+    const first = submittedExecution(env.calls, before, signatureRequest);
+    assert(!JSON.stringify(first.messages).includes(marker),
+      "The new conversation must recover the signature through active search");
     assert((await env.client.runContext(run.id)).memoryRecall.selectedCount > 0);
     const calls = env.sql("SELECT name, status, content FROM tool_calls WHERE run_id = ? AND name = 'search_bot_memory'", run.id);
     const hits = calls.filter(call => call.status === "complete").map(call => JSON.parse(call.content).matches);
@@ -795,10 +804,7 @@ add("HX-73", "recall and apply a buried Bot preference in a new conversation", {
 
   const next = await env.client.createConversation(env.bot.id);
   await env.page.goto(env.chatUrl.replace(env.conversation.id, next.id));
-  const before = env.calls.length;
   await check(next.id, true);
-  assert(!JSON.stringify(env.calls.slice(before).find(call => call.kind === "execution").messages).includes(marker),
-    "The new conversation must recover the signature through active search");
   await env.page.getByText(marker, { exact: true }).waitFor();
   await check((await env.client.createConversation(env.bot.id)).id, false);
 });

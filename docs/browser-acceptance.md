@@ -264,12 +264,20 @@ The Nightly integration runs HX-61 through HX-73 in `apps/chat/test/bot-basics-l
 
 The model proxy forwards normal calls to the live endpoint and injects only the faults required by a case. Each case saves a result and a trace of SDK calls, run states, receipt IDs, and redacted model and tool metadata under `test-results/bot-basics-live`. HX-64 and HX-69 through HX-73 also record the browser portions of their workflows. Nightly publishes the JUnit report, recordings, traces and available failure screenshots in `bot-basics-live-results`.
 
+HX-61 checks capture, replacement and the one-turn exception before restart.
+After restart, inspect the first execution request for the updated note and
+the absence of the superseded one. The final reply must apply that preference
+to the supplied example. The example itself does not change the stored rule.
+
 For a transient HTTP 429 during metered history compaction, the Worker retries the same batch up to three times within its existing 21-second deadline. Each attempt needs a separate admission and a usage receipt. Provider retry limits and the main reply reservation still apply. If recovery fails, check `fallbackFrom` in the run context before attributing a missing decision to recall or a policy difference to attachments.
 
 HX-69 checks each submitted message at its first execution call, after
 any opening or compaction. Later tool turns may contain a user-role
 progress reminder. That reminder belongs to the same run. The attachment
 must still reach the model after compaction, with thinking enabled.
+The follow-up asks for the record number from the earlier upload. Require
+the exact identifier in the delivered reply. This gives the Bot a concrete
+task it can finish without waiting for the user to clarify the handover.
 Run `node --test tests/read-evidence.test.mjs` to verify the distinction
 offline with a Worker that receives repeated empty or duplicate results.
 

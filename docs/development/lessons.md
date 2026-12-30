@@ -7,6 +7,23 @@ test or lint check, then a review rule or skill, then documentation.
 Append an entry for each fix with the trigger, evidence from both occurrences,
 and a link to the check and the command that exercises it.
 
+## Separate preference recall from applying it
+
+In HX-61 on [December 28](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52354668264)
+and [December 29](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52582321591)
+the reply repeated the example spelling after a one-turn exception.
+Verify the [private turn guidance](../../tests/support/worker-stream.test.py)
+with `.venv/bin/python tests/support/worker-stream.test.py -k private_note_guidance`.
+With a configured model, run
+`HYPERBOT_GAIA_MODEL_MODE=live HYPERBOT_BASICS_CASE='^HX-61$' node --test apps/chat/test/bot-basics-live.browser.mjs`
+to check the stored version, the note sent after restart and the delivered spelling.
+
+When automatic discovery defers tools, keep the notes and omit the extra
+guidance. The [small-window correction](https://github.com/ThinkFlowLab/hyperbot/pull/1041)
+regressed in [CI](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52790572860)
+when the hint consumed the remaining space. Check [both rollovers](../../tests/model-history-window.test.mjs)
+with `node --test --test-name-pattern="two native rollovers" tests/model-history-window.test.mjs`.
+
 ## Expose the source boundary on the first result page
 
 A long inline webpage hid its truncation flag after the text. Reading the
@@ -206,6 +223,11 @@ grants](../../tests/web-search.test.mjs).
   `node --test tests/agent-capabilities.test.mjs tests/memory.test.mjs`
   to check both queries, shared visibility, provider exclusions and the
   original ordering for automatic recall.
+- **Missing value.** In a December 30 live replay the SDK follow-up only
+  called the by-ID reader. The private turn now directs the Bot to search
+  by topic when the requested preference is absent. Check the first input
+  and completed search in both clients with
+  `HYPERBOT_GAIA_MODEL_MODE=live HYPERBOT_BASICS_CASE='^HX-73$' node --test apps/chat/test/bot-basics-live.browser.mjs`.
 
 ## Locating a passage in a stored result
 
