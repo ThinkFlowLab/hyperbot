@@ -528,7 +528,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -601,6 +601,10 @@ class JiuwenRuntime:
                     "Prefer user corrections and current saved notes over a past reply."
                     " Pass concise alternates (synonyms, colloquial variants, or EN/ZH translations) to search_bot_memory when one wording may miss."
                 )
+                if not prior_delivery:
+                    policy.append(
+                        "Apply saved preferences after a one-time exception. On irrelevant hits, retry one distinctive term alone."
+                    )
         if "search_sessions" in offered:
             if not (prior_search or prior_room or prior_format):
                 if not prior_dialogue:
@@ -649,6 +653,10 @@ class JiuwenRuntime:
                     " Pass along exact facts, scope and any remaining steps using teammate names, never internal IDs."
                     " When the host has scheduled speakers, do not delegate or repeat their instructions."
                 )
+                if not prior_delivery:
+                    policy.append(
+                        "For draft then review, include the full requested public draft in delegate.public_reply."
+                    )
         if any(name.startswith("computer_") for name in offered):
             policy.append("Use the Bot computer for requested desktop work or when interaction is necessary."
                           " Prefer direct reads, search and connectors. Identify the missing evidence before acting."
@@ -855,7 +863,13 @@ class JiuwenRuntime:
 
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
-        previous = partial(self.agent_inputs, native.request, prior_replacement=True)
+        previous = partial(self.agent_inputs, native.request, prior_delivery=True)
+        group = bool(native.agentHost.groupId)
+        if any(t.name in ("delegate", "search_bot_memory") for t in native.request.tools or []):
+            system, _ = previous(group)
+            if system != self.agent_inputs(native.request, group)[0]:
+                yield self.native_spec(native.request, system, native.agentHost)
+        previous = partial(previous, prior_replacement=True)
         if not native.agentHost.groupId and any(t.name == "send_bot_message" for t in native.request.tools or []) and not any(
                 t.name == "amend_bot_task" for t in native.request.tools or []):
             system, _ = previous()

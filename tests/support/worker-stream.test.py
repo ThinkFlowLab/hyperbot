@@ -566,6 +566,72 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(model.invoke.await_count, 2)
             self.assertIn("bare marker", model.invoke.call_args.kwargs["messages"][0]["content"])
 
+    async def test_checkpoint_throttling_respects_receipts_retry_hints_and_limits(self):
+        from context_compaction import invoke_checkpoint
+        from model_budget import MeteredModel, HelperBudgetDenied
+        from unittest.mock import AsyncMock
+        from types import SimpleNamespace
+        import httpx
+
+        def busy(code=429, **headers):
+            req = httpx.Request("POST", "https://example.org")
+            return httpx.HTTPStatusError("fixture", request=req, response=httpx.Response(code, headers=headers, request=req))
+
+        def setup():
+            budget = AsyncMock()
+            budget.call.return_value = True
+            return MeteredModel(ModelClientConfig(client_provider="OpenAI", api_key="fixture", api_base="https://model.invalid"),
+                                ModelRequestConfig(model_name="fixture"), budget)
+
+        model = setup()
+        done = SimpleNamespace(usage_metadata=None)
+        with (patch.object(Model, "invoke", side_effect=[busy(), busy(**{"retry-after": "3"}), done]),
+              patch("context_compaction.asyncio.sleep", new_callable=AsyncMock) as wait):
+            self.assertIs(await invoke_checkpoint(model, []), done)
+            self.assertEqual([c.args[0] for c in wait.await_args_list], [2, 3])
+            self.assertFalse(model.failed)
+            calls = model.budget.call.await_args_list
+            self.assertEqual([c.args[0] for c in calls], ["admit", "report"] * 3)
+            ids = [c.kwargs["modelCallId"] for c in calls]
+            self.assertEqual(ids[::2], ids[1::2])
+            self.assertEqual(len(set(ids)), 3)
+
+        for error, attempts in [(busy(), 4), (busy(503), 1), (busy(**{"retry-after": "61"}), 1),
+                                (busy(**{"x-should-retry": "false"}), 1)]:
+            model = setup()
+            with (patch.object(Model, "invoke", side_effect=error) as provider,
+                  patch("context_compaction.asyncio.sleep", new_callable=AsyncMock)):
+                with self.assertRaises(httpx.HTTPStatusError):
+                    await invoke_checkpoint(model, [])
+                self.assertEqual(provider.await_count, attempts)
+                self.assertTrue(model.failed)
+
+        for responses, failure in [([True, None, False], HelperBudgetDenied), ([True, busy()], httpx.HTTPStatusError)]:
+            model = setup()
+            model.budget.call.side_effect = responses
+            with (patch.object(Model, "invoke", side_effect=busy()) as provider,
+                  patch("context_compaction.asyncio.sleep", new_callable=AsyncMock)):
+                with self.assertRaises(failure):
+                    await invoke_checkpoint(model, [])
+                self.assertEqual(provider.await_count, 1)
+
+    def test_saved_preference_and_draft_delivery_preserve_prior_approvals(self):
+        from types import SimpleNamespace
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        for name, group, rule in [("search_bot_memory", None, "one-time exception"),
+                                  ("delegate", "room", "delegate.public_reply")]:
+            request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Continue",
+                memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+                tools=[dict(name=name, version="1", effect="read", description=name, parameters={})])
+            self.assertIn(rule, runtime.agent_inputs(request, bool(group))[0])
+            old = runtime.agent_inputs(request, bool(group), prior_delivery=True)[0]
+            self.assertNotIn(rule, old)
+            grant = SimpleNamespace(groupId=group, modelConnection=None)
+            legacy = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+            self.assertEqual(legacy.system_prompt, old)
+            denied = request.model_copy(update={"runHooks": SimpleNamespace(deniedTools=[name])})
+            self.assertNotIn(rule, runtime.agent_inputs(denied, bool(group))[0])
+
     async def test_helper_timeout_requires_a_confirmed_usage_receipt_before_retry(self):
         from model_budget import MeteredModel
         from unittest.mock import AsyncMock

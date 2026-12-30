@@ -6,6 +6,7 @@ from openjiuwen.core.context_engine import ContextEngine
 from openjiuwen.core.context_engine.processor.compressor.full_compact_processor import FullCompactProcessor, FullCompactProcessorConfig
 from openjiuwen.core.foundation.llm import AssistantMessage, ModelClientConfig, SystemMessage, UserMessage
 from openjiuwen.harness.persistent_agent.execution.capacity import count_request
+from openjiuwen.harness.rails.model_anomaly_detection_rail import _classify_transient_failure
 from openjiuwen.core.session.agent import create_agent_session
 from openjiuwen.core.session.checkpointer import NoopCheckpointer
 from openjiuwen.core.single_agent import AgentCard
@@ -14,6 +15,7 @@ import history_progress
 from history_prefix import private_layout, summary_prefix
 from model_window import model_window
 from model_budget import HelperBudgetDenied, helper_model
+from persistent import model_failure_reason
 from reply_pacing import fast_model_config, supports_thinking_switch
 
 
@@ -39,6 +41,24 @@ class TruncatedCheckpoint(ValueError):
     pass
 
 
+async def invoke_checkpoint(model, messages):
+    # Keep the batch and cursor fixed. The enclosing batch deadline still applies.
+    # Re-enter the metered model so each attempt needs a fresh admission and receipt.
+    for attempt in range(4):
+        try:
+            return await model.invoke(messages=messages, tools=None)
+        except Exception as error:
+            if (attempt == 3 or not getattr(model, "failure_reported", False)
+                    or model_failure_reason(error) != "model_http_429"):
+                raise
+            decision = _classify_transient_failure(error)
+            delay = decision.retry_after_seconds
+            if not decision.retryable or (delay is not None and not 0 <= delay <= 20):
+                raise
+            await asyncio.sleep(delay if delay is not None else 2 ** (attempt + 1))
+            model.failed = False
+
+
 class CompleteBatchProcessor(FullCompactProcessor):
     """Core normally drops leading rounds to fit. This batch was already sized."""
 
@@ -49,10 +69,10 @@ class CompleteBatchProcessor(FullCompactProcessor):
         return PROCESSOR
 
     async def _generate_summary(self, messages, context):
-        response = await self._model.invoke(messages=[
+        response = await invoke_checkpoint(self._model, [
             SystemMessage(content=self.instruction),
             UserMessage(content=self._serialize_messages(messages)),
-        ], tools=None)
+        ])
         self._record_compression_usage(response)
         if response.finish_reason == "length" and not response.tool_calls:
             self.truncated = True

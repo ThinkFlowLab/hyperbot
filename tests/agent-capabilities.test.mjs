@@ -208,7 +208,13 @@ test("saved preferences can be rechecked after a correction despite a stale priv
     return answer(signature ?? "missing");
   });
   const bot = await client.createBot("Writer", "Use saved preferences.");
-  const note = await client.addMemory(bot.id, "The cobalt release brief uses the signature LARK-1234.");
+  const first = await client.createConversation(bot.id);
+  const pref = "The cobalt release brief uses the signature LARK-1234.";
+  const command = await client.sendMessage(first.id, "Remember: " + pref, randomUUID());
+  assert.equal((await client.waitForRun(command.id, undefined, t.signal)).state, "succeeded");
+  const note = (await client.listMemories(bot.id)).find(entry => entry.text === pref);
+  assert.ok(note);
+  assert.equal(prompts.length, 0);
   for (const text of archiveNotes) await client.addMemory(bot.id, text);
   async function lookup() {
     const chat = await client.createConversation(bot.id);

@@ -5,6 +5,7 @@ from the [quickstart](../../../docs/quickstart.md).
 
 | Surface | Local check | Evidence to retain |
 | --- | --- | --- |
+| History and handoff continuity | `node --test tests/continuity.test.mjs tests/decision-archive.test.mjs tests/agent-capabilities.test.mjs` and `.venv/bin/python tests/support/worker-stream.test.py` | Check a throttled summary, steering and next-day recall, explicit note search and a reviewer retry after restart. Use trusted integration for live HX-61, HX-65, HX-69, HX-73 and HB-094. |
 | Shared model rate limits | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/usage.test.mjs tests/steering.test.mjs` | Exercise a staggered HTTP 429 across Bots, route isolation, bounded provider delays and cancellation before budget admission. |
 | Worker resource lifetime | `.venv/bin/python tests/support/worker-stream.test.py` and `node --test tests/host-execution.test.mjs tests/worker-protocol.test.mjs` | Check dynamic tools after completion, early close and error. Verify sibling tools survive, execution routes release model clients, fixed routes share them and prior approvals match only the same publication. |
 | Offline host checkpoint erasure | `node --test tests/host-execution.test.mjs` | Verify scope, terminal fencing, repeat cleanup, raw database and replay rejection. |
