@@ -5,7 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
 import { ComposioProvider, readConnectorPolicy } from "../../../packages/composio/dist/gateway.js";
-import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
+import { activatePlugins } from "../../../packages/runtime/dist/index.js";
+import { defaultGroupRouterPlugin } from "../../../packages/persistence/dist/index.js";
+import { groupServices, KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
 import { createApi } from "../../../packages/http/dist/api.js";
 import { Store } from "../../../packages/persistence/dist/store.js";
 import { FeatureSwitches } from "../../../packages/persistence/dist/features.js";
@@ -38,7 +40,10 @@ const runtime = {
 };
 
 async function fixture(t, entry) {
-  const store = new Store(":memory:", entry.disable ? new FeatureSwitches(entry.disable) : undefined);
+  const routing = entry.routing && await activatePlugins([defaultGroupRouterPlugin]);
+  if (routing) t.after(() => routing.close());
+  const store = new Store(":memory:", entry.disable ? new FeatureSwitches(entry.disable) : undefined,
+    undefined, routing ? { messageRouter: routing.require(groupServices.router) } : {});
   if (entry.legacyArchive) { store.archiveChat = undefined; store.disbandGroup = undefined; }
   let callback;
   let counter = 0;

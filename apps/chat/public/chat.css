@@ -276,8 +276,9 @@ a { color: var(--link); text-underline-offset: 3px; }
     flex-direction: row; gap: 2px; padding: 8px 5px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border);
   }
   .preferences nav > * {
-    flex: 1 0 auto; flex-direction: column; justify-content: center; gap: 5px;
-    padding: 8px 2px; font-size: .75rem; min-width: 44px; text-align: center;
+    flex: 1 0 0; flex-direction: column; justify-content: center; gap: 5px;
+    padding: 8px 2px; font-size: .75rem; font-weight: 500; min-width: 44px; text-align: center;
+    overflow-wrap: anywhere;
   }
   .preferences nav > [aria-current] + [data-cmd] { margin-top: 0; }
   .preferences nav > [aria-current] + [data-cmd]::before, .preferences nav .full-label { display: none; }
@@ -500,7 +501,7 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .compact #composer-quote { grid-row: 1; margin-bottom: 5px; }
 .compact #composer-files { grid-row: 2; }
 .compact #mention-controls { display: contents; }
-.compact :is(.mention-preview, .mention-limit) { grid-column: 1 / -1; grid-row: 3; margin: 3px 4px 6px; }
+.compact .reply-audience:not(:has(#reply-plan[hidden]:only-child)) { grid-column: 1 / -1; grid-row: 3; margin: 3px 4px 6px; }
 #composer.compact:has(#mention-bot:not([hidden])) { grid-template-columns: auto auto minmax(0, 1fr) auto; }
 .compact #attach-files { grid-area: 4 / 1; }
 .compact #mention-bot { grid-area: 4 / 2; }
@@ -521,7 +522,21 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .composer:not(.compact) .composer-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px; }
 #mention-controls { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .85rem; }
 .composer { position: relative; }
+.reply-audience:has(#reply-plan[hidden]:only-child) { display: none; }
+.reply-audience { min-width: 0; max-width: 100%; }
+#reply-plan:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  min-width: 0; font-size: .8rem; color: var(--muted); margin: 3px 0;
+}
+#reply-plan select, #reply-plan button { font: inherit; max-width: 100%; min-width: 0; padding: 5px 8px; }
+#reply-plan select { max-width: min(48%, 210px); }
+.group-progress { display: block; overflow-wrap: anywhere; }
+#reply-plan .plan-names { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#group-responsibility { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
+#group-responsibility select { min-width: 0; width: 100%; }
+.bot-role { display: block; color: var(--muted); }
 .mention-limit {
+  overflow-wrap: anywhere; max-width: 100%; max-height: 22dvh; overflow-y: auto;
   font-size: .8rem; color: var(--pending-ink); background: var(--status-pending);
   line-height: 1.4; padding: 6px 10px; border-radius: var(--radius-sm);
 }

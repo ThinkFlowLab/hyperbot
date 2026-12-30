@@ -90,13 +90,22 @@ export function registerGroupApi(app: FastifyInstance, store: RuntimeStore, wake
     if (!store.updateGroupSettings || !store.groupSettings) return issue(reply, 503, "capability_unavailable");
     const name = field(request.body, "name", 100);
     const learningEnabled = value(request.body, "learningEnabled");
-    if ((!name && value(request.body, "name") !== undefined) || (!name && learningEnabled === undefined)
+    const mentionsOnly = value(request.body, "mentionsOnly");
+    const role = value(request.body, "botRole");
+    const botId = value(role, "botId");
+    const label = value(role, "label");
+    const botRole = isConversationResourceId(botId) && typeof label === "string" && label.length <= 60
+      ? { botId, label: label.trim() } : undefined;
+    if ((role !== undefined && !botRole) || (mentionsOnly !== undefined && typeof mentionsOnly !== "boolean")
+        || (!name && value(request.body, "name") !== undefined)
+        || (!name && learningEnabled === undefined && mentionsOnly === undefined && !botRole)
         || (learningEnabled !== undefined && typeof learningEnabled !== "boolean")) return issue(reply, 400, "invalid_group");
     if (learningEnabled !== undefined && store.groupSettings(id)?.learningEnabled === undefined) {
       return issue(reply, 503, "capability_unavailable");
     }
     const result = store.updateGroupSettings(id, request.principal.userId, {
-      ...(name && { name }), ...(learningEnabled !== undefined && { learningEnabled }),
+      ...(name && { name }), ...(botRole && { botRole }), ...(mentionsOnly !== undefined && { mentionsOnly }),
+      ...(learningEnabled !== undefined && { learningEnabled }),
     });
     return result ?? issue(reply, 404, "group_not_found");
   });
@@ -200,7 +209,12 @@ export function submitGroupMessage(store: RuntimeStore, wake: () => void, id: st
   if (!Array.isArray(mentions) || mentions.length > 8 || !mentions.every(isConversationResourceId)) {
     return issue(reply, 400, "invalid_mentions");
   }
-  const mentionedBotIds = [...new Set(mentions)].sort();
+  const mentionedBotIds = [...new Set(mentions)];
+  const mode = value(request.body, "replyMode");
+  if (mode !== undefined && ((mode !== "parallel" && mode !== "sequential") || mentionedBotIds.length < 2)) {
+    return issue(reply, 400, "invalid_mentions");
+  }
+  if (mode !== "sequential") mentionedBotIds.sort();
   const handoff = value(request.body, "handoffBotId");
   if (handoff !== undefined && (!isConversationResourceId(handoff) || mentionedBotIds.length !== 1 || handoff === mentionedBotIds[0])) {
     return issue(reply, 400, "invalid_handoff");
@@ -214,7 +228,8 @@ export function submitGroupMessage(store: RuntimeStore, wake: () => void, id: st
     const steered = steerMessage(store, canSteer, request, reply, id, key, input, true, mentionedBotIds, canonical);
     if (steered) return steered;
   }
-  const result = store.postGroup(id, input, mentionedBotIds, handoff ?? null, key, request.principal, files, quote);
+  const result = store.postGroup(id, input, mentionedBotIds, handoff ?? null, key, request.principal, files, quote, mode);
+  if ("error" in result && (result.error === "too_many_recipients" || result.error === "invalid_mentions")) return issue(reply, 400, result.error);
   if ("error" in result && result.error === "group_routing_unavailable") return issue(reply, 503, result.error);
   if ("error" in result && result.error === "handoff_policy_denied") return issue(reply, 403, result.error);
   if ("error" in result) return issue(reply, result.error === "idempotency_conflict" ? 409 : 404, result.error);

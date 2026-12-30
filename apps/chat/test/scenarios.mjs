@@ -643,7 +643,7 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   const { runs } = await sdk.groupChat(group.id);
   assert(runs.some(({ sourceMessageId, run }) => sourceMessageId === turn.id && run.botId === atlas.id));
 }, members);
-scenario("50b-group-recipients", "Eight explicit recipients keep the draft and send control visible on phones", async (page, { sdk, group, atlas, quill }) => {
+scenario("50b-group-recipients", "Eight explicit recipients keep the draft and send control visible on phones", async (page, { sdk, group, atlas, quill, release }) => {
   const members = [atlas, quill];
   for (let i = 0; i < 6; i++) {
     const bot = await sdk.createBot(`Reviewer ${i} ${"department".repeat(5)}`, "Review the plan.");
@@ -657,11 +657,15 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
   const extra = await sdk.createBot("Observer", "Read the plan.");
   await sdk.addGroupMember(group.id, "bot", extra.id);
   const limit = page.getByRole("status").filter({ hasText: "This group has 9 Bots" });
-  for (const input of ["@everyone Review", "＠所有人，请确认"]) {
+  for (const input of ["@everyone Review", "＠所有人，请确认", "注意，＠全体成员！", "Please @everyone review"]) {
     await message(page).fill(input);
     await limit.waitFor();
+    assert(await sendButton(page).isDisabled());
   }
-  const draft = "请检查发布计划";
+  await message(page).fill("Discuss `@everyone`");
+  await limit.waitFor({ state: "hidden" });
+  assert(await sendButton(page).isEnabled());
+  const draft = "Stream a report";
   await message(page).fill(draft);
   await limit.waitFor({ state: "hidden" });
   await trigger.click();
@@ -681,7 +685,13 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert(send.y >= 0 && send.y + send.height <= height && send.x + send.width <= width);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
+  await page.setViewportSize({ width: 320, height: 568 });
   await sendButton(page).click();
+  const progress = page.locator(".group-progress").filter({ hasText: "8 parallel tasks" });
+  try {
+    await progress.waitFor();
+    assert(await progress.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  } finally { release.resolve(); }
   await page.locator(".room-activity").waitFor();
   const chat = await sdk.groupChat(group.id);
   const sent = chat.messages.find(m => m.text === draft);
@@ -817,6 +827,46 @@ scenario("50e-group-inflight", "Changing recipients during a slow send keeps the
   const { messages } = await sdk.groupChat(group.id);
   assert.deepEqual(messages.filter(m => m.authorKind === "user").map(m => m.mentionedBotIds), [[atlas.id], [quill.id]]);
 }, members);
+
+scenario("50f-reply-plan", "Mixed addresses require confirmation and preserve the chosen order across drafts", async (page, { sdk, group, atlas, quill }) => {
+  await select(page, "Editorial team");
+  await page.setViewportSize({ width: 320, height: 568 });
+  const field = message(page);
+  await field.pressSequentially("@Atlas");
+  await field.press("Tab");
+  await field.pressSequentially("@Quill Review");
+  assert(await sendButton(page).isDisabled());
+  assert.equal((await sdk.groupChat(group.id)).messages.length, 0);
+  await button(page, "Include Quill").click();
+  const mode = page.getByLabel("Reply mode");
+  assert.equal(await mode.inputValue(), "parallel");
+  await mode.selectOption("sequential");
+  await page.getByLabel("Move Bot to start").selectOption(quill.id);
+  await button(page, "Open navigation").click();
+  await select(page, "Atlas");
+  await button(page, "Open navigation").click();
+  await select(page, "Editorial team");
+  assert.equal(await mode.inputValue(), "sequential");
+  assert.equal(await page.getByLabel("Move Bot to start").inputValue(), quill.id);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await sendButton(page).click();
+  await page.locator(".room-activity > summary").filter({ hasText: "Quill → Atlas" }).waitFor();
+  await page.reload();
+  await page.locator(".room-activity > summary").filter({ hasText: "Quill → Atlas" }).waitFor();
+  const chat = await sdk.groupChat(group.id);
+  assert.deepEqual(chat.messages[0].routing.botIds, [quill.id, atlas.id]);
+  assert.deepEqual(chat.messages.slice(1).map(m => m.authorId), [quill.id, atlas.id]);
+  await field.fill("@Atlas @Quill Second check");
+  assert.equal(await mode.inputValue(), "sequential");
+  await mode.selectOption("parallel");
+  await sendButton(page).click();
+  await page.locator(".room-activity > summary").nth(1).filter({ hasText: /Atlas \+ Quill|Quill \+ Atlas/ }).waitFor();
+  await sdk.updateGroupSettings(group.id, { mentionsOnly: true });
+  await page.locator("#reply-plan").filter({ hasText: "Mentions only" }).waitFor();
+  await send(page, "Thanks");
+  await text(page, "No Bot assigned").waitFor();
+  assert.equal((await sdk.groupChat(group.id)).runs.length, 4);
+}, { ...members, routing: true });
 
 scenario("51-group-files-empty", "The empty group files panel displays a useful empty state", async (page) => {
   await select(page, "Editorial team");
@@ -1504,11 +1554,15 @@ scenario("91-mobile-settings", "Mobile preferences fit the drawer and open app s
   const icons = panel.locator("nav svg");
   assert.equal(await icons.count(), 4);
   const centers = () => icons.evaluateAll(list => list.map(icon => icon.getBoundingClientRect().left));
-  const initial = await centers();
-  await button(panel, "Workspace").click();
-  assert.deepEqual(await centers(), initial);
-  assert(await panel.locator("nav").evaluate(nav => nav.scrollWidth <= nav.clientWidth));
-  await button(panel, "General").click();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const initial = await centers();
+    await button(panel, "Workspace").click();
+    assert.deepEqual(await centers(), initial);
+    assert(await panel.locator("nav").evaluate(nav => nav.scrollWidth <= nav.clientWidth));
+    await button(panel, "General").click();
+    assert.deepEqual(await centers(), initial);
+  }
   await button(panel, "Connected apps").click();
   await catalogReady(dialog(page, "Connected apps"));
 }, { ...narrow, ...linked });

@@ -3,6 +3,7 @@ import { visibleReferences } from "./visible-references.js";
 import { eraseCheckpoint } from "./host-erasure.js";
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
+import { groupAddresses } from "@hyperbot/contracts";
 import type { ExpiredApprovalSummary, SavedLocation, GroupSettings, GroupSettingsEdit } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
@@ -11,7 +12,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
+import { migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -251,7 +252,7 @@ type MessageReferenceError = "artifact_not_found" | "quoted_message_not_found";
 export type MemoryCaptureJob = { runId: string; lease: string; attempts: number };
 type GroupSubmission =
   | { dispatch: GroupDispatch; created: boolean }
-  | { error: "idempotency_conflict" | "bot_not_in_group" | MessageReferenceError | "group_routing_unavailable" | "handoff_policy_denied" };
+  | { error: "idempotency_conflict" | "bot_not_in_group" | MessageReferenceError | "invalid_mentions" | "too_many_recipients" | "group_routing_unavailable" | "handoff_policy_denied" };
 type AutomationTarget = Pick<ScheduleRecord, "userId" | "appId" | "botId" | "conversationId" | "groupId" | "handoffBotId" | "name">;
 type AutomationRoute = Partial<Pick<AutomationTarget, "conversationId" | "groupId" | "handoffBotId">>;
 
@@ -302,7 +303,7 @@ export class Store implements MemoryStore {
       this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -687,10 +688,12 @@ export class Store implements MemoryStore {
     const page = this.groups.chatPage(groupId, before);
     if (!page) return undefined;
     const runs = this.messageRuns(groupId, page.messages.map(({ id }) => id));
-    if (!principal) return { ...page, runs };
+    const replies = before ? {} : { standardAddresses: this.policies.messageRouter?.addresses === roomAddresses,
+      mentionsOnly: this.mentionsOnly(groupId) };
+    if (!principal) return { ...page, ...replies, runs };
     const pendingDeliveries = this.access.canUse(principal, "groups") && this.groups.hasMember(groupId, "user", principal.userId)
       ? this.deliveries.pendingInGroup(groupId, principal.userId, runs.map(({ run }) => run.id)) : [];
-    return { ...page, runs, pendingDeliveries };
+    return { ...page, ...replies, runs, pendingDeliveries };
   }
 
   groupRunContext(groupId: string, runId: string, principal: Principal): GroupRunContext | undefined {
@@ -1249,7 +1252,8 @@ export class Store implements MemoryStore {
   }
 
   postGroup(groupId: string, input: string, mentionedBotIds: string[], handoffBotId: string | null,
-            key: string, principal: Principal, artifactIds: string[] = [], replyToMessageId?: string): GroupSubmission {
+            key: string, principal: Principal, artifactIds: string[] = [], replyToMessageId?: string,
+            replyMode?: "sequential" | "parallel"): GroupSubmission {
     return this.db.transaction(() => {
       const existing = this.groups.messageForKey(groupId, principal.userId, key);
       if (existing) {
@@ -1260,11 +1264,14 @@ export class Store implements MemoryStore {
         const existingArtifacts = (existing.artifacts ?? []).map(({ id }) => id);
         if (existing.text !== input || JSON.stringify(existing.mentionedBotIds) !== JSON.stringify(mentionedBotIds)
           || JSON.stringify(existingArtifacts) !== JSON.stringify(artifactIds)
+          || (existing.mentionedBotIds.length > 1 && existing.routing?.kind === "multiple") !== (replyMode === "sequential")
           || existing.replyTo?.messageId !== replyToMessageId
           || (handoff ?? null) !== handoffBotId) return { error: "idempotency_conflict" };
         return { dispatch: { message: existing, runs: rootRuns.map(run => this.withTeamProgress(run)) }, created: false };
       }
 
+      if (replyMode && (mentionedBotIds.length < 2 || mentionedBotIds.length > 8 || handoffBotId
+        || new Set(mentionedBotIds).size !== mentionedBotIds.length)) return { error: "invalid_mentions" };
       const targets = handoffBotId ? [...mentionedBotIds, handoffBotId] : mentionedBotIds;
       if (targets.some((id) => !this.groups.hasMember(groupId, "bot", id))) return { error: "bot_not_in_group" };
       if (handoffBotId && !this.handoffAllowed(principal, groupId, mentionedBotIds[0], handoffBotId)) {
@@ -1273,7 +1280,9 @@ export class Store implements MemoryStore {
       const quoted = replyToMessageId ? this.groups.message(groupId, replyToMessageId) : undefined;
       if (replyToMessageId && !quoted) return { error: "quoted_message_not_found" };
       const useRouter = !mentionedBotIds.length && this.policies.messageRouter;
-      const routing = useRouter && this.routeGroupMessage(principal, groupId, input, quoted?.authorKind === "bot" ? quoted.authorId : undefined);
+      const routing = replyMode === "sequential" ? { kind: "multiple" as const, botIds: mentionedBotIds }
+        : useRouter && this.routeGroupMessage(principal, groupId, input, quoted?.authorKind === "bot" ? quoted.authorId : undefined);
+      if (routing === "overflow") return { error: "too_many_recipients" };
       if (useRouter && !routing) return { error: "group_routing_unavailable" };
       const routed = routing ? routing.botIds : mentionedBotIds;
       const planner = routing && routing.kind === "coordinator" ? this.policies.teamPlanner : undefined;
@@ -1329,16 +1338,27 @@ export class Store implements MemoryStore {
   }
 
   private routeGroupMessage({ userId, appId }: ApplicationSubject, groupId: string, text: string,
-                            quotedBotId?: string): GroupRouteDecision | undefined {
+                            quotedBotId?: string): GroupRouteDecision | "overflow" | undefined {
     const memberBots = this.groups.members(groupId).filter(({ kind }) => kind === "bot").map(({ id, name }) => ({ id, name }));
     const memberBotIds = memberBots.map(({ id }) => id);
     const members = new Set(memberBotIds);
     try {
-      const result = this.policies.messageRouter?.route({ userId, appId, groupId, text, memberBots, memberBotIds,
-        mentionedBotIds: [], quotedBotId, recentBotId: this.groups.recentBot(groupId), senderIsHuman: this.access.getUser(userId)?.kind !== "service" });
+      const senderIsHuman = this.access.getUser(userId)?.kind !== "service";
+      const router = this.policies.messageRouter;
+      if (this.mentionsOnly(groupId)) {
+        const addressed = senderIsHuman && router?.addresses === roomAddresses
+          ? groupAddresses(text, memberBots, "user", true) : [];
+        if (addressed.length > 8) return "overflow";
+        if (!addressed.length && senderIsHuman && quotedBotId && members.has(quotedBotId)) addressed.push(quotedBotId);
+        if (!addressed.length) return { kind: "quiet", botIds: [] };
+        return { kind: addressed.length === 1 ? "respond" : "multiple", botIds: addressed };
+      }
+      const result = router?.route({ userId, appId, groupId, text, memberBots, memberBotIds,
+        mentionedBotIds: [], quotedBotId, recentBotId: this.groups.recentBot(groupId), senderIsHuman });
       if (!result) return undefined;
       const routed = "kind" in result ? result.botIds : result;
-      if (!Array.isArray(routed) || routed.length > 8) return undefined;
+      if (!Array.isArray(routed)) return undefined;
+      if (routed.length > 8) return router?.addresses === roomAddresses ? "overflow" : undefined;
       const selected: string[] = [...routed];
       if (new Set(selected).size !== selected.length || selected.some(id => !members.has(id))) return undefined;
       if (!selected.length) return "kind" in result && result.kind !== "quiet" ? undefined : { kind: "quiet", botIds: [] };
@@ -2758,8 +2778,13 @@ export class Store implements MemoryStore {
     }
   }
 
+  private mentionsOnly(id: string) {
+    return !!this.db.get("SELECT 1 FROM group_settings WHERE group_id = ? AND mentions_only = 1", id);
+  }
+
   groupSettings(id: string): GroupSettings | undefined {
-    const group = this.groups.get(id);
+    const group: GroupSettings | undefined = this.groups.get(id);
+    if (group && this.mentionsOnly(id)) group.mentionsOnly = true;
     if (!group || !this.groupCapture || !this.features.enabled("bot-memory")) return group;
     const row = this.db.get<{ enabled: number }>("SELECT learning_enabled AS enabled FROM group_settings WHERE group_id = ?", id);
     return { ...group, learningEnabled: row?.enabled !== 0 };
@@ -2771,8 +2796,19 @@ export class Store implements MemoryStore {
       if (!current || current.ownerId !== ownerId || !this.groups.hasMember(id, "user", ownerId)) return;
       const name = edit.name ?? current.name;
       const learningEnabled = edit.learningEnabled ?? current.learningEnabled;
-      if (name === current.name && learningEnabled === current.learningEnabled) return current;
+      const mentionsOnly = edit.mentionsOnly ?? !!current.mentionsOnly;
+      if (edit.botRole) {
+        const { botId, label } = edit.botRole;
+        if (label.length > 60 || !this.db.cached(`UPDATE conversation_members SET responsibility = ?
+          WHERE conversation_id = ? AND member_id = ? AND kind = 'bot' AND left_at IS NULL`)
+          .run(label.trim() || null, id, botId).changes) return;
+        this.groups.addEvent(id, { type: "group.members.changed" }, new Date().toISOString());
+      }
+      if (name === current.name && learningEnabled === current.learningEnabled && mentionsOnly === !!current.mentionsOnly) return current;
       this.db.cached("INSERT OR IGNORE INTO group_settings (group_id, original_name) VALUES (?, ?)").run(id, current.name);
+      if (mentionsOnly !== !!current.mentionsOnly) {
+        this.db.cached("UPDATE group_settings SET mentions_only = ? WHERE group_id = ?").run(Number(mentionsOnly), id);
+      }
       if (name !== current.name) this.db.cached("UPDATE conversations SET name = ? WHERE id = ? AND kind = 'group'").run(name, id);
       if (current.learningEnabled !== undefined && learningEnabled !== current.learningEnabled) {
         this.db.cached(`UPDATE group_settings SET learning_enabled = ?,
@@ -2780,7 +2816,7 @@ export class Store implements MemoryStore {
           WHERE group_id = ?`).run(Number(learningEnabled), id, id);
         if (!learningEnabled) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE group_id = ?)").run(id);
       }
-      this.groups.addEvent(id, { type: "group.settings.changed", name, learningEnabled }, new Date().toISOString());
+      this.groups.addEvent(id, { type: "group.settings.changed", name, learningEnabled, mentionsOnly }, new Date().toISOString());
       return this.groupSettings(id);
     });
   }
@@ -4334,7 +4370,11 @@ export class Store implements MemoryStore {
       }
       let addresses: readonly string[];
       try {
-        addresses = group && !mentions.length ? this.policies.messageRouter?.addresses?.(
+        if (group && !mentions.length && this.mentionsOnly(id)) {
+          if (this.policies.messageRouter?.addresses !== roomAddresses) return undefined;
+          addresses = groupAddresses(text, this.groups.members(id).filter(m => m.kind === "bot"), "user", true);
+          if (!addresses.length) return undefined;
+        } else addresses = group && !mentions.length ? this.policies.messageRouter?.addresses?.(
           text, this.groups.members(id).filter(m => m.kind === "bot"), "user") ?? [] : mentions;
       } catch { return undefined; }
       if (addresses.length > 1) return undefined;

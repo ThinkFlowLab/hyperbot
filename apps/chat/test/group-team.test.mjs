@@ -106,6 +106,7 @@ test("the team runs private drafts in parallel and publishes only the coordinato
   release.resolve();
   await page.locator(".line.answer .message-content > .message-text:not([data-stream-output])")
     .filter({ hasText: /^Coordinator synthesis$/ }).waitFor();
+  await page.getByText("Team summary", { exact: true }).waitFor();
   await page.getByText("1 of 2 drafts ready · 1 unavailable", { exact: true }).waitFor();
   const replies = (await client.listGroupMessages(group.id)).filter(({ authorKind }) => authorKind === "bot");
   assert.deepEqual(replies.map(({ authorName, text }) => [authorName, text]), [["Coordinator", "Coordinator synthesis"]]);

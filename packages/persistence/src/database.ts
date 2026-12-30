@@ -536,3 +536,13 @@ export function migrateScheduleApps(db: Sqlite): void {
     PRAGMA user_version = 99;
   `));
 }
+
+export function migrateGroupReplies(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('group_settings') WHERE name = 'mentions_only'"))
+      db.exec("ALTER TABLE group_settings ADD COLUMN mentions_only INTEGER NOT NULL DEFAULT 0 CHECK(mentions_only IN (0,1))");
+    if (!db.get("SELECT 1 FROM pragma_table_info('conversation_members') WHERE name = 'responsibility'"))
+      db.exec("ALTER TABLE conversation_members ADD COLUMN responsibility TEXT");
+    db.exec("PRAGMA user_version = 100");
+  });
+}

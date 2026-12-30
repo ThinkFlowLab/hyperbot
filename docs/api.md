@@ -561,15 +561,31 @@ const dispatch = await client.postGroupMessage(group.id, {
 }, randomUUID());
 ```
 
-Use member kind `user` for human accounts and service principals. Explicitly mentioned Bots receive independent runs that can execute concurrently. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
+Use member kind `user` for human accounts and service principals. Explicitly mentioned Bots receive independent runs that can execute concurrently by default. For a handoff, mention the initial bot and supply one receiving bot. The child receives the instruction, summary, and specifically authorized files. The final reply is published through its own delivery receipt. Use `retryHandoff` for an eligible failed child or `retryResultDelivery` if the output already exists.
 
 #### Group turns
 
-In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Exact spelling takes precedence. If both `Codex` and `codex` belong to the room, `@Codex` addresses the first and `@codex` the second. An ambiguous spelling such as `@CODEX` does not establish a recipient. Use `@everyone` to ask the room to take turns. The default router also recognizes a Bot name followed by a Chinese comma and a question. In eligible rooms, Agent Core can interpret a request for everyone to share their views, including requests written in Chinese. The default router initially selects up to eight distinct Bots. In larger rooms, use explicit IDs to choose the participants.
+Set `replyMode` on a group dispatch with two to eight distinct `mentionedBotIds`.
+The default, `"parallel"`, treats the IDs as a set. Each Bot sees the history
+before the message. With `"sequential"`, the array sets the speaker order.
+Each speaker waits for preceding speakers and can read their public replies.
+The message retains the ordered IDs and a `multiple` routing decision.
+Reusing a key with a different mode or sequence returns `409 idempotency_conflict`.
+A single recipient or handoff must omit `replyMode`.
 
-For a sequence of named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` Agent Core can select those speakers in one metered routing call before the first reply. The host checks the original roster, names and handoff policy. A directed turn cannot expand to everyone implicitly. Each receives the preceding public work when their turn starts. In SDK clients, omit explicit IDs for a routed sequence. Use explicit IDs for independent responses. Names in examples and ambiguous names do not establish assignments.
+```ts
+await client.postGroupMessage(group.id, {
+  input: "Review the release notes and summarize the findings.",
+  mentionedBotIds: [scout.id, writer.id],
+  replyMode: "sequential",
+}, randomUUID());
+```
 
-For an unaddressed message, the router prefers the Bot whose reply was quoted, then the most recent active Bot that replied, then the first remaining Bot. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
+In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Exact spelling takes precedence. If both `Codex` and `codex` belong to the room, `@Codex` addresses the first and `@codex` the second. An ambiguous spelling such as `@CODEX` does not establish a recipient. Use `@everyone` to ask the room to take turns. The default router also recognizes a Bot name followed by a Chinese comma and a question. In eligible rooms, Agent Core can interpret a request for everyone to share their views, including requests written in Chinese. The standard router rejects a text address to more than eight distinct Bots with `400 too_many_recipients` before storing the message or starting any work. Select a smaller audience and resend. Initial group chat pages report `standardAddresses` so clients can preview this grammar when available.
+
+For a sequence of named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` Agent Core can select those speakers in one metered routing call before the first reply. The host checks the original roster, names and handoff policy. A directed turn cannot expand to everyone implicitly. Each receives the preceding public work when their turn starts. Omit explicit IDs for model-assisted speaker selection. Supply ordered IDs and `replyMode: "sequential"` for a predetermined sequence. Names in examples and ambiguous names do not establish assignments.
+
+With automatic replies enabled, the default router chooses one initial speaker for an unaddressed message. It prefers the quoted Bot, then the most recent active Bot that replied, then the first remaining Bot. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
 
 In the default application profile, a human can ask for a different speaker, a subset of the room or a contribution from everyone without a direct address. For an unaddressed, unquoted message in a group with two to eight Bots and an eligible handoff roster, the initial speaker can make one additional, metered model call. The decision uses the room name, public Bot names, up to eight recent public messages and the current request with quoted text and code removed. It does not use private Bot instructions or notes. Requests over 8,000 characters after filtering skip the decision.
 
@@ -875,8 +891,12 @@ owner's deliveries. This API covers local group publication only.
 ## Group settings
 
 With the `group-settings` capability, current members with the groups scope can
-read settings. Only the group owner can patch them. Supply a trimmed, nonempty
-`name` (up to 100 characters), a boolean `learningEnabled`, or both. Renaming
+read settings. Only the group owner can patch them.
+
+- `mentionsOnly: true` keeps ordinary messages in history without starting a task or steering a running Bot. Selected IDs still work. With the standard router, explicit @ addresses and replies to current Bot members also work. A bare name followed by a comma does not trigger a task in this mode. Set it to false to restore normal routing. The default is false and may be omitted from settings. Initial group chat pages and settings events carry this flag.
+- `botRole: { botId, label }` sets a public responsibility on one active Bot membership. Use up to 60 UTF-16 code units or an empty string to clear it. Read `responsibility` from the member list after `group.members.changed`. Rejoining clears the label. This display field is independent of Bot instructions.
+
+The owner can also update `name` (nonempty, trimmed, up to 100 characters) and the boolean `learningEnabled`. Renaming
 keeps the group ID, history, membership and files. Initial chat pages include
 `groupName`. Subscribe with `settings=1` (SDK option `includeSettings: true`) to
 receive `group.settings.changed` events with the name and available learning setting.

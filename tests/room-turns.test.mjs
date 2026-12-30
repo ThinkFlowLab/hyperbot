@@ -487,3 +487,52 @@ test("local scheduling rejects a changed roster and never invites a late joiner"
   }
   assert.deepEqual(speakers, ["Atlas", "Reviewer", "Editor", "New"]);
 });
+
+test("oversized room addresses reject the whole post and leave the key reusable", async t => {
+  const { store, bots, id } = await room(t);
+  for (let i = 0; i < 6; i++) {
+    const bot = store.createBot("Peer" + i, "Review");
+    store.groups.addMember(id, "bot", bot.id);
+    bots.push(bot);
+  }
+  for (const text of ["FYI，@everyone check", "＠所有人，请确认", bots.map(b => "@" + b.name).join(" ")]) {
+    assert.equal(store.postGroup(id, text, [], null, "draft", localAdmin).error, "too_many_recipients");
+  }
+  assert.equal(store.groups.messages(id).length, 0);
+  assert.equal(store.claim(), undefined);
+  assert.equal(store.postGroup(id, "Discuss `@everyone`", [], null, "draft", localAdmin).dispatch.runs.length, 1);
+});
+
+test("explicit sequential turns wait, share public history and bind order and mode on replay", async t => {
+  const { store, bots: [a, b], id, finish } = await room(t);
+  const post = (ids, mode = "sequential") => store.postGroup(id, "Review", ids, null, "review", localAdmin, [], undefined, mode);
+  const ids = [b.id, a.id];
+  const initial = post(ids).dispatch;
+  assert.deepEqual(initial.message.routing, { kind: "multiple", botIds: ids });
+  const first = store.claim();
+  assert.equal(first.botId, b.id);
+  assert.equal(store.claim(), undefined);
+  finish(first, "Draft");
+  const second = store.claim();
+  assert.equal(second.botId, a.id);
+  assert.deepEqual(store.historyBefore(second).map(m => m.value.text), ["Draft"]);
+  finish(second, "Reviewed");
+  assert.deepEqual(post(ids).dispatch.runs.map(r => r.id), initial.runs.map(r => r.id));
+  assert.equal(post(ids, "parallel").error, "idempotency_conflict");
+  assert.equal(post([...ids].reverse()).error, "idempotency_conflict");
+});
+
+test("mentions only keeps unaddressed messages quiet but permits direct and quoted replies", async t => {
+  const { store, bots: [a], id, finish, post } = await room(t);
+  store.updateGroupSettings(id, localAdmin.userId, { mentionsOnly: true });
+  assert.equal(post("Atlas, thanks").runs.length, 0);
+  assert.equal(post("Just saying hello").message.routing.kind, "quiet");
+  assert.equal(post("＠Atlas check").runs[0].botId, a.id);
+  const run = store.claim();
+  finish(run, "Here");
+  const quote = store.groups.replyForRun(id, run.id);
+  assert.equal(post("Follow up", "q", quote.id).runs[0].botId, a.id);
+  assert.equal(post("Thank you").runs.length, 0);
+  store.updateGroupSettings(id, localAdmin.userId, { mentionsOnly: false });
+  assert.equal(post("Resume").runs.length, 1);
+});

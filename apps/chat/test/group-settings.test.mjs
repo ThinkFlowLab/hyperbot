@@ -59,6 +59,14 @@ test("group settings sync renames, restrict edits to the owner and isolate decis
   const name = page.getByLabel("Group name", { exact: true });
   assert.equal(await viewer.getByLabel("Group name", { exact: true }).isEditable(), false);
   assert.equal(await viewer.locator("#group-profile button").count(), 0);
+  assert(await viewer.locator("#mentions-only").isDisabled());
+  assert.equal(await viewer.locator("#group-responsibility").count(), 0);
+  await page.locator("#mentions-only").check();
+  await viewer.locator("#mentions-only:checked").waitFor();
+  assert.equal((await peer.groupSettings(room.id)).mentionsOnly, true);
+  await page.locator("#group-responsibility input").fill("Research");
+  await page.getByRole("button", { name: "Save role" }).click();
+  await page.locator("#group-responsibility output").filter({ hasText: "Saved" }).waitFor();
   await viewer.locator("#group-memory-tab").click();
   assert.equal(await viewer.locator("#group-memory input[type=checkbox]").isDisabled(), true);
   assert.equal(await viewer.locator("[data-decisions]").count(), 0);
@@ -80,6 +88,7 @@ test("group settings sync renames, restrict edits to the owner and isolate decis
   await viewer.locator("#group-members-tab").click();
   const row = viewer.locator("#group-members .member-list").getByText("Guide", { exact: true });
   await row.waitFor();
+  await viewer.locator("#group-members .member-list").getByText("Research", { exact: true }).waitFor();
   const invite = page.locator("#add-human input");
   await invite.fill("unfinished");
   await client.removeGroupMember(room.id, "bot", bot.id);
