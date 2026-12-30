@@ -745,6 +745,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(request.memories[0], system)
         self.assertIn("bot_notes", " ".join(turn.get("turn_guidance", [])))
         self.assertIn("override", " ".join(turn["turn_guidance"]))
+        self.assertIn("search_bot_memory", " ".join(turn["turn_guidance"]))
         small = request.model_copy(update={"nativeWindowTokens": 5200})
         compact = json.loads(render(small)[1])
         self.assertEqual(compact["bot_notes"], request.memories)

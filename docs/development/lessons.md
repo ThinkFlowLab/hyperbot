@@ -223,6 +223,11 @@ grants](../../tests/web-search.test.mjs).
   `node --test tests/agent-capabilities.test.mjs tests/memory.test.mjs`
   to check both queries, shared visibility, provider exclusions and the
   original ordering for automatic recall.
+- **Missing value.** In a December 30 live replay the SDK follow-up only
+  called the by-ID reader. The private turn now directs the Bot to search
+  by topic when the requested preference is absent. Check the first input
+  and completed search in both clients with
+  `HYPERBOT_GAIA_MODEL_MODE=live HYPERBOT_BASICS_CASE='^HX-73$' node --test apps/chat/test/bot-basics-live.browser.mjs`.
 
 ## Locating a passage in a stored result
 

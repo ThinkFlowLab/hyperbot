@@ -789,7 +789,11 @@ add("HX-73", "recall and apply a buried Bot preference in a new conversation", {
   for (const note of archiveNotes) await env.client.addMemory(env.bot.id, note);
 
   async function check(chatId, ui) {
+    const before = env.calls.length;
     const run = await env.finish(await env.send(signatureRequest, { chatId, ui }));
+    const first = submittedExecution(env.calls, before, signatureRequest);
+    assert(!JSON.stringify(first.messages).includes(marker),
+      "The new conversation must recover the signature through active search");
     assert((await env.client.runContext(run.id)).memoryRecall.selectedCount > 0);
     const calls = env.sql("SELECT name, status, content FROM tool_calls WHERE run_id = ? AND name = 'search_bot_memory'", run.id);
     const hits = calls.filter(call => call.status === "complete").map(call => JSON.parse(call.content).matches);
@@ -800,10 +804,7 @@ add("HX-73", "recall and apply a buried Bot preference in a new conversation", {
 
   const next = await env.client.createConversation(env.bot.id);
   await env.page.goto(env.chatUrl.replace(env.conversation.id, next.id));
-  const before = env.calls.length;
   await check(next.id, true);
-  assert(!JSON.stringify(env.calls.slice(before).find(call => call.kind === "execution").messages).includes(marker),
-    "The new conversation must recover the signature through active search");
   await env.page.getByText(marker, { exact: true }).waitFor();
   await check((await env.client.createConversation(env.bot.id)).id, false);
 });
