@@ -43,7 +43,14 @@ test("room addresses respect explicit scope, quoted speech, names, email and amb
   assert.deepEqual(addresses("Could each of you share a thought?", bots, "user"), []);
   assert.deepEqual(addresses("大家好", bots, "user"), []);
   assert.deepEqual(addresses("@Atlas 用 @Reviewer 开头问他", bots, "user"), [a]);
-  assert.deepEqual(addresses("@Atlas", [...bots, { id: "another", name: "atlas" }], "user"), []);
+  const variants = [...bots, { id: "another", name: "atlas" }];
+  for (const author of ["user", "bot"]) {
+    assert.deepEqual(addresses("@Atlas", variants, author), [a]);
+    assert.deepEqual(addresses("@atlas", variants, author), ["another"]);
+    assert.deepEqual(addresses("@ATLAS", variants, author), []);
+    if (author === "bot") assert.deepEqual(addresses("@Atlas (another) Hi", variants, author), ["another"]);
+    assert.deepEqual(addresses("@Atlas", [...bots, { id: "other", name: "Atlas" }], author), []);
+  }
   assert.deepEqual(addresses("x@Atlas.net `@Atlas`\n> @Reviewer\n```\n@Editor\n```\n@AtlasPlus", bots, "user"), []);
   assert.deepEqual(addresses("@everyone Hi\nAsk @Atlas\n> @Reviewer\n@Editor, your view?", bots, "bot"), [c]);
 });
@@ -452,4 +459,31 @@ test("a return invitation cannot bypass a revoked handoff or a pending sibling",
   allowed = false;
   finish(next, "@Atlas revise");
   assert.equal(store.claim(), undefined);
+});
+
+test("local scheduling rejects a changed roster and never invites a late joiner", async t => {
+  const { store, id, post, finish } = await room(t);
+  const local = store.createBot("Local", "", localAdmin.userId, null, [], false, "codex");
+  store.groups.addMember(id, "bot", local.id);
+  post("@Local ready");
+  finish(store.claim(), "Ready");
+  const join = name => store.groups.addMember(id, "bot", store.createBot(name, "").id);
+  post("First round");
+  const first = store.claim();
+  const plan = store.harnessRoom(first);
+  join("New");
+  assert.equal(plan.apply("ALL"), false);
+  finish(first, "Only me");
+  assert.equal(store.claim(), undefined);
+  post("Second round");
+  const second = store.claim();
+  assert.equal(store.harnessRoom(second).apply("ALL"), true);
+  join("Late");
+  finish(second, "My part");
+  const speakers = [];
+  for (let next; (next = store.claim());) {
+    speakers.push(store.runBot(next.id).name);
+    finish(next, "Here");
+  }
+  assert.deepEqual(speakers, ["Atlas", "Reviewer", "Editor", "New"]);
 });

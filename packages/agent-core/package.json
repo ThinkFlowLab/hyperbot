@@ -6,7 +6,8 @@
   "types": "./dist/index.d.ts",
   "exports": "./dist/index.js",
   "files": [
-    "dist"
+    "dist",
+    "worker/room-prompts.json"
   ],
   "dependencies": {
     "@hyperbot/contracts": "workspace:*",

@@ -227,6 +227,11 @@ Pi (`pi`) and GitHub Copilot (`copilot`).
    30 seconds and how long a successful check took.
 4. Choose **Create and chat**. To try a group, create a second Bot and mention both by name.
 
+In a group, use `@everyone` for an ordered round or `@Name` to invite a specific Bot.
+Use the exact spelling when names differ only by case. Local and built-in Bots can invite
+one another. A request without explicit recipients may use an extra CLI call to choose
+the speakers. If the decision takes longer than four seconds, the initial Bot answers.
+
 Codex, Claude Code, Cursor Agent and GitHub Copilot can report sign-in directly.
 OpenCode lists credentials, Pi lists available models and Gemini exposes limited local
 OAuth metadata. **Configuration found** alone cannot confirm access. A custom provider may

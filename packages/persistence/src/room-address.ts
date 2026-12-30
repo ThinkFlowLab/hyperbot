@@ -13,23 +13,36 @@ export function explicitBotAddresses(text: string, members: readonly { id: strin
   return addresses(text, members, "bot", true);
 }
 
+// Prefer a unique exact spelling. A case-insensitive fallback is safe only
+// when it identifies a single member. Never break ties by roster position.
+export function roomMember<T extends { name: string }>(members: readonly T[], name: string) {
+  const exact = members.filter(m => m.name.trim() === name);
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+  const folded = members.filter(m => m.name.trim().toLowerCase() === name.toLowerCase());
+  return folded.length === 1 ? folded[0] : undefined;
+}
+
 function addresses(text: string, members: readonly { id: string; name: string }[], author: "bot" | "user", explicit: boolean) {
   const ids = new Set<string>();
-  const names = members.map(({ id, name }) => ({ id, name: name.trim().toLowerCase() }))
+  const names = members.map(({ id, name }) => ({ id, name: name.trim() }))
     .filter(({ name }) => name).sort((a, b) => b.name.length - a.name.length);
   const { addressedText } = roomProse(text);
   for (const line of addressedText.split("\n")) {
     if (/^\s*>|^ {4}/.test(line)) continue;
-    const input = line.trim().toLowerCase();
+    const input = line.trim();
+    let identified = false;
     if (author === "bot") {
       // A model may repeat the exact roster identifier as part of a direct address.
       for (const { id, name } of names) {
         if (explicit && !/^[@＠]/u.test(input)) continue;
         const bare = input.replace(/^[@＠]/u, "");
-        if (!bare.startsWith(name)) continue;
-        const suffix = bare.slice(name.length).trimStart();
+        if (!bare.toLowerCase().startsWith(name.toLowerCase())) continue;
+        const suffix = bare.slice(name.length).trimStart().toLowerCase();
         if (["(" + id.toLowerCase() + ")", "（" + id.toLowerCase() + "）"].some(token =>
-          suffix.startsWith(token) && separator.test(suffix.slice(token.length)))) ids.add(id);
+          suffix.startsWith(token) && separator.test(suffix.slice(token.length)))) {
+          ids.add(id);
+          identified = true;
+        }
       }
     }
     for (const match of input.matchAll(/(?:^|[\s，、,：:。！？；;!?])([@＠])/gu)) {
@@ -41,15 +54,20 @@ function addresses(text: string, members: readonly { id: string; name: string }[
         if (author === "user") return members.slice(0, 8).map(({ id }) => id);
         continue;
       }
-      const found = names.filter(({ name }) => tail.startsWith(name) && separator.test(tail.slice(name.length)));
-      if (found[0] && found[0].name !== found[1]?.name) ids.add(found[0].id);
+      // An explicit roster ID already resolved this leading address.
+      if (identified && match.index === 0) continue;
+      const folded = tail.toLowerCase();
+      const found = names.find(({ name }) => folded.startsWith(name.toLowerCase()) && separator.test(tail.slice(name.length)));
+      const member = found && roomMember(names, tail.slice(0, found.name.length));
+      if (member) ids.add(member.id);
     }
   }
   if (author === "user" && !ids.size) {
     // A vocative is different from talking about another member in a sentence.
-    const input = text.trim().toLowerCase();
-    const found = names.filter(({ name }) => input.startsWith(name) && /^[,，:：]/u.test(input.slice(name.length)));
-    if (found.length === 1) ids.add(found[0]!.id);
+    const input = text.trim();
+    const found = names.find(({ name }) => input.toLowerCase().startsWith(name.toLowerCase()) && /^[,，:：]/u.test(input.slice(name.length)));
+    const member = found && roomMember(names, input.slice(0, found.name.length));
+    if (member) ids.add(member.id);
   }
   return author === "bot" ? [...ids] : [...ids].slice(0, 8);
 }
