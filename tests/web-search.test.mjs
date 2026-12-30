@@ -668,3 +668,126 @@ test("a free batch slot starts a later URL without waiting for the slowest read"
   assert.equal(peak, 4);
   assert.deepEqual(JSON.parse(result.artifact.bytes.toString()).map(row => row.requestedUrl), urls);
 });
+
+test("idle research sessions expire without another request and active runs keep their original budgets", async t => {
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  const sessions = new ResearchSessions();
+  const first = sessions.forRun("first");
+  const second = sessions.forRun("second");
+  t.mock.timers.tick(60_000);
+  assert.equal(sessions.forRun("second"), second);
+  t.mock.timers.tick(14 * 60_000 + 1);
+  assert.equal(sessions.runs.has("first"), false);
+  assert.equal(sessions.runs.get("second"), second);
+  assert.notEqual(sessions.forRun("first"), first);
+  sessions.close();
+  assert.equal(sessions.runs.size, 0);
+  t.mock.timers.tick(16 * 60_000);
+  assert.equal(sessions.runs.size, 0);
+});
+
+test("cancelled searches release their slot even if the provider ignores abort and rejects late", async t => {
+  const { searchTool } = await import("../packages/web-search/dist/search-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  const progress = sessions.forRun("run");
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const tool = searchTool({ id: "fixture", async search() {
+    if (++calls === 1) return pending.promise;
+    return { status: "ok", sources: [] };
+  } }, 1, false);
+  const stop = new AbortController();
+  const request = tool.execute(["test"], stop.signal, progress);
+  await new Promise(resolve => setImmediate(resolve));
+  stop.abort();
+  await assert.rejects(request, { name: "AbortError" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(progress.searches.size, 0);
+  assert.equal(JSON.parse((await tool.execute(["test"], t.signal, progress)).content).status, "empty");
+  pending.reject(new Error("late"));
+  await new Promise(resolve => setImmediate(resolve));
+  await tool.execute(["test"], t.signal, progress);
+  assert.equal(calls, 2);
+  sessions.close();
+});
+
+test("structured search bounds cached sources and preserves clipped fields on replay", async t => {
+  const { searchTool } = await import("../packages/web-search/dist/search-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  const progress = sessions.forRun("run");
+  const source = { title: "  " + "x".repeat(159) + "  more", date: "  " + "D".repeat(512),
+    snippet: " ".repeat(5000) + "文".repeat(419) + "🚀" + "z".repeat(40000), url: "https://example.org/a" };
+  const provider = { id: "fixture", async search() { return { status: "ok", sources: [...Array(5).fill(source), { ...source, url: "https://example.org/overflow" }] }; } };
+  const tool = searchTool(provider, 1, false);
+  const expected = { title: "x".repeat(159) + " ", snippet: "文".repeat(419) + "�", date: "D".repeat(64), url: source.url };
+  for (const q of ["term", "TERM"]) {
+    const data = JSON.parse((await tool.execute([q], t.signal, progress)).content);
+    assert.deepEqual(data.untrustedSources, [expected]);
+  }
+  const stored = await progress.searches.get("term");
+  assert.equal(stored.sources.length, 1);
+  assert.deepEqual(stored.sources[0], expected);
+  const native = searchTool(provider, 1, true);
+  assert((await native.execute(["term"], t.signal)).content.includes("z".repeat(1000)));
+  sessions.close();
+});
+
+test("batch attachments keep full page text while a reused preview ends at a well-formed boundary", async t => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  const progress = sessions.forRun("run");
+  const url = "https://example.org/batch";
+  const text = "a".repeat(11999) + "🚀" + "尾".repeat(100000);
+  const batch = await fetchPages(async () => ({ status: "ok", title: "", text, url, truncated: false }),
+    progress, 1, { urls: [url] }, t.signal);
+  assert.equal(JSON.parse(batch.artifact.bytes)[0].untrustedPage.text, text);
+  const preview = await fetchPages(() => assert.fail("unexpected reread"), progress, 1, { url }, t.signal);
+  const receipt = JSON.parse(preview.content);
+  assert.equal(receipt.untrustedPage.text, "a".repeat(11999) + "�");
+  assert.equal(receipt.evidence.new, 0);
+  assert(receipt.reused && receipt.untrustedPage.truncated);
+  sessions.close();
+});
+
+test("cancelling an extended read preserves the prior preview and allows a fresh batch", async t => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  t.after(() => sessions.close());
+  const progress = sessions.forRun("cancel");
+  const url = "https://example.org/article";
+  let calls = 0;
+  const started = Promise.withResolvers();
+  const read = async (url, signal, extended) => {
+    if (++calls === 2) {
+      started.resolve();
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    }
+    return { status: "ok", url, title: "", text: extended ? "Full" : "Short", truncated: !extended };
+  };
+  const get = (input, signal = t.signal) => fetchPages(read, progress, 1, input, signal);
+  await get({ url });
+  const stop = new AbortController();
+  const batch = get({ urls: [url] }, stop.signal);
+  await started.promise;
+  stop.abort();
+  await assert.rejects(batch, { name: "AbortError" });
+  assert.equal(JSON.parse((await get({ url })).content).untrustedPage?.text, "Short");
+  assert.equal(JSON.parse((await get({ url: url + "/other" })).content).status, "retrieval_budget_exhausted");
+  assert.equal(JSON.parse((await get({ urls: [url] })).artifact.bytes)[0].untrustedPage.text, "Full");
+  assert.equal(calls, 3);
+});
+
+test("structured search skips long URLs after interleaving query results", async t => {
+  const { searchTool } = await import("../packages/web-search/dist/search-tool.js");
+  const tool = searchTool({ id: "fixture", async search(query) {
+    const paths = query === "a" ? ["x".repeat(800), "a"] : ["b"];
+    return { status: "ok", sources: paths.map(title => ({ title, url: "https://example.org/" + title })) };
+  } }, 2, false);
+  const data = JSON.parse((await tool.execute(["a", "b"], t.signal)).content);
+  assert.deepEqual(data.untrustedSources.map(source => source.title), ["b", "a"]);
+});

@@ -29,8 +29,40 @@ export function trimResearchCache(cache: { size: number; keys(): IterableIterato
   }
 }
 
+// V8 may keep an entire response alive behind a short substring. Round-trip
+// clipped fields through UTF-8 to detach the prefix and repair split surrogates.
+export function previewText(value: string, limit: number, trim = false): string {
+  const prefix = (trim ? value.trim() : value).slice(0, limit);
+  return prefix.length < value.length ? Buffer.from(prefix).toString() : prefix.toWellFormed();
+}
+
 export class ResearchSessions {
   private readonly runs = new Map<string, ResearchProgress>();
+  private timer?: NodeJS.Timeout;
+
+  close() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.runs.clear();
+  }
+
+  // One unreferenced timer for the oldest session. Refreshing a session moves
+  // it to the end of the map, so a busy run needs no timer of its own.
+  private scheduleExpiry(delay: number) {
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      const now = Date.now();
+      for (const [id, progress] of this.runs) {
+        const remaining = progress.updatedAt + retentionMs + 1 - now;
+        if (remaining > 0) {
+          this.scheduleExpiry(Math.min(remaining, retentionMs + 1));
+          break;
+        }
+        this.runs.delete(id);
+      }
+    }, delay);
+    this.timer.unref();
+  }
 
   forRun(runId: string): ResearchProgress {
     const now = Date.now();
@@ -45,6 +77,7 @@ export class ResearchSessions {
         readableHosts: new Set<string>(), dnsFailures: 0, evidence: new Set(), sources: new Set(), updatedAt: now };
     progress.updatedAt = now;
     this.runs.set(runId, progress);
+    if (!this.timer) this.scheduleExpiry(retentionMs + 1);
     return progress;
   }
 }

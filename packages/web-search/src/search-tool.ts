@@ -2,7 +2,7 @@ import { defaultToolInlineLimit } from "@hyperbot/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withDeadline } from "@hyperbot/runtime";
 import { registerSearch } from "../upstream/dsh.mjs";
-import type { ResearchProgress } from "./research-progress.js";
+import { previewText, type ResearchProgress } from "./research-progress.js";
 import type { WebSearchProvider, WebSearchReply } from "./service.js";
 
 interface Turn {
@@ -29,10 +29,30 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
         turn.omitted++;
         return { sources: [], truncated: true };
       }
-      reply = Promise.resolve().then(() => {
+      const limit = structuredQueryLimit ?? maxResults;
+      const request = Promise.resolve().then(async () => {
         signal.throwIfAborted();
-        return provider.search(query, structuredQueryLimit ?? maxResults, signal);
+        const result = await provider.search(query, limit, signal);
+        signal.throwIfAborted();
+        if (result.status !== "ok") return result;
+        // Project once, before caching. Native DSH output keeps its own field limits.
+        const seen = new Set<string>();
+        const sources = result.sources.slice(0, limit).flatMap(source => {
+          const url = URL.parse(source.url);
+          if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return [];
+          url.hash = "";
+          if (seen.has(url.href)) return [];
+          seen.add(url.href);
+          return [{ url: url.href,
+            title: nativeOutput ? source.title : previewText(source.title ?? "", 160, true),
+            snippet: nativeOutput ? source.snippet : previewText(source.snippet ?? "", 420, true),
+            date: nativeOutput ? source.date : previewText(source.date ?? "", 64, true) }];
+        });
+        return { status: result.status, sources };
       });
+      // A provider can ignore cancellation. Settle the cached promise as well
+      // as the outer tool call so a retry never waits on the abandoned request.
+      reply = cache ? withDeadline(request, signal) : request;
       cache?.set(key, reply);
     }
     turn.admitted++;
@@ -49,15 +69,7 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
       turn.failed.add(query);
       return { sources: [], truncated: false };
     }
-    const seen = new Set<string>();
-    const sources = response.sources.slice(0, structuredQueryLimit ?? maxResults).flatMap(source => {
-      const url = URL.parse(source.url);
-      if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return [];
-      url.hash = "";
-      if (seen.has(url.href)) return [];
-      seen.add(url.href);
-      return [{ url: url.href, title: source.title, snippet: source.snippet, publishedAt: source.date }];
-    });
+    const sources = response.sources.map(({ url, title, snippet, date }) => ({ url, title, snippet, publishedAt: date }));
     return { sources, truncated: false };
   }, structuredQueryLimit);
   return {
@@ -78,12 +90,12 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
           return { content: warning + rendered };
         }
         const sources = [];
+        let length = 2; // JSON array brackets, plus one comma between entries.
         for (const item of result.sources) {
-          if (item.url.length > 768 || !item.title?.trim()) continue;
-          const source = { title: item.title.trim().slice(0, 160).toWellFormed(), url: item.url,
-            snippet: (item.snippet ?? "").trim().slice(0, 420).toWellFormed(),
-            date: (item.publishedAt ?? "").trim().slice(0, 64).toWellFormed() };
-          if (JSON.stringify([...sources, source]).length > defaultToolInlineLimit - 256) break;
+          if (item.url.length > 768 || !item.title) continue;
+          const source = { title: item.title, url: item.url, snippet: item.snippet ?? "", date: item.publishedAt ?? "" };
+          length += JSON.stringify(source).length + (sources.length ? 1 : 0);
+          if (length > defaultToolInlineLimit - 256) break;
           sources.push(source);
         }
         const newSources = sources.filter(s => !progress?.sources.has(s.url)).length;

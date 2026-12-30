@@ -245,11 +245,14 @@ def bounded_text(body, content_type, url, status, extended=False):
 
 class HtmlParsers:
     """Lease one native parser per process so a busy DOM cannot stall Agent Core."""
-    def __init__(self, size=2):
+    def __init__(self, size=2, idle_seconds=300):
         self.closed = False
         self.slots = asyncio.Semaphore(size)
         self.idle = asyncio.LifoQueue()
         self.warmed = False
+        self.idle_seconds = idle_seconds
+        self.expiry = None
+        self.retiring = set()
 
     async def acquire(self):
         if not self.idle.empty():
@@ -295,9 +298,22 @@ class HtmlParsers:
             await self.stop(child)
         else:
             self.idle.put_nowait(child)
+            if self.expiry is not None:
+                self.expiry.cancel()
+            self.expiry = asyncio.get_running_loop().call_later(self.idle_seconds, self.expire_idle)
         if reply is None:
             raise ValueError("Unusable HTML source")
         return reply
+
+    def expire_idle(self):
+        # Remove idle children synchronously before yielding to a new lease.
+        # A long-running parse owns its child until it returns or is cancelled.
+        self.expiry = None
+        while not self.idle.empty():
+            self.warmed = False
+            task = asyncio.create_task(self.stop(self.idle.get_nowait()))
+            self.retiring.add(task)
+            task.add_done_callback(self.retiring.discard)
 
     @staticmethod
     async def stop(child):
@@ -310,8 +326,11 @@ class HtmlParsers:
 
     async def close(self):
         self.closed = True
-        while not self.idle.empty():
-            await self.stop(self.idle.get_nowait())
+        if self.expiry is not None:
+            self.expiry.cancel()
+        self.expire_idle()
+        if self.retiring:
+            await asyncio.gather(*self.retiring)
 
 
 html_parsers = HtmlParsers()

@@ -60,6 +60,7 @@ export function webSearchToolPlugin({ nativeReader = false, searchQueries = 12, 
       host.contribute(toolServices.scoped, downloads);
       if (nativeReader === true && !readPage) throw new Error("The Agent Core runtime does not provide webpage reading");
       const sessions = readPage ? new ResearchSessions() : undefined;
+      if (sessions) host.onDispose(() => sessions.close());
       // Registration is static. Recheck credentials when listing tools and validating grants.
       const supported = (name: string) => name === pageTool.name ? !!readPage : provider.available?.() ?? true;
       const searchTool: ToolProvider = {
