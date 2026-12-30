@@ -295,7 +295,7 @@ export { localBash as localBashToolDefinition, exportLocalFile as exportLocalFil
 
 // Budget the escaped envelope in bytes, including truncation metadata. Keep
 // both channels useful when a verbose command also emits diagnostics.
-function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>> & {
+export function shellReceipt(result: Awaited<ReturnType<typeof runLocalBash>> & {
   patchApplied?: boolean;
   workspace?: "created" | "configured" | "resumed";
   environment?: Awaited<ReturnType<typeof inspectLocalEnvironment>>;

@@ -11,6 +11,7 @@ import { activatePlugins } from "../packages/runtime/dist/index.js";
 import {
   localBashToolsPlugin, runLocalBash, sandboxRunnerService, sandboxToolsPlugin,
 } from "../packages/sandbox/dist/index.js";
+import { shellReceipt } from "../packages/sandbox/dist/local-tools.js";
 
 test("local_bash confines workspace-write and fails closed when no runner", async (t) => {
   const workspace = await testDirectory(t, "hyperbot-local-bash-");
@@ -420,14 +421,17 @@ test("DSH patch blocks edit sandbox files together and reject missing context or
 });
 
 test("local_bash preserves both ends of large streams through capture and JSON limits", async t => {
-  const host = await activatePlugins([localBashToolsPlugin({ env: {} })]);
-  t.after(() => host.close());
-  const provider = host.collect(toolServices.scoped)[0].value;
-  const { content } = await provider.execute(provider.definitions()[0], {
+  // Exercise both limits even on Linux runners without private workspace support.
+  const workspaceRoot = await testDirectory(t, "hyperbot-log-streams-");
+  const result = await runLocalBash({
+    workspaceRoot, mode: "read-only", signal: AbortSignal.timeout(20_000),
     command: `printf 'BEGIN-out'; printf 'BEGIN-err' >&2
       for ((i=0;i<40000;i++)); do printf '🍏abc'; printf '⚠️123' >&2; done
       printf 'END-out'; printf 'END-err' >&2; exit 7`,
-  }, { runId: "diagnostics", signal: AbortSignal.timeout(20000) });
+  });
+  assert.equal(result.status, "completed", result.stderr.slice(0, 200));
+  assert.deepEqual(result.truncation, { stdout: true, stderr: true });
+  const content = shellReceipt(result);
   const receipt = JSON.parse(content);
   assert.equal(receipt.exitCode, 7);
   assert.ok(Buffer.byteLength(content) <= 128000);
