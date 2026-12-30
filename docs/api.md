@@ -2,7 +2,7 @@
 
 The API uses `/v1` paths. Pass `Authorization: Bearer <credential>` and send `Content-Type: application/json` for JSON requests. An application with allowed origins also sends a matching `Origin` header. Use `GET /v1/capabilities` to discover the server features and tools available to the credential.
 
-Use the [installation guide](getting-started.md#browser-applications) to issue a scoped credential. Application credentials stay on the server. Reference clients give browsers a separate session.
+Use the [installation guide](getting-started.md#register-a-browser-application) to issue a scoped credential. Application credentials stay on the server. Reference clients give browsers a separate session.
 
 For the SDK integration guide and complete signatures, see [TypeScript SDK guide](sdk-guide.md) and [method index](sdk-reference.md). For a runnable external project using release tarballs, see [Build a conversation](sdk-first-app.md).
 
@@ -33,7 +33,9 @@ For the HTTP error contract, run diagnostics, and recovery guidance, see [Errors
 
 | Use | Main endpoints | SDK |
 | --- | --- | --- |
-| Health and identity | `GET /v1/health`, `/v1/capabilities`, `/v1/me` | `health`, `capabilities`, `currentUser` |
+| [Service probes](reference/launchers.md#check-the-running-api) | `GET /health/live`, `/health/ready` | Unauthenticated HTTP |
+| Queue health | `GET /v1/health` | `health` (deployment owner only) |
+| Identity and capabilities | `GET /v1/me`, `/v1/capabilities` | `currentUser`, `capabilities` |
 | Private archives & group disband | `DELETE /v1/bots/:id`, `DELETE /v1/conversations/:id`, `DELETE /v1/groups/:id` | `deleteBot`, `deleteConversation`, `deleteGroup` |
 | Bot profiles | `GET/POST /v1/bots`, `GET/PATCH /v1/bots/:id` | `listBots`, `createBot`, `getBot`, `updateBot` |
 | Bot model choices | `GET /v1/models` | `listModels` |
@@ -448,6 +450,8 @@ when the Bot reads a skill.
 
 ## Groups and handoffs
 
+For a worked example of independent replies and sequential review, see [Review a draft with two Bots](how-to/group-review.md).
+
 When capabilities include `automatic-teams`, a human owner with bots and groups scopes
 can use `POST /v1/groups/automatic` with `{ name, homeBotId }` and a required
 `Idempotency-Key`. Replay returns the same group. Changing name or Home with
@@ -561,7 +565,7 @@ Use member kind `user` for human accounts and service principals. Explicitly men
 
 #### Group turns
 
-In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Exact spelling takes precedence. If both `Codex` and `codex` belong to the room, `@Codex` addresses the first and `@codex` the second. An ambiguous spelling such as `@CODEX` does not establish a recipient. Use `@everyone` to ask the room to take turns. The default router recognizes a direct address such as `Reviewer，怎么看？`. Agent Core interprets collective requests such as `大家各自说一下` in eligible rooms. The default router initially selects up to eight distinct Bots. In larger rooms, use explicit IDs to choose the participants.
+In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Exact spelling takes precedence. If both `Codex` and `codex` belong to the room, `@Codex` addresses the first and `@codex` the second. An ambiguous spelling such as `@CODEX` does not establish a recipient. Use `@everyone` to ask the room to take turns. The default router also recognizes a Bot name followed by a Chinese comma and a question. In eligible rooms, Agent Core can interpret a request for everyone to share their views, including requests written in Chinese. The default router initially selects up to eight distinct Bots. In larger rooms, use explicit IDs to choose the participants.
 
 For a sequence of named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` Agent Core can select those speakers in one metered routing call before the first reply. The host checks the original roster, names and handoff policy. A directed turn cannot expand to everyone implicitly. Each receives the preceding public work when their turn starts. In SDK clients, omit explicit IDs for a routed sequence. Use explicit IDs for independent responses. Names in examples and ambiguous names do not establish assignments.
 
@@ -581,7 +585,7 @@ A four-second timeout, an invalid decision, low confidence or insufficient model
 
 The initial dispatch does not include subsequent turns. Observe the room to see who actually responded. For turns started by a published Bot reply, entries in `groupChat().runs` and `group.run.state_changed` events can include `invitationMessageId`. Use it to display progress below that reply. Keep `sourceMessageId` for the original request and as a fallback when the reply is unavailable.
 
-A Bot can ask a teammate to join by starting a new line in its public reply with `@Name` and a question. The default router also accepts direct invitations such as `请 @Name 回复` or an invitation following Chinese sentence punctuation. The host checks group membership and handoff policy. In a single-speaker exchange a direct `@Name` can invite a previous speaker back after their turn finishes. Each published invitation can schedule that recipient once. There is no fixed turn count for these exchanges. Each turn consumes the usual model budget. A Bot cannot invite itself or queue a second response for a teammate already answering that request. Broadcasts, parallel assignments and preselected schedules retain their original participation rules. Bot broadcasts, code blocks, quoted lines and echoes of addresses found only inside the human’s quoted material do not start a relay. Speakers see public replies to that same message, without importing unrelated later turns. An invitation conveys no private notes, file grants or approvals. Use `groupChat` or the group event stream to observe these later turns. Replaying a submission returns only the initial runs.
+A Bot can ask a teammate to join by starting a new line in its public reply with `@Name` and a question. The default router also accepts direct invitations in Chinese that ask `@Name` to reply, including invitations after Chinese sentence punctuation. The host checks group membership and handoff policy. In a single-speaker exchange a direct `@Name` can invite a previous speaker back after their turn finishes. Each published invitation can schedule that recipient once. There is no fixed turn count for these exchanges. Each turn consumes the usual model budget. A Bot cannot invite itself or queue a second response for a teammate already answering that request. Broadcasts, parallel assignments and preselected schedules retain their original participation rules. Bot broadcasts, code blocks, quoted lines and echoes of addresses found only inside the human’s quoted material do not start a relay. Speakers see public replies to that same message, without importing unrelated later turns. An invitation conveys no private notes, file grants or approvals. Use `groupChat` or the group event stream to observe these later turns. Replaying a submission returns only the initial runs.
 
 When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
 
@@ -793,6 +797,8 @@ Arguments and tool results remain outside this report. The attempt filter
 applies to both arrays using the parent attempt for specialist work.
 
 ## Python client
+
+[Run a complete Python example](tutorials/python-run.md) to submit a task once, exit and read the result in a new process.
 
 From a checkout, install the async client with Python 3.12 or later and
 `python -m pip install ./packages/python-sdk`. The client uses the HTTP API.

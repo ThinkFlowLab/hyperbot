@@ -60,8 +60,7 @@ Install Git, Node.js 24, pnpm 11.25.0 and Python 3.12 with `venv` and `pip` on m
 On bare Debian, install `xz-utils` for Node's `.tar.xz` archive. If Python 3.12 or
 its environment tools are missing, use the [uv setup](docs/quickstart.md#prerequisites).
 
-Run
-`pnpm try:minimal` from a fresh checkout to verify a first Bot reply without
+From a [fresh checkout of main](docs/quickstart.md#prerequisites), run `pnpm try:minimal` to verify a first Bot reply without
 an API key. This [installation check](docs/quickstart.md#verify-a-source-checkout)
 uses a local model fixture and exits. To try a real approval and file
 download with the same local setup, run [`pnpm try:sdk`](docs/sdk-first-app.md#practice-a-file-approval).
@@ -77,7 +76,9 @@ python3.12 -m venv .venv
 cp -n .env.example .env
 ```
 
-Set `DEEPSEEK_API_KEY` in `.env`, then run `pnpm bot:serve`. The Worker defaults to `deepseek-flash` on the official DeepSeek API. From a second terminal, try `pnpm bot "Help me prioritize today's tasks."` [Run the browser apps](docs/getting-started.md)
+Set `DEEPSEEK_API_KEY` in `.env`, then run `pnpm bot:serve`. The Worker defaults to `deepseek-flash` on the official DeepSeek API. From a second terminal, try `pnpm bot "Help me prioritize today's tasks."`
+
+[Create and download a checklist in Chat](docs/tutorials/chat-checklist.md) · [Choose a launcher](docs/reference/launchers.md) · [Build a Python client](docs/tutorials/python-run.md)
 
 ## Full local app
 
@@ -89,11 +90,11 @@ cp -n .env.example .env   # set DEEPSEEK_API_KEY
 pnpm full
 ```
 
-Open the printed Chat URL and sign in with the printed access key. New Bots enable all server-available tools by default (including `web_search`, `fetch_webpage`, Word/Excel/PowerPoint generation, and `local_bash` under OS confinement). Write and desktop actions still ask for approval. Private chats keep their offline scratch directory across follow-ups on the same host. Other runs get separate directories. Managed directories are removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
+Open the printed Chat URL. The default launcher prints the access key when it first creates it. On restart use the [saved access key](docs/reference/launchers.md#which-credential-goes-where). New Bots enable all server-available tools by default (including `web_search`, `fetch_webpage`, Word/Excel/PowerPoint generation, and `local_bash` under OS confinement). Write and desktop actions still ask for approval. Private chats keep their offline scratch directory across follow-ups on the same host. Other runs get separate directories. Managed directories are removed when the host closes. Set `HYPERBOT_LOCAL_WORKSPACE` only to deliberately share a dedicated, non-sensitive folder across runs. Never point it at server data or a repository containing secrets.
 
 In **New Bot**, choose **Runtime → Local harness** to run an [installed CLI](docs/getting-started.md#local-agent-harnesses). The built-in runtime remains the default.
 
-In **New Bot**, Chat preselects all server-available tools by default (set `HYPERBOT_CHAT_TOOL_PRESET=none` to leave them unchecked). Clear any unwanted tools before creating the Bot, or change them in **Settings → Tools** later. Restarting keeps existing grants and revocations. Bots created via the HTTP API / SDK without an explicit `enabledTools` array—as well as Bots bootstrapped by `pnpm bot:serve` and `pnpm full`—also enable all available tools by default (pass `enabledTools: []` or a specific subset to restrict them). The `local_bash` tool stays offline even when Docker networking is enabled. If a proxy maps public domains to non-public IPs, `fetch_webpage` reports `non_public_resolution`. Check the host's DNS configuration or [configure a trusted proxy](docs/extensions.md#native-web-research) before retrying.
+In **New Bot**, Chat preselects all server-available tools by default. Use **None** to clear the selection (standalone `pnpm chat` also honors `HYPERBOT_CHAT_TOOL_PRESET=none`). Adjust individual grants in **Settings → Tools** later. Restarting keeps existing grants and revocations. Bots created via the HTTP API / SDK without an explicit `enabledTools` array—as well as Bots bootstrapped by `pnpm bot:serve` and `pnpm full`—also enable all available tools by default (pass `enabledTools: []` or a specific subset to restrict them). The `local_bash` tool stays offline even when Docker networking is enabled. If a proxy maps public domains to non-public IPs, `fetch_webpage` reports `non_public_resolution`. Check the host's DNS configuration or [configure a trusted proxy](docs/extensions.md#native-web-research) before retrying.
 
 Install the [GitHub CLI](https://cli.github.com/) on the local API host and select **Connected apps → GitHub CLI → Connect**. [Enter the device code on GitHub](docs/operations.md#sign-in-with-a-device-code). The default local operator can use this connector without Composio.
 
@@ -180,7 +181,7 @@ Hyperbot reads its configuration from environment variables. The launchers `pnpm
 | `HYPERBOT_CHAT_ACCOUNTS_FILE` | Unset | JSON file of credential and access-key pairs for [multiple Chat users](docs/getting-started.md#multiple-users). |
 | `HYPERBOT_CHAT_PORT` | `8710` | Chat port on `127.0.0.1`. |
 | `HYPERBOT_CHAT_ORIGIN` | Unset | Application origin sent to the API when the app registration has an origin allowlist. |
-| `HYPERBOT_CHAT_TOOL_PRESET` | Unset (tools preselected) | `none` leaves the tool choices unchecked in **New Bot**. |
+| `HYPERBOT_CHAT_TOOL_PRESET` | Unset (tools preselected) | `none` leaves the tool choices unchecked for standalone `pnpm chat`. The full launcher supplies its own preset. |
 | `HYPERBOT_TASK_CREDENTIAL`, `HYPERBOT_TASK_ACCESS_KEY`, `HYPERBOT_TASK_ACCOUNTS_FILE`, `HYPERBOT_TASK_PORT`, `HYPERBOT_TASK_ORIGIN` | Port `8720`; otherwise as for Chat | Same settings for the Task Workbench. |
 | `HYPERBOT_PERSONAL_DIR` | `data/personal` | Data directory of `pnpm bot:serve`. |
 | `HYPERBOT_FULL_DIR` | `HYPERBOT_PERSONAL_DIR`, then `data/full-local` | Data directory of `pnpm full`. |

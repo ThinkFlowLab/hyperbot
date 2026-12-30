@@ -1,7 +1,8 @@
 # Explanation
 
 - **What happens to a message?** [Core concepts](../concepts.md) traces the
-  route from a conversation to a delivered reply and explains what persists.
+  route from a conversation to a delivered reply. The [example timeline](../concepts.md#example-timeline) shows what to read if an approval response disappears.
+- **Which interface fits my application?** Compare [integration options](../concepts.md#choose-an-integration-boundary) by the state your application owns.
 - **Which package owns a change?** [Architecture](../architecture.md)
   maps runtime responsibilities to packages. The
   [recovery model](../architecture.md#execution-and-recovery) explains how

@@ -1,6 +1,12 @@
 # Run your first Bot
 
-This tutorial starts a single-user Bot from the v0.0.5 source on macOS or Linux. You will send a message, continue the same conversation and locate the next integration point. For the prebuilt Linux x64 server, follow the [release installation procedure](releases/v0.0.5.md).
+Use a macOS or Linux checkout of `main`. Choose the result you want.
+
+- **Check installation without a key.** Follow the prerequisites and [verify the checkout](#verify-a-source-checkout). Stop when the fixture reply matches.
+- **Keep a conversation across commands.** Complete the prerequisites, [prepare the source](#prepare-the-source-tree), configure a model and [start the personal service](#start-the-personal-service). The fixture is optional.
+- **Open a browser.** Use the same source and model setup, then follow the [Chat walkthrough](tutorials/chat-checklist.md). This path starts its own API and Worker.
+
+For Linux x64, check the [published releases](https://github.com/ThinkFlowLab/hyperbot/releases) for a matching archive before following the [v0.0.5 installation procedure](releases/v0.0.5.md). If the archive is unavailable, use the source instructions below. Keep code and documentation at the same revision.
 
 ## Prerequisites
 
@@ -14,12 +20,24 @@ export PATH="$(uv python dir --bin):$PATH"
 python3.12 --version
 ```
 
-The personal service needs a model with tool calling. Use the default DeepSeek endpoint or a [local model server](getting-started.md#local-model-server).
+Check the versions, then clone once. If you already have a checkout, run the checks in its root and skip the clone.
+
+```sh
+node --version
+pnpm --version
+python3.12 --version
+```
+
+Expect `v24.x`, `11.25.0` and `Python 3.12.x`.
+
+```sh
+git clone --branch main https://github.com/ThinkFlowLab/hyperbot.git
+cd hyperbot
+```
 
 ## Verify a source checkout
 
-On the current main branch you can check your installation before setting
-up a model account. Run this from a fresh checkout.
+Run this in the checkout before setting up a model account.
 
 ```sh
 pnpm try:minimal
@@ -45,11 +63,11 @@ does not create a personal session, edit `.env` or call a paid model.
 To practice a tool approval with a local fixture, follow the
 [SDK rehearsal](sdk-first-app.md#practice-a-file-approval). It includes its own setup.
 
-## Start the personal service
+## Prepare the source tree
+
+Run these commands from the repository root. `cp -n` preserves an existing configuration.
 
 ```sh
-git clone --branch v0.0.5 https://github.com/ThinkFlowLab/hyperbot.git
-cd hyperbot
 pnpm install --frozen-lockfile
 pnpm build
 cp -n .env.example .env
@@ -69,28 +87,45 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r packages/agent-core/worker/requirements.txt
 ```
 
-Set `DEEPSEEK_API_KEY` in the local `.env` file or follow the [local model instructions](getting-started.md#local-model-server). Run `pnpm bot:serve` in this terminal. The personal launcher creates local credentials and starts the API and Worker on loopback. Keep that process running.
+## Configure a model
+
+Choose one route in the local `.env`. The interactive examples need tool calling. Requests to a hosted model may incur charges.
+
+- **Default DeepSeek endpoint.** Set `DEEPSEEK_API_KEY`. Leave `HYPERBOT_MODEL_URL`, `HYPERBOT_MODEL` and `HYPERBOT_MODEL_KEY` unset for the defaults.
+- **Another OpenAI-compatible endpoint.** Set the API base, exact model ID and endpoint key together. See the [local model example](getting-started.md#local-model-server) for a complete configuration.
+
+Keep `.env` private. Restart the launcher after a change. For the browser walkthrough, [start Chat now](tutorials/chat-checklist.md#1-open-chat).
+
+## Start the personal service
+
+In terminal one, run
+
+```sh
+pnpm bot:serve
+```
+
+Wait for `Hyperbot personal Bot ready at` and leave the process running. The launcher starts a loopback API and Worker, then writes the current address and credential to a private session file. The API port can change on restart.
 
 ## Send and resume a message
 
-On main, you can also [use the SDK with this running launcher](sdk-first-app.md)
-to approve and download a file in a separate tutorial account. Keep the
-personal session file private.
-
-In a second terminal, open the repository directory and run:
+Open terminal two in the same repository directory. If you set `HYPERBOT_PERSONAL_DIR`, use the same value here. Leave `HYPERBOT_API_URL` unset to use the local session.
 
 ```sh
 pnpm bot "Suggest a short heading for my weekly release notes."
 pnpm bot "Use that heading in a one-sentence introduction."
 ```
 
-Both commands use the same private conversation. The second answer should use the first heading. If a tool requests input or permission, the terminal shows the pending action. Use `pnpm bot --resume <run-id>` to return to a waiting task in a later terminal session.
+Check that the second answer includes the heading from the first. Both commands use the same private conversation.
+
+If a tool asks for permission, inspect its arguments. At `Allow once? [y/N]`, press Enter to deny or type `y` to approve once. A pending request can print a resume command and exit with code 2. Run `pnpm bot --resume <run-id>` with the printed ID to continue the task. Sending the original text again creates a new submission.
+
+Stop the service with Ctrl+C in terminal one. The launcher removes its session file and keeps the database. Restart it from the same data directory to continue. For `First start pnpm bot:serve.` or a missing conversation, check [the launcher, address and identity](reference/launchers.md#why-did-my-bot-disappear).
 
 ## Choose your next step
 
 | Goal | Configuration | Verify |
 | --- | --- | --- |
-| Open Chat or Task Workbench | [Register the application and issue its credential](getting-started.md#browser-applications). | Sign in with the app's access key and open a conversation. |
+| Open Chat or Task Workbench | [Launch local Chat](tutorials/chat-checklist.md) or [register a separate app](getting-started.md#register-a-browser-application). | Sign in with the app's access key and open a conversation. |
 | Build a custom client | [Run the SDK tutorial](sdk-first-app.md). | The example reads its finished reply from the conversation snapshot. |
 | Review a tool request on current main | [Approve a file](sdk-first-app.md#approve-a-file-and-recover-a-lost-response). | Resume with the printed key and verify the downloaded Markdown file. |
 | Use Bot memory | [Save a note or enable capture](sdk-guide.md#memory-and-context). | Open a new conversation with the same Bot and inspect the recalled context. |
@@ -98,4 +133,4 @@ Both commands use the same private conversation. The second answer should use th
 | Enable code execution | Build the [Sandbox image](sandbox.md) before starting the service. | Run a calculation with the desktop asleep. |
 | Read mail or schedule a task | [Configure Composio and automation](automation.md). | Connect the user's account or inspect the first scheduled occurrence. |
 
-If startup fails, check model configuration and Worker health in [Operations](operations.md). If a Bot reports few tools, inspect the loaded profile, Bot grants and connected account. Deferred tools expose their schemas after discovery. See [Errors and recovery](errors.md) for file and delivery failures.
+For installation failures, missing tools or delivery issues, [look up the first error](errors.md#find-the-failing-step).
