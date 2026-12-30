@@ -45,6 +45,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("inputs.resolve_pinned_github", check["env"]["HYPERBOT_COMPOSIO_RESOLVE_PINNED"])
         self.assertIn("secrets." + key, check["env"][key])
 
+    def test_queue_candidates_run_the_pull_request_checks(self):
+        ci = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())
+        events = ci[True]  # PyYAML reads the unquoted "on" key as True.
+        self.assertIn("pull_request", events)
+        self.assertIn("merge_group", events)
+        self.assertEqual(events["merge_group"]["types"], ["checks_requested"])
+        self.assertEqual(ci["jobs"]["required-checks"]["name"], "Hyperbot required checks")
+
+        reference = yaml.safe_load(Path(".github/workflows/reference-e2e.yml").read_text())
+        for job in [ci["jobs"]["sandbox"], reference["jobs"]["reference"]]:
+            for step in job["steps"]:
+                condition = step.get("if", "")
+                if "github.event_name == 'pull_request'" in condition:
+                    self.assertIn("github.event_name == 'merge_group'", condition, step["name"])
+
     def test_only_success_unblocks_the_next_level(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
         gate = jobs.pop("required-checks")

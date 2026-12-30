@@ -16,6 +16,9 @@
    from someone other than the author. AI approval counts only from a separate
    reviewer bot account. Comments alone do not count.
 6. **Merge.** Check the required-checks job and approval on the current head.
-   The author can merge after approval. An administrator explicitly listed
-   for bypass may merge directly. Merge stacks from the bottom, retarget each
+   After approval, add the PR to the merge queue for `main`. GitHub runs
+   `Hyperbot required checks` on the merge group with the latest base and
+   earlier queued changes. If a check fails, inspect the group run and fix
+   the failure before requeuing. An administrator explicitly listed for
+   bypass may merge directly. Merge stacks from the bottom, retarget each
    remaining PR and verify its diff. Confirm the linked issue's outcome.
