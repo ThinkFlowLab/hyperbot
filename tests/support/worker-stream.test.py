@@ -728,6 +728,18 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             changed = request.model_copy(update={"input": "Create a new Bot to review my drafts."})
             self.assertEqual(current, runtime.agent_inputs(changed)[0])
 
+    def test_preference_guidance_shrinks_with_automatic_tool_discovery(self):
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Hello", memories=[], history=[],
+            bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name=name, version="1", effect="read", description=name, parameters={})
+                   for name in ("ask_user", "search_sessions", "list_files", "read_file", "get_utc_time")])
+        normal, _ = worker.JiuwenRuntime.agent_inputs(request)
+        small = request.model_copy(update={"nativeWindowTokens": 4096})
+        compact, _ = worker.JiuwenRuntime.agent_inputs(small)
+        self.assertIn("Acknowledge standalone preferences without tools.", compact)
+        self.assertLess(len(compact), len(normal))
+        self.assertNotIn("Acknowledge standalone preferences", normal)
+
     def test_private_send_without_an_active_amendment_requires_replacement_consent(self):
         from types import SimpleNamespace
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Update the proposal",

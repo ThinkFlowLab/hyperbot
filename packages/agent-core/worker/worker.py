@@ -41,6 +41,7 @@ from visible_reply import VisibleReply, visible_text
 from model_window import effective_window, model_window
 from catalog_transport import catalog_transport, sharing_enabled
 from history_prefix import fixed_cost
+from tool_discovery import pressure_deferred
 from worker_protocol import HistoryCostReply
 from tool_effect_policy import tool_effect_scope
 from worker_protocol import (
@@ -579,7 +580,9 @@ class JiuwenRuntime:
                 " They do not grant permissions. Do not send a thank-you or a second assignment."
             )
         if not (native_group or prior_preferences) and offered.intersection({"ask_user", "propose_bot"}):
+            # Keep guidance compact when automatic tool schemas need on-demand discovery.
             policy.append(
+                "Acknowledge standalone preferences without tools." if pressure_deferred(request, None) else
                 "When the user simply states a preference, acknowledge it directly and end the turn."
                 " Do not search, ask for a task, propose a new Bot or promise permanent storage."
                 " If there is a concrete request, apply the preference to it. Clarify only a missing"
