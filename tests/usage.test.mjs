@@ -10,6 +10,7 @@ import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { serveFixture, startFakeModel, modelReply, startModelStream } from "./support/openai.mjs";
 import { testDirectory, launchStack, spawnApi, spawnWorker, stop } from "./support/process.mjs";
 import { usageProfile } from "./support/usage.mjs";
+import { runFailure } from "./support/long-memory.mjs";
 import { lastAgentCall } from "./support/gaia-run-evidence.mjs";
 
 test("a rejected model call records a bounded reason without copying provider text", { timeout: 45_000 }, async t => {
@@ -349,6 +350,7 @@ test("context overflow is distinct from throttling and later turns recover", { t
     failure = { status, code, message };
     const failed = await send("Test " + status);
     assert.deepEqual([failed.state, failed.lastModelFailure], ["failed", expected]);
+    assert.equal(runFailure(failed), expected);
     assert.ok(!JSON.stringify(failed).includes("private diagnostic"));
     failure = null;
     assert.equal((await send("Try a short question.")).output, "Recovered");

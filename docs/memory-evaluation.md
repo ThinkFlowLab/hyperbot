@@ -80,6 +80,16 @@ or judge errors. Nightly retains only aggregate counts in `long-memory.json`
 for 14 days. On a 120-second deadline the harness requests cancellation of that
 attempt before moving on. The question still counts as an execution error.
 `deadlines` summarizes the last observed progress and cancellation outcome.
+For a failed execution, `runFailures` uses the last primary model call's
+bounded failure category when the SDK supplies it. Unknown errors stay
+under `failed`. No provider messages enter the report.
+
+An HTTP 429 from the judge can trigger up to two retries of the identical
+grading request within the original 90 seconds. Numeric `retry-after-ms`
+or `Retry-After` hints up to 20 seconds take precedence over the default
+one- and two-second waits. An invalid or longer hint or `x-should-retry: false`
+stops retries. The runner records extra calls in `judgeRetries`. It never
+reruns the Bot or requests another verdict after receiving one.
 The `judgeFailures` counts distinguish HTTP status, transport,
 malformed responses, truncation and missing verdicts. The judge allows up
 to 3,072 completion tokens including any hidden reasoning. Only the visible
