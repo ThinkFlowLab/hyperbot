@@ -14,7 +14,7 @@ type HostExecutionStorage = Pick<Store, "canSubmitHostExecution" | "enqueueHostE
   | "steerHostExecution" | "hostExecutionSteering" | "hostExecutionRequest" | "hostModelConnection" | "hostSubmittedTools" | "parkHostTool" | "claimedHostToolScope" | "claimHostTool" | "resolveHostTool">;
 
 /** Public state operations and transaction semantics shared by runtime storage providers. */
-export type RuntimeStore = Omit<Store, keyof StorePorts | keyof TeamStorage | "authorizedConversationUploads" | "answerChatQuestion" | keyof ArchiveStorage | keyof ExecutionEventStorage | keyof HostExecutionStorage>
+export type RuntimeStore = Omit<Store, "eraseSettledHostExecution" | keyof StorePorts | keyof TeamStorage | "authorizedConversationUploads" | "answerChatQuestion" | keyof ArchiveStorage | keyof ExecutionEventStorage | keyof HostExecutionStorage>
   & Partial<Pick<Store, "authorizedConversationUploads" | "answerChatQuestion"> & TeamStorage & ArchiveStorage & ExecutionEventStorage & HostExecutionStorage> & {
   readonly [Port in keyof StorePorts]: Pick<StorePorts[Port], keyof StorePorts[Port]>;
 };

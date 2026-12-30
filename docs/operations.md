@@ -517,3 +517,20 @@ only when the evidence report says `passed`. A successful workflow can
 contain a skipped test. Record `unsupported` for an unavailable tool and
 `credential_blocked` for unavailable authorization. Retain only the scenario,
 provider, mode and outcome in the evidence report.
+
+### Offline host checkpoint erasure
+
+Stop the host, fence all writers and prove the embedding application's durable
+settlement before opening its local Store. Call `eraseSettledHostExecution`
+with the authenticated host principal, external ID and exact Run ID, attempt
+and context revision. This is a trusted local maintenance API only. It cannot
+establish settlement in the embedding application.
+
+Only `erased` confirms completion. `unavailable` or `in_use` leaves the
+checkpoint intact, including retryable executions and independent artifact,
+child or capture owners. Investigate those owners before retrying. A
+`checkpoint_pending` result or storage error may follow a committed scrub.
+Keep the volume offline, free readers and disk space for VACUUM and retry
+the same identity. The operation retains metering and a terminal identity
+to reject resubmission. Handle backups, external files and storage snapshots
+separately. SQLite cleanup cannot guarantee physical media sanitization.

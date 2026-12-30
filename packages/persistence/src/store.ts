@@ -1,5 +1,6 @@
 import { workspaceModes, workspaceMode } from "@hyperbot/contracts";
 import { visibleReferences } from "./visible-references.js";
+import { eraseCheckpoint } from "./host-erasure.js";
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
 import type { ExpiredApprovalSummary, SavedLocation, GroupSettings, GroupSettingsEdit } from "@hyperbot/contracts";
@@ -1016,6 +1017,21 @@ export class Store implements MemoryStore {
     const run = row && this.runRecord(row.id);
     const request = run && this.hostExecutionRequest(run.id);
     return run && request && this.authorized(run) ? this.hostExecutionView(this.getRun(run.id)!, request) : undefined;
+  }
+
+  /** Local maintenance on a stopped host only. Caller owns external settlement evidence. */
+  eraseSettledHostExecution(externalId: string, principal: Principal, expected: {
+    runId: string; attempt: number; contextRevision: string;
+  }) {
+    return eraseCheckpoint(this.db, () => {
+      const execution = this.getHostExecution(externalId, principal);
+      if (!execution || execution.externalId !== externalId || execution.contextRevision !== expected.contextRevision
+        || execution.run.id !== expected.runId || execution.run.attempt !== expected.attempt) return;
+      const { run } = execution;
+      if (run.state !== "succeeded" && run.state !== "cancelled"
+        && !(run.state === "failed" && run.error !== "execution_failed")) return;
+      return { id: run.id, externalId, revision: execution.contextRevision };
+    });
   }
 
   steerHostExecution(externalId: string, principal: Principal, text: string, key: string, attempt: number | undefined,
