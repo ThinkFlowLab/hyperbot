@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { modelReply, startModelStream } from "./support/openai.mjs";
 import { testDirectory, spawnWorker, stop } from "./support/process.mjs";
 
-test("HTTP and embedded hosts share an idempotent execution with versioned context and scoped recovery", { timeout: 40_000 }, async (t) => {
+test("HTTP and embedded hosts share an idempotent execution with versioned context and scoped recovery", { timeout: 75_000 }, async (t) => {
   const folder = await testDirectory(t, "hyperbot-host-");
   const database = join(folder, "state.sqlite");
   const store = new Store(database);
@@ -364,7 +365,15 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   assert(calls[0].messages.some(({ role, content }) => role === "system" && content.includes("Host requires a research receipt.")));
   assert(!JSON.stringify(calls[0].messages).includes("Private Bot context"));
 
+  const expected = { runId: first.run.id, attempt: 0, contextRevision: first.contextRevision };
+  function erase(options = expected, credential = hostToken) {
+    const local = new Store(database, undefined, undefined, { hostExecutions: [profile] });
+    try {
+      return local.eraseSettledHostExecution(request.externalId, local.access.resolve(credential), options);
+    } finally { local.close(); }
+  }
   await application.close();
+  assert.equal(erase(), "unavailable"); // pending approval
   ({ client, operator } = await launch());
   assert.equal((await client.getHostExecution(request.externalId)).run.state, "waiting_user");
   const [action] = await operator.listActions(first.run.id);
@@ -760,4 +769,30 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   } finally {
     await embedded.close();
   }
+
+  assert.equal(erase(expected, otherToken), "unavailable");
+  for (const change of [{ runId: publish.run.id }, { attempt: 1 }, { contextRevision: "wrong" }]) {
+    assert.equal(erase({ ...expected, ...change }), "unavailable");
+  }
+  assert(readFileSync(database).includes("Research receipt accepted."));
+  assert.equal(erase(), "erased");
+  assert.equal(erase(), "erased");
+  assert(!readFileSync(database).includes("Research receipt accepted."));
+  const clean = new DatabaseSync(database, { readOnly: true });
+  try {
+    assert.deepEqual(clean.prepare("PRAGMA foreign_key_check").all(), []);
+    for (const table of ["context_snapshots", "agent_requests", "agent_windows", "agent_events",
+      "tool_calls", "run_execution_events", "run_steering", "host_tool_waits"]) {
+      assert.equal(clean.prepare(`SELECT COUNT(*) n FROM ${table} WHERE run_id = ?`).get(first.run.id).n, 0, table);
+    }
+  } finally { clean.close(); }
+  ({ client } = await launch());
+  const marker = await client.getHostExecution(request.externalId);
+  assert.equal(marker.run.id, first.run.id);
+  assert.equal(marker.run.input, "");
+  assert.equal(marker.run.output, null);
+  assert.equal((await client.getHostExecution(publish.externalId)).run.output, publishResult.content);
+  await assert.rejects(client.submitHostExecution(request), { status: 409, code: "host_execution_conflict" });
+  await assert.rejects(client.retryHostExecution(request.externalId, 0), { status: 409 });
+  assert.equal(writes.length, 2);
 });
