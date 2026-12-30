@@ -3,10 +3,62 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { assistantDelta, assistantPhase, harnessPreview } from "../packages/execution/dist/harness-stream.js";
+import { assistantDelta, assistantPhase, harnessPreview, nativeTurnDeadline } from "../packages/execution/dist/harness-stream.js";
 import { harnessHost, installClis } from "./support/local-harness.mjs";
 import { installStream } from "./support/harness-stream.mjs";
 import { rgbPng } from "./support/png.mjs";
+
+// Node 24's MockTimers implements refresh() as a no-op. Reschedule on the
+// same mock clock so we can exercise the full thirty-minute idle interval.
+function turnClock(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, delay) => {
+    let timer = schedule(fn, delay);
+    const handle = timer;
+    handle.refresh = () => {
+      clearTimeout(timer);
+      timer = schedule(fn, delay);
+      return handle;
+    };
+    return handle;
+  });
+  return ms => t.mock.timers.tick(ms);
+}
+
+test("tool activity extends native turns, but retries cannot hide a 30-minute stall", async t => {
+  const tick = turnClock(t);
+  const tool = Promise.withResolvers();
+  const phases = [];
+  const turn = nativeTurnDeadline(phase => phases.push(phase), { definitions: [], call: () => tool.promise });
+  t.after(() => turn.close());
+  tick(29 * 60_000);
+  const pending = turn.tools.call("local_bash", {}, new AbortController().signal);
+  tick(29 * 60_000);
+  assert.equal(turn.signal.aborted, false);
+  tool.resolve({ ok: true, content: "done" });
+  assert.equal((await pending).content, "done");
+  tick(29 * 60_000);
+  assert.equal(turn.signal.aborted, false);
+  turn.activity("retrying");
+  assert.deepEqual(phases, ["retrying"]);
+  tick(60_000);
+  assert.equal(turn.signal.reason.code, "local_harness_timeout");
+});
+
+test("native turns with ongoing progress have no wall-clock cutoff", t => {
+  const tick = turnClock(t);
+  const turn = nativeTurnDeadline();
+  t.after(() => turn.close());
+  for (let i = 0; i < 120; i++) {
+    tick(60_000);
+    turn.activity("thinking");
+  }
+  tick(30 * 60_000 - 1);
+  assert.equal(turn.signal.aborted, false);
+  tick(1);
+  assert.equal(turn.signal.reason.code, "local_harness_timeout");
+});
 
 async function setup(t, cli) {
   const { dir, start } = await harnessHost(t);

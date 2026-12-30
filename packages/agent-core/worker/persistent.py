@@ -634,6 +634,7 @@ def persistent_spec(request, system, model_name, api_base, api_key, capacity=Non
                                               # A gateway URL containing an execution ID is never reused
                                               # across runs. Let Core close its pool after each request.
                                               use_shared_llm_http_client=not execution_scoped,
+                                              timeout=1800, stream_first_chunk_timeout=1800,
                                               stream_idle_timeout=None),
         model_request_config=fast_model_config(model_name) if paced else ModelRequestConfig(model_name=model_name),
     )
@@ -690,6 +691,16 @@ def host_client(grant):
                              follow_redirects=False, trust_env=False, verify=parsed.scheme != "http")
 
 
+def previous_timeout_spec(spec):
+    """Fingerprint-only form of a turn published with the old model timeouts."""
+    config = spec.model.model_client_config
+    if (config.timeout, config.stream_first_chunk_timeout) != (1800, 1800):
+        return spec
+    previous = config.model_copy(update={"timeout": 360.0, "stream_first_chunk_timeout": 300.0})
+    model = spec.model.model_copy(update={"model_client_config": previous})
+    return spec.model_copy(update={"model": model})
+
+
 def matches_agent_core_0_1_21(spec, fingerprint):
     # Reconstruct the entire 0.1.21 publication only for unchanged 0.1.23 defaults.
     defaults = {
@@ -698,7 +709,7 @@ def matches_agent_core_0_1_21(spec, fingerprint):
         "tool_registration_mode": "legacy", "subagent_registration_mode": "legacy",
         "tool_call_timeouts": {"mcp": {}, "tools": {}}, "subagent_timeouts": {},
     }
-    data = spec.model_dump(mode="json")
+    data = previous_timeout_spec(spec).model_dump(mode="json")
     for key, default in defaults.items():
         if key not in data or data.pop(key) != default:
             return False
@@ -719,6 +730,7 @@ def matches_previous_transport(spec, fingerprint):
 
 def previous_dialogue_specs(spec):
     """Fingerprint-only variants for approvals paused before role-based history."""
+    spec = previous_timeout_spec(spec)
     rails = list(spec.rails or ())
     variants = [rails]
     for index, rail in enumerate(rails):
@@ -759,7 +771,9 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id, 
                 spec = candidate
                 break
             # Restore the saved Agent Core window, never rerun the retired input rewriter.
-            if (matches_previous_transport(candidate, ending.spec_fingerprint)
+            previous = previous_timeout_spec(candidate)
+            if (previous.fingerprint() == ending.spec_fingerprint
+                    or matches_previous_transport(previous, ending.spec_fingerprint)
                     or matches_agent_core_0_1_21(candidate, ending.spec_fingerprint)
                     or any(old.fingerprint() == ending.spec_fingerprint or matches_agent_core_0_1_21(old, ending.spec_fingerprint)
                            for old in previous_dialogue_specs(candidate))):

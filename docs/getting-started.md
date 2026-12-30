@@ -384,6 +384,13 @@ the child process. Older Codex versions that reject the app-server command can o
 chat with completed messages and no workspace tools. Gemini starts a new process per turn and resumes the saved
 session. No ACP bridge is required.
 
+Local CLI turns have no fixed end time. Hyperbot stops a turn after 30 minutes
+without progress. Assistant text, work phases and the start or return of a
+Hyperbot tool call reset that timer. Retry notices alone do not. Built-in Bots
+allow 30 minutes for the first model output and for model network inactivity.
+Worker heartbeats keep an active step connected. Individual tools, provider
+quotas and the profile's tool iteration budget still apply.
+
 With history enabled, Codex, Claude Code and Pi can keep the same process for
 follow-up messages. Each process belongs to one chat. Hyperbot keeps at most
 three idle processes across these CLIs for up to two minutes. It rechecks access

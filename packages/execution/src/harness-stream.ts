@@ -1,7 +1,42 @@
+import { HarnessFailure } from "./harness-types.js";
+import type { HarnessTools } from "./harness-tools.js";
 import type { HarnessPhase } from "@hyperbot/contracts";
 
 export type Activity = (phase: HarnessPhase) => void;
 export type Preview = (delta: string, phase?: "replace") => void;
+
+// Count only progress from this turn, never stderr, replay or MCP heartbeats.
+// Active turns have no wall-clock limit. Process retention between turns is separate.
+export function nativeTurnDeadline(activity?: Activity, tools?: HarnessTools) {
+  const controller = new AbortController();
+  const expire = () => controller.abort(new HarnessFailure("local_harness_timeout"));
+  const idle = setTimeout(expire, 30 * 60_000).unref();
+  let closed = false;
+  function progress() {
+    if (!closed && !controller.signal.aborted) idle.refresh();
+  }
+  return {
+    signal: controller.signal,
+    progress,
+    activity(phase: Parameters<Activity>[0]) {
+      if (phase !== "retrying") progress();
+      activity?.(phase);
+    },
+    tools: tools && {
+      definitions: tools.definitions,
+      async call(...args: Parameters<HarnessTools["call"]>) {
+        progress();
+        const result = await tools.call(...args);
+        progress();
+        return result;
+      },
+    },
+    close() {
+      closed = true;
+      clearTimeout(idle);
+    },
+  };
+}
 
 // Project only typed protocol signals. Arguments, stderr, reasoning content,
 // tool results and provider-generated status strings never enter the timeline.

@@ -9,7 +9,7 @@ import { maxUploadBytes } from "@hyperbot/contracts";
 import type { codexImages, GeneratedImage } from "./codex-images.js";
 import { codexStream } from "./codex-stream.js";
 import { claudeMessage, stageImages } from "./harness-files.js";
-import { assistantDelta, assistantPhase, harnessPreview, type Activity, type Preview } from "./harness-stream.js";
+import { assistantDelta, assistantPhase, harnessPreview, nativeTurnDeadline, type Activity, type Preview } from "./harness-stream.js";
 import { HarnessFailure, type HarnessFile, type HarnessSession } from "./harness-types.js";
 
 const failure = () => new HarnessFailure("local_harness_failed");
@@ -112,12 +112,16 @@ function piAnswer(message: { role: string; stopReason: string; content: { type: 
   return message.content.filter(part => part.type === "text").map(part => part.text).join("");
 }
 
-async function dispatch(conn: Connection, request: Request, signal: AbortSignal) {
+async function dispatch(conn: Connection, request: Request, signal: AbortSignal, deadline: ReturnType<typeof nativeTurnDeadline>) {
   const { id, cwd, prompt, session, files, check, emit } = request;
   const done = Promise.withResolvers<Result | undefined>();
   const preview = harnessPreview((text, phase) => {
     try { signal.throwIfAborted(); check(); emit?.(text, phase); } catch (error) { done.reject(error); }
   });
+  const add = (text: unknown) => {
+    if (typeof text === "string" && text) deadline.progress();
+    preview.add(text);
+  };
   const write = (line: string) => {
     try { signal.throwIfAborted(); check(); conn.write(line); } catch (error) { done.reject(error); }
   };
@@ -126,12 +130,12 @@ async function dispatch(conn: Connection, request: Request, signal: AbortSignal)
   const staged = id === "codex" && images.length ? await stageImages(cwd, images) : [];
   try {
     if (!conn.alive()) throw failure();
-    const rpc = id === "codex" ? codexStream(cwd, prompt, staged, !!session, session?.id, preview.add, conn.mcp?.config, request.activity, preview.next) : undefined;
+    const rpc = id === "codex" ? codexStream(cwd, prompt, staged, !!session, session?.id, add, conn.mcp?.config, deadline.activity, preview.next) : undefined;
     const token = randomUUID();
     let piOutput: string | undefined;
     signal.throwIfAborted();
     signal.addEventListener("abort", cancel, { once: true });
-    if (request.tools) conn.mcp!.enter(request.tools, done.reject);
+    if (deadline.tools) conn.mcp!.enter(deadline.tools, done.reject);
     conn.begin({
       reject: done.reject, unsupported: () => done.resolve(undefined),
       receive(line) {
@@ -140,7 +144,7 @@ async function dispatch(conn: Connection, request: Request, signal: AbortSignal)
         if (event.is_error || event.type === "error" || event.type === "control_request") throw failure();
         if (event.parent_tool_use_id || event.isReplay) return;
         const phase = assistantPhase(id, event);
-        if (phase) request.activity?.(phase);
+        if (phase) deadline.activity(phase);
         if (id === "claude" && event.type === "stream_event" && event.event?.type === "message_start"
           || id === "pi" && event.type === "message_start" && event.message?.role === "assistant") preview.next();
         if (id === "claude") {
@@ -161,7 +165,7 @@ async function dispatch(conn: Connection, request: Request, signal: AbortSignal)
             done.resolve({ output: piOutput });
           }
         }
-        preview.add(assistantDelta(id, event));
+        add(assistantDelta(id, event));
       },
     });
     if (rpc) {
@@ -230,20 +234,22 @@ export class NativeStdioSessions {
   // Legacy Codex exec and the single-turn CLIs close stdin after the
   // prompt. Accept the result only after a clean exit and a valid final event.
   async once({ id, cli, args, env, cwd, session, signal, prompt, check, emit, activity }: Request) {
-    const deadline = AbortSignal.timeout(120_000);
-    const abort = AbortSignal.any([signal, deadline, this.closing.signal]);
+    signal.throwIfAborted();
+    this.closing.signal.throwIfAborted();
+    const childEnv = id === "codex" ? await codexHome(env, cwd, session) : env;
+    signal.throwIfAborted();
+    this.closing.signal.throwIfAborted();
+    check();
+    const conn = launch(cli, args, childEnv, cwd);
+    this.running.add(conn);
+    const deadline = nativeTurnDeadline(activity);
+    const abort = AbortSignal.any([signal, deadline.signal, this.closing.signal]);
     const done = Promise.withResolvers<void>();
     const cancel = () => done.reject(abort.reason);
     const preview = harnessPreview((text, phase) => {
       try { abort.throwIfAborted(); check(); emit?.(text, phase); } catch (error) { done.reject(error); }
     });
     let output = "", returned: string | undefined;
-    abort.throwIfAborted();
-    const childEnv = id === "codex" ? await codexHome(env, cwd, session) : env;
-    abort.throwIfAborted();
-    check();
-    const conn = launch(cli, args, childEnv, cwd);
-    this.running.add(conn);
     try {
       abort.addEventListener("abort", cancel, { once: true });
       conn.begin({
@@ -254,8 +260,9 @@ export class NativeStdioSessions {
             || e.type === "result" && ["error", "failed"].includes(e.status) || e.message?.stopReason === "error") throw failure();
           if (e.parent_tool_use_id || e.isReplay) return;
           const phase = assistantPhase(id, e);
-          if (phase) activity?.(phase);
+          if (phase) deadline.activity(phase);
           const delta = assistantDelta(id, e);
+          if (typeof delta === "string" && delta) deadline.progress();
           preview.add(delta);
           if (id === "codex" && e.type === "thread.started") returned = e.thread_id;
           if (id === "cursor" && e.session_id) returned = e.session_id;
@@ -280,9 +287,10 @@ export class NativeStdioSessions {
       }
       return output.trim();
     } catch (error) {
-      if (deadline.aborted) throw new HarnessFailure("local_harness_timeout");
+      if (deadline.signal.aborted && abort.reason === deadline.signal.reason) throw abort.reason;
       throw error;
     } finally {
+      deadline.close();
       preview.end(false);
       abort.removeEventListener("abort", cancel);
       conn.end();
@@ -294,11 +302,11 @@ export class NativeStdioSessions {
   async run(request: Request) {
     const { cli, id, args, env, cwd, session, signal } = request;
     const key = session?.workspace ?? cwd;
-    const deadline = AbortSignal.timeout(120_000);
-    const abort = AbortSignal.any([signal, deadline, this.closing.signal]);
     const file = statSync(cli, { throwIfNoEntry: false });
     if (!file) throw new HarnessFailure("local_harness_unavailable");
     const version = JSON.stringify([cli, file.ino, file.mtimeMs, file.size, id, env, !!request.tools]);
+    const deadline = nativeTurnDeadline(request.activity, request.tools);
+    const abort = AbortSignal.any([signal, deadline.signal, this.closing.signal]);
     let conn = this.take(key);
     try {
       if (!conn?.alive() || conn.version !== version || !session?.id || conn.sessionId !== session.id) {
@@ -330,7 +338,7 @@ export class NativeStdioSessions {
           if (this.idle.get(key)?.conn === child) this.take(key);
         });
       }
-      const result = await dispatch(conn, request, abort);
+      const result = await dispatch(conn, request, abort, deadline);
       if (!result) { await conn.stop(); return; }
       abort.throwIfAborted();
       if (!session || !conn.alive()) { await conn.stop(); return result; }
@@ -340,8 +348,8 @@ export class NativeStdioSessions {
       return result;
     } catch (error) {
       await conn?.stop();
-      if (deadline.aborted) throw new HarnessFailure("local_harness_timeout");
+      if (deadline.signal.aborted && abort.reason === deadline.signal.reason) throw abort.reason;
       throw error;
-    }
+    } finally { deadline.close(); }
   }
 }

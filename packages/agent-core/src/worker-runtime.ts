@@ -53,7 +53,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
   }>();
   private workerModel?: { window?: ReturnType<typeof readWindow>; workerId: string; protocol: number; agentCore?: string; toolCatalog?: 1; acceptsImages?: boolean; model?: BotModel };
 
-  constructor(private baseUrl: URL, private token: string, private streamIdleMs = Math.max(95_000, controlBudgetMs() + 2_000)) {}
+  constructor(private baseUrl: URL, private token: string, private streamIdleMs = Math.max(30 * 60_000, controlBudgetMs() + 2_000)) {}
 
   async workerId(): Promise<string | null> {
     try {
