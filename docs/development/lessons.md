@@ -18,6 +18,12 @@ With a configured model, run
 `HYPERBOT_GAIA_MODEL_MODE=live HYPERBOT_BASICS_CASE='^HX-61$' node --test apps/chat/test/bot-basics-live.browser.mjs`
 to check the stored version, the note sent after restart and the delivered spelling.
 
+When automatic discovery defers tools, keep the notes and omit the extra
+guidance. The [small-window correction](https://github.com/ThinkFlowLab/hyperbot/pull/1041)
+regressed in [CI](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52790572860)
+when the hint consumed the remaining space. Check [both rollovers](../../tests/model-history-window.test.mjs)
+with `node --test --test-name-pattern="two native rollovers" tests/model-history-window.test.mjs`.
+
 ## Expose the source boundary on the first result page
 
 A long inline webpage hid its truncation flag after the text. Reading the

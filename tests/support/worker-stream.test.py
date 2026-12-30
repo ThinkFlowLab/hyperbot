@@ -735,8 +735,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             input="Convert this example using my saved display units.",
             memories=["Use kilometres for route reports."], history=[],
             bot=dict(id="id", name="Bot", instructions="Help."),
-            tools=[dict(name="search_bot_memory", version="1", effect="read",
-                        description="Search notes", parameters={})])
+            tools=[dict(name=name, version="1", effect="read", description=name, parameters={})
+                   for name in ("search_bot_memory", "ask_user", "search_sessions", "list_files", "read_file")])
         render = worker.JiuwenRuntime.agent_inputs
         system, query = render(request)
         turn = json.loads(query)
@@ -745,6 +745,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(request.memories[0], system)
         self.assertIn("bot_notes", " ".join(turn.get("turn_guidance", [])))
         self.assertIn("override", " ".join(turn["turn_guidance"]))
+        small = request.model_copy(update={"nativeWindowTokens": 5200})
+        compact = json.loads(render(small)[1])
+        self.assertEqual(compact["bot_notes"], request.memories)
+        self.assertNotIn("turn_guidance", compact)
         empty = request.model_copy(update={"memories": []})
         self.assertEqual(render(empty), (system, request.input))
         denied = request.model_copy(update={"runHooks": SimpleNamespace(deniedTools=["search_bot_memory"])})
