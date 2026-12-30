@@ -10,6 +10,7 @@ from openjiuwen.harness.rails.base import DeepAgentRail
 
 REPLY_PACING = "hyperbot_reply_pacing"
 ASSIGNED_ROOM_TURN = "hyperbot_assigned_room_turn"
+SKIP_ROOM_OPENING = "hyperbot_skip_room_opening"
 _ACTION = re.compile(
     r"\b(build|fix|debug|implement|refactor|deploy|install|research|search|look up|browse|edit|review|compare|"
     r"analy[sz]e|verify|design|audit|investigate|schedule|send|email|book|download|upload|migrate|summari[sz]e)\b"
@@ -58,12 +59,14 @@ class ReplyPacingRail(DeepAgentRail):
         self.request, self.model, self.host, self.progress, self.resumed = context.extras[REPLY_PACING]
         self.deep = params["deep"]
         self.assigned = context.extras.get(ASSIGNED_ROOM_TURN, False)
+        self.skip_opening = context.extras.get(SKIP_ROOM_OPENING, False)
         self.switched = False
         self.opened = False
 
     async def before_invoke(self, _ctx):
-        if (self.opened or not self.deep or self.progress is None or self.resumed or self.request.triggerSource
-                or _NO_OPENING.search(self.request.input) or _NO_OPENING.search(self.request.bot.instructions)):
+        if (self.opened or self.skip_opening or not self.deep or self.progress is None or self.resumed
+                or self.request.triggerSource or _NO_OPENING.search(self.request.input)
+                or _NO_OPENING.search(self.request.bot.instructions)):
             return
         from model_budget import MeteredModel
 
