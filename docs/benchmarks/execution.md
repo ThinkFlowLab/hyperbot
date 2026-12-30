@@ -2,7 +2,7 @@
 
 This first-pass check measures whether a private Hyperbot conversation delivers a working file and respects a denied write. Each run uses the public SDK, API, Worker and an isolated Docker runner. It has its own [workflow](../../.github/workflows/execution-nightly.yml) and score, independent of [GAIA](gaia-2023/README.md).
 
-Two jobs run every night. The **repository** job measures eight two-turn repairs. The **execution** job runs 58 shorter tasks, including four other one-turn Django repairs. Compare each job with its own history. There is no combined score.
+Two jobs run every night. The **repository** job measures eight two-turn repairs. The **execution** job runs 58 shorter tasks, including four other one-turn Django repairs. Compare each job with its own history on the [Task execution](https://thinkflowlab.github.io/hyperbot/?suite=execution#bench) and [Repository repairs](https://thinkflowlab.github.io/hyperbot/?suite=repository#bench) dashboards. There is no combined score.
 
 ## Repository repairs
 

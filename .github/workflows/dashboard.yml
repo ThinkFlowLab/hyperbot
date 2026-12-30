@@ -13,7 +13,7 @@ on:
       - dashboard/**
       - tests/support/gaia-bench.test.py
   workflow_run:
-    workflows: [Hyperbot CI, Hyperbot GAIA nightly, Hyperbot trusted integration]
+    workflows: [Hyperbot CI, Hyperbot GAIA nightly, Hyperbot execution nightly, Hyperbot trusted integration]
     branches: [main]
     types: [completed]
   schedule:
@@ -51,7 +51,7 @@ jobs:
           python-version: "3.12"
       - name: Apply Hyperbot's Dashboard changes
         run: git -C dashboard-upstream apply "$GITHUB_WORKSPACE/dashboard/hyperbot-dashboard.patch"
-      - name: Verify the GAIA benchmark collector
+      - name: Verify benchmark collectors
         run: PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py
       - name: Collect public repository data and build the site
         if: github.event_name != 'pull_request'
@@ -64,7 +64,8 @@ jobs:
           test -s "$RUNNER_TEMP/hyperbot-dashboard/index.html"
           jq -e '(.sections.ci.data.lanes.lanes // [] | any(.key == "daily"))
                  and (.sections.tests.data.test_history | type == "array")
-                 and (.sections.bench | .status == "error" or (.data.runs | type == "array"))' \
+                 and (.sections.bench | .status == "error" or ((.data.runs | type == "array")
+                   and (.data.execution.runs | type == "array")))' \
             "$RUNNER_TEMP/hyperbot-dashboard/data/snapshot.json" > /dev/null
           install -m 644 dashboard-upstream/LICENSE "$RUNNER_TEMP/hyperbot-dashboard/LICENSE"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
