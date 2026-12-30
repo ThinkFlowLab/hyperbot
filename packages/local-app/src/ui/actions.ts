@@ -45,8 +45,11 @@ function approvalDetails(action: ActionRequest, botName: string) {
   if (action.toolName === "computer_stage_artifact") details = `<p class="tool-name">Copy attachment to ${h(botName)} 's computer</p>
     <p>${h(action.inputArtifact?.name ?? "task attachment")}</p>`;
   if (schedule) {
-    const { name, startAtLocal, timeZone, cadence, instruction } = action.parameters;
+    const { name, startAtLocal, timeZone, cadence, instruction, readApps } = action.parameters;
     details = `<p><strong>${h(name)}</strong></p><p>${h(String(startAtLocal).replace("T", " "))} · ${h(timeZone)} · ${h(cadence)}</p><pre>${h(instruction)}</pre>`;
+    if (Array.isArray(readApps) && readApps.length) {
+      details += `<p><strong>Allow verified reads on each run</strong> · ${h(readApps.join(", "))}</p><p>Writes require separate approval.</p>`;
+    }
   }
   if (action.toolName === "computer_browser_fill_secret") {
     details = `<p>Fill ${h(action.parameters.field)} for <strong>${h(action.parameters.label)}</strong></p>

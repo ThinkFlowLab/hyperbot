@@ -518,3 +518,21 @@ export function migrateSvgArtifacts(db: Sqlite): void {
     });
   } finally { db.exec("PRAGMA foreign_keys = ON"); }
 }
+
+export function migrateScheduleApps(db: Sqlite): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS schedule_apps (
+      id TEXT PRIMARY KEY NOT NULL,
+      schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+      toolkit TEXT NOT NULL, connection_id TEXT NOT NULL,
+      UNIQUE(schedule_id, toolkit)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS schedule_run_apps (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      grant_id TEXT NOT NULL REFERENCES schedule_apps(id) ON DELETE CASCADE,
+      PRIMARY KEY(run_id, grant_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS schedule_run_grant ON schedule_run_apps(grant_id);
+    PRAGMA user_version = 99;
+  `));
+}

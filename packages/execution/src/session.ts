@@ -43,7 +43,7 @@ export interface ExecutionSessionOptions extends RunToolOptions {
   scheduleRunner?: ScheduleRunner;
   maxActiveRuns?: number;
   artifacts?: ArtifactStore;
-  connector?: ScopedToolProvider;
+  connector?: ScopedToolProvider & { scheduleAccount?: RuntimeStore["schedules"]["apps"]["resolve"] };
   computers?: ComputerService;
 }
 
@@ -58,6 +58,9 @@ export function createExecutionSession({ store, localHarnesses, queueFactory = c
   shutdownDrainMs = 5_000, maxActiveRuns, connector, computers: installedComputers, artifacts = new MemoryArtifactStore(),
   ...toolOptions }: ExecutionSessionOptions, reports: ExecutionReports = {}) {
   const features = store.features;
+  if (features.enabled("schedules") && store.schedules?.apps) {
+    store.schedules.apps.resolve = features.enabled("app-connections") ? connector?.scheduleAccount?.bind(connector) : undefined;
+  }
   const computers = features.enabled("desktop-cua") ? installedComputers : undefined;
   const memoryEnabled = features.enabled("bot-memory");
   const { registry: tools, desktopTools, desktopBinding } = createRunTools({ store, memories, retriever, artifacts, computers,
