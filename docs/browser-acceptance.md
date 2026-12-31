@@ -300,7 +300,7 @@ Run `node --test --test-name-pattern='^Composio Gmail' apps/chat/test/gaia.test.
 
 ## CI coverage
 
-After [L1 and L2](operations.md#workflow-coverage) pass, L3 runs the headless unit and SDK suite, Chromium Chat and reference app system tests, real Linux desktop tests, and an isolated Docker sandbox job. The required-check gate waits for all four jobs. CI artifacts contain JUnit reports, the Node V8 coverage report, and synthetic browser recordings.
+After [L0 and L1](operations.md#workflow-coverage) pass, the merge queue (or a `full-ci`-labeled PR) runs L2 headless unit and SDK tests in parallel with L3 Chromium Chat and reference app system tests, real Linux desktop tests, and an isolated Docker sandbox job. The merge-queue required-check gate waits for all six L0–L3 jobs. CI artifacts contain JUnit reports, the Node V8 coverage report, and synthetic browser recordings.
 
 | Capability | Deterministic coverage | End-to-end evidence |
 | --- | --- | --- |

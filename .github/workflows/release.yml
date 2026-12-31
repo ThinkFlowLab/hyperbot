@@ -83,7 +83,7 @@ jobs:
       HYPERBOT_COMPOSIO_API_KEY: ${{ secrets.HYPERBOT_COMPOSIO_API_KEY }}
 
   headless:
-    name: Headless distribution and previous SDK
+    name: L5 · Headless distribution and previous SDK
     needs: ci-source
     if: github.event_name == 'workflow_dispatch' || needs.ci-source.outputs.day != ''
     outputs:

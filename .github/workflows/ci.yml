@@ -2,6 +2,7 @@ name: Hyperbot CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
   push:
@@ -13,7 +14,7 @@ permissions:
 
 jobs:
   static:
-    name: L1 · Static checks
+    name: L0 · Static checks
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -36,7 +37,7 @@ jobs:
       - run: python tests/support/check-test-catalog.py
 
   redlines:
-    name: L2 · Red-line cases
+    name: L1 · Red-line cases
     needs: static
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -63,10 +64,11 @@ jobs:
 
   base:
     needs: redlines
+    if: ${{ success() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     env:
       HYPERBOT_GAIA_LIVE_WEB: "0"
       HYPERBOT_MINIMAL_LIVE: "0"
-    name: L3 · Headless base
+    name: L2 · Headless base
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -142,15 +144,18 @@ jobs:
   desktops:
     name: L3 · Linux desktops
     needs: redlines
+    if: ${{ success() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     uses: ./.github/workflows/desktops.yml
 
   reference-chat:
     name: L3 · Reference apps
     needs: redlines
+    if: ${{ success() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     uses: ./.github/workflows/reference-e2e.yml
 
   sandbox:
     needs: redlines
+    if: ${{ success() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     env:
       HYPERBOT_GAIA_LIVE_WEB: "0"
       HYPERBOT_MINIMAL_LIVE: "0"
@@ -280,6 +285,8 @@ jobs:
     if: ${{ always() }}
     steps:
       - env:
+          EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           STATIC: ${{ needs.static.result }}
           REDLINES: ${{ needs.redlines.result }}
           BASE: ${{ needs.base.result }}
@@ -287,6 +294,27 @@ jobs:
           REFERENCE: ${{ needs.reference-chat.result }}
           SANDBOX: ${{ needs.sandbox.result }}
         run: |
-          printf '| Check | Result |\n| --- | --- |\n| L1 Static | %s |\n| L2 Red lines | %s |\n| L3 Base | %s |\n| Desktop | %s |\n| Reference apps | %s |\n| Python and isolated sandbox | %s |\n' \
-            "$STATIC" "$REDLINES" "$BASE" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
-          test "$STATIC" = success && test "$REDLINES" = success && test "$BASE" = success && test "$DESKTOPS" = success && test "$REFERENCE" = success && test "$SANDBOX" = success
+          if [ "$FULL_CI" = true ]; then
+            MODE="full (L0-L3)"
+          else
+            MODE="fast PR (L0-L1; L2-L3 deferred to merge queue or full-ci label)"
+          fi
+          printf 'Mode: `%s` (`%s`)\n\n| Check | Result |\n| --- | --- |\n| L0 Static | %s |\n| L1 Red lines | %s |\n| L2 Headless base | %s |\n| L3 Linux desktops | %s |\n| L3 Reference apps | %s |\n| L3 Python and isolated sandbox | %s |\n' \
+            "$MODE" "$EVENT_NAME" "$STATIC" "$REDLINES" "$BASE" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
+          test "$STATIC" = success
+          test "$REDLINES" = success
+          if [ "$FULL_CI" = true ]; then
+            test "$BASE" = success
+            test "$DESKTOPS" = success
+            test "$REFERENCE" = success
+            test "$SANDBOX" = success
+          else
+            test "$BASE" != failure
+            test "$BASE" != cancelled
+            test "$DESKTOPS" != failure
+            test "$DESKTOPS" != cancelled
+            test "$REFERENCE" != failure
+            test "$REFERENCE" != cancelled
+            test "$SANDBOX" != failure
+            test "$SANDBOX" != cancelled
+          fi

@@ -65,21 +65,39 @@ class WorkflowTests(unittest.TestCase):
         gate = jobs.pop("required-checks")
         self.assertCountEqual(gate["needs"], jobs)
         self.assertIn("always()", gate["if"])
+        self.assertEqual(jobs["static"]["name"], "L0 · Static checks")
+        self.assertEqual(jobs["redlines"]["name"], "L1 · Red-line cases")
+        self.assertEqual(jobs["base"]["name"], "L2 · Headless base")
         self.assertEqual(jobs["redlines"]["needs"], "static")
         self.assertIn("python tests/support/redlines.py", [s.get("run") for s in jobs["redlines"]["steps"]])
+        expected_full_if = "${{ success() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}"
         for name, job in jobs.items():
-            if name not in ("static", "redlines"):
+            if name in ("static", "redlines"):
+                self.assertNotIn("if", job)
+            else:
                 self.assertEqual(job["needs"], "redlines")
-            self.assertNotIn("if", job)
+                self.assertEqual(job["if"], expected_full_if, name)
             self.assertNotIn("secrets", job)
             self.assertFalse(job.get("continue-on-error"))
         step, = gate["steps"]
+        result_keys = ("STATIC", "REDLINES", "BASE", "DESKTOPS", "REFERENCE", "SANDBOX")
+        # Full mode (merge_group, push, workflow_call, or PR with full-ci label): every L0-L3 job must succeed.
         for status in ("success", "failure", "skipped", "cancelled"):
-            for key in step["env"]:
-                env = dict.fromkeys(step["env"], "success")
-                env.update({key: status, "GITHUB_STEP_SUMMARY": "/dev/null"})
+            for key in result_keys:
+                env = dict.fromkeys(result_keys, "success")
+                env.update({"EVENT_NAME": "merge_group", "FULL_CI": "true", key: status, "GITHUB_STEP_SUMMARY": "/dev/null"})
                 result = subprocess.run(["bash", "-ec", step["run"]], env=env)
-                self.assertEqual(result.returncode == 0, status == "success", key)
+                self.assertEqual(result.returncode == 0, status == "success", ("full", key, status))
+        # Fast PR mode (pull_request without full-ci label): L0-L1 must succeed; L2-L3 may be skipped but never failed/cancelled.
+        for status in ("success", "failure", "skipped", "cancelled"):
+            for key in result_keys:
+                env = {"EVENT_NAME": "pull_request", "FULL_CI": "false", "STATIC": "success", "REDLINES": "success",
+                       "BASE": "skipped", "DESKTOPS": "skipped", "REFERENCE": "skipped", "SANDBOX": "skipped",
+                       "GITHUB_STEP_SUMMARY": "/dev/null"}
+                env[key] = status
+                result = subprocess.run(["bash", "-ec", step["run"]], env=env)
+                expected_ok = status == "success" if key in ("STATIC", "REDLINES") else status in ("success", "skipped")
+                self.assertEqual(result.returncode == 0, expected_ok, ("fast-pr", key, status))
 
 
     def test_ci_preparation_retains_its_inputs_and_gates_each_job(self):

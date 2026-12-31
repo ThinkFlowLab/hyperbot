@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   gaia:
-    name: L4 · GAIA 2023 validation with DeepSeek and Chromium
+    name: L5 · GAIA 2023 validation with DeepSeek and Chromium
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     env:

@@ -70,7 +70,7 @@ def propose(repo):
         run("git", "push", "origin", f"HEAD:{ref}")
     body = (f"Refs #310\n\n[Agent Core v{new}](https://github.com/{UPSTREAM}/releases/tag/v{new}) "
             f"has a matching Python 3.12 wheel. Both the Worker and SDK goals move from {old} to {new}.\n\n"
-            "Review fixture-only L1–L3 results and version-specific Worker behavior. "
+            "Review fixture-only L0–L3 results and version-specific Worker behavior. "
             "The GAIA settings fingerprint includes Agent Core. Resolve baseline compatibility "
             "before merge to avoid blocking nightly publication.")
     return run("gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch,
