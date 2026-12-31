@@ -33,6 +33,7 @@ jobs:
       - run: git ls-files -z '*.mjs' | xargs -0 -P 4 -n 1 node --check
       - run: node tests/support/sdk-reference.mjs --check
       - run: python tests/support/release-docs.test.py
+      - run: python tests/support/check-test-catalog.py
 
   redlines:
     name: L2 · Red-line cases
