@@ -173,6 +173,7 @@
     {"path":"tests/live/project-revisions.mjs","type":"E2E-server","lanes":[],"owner":"core","unwiredReason":"Opt-in DeepSeek probe requiring live credentials for public project selection and quoted continuations"},
     {"path":"tests/live/repository-benchmark.mjs","type":"DFX","lanes":["L4-execution-nightly"],"owner":"gaia"},
     {"path":"tests/live/repository-controls.mjs","type":"ST","lanes":["L4-execution-nightly"],"owner":"gaia"},
+    {"path":"tests/live/revision-variants.mjs","type":"E2E-server","lanes":[],"owner":"core","unwiredReason":"Opt-in DeepSeek probe requiring live credentials for private assignment revisions across languages and formats"},
     {"path":"tests/local-app-events.test.mjs","type":"ST","lanes":["L3-base"],"owner":"core","mixed":true},
     {"path":"tests/local-bash.test.mjs","type":"ST","lanes":["L3-base"],"owner":"core","mixed":true},
     {"path":"tests/local-harness-check.test.mjs","type":"ST","lanes":["L3-base"],"owner":"core","mixed":true},

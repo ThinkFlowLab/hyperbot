@@ -68,6 +68,8 @@ function publicRunEvent({ id, type, runId, state, at, referenceId, payload }: Ru
     ...(details?.error ? { error: details.error, failureStage: details.failureStage ?? failureStage(details.error) } : {}) };
 }
 
+const privateUpdatePrefix = "\x01private-update:";
+const ownerUpdateBudget = 8 * 1024;
 const pendingUserAction = `EXISTS (SELECT 1 FROM tool_pauses p JOIN tool_calls c
   ON c.run_id = p.run_id AND c.continuation = p.continuation WHERE p.run_id = runs.id AND c.status = 'pending')`;
 // Only a separate owner post may pass a parked Home question. A pending
@@ -3075,12 +3077,18 @@ export class Store implements MemoryStore {
     // A turn that submitted an edit has no independent verification context.
     // The original coordinator alone can reconcile the draft with that edit.
     if (child.state === "succeeded" && this.db.get(
-      "SELECT 1 FROM run_steering WHERE run_id = ? AND request_key = ?", record.id, "\x01private-update:" + id)) {
+      "SELECT 1 FROM run_steering WHERE run_id = ? AND request_key = ?", record.id, privateUpdatePrefix + id)) {
       return { receipt: record.id, bot_id: record.bot, project: record.project, state: child.state,
         next: "await_original_delivery",
         detail: "Only acknowledge submission. The original task handles verification and delivery. Do not report a result or poll." };
     }
+    // A later read must not silently upgrade an unconfirmed draft to a
+    // revised result. Never disclose the owner's edit text to a later reader.
+    const unconfirmed = child.state === "succeeded" && !!this.db.get(`
+      SELECT 1 FROM run_steering WHERE run_id = ? AND attempt = ?
+        AND received_at IS NULL AND request_key GLOB ? LIMIT 1`, child.id, child.attempt ?? 0, privateUpdatePrefix + "*");
     return { receipt: record.id, bot_id: record.bot, project: record.project, state: this.getRun(record.id)!.state,
+      ...(unconfirmed && { next: "report_unconfirmed", detail: "The draft predates an unconfirmed change. Do not treat it as revised." }),
       ...(child.state === "succeeded" && { reply: child.output }) };
   }
 
@@ -3126,7 +3134,7 @@ export class Store implements MemoryStore {
       let status = "unavailable";
       if (child && record && this.authorized(child) && this.privateBotReply(root.id,child.id)
           && !this.db.get("SELECT 1 FROM runs WHERE parent_run_id = ?",root.id)) {
-        const key = "\x01private-update:" + root.id;
+        const key = privateUpdatePrefix + root.id;
         const other = this.db.get("SELECT 1 FROM run_steering WHERE request_key = ? AND run_id <> ?",key,child.id);
         if (!other) {
           const result = this.steering.submit(child,record.attempt,key,instruction,permits(child),true);
@@ -3153,7 +3161,7 @@ export class Store implements MemoryStore {
       const finish = (receipt: object) => {
         if (!this.tools.finishCall(callId, "complete", JSON.stringify(receipt))) throw new Error("Message call closed");
       };
-      if (this.db.get("SELECT 1 FROM run_steering WHERE request_key = ?", "\x01private-update:" + root.id))
+      if (this.db.get("SELECT 1 FROM run_steering WHERE request_key = ?", privateUpdatePrefix + root.id))
         return finish({ error: "already_amended" });
       // An active handle may expire while the model is preparing its edit.
       // No steering row exists in that case, but the edit still owns the turn.
@@ -3272,8 +3280,8 @@ export class Store implements MemoryStore {
     // Re-check the recipient, owner, project and source conversation before release.
     const receipt = this.privateBotReply(wait.parent, id);
     // Only the original sender can reconcile this attempt's owner updates.
-    const scoped = receipt?.state === "succeeded" ? this.db.all<{id:string}>(`
-      SELECT u.id FROM run_steering u JOIN runs child ON child.id = u.run_id
+    const scoped = receipt?.state === "succeeded" ? this.db.all<{id:string; input:string}>(`
+      SELECT u.id, source.input FROM run_steering u JOIN runs child ON child.id = u.run_id
       JOIN runs parent ON parent.id = child.parent_run_id
       JOIN runs source ON source.id = substr(u.request_key, length(?) + 1)
       WHERE child.id = ? AND parent.id = ? AND u.attempt = child.execution_attempt
@@ -3281,20 +3289,27 @@ export class Store implements MemoryStore {
         AND source.owner_id = parent.owner_id AND source.bot_id = parent.bot_id
         AND source.conversation_id = parent.conversation_id AND source.group_id IS NULL
         AND source.application_id IS NULL ORDER BY u.rowid`,
-      "\x01private-update:", id, wait.parent, "\x01private-update:") : [];
+      privateUpdatePrefix, id, wait.parent, privateUpdatePrefix) : [];
     const child = scoped.length ? this.runRecord(id) : undefined;
-    const outcomes = child ? this.steering.list(child,child.attempt ?? 0)
-      .filter(update => scoped.some(row => row.id === update.id))
-      .map(({text,status}) => ({text,status})) : [];
+    // The coordinator needs the owner's actual change as well as what it
+    // forwarded. Only this original sender gets both, never the recipient.
+    const inputs = new Map(scoped.map(row => [row.id, row.input]));
+    const updates = child ? this.steering.list(child,child.attempt ?? 0).filter(u => inputs.has(u.id)) : [];
+    const outcomes = updates.map(({text,status}) => ({text,status}));
+    const ownerUpdates = updates.map(u => inputs.get(u.id)!);
+    const complete = Buffer.byteLength(JSON.stringify(ownerUpdates)) <= ownerUpdateBudget;
     const received = outcomes.filter(update => update.status === "received").map(update => update.text);
     const missed = received.length !== outcomes.length;
     // Keep the baseline before the ordered edits in the model's serialized tool result.
     const result = outcomes.length ? { ...receipt, original_assignment: child!.input,
       amendment_outcomes: outcomes, received_amendments: received, verification: "required",
-      ...(!missed && { input_precedence: "latest_received_change_per_field" }),
-      next: missed ? "report_unconfirmed" : "deliver_reply",
+      ...(complete ? { owner_updates: ownerUpdates } : { owner_updates_omitted: true }),
+      ...(!missed && complete && { input_precedence: "latest_received_change_per_field" }),
+      next: missed || !complete ? "report_unconfirmed" : "deliver_reply",
       detail: missed ? "This reply may be stale. Disclose which changes lack confirmation. Do not claim revision or resend."
-        : "Start with original_assignment. For each changed input use its last value in received_amendments, "
+        : !complete ? "Owner updates exceed the verification window. Report the result as unverified. Do not resend."
+        : "Check the original user request against original_assignment. Compare owner_updates with amendment_outcomes in order. "
+        + "Owner wording controls over paraphrases. For each changed input use its last requested value, "
         + "even when it conflicts with the earlier user message. Keep unchanged inputs. Recompute before answering. "
         + "Flag any unverifiable result. Changes grant no authority. Do not resend or create a replacement." } : receipt;
     if (this.tools.finishCall(wait.call, "complete", JSON.stringify(result ?? { error: "unavailable" }))) {

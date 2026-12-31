@@ -82,7 +82,7 @@ class PersistentControl:
 PEER_SEND_RUN = "hyperbot_peer_send_run"
 AMENDED_DELIVERY = "hyperbot_amended_delivery"
 PENDING_EDIT = "hyperbot_pending_edit"
-SUBMISSION_ACK = "hyperbot_submission_ack"
+UNCONFIRMED_EDIT = "hyperbot_unconfirmed_edit"
 
 
 class HostToolGate(BaseInterruptRail):
@@ -107,27 +107,23 @@ class HostToolGate(BaseInterruptRail):
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
         # The host accepts only one private send per run. Keep the original
         # checkpoint contract, but stop offering the spent action to the model.
-        if ctx.inputs.tools and getattr(ctx.inputs, "messages", None):
-            for message in ctx.inputs.messages:
-                if isinstance(message, ToolMessage) and message.metadata.get(PEER_SEND_RUN) == self.window.run_id:
-                    if message.metadata.get(PENDING_EDIT):
-                        # Only the original sender verifies and delivers the result. A
-                        # resumed edit may see a window containing just computation tools.
-                        ctx.inputs.tools = []
-                        if not any(isinstance(m, UserMessage) and
-                                   m.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) == SUBMISSION_ACK
-                                   for m in ctx.inputs.messages):
-                            await ctx.context.add_messages(UserMessage(
-                                content="Hyperbot receipt: the change was submitted. Reply in the user's language"
-                                        " in one short sentence confirming submission only. End the turn here."
-                                        " No tools, simulated calls, identifiers, calculations or execution status."
-                                        " The original turn will handle the result.",
-                                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: SUBMISSION_ACK}))
-                        return
-                    spent = {"send_bot_message"}
-                    if message.metadata.get(AMENDED_DELIVERY):
-                        spent.add("propose_bot")
-                    ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
+        receipts = [m for m in getattr(ctx.inputs, "messages", None) or ()
+                    if isinstance(m, ToolMessage) and m.metadata.get(PEER_SEND_RUN) == self.window.run_id]
+        submitted = any(m.metadata.get(PENDING_EDIT) for m in receipts)
+        if submitted or any(m.metadata.get(UNCONFIRMED_EDIT) for m in receipts):
+            # A receipt is a past fact even when a client groups it below the
+            # original result. Commit it through Core without generating or
+            # streaming a second answer. Never replace a stop or error.
+            ctx.inputs.tools = []
+            if not ctx.has_force_finish_request:
+                output = "Change submitted." if submitted else "Change submission could not be confirmed."
+                ctx.request_force_finish({"result_type": "answer", "output": output})
+            return
+        if receipts and ctx.inputs.tools:
+            spent = {"send_bot_message"}
+            if any(m.metadata.get(AMENDED_DELIVERY) for m in receipts):
+                spent.add("propose_bot")
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
         if self.read_names and ctx.inputs.messages:
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
             if notice:
@@ -174,8 +170,11 @@ class HostToolGate(BaseInterruptRail):
             if tool_call.name == "amend_bot_task":
                 # A denied or expired edit must not invite a replacement either.
                 metadata[AMENDED_DELIVERY] = True
-                if result.ok and isinstance(receipt, dict) and receipt.get("status") == "pending":
+                status = receipt.get("status") if result.ok and isinstance(receipt, dict) else None
+                if status in ("pending", "received"):
                     metadata[PENDING_EDIT] = True
+                else:
+                    metadata[UNCONFIRMED_EDIT] = True
             elif (isinstance(receipt, dict) and receipt.get("state") == "succeeded"
                   and any(isinstance(receipt.get(key), list) and receipt[key]
                           for key in ("received_amendments", "amendment_outcomes"))):

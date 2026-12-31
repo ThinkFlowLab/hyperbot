@@ -1212,15 +1212,13 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         tools = [SimpleNamespace(name=name) for name in names]
         payload = '{"receipt":"sent","state":"succeeded","reply":"ok"}'
 
-        from unittest.mock import AsyncMock
-        from persistent import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA
-        notice = AsyncMock()
+        finishes = []
 
-        async def offered(run, messages, available=tools):
-            notice.reset_mock()
+        async def offered(run, messages, available=tools, stopping=False):
+            finishes.clear()
             gate = HostToolGate(names, {}, SimpleNamespace(run_id=run), False, [])
             ctx = SimpleNamespace(inputs=SimpleNamespace(tools=available, messages=messages),
-                                  context=SimpleNamespace(add_messages=notice))
+                                  request_force_finish=finishes.append, has_force_finish_request=stopping)
             await gate.before_model_call(ctx)
             return ctx.inputs.tools
 
@@ -1238,7 +1236,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
 
         for ok, content, pending in [
             (True, '{"status":"pending"}', True),
+            (True, '{"status":"received"}', True),
             (True, '{"status":"unavailable"}', False),
+            (True, '{"status":"steering_limit"}', False),
+            (True, 'truncated', False),
             (False, '{"status":"pending"}', False),
         ]:
             result = SimpleNamespace(ok=ok, content=content, imageRef=None)
@@ -1247,18 +1248,17 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                                                     ConfirmPayload(approved=ok))
             receipt = ToolMessage.model_validate(resolved.tool_message.model_dump())
             clock = [SimpleNamespace(name="get_utc_time")]
-            self.assertEqual(await offered("r", [receipt], clock), [] if pending else clock)
-            if pending:
-                notice.assert_awaited_once()
-                hint = notice.await_args.args[0]
-                self.assertEqual(hint.metadata[OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA], "hyperbot_submission_ack")
-                self.assertIn("one short sentence", hint.content)
-                self.assertEqual(await offered("r", [receipt, hint], clock), [])
-            notice.assert_not_awaited()
+            self.assertEqual(await offered("r", [receipt], clock), [])
+            output = "Change submitted." if pending else "Change submission could not be confirmed."
+            self.assertEqual(finishes, [{"result_type": "answer", "output": output}])
+            await offered("r", [receipt], [], stopping=True)
+            self.assertEqual(finishes, [])
+            await offered("r", [receipt], [])
+            self.assertEqual(len(finishes), 1)
             self.assertEqual(await offered("next", [receipt], clock), clock)
-            notice.assert_not_awaited()
-            self.assertEqual(await offered("r", [receipt]), [] if pending else tools[1:3])
-            self.assertEqual(await offered("r", [receipt], tools[2:3]), [] if pending else tools[2:3])
+            self.assertEqual(finishes, [])
+            self.assertEqual(await offered("r", [receipt]), [])
+            self.assertEqual(await offered("r", [receipt], tools[2:3]), [])
             self.assertEqual(await offered("r", [ToolMessage(tool_call_id="b", content=content)]), tools)
             self.assertEqual(await offered("next", [receipt]), tools)
 
