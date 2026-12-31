@@ -25,13 +25,22 @@ const messageColumns = `id, conversation_id AS conversationId, author_kind AS au
       AND q.sequence < messages.sequence
   ) END AS quote`;
 
-function decode({ attachments, sourceIds, mentionedBotIds, authorIsService, quote, routeDecision, ...row }: MessageRow): Message {
-  const artifacts = attachments === "[]" ? [] : JSON.parse(attachments) as ArtifactReference[];
-  return { ...row, mentionedBotIds: mentionedBotIds === "[]" ? [] : JSON.parse(mentionedBotIds) as string[],
-    ...(sourceIds && sourceIds !== "[]" ? { sourceArtifactIds: JSON.parse(sourceIds) as string[] } : {}),
-    ...(authorIsService ? { authorSubjectKind: "service" } : {}), ...(artifacts.length ? { artifacts } : {}),
-    ...(quote ? { replyTo: JSON.parse(quote) as MessageQuote } : {}),
-    ...(routeDecision ? { routing: JSON.parse(routeDecision) as GroupRouteDecision } : {}) };
+// Project only public message fields. Paginated rows also carry an internal sequence.
+function decode(row: MessageRow): Message {
+  const message: Message = {
+    id: row.id, conversationId: row.conversationId, authorKind: row.authorKind, authorId: row.authorId,
+    authorName: row.authorName, source: row.source, text: row.text, at: row.at, runId: row.runId,
+    mentionedBotIds: row.mentionedBotIds === "[]" ? [] : JSON.parse(row.mentionedBotIds) as string[],
+  };
+  if (row.sourceIds && row.sourceIds !== "[]") message.sourceArtifactIds = JSON.parse(row.sourceIds) as string[];
+  if (row.authorIsService) message.authorSubjectKind = "service";
+  if (row.attachments !== "[]") {
+    const artifacts = JSON.parse(row.attachments) as ArtifactReference[];
+    if (artifacts.length) message.artifacts = artifacts;
+  }
+  if (row.quote) message.replyTo = JSON.parse(row.quote) as MessageQuote;
+  if (row.routeDecision) message.routing = JSON.parse(row.routeDecision) as GroupRouteDecision;
+  return message;
 }
 
 const privateConversations = `SELECT id, bot_id AS botId FROM conversations WHERE archived_at IS NULL AND kind = 'private' AND bot_id = ?
@@ -241,7 +250,7 @@ export class ConversationStore {
       SELECT ${messageColumns}, sequence FROM messages WHERE conversation_id = ?
       AND (? IS NULL OR sequence < ?) ORDER BY sequence DESC LIMIT 61
     `, conversationId, cursor, cursor);
-    const messages = rows.slice(0, 60).reverse().map(({ sequence: _, ...row }) => decode(row));
+    const messages = rows.slice(0, 60).reverse().map(decode);
     const eventCursor = cursor === null ? rows[0]?.sequence ?? 0 : this.latest(conversationId);
     return { messages, eventCursor, before: rows.length > 60 ? messages[0].id : null };
   }
@@ -267,7 +276,7 @@ export class ConversationStore {
   eventsAfter(conversationId: string, cursor: number): MessageEvent[] {
     return this.db.all<MessageRow & { sequence: number }>(`SELECT ${messageColumns}, sequence FROM messages
       WHERE conversation_id = ? AND sequence > ? ORDER BY sequence LIMIT 100`, conversationId, cursor)
-      .map(({ sequence, ...row }) => ({ id: sequence, at: row.at, conversationId, type: "conversation.message.created", message: decode(row) }));
+      .map(row => ({ id: row.sequence, at: row.at, conversationId, type: "conversation.message.created", message: decode(row) }));
   }
 
   private cursor(conversationId: string, messageId: string): number | undefined {

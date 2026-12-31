@@ -1,3 +1,4 @@
+import { groupSettingColumns } from "./baseline.js";
 import { indexTerms } from "@hyperbot/memory-sqlite";
 import { DatabaseSync, type DatabaseSyncOptions, type StatementSync } from "node:sqlite";
 import { EventUpdates, type EventTopic, type EventTransport } from "@hyperbot/events";
@@ -106,7 +107,7 @@ export function migrateSubagents(db: Sqlite): void {
 
 export function migrateMemoryIndex(db: Sqlite): void {
   db.transaction(() => db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(terms);
+    CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(terms, content='', contentless_delete=1);
     CREATE TRIGGER IF NOT EXISTS memory_fts_add AFTER INSERT ON memories WHEN new.deleted_at IS NULL BEGIN
       INSERT INTO memory_fts(rowid, terms) VALUES(new.rowid, memory_terms(new.text || ' ' || new.tags));
     END;
@@ -141,11 +142,16 @@ export function migrateWebhookConditions(db: Sqlite): void {
   });
 }
 
+// Declare the final columns when creating a table. Existing stores still
+// receive the same columns through the guarded ALTERs below.
+const audienceColumn = "audience TEXT CHECK(audience IS NULL OR json_valid(audience))";
+const captureColumns = ["capture_after INTEGER NOT NULL DEFAULT 0", "capture_after_event INTEGER NOT NULL DEFAULT 0"];
+
 export function migrateOwnerMemory(db: Sqlite): void {
   db.transaction(() => db.exec(`
     CREATE TABLE IF NOT EXISTS owner_memory (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, app TEXT NOT NULL,
-      capture INTEGER CHECK(capture IN (0,1)), preference TEXT NOT NULL DEFAULT '', PRIMARY KEY(user_id, app)
+      capture INTEGER CHECK(capture IN (0,1)), preference TEXT NOT NULL DEFAULT '', ${audienceColumn}, ${captureColumns.join(", ")}, PRIMARY KEY(user_id, app)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS bot_capture_exclusions (
       bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE
@@ -179,7 +185,7 @@ export function migrateMemoryPolicy(db: Sqlite): void {
 export function migratePreferenceAudience(db: Sqlite): void {
   db.transaction(() => {
     if (!db.get("SELECT 1 FROM pragma_table_info('owner_memory') WHERE name = 'audience'")) {
-      db.exec("ALTER TABLE owner_memory ADD COLUMN audience TEXT CHECK(audience IS NULL OR json_valid(audience))");
+      db.exec(`ALTER TABLE owner_memory ADD COLUMN ${audienceColumn}`);
     }
     db.exec("PRAGMA user_version = 77");
   });
@@ -329,8 +335,7 @@ export function migrateConnectorCredentials(db: Sqlite): void {
 
 export function migrateRunOriginIndex(db: Sqlite): void {
   db.transaction(() => db.exec(`
-    CREATE INDEX IF NOT EXISTS runs_by_conversation_origin
-      ON runs(conversation_id, origin_message_id) WHERE origin_message_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS runs_by_origin_message ON runs(origin_message_id);
     PRAGMA user_version = 88;
   `));
 }
@@ -405,23 +410,24 @@ export function migrateProjectSessions(db: Sqlite): void {
 }
 
 export function migrateGroupSettings(db: Sqlite): void {
-  db.transaction(() => db.exec(`
-    CREATE TABLE IF NOT EXISTS group_settings (
-      group_id TEXT PRIMARY KEY NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-      original_name TEXT NOT NULL,
-      learning_enabled INTEGER NOT NULL DEFAULT 1 CHECK(learning_enabled IN (0, 1)),
-      resume_after INTEGER NOT NULL DEFAULT 0
-    ) STRICT;
-    PRAGMA user_version = 93;
-  `));
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('groups') WHERE name = 'original_name'")) {
+      db.exec(`CREATE TABLE IF NOT EXISTS group_settings (
+        group_id TEXT PRIMARY KEY NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        original_name TEXT NOT NULL,
+        learning_enabled INTEGER NOT NULL DEFAULT 1 CHECK(learning_enabled IN (0, 1)),
+        resume_after INTEGER NOT NULL DEFAULT 0
+      ) STRICT`);
+    }
+    db.exec("PRAGMA user_version = 93");
+  });
 }
 
 export function migrateCaptureBoundaries(db: Sqlite): void {
   db.transaction(() => {
     for (const table of ["bot_memory_policy", "owner_memory"]) {
       if (!db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = 'capture_after'`)) {
-        db.exec(`ALTER TABLE ${table} ADD COLUMN capture_after INTEGER NOT NULL DEFAULT 0;
-          ALTER TABLE ${table} ADD COLUMN capture_after_event INTEGER NOT NULL DEFAULT 0;`);
+        for (const column of captureColumns) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
       }
     }
     if (!db.get("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'capture_allowed'")) {
@@ -449,7 +455,7 @@ export function migrateChatIndex(db: Sqlite) {
     WHERE r.id = ${m}.run_id AND r.group_id IS NULL AND c.attempt = r.execution_attempt
   ) END`;
   db.transaction(() => {
-    db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(body, terms, tools);
+    db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(body, terms, tools, content='', contentless_delete=1);
       CREATE TRIGGER IF NOT EXISTS chat_add AFTER INSERT ON messages BEGIN
         INSERT INTO chat_fts(rowid,body,terms,tools) SELECT ${columns("new")};
       END;
@@ -539,10 +545,94 @@ export function migrateScheduleApps(db: Sqlite): void {
 
 export function migrateGroupReplies(db: Sqlite): void {
   db.transaction(() => {
-    if (!db.get("SELECT 1 FROM pragma_table_info('group_settings') WHERE name = 'mentions_only'"))
+    if (db.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'group_settings'")
+        && !db.get("SELECT 1 FROM pragma_table_info('group_settings') WHERE name = 'mentions_only'"))
       db.exec("ALTER TABLE group_settings ADD COLUMN mentions_only INTEGER NOT NULL DEFAULT 0 CHECK(mentions_only IN (0,1))");
     if (!db.get("SELECT 1 FROM pragma_table_info('conversation_members') WHERE name = 'responsibility'"))
       db.exec("ALTER TABLE conversation_members ADD COLUMN responsibility TEXT");
     db.exec("PRAGMA user_version = 100");
+  });
+}
+
+// Search reads the source rows after matching rowids. Preserve the original
+// indexed terms (including tool names at publication) even if tools changed.
+function compactSearch(db: Sqlite, table: "chat_fts" | "memory_fts") {
+  if (!db.get("SELECT 1 FROM sqlite_schema WHERE name = ?", table + "_content")) return;
+  const columns = table === "chat_fts" ? "body, terms, tools" : "terms";
+  const triggers = table === "chat_fts" ? ["chat_add", "chat_edit", "chat_remove"]
+    : ["memory_fts_add", "memory_fts_edit", "memory_fts_delete"];
+  const definitions = triggers.map(name => db.get<{ sql: string }>(
+    "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?", name)!.sql);
+  for (const name of triggers) db.exec(`DROP TRIGGER ${name}`);
+  db.exec(`
+    ALTER TABLE ${table} RENAME TO old_${table};
+    CREATE VIRTUAL TABLE ${table} USING fts5(${columns}, content='', contentless_delete=1);
+    INSERT INTO ${table}(rowid, ${columns}) SELECT rowid, ${columns} FROM old_${table};
+    DROP TABLE old_${table};
+  `);
+  for (const sql of definitions) db.exec(sql);
+}
+
+export function migrateCompactState(db: Sqlite): void {
+  db.transaction(() => {
+    // NULL inherits the existing policy. Explicit exclusion takes precedence over opt-in.
+    if (!db.get("SELECT 1 FROM pragma_table_info('bot_memory_policy') WHERE name = 'capture_override'")) {
+      db.exec(`
+        ALTER TABLE bot_memory_policy ADD COLUMN capture_override INTEGER CHECK(capture_override IN (0,1));
+        INSERT INTO bot_memory_policy(bot_id, capture_override)
+          SELECT bot_id, 1 FROM bot_memory_capture WHERE 1
+          ON CONFLICT(bot_id) DO UPDATE SET capture_override = 1;
+        INSERT INTO bot_memory_policy(bot_id, capture_override)
+          SELECT bot_id, 0 FROM bot_capture_exclusions WHERE 1
+          ON CONFLICT(bot_id) DO UPDATE SET capture_override = 0;
+      `);
+    }
+    if (!db.get("SELECT 1 FROM pragma_table_info('groups') WHERE name = 'original_name'")) {
+      for (const column of groupSettingColumns) db.exec(`ALTER TABLE groups ADD COLUMN ${column}`);
+    }
+    if (db.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'group_settings'")) {
+      db.exec(`
+        UPDATE groups SET (original_name, learning_enabled, resume_after, mentions_only) =
+          (SELECT original_name, learning_enabled, resume_after, mentions_only FROM group_settings WHERE group_id = groups.id)
+          WHERE id IN (SELECT group_id FROM group_settings);
+      `);
+    }
+    db.exec(`
+      DROP TABLE IF EXISTS bot_memory_capture;
+      DROP TABLE IF EXISTS bot_capture_exclusions;
+      DROP TABLE IF EXISTS group_settings;
+    `);
+    if (!db.get("SELECT 1 FROM pragma_table_info('run_leases') WHERE name = 'undispatched'")) {
+      db.exec(`
+        ALTER TABLE run_leases ADD COLUMN undispatched INTEGER NOT NULL DEFAULT 0 CHECK(undispatched IN (0,1));
+        UPDATE run_leases SET undispatched = 1 WHERE id IN (SELECT lease_id FROM undispatched_run_leases);
+        DROP TABLE undispatched_run_leases;
+      `);
+    }
+    if (!db.get("SELECT 1 FROM sqlite_schema WHERE name = 'run_retries'")) {
+      db.exec(`
+        CREATE TABLE run_retries (
+          run_id TEXT NOT NULL REFERENCES runs(id),
+          kind TEXT NOT NULL CHECK(kind IN ('handoff', 'automation')),
+          request_key TEXT NOT NULL,
+          PRIMARY KEY(run_id, kind, request_key)
+        ) STRICT, WITHOUT ROWID;
+        INSERT INTO run_retries SELECT run_id, 'handoff', request_key FROM handoff_retries;
+        INSERT INTO run_retries SELECT run_id, 'automation', request_key FROM automation_retries;
+        DROP TABLE handoff_retries;
+        DROP TABLE automation_retries;
+      `);
+    }
+    // Messages have globally unique IDs. Keep the origin lookup for pages.
+    // For a group turn, either index must seek the origin, even when the
+    // planner has no statistics and the group has a long history.
+    db.exec(`
+      DROP INDEX IF EXISTS runs_by_conversation_origin;
+      DROP INDEX IF EXISTS runs_by_group;
+      CREATE INDEX runs_by_group ON runs(group_id, origin_message_id) WHERE group_id IS NOT NULL;
+    `);
+    compactSearch(db, "memory_fts");
+    compactSearch(db, "chat_fts");
+    db.exec("PRAGMA user_version = 101");
   });
 }

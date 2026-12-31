@@ -187,6 +187,22 @@ When access is revoked, the API stops the affected execution or discards its pau
 
 ## Backup, restore, and migrations
 
+Schema 101 folds capture choices into Bot policy, group settings into the group,
+and the pending dispatch flag into the run lease. Retry receipts share a primary
+key that includes the retry kind. Message pages reuse the origin message index
+and still check the conversation ID. The group index covers the group and
+origin message together and skips private runs. Chat messages and memory records
+remain the source of truth. Their FTS5 indexes keep search terms and row IDs without storing
+another copy of the text. The migration copies the existing search projections
+to preserve the tool terms that were visible at publication.
+
+Take a backup before upgrading. Allow time and disk space on first open for the
+new indexes and the write-ahead log. The migration commits atomically. A failed
+upgrade can be retried. To return to an older binary, restore the pre-upgrade
+backup. Freed pages are reusable inside SQLite and the file may not shrink
+immediately. Linux uses a 12 MiB page cache target per runtime connection.
+This target covers SQLite pages only. It does not cap total process memory.
+
 Stop the API and desktop service before offline backup. The portable backup includes SQLite, artifact bytes, optional memory adapter state, and supported desktop profiles. It can be verified before restoration. To include Docker profiles, pass the desktop image to both backup and restore.
 
 ```sh

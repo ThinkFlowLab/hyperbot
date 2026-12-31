@@ -209,17 +209,16 @@ test("visibleRuns state filters return the projected states and use runs_by_stat
   }
 });
 
-test("runs_by_conversation_origin migrates v87 databases and backs message run lookups", (t) => {
+test("v87 upgrades reuse the origin index for scoped message run lookups", (t) => {
   const path = join(directory(t), "v87.sqlite");
   new Store(path).close();
   const downgrade = new DatabaseSync(path);
-  downgrade.exec("DROP INDEX IF EXISTS runs_by_conversation_origin; PRAGMA user_version = 87;");
+  downgrade.exec("DROP INDEX runs_by_origin_message; PRAGMA user_version = 87;");
   downgrade.close();
   const store = new Store(path);
   t.after(() => store.close());
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 100);
-  const index = store.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'runs_by_conversation_origin'").get();
-  assert.match(index.sql, /runs\(conversation_id, origin_message_id\) WHERE origin_message_id IS NOT NULL/);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 101);
+  assert.equal(store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'runs_by_conversation_origin'").get(), undefined);
 
   const bot = store.createBot("Chat", "Help.");
   const conversation = store.createConversation(bot.id, localOwnerId);
@@ -237,14 +236,25 @@ test("runs_by_conversation_origin migrates v87 databases and backs message run l
   }
   // Duplicate message ids must not duplicate linked runs.
   const ids = page.runs.map(({ run }) => run.id);
+  const queries = t.mock.method(store.db, "all").mock;
   const duplicated = store.messageRuns(conversation.id, [...messageIds, ...messageIds]);
   assert.deepEqual(duplicated.map(({ run }) => run.id), ids);
   assert.deepEqual(store.messageRuns(conversation.id, []), []);
 
-  const plan = store.db.prepare(`EXPLAIN QUERY PLAN SELECT runs.id FROM (SELECT value FROM json_each(?)) j CROSS JOIN runs
-    ON runs.conversation_id = ? AND runs.origin_message_id = j.value AND runs.origin_message_id IS NOT NULL`)
-    .all(JSON.stringify(messageIds), conversation.id).map(row => row.detail).join("\n");
-  assert.match(plan, /runs_by_conversation_origin/, plan);
+  assert.deepEqual(store.messageRuns(other.id, messageIds), []);
+  const [sql, ...args] = queries.calls[0].arguments;
+  const plan = store.db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map(row => row.detail).join("\n");
+  assert.match(plan, /SEARCH runs USING INDEX runs_by_origin_message/, plan);
+  const groupPlan = store.db.prepare("EXPLAIN QUERY PLAN SELECT id FROM runs WHERE group_id = ?").get("group");
+  assert.match(groupPlan.detail, /SEARCH runs USING INDEX runs_by_group/);
+  const turn = store.db.prepare(`EXPLAIN QUERY PLAN SELECT bot_id FROM runs
+    WHERE group_id = ? AND origin_message_id = ? ORDER BY rowid`);
+  for (const analyze of [false, true]) {
+    if (analyze) store.db.exec("ANALYZE runs");
+    const steps = turn.all("group", messageIds[0]).map(row => row.detail).join("\n");
+    assert.match(steps, /SEARCH runs USING INDEX runs_by_(group|origin_message) .*origin_message_id=\?/, steps);
+    assert.doesNotMatch(steps, /TEMP B-TREE/);
+  }
 });
 
 test("searchMemories and recallCandidates keep decoded results, audiences and fact states", (t) => {
