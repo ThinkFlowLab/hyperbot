@@ -177,7 +177,10 @@ test("broad native menus preload the requested app without a model routing turn"
           definitions() {
             return ${JSON.stringify(actions)}.map(name => ({ binding: name, definition: {
               name, version: "1", effect: name.startsWith("use_") ? "write" : "read",
-              description: name, parameters: { type: "object", properties: {}, additionalProperties: false },
+              description: name, parameters: name.startsWith("find_")
+                ? { type: "object", properties: {}, additionalProperties: false }
+                : { type: "object", properties: { slug: { type: "string" }, arguments: { type: "object" } },
+                    required: ["slug", "arguments"], additionalProperties: false },
             }}));
           },
           async execute({ binding }) { return { content: "Receipt from " + binding }; },
@@ -187,7 +190,7 @@ test("broad native menus preload the requested app without a model routing turn"
   `);
   const { url, requests } = await startFakeModel(t, (body, response) => {
     const message = requests.length === 2 ? { role: "assistant", content: null, tool_calls: [{
-      id: "lookup", type: "function", function: { name: "read_inbox_tool", arguments: "{}" },
+      id: "lookup", type: "function", function: { name: "read_inbox_tool", arguments: JSON.stringify({ slug: "INBOX_READ", arguments: {} }) },
     }] } : { role: "assistant", content: "Done." };
     modelReply(response, body, message, { id: "menu-" + requests.length, model: "test-model" });
   });
@@ -208,6 +211,12 @@ test("broad native menus preload the requested app without a model routing turn"
   assert(!plain.some(name => actions.includes(name) || ["spawn_agent", "generate_pptx"].includes(name)));
   assert.deepEqual(lookup, [...plain, ...actions.slice(0, 3)]);
   assert.deepEqual(continued, lookup);
+  const schema = name => requests[1].tools.find(t => t.function.name === name).function.parameters;
+  const read = schema("read_inbox_tool");
+  assert.deepEqual(read.required, ["slug", "arguments"]);
+  assert.match(read.properties.arguments.description, /Use \{\}/);
+  assert.deepEqual(schema("use_inbox_tool").properties.arguments, { type: "object" });
+  assert.match(requests[1].messages[0].content, /find_inbox_tools is ready/);
   assert.match(requests[2].messages.at(-1).content, /Receipt from read_inbox_tool/);
   assert.deepEqual(fresh, plain);
 });

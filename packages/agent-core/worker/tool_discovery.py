@@ -183,6 +183,18 @@ def discovery_params(request, pressure=()):
                 "denied_names": sorted(denied)} if catalog else {})}
 
 
+def describe_app_read(tool):
+    """Explain empty arguments on the model copy only. Never default a missing input."""
+    schema = tool.parameters
+    if not isinstance(schema, dict) or not {"slug", "arguments"}.issubset(schema.get("required") or ()):
+        return tool
+    props = schema.get("properties") or {}
+    if props.get("arguments") != {"type": "object"}:
+        return tool
+    args = {"type": "object", "description": "Required JSON object. Use {} when the action has no parameters."}
+    return tool.model_copy(update={"parameters": {**schema, "properties": {**props, "arguments": args}}})
+
+
 class HostToolDiscoveryRail(DeepAgentRail):
     """Expose hits by original name so Agent Core's host confirmation still sees the actual call."""
 
@@ -212,6 +224,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
         self.run_id = run_id
         self.checkpoint = checkpoint
         self.discovered: dict[str, None] = dict.fromkeys(name for name in preload if name in self.deferred_names)
+        self.app_reads = {f"read_{m[1]}_tool": name for name in self.discovered if (m := APP_ACTION.fullmatch(name))}
         self.discovery_lock = Lock()
         self.search_turns: set[str] = set()
 
@@ -240,11 +253,12 @@ class HostToolDiscoveryRail(DeepAgentRail):
         note = SMALL_WINDOW_GUIDANCE if self.compact else DISCOVERY_GUIDANCE
         if "computer_shell" in self.names:
             note += " For commands that need the Bot computer's persistent task files, search for desktop shell."
-        if any(APP_ACTION.fullmatch(name) for name in self.discovered):
-            note += (" For connected apps, a slug in matches is not a tool name. Use the same find_<app>_tools "
-                     "again with query set to that exact slug, never tool_search. Wait for the schema, then "
-                     'follow callWith or callDirectly. For callWith with no parameters, pass '
-                     '{"slug":"<exact slug>","arguments":{}}. Stop once the read answers the request.')
+        if self.app_reads:
+            lookup = (next(iter(self.app_reads.values()))
+                      if len(self.app_reads) == 1 else "the corresponding find_<app>_tools")
+            note += (f" {lookup} is ready. If it returns matches, call {lookup} with query set to the "
+                     "chosen slug. Use the resulting callWith or callDirectly tool, never tool_search "
+                     "for app slugs. Stop once the read answers the request.")
         catalog = self.catalog.render(compact=self.compact)
         if catalog:
             note += "\n\n" + catalog
@@ -364,5 +378,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
             for name in self.discovered:
                 if name in deferred and (name not in self.catalog_names or name in self.schemas):
                     tool = deferred[name]
+                    if name in self.app_reads:
+                        tool = describe_app_read(tool)
                     visible.append(tool.model_copy(update={"parameters": self.schemas[name]}) if name in self.schemas else tool)
             ctx.inputs.tools = visible
