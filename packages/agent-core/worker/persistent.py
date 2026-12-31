@@ -808,6 +808,19 @@ def previous_dialogue_specs(spec):
         yield spec.model_copy(update={"rails": [*variant[:index], old, *variant[index:]]})
 
 
+def prior_publications(spec, legacy_spec=None):
+    """Match whole publications from before native menus and cache telemetry."""
+    for original in (spec, *legacy_spec()) if legacy_spec else (spec,):
+        yield original
+        # A real catalog or explicitly deferred tool was part of the old fingerprint.
+        rails = [rail for rail in original.rails or () if not (
+            rail.type == DISCOVERY_RAIL and not rail.params["tools"] and "catalog" not in rail.params)]
+        if len(rails) != len(original.rails or ()):
+            yield original.model_copy(update={"rails": rails})
+        rails = [rail for rail in rails if rail.type != CACHE_USAGE]
+        yield original.model_copy(update={"rails": rails or None})
+
+
 async def paused_tools(window, session_id, run_id, spec, previous_execution_id, legacy_spec=None):
     key = f"pa:{spec.card.id}:{session_id}:state"
     raw = await window.get(key, restore_images=False)
@@ -820,14 +833,7 @@ async def paused_tools(window, session_id, run_id, spec, previous_execution_id, 
             or ending.outcome != "awaiting_confirmation" or record.interruption is None):
         raise CheckpointUnavailable()
     if ending.spec_fingerprint != spec.fingerprint():
-        # A pre-telemetry continuation must match its entire original publication.
-        def publications():
-            for original in (spec, *legacy_spec()) if legacy_spec else (spec,):
-                yield original
-                rails = [rail for rail in original.rails or () if rail.type != CACHE_USAGE]
-                yield original.model_copy(update={"rails": rails or None})
-
-        for candidate in publications():
+        for candidate in prior_publications(spec, legacy_spec):
             if ending.spec_fingerprint == candidate.fingerprint():
                 spec = candidate
                 break

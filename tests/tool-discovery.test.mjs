@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
@@ -160,4 +161,53 @@ test("one Agent Core search selects MCP, app and local schemas in a mixed catalo
   const offered = body => body.tools.map(tool => tool.function.name)
     .filter(name => tools.some(tool => tool.binding === name)).sort();
   assert.deepEqual(requests.map(offered), [[eager], [eager, ...selected].sort()]);
+});
+
+test("broad native menus preload the requested app without a model routing turn", { timeout: 40_000 }, async t => {
+  const directory = await testDirectory(t, "hyperbot-tool-menu-");
+  const extension = join(directory, "apps.mjs");
+  const actions = ["inbox", "calendar"].flatMap(app =>
+    ["find_" + app + "_tools", "read_" + app + "_tool", "use_" + app + "_tool"]);
+  await writeFile(extension, `
+    import { toolServices } from ${JSON.stringify(new URL("../packages/core/dist/index.js", import.meta.url).href)};
+    export default { apiVersion: 1, id: "test-menu", version: "1", plugins: [{
+      id: "test-menu-tools", version: "1", contributes: [toolServices.scoped],
+      activate(host) {
+        host.contribute(toolServices.scoped, {
+          definitions() {
+            return ${JSON.stringify(actions)}.map(name => ({ binding: name, definition: {
+              name, version: "1", effect: name.startsWith("use_") ? "write" : "read",
+              description: name, parameters: { type: "object", properties: {}, additionalProperties: false },
+            }}));
+          },
+          async execute({ binding }) { return { content: "Receipt from " + binding }; },
+        });
+      },
+    }] };
+  `);
+  const { url, requests } = await startFakeModel(t, (body, response) => {
+    const message = requests.length === 2 ? { role: "assistant", content: null, tool_calls: [{
+      id: "lookup", type: "function", function: { name: "read_inbox_tool", arguments: "{}" },
+    }] } : { role: "assistant", content: "Done." };
+    modelReply(response, body, message, { id: "menu-" + requests.length, model: "test-model" });
+  });
+  const { client } = await launchStack(t, {
+    model: { name: "test-model", url, key: "loopback-fixture" }, database: join(directory, "menu.sqlite"),
+    profile: await writeProfile(directory, [extension]),
+  });
+  const bot = await client.createBot("Reader", "Be brief.");
+  for (const text of ["Say hello.", "Check the inbox.", "Say hello."]) {
+    const conversation = await client.createConversation(bot.id);
+    const run = await client.sendMessage(conversation.id, text, randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Done.");
+  }
+  assert.equal(requests.length, 4);
+  const menus = requests.map(body => body.tools.map(tool => tool.function.name));
+  const [plain, lookup, continued, fresh] = menus;
+  assert(plain.includes("tool_search") && plain.includes("get_utc_time"));
+  assert(!plain.some(name => actions.includes(name) || ["spawn_agent", "generate_pptx"].includes(name)));
+  assert.deepEqual(lookup, [...plain, ...actions.slice(0, 3)]);
+  assert.deepEqual(continued, lookup);
+  assert.match(requests[2].messages.at(-1).content, /Receipt from read_inbox_tool/);
+  assert.deepEqual(fresh, plain);
 });

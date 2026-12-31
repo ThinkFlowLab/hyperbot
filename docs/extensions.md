@@ -720,7 +720,11 @@ For an additional render check, call `pptxPlugin({ renderer: libreOfficePptxRend
 
 ## Tool discovery and large results
 
-For a regular run the Worker counts granted MCP names (`mcp_…`) and uppercase app names such as `GITHUB_LIST_ISSUES` together. With eight or fewer, their automatic schemas stay visible. Above eight, the model uses Agent Core `tool_search` to load those schemas on demand. The rule uses exposed names, including matching local aliases. It excludes denied tools. Explicit eager and deferred modes still control the corresponding schema.
+For a regular run the Worker counts granted MCP names (`mcp_…`) and uppercase app names such as `GITHUB_LIST_ISSUES` together. With eight or fewer, their automatic schemas stay visible. Above eight, the model can load those schemas on demand through Agent Core `tool_search`. The rule uses exposed names, including matching local aliases. It excludes denied tools. Explicit eager and deferred modes still control the corresponding schema.
+
+On ordinary Bot runs with at least 16 eligible automatic native tools and at least five recognized optional actions, the Worker keeps a stable core first. Session lookup stays in the core. The Worker appends relevant workflows for files, code, document creation, delegation, scheduling, desktop control and complete find/read/use app sets. It uses local hints from the request, attachments, Bot instructions and, for follow-ups, the last two user requests. Explicitly named automatic MCP and uppercase app actions can also appear immediately. This adds no model routing request. Unrecognized tasks may still need a search turn. Set `discovery: "eager"` for a tool that must always be visible on the first call.
+
+Host catalogs, triggers, handoffs and constrained private windows keep their existing discovery policies. A denied or reserved `tool_search` disables automatic menu reduction. Tool grants and approval checks are unchanged.
 
 For example, with seven MCP tools and two app tools, set a local report tool to `discovery: "deferred"`. One search for `select:GITHUB_LIST_ISSUES,mcp_board_read_0,local_report` can load all three for the next turn. The host still checks each call. This reduces the schemas sent to the model and does not skip connector initialization.
 

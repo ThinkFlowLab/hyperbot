@@ -197,5 +197,133 @@ class ShellDiscovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([tool.name for tool in first.inputs.tools],
                          ["read_hyperbot_artifact", "read_tool_result"])
 
+
+class NativeMenu(unittest.IsolatedAsyncioTestCase):
+    def request(self, text="Hello"):
+        from worker_protocol import ExecutionRequest
+
+        names = ("ask_user get_utc_time read_tool_result read_artifact web_search fetch_webpage "
+                 "save_text_artifact download_public_file generate_pptx sandbox_python local_bash "
+                 "spawn_agent wait_agent list_agents read_skill read_session_turn search_sessions "
+                 "find_mail_tools read_mail_tool use_mail_tool schedule_follow_up local_report").split()
+        return ExecutionRequest(protocol=1, runId="menu", input=text, history=[], memories=[],
+                                bot=dict(id="id", name="Bot", instructions="Help."),
+                                tools=[dict(name=n, description=n.replace("_", " "), parameters={"type": "object"},
+                                            version="1", effect="read") for n in names])
+
+    def rail(self, request, checkpoint=None):
+        params = discovery_params(request, pressure_deferred(request, None))
+        return HostToolDiscoveryRail(**params, **discovery_presentation(request, None), checkpoint=checkpoint)
+
+    async def visible(self, request, rail):
+        denied = set(request.runHooks.deniedTools) if request.runHooks else set()
+        ctx = SimpleNamespace(inputs=SimpleNamespace(tools=[t for t in request.tools if t.name not in denied]))
+        await rail.before_model_call(ctx)
+        return [t.name for t in ctx.inputs.tools]
+
+    async def test_preload_by_task_preserves_prefix_and_separates_cached_layouts(self):
+        from history_prefix import layout_key
+
+        plain = self.request()
+        core = await self.visible(plain, self.rail(plain))
+        self.assertIn("web_search", core)
+        self.assertTrue({"search_sessions", "read_session_turn"}.issubset(core))
+        self.assertIn("local_report", core)
+        self.assertNotIn("spawn_agent", core)
+        self.assertEqual(layout_key(plain), layout_key(self.request("Hi there")))
+        for text, expected in [
+            ("用 Python 做计算", {"local_bash", "sandbox_python", "save_text_artifact"}),
+            ("Check Mail", {"find_mail_tools", "read_mail_tool", "use_mail_tool"}),
+            ("做一份演示文稿", {"generate_pptx"}),
+            ("请调用 list_agents", {"spawn_agent", "wait_agent", "list_agents"}),
+            ("remind me tomorrow", {"schedule_follow_up"}),
+            ("Open the workspace", {"local_bash", "save_text_artifact"}),
+        ]:
+            req = self.request(text)
+            tools = await self.visible(req, self.rail(req))
+            self.assertEqual(tools[:len(core)], core)
+            self.assertTrue(expected.issubset(tools), text)
+            self.assertNotEqual(layout_key(plain), layout_key(req))
+        again = self.request("再来一次")
+        again.history = [SimpleNamespace(input="Check Mail", output="run python")]
+        tools = await self.visible(again, self.rail(again))
+        self.assertIn("read_mail_tool", tools)
+        self.assertNotIn("sandbox_python", tools)
+
+    async def test_missing_history_and_named_connector_respect_the_grant(self):
+        req = self.request("重新查询刚才相同的邮箱收据代号")
+        for app in ("gmail", "outlook"):
+            for name in (f"find_{app}_tools", f"use_{app}_tool", f"read_{app}_tool"):
+                req.tools.append(req.tools[0].model_copy(update={"name": name}))
+        names = ["GITHUB_NATIVE_LIST_REPOSITORIES", *[f"mcp_board_read_{i}" for i in range(10)]]
+        for name in names:
+            req.tools.append(req.tools[0].model_copy(update={"name": name}))
+        visible = await self.visible(req, self.rail(req))
+        self.assertIn("read_gmail_tool", visible)
+        self.assertIn("read_outlook_tool", visible)
+        self.assertTrue(set(names).isdisjoint(visible))
+        req.input = "Use Gmail inbox and " + ", ".join(names[:3])
+        req.runHooks = SimpleNamespace(deniedTools=[names[1]])
+        rail = self.rail(req)
+        visible = await self.visible(req, rail)
+        self.assertNotIn("read_outlook_tool", visible)
+        self.assertEqual(set(names).intersection(visible), {names[0], names[2]})
+        self.assertTrue(set(names[:3]).isdisjoint(rail.catalog.names))
+
+    def test_pre_menu_approval_only_matches_the_original_grant(self):
+        from unittest.mock import patch
+        import worker
+        from persistent import prior_publications
+
+        runtime = worker.JiuwenRuntime("deepseek-v4-flash", "http://127.0.0.1:1234/v1", "fixture")
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        req = self.request()
+        with patch("persistent.discovery_params", return_value=None):
+            old = runtime.native_spec(req, "fixture", grant).fingerprint()
+        current = runtime.native_spec(req, "fixture", grant)
+        self.assertNotEqual(old, current.fingerprint())
+        self.assertIn(old, {spec.fingerprint() for spec in prior_publications(current)})
+        req.tools[0].discovery = "deferred"
+        explicit = runtime.native_spec(req, "fixture", grant)
+        self.assertNotIn(old, {spec.fingerprint() for spec in prior_publications(explicit)})
+
+    async def test_fallback_is_lazy_and_resume_is_scoped_to_run(self):
+        from unittest.mock import AsyncMock
+
+        req = self.request()
+        window = SimpleNamespace(set=AsyncMock(), get_by_prefix=AsyncMock(return_value={
+            "prefix:generate_pptx": req.runId, "prefix:spawn_agent": "another-run"}))
+        rail = self.rail(req, (window, "prefix:", False))
+        self.assertIsNone(rail.index)
+        await rail.search("select:generate_pptx", 1, None)
+        window.set.assert_awaited_once_with("prefix:generate_pptx", req.runId)
+        self.assertIsNone(rail.index)
+        resumed = self.rail(req, (window, "prefix:", True))
+        self.assertEqual(await self.visible(req, resumed), await self.visible(req, rail))
+        self.assertNotIn("spawn_agent", resumed.discovered)
+        self.assertTrue(await resumed.search("sandbox python", 1, None))
+        self.assertIsNotNone(resumed.index)
+
+    async def test_modes_denials_and_reserved_search_take_precedence(self):
+        req = self.request("Use Python and spawn_agent with list_agents")
+        req.runHooks = SimpleNamespace(deniedTools=["spawn_agent"])
+        for t in req.tools:
+            if t.name == "sandbox_python":
+                t.discovery = "deferred"
+            if t.name == "generate_pptx":
+                t.discovery = "eager"
+        rail = self.rail(req)
+        visible = await self.visible(req, rail)
+        self.assertIn("generate_pptx", visible)
+        self.assertNotIn("sandbox_python", visible)
+        self.assertNotIn("spawn_agent", visible)
+        self.assertNotIn("spawn_agent", rail.catalog.names)
+        self.assertEqual(await rail.search("select:spawn_agent", 1, None), [])
+        req.runHooks.deniedTools.append("tool_search")
+        self.assertIsNone(discovery_params(req))
+        for changes in (dict(hostHistory=[]), dict(triggerSource="schedule"), dict(tools=self.request().tools[:10])):
+            self.assertIsNone(discovery_params(self.request().model_copy(update=changes)))
+
+
 if __name__ == "__main__":
     unittest.main()
