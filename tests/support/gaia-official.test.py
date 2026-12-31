@@ -74,6 +74,26 @@ class OfficialGaiaScoringTest(unittest.TestCase):
         for report, gap in [({}, "missing_report"), (dict(calls=1, measuredCalls=0), "unclassified")]:
             self.assertEqual(module["usage_gap"](report, module["token_cost"](report)), gap)
 
+    def test_evidence_checks_counts_and_reports_behavior_without_judging_the_answer(self):
+        fields = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["evidence_fields"]
+        result = dict(state="succeeded", tools=[], windowEvidence=dict(agentRequests=1))
+        self.assertEqual(fields(result, 0)["research_path"], "direct")
+        self.assertIsNone(fields(result, 0)["input_documents"])
+        result.update(inputCoverage=dict(documents=2, gaps=3, truncated=0),
+                      batchErrors=dict(tool_arguments_invalid=1, tool_arguments_shape=1, tool_call_id=0, tool_batch_limit=0))
+        self.assertIsNone(fields(result, 3)["input_gaps"])
+        self.assertIsNone(fields(result, 3)["tool_arguments_invalid"])
+        result["windowEvidence"]["agentRequests"] = 2
+        self.assertEqual(fields(result, 3)["research_path"], "multiple_calls_no_tools")
+        result["inputCoverage"]["gaps"] = True
+        self.assertIsNone(fields(result, 3)["input_gaps"])
+        result["tools"].append(dict(name="web_search"))
+        self.assertEqual(fields(result, 3)["research_path"], "search_without_page")
+        result["tools"].append(dict(name="fetch_webpage"))
+        self.assertEqual(fields(result, 3)["research_path"], "page_requested")
+        result["state"] = "failed"
+        self.assertIsNone(fields(result, 3)["research_path"])
+
     def test_sandbox_counts_require_completed_receipts_and_keep_missing_counts_blank(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["sandbox_counts"]
         row = dict(ok=3, unstaged=1, input_path=1, image_import=0, sheet_import=0, other_import=0,
@@ -293,6 +313,9 @@ sys.exit({exit_code})
                                                     windowSwitches=2, repeatedToolCalls=3, extra=private)
                     result["timings"] = [dict(kind="model", step_id=private, started_ms=1797351200123,
                                               finished_ms=1797351200154)]
+                    result["inputCoverage"] = dict(documents=2, gaps=1, truncated=0, extra=private)
+                    result["batchErrors"] = dict(tool_arguments_invalid=1, tool_arguments_shape=0,
+                                                 tool_call_id=0, tool_batch_limit=0, extra=private)
                     result["lastAgentCall"] = "model_http_402"
                     result["lastAgentEvent"] = "execution.paused"
                     result["failureStage"] = "worker"
@@ -381,6 +404,9 @@ sys.exit({exit_code})
                     rows = list(csv.DictReader(stream))
                 self.assertEqual(len(rows), finished)
                 self.assertEqual(rows[0]["correct"], str(attempt == 2))
+                self.assertEqual(rows[0]["input_gaps"], "1")
+                self.assertEqual(summary["cases_with_batch_data"], 1)
+                self.assertEqual(summary["invalid_tool_batches"]["tool_arguments_invalid"], 1)
                 self.assertEqual(rows[0]["peak_agent_input_tokens"], "20")
                 self.assertEqual(rows[0]["sandbox_recovery"], "success_after_error")
                 self.assertEqual(rows[0]["unfollowed_attachment_offsets"], "1")

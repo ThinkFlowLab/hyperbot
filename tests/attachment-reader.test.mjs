@@ -180,6 +180,7 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
     archive.writestr('folder/report.txt', 'ZIP-MEMBER-931')
     archive.writestr('folder/graph.JSONLD', '{"@id":"zip-record"}')
     archive.writestr('invalid.jsonl', bytes([255]))
+    archive.writestr('paged.txt', '🐬' * 5999 + 'XTAIL')
     archive.writestr('exact.txt', '🐬' * 100000)
     archive.writestr('long.txt', '🐬' * 100000 + 'OMITTED')
     archive.writestr('../outside.txt', 'must never be exposed')
@@ -235,13 +236,18 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   const scope = randomUUID();
   const signal = AbortSignal.timeout(15_000);
   assert.deepEqual(await reader.readAttachment("zip", archive, 0, signal, "long.txt", scope),
-    { text: "🐬".repeat(1000), nextOffset: 1000, truncated: true });
+    { text: "🐬".repeat(6000), nextOffset: 6000, truncated: true });
   const legacy = await fetch(new URL("/internal/v1/read-attachment", worker.address), {
     method: "POST", signal, headers: { authorization: `Bearer ${workerToken}`, "content-type": "application/json" },
     body: JSON.stringify({ protocol: 1, runId: scope, format: "zip", data: archive.toString("base64"), offset: 0, member: "long.txt" }),
   });
   assert.equal(legacy.status, 200);
-  assert.equal(Object.hasOwn(await legacy.json(), "truncated"), false);
+  const legacyPage = await legacy.json();
+  assert.equal(Object.hasOwn(legacyPage, "truncated"), false);
+  assert.equal(legacyPage.nextOffset, 1000);
+  assert.equal(legacyPage.text, "🐬".repeat(1000));
+  const resumed = await reader.readAttachment("zip", archive, legacyPage.nextOffset, signal, "long.txt", scope);
+  assert.equal(resumed.nextOffset, 7000);
   assert.equal((await reader.readAttachment("zip", archive, 99000, signal, "long.txt", scope)).truncated, true);
   const largePdf = pdfWithText("PDF-LARGE-941", 9 * 1024 * 1024);
   assert.deepEqual(await reader.readAttachment("pdf", largePdf, 0, AbortSignal.timeout(10_000)),
@@ -277,12 +283,12 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   await read(pdf);
   assert.deepEqual(tools.splice(0), [{ text: "PDF-NATIVE-407", next_offset: null }]);
   await read(docx);
-  const [first, second] = tools.splice(0);
-  assert.equal(first.next_offset, 1000);
+  assert.equal(tools.length, 1);
+  const first = tools.shift();
+  assert.equal(first.next_offset, null);
   assert.match(first.text, /Native Word heading/);
-  assert.equal(second.next_offset, null);
-  assert.match(second.text, /WORD-END$/);
-  assert.equal([...first.text].length, 1000);
+  assert.match(first.text, /WORD-END$/);
+  assert([...first.text].length > 1000);
   await read(xlsx);
   const [workbook] = tools.splice(0);
   assert.match(workbook.text, /Sheet: Planning\nName: Budget, Amount: 147/);
@@ -309,6 +315,10 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.deepEqual(tools.shift(), { text: '{"@id":"zip-record"}', next_offset: null });
   await read(zip, [zip.id], "invalid.jsonl");
   assert.match(tools.shift().text, /not valid UTF-8 text/);
+  await read(zip, [zip.id], "paged.txt");
+  assert.deepEqual(tools.splice(0), [
+    { text: "🐬".repeat(5999) + "X", next_offset: 6000 }, { text: "TAIL", next_offset: null },
+  ]);
   await read(zip, [zip.id], "exact.txt");
   assert.deepEqual(tools.shift(), { text: "🐬".repeat(1000), next_offset: null });
   await read(zip, [zip.id], "long.txt");
@@ -324,11 +334,11 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   assert.equal(tools.shift().text, "The selected ZIP member is unavailable.");
   const audio = await client.uploadArtifact("speech.wav", new Blob([await readFile(join(folder, "speech.wav"))]), randomUUID());
   await read(audio);
-  const [audioFirst, audioLast] = tools.splice(0);
-  assert.match(audioFirst.text, /^Audio transcription code WAV-137/);
-  assert.equal(audioFirst.next_offset, 1000);
-  assert.match(audioLast.text, /ASR-END$/);
-  assert.equal(audioLast.next_offset, null);
+  assert.equal(tools.length, 1);
+  const transcript = tools.shift();
+  assert.match(transcript.text, /^Audio transcription code WAV-137/);
+  assert.match(transcript.text, /ASR-END$/);
+  assert.equal(transcript.next_offset, null);
   assert.equal(transcriptionCalls, 2);
   await read(audio);
   assert.equal(transcriptionCalls, 3, "A separate run has a separate cache scope");

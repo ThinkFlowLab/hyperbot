@@ -289,14 +289,28 @@ export class AttachmentTools implements ScopedToolProvider {
       context.signal.throwIfAborted();
       if (!local && !this.readableInput(context.runId, id)) throw new ArtifactOutOfScope();
       const completePdf = offset === 0 && page?.nextOffset === null && !page.truncated;
-      const textLimit = (size > maxUploadBytes || completePdf) && name.toLowerCase().endsWith(".pdf") ? 6000 : previewSize;
+      const pdf = name.toLowerCase().endsWith(".pdf");
+      const wide = pdf ? size > maxUploadBytes || completePdf : reader.id === "agent-core-attachment-reader";
+      const textLimit = wide ? pageSize : previewSize;
       if (typeof page?.text !== "string" || page.text.length > 2 * textLimit || Array.from(page.text).length > textLimit
           || (page.nextOffset !== null && (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset || page.nextOffset > maxOffset))) {
         throw new Error("Invalid attachment text page");
       }
-      const result = { text: page.text.toWellFormed(), next_offset: page.nextOffset,
-        ...(page.truncated === true && { truncated: true }) };
-      if (!page.preview) return { content: JSON.stringify(result) };
+      const result = { next_offset: page.nextOffset, ...(page.truncated === true && { truncated: true }),
+        text: page.text.toWellFormed() };
+      if (!page.preview) {
+        const content = JSON.stringify(result);
+        const inline = effectiveInlineLimit(this.store.hostExecutionRequest?.(context.runId)?.toolResultLimits);
+        if (content.length <= inline) return { content };
+        // Do not bury the file cursor inside a second tool-result pager. Resume
+        // from the first omitted code point, even for escaped or astral text.
+        const chars = Array.from(result.text);
+        return { content: fitPage(chars.length, inline, end => end === chars.length ? content : JSON.stringify({
+          next_offset: offset + end <= maxOffset ? offset + end : null,
+          ...(page.truncated || offset + end > maxOffset ? { truncated: true } : {}),
+          text: chars.slice(0, end).join(""),
+        })) };
+      }
       if (page.preview.byteLength > maxUploadBytes || !imageMediaType(page.preview)) throw new Error("Invalid attachment preview");
       return {
         content: JSON.stringify({ ...result, preview: "The first PDF page is provided as an image alongside this tool result." }),
@@ -330,15 +344,19 @@ export class AttachmentTools implements ScopedToolProvider {
       return JSON.stringify({ text: chars.slice(start, end).join(""), next_offset: more && end <= maxOffset ? end : null,
         ...(more && end > maxOffset && { truncated: true }) });
     };
-    // Size the escaped envelope so toolReply never wraps it in another page.
-    let low = start, high = Math.min(start + pageSize, chars.length);
-    const full = encode(high);
-    if (full.length <= inline) return { content: full };
-    while (high - low > 1) {
-      const mid = Math.floor((low + high) / 2);
-      if (encode(mid).length <= inline) low = mid;
-      else high = mid;
-    }
-    return { content: encode(low) };
+    return { content: fitPage(Math.min(pageSize, Math.max(0, chars.length - start)), inline, length => encode(start + length)) };
   }
+}
+
+// Size the escaped envelope so toolReply never wraps it in another page.
+function fitPage(length: number, inline: number, encode: (length: number) => string) {
+  const full = encode(length);
+  if (full.length <= inline) return full;
+  let low = 0, high = length;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (encode(mid).length <= inline) low = mid;
+    else high = mid;
+  }
+  return encode(low);
 }

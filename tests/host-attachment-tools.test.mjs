@@ -294,3 +294,33 @@ test("20 KiB text reads fit the inline envelope and find uses literal Unicode of
   assert.match((await load(0, "boundary")).text, /boundary/);
   assert.equal((await load(0, "oundary")).status, "not_found");
 });
+
+test("native document pages remain valid JSON and resume at the first omitted code point under a small limit", async () => {
+  const id = randomUUID(), inlineLimit = 1024;
+  const text = '🐬\n"\u0001'.repeat(350) + "end";
+  const store = {
+    tools: { artifacts: () => [], readContent: () => Buffer.from("fixture") },
+    authorizedInputArtifacts: () => [{ id, name: "ledger.zip", mediaType: "application/octet-stream", size: 7 }],
+    hostExecutionRequest: () => ({ toolResultLimits: { inlineLimit } }),
+  };
+  const reader = new AttachmentTools(store, {}, {
+    id: "agent-core-attachment-reader", supports: () => true,
+    read: (_ref, _bytes, offset, _signal, member) => {
+      assert.equal(member, "totals.csv");
+      return { text: [...text].slice(offset).join(""), nextOffset: null, truncated: true };
+    },
+  });
+  let seen = "";
+  for (let page = 0; page < 10; page++) {
+    const { content } = await reader.execute({}, { artifact_id: id, member: "totals.csv", offset: [...seen].length },
+      { runId: "run", signal: AbortSignal.timeout(3000) });
+    assert(content.length <= inlineLimit);
+    const data = JSON.parse(content);
+    assert.equal(data.truncated, true);
+    assert(data.text.length);
+    seen += data.text;
+    if (data.next_offset === null) break;
+    assert.equal(data.next_offset, [...seen].length);
+  }
+  assert.equal(seen, text);
+});

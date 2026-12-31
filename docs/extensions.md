@@ -550,6 +550,13 @@ Sheets with no named headers keep Agent Core's column summaries.
 
 For ZIP, call `read_artifact` without `member` for the index, then pass the exact listed path to read one supported file. The reader opens that member in memory. It accepts supported document formats and common UTF-8 text files, with no recursive archive reading.
 
+For Office files, ZIP indexes and members, and audio transcripts, the host
+requests pages of up to 6,000 Unicode code points with
+`x-hyperbot-document-pages: 1`. Older hosts and Workers retain 1,000-code-point
+pages. The host may shorten a text page to fit the escaped JSON result and
+sets `next_offset` to the first omitted code point. Follow that offset on
+the same file and member. Page size does not change extraction limits.
+
 The native reader reports `truncated: true` on every page when it stops at
 the extraction limit. A numeric `next_offset` still points to more extracted
 text in the same file or ZIP member. A null offset ends that extract. If

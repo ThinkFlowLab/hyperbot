@@ -116,7 +116,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         rail.control = Mock()
         for content, tools, finish, expected in [
             (" ", [], "stop", "empty_response"), ("", [], "stop", "empty_response"),
-            ("", ["tool"], "tool_calls", None), ("answer", [], "stop", None),
+            ("", [SimpleNamespace(id="one", arguments="{}")], "tool_calls", None), ("answer", [], "stop", None),
             ("", [], "length", "output_truncated"),
         ]:
             response = SimpleNamespace(content=content, tool_calls=tools, finish_reason=finish,
@@ -128,6 +128,22 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("private-fixture", str(rail.host.usage_details))
         rail.control.mark_fatal.assert_called_once()
         self.assertEqual(str(rail.control.mark_fatal.call_args.args[0]), "output_truncated")
+
+    def test_batch_validation_precedes_dispatch(self):
+        from types import SimpleNamespace
+        from persistent import invalid_tool_batch
+
+        def call(identifier="x", arguments="{}"):
+            return SimpleNamespace(id=identifier, arguments=arguments)
+
+        self.assertIsNone(invalid_tool_batch([call(str(i), {"value": "🐬"}) for i in range(16)]))
+        self.assertEqual(invalid_tool_batch([call()] * 17), "tool_batch_limit")
+        for batch in [[call("")], [call("x" * 129)], [call(), call()]]:
+            self.assertEqual(invalid_tool_batch(batch), "tool_call_id")
+        for value in ["[]", "null", "false", 0]:
+            self.assertEqual(invalid_tool_batch([call(arguments=value)]), "tool_arguments_shape")
+        for value in ['{"n":NaN}', '{"n":1e999}', '{"x":', {"s": chr(0xd800)}]:
+            self.assertEqual(invalid_tool_batch([call(arguments=value)]), "tool_arguments_invalid")
 
     async def test_truncated_batch_requires_a_fresh_admission_before_any_tool(self):
         from types import SimpleNamespace
@@ -654,6 +670,26 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(failure):
                     await invoke_checkpoint(model, [])
                 self.assertEqual(provider.await_count, 1)
+
+    def test_source_verification_guidance_respects_tool_scope_and_previous_approvals(self):
+        from types import SimpleNamespace
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Return a date.",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name=name, version="1", effect="read", description=name, parameters={})
+                   for name in ("web_search", "fetch_webpage")])
+        rule = "A short answer still needs verification"
+        system, query = runtime.agent_inputs(request)
+        self.assertIn(rule, system)
+        self.assertEqual(query, request.input)
+        self.assertNotIn(rule, runtime.agent_inputs(request, native_group=True)[0])
+        for name in ("web_search", "fetch_webpage"):
+            denied = request.model_copy(update={"runHooks": SimpleNamespace(deniedTools=[name])})
+            self.assertNotIn(rule, runtime.agent_inputs(denied)[0])
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        legacy = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        self.assertEqual(legacy.system_prompt, runtime.agent_inputs(request, prior_research=True)[0])
+        self.assertNotIn(rule, legacy.system_prompt)
 
     def test_host_command_policy_is_scoped_and_preserves_earlier_approvals(self):
         from types import SimpleNamespace

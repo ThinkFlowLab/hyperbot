@@ -24,7 +24,7 @@ MAX_TEXT = 100_000
 MAX_SPREADSHEET_FILLS = 12_000
 MAX_SPREADSHEET_FORMULAS = 12_000
 PAGE_SIZE = 1000
-PDF_PAGE_SIZE = 6000
+WIDE_PAGE_SIZE = 6000
 PARSERS = asyncio.Semaphore(2)
 AUDIO_PARSERS = asyncio.Semaphore(2)
 AUDIO_PROCESS_TIMEOUT = 110
@@ -64,7 +64,7 @@ def attachment_digest(encoded):
     return digest.digest()
 
 
-async def read_attachment(request, *, complete_pdf=False):
+async def read_attachment(request, *, complete_pdf=False, document_pages=False):
     limit = MAX_PDF if request.format == "pdf" else MAX_FILE
     if not request.data or len(request.data) > 4 * ((limit + 2) // 3) or not request.data.isascii():
         return {"text": UNREADABLE, "nextOffset": None}
@@ -77,10 +77,12 @@ async def read_attachment(request, *, complete_pdf=False):
         return data if 0 < len(data) <= limit else None
 
     def page(extracted, byte_count):
-        # Cache the extraction only. Older hosts and resumed offsets keep their original pages.
         large_pdf = request.format == "pdf" and byte_count > MAX_FILE
         short_pdf = complete_pdf and request.format == "pdf" and request.offset == 0 and fits_short_pdf(extracted)
-        return document_page(extracted, request.offset, PDF_PAGE_SIZE if large_pdf or short_pdf else PAGE_SIZE)
+        # Keep the cached extract independent of negotiated page size, including
+        # when old and new hosts wait for the same parser.
+        wide = large_pdf or short_pdf or (document_pages and request.format != "pdf")
+        return document_page(extracted, request.offset, WIDE_PAGE_SIZE if wide else PAGE_SIZE)
 
     env = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
     audio = request.format in AUDIO_FORMATS
@@ -166,10 +168,10 @@ def bounded_text(content):
 def fits_short_pdf(extracted):
     """Keep the escaped text within the existing PDF allowance in JS string units."""
     text = extracted["text"]
-    if extracted.get("truncated") or not PAGE_SIZE < len(text) <= PDF_PAGE_SIZE:
+    if extracted.get("truncated") or not PAGE_SIZE < len(text) <= WIDE_PAGE_SIZE:
         return False
     encoded = json.dumps(text, ensure_ascii=False)[1:-1].encode("utf-16-le", errors="surrogatepass")
-    return len(encoded) <= 2 * PDF_PAGE_SIZE
+    return len(encoded) <= 2 * WIDE_PAGE_SIZE
 
 
 def document_page(extracted, offset, page_size=PAGE_SIZE):

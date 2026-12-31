@@ -116,12 +116,12 @@ Image.new('RGB', (100, 100), 'red').save(folder / 'scan.pdf')
   assert.equal(end.nextOffset, null);
   assert.equal(old.text + middle.text + end.text, body);
   await read(docx);
-  const [first, second] = tools.splice(0);
-  assert.equal(first.next_offset, 1000);
+  assert.equal(tools.length, 1);
+  const first = tools.shift();
+  assert.equal(first.next_offset, null);
   assert.match(first.text, /Native Word heading/);
-  assert.equal(second.next_offset, null);
-  assert.match(second.text, /WORD-END$/);
-  assert.equal([...first.text].length, 1000);
+  assert.match(first.text, /WORD-END$/);
+  assert([...first.text].length > 1000);
   await read(xlsx);
   assert.deepEqual(tools.splice(0), [{ text: "Sheet: Planning\nName: Budget, Amount: 147", next_offset: null }]);
   await read(invalid);

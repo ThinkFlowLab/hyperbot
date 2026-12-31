@@ -591,6 +591,15 @@ check the slowest cases with
 The [wrapper](../../tests/gaia-capability-system.test.mjs) reports timings
 and keeps the parser, cancellation and restart assertions intact.
 
+## Inspect the boundary between model completion and tool dispatch
+
+Two failures in the [GAIA rerun](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52882293221)
+ended after a measured model response. That event alone cannot identify the
+failure. Several malformed batches reproduce the same sequence. Validate
+the entire batch before dispatch and count rejected batches even if a later
+request succeeds. Run `node --test --test-name-pattern="invalid mixed batches" tests/gaia-run-evidence.test.mjs`
+to check that no call from a rejected batch ran.
+
 ## Check the result inside a successful dispatch
 
 The [December 29](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52581739726)

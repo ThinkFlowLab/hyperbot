@@ -65,6 +65,20 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(spawn.await_count, 2)
             self.assertFalse(attachment_parser._pending)
 
+    async def test_document_page_negotiation_does_not_change_a_shared_extract(self):
+        child = SimpleNamespace(returncode=0, communicate=AsyncMock(
+            return_value=(json.dumps({"text": "🐬" * 6100}).encode(), None)))
+        request = SimpleNamespace(runId="doc", format="docx", member=None, data="YWJj", offset=0)
+        with (patch.object(attachment_parser, "PARSERS", asyncio.Semaphore(1)),
+              patch.object(attachment_parser, "EXTRACTION_CACHE", attachment_parser.OrderedDict()),
+              patch("asyncio.create_subprocess_exec", return_value=child) as spawn):
+            for wide, length in [(True, 6000), (False, 1000)]:
+                page = await attachment_parser.read_attachment(request, document_pages=wide)
+                self.assertEqual(page, {"text": "🐬" * length, "nextOffset": length})
+            request.offset = 6000
+            self.assertEqual(await attachment_parser.read_attachment(request), {"text": "🐬" * 100, "nextOffset": None})
+            self.assertEqual(spawn.await_count, 1)
+
     async def test_cached_pdf_pages_keep_byte_limits_and_reject_invalid_data(self):
         from base64 import b64encode
         child = SimpleNamespace(returncode=0, communicate=AsyncMock(

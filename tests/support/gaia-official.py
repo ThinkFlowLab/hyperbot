@@ -22,7 +22,8 @@ ERROR_CODES = {"run_deadline", "run_cancelled", "waiting_user", "waiting_compute
                "unexpected_dispatch_count"}
 HARNESS_STAGES = {"open_chat", "sign_in", "wait_for_composer", "upload_attachment", "fill_message",
                   "dispatch_message", "wait_for_run"}
-LAST_CALL = re.compile(r"model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|empty_response|no_call|denied|unreported|measured|missing_usage")
+BATCH_ERRORS = ("tool_arguments_invalid", "tool_arguments_shape", "tool_call_id", "tool_batch_limit")
+LAST_CALL = re.compile("|".join(BATCH_ERRORS) + r"|model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|empty_response|no_call|denied|unreported|measured|missing_usage")
 
 
 def prepare(directory):
@@ -260,6 +261,37 @@ def sandbox_counts(evidence, completed):
     return reconciled_counts(evidence.get("sandboxOutcomes"), SANDBOX_OUTCOMES, completed, "sandbox_calls")
 
 
+def research_path(result):
+    tools = result.get("tools")
+    window = result.get("windowEvidence")
+    count = window.get("agentRequests") if isinstance(window, dict) else None
+    if result["state"] != "succeeded" or not isinstance(tools, list) or type(count) is not int or count < 1:
+        return None
+    if not tools:
+        return "direct" if count == 1 else "multiple_calls_no_tools"
+    names = {tool["name"] for tool in tools}
+    if "fetch_webpage" in names:
+        return "page_requested"
+    return "search_without_page" if "web_search" in names else "other_tools"
+
+
+def evidence_fields(result, reads):
+    data = result.get("inputCoverage")
+    fields = ("documents", "gaps", "truncated")
+    valid = (isinstance(data, dict) and all(type(data.get(k)) is int and 0 <= data[k] <= reads for k in fields)
+             and max(data["gaps"], data["truncated"]) <= data["documents"])
+    row = {f"input_{k}": data[k] if valid else None for k in fields}
+    batch = result.get("batchErrors")
+    window = result.get("windowEvidence")
+    count = window.get("agentRequests") if isinstance(window, dict) else None
+    valid = (isinstance(batch, dict) and type(count) is int
+             and all(type(batch.get(k)) is int and batch[k] >= 0 for k in BATCH_ERRORS)
+             and sum(batch[k] for k in BATCH_ERRORS) <= count)
+    row.update({k: batch[k] if valid else None for k in BATCH_ERRORS})
+    row["research_path"] = research_path(result)
+    return row
+
+
 def recovery_fields(result, sandbox, reads):
     evidence = result.get("evidence", {})
     last = evidence.get("lastSandboxOutcome")
@@ -447,6 +479,7 @@ def score(directory, partial=False, attempt=1):
                          **window_counts(result), **search_data,
                          "sandbox_calls": sandbox_calls, **sandbox_data,
                          **recovery_fields(result, sandbox_data, calls["read_artifact"]),
+                         **evidence_fields(result, calls["read_artifact"]),
                          **page_counts(evidence),
                          **page_data,
                          **attachment_counts(evidence, calls["read_artifact"]),
@@ -472,6 +505,9 @@ def score(directory, partial=False, attempt=1):
                "page_diagnostics": diagnostics, "window_diagnostics": window_diagnostics(rows),
                "search_diagnostics": search_diagnostics,
                "sandbox_diagnostics": sandbox_diagnostics,
+               "research_paths": Counter(row["research_path"] for row in rows if row["research_path"]),
+               "invalid_tool_batches": {k: sum(row[k] or 0 for row in rows) for k in BATCH_ERRORS},
+               "cases_with_batch_data": sum(row[BATCH_ERRORS[0]] is not None for row in rows),
                "sandbox_recovery": Counter(row["sandbox_recovery"] for row in rows if row["sandbox_recovery"]),
                "failed_agent_events": Counter(row["failed_agent_event"] for row in rows if row["failed_agent_event"]),
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
