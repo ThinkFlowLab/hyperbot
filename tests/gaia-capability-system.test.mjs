@@ -21,9 +21,14 @@ const call = (name, args) => ({ role: "assistant", content: null, tool_calls: [
   { id: "fixture-call", type: "function", function: { name, arguments: JSON.stringify(args) } },
 ] });
 
-test("GAIA Python reader boundaries cover native extraction, archive scope and cancellation", { timeout: 55_000 }, async () => {
-  await promisify(execFile)(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", ["tests/support/worker-readers.test.py"],
-    { timeout: 50_000 });
+test("GAIA Python reader boundaries cover native extraction, archive scope and cancellation", { timeout: 95_000 }, async t => {
+  // The full suite includes multiple isolated cold starts and a 60s child deadline.
+  // Keep the per-operation deadlines in Python. Verbose output identifies a stalled test.
+  const { stderr } = await promisify(execFile)(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python",
+    ["tests/support/worker-readers.test.py", "-v", "--durations", "5"], { timeout: 90_000 });
+  for (const [, seconds, name] of stderr.matchAll(/^(\d+\.\d+)s +([a-z0-9_]+) /gm)) {
+    t.diagnostic(`Reader test ${name} took ${seconds}s`);
+  }
 });
 
 async function nativeSystem(t, respond, { webpageFixture = false } = {}) {
