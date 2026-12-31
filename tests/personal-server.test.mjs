@@ -23,6 +23,12 @@ async function workerPid(supervisor, entry = "packages/agent-core/worker/worker.
   return worker && Number(worker[0]);
 }
 
+function isTransientSocketError(error) {
+  const code = error?.cause?.code ?? error?.code;
+  return code === "ECONNRESET" || code === "ECONNREFUSED" || code === "EPIPE" || code === "UND_ERR_SOCKET"
+    || error?.name === "TimeoutError" || error?.name === "AbortError";
+}
+
 async function waitFor(condition, timeout = 10_000) {
   const deadline = performance.now() + timeout;
   while (performance.now() < deadline) {
@@ -165,7 +171,13 @@ exec "$HYPERBOT_TEST_WORKER_PYTHON" "$@"
   await writeFile(allowWorkerStart, "");
   await waitFor(async () => {
     const replacement = await workerPid(supervisor.child);
-    return replacement && replacement !== originalWorker && (await owner.health()).status === "ready";
+    if (!replacement || replacement === originalWorker) return false;
+    try {
+      return (await owner.health()).status === "ready";
+    } catch (error) {
+      if (isTransientSocketError(error)) return false;
+      throw error;
+    }
   }, 20_000);
   const completed = await owner.waitForRun(queued.id, undefined, AbortSignal.timeout(15_000));
   assert.equal(completed.output, "Personal fixture answered.");
@@ -208,11 +220,16 @@ exec "$HYPERBOT_TEST_WORKER_PYTHON" "$@"
   restarted.child.kill("SIGTERM");
   try {
     await waitFor(async () => {
-      const response = await fetch(new URL("/v1/health", second.baseUrl), {
-        headers: { authorization: `Bearer ${second.token}` }, signal: AbortSignal.timeout(500),
-      });
-      const body = await response.json();
-      return response.status === 503 && body.error === "server_shutting_down";
+      try {
+        const response = await fetch(new URL("/v1/health", second.baseUrl), {
+          headers: { authorization: `Bearer ${second.token}` }, signal: AbortSignal.timeout(500),
+        });
+        const body = await response.json();
+        return response.status === 503 && body.error === "server_shutting_down";
+      } catch (error) {
+        if (isTransientSocketError(error)) return false;
+        throw error;
+      }
     }, 2_000);
     await assert.rejects(restartedOwner.createRun(second.botId, "Reject new work", randomUUID()),
       { status: 503, code: "server_shutting_down" });
