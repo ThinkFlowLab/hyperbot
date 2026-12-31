@@ -1,6 +1,12 @@
 import { Sqlite } from "../../packages/persistence/dist/database.js";
 import { migrateBaseline } from "../../packages/persistence/dist/baseline.js";
 
+// Old versions had all optional tables before accepting any writes.
+export function seedEmptyRelease(path) {
+  const db = new Sqlite(path);
+  try { migrateBaseline(db); } finally { db.close(); }
+}
+
 export function seedReleaseDatabase(path) {
   const db = new Sqlite(path);
   try {

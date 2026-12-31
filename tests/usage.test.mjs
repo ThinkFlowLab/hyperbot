@@ -412,7 +412,7 @@ test("owner usage attributes child calls to their source and returns daily routi
   };
   add("private", { message: "question" });
   add("specialist", { day: 2 });
-  db.exec("INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role) VALUES('specialist','private',0,'r','spawn','review')");
+  db.run("INSERT INTO subagent_tasks(child_id,root_id,attempt,name,mode,role) VALUES('specialist','private',0,'r','spawn','review')");
   add("shared", { room: group.id });
   add("handoff", { parent: "shared" });
   add("scheduled", { trigger: "schedule", room: group.id });

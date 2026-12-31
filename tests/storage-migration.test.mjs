@@ -147,7 +147,7 @@ test("move a live data set from native storage to extensions and restore it back
     try {
       assert.equal(db.prepare("SELECT count(*) AS total FROM memories").get().total, 0);
       assert.equal(db.prepare("SELECT count(*) AS total FROM storage_bindings").get().total, 2);
-      assert.equal(db.prepare("SELECT sha256 FROM artifact_digests WHERE artifact_id = ?").get(fileId).sha256,
+      assert.equal(db.prepare("SELECT sha256 FROM artifacts WHERE id = ?").get(fileId).sha256,
         createHash("sha256").update(oldBytes).digest("hex"));
     } finally { db.close(); }
     assert.deepEqual(Buffer.from(await readFile(join(dirname(target), "encoded-files", `${fileId}.b64`), "utf8"), "base64"), oldBytes);

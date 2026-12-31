@@ -173,6 +173,7 @@ export class ScheduleStore implements ScheduleSource {
   }
 
   due(now: number): ScheduleRecord[] {
+    if (!this.db.hasTable("schedules")) return [];
     return this.db.all(`
       SELECT ${columns} FROM schedules WHERE enabled = 1 AND next_due <= ? ORDER BY next_due, id LIMIT 100
     `, now);

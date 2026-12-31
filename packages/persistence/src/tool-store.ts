@@ -216,10 +216,10 @@ export class ToolStore {
   }
 
   registerArtifact(artifact: Artifact & { intermediate?: boolean }, sha256?: string): void {
-    this.db.prepare(`
-      INSERT INTO artifacts (id, run_id, name, media_type, size, created_at, intermediate) VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(artifact.id, artifact.runId, artifact.name, artifact.mediaType, artifact.size, artifact.createdAt, Number(!!artifact.intermediate));
-    if (sha256) this.db.prepare("INSERT INTO artifact_digests VALUES (?, ?)").run(artifact.id, sha256);
+    this.db.cached(`
+      INSERT INTO artifacts (id, run_id, name, media_type, size, created_at, intermediate, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(artifact.id, artifact.runId, artifact.name, artifact.mediaType, artifact.size, artifact.createdAt,
+      Number(!!artifact.intermediate), sha256 || null);
   }
 
   recordUpload(artifact: SavedArtifact, userId: string, appId: string | null, key: string): void {
@@ -234,7 +234,7 @@ export class ToolStore {
 
   uploadReceipt(userId: string, appId: string | null, key: string) {
     return this.db.get<{ id: string; sha256: string }>(`SELECT u.artifact_id AS id, d.sha256
-      FROM artifact_uploads u JOIN artifact_digests d ON d.artifact_id = u.artifact_id
+      FROM artifact_uploads u JOIN artifacts d ON d.id = u.artifact_id AND d.sha256 IS NOT NULL
       WHERE u.owner_id = ? AND u.application_id = ? AND u.request_key = ?`, userId, appId ?? "", key);
   }
 
@@ -242,7 +242,7 @@ export class ToolStore {
     try {
       const bytes = storage.read(id);
       if (!(bytes instanceof Uint8Array) || bytes.byteLength !== size) return undefined;
-      const saved = this.db.get<{ sha256: string }>("SELECT sha256 FROM artifact_digests WHERE artifact_id = ?", id);
+      const saved = this.db.get<{ sha256: string }>("SELECT sha256 FROM artifacts WHERE id = ? AND sha256 IS NOT NULL", id);
       return !saved || createHash("sha256").update(bytes).digest("hex") === saved.sha256 ? bytes : undefined;
     } catch {
       return undefined;
@@ -268,6 +268,7 @@ export class ToolStore {
   }
 
   artifacts(runId: string, includePrivate: boolean, includeIntermediate = false): Artifact[] {
+    if (!this.db.get("SELECT 1 FROM artifacts LIMIT 1")) return [];
     return this.db.all<Artifact>(`${artifactSelect} WHERE a.run_id = ? AND (? = 1 OR a.intermediate = 0) AND (? = 1 OR a.published = 1) ORDER BY a.rowid`,
       runId, Number(includeIntermediate), Number(includePrivate)).map((item) => ({ ...item, published: !!item.published }));
   }
@@ -285,6 +286,7 @@ export class ToolStore {
   }
 
   inputArtifacts(runId: string): Artifact[] {
+    if (!this.db.get("SELECT 1 FROM artifacts LIMIT 1")) return [];
     return this.db.all<Artifact>(`${artifactSelect} JOIN run_artifact_inputs input ON input.artifact_id = a.id
       WHERE input.run_id = ? ORDER BY input.rowid`, runId).map((item) => ({ ...item, published: !!item.published }));
   }

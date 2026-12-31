@@ -2,7 +2,7 @@ import type { Sqlite } from "./database.js";
 
 // Captured from an empty v0.0.1 database in sqlite_schema order.
 // Only whitespace has been adjusted for readability.
-const baselineTables = (groupColumns: string) => `
+export const tables = `
 CREATE TABLE bots ( id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, instructions TEXT NOT NULL ,
   owner_id TEXT NOT NULL DEFAULT 'local-owner',
   profile_version INTEGER NOT NULL DEFAULT 1 CHECK (profile_version >= 1), avatar BLOB, model TEXT) STRICT;
@@ -168,14 +168,13 @@ CREATE TABLE "conversations" ( id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL 
   application_id TEXT REFERENCES applications(id), workspace_id TEXT NOT NULL REFERENCES workspaces(id),
   CHECK ((kind = 'private' AND bot_id IS NOT NULL AND name IS NULL) OR (kind = 'group' AND bot_id IS NULL AND name IS NOT NULL AND application_id IS NULL)) ) STRICT;
 CREATE INDEX private_conversations_by_owner ON conversations(owner_id, bot_id) WHERE kind = 'private';
-CREATE TABLE "groups" (id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id)${groupColumns}) STRICT;
+CREATE TABLE "groups" (id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id)) STRICT;
 CREATE TABLE conversation_members ( conversation_id TEXT NOT NULL REFERENCES conversations(id),
   kind TEXT NOT NULL CHECK (kind IN ('user', 'bot')), member_id TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('owner', 'member')), joined_at TEXT, left_at TEXT, PRIMARY KEY (conversation_id,
   kind, member_id) ) STRICT;
 `;
 
-export const tables = baselineTables("");
 
 const remainingSchema = `
 CREATE INDEX active_conversation_members ON conversation_members(kind, member_id, conversation_id) WHERE left_at IS NULL;
@@ -354,9 +353,6 @@ export const groupSettingColumns = [
   "mentions_only INTEGER NOT NULL DEFAULT 0 CHECK(mentions_only IN (0,1))",
 ];
 
-// Keep the release fixture intact. New stores can declare group settings up front
-// rather than reparsing the entire schema for each ALTER TABLE.
-export function migrateBaseline(db: Sqlite, fresh = false): void {
-  const schema = fresh ? baselineTables(", " + groupSettingColumns.join(", ")) : tables;
-  db.transaction(() => db.exec(schema + remainingSchema));
+export function migrateBaseline(db: Sqlite): void {
+  db.transaction(() => db.exec(tables + remainingSchema));
 }

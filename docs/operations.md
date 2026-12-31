@@ -187,6 +187,17 @@ When access is revoked, the API stops the affected execution or discards its pau
 
 ## Backup, restore, and migrations
 
+New databases start with the core tables at schema 102. The first read or write
+that needs optional state creates its tables, indexes and triggers together.
+Idle polling leaves unused schedules and memory capture uninitialized.
+A missing optional table can be normal in a fresh database. Use the API for
+feature data and check `sqlite_schema` before querying an offline snapshot.
+
+Upgrades keep existing feature data. Schema 102 moves artifact checksums,
+connection revocation confirmations, trigger disable confirmations and rebind
+times onto their parent rows, then removes the four old tables in the same
+transaction. Enabling a feature later or switching profiles preserves its data.
+
 Schema 101 folds capture choices into Bot policy, group settings into the group,
 and the pending dispatch flag into the run lease. Retry receipts share a primary
 key that includes the retry kind. Message pages reuse the origin message index

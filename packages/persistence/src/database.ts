@@ -1,3 +1,4 @@
+import { optional, schema, version as schemaVersion } from "./sqlite-schema.js";
 import { groupSettingColumns } from "./baseline.js";
 import { indexTerms } from "@hyperbot/memory-sqlite";
 import { DatabaseSync, type DatabaseSyncOptions, type StatementSync } from "node:sqlite";
@@ -6,17 +7,58 @@ import { EventUpdates, type EventTopic, type EventTransport } from "@hyperbot/ev
 type SqlValue = string | number | null;
 const maxCachedStatements = 512;
 
+function missingFeature(error: unknown) {
+  const match = error instanceof Error && /^no such table: (?:main\.)?(\w+)$/.exec(error.message);
+  return match ? optional.get(match[1]!) : undefined;
+}
+
 export class Sqlite extends DatabaseSync {
   readonly eventUpdates: EventUpdates;
+  private readonly readOnly: boolean;
   private pendingEvents?: Set<EventTopic>;
   private committedActions?: (() => void)[];
   private readonly statements = new Map<string, StatementSync>();
 
   constructor(path: ConstructorParameters<typeof DatabaseSync>[0], options: DatabaseSyncOptions = {}, transport?: EventTransport) {
     super(path, options);
+    this.readOnly = !!options?.readOnly;
     this.function("memory_terms", { deterministic: true }, value => indexTerms(String(value)).join(" "));
     this.function("chat_terms", { deterministic: true }, value => chatTerms(String(value)).join(" "));
     this.eventUpdates = new EventUpdates(transport);
+  }
+
+  hasTable(name: string) {
+    return !!this.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", name);
+  }
+
+  // SQLite resolves table names while compiling. Only retry compilation, never
+  // a statement that has run or an exec() batch with possible side effects.
+  override prepare(sql: string, options?: Parameters<DatabaseSync["prepare"]>[1]): StatementSync {
+    try { return super.prepare(sql, options); }
+    catch (error) {
+      let feature = missingFeature(error);
+      if (!feature || this.readOnly || super.prepare("PRAGMA user_version").get()?.user_version !== schemaVersion) throw error;
+      const installed = new Set<string>();
+      super.exec("SAVEPOINT install_feature");
+      try {
+        for (;;) {
+          installed.add(feature);
+          super.exec(schema[feature]);
+          let stmt: StatementSync;
+          try { stmt = super.prepare(sql, options); }
+          catch (next) {
+            feature = missingFeature(next);
+            if (!feature || installed.has(feature)) throw next;
+            continue;
+          }
+          super.exec("RELEASE install_feature");
+          return stmt;
+        }
+      } catch (failure) {
+        super.exec("ROLLBACK TO install_feature; RELEASE install_feature");
+        throw failure;
+      }
+    }
   }
 
   cached(sql: string): StatementSync {
@@ -28,7 +70,7 @@ export class Sqlite extends DatabaseSync {
       }
       return hit;
     }
-    const stmt = super.prepare(sql);
+    const stmt = this.prepare(sql);
     if (this.statements.size >= maxCachedStatements) {
       const oldest = this.statements.keys().next().value;
       if (oldest !== undefined) this.statements.delete(oldest);
@@ -81,6 +123,7 @@ export class Sqlite extends DatabaseSync {
       this.cached("COMMIT").run();
     } catch (error) {
       this.cached("ROLLBACK").run();
+      this.statements.clear();
       throw error;
     } finally {
       this.pendingEvents = undefined;
@@ -502,6 +545,10 @@ export function migratePrivateReplyWaits(db: Sqlite): void {
 
 // Extend the media type CHECK without changing stored receipts or their row order.
 export function migrateSvgArtifacts(db: Sqlite): void {
+  if (db.get("SELECT 1 FROM pragma_table_info('artifacts') WHERE name = 'sha256'")) {
+    db.exec("PRAGMA user_version = 98");
+    return;
+  }
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.transaction(() => {
@@ -634,5 +681,22 @@ export function migrateCompactState(db: Sqlite): void {
     compactSearch(db, "memory_fts");
     compactSearch(db, "chat_fts");
     db.exec("PRAGMA user_version = 101");
+  });
+}
+
+export function migrateReceipts(db: Sqlite): void {
+  db.transaction(() => {
+    for (const [table, column, type, source, key, value] of [
+      ["artifacts", "sha256", "TEXT", "artifact_digests", "artifact_id", "sha256"],
+      ["connector_accounts", "revocation_confirmed_at", "TEXT", "connector_revocation_receipts", "connection_id", "confirmed_at"],
+      ["connector_triggers", "disable_confirmed_at", "TEXT", "connector_trigger_disable_receipts", "trigger_id", "confirmed_at"],
+      ["connector_triggers", "rebound_at", "INTEGER", "connector_trigger_rebindings", "trigger_id", "rebound_at"],
+    ] as const) {
+      if (db.get("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", table, column)) continue;
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type};
+        UPDATE ${table} SET ${column} = src.${value} FROM ${source} src WHERE ${table}.id = src.${key};
+        DROP TABLE ${source};`);
+    }
+    db.exec("PRAGMA user_version = 102");
   });
 }
