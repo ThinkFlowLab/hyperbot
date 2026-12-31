@@ -476,7 +476,7 @@ indicates potential reuse. Only provider receipts measure cache reads.
 After building, run the offline suite.
 
 ```sh
-node --test tests/prefix-stability.test.mjs tests/conversation-cache.test.mjs \
+node --test tests/prefix-stability.test.mjs tests/st/conversation-cache.test.mjs \
   tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs
 ```
 
@@ -542,7 +542,7 @@ outside the grant and a request after revocation made no further tool calls.
 The local GitHub transport fixture passed the account, tool and repository
 checks. It observed one authorized `GITHUB_GET_A_REPOSITORY` call and no
 additional reads for an unscoped or revoked grant. Reproduce it with
-`node --test tests/composio-read-acceptance.test.mjs tests/composio-agent-run.test.mjs`.
+`node --test tests/st/composio-read-acceptance.test.mjs tests/st/composio-agent-run.test.mjs`.
 
 Keep the live result separate. Run `pnpm test:composio` in the trusted
 environment with the dedicated account configured. Count INT-08 as passed

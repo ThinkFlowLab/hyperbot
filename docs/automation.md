@@ -124,7 +124,7 @@ The history APIs can return the latest status with `{ includeLatest: true }`. A 
 
 ### Reproduce a delayed result
 
-Run `pnpm build` and then `node --test --test-name-pattern="scheduled brief" tests/automation-conversations.test.mjs`. The [fixture](../tests/automation-conversations.test.mjs) advances only the schedule runner clock by about three days. It restarts the HTTP server and Agent Core Worker twice against one temporary database. A scheduled brief records a batch ID. A signed webhook supplies the count in a separate run in the same private conversation.
+Run `pnpm build` and then `node --test --test-name-pattern="scheduled brief" tests/st/automation-conversations.test.mjs`. The [fixture](../tests/automation-conversations.test.mjs) advances only the schedule runner clock by about three days. It restarts the HTTP server and Agent Core Worker twice against one temporary database. A scheduled brief records a batch ID. A signed webhook supplies the count in a separate run in the same private conversation.
 
 The first model attempt for the webhook fails. After restart the operator checks retry eligibility and sends the same retry key twice for attempt zero. The Worker uses the earlier brief and the allowed event field to prepare the file. Replaying the event and approval leaves one schedule occurrence, one webhook run at attempt one, one final reply and one downloadable file containing `A73 = 42`. The test uses local services and a fixture model. It measures neither wall-clock uptime nor third-party delivery.
 

@@ -31,5 +31,5 @@ still pass provider checks against the updated configuration.
 
 ## Evidence
 
-`tests/capability-packs.test.mjs` exercises grants, Bot attachment and removal.
+`tests/st/capability-packs.test.mjs` exercises grants, Bot attachment and removal.
 `tests/profiles.test.mjs` verifies optional-provider isolation.

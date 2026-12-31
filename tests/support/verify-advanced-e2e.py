@@ -15,7 +15,7 @@ OWNERS = {
     5: "apps/chat/test/gaia.test.mjs",
     47: "tests/server-extension.test.mjs",
     54: "tests/handoff.test.mjs",
-    56: "tests/bot-profiles.test.mjs",
+    56: "tests/st/bot-profiles.test.mjs",
 }
 
 
