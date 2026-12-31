@@ -294,6 +294,7 @@
     {"path":"tests/support/report-gaia-capabilities.test.py","type":"UT","lanes":["L3-sandbox"],"owner":"gaia"},
     {"path":"tests/support/report-integration-evidence.test.py","type":"UT","lanes":["L3-sandbox"],"owner":"ci-tooling"},
     {"path":"tests/support/report-release-acceptance.test.py","type":"UT","lanes":["L3-sandbox"],"owner":"ci-tooling"},
+    {"path":"tests/support/run-python-tests.test.py","type":"UT","lanes":["L3-sandbox"],"owner":"ci-tooling"},
     {"path":"tests/support/sandbox-workspace.test.py","type":"UT","lanes":["L3-sandbox"],"owner":"sandbox"},
     {"path":"tests/support/scheduled-failure.test.py","type":"UT","lanes":["L3-sandbox"],"owner":"ci-tooling"},
     {"path":"tests/support/scheduled-reliability.test.py","type":"UT","lanes":["L3-sandbox"],"owner":"ci-tooling"},
