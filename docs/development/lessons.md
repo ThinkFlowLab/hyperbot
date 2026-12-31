@@ -32,7 +32,7 @@ was available. Exercise both paths and a complete paged control with the
 [web reader regression](../../tests/web-search.test.mjs) using
 `node --test tests/web-search.test.mjs`. A second issue appeared when
 a later notice required reading every preceding record. Verify that
-the [SDK](../../tests/gaia-capability-system.test.mjs) can reach the end
+the [SDK](../../tests/st/gaia-capability-system.test.mjs) can reach the end
 of the second entry in one native read, including escaped Unicode text.
 
 ## Keep usage coverage separate from execution status
@@ -73,8 +73,8 @@ the original PDF.
 The native HTML reader dropped a download link whose only label was an
 image and marked an icon-only status cell as missing. Exercise both
 [reader controls](../../tests/support/worker-readers.test.py) and the
-[SDK round trip](../../tests/gaia-capability-system.test.mjs) with
-`node --test tests/gaia-capability-system.test.mjs`. Check the link target,
+[SDK round trip](../../tests/st/gaia-capability-system.test.mjs) with
+`node --test tests/st/gaia-capability-system.test.mjs`. Check the link target,
 adjacent labels, visible text, hidden images and source request count.
 
 ## Download names and file readers
@@ -83,7 +83,7 @@ An extensionless API path lost the server's JSON type. A long CSV export
 lost its extension when the Worker shortened its name. Both downloads
 returned valid file IDs but yielded no text on a subsequent read. Check
 the [Worker names](../../tests/support/worker-readers.test.py) and the
-[SDK round trip](../../tests/gaia-capability-system.test.mjs) together.
+[SDK round trip](../../tests/st/gaia-capability-system.test.mjs) together.
 Verify the returned cell values and keep the binary controls in
 [web search](../../tests/web-search.test.mjs).
 
@@ -123,7 +123,7 @@ The first tool result could show a page preview alongside only the first
 final marker into a second read, and a multi-page control required five
 reads to obtain an extract that fit in a single PDF reply. Verify the
 [model-facing receipt](../../tests/pdf-visual-reader.test.mjs) with
-`node --test tests/pdf-visual-reader.test.mjs tests/gaia-capability-system.test.mjs`.
+`node --test tests/pdf-visual-reader.test.mjs tests/st/gaia-capability-system.test.mjs`.
 Keep older hosts, cached reads and saved offsets in the same check.
 
 ## Skill fixtures on systems with indirect temporary directories
@@ -144,7 +144,7 @@ Delaying the same Worker by 61 seconds reproduced the failure. Time setup,
 Worker readiness and the verified reply separately. Keep the extra startup
 time specific to the local fixture with a new virtual environment.
 
-Run `node --test tests/headless.test.mjs` for the two bounded deadlines,
+Run `node --test tests/st/headless.test.mjs` for the two bounded deadlines,
 then `pnpm try:minimal` for the actual fresh installation.
 
 ## Scheduled job ownership
@@ -261,7 +261,7 @@ The East and West fixtures both lost their station codes when the native
 reader kept row documents and discarded column summaries. A whitespace
 header also hid zero and false values. Check the actual rows delivered to
 the model, including cell coordinates and sheet scope. Run
-`node --test tests/st/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs`
+`node --test tests/st/attachment-reader.test.mjs tests/st/gaia-capability-system.test.mjs`
 for the [SDK fixture](../../tests/st/attachment-reader.test.mjs) and the
 [fill limit control](../../tests/support/worker-readers.test.py).
 
@@ -270,8 +270,8 @@ for the [SDK fixture](../../tests/st/attachment-reader.test.mjs) and the
 A 3,000-unit page under a 1,024-unit inline limit and a control-heavy report
 under a 24,576-unit limit both produced a new result ID on continuation.
 Check the serialized page size and reconstruct the original report with
-`node --test tests/skill-read-limits.test.mjs tests/host-attachment-tools.test.mjs`.
-The [host scenario](../../tests/host-attachment-tools.test.mjs) follows the
+`node --test tests/skill-read-limits.test.mjs tests/st/host-attachment-tools.test.mjs`.
+The [host scenario](../../tests/st/host-attachment-tools.test.mjs) follows the
 offsets through Agent Core after a single claim.
 
 ## Paged webpage evidence
@@ -298,7 +298,7 @@ and [December 29](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52582321
 reports grouped four and one execution errors respectively under `failed`.
 The first also lost a verdict to HTTP 429. Check the SDK's last model
 failure against the [provider fixtures](../../tests/usage.test.mjs) and
-exercise the [judge retry limits](../../tests/memory-cases.test.mjs) with
+exercise the [judge retry limits](../../tests/st/memory-cases.test.mjs) with
 `node --test tests/{memory-cases,usage}.test.mjs`. Preserve the original
 answer and deadline, count extra judge calls and keep the zero-error gate.
 
@@ -330,8 +330,8 @@ for the redacted last-call aggregate.
 The research counters parsed JSON, so the DSH text for both successful
 and empty searches disappeared from the breakdown. Compare completed
 search calls with the new per-task totals. Run
-`node --test tests/gaia-run-evidence.test.mjs` for the
-[renderer control](../../tests/gaia-run-evidence.test.mjs) and
+`node --test tests/st/gaia-run-evidence.test.mjs` for the
+[renderer control](../../tests/st/gaia-run-evidence.test.mjs) and
 `python3 tests/support/gaia-official.test.py` for missing and inconsistent
 telemetry in first-pass and retry exports.
 
@@ -342,25 +342,25 @@ telemetry in first-pass and retry exports.
 The first article alone reached the downloaded batch on a shipping page.
 An inline notice that exactly filled the preview also hid a later amendment
 without a truncation flag. Exercise the [reader limits](../../tests/support/worker-readers.test.py)
-and [SDK delivery](../../tests/gaia-capability-system.test.mjs) together with
-`node --test tests/gaia-capability-system.test.mjs`.
+and [SDK delivery](../../tests/st/gaia-capability-system.test.mjs) together with
+`node --test tests/st/gaia-capability-system.test.mjs`.
 
 ### Keep merged cells in their columns
 
 A shipping notice lost its mass unit and shifted a port under the region
 header. A sales report lost the second month under a merged heading.
 Check the [HTML grid](../../tests/support/worker-readers.test.py) and
-[SDK batch and inline reads](../../tests/gaia-capability-system.test.mjs)
-with `node --test tests/gaia-capability-system.test.mjs`.
+[SDK batch and inline reads](../../tests/st/gaia-capability-system.test.mjs)
+with `node --test tests/st/gaia-capability-system.test.mjs`.
 
 ### Recover after a failed transport
 
 Both a simulated timeout and a dropped HTTP body left a failed page cached
 for the rest of the run. A second request could not collect evidence. Keep
 retry eligibility separate from page admission and DNS policy. Run
-`node --test tests/web-search.test.mjs tests/gaia-capability-system.test.mjs`
+`node --test tests/web-search.test.mjs tests/st/gaia-capability-system.test.mjs`
 for [deduplication and retry limits](../../tests/web-search.test.mjs) and
-[end-to-end transport recovery](../../tests/gaia-capability-system.test.mjs).
+[end-to-end transport recovery](../../tests/st/gaia-capability-system.test.mjs).
 
 ## Recovering a file decision in a separate SDK process
 
@@ -379,9 +379,9 @@ directory specified in [CI](../../.github/workflows/ci.yml).
 An ordinary run with no initial upload could save a page batch or a public
 download and then lack the reader in its frozen tools. Both failures
 reproduced with one web grant and no sandbox or desktop. Exercise the
-[SDK flow](../../tests/gaia-capability-system.test.mjs) and
-[hosted name collision](../../tests/host-attachment-tools.test.mjs) with
-`node --test tests/gaia-capability-system.test.mjs tests/host-attachment-tools.test.mjs`.
+[SDK flow](../../tests/st/gaia-capability-system.test.mjs) and
+[hosted name collision](../../tests/st/host-attachment-tools.test.mjs) with
+`node --test tests/st/gaia-capability-system.test.mjs tests/st/host-attachment-tools.test.mjs`.
 Check that the model receives the reader before the file exists and can use
 the returned ID to answer without fetching the source again.
 
@@ -410,9 +410,9 @@ with `python tests/support/ci-workloads.test.py`.
 The five-tab Chromium test timed out both in the full Chat suite and
 on its own. Two tabs subscribing to the same open channel in one
 debounce window reproduced the failure. Only the first received a
-connection status. Exercise the [shared-channel regression](../../tests/local-app-events.test.mjs)
+connection status. Exercise the [shared-channel regression](../../tests/st/local-app-events.test.mjs)
 and browser failover with
-`node --test tests/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs`.
+`node --test tests/st/local-app-events.test.mjs apps/chat/test/sse-multiplexing.test.mjs`.
 
 ## Verify summary inputs before attributing sources
 
@@ -430,8 +430,8 @@ also checks that the first reference survives multiple summary calls.
 Both mixed-language and Chinese 8K histories lost early facts when a
 rolling checkpoint failed. One gateway receipt showed all 682 completion
 tokens spent on reasoning. A larger allowance alone still allowed a
-truncated checkpoint after restart. Run the [checkpoint regressions](../../tests/history-checkpoint.test.mjs)
-with `node --test tests/history-checkpoint.test.mjs` to verify a metered
+truncated checkpoint after restart. Run the [checkpoint regressions](../../tests/st/history-checkpoint.test.mjs)
+with `node --test tests/st/history-checkpoint.test.mjs` to verify a metered
 retry, complete source coverage and bounded fallback after repeated
 truncation. A successful main reply alone cannot establish recall.
 
@@ -483,7 +483,7 @@ and verify that only the active Bot's own turns use the assistant role.
 Force a host tool pause and check the same exchange again after resumption.
 Agent Core drops temporary group background when it tidies the checkpoint.
 Run the [private context](../../tests/st/context.test.mjs) and
-[group identity](../../tests/group-identity.test.mjs) checks together.
+[group identity](../../tests/st/group-identity.test.mjs) checks together.
 
 ## Bind memory capture to the original turn
 
@@ -500,8 +500,8 @@ Include a valid new message after resumption and a repeated enable request.
 and [run 35](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52149513656)
 each missed one model admission after a browser timeout. Both also recorded
 over 120 sandbox timeouts, up from two in run 32. Check the
-[provider request](../../tests/gaia-run-evidence.test.mjs) with
-`node --test tests/gaia-run-evidence.test.mjs`. The profile hash alone
+[provider request](../../tests/st/gaia-run-evidence.test.mjs) with
+`node --test tests/st/gaia-run-evidence.test.mjs`. The profile hash alone
 misses changes to default plugins and the Docker network. Check
 `harness_error_stages` separately when a model admission is missing.
 Run `python3 tests/support/gaia-official.test.py` to verify that stage
@@ -513,8 +513,8 @@ Two batches of distinct unavailable sources reset read progress because the
 Worker expected an artifact header. The diagnostics also counted the inline
 summary as one unclassified receipt, hiding the individual failures. Keep
 the original summary intact and check both the next model request and the
-stored per-source counts in the [batch regression](../../tests/gaia-run-evidence.test.mjs)
-with `node --test --test-name-pattern="unreadable batches" tests/gaia-run-evidence.test.mjs`.
+stored per-source counts in the [batch regression](../../tests/st/gaia-run-evidence.test.mjs)
+with `node --test --test-name-pattern="unreadable batches" tests/st/gaia-run-evidence.test.mjs`.
 
 ## Keep page text when link resolution fails
 
@@ -530,7 +530,7 @@ pages and challenges.
 A provider can return two whitespace-only responses with complete token
 counts. Both calls originally appeared as measured even when the run
 failed. Check the last main call after Agent Core handles recovery.
-Run `node --test --test-name-pattern="empty model turns" tests/gaia-run-evidence.test.mjs`
+Run `node --test --test-name-pattern="empty model turns" tests/st/gaia-run-evidence.test.mjs`
 to verify the failed, recovered and missing-usage paths with a local model.
 Keep earlier summaries unchanged because token counts cannot reveal the
 content of a past response.
@@ -587,8 +587,8 @@ and the [merge group](https://github.com/ThinkFlowLab/hyperbot/actions/runs/5287
 killed the Python reader suite at 50 seconds. Its isolated parser test alone
 allows up to 60 seconds. Keep the aggregate deadline above that limit and
 check the slowest cases with
-`node --test --test-name-pattern="GAIA Python reader" tests/gaia-capability-system.test.mjs`.
-The [wrapper](../../tests/gaia-capability-system.test.mjs) reports timings
+`node --test --test-name-pattern="GAIA Python reader" tests/st/gaia-capability-system.test.mjs`.
+The [wrapper](../../tests/st/gaia-capability-system.test.mjs) reports timings
 and keeps the parser, cancellation and restart assertions intact.
 
 ## Inspect the boundary between model completion and tool dispatch
@@ -597,7 +597,7 @@ Two failures in the [GAIA rerun](https://github.com/ThinkFlowLab/hyperbot/action
 ended after a measured model response. That event alone cannot identify the
 failure. Several malformed batches reproduce the same sequence. Validate
 the entire batch before dispatch and count rejected batches even if a later
-request succeeds. Run `node --test --test-name-pattern="invalid mixed batches" tests/gaia-run-evidence.test.mjs`
+request succeeds. Run `node --test --test-name-pattern="invalid mixed batches" tests/st/gaia-run-evidence.test.mjs`
 to check that no call from a rejected batch ran.
 
 ## Check the result inside a successful dispatch
@@ -608,8 +608,8 @@ GAIA runs both recorded unsuccessful scripts in completed sandbox calls.
 Different error text can make each failed call appear to supply new evidence.
 Check [exit codes and recovery](../../tests/support/tool-effect-policy.test.py)
 with `.venv/bin/python tests/support/tool-effect-policy.test.py -k sandbox`
-and [the next model request](../../tests/gaia-run-evidence.test.mjs)
-with `node --test --test-name-pattern="sandbox errors" tests/gaia-run-evidence.test.mjs`.
+and [the next model request](../../tests/st/gaia-run-evidence.test.mjs)
+with `node --test --test-name-pattern="sandbox errors" tests/st/gaia-run-evidence.test.mjs`.
 
 ## Count model calls separately from visible replies
 
@@ -617,9 +617,9 @@ A one-line group relay paid for an opening before each answer. After the
 format check was extended, a reverse relay and a quoted follow-up still
 paid for the same previews. The opening model receives neither the quoted
 text nor upstream answers. Use the host schedule and quote metadata to
-decide when to skip it. The [group identity test](../../tests/group-identity.test.mjs)
+decide when to skip it. The [group identity test](../../tests/st/group-identity.test.mjs)
 checks call order, reasoning mode, replay and the preview controls with
-`node --test tests/group-identity.test.mjs`.
+`node --test tests/st/group-identity.test.mjs`.
 
 ## Check progress across different successful reads
 

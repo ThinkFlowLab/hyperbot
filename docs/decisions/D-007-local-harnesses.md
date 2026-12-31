@@ -78,10 +78,10 @@ and delivering the reply. Learning from private messages requires per-Bot opt-in
 
 ## Evidence
 
-See the [SDK tests](../../tests/local-harness.test.mjs),
-[profile isolation tests](../../tests/local-harness-isolation.test.mjs),
-[connector tests](../../tests/local-harness-connectors.test.mjs),
-[streaming tests](../../tests/local-harness-stream.test.mjs),
-[session and file tests](../../tests/local-harness-files.test.mjs),
-[memory isolation tests](../../tests/local-harness-memory.test.mjs) and
+See the [SDK tests](../../tests/st/local-harness.test.mjs),
+[profile isolation tests](../../tests/st/local-harness-isolation.test.mjs),
+[connector tests](../../tests/st/local-harness-connectors.test.mjs),
+[streaming tests](../../tests/st/local-harness-stream.test.mjs),
+[session and file tests](../../tests/st/local-harness-files.test.mjs),
+[memory isolation tests](../../tests/st/local-harness-memory.test.mjs) and
 [Chat journey](../../apps/chat/test/local-harness.test.mjs).

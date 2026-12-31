@@ -1,0 +1,279 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { HyperbotClient } from "../../packages/sdk/dist/index.js";
+import { answer, modelTurn, nativeProduct } from "../../apps/chat/test/advanced-product-native-fixture.mjs";
+
+test("native groups keep the addressed Bot identity and never summarize teammates as self", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client, address } = await nativeProduct(t, body => {
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    if (system.startsWith("Write a brief opening line")) return answer("");
+    if (JSON.stringify(body.messages).includes('"decision":"ignore|respond|intervene"')) {
+      return answer(JSON.stringify({ decision: "ignore", effort: "quick", reason: "fixture" }));
+    }
+    calls.push(body.messages);
+    if (system.includes("Respond with TEXT ONLY")) return answer("<summary>bot-b (me)</summary>");
+    const identity = system.match(/Your group identity: (\{[^\n]+\})/);
+    return answer(identity ? JSON.parse(identity[1]).name : "bot-b");
+  });
+  const a = await client.createBot("bot-a", "test bot");
+  const b = await client.createBot("bot-b", "bot-b");
+  const group = await client.createGroup("Two Bots");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+  async function ask(bot, input) {
+    const { runs: [run] } = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bot.id] }, randomUUID());
+    return (await client.waitForRun(run.id, undefined, t.signal)).output;
+  }
+  const service = await client.createServicePrincipal("Notes", (await client.currentUser()).id);
+  const feeder = await client.createApplication("Feed", ["groups"]);
+  await client.addGroupMember(group.id, "user", service.id);
+  const feed = new HyperbotClient(address, await client.issueAppCredential(feeder.id, service.id));
+  for (let n = 0; n < 11; n++) await feed.postGroupMessage(group.id, { input: "Note " + n }, randomUUID());
+  assert.equal(await ask(b, "Introduce yourself."), b.name);
+  assert.equal(await ask(a, "你是谁"), a.name);
+  const last = calls.at(-1);
+  assert(last.some(m => m.role === "system" && m.content.includes(a.id)));
+  assert(last.some(m => m.role === "user" && m.content.includes(b.id) && m.content.includes("bot-b")));
+  assert(!last.some(m => m.role === "assistant"));
+  for (const [index, text] of ["那就这么办", "please hold off", "nouveau sujet"].entries()) {
+    assert.equal(await ask(b, text), b.name);
+    const messages = calls.at(-1);
+    assert.equal(messages.at(-1).content, text);
+    assert.equal(messages.filter(m => m.role === "assistant").length, index + 1);
+    assert(messages.filter(m => m.role === "assistant").every(m => m.content === b.name));
+    assert(messages.some(m => m.role === "user" && m.content.includes(a.id) && m.content.includes(a.name)));
+    assert.doesNotMatch(JSON.stringify(messages), /The human agrees|accepts_offer/);
+  }
+  assert.doesNotMatch(JSON.stringify(calls), /history_summaries|Respond with TEXT ONLY/);
+});
+
+test("a group answer survives a host tool pause once, with the original speakers", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    if (JSON.stringify(body.messages).includes('"decision":"ignore|respond|intervene"')) {
+      return answer(JSON.stringify({ decision: "ignore", effort: "quick", reason: "fixture" }));
+    }
+    if (!body.tools?.length) return answer("");
+    const { call, results } = modelTurn(body);
+    calls.push(body.messages);
+    if (calls.length === 1) return answer("Shall I check the time for the launch?");
+    return results.length ? answer("Checked.") : call("clock", "get_utc_time", {});
+  });
+  const bot = await client.createBot("Guide", "Help.");
+  await client.setBotTool(bot.id, "get_utc_time", true);
+  const group = await client.createGroup("Launch");
+  await client.addGroupMember(group.id, "bot", bot.id);
+  for (const input of ["Plan a launch for Kestrel-17.", "Please do."]) {
+    const { runs: [run] } = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bot.id] }, randomUUID());
+    const result = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(result.state, "succeeded", result.error);
+  }
+  assert.equal(calls.length, 3);
+  assert(calls[2].some(m => m.role === "tool"));
+  for (const messages of calls.slice(1)) {
+    assert.equal(messages.filter(m => m.role === "user" && m.content.includes("Kestrel-17")).length, 1);
+    assert.equal(messages.filter(m => m.role === "assistant" && m.content === "Shall I check the time for the launch?").length, 1);
+    assert.equal(messages.filter(m => m.role === "user" && m.content === "Please do.").length, 1);
+  }
+});
+
+test("fallback compaction preserves teammate attribution without converting it to an assistant claim", async t => {
+  const { WorkerRuntime } = await import("../../packages/agent-core/dist/index.js");
+  const { serveFixture } = await import("../support/openai.mjs");
+  let messages;
+  const origin = await serveFixture(t, async (req, res) => {
+    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+    messages = body.messages;
+    res.end(JSON.stringify({ protocol: 1, runId: body.runId, processor: "FullCompactProcessor", output: "Summary" }));
+  });
+  const runtime = new WorkerRuntime(new URL(origin), "fixture");
+  await runtime.compactContext({ budget: 200, sources: [
+    { id: "1", kind: "group_message", value: { authorKind: "bot", authorName: "bot-b", text: "I am bot-b" } },
+  ] });
+  assert.deepEqual(messages, [{ role: "user", text: "[bot] bot-b: I am bot-b" }]);
+});
+
+test("host-assigned group replies skip redundant participation calls", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    if (system.startsWith("Choose the audience")) {
+      calls.push("audience");
+      return answer("invalid decision");
+    }
+    if (system.includes('"decision":"ignore|respond|intervene"')) {
+      calls.push("participation");
+      return answer(JSON.stringify({ decision: "ignore", effort: "quick", reason: "fixture" }));
+    }
+    calls.push("answer");
+    return answer("Ready.");
+  });
+  const a = await client.createBot("Atlas", "Help.");
+  const b = await client.createBot("Reviewer", "Help.");
+  const group = await client.createGroup("Routing");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+
+  async function ask(message, speakers) {
+    const key = randomUUID();
+    const { runs } = await client.postGroupMessage(group.id, message, key);
+    assert.deepEqual(runs.map(run => run.botId).sort(), speakers.map(bot => bot.id).sort());
+    for (const run of runs) {
+      const result = await client.waitForRun(run.id, undefined, t.signal);
+      assert.equal(result.output, "Ready.", result.error);
+    }
+    const replay = await client.postGroupMessage(group.id, message, key);
+    assert.deepEqual(replay.runs.map(run => run.id).sort(), runs.map(run => run.id).sort());
+    return calls.splice(0);
+  }
+
+  const addressed = await ask({ input: "@Atlas report" }, [a]);
+  const quote = (await client.listGroupMessages(group.id)).find(m => m.authorId === a.id);
+  const multiple = await ask({ input: "Review", mentionedBotIds: [a.id, b.id] }, [a, b]);
+  const quoted = await ask({ input: "Continue", replyToMessageId: quote.id }, [a]);
+  const open = await ask({ input: "What next?" }, [a]);
+  assert.deepEqual(await ask({ input: "Who should answer? No tools." }, [a]), ["audience", "answer"]);
+  assert.deepEqual({ addressed, multiple, quoted, open }, {
+    addressed: ["answer"], multiple: ["answer", "answer"], quoted: ["answer"], open: ["audience", "answer"],
+  });
+});
+
+test("Agent Core resolves natural assignments before any Bot publishes and never expands explicit SDK recipients", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    if (system.startsWith("Choose the audience")) {
+      const turn = JSON.parse(body.messages.findLast(m => m.role === "user").content);
+      calls.push(turn);
+      return answer(JSON.stringify({ intent: "three independent parts", participation: "collective",
+        audience: "SELECT", names: ["Atlas", "Editor", "Reviewer"], confidence: "high" }));
+    }
+    if (system.startsWith("Write a brief opening line")) return answer("");
+    return answer("Ready.");
+  });
+  const group = await client.createGroup("Routing");
+  const bots = [];
+  for (const name of ["Atlas", "Reviewer", "Editor"]) {
+    const bot = await client.createBot(name, "Reply in the group.");
+    await client.addGroupMember(group.id, "bot", bot.id);
+    bots.push(bot.id);
+  }
+  const input = "@Atlas inicia el informe. Editor lo adapta. Reviewer cierra con su valoración.";
+  const key = randomUUID();
+  const post = () => client.postGroupMessage(group.id, { input }, key);
+  const initial = await post();
+  assert.equal(initial.runs.length, 1);
+  const run = await client.waitForRun(initial.runs[0].id, undefined, t.signal);
+  assert.equal(run.state, "succeeded", run.error);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].directed, true);
+  let speakers = [];
+  for (let i = 0; i < 160 && speakers.length < 3; i++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    speakers = (await client.listGroupMessages(group.id)).filter(m => m.authorKind === "bot").map(m => m.authorId);
+  }
+  assert.deepEqual(speakers, [bots[0], bots[2], bots[1]]);
+  assert.equal((await post()).runs[0].id, run.id);
+  const explicit = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bots[0]] }, randomUUID());
+  await client.waitForRun(explicit.runs[0].id, undefined, t.signal);
+  assert.equal(calls.length, 1);
+});
+
+test("text-only room turns omit host tools and bind short upstream results to the current assignment", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const prompt = body.messages.findLast(m => m.role === "user").content;
+    const tools = (body.tools ?? []).map(t => t.function.name);
+    calls.push({ prompt, tools });
+    return answer(calls.length === 1 ? "Previous draft" : "Value ZR47");
+  });
+  const a = await client.createBot("Atlas", "Write.");
+  const b = await client.createBot("Reviewer", "Check.");
+  const group = await client.createGroup("Two stages");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+  const post = async message => {
+    const { runs } = await client.postGroupMessage(group.id, message, randomUUID());
+    for (const r of runs) assert.equal((await client.waitForRun(r.id, undefined, t.signal)).state, "succeeded");
+  };
+  await post({ input: "Discuss the example “No tools.”", mentionedBotIds: [a.id] });
+  await post({ input: "Write then check. No tools.", mentionedBotIds: [a.id, b.id], replyMode: "sequential" });
+  await post({ input: "Continue", mentionedBotIds: [a.id] });
+  assert.equal(calls.length, 4);
+  assert(calls[0].tools.includes("delegate"));
+  assert(calls[3].tools.includes("delegate"));
+  for (const call of calls.slice(1, 3)) {
+    assert(!call.tools.includes("delegate"));
+    assert(call.tools.length < calls[0].tools.length);
+  }
+  assert(!calls[1].prompt.includes("Previous draft"));
+  assert(calls[2].prompt.includes('[["Atlas","Value ZR47"]]'));
+  assert(!calls[2].prompt.includes("Previous draft"));
+});
+
+test("a persisted public relay uses one model call per speaker", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const prompt = body.messages.at(-1).content;
+    calls.push(prompt);
+    if (!body.stream) return answer("");
+    return answer(prompt.includes("Total 533") ? "Verified 533" : "Total 533，@Reviewer 接棒");
+  }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" } });
+  const a = await client.createBot("Atlas", "Write.");
+  const b = await client.createBot("Reviewer", "Check.");
+  const group = await client.createGroup("Relay");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+  const { runs: [first] } = await client.postGroupMessage(group.id, {
+    input: "@Atlas 接力，每人只发一行。点名 Reviewer 接棒。不用工具，不访问文件。",
+  }, randomUUID());
+  await client.waitForRun(first.id, undefined, t.signal);
+  const invited = (await client.groupChat(group.id)).runs.find(r => r.invitationMessageId);
+  assert.equal(invited?.run.botId, b.id);
+  const result = await client.waitForRun(invited.run.id, undefined, t.signal);
+  assert.equal(result.output, "Verified 533");
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /Total 533/);
+});
+
+test("ordered group replies and quote follow-ups use the answer calls without extra openings", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const opening = body.messages.some(m => m.role === "system" && m.content.startsWith("Write a brief opening line"));
+    calls.push(opening ? "opening" : body.thinking?.type);
+    return answer(opening ? "Checking the assignment." : "Code AB37");
+  }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" } });
+  const group = await client.createGroup("Reverse");
+  const bots = [];
+  for (const name of ["Atlas", "Reviewer", "Editor"]) {
+    const bot = await client.createBot(name, "Check the code.");
+    await client.addGroupMember(group.id, "bot", bot.id);
+    bots.push(bot.id);
+  }
+  async function ask(input, options, expected) {
+    const key = randomUUID();
+    const post = () => client.postGroupMessage(group.id, { input, ...options }, key);
+    const { runs } = await post();
+    for (const run of runs) {
+      const result = await client.waitForRun(run.id, undefined, t.signal);
+      assert.equal(result.output, "Code AB37", result.error);
+    }
+    const ids = runs.map(r => r.id);
+    assert.deepEqual((await post()).runs.map(r => r.id), ids);
+    const replies = (await client.listGroupMessages(group.id)).filter(m => ids.includes(m.runId));
+    assert.deepEqual(replies.map(m => m.authorId), expected);
+    return replies;
+  }
+
+  const reverse = [...bots].reverse();
+  const replies = await ask("反向接力，逐个核对口令。", { mentionedBotIds: reverse, replyMode: "sequential" }, reverse);
+  const relayCalls = calls.splice(0);
+  await ask("What was the code?", { replyToMessageId: replies[1].id }, [bots[1]]);
+  const quoteCalls = calls.splice(0);
+  await ask("Review the release plan and explain the risks.", { mentionedBotIds: [bots[0]] }, [bots[0]]);
+  const standalone = calls.splice(0);
+  const file = await client.uploadArtifact("plan.txt", new Blob(["Code AB37"]), randomUUID(), group.id);
+  await ask("Compare the quote and file.", { replyToMessageId: replies[1].id, artifactIds: [file.id] }, [bots[1]]);
+  assert.deepEqual({ relayCalls, quoteCalls, standalone, attachment: calls }, {
+    relayCalls: ["enabled", "enabled", "enabled"], quoteCalls: ["enabled"],
+    standalone: ["opening", "enabled"], attachment: ["opening", "enabled"],
+  });
+});
