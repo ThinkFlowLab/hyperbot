@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   execution:
-    name: L4 · ${{ matrix.track }}
+    name: L5 · ${{ matrix.track }}
     strategy:
       fail-fast: false
       matrix:

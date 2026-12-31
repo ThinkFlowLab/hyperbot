@@ -279,12 +279,14 @@ headless Node suite records `worker-readers.test.py` in JUnit.
 
 | Level | Trigger | Required checks |
 | --- | --- | --- |
-| L1 | PR or main push | Frozen install, TypeScript builds, Python and JavaScript syntax, SDK reference and documentation |
-| L2 | L1 passes | Run `python tests/support/redlines.py` after building. Each named access, memory, approval, replay and migration case must pass exactly once. |
-| L3 | L2 passes | Headless, Docker sandbox, reference apps and Linux desktops run in parallel. The merge check requires every job in L1–L3. |
-| L4 | Daily at 02:00 China Standard Time (18:00 UTC) | Trusted integration and official GAIA on main. The GAIA first pass must reach 137/165 and meet the cost and evidence requirements. |
+| L0 | PR, merge queue or main push | Frozen install, TypeScript builds, Python and JavaScript syntax, SDK reference, documentation and test catalog governance |
+| L1 | L0 passes | Run `python tests/support/redlines.py` after building. Each named access, memory, approval, replay and migration case must pass exactly once. |
+| L2 | L1 passes on merge queue, main push or `full-ci` PR | Headless Node unit and system tests, bundle and minimal install checks, and V8 coverage. |
+| L3 | L1 passes on merge queue, main push or `full-ci` PR | Docker sandbox, reference apps and Linux desktops run in parallel with L2. The merge queue requires every job in L0–L3. |
+| L4 | Daily at 02:00 China Standard Time (18:00 UTC) | Trusted integration on main (live DeepSeek, Composio, group briefing, advanced Chromium E2E and desktop basics). |
+| L5 | Daily / release on main | Official GAIA 2023 validation (137/165 floor), execution and repository benchmarks, and packaged release verification. |
 
-After the frozen pnpm install, each L3 job runs
+After the frozen pnpm install, each L2/L3 job runs
 `python tests/support/prepare-ci.py`. TypeScript compilation and Worker
 installation run concurrently on the same runner. The desktop job passes
 `--office` to include the document fixtures. Both commands must finish
@@ -388,7 +390,7 @@ See [the setup preflight](../tests/live/check-group-setup.mjs) and [workflow env
 Mondays at 09:00 Asia/Shanghai and supports manual runs from main. It checks
 the latest stable GitHub Release and a non-yanked PyPI wheel for Python 3.12.
 The draft PR updates both Python pins. A previous PR for the version, including
-a closed one, prevents duplicates. Review L1–L3 and the GAIA settings fingerprint
+a closed one, prevents duplicates. Review L0–L3 and the GAIA settings fingerprint
 before merging. Run `python tests/support/agent-core-release.test.py` offline.
 
 Enable **Allow GitHub Actions to create and approve pull requests** in Actions
@@ -415,7 +417,7 @@ Each L4 completion wakes the [release workflow](../.github/workflows/release.yml
 Only successful scheduled runs for the same main SHA qualify. A missing
 peer leaves publication waiting for its completion. Different SHAs block
 publication. The release job checks out that SHA even if main advances.
-It needs matching L1–L3 evidence or a fresh CI on the same revision.
+It needs matching L0–L3 evidence or a fresh CI on the same revision.
 
 The package job tests the daily build against the previous SDK. The
 publisher reproduces the tested commit, pushes only its version tag and
