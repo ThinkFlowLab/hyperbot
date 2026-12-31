@@ -228,24 +228,29 @@ test("v87 upgrades reuse the origin index for scoped message run lookups", (t) =
   const sent = Array.from({ length: 4 }, (_, i) => store.enqueue(bot.id, conversation.id, `msg ${i}`, randomUUID()).run);
   store.enqueue(bot.id, other.id, "elsewhere", randomUUID());
   store.enqueue(bot.id, null, "direct", randomUUID());
+  store.db.run(`UPDATE runs SET state = 'succeeded', output = 'answer', output_preview = 'preview',
+    output_revision = 3, execution_attempt = 2, trigger_source = 'webhook', trigger_name = 'hook' WHERE id = ?`, sent[1].id);
+  store.db.run("UPDATE runs SET state = 'failed', error = 'test failure' WHERE id = ?", sent[2].id);
   const page = store.conversationChatPage(conversation.id);
   assert.equal(page.runs.length, 4);
   assert.deepEqual(new Set(page.runs.map(({ run }) => run.id)), new Set(sent.map(run => run.id)));
   const messageIds = page.messages.map(m => m.id);
   for (const { sourceMessageId, run } of page.runs) {
+    assert.deepEqual(run, { ...store.getRun(run.id) });
     assert.ok(messageIds.includes(sourceMessageId));
     assert.equal(store.db.prepare("SELECT origin_message_id AS id FROM runs WHERE id = ?").get(run.id).id, sourceMessageId);
   }
   // Duplicate message ids must not duplicate linked runs.
   const ids = page.runs.map(({ run }) => run.id);
-  const queries = t.mock.method(store.db, "all").mock;
+  const queries = t.mock.method(store.db, "tuples").mock;
   const duplicated = store.messageRuns(conversation.id, [...messageIds, ...messageIds]);
   assert.deepEqual(duplicated.map(({ run }) => run.id), ids);
   assert.deepEqual(store.messageRuns(conversation.id, []), []);
 
   assert.deepEqual(store.messageRuns(other.id, messageIds), []);
-  const [sql, ...args] = queries.calls[0].arguments;
-  const plan = store.db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map(row => row.detail).join("\n");
+  const [sql] = queries.calls[0].arguments;
+  const plan = store.db.prepare("EXPLAIN QUERY PLAN " + sql).all(JSON.stringify(messageIds), conversation.id)
+    .map(row => row.detail).join("\n");
   assert.match(plan, /SEARCH runs USING INDEX runs_by_origin_message/, plan);
   const groupPlan = store.db.prepare("EXPLAIN QUERY PLAN SELECT id FROM runs WHERE group_id = ?").get("group");
   assert.match(groupPlan.detail, /SEARCH runs USING INDEX runs_by_group/);

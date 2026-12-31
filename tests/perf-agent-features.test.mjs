@@ -99,6 +99,53 @@ test("ToolRegistry.valid reuses shared Ajv safely including schemas with $id", (
   assert.equal(registry.valid(o3, { count: 3 }), false);
 });
 
+test("shared scoped validators keep each provider and original binding", async () => {
+  const providers = ["a", "b"].map((name) => ({
+    definitions: ({ runId }) => [{
+      binding: name + runId,
+      definition: { name, version: "1", description: name, effect: "read", parameters: {
+        type: "object", properties: { q: { type: "string" } }, required: ["q"],
+      } },
+    }],
+    execute: async ({ binding }) => ({ content: name + ":" + binding }),
+  }));
+  const registry = new ToolRegistry([], providers, new Map(providers.map((p, i) => [p, "provider" + i])));
+  const context = { signal: new AbortController().signal };
+  for (let i = 0; i < 300; i++) {
+    const offers = registry.available({ runId: String(i) }, new Set());
+    for (const [j, name] of ["a", "b"].entries()) {
+      assert.equal(registry.valid(offers[j], { q: i }), false);
+      assert.deepEqual(await registry.execute(offers[j], { q: "ok" }, context), { content: name + ":" + name + i });
+    }
+  }
+  assert.equal(registry.scopedValidators.size, 1);
+});
+
+test("scoped compiler rotation bounds misses and failures while preserving local references", () => {
+  const id = "https://example.test/local";
+  const definition = { name: "local", version: "1", description: "Local", effect: "read",
+    parameters: { $id: id, type: "object", properties: { q: { type: "integer" } }, required: ["q"] } };
+  const registry = new ToolRegistry([{ definitions: () => [definition] }]);
+  const check = (parameters, q) => registry.valid({ kind: "scoped", definition: { ...definition, parameters } }, { q });
+  const ref = { type: "object", allOf: [{ $ref: id }] };
+  assert.equal(check(ref, 1), true);
+  const first = registry.scopedCompiler;
+  const schema = { type: "object", properties: { q: { const: 0 } } };
+  for (let i = 0; i < 520; i++) {
+    schema.properties.q.const = i;
+    assert.equal(check(schema, i), true);
+    assert.equal(check(schema, i - 1), false);
+  }
+  assert.notEqual(registry.scopedCompiler, first);
+  assert.equal(registry.scopedValidators.size, 256);
+  assert.equal(check(ref, "bad"), false);
+  const current = registry.scopedCompiler;
+  for (let i = 0; i < 257; i++) assert.throws(() => check({ type: "invalid" }, i), /schema is invalid/);
+  assert.notEqual(registry.scopedCompiler, current);
+  assert.equal(check({ ...ref, title: "after rotation" }, 1), true);
+  assert.equal(registry.valid({ kind: "local", definition }, { q: 1 }), true);
+});
+
 test("hasMemories and recallCandidates respect audience, visibility, expiry, and fact state", () => {
   const store = new Store(":memory:");
   try {
