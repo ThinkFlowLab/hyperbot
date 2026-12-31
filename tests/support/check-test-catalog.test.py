@@ -1,9 +1,11 @@
-"""Unit tests for tests/support/check-test-catalog.py including negative cases."""
+"""Unit tests for tests/support/check-test-catalog.py including negative and dual-path cases."""
 
 import copy
 import importlib.util
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -71,6 +73,109 @@ class TestCatalogValidation(unittest.TestCase):
             (troot / "tests").mkdir()
             (troot / "tests/new-case.test.mjs").write_text("import test from 'node:test';\n", encoding="utf-8")
             self.assertEqual(MOD.discover_test_files(troot), {"tests/new-case.test.mjs"})
+
+    def test_discover_detects_new_taxonomy_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            expected = {
+                "tests/legacy.test.mjs",
+                "tests/unit/pure.test.mjs",
+                "tests/st/system.test.mjs",
+                "tests/e2e/server/api.test.mjs",
+                "tests/performance/old-perf.test.mjs",
+                "tests/dfx/recovery-extra.test.mjs",
+                "tests/dfx/performance/headless.test.mjs",
+            }
+            for rel in expected:
+                path = troot / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("import test from 'node:test';\n", encoding="utf-8")
+            self.assertEqual(MOD.discover_test_files(troot), expected)
+
+    def test_expected_lanes_supports_new_taxonomy_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            for rel in (
+                ".github/workflows/ci.yml",
+                ".github/workflows/desktops.yml",
+                ".github/workflows/reference-e2e.yml",
+                ".github/workflows/deepseek.yml",
+                ".github/workflows/live-group.yml",
+                ".github/workflows/gaia-nightly.yml",
+                ".github/workflows/execution-nightly.yml",
+                ".github/workflows/dashboard.yml",
+                ".github/workflows/release.yml",
+                ".github/actions/composio-read-acceptance/action.yml",
+                ".github/actions/advanced-e2e/action.yml",
+                "tests/support/redlines.py",
+                "tests/support/run-python-tests.py",
+            ):
+                dst = troot / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, dst)
+
+            moved = {
+                "tests/unit/pure.test.mjs": {"L2-base"},
+                "tests/st/access.test.mjs": {"L1-redlines", "L2-base"},
+                "tests/st/sandbox.test.mjs": {"L2-base", "L3-sandbox"},
+                "tests/st/gaia-capability-system.test.mjs": {"L2-base", "L3-sandbox"},
+                "tests/st/handoff.test.mjs": {"L2-base", "L4-advanced-e2e"},
+                "tests/e2e/server/custom.test.mjs": {"L2-base"},
+                "tests/dfx/performance/headless.test.mjs": {"L3-sandbox"},
+            }
+            for rel in moved:
+                path = troot / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                body = "import test from 'node:test';\n"
+                if rel == "tests/st/gaia-capability-system.test.mjs":
+                    body += "// tests/support/worker-readers.test.py\n"
+                path.write_text(body, encoding="utf-8")
+
+            discovered = MOD.discover_test_files(troot)
+            redlines = MOD.load_redline_suites(troot)
+            self.assertIn("tests/st/access.test.mjs", redlines)
+            expected_lanes, wf_errors = MOD.expected_lanes_for_repo(troot, discovered, redlines)
+            self.assertEqual(wf_errors, [])
+            for rel, want in moved.items():
+                self.assertEqual(expected_lanes[rel], want, f"lane mismatch for {rel}")
+
+    def test_run_node_tests_helper_supports_old_and_new_paths(self):
+        base_out = subprocess.check_output(
+            ["node", str(ROOT / "tests/support/run-node-tests.mjs"), "--list", "base"],
+            cwd=ROOT, text=True,
+        ).strip().splitlines()
+        self.assertIn("tests/access.test.mjs", base_out)
+        perf_out = subprocess.check_output(
+            ["node", str(ROOT / "tests/support/run-node-tests.mjs"), "--list", "performance"],
+            cwd=ROOT, text=True,
+        ).strip().splitlines()
+        self.assertIn("tests/performance/headless.test.mjs", perf_out)
+        resolved = subprocess.check_output(
+            ["node", str(ROOT / "tests/support/run-node-tests.mjs"), "--resolve", "sandbox.test.mjs"],
+            cwd=ROOT, text=True,
+        ).strip()
+        self.assertEqual(resolved, "tests/sandbox.test.mjs")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            for rel in (
+                "tests/unit/a.test.mjs",
+                "tests/st/sandbox.test.mjs",
+                "tests/e2e/server/c.test.mjs",
+                "tests/dfx/performance/headless.test.mjs",
+            ):
+                p = troot / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("", encoding="utf-8")
+            script = (
+                f"import {{ listGroup, resolveSuite }} from {(ROOT / 'tests/support/run-node-tests.mjs').as_uri()!r};"
+                f"const r = {str(troot)!r};"
+                "console.log(JSON.stringify({ base: listGroup('base', r), perf: listGroup('performance', r), sb: resolveSuite('sandbox.test.mjs', r) }));"
+            )
+            out = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", script], text=True))
+            self.assertEqual(out["base"], ["tests/e2e/server/c.test.mjs", "tests/st/sandbox.test.mjs", "tests/unit/a.test.mjs"])
+            self.assertEqual(out["perf"], ["tests/dfx/performance/headless.test.mjs"])
+            self.assertEqual(out["sb"], "tests/st/sandbox.test.mjs")
 
 
 if __name__ == "__main__":

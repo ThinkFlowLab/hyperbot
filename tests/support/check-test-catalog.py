@@ -4,7 +4,6 @@ import ast
 from fnmatch import fnmatch
 import json
 from pathlib import Path
-import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -12,6 +11,18 @@ CATALOG_PATH = Path("tests/support/test-catalog.json")
 VALID_TYPES = {"UT", "ST", "E2E-server", "E2E-client", "DFX"}
 PYTHON_RUNNER = "tests/support/run-python-tests.py"
 PYTHON_RUNNER_COMMAND = "python tests/support/run-python-tests.py"
+NODE_BASE_SELECTOR = "tests/support/run-node-tests.mjs --list base"
+BASE_NODE_DIRS = ("tests", "tests/unit", "tests/st", "tests/e2e/server")
+PERFORMANCE_NODE_DIRS = ("tests/performance", "tests/dfx/performance", "tests/dfx")
+
+
+def resolve_node_suite(root: Path, filename: str, dirs: tuple[str, ...] = BASE_NODE_DIRS) -> str:
+    """Resolve a Node test file name across legacy flat and new taxonomy directories."""
+    for directory in dirs:
+        candidate = root / directory / filename
+        if candidate.is_file():
+            return f"{directory}/{filename}"
+    return f"tests/{filename}"
 
 
 def load_python_runner_exclusions(runner: Path) -> set[str]:
@@ -40,8 +51,13 @@ def discover_test_files(root: Path) -> set[str]:
     found: set[str] = set()
     for pattern in (
         "tests/*.test.mjs",
+        "tests/unit/*.test.mjs",
+        "tests/st/*.test.mjs",
+        "tests/e2e/server/*.test.mjs",
         "tests/release/*.test.mjs",
         "tests/performance/*.test.mjs",
+        "tests/dfx/*.test.mjs",
+        "tests/dfx/**/*.test.mjs",
         "tests/support/*.test.py",
         "apps/chat/test/*.test.mjs",
         "apps/chat/test/*.e2e.mjs",
@@ -64,7 +80,7 @@ def load_redline_suites(root: Path) -> set[str]:
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id == "CASES":
                     cases = ast.literal_eval(node.value)
-                    return {f"tests/{suite}.test.mjs" for suite in cases}
+                    return {resolve_node_suite(root, f"{suite}.test.mjs") for suite in cases}
     raise ValueError("CASES dictionary not found in tests/support/redlines.py")
 
 
@@ -94,7 +110,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
     dashboard = read_wf(".github/workflows/dashboard.yml")
     release = read_wf(".github/workflows/release.yml")
 
-    gaia_sys_path = root / "tests/gaia-capability-system.test.mjs"
+    gaia_sys_path = root / resolve_node_suite(root, "gaia-capability-system.test.mjs")
     gaia_sys = gaia_sys_path.read_text(encoding="utf-8") if gaia_sys_path.is_file() else ""
 
     # Read explicit skips from the unified Python runner's EXCLUDED_SUITES declaration
@@ -112,11 +128,12 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
     if "for suite in tests/support/*.test.py" in ci:
         errors.append("ci.yml still contains the legacy Python suite shell loop")
 
+    base_selector = NODE_BASE_SELECTOR if NODE_BASE_SELECTOR in ci else "tests/*.test.mjs"
     lane_rules: dict[str, list[tuple[str, str, set[str]]]] = {
         "L0-static": [(ci, "tests/support/release-docs.test.py", set())],
         "L1-redlines": [(ci, "tests/support/redlines.py", set())],
         "L2-base": [
-            (ci, "tests/*.test.mjs", set()),
+            (ci, base_selector, set()),
             (ci, "tests/release/package-bundle.test.mjs", set()),
             (ci, "tests/release/minimal-install.test.mjs", set()),
             (gaia_sys, "tests/support/worker-readers.test.py", set()),
@@ -138,11 +155,11 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
         ],
         "L3-sandbox": [
             (ci, "pnpm test:performance", set()),
-            (ci, "tests/sandbox.test.mjs", set()),
-            (ci, "tests/gaia-capability-system.test.mjs", set()),
+            (ci, "sandbox.test.mjs", set()),
+            (ci, "gaia-capability-system.test.mjs", set()),
             (ci, PYTHON_RUNNER, py_skip),
-            (ci, "tests/persistent-agent.test.mjs", set()),
-            (ci, "tests/python-goals.test.mjs", set()),
+            (ci, "persistent-agent.test.mjs", set()),
+            (ci, "python-goals.test.mjs", set()),
             (ci, "tests/live/history-prefix.test.mjs", set()),
             (ci, "tests/live/prefix-pressure.test.mjs", set()),
         ],
@@ -161,9 +178,9 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
             (adv_act, "apps/chat/test/advanced-runtime.e2e.mjs", set()),
             (adv_act, "apps/chat/test/advanced-native.e2e.mjs", set()),
             (adv_act, "apps/chat/test/advanced-product-*.e2e.mjs", set()),
-            (adv_act, "tests/handoff.test.mjs", set()),
-            (adv_act, "tests/bot-profiles.test.mjs", set()),
-            (adv_act, "tests/server-extension.test.mjs", set()),
+            (adv_act, "handoff.test.mjs", set()),
+            (adv_act, "bot-profiles.test.mjs", set()),
+            (adv_act, "server-extension.test.mjs", set()),
         ],
         "L5-gaia-nightly": [(gaia_nightly, "apps/chat/test/gaia-official.browser.mjs", set())],
         "L5-execution-nightly": [
@@ -190,9 +207,22 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
                     if p in expected:
                         expected[p].add(lane)
                 continue
-            glob_pat = "tests/performance/*.test.mjs" if selector == "pnpm test:performance" else selector
-            if selector == PYTHON_RUNNER:
-                glob_pat = "tests/support/*.test.py"
+            if selector in (NODE_BASE_SELECTOR, "tests/*.test.mjs"):
+                for p in discovered:
+                    if Path(p).parent.as_posix() in BASE_NODE_DIRS and fnmatch(Path(p).name, "*.test.mjs"):
+                        expected[p].add(lane)
+                continue
+            if selector == "pnpm test:performance":
+                for p in discovered:
+                    if Path(p).parent.as_posix() in PERFORMANCE_NODE_DIRS and fnmatch(Path(p).name, "*.test.mjs"):
+                        expected[p].add(lane)
+                continue
+            if "/" not in selector and selector.endswith(".test.mjs"):
+                resolved = resolve_node_suite(root, selector)
+                if resolved in expected:
+                    expected[resolved].add(lane)
+                continue
+            glob_pat = "tests/support/*.test.py" if selector == PYTHON_RUNNER else selector
             for p in discovered:
                 if Path(p).parent.as_posix() == Path(glob_pat).parent.as_posix() and fnmatch(Path(p).name, Path(glob_pat).name) and Path(p).name not in excludes:
                     expected[p].add(lane)

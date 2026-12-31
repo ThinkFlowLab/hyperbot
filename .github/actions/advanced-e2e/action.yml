@@ -37,7 +37,7 @@ runs:
         started=$(date +%s%3N)
         trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > advanced-sdk-e2e-timing.json' EXIT
         extra=()
-        if [ "$INCLUDE_BASE" = true ]; then extra=(tests/handoff.test.mjs tests/bot-profiles.test.mjs); fi
+        if [ "$INCLUDE_BASE" = true ]; then mapfile -t extra < <(node tests/support/run-node-tests.mjs --resolve handoff.test.mjs bot-profiles.test.mjs); fi
         node --test --test-reporter=spec --test-reporter-destination=stdout \
           --test-reporter=junit --test-reporter-destination=advanced-sdk-e2e-results.xml \
           apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-runtime.e2e.mjs \
@@ -53,7 +53,7 @@ runs:
         started=$(date +%s%3N)
         trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > advanced-product-e2e-timing.json' EXIT
         extra=()
-        if [ "$INCLUDE_BASE" = true ]; then extra=(tests/server-extension.test.mjs); fi
+        if [ "$INCLUDE_BASE" = true ]; then mapfile -t extra < <(node tests/support/run-node-tests.mjs --resolve server-extension.test.mjs); fi
         node --test --test-concurrency=3 --test-name-pattern='^HX-' --test-reporter=spec --test-reporter-destination=stdout \
           --test-reporter=junit --test-reporter-destination=advanced-product-e2e-results.xml \
           apps/chat/test/advanced-product-*.e2e.mjs "${extra[@]}"

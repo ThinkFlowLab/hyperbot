@@ -10,6 +10,17 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 
+ROOT = Path(__file__).resolve().parents[2]
+SUITE_DIRS = ("tests", "tests/unit", "tests/st", "tests/e2e/server")
+
+
+def resolve_suite(suite: str, root: Path = ROOT) -> str:
+    matches = [f"{directory}/{suite}.test.mjs" for directory in SUITE_DIRS if (root / directory / f"{suite}.test.mjs").is_file()]
+    if len(matches) != 1:
+        raise ValueError(f"Recovery matrix requires exactly one suite file for {suite!r} in {SUITE_DIRS} (found {matches})")
+    return matches[0]
+
+
 CASES = {
     "disconnect": [
         ("event-updates", "SDK wait resumes from the last delivered event after a transient disconnect"),
@@ -42,7 +53,7 @@ def observe(report):
 def run_round():
     checks = [check for group in CASES.values() for check in group]
     names = "|".join(re.escape(name) for _, name in checks)
-    files = sorted({f"tests/{file}.test.mjs" for file, _ in checks})
+    files = sorted({resolve_suite(file) for file, _ in checks})
     with TemporaryDirectory() as folder:
         report = Path(folder) / "recovery.xml"
         result = subprocess.run([
