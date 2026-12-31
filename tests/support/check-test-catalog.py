@@ -10,6 +10,23 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG_PATH = Path("tests/support/test-catalog.json")
 VALID_TYPES = {"UT", "ST", "E2E-server", "E2E-client", "DFX"}
+PYTHON_RUNNER = "tests/support/run-python-tests.py"
+PYTHON_RUNNER_COMMAND = "python tests/support/run-python-tests.py"
+
+
+def load_python_runner_exclusions(runner: Path) -> set[str]:
+    """Return the suite file names declared in the runner's EXCLUDED_SUITES dict."""
+    tree = ast.parse(runner.read_text(encoding="utf-8"))
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        if any(isinstance(tg, ast.Name) and tg.id == "EXCLUDED_SUITES" for tg in targets) and node.value is not None:
+            declared = ast.literal_eval(node.value)
+            if not isinstance(declared, dict) or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in declared.items()):
+                raise ValueError(f"{PYTHON_RUNNER} EXCLUDED_SUITES must map suite file names to non-empty reasons")
+            return set(declared)
+    raise ValueError(f"EXCLUDED_SUITES not found in {PYTHON_RUNNER}")
+
+
 GAIA_SUITE_LANES = {
     "headless": "L3-base",
     "chat": "L3-reference",
@@ -80,11 +97,20 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
     gaia_sys_path = root / "tests/gaia-capability-system.test.mjs"
     gaia_sys = gaia_sys_path.read_text(encoding="utf-8") if gaia_sys_path.is_file() else ""
 
-    # Parse explicit skips from ci.yml Python boundary loop
+    # Read explicit skips from the unified Python runner's EXCLUDED_SUITES declaration
     py_skip: set[str] = set()
-    m = re.search(r"for suite in tests/support/\*\.test\.py; do.*?case.*?in.*?([^\n#]+)\)\s*continue", ci, re.S)
-    if m:
-        py_skip = {part.strip().lstrip("*/") for part in m.group(1).split("|") if part.strip()}
+    runner = root / PYTHON_RUNNER
+    if not runner.is_file():
+        errors.append(f"Missing Python test runner: {PYTHON_RUNNER}")
+    else:
+        try:
+            py_skip = load_python_runner_exclusions(runner)
+        except ValueError as exc:
+            errors.append(str(exc))
+    if PYTHON_RUNNER_COMMAND not in ci:
+        errors.append(f"ci.yml does not run {PYTHON_RUNNER_COMMAND!r}")
+    if "for suite in tests/support/*.test.py" in ci:
+        errors.append("ci.yml still contains the legacy Python suite shell loop")
 
     lane_rules: dict[str, list[tuple[str, str, set[str]]]] = {
         "L1-static": [(ci, "tests/support/release-docs.test.py", set())],
@@ -114,7 +140,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
             (ci, "pnpm test:performance", set()),
             (ci, "tests/sandbox.test.mjs", set()),
             (ci, "tests/gaia-capability-system.test.mjs", set()),
-            (ci, "tests/support/*.test.py", py_skip),
+            (ci, PYTHON_RUNNER, py_skip),
             (ci, "tests/persistent-agent.test.mjs", set()),
             (ci, "tests/python-goals.test.mjs", set()),
             (ci, "tests/live/history-prefix.test.mjs", set()),
@@ -165,6 +191,8 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
                         expected[p].add(lane)
                 continue
             glob_pat = "tests/performance/*.test.mjs" if selector == "pnpm test:performance" else selector
+            if selector == PYTHON_RUNNER:
+                glob_pat = "tests/support/*.test.py"
             for p in discovered:
                 if Path(p).parent.as_posix() == Path(glob_pat).parent.as_posix() and fnmatch(Path(p).name, Path(glob_pat).name) and Path(p).name not in excludes:
                     expected[p].add(lane)

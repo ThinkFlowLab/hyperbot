@@ -211,16 +211,8 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           python -m pip install ./packages/python-sdk
-          failed=0
-          for suite in tests/support/*.test.py; do
-            case "$suite" in
-              # Dashboard needs its patched upstream. Node covers readers and L1 checks release docs.
-              */gaia-bench.test.py|*/worker-readers.test.py|*/release-docs.test.py) continue ;;
-            esac
-            echo "Running $suite"
-            python "$suite" || failed=1
-          done
-          exit "$failed"
+          # The runner discovers tests/support/*.test.py and skips the suites declared in its EXCLUDED_SUITES.
+          python tests/support/run-python-tests.py
       - name: Resume paused runs across Agent Core upgrades
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
