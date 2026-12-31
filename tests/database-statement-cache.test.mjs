@@ -119,3 +119,49 @@ test("early-exit memory iteration leaves later queries and nested iteration usab
   const stored = memories.listMemories(bot.id)[0];
   assert.deepEqual(stored.createdFrom.evidenceIds, ["m1", "m2"]);
 });
+
+test("compact rows and keyed rows share a bounded cache without changing each other's result shape", () => {
+  const db = new Sqlite(":memory:");
+  try {
+    const sql = "SELECT ? AS id, 'ok' AS text";
+    const keyed = db.cached(sql);
+    const compact = db.tuples(sql);
+    assert.notEqual(compact, keyed);
+    assert.deepEqual(compact.get(1), [1, "ok"]);
+    assert.equal(keyed.get(2).id, 2);
+    assert.equal(db.tuples(sql), compact);
+    assert.equal(db.cached(sql), keyed);
+    for (let i = 0; i < 600; i++) db.tuples("SELECT " + i);
+    assert.equal(db.statements.size, 512);
+    assert.deepEqual(db.tuples(sql).all(3), [[3, "ok"]]);
+    assert.equal(db.get(sql, 4).text, "ok");
+  } finally { db.close(); }
+});
+
+test("chat pages seek to a scoped cursor and agree with the message event stream", () => {
+  const store = new Store(":memory:");
+  try {
+    const owner = "local-owner";
+    const bot = store.createBot("Archive", "Help.");
+    const chat = store.createConversation(bot.id, owner).id;
+    const other = store.createConversation(bot.id, owner).id;
+    const messages = store.conversations;
+    const post = (conversationId, i) => messages.insert({
+      conversationId, text: "Message " + i, authorKind: "user", authorId: owner, authorName: "Owner",
+    });
+    const foreign = post(other, "foreign");
+    const all = Array.from({ length: 121 }, (_, i) => post(chat, i));
+    const newest = messages.page(chat);
+    const middle = messages.page(chat, newest.before);
+    const first = messages.page(chat, middle.before);
+    assert.equal(first.before, null);
+    assert.equal(first.eventCursor, newest.eventCursor);
+    assert.deepEqual([...first.messages, ...middle.messages, ...newest.messages], all);
+    assert.equal(messages.page(chat, foreign.id), undefined);
+    assert.deepEqual(messages.eventsAfter(chat, 0).map(event => event.message), all.slice(0, 100));
+    assert.ok(!Object.hasOwn(first.messages[0], "sequence"));
+    const sql = [...store.db.statements.values()].find(stmt => stmt.sourceSQL.includes("sequence < ? ORDER BY sequence DESC LIMIT 61")).sourceSQL;
+    const plan = store.db.prepare("EXPLAIN QUERY PLAN " + sql).all(chat, 20);
+    assert.ok(plan.some(row => row.detail.includes("messages_by_conversation") && row.detail.includes("sequence<?")));
+  } finally { store.close(); }
+});

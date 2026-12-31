@@ -357,3 +357,47 @@ test("same-room group history search reaches beyond 32 messages with speaker att
   assert.deepEqual((await callRead({ id: earlyBot.id })).turns, []);
   assert.deepEqual((await callSearch({ query: "zebra" })).turns, []);
 });
+
+test("long private and group previews preserve UTF-16 clipping and details page by code point", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const owner = localAdmin.userId;
+  const bot = store.createBot("Archive", "Help.");
+  const older = store.createConversation(bot.id, owner);
+  const current = store.createConversation(bot.id, owner);
+  const group = store.groups.create("Archive", owner);
+  store.groups.addMember(group.id, "bot", bot.id);
+  const input = "👋界".repeat(2000) + " needle " + "👩‍🔧".repeat(900);
+  const output = "a".repeat(3999) + "🚀" + "b".repeat(4000);
+  const prior = store.enqueue(bot.id, older.id, input, randomUUID()).run;
+  const lease = store.claim();
+  store.finish(prior.id, "succeeded", output, null);
+  store.releaseRunLease(lease);
+  const active = store.enqueue(bot.id, current.id, "Recall", randomUUID()).run;
+  store.claim();
+  const post = store.conversations.insert({ conversationId: group.id, authorKind: "user", authorId: owner, authorName: "Owner", text: input });
+  const room = store.postGroup(group.id, "Recall", [bot.id], null, randomUUID(), localAdmin).dispatch.runs[0];
+  assert.equal(store.claim().id, room.id);
+
+  const filter = { query: "needle", candidates: true };
+  const [turn] = store.previousTurns(active.id, filter);
+  const [message] = store.previousGroupMessages(room.id, filter);
+  const start = input.indexOf("needle") - 80;
+  assert.equal(turn.input, input.slice(start, start + 320));
+  assert.equal(message.text, turn.input);
+  assert.equal(turn.output, output.slice(0, 320));
+  assert.equal(message.clipped, true);
+  assert.equal(turn.clipped, true);
+  for (const offset of [0, 3999, 4000, 7999, 8000, 64000]) {
+    const [detail] = store.previousTurns(active.id, { id: prior.id, offset });
+    const [entry] = store.previousGroupMessages(room.id, { id: post.id, offset });
+    const page = text => Array.from(text).slice(offset, offset + 4000).join("");
+    assert.equal(detail.input, page(input));
+    assert.equal(detail.output, page(output));
+    assert.equal(entry.text, page(input));
+    assert.equal(detail.next_offset, offset < 4000 ? offset + 4000 : undefined);
+    assert.equal(entry.next_offset, Array.from(input).length > offset + 4000 ? offset + 4000 : undefined);
+  }
+  assert.deepEqual(store.previousGroupMessages(room.id, { id: prior.id }), []);
+  assert.deepEqual(store.previousTurns(active.id, { id: post.id }), []);
+});
