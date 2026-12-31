@@ -1,7 +1,7 @@
 // Unit tests for issue #370: chat route parsing/building, plain-text formatting, and message action toolbar/menu markup.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chatRouteHash, messageActions, messagePlainText, parseChatRoute } from "../apps/chat/src/ui/message-actions.ts";
+import { chatRouteHash, messageActions, messagePlainText, parseChatRoute } from "../../apps/chat/src/ui/message-actions.ts";
 
 test("parseChatRoute parses bot, group, conversation, and message deep-link fragments", () => {
   assert.deepEqual(parseChatRoute("#bot/bot-1"), { kind: "bot", id: "bot-1" });

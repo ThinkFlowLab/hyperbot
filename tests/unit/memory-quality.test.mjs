@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { eligibleStatements } from "../packages/persistence/dist/memory-eligibility.js";
-import { AgentCoreMemoryRecall } from "../packages/agent-core/dist/memory-recall.js";
+import { eligibleStatements } from "../../packages/persistence/dist/memory-eligibility.js";
+import { AgentCoreMemoryRecall } from "../../packages/agent-core/dist/memory-recall.js";
 
 test("evidence preserves context and rejects sensitive or incomplete turns", () => {
   for (const text of ["以后请默认用中文回复。", "之前说错了，改用英文。", "我不吃香菜。", "我对花生过敏。",

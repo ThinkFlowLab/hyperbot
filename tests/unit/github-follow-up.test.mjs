@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toolServices } from "../packages/core/dist/index.js";
-import bundle, { checkNames, lookup, verified } from "./support/github-follow-up.mjs";
+import { toolServices } from "../../packages/core/dist/index.js";
+import bundle, { checkNames, lookup, verified } from "../support/github-follow-up.mjs";
 
 test("GitHub follow-up requires a real closing link and five pre-merge checks on the pinned head", () => {
   const head = "2e3ba74f12a07c56fa04e69843ebdd31c04791bd";

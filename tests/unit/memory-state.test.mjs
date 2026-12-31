@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { memoryState } from "./support/memory-state.mjs";
+import { memoryState } from "../support/memory-state.mjs";
 
 test("the 85 stateful memory cases work without a model", () => {
   const cases = new Set();

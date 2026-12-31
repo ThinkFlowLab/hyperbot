@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Store } from "../packages/persistence/dist/store.js";
-import { semanticHits } from "../packages/memory/dist/index.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { semanticHits } from "../../packages/memory/dist/index.js";
 
 test("group and lifecycle filters precede ranking, cache lookup and result delivery", async t => {
   const store = new Store(":memory:");

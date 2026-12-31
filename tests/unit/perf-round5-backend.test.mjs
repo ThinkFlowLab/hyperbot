@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { createApi } from "../packages/http/dist/api.js";
-import { Store } from "../packages/persistence/dist/store.js";
-import { localAdmin, localOwnerId } from "../packages/persistence/dist/access.js";
-import { FeatureSwitches } from "../packages/persistence/dist/features.js";
-import { KeywordMemories, RecentTurns } from "../packages/core/dist/index.js";
+import { createApi } from "../../packages/http/dist/api.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { localAdmin, localOwnerId } from "../../packages/persistence/dist/access.js";
+import { FeatureSwitches } from "../../packages/persistence/dist/features.js";
+import { KeywordMemories, RecentTurns } from "../../packages/core/dist/index.js";
 
 const token = "perf-r5-owner-token";
 

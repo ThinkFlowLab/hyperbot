@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveCredential, vaultServices } from "../packages/core/dist/index.js";
-import { activatePlugins } from "../packages/runtime/dist/index.js";
+import { resolveCredential, vaultServices } from "../../packages/core/dist/index.js";
+import { activatePlugins } from "../../packages/runtime/dist/index.js";
 
 test("the optional vault redacts the value used even across rotation", async t => {
   const absent = await activatePlugins([]);

@@ -4,15 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { memoryIndexTerms, memoryKeywordMatcher, KeywordMemories } from "../packages/core/dist/index.js";
-import { searchCandidates } from "../packages/memory/dist/index.js";
-import { cosineSearch } from "../packages/memory-semantic/dist/index.js";
-import { historyPage } from "../packages/session-search/dist/history-page.js";
-import { Store } from "../packages/persistence/dist/store.js";
-import { localOwnerId } from "../packages/persistence/dist/access.js";
-import { BotMemorySearch } from "../packages/execution/dist/memory-search.js";
-import { ToolRegistry } from "../packages/execution/dist/tools.js";
-import { skillCatalogPlugin } from "../packages/skills/dist/index.js";
+import { memoryIndexTerms, memoryKeywordMatcher, KeywordMemories } from "../../packages/core/dist/index.js";
+import { searchCandidates } from "../../packages/memory/dist/index.js";
+import { cosineSearch } from "../../packages/memory-semantic/dist/index.js";
+import { historyPage } from "../../packages/session-search/dist/history-page.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { localOwnerId } from "../../packages/persistence/dist/access.js";
+import { BotMemorySearch } from "../../packages/execution/dist/memory-search.js";
+import { ToolRegistry } from "../../packages/execution/dist/tools.js";
+import { skillCatalogPlugin } from "../../packages/skills/dist/index.js";
 
 function referenceMemoryIndexTerms(input) {
   const text = input.normalize("NFKC").toLowerCase();

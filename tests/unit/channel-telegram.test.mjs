@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { send, verifyUpdate } from "../packages/channel-telegram/dist/index.js";
+import { send, verifyUpdate } from "../../packages/channel-telegram/dist/index.js";
 
 const secret = "local-webhook-fixture-token";
 const incoming = (body, key = secret) => new Request("https://fixture.invalid/", {

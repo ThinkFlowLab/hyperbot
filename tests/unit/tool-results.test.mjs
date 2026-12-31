@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toolReply, ToolResultPages } from "../packages/execution/dist/tool-results.js";
-import { parseHostWait } from "../packages/execution/dist/host-execution.js";
+import { toolReply, ToolResultPages } from "../../packages/execution/dist/tool-results.js";
+import { parseHostWait } from "../../packages/execution/dist/host-execution.js";
 
 test("host requests can explicitly select the new default or the retained result limit", () => {
   const child = inlineLimit => parseHostWait({ kind: "child", request: {
