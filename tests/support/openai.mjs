@@ -58,7 +58,17 @@ export async function startFakeModel(t, handler, { models = [] } = {}) {
   const origin = await serveFixture(t, async (request, response) => {
     try {
       if (replyToModelCatalog(request, response, models)) return;
-      const body = request.method === "GET" ? undefined : JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+      let body;
+      if (request.method !== "GET") {
+        let chunks;
+        try {
+          chunks = await Array.fromAsync(request);
+        } catch (error) {
+          if (error?.code === "ECONNRESET" && (request.destroyed || request.aborted)) return;
+          throw error;
+        }
+        body = JSON.parse(Buffer.concat(chunks));
+      }
       if (body !== undefined) requests.push(body);
       await handler(body, response, request);
     } catch (error) {

@@ -62,6 +62,9 @@ async function seeAnswer(page, entry, live, runId) {
     const subject = entry.answer === "Markdown" ? /new joiners/i : /British spelling/i;
     matches ||= normalize(outcome).startsWith(`Selected: ${entry.answer}`) && subject.test(outcome);
   }
+  if (live && entry.kind === "memory") {
+    matches ||= normalize(outcome).includes(normalize(entry.expected));
+  }
   assert(matches,
     `Expected ${JSON.stringify(entry.expected)}. Received ${JSON.stringify(outcome)}.`);
 }

@@ -31,6 +31,15 @@ Hyperbot is aligning its CI tier numbering to the `L0–L5` model (modeled on `o
 
 The `main` branch ruleset (`Hyperbot main merge queue`) requires the single aggregate check `Hyperbot required checks`. Refactoring phases must never drop cases, weaken required checks, or rename `Hyperbot required checks` without an atomic ruleset update.
 
+### Merge queue design
+
+`Hyperbot CI` runs on `merge_group` with the **same `L0–L3` checks and `Hyperbot required checks` aggregate gate** as pull requests, so merge queue validation is never weaker than PR CI and catches cross-PR interaction regressions before landing on `main`:
+
+- **In merge queue (`L0–L3`)**: Static & catalog governance (`L0`), red-line cases (`L1`), headless base & packaging (`L2`), and sandbox / reference apps / Linux desktops (`L3`), summarized by `Hyperbot required checks`.
+- **Post-merge only (`L4–L5`)**: Nightly trusted integration (`L4`) and heavy benchmarks / release verification (`L5`) stay outside the merge queue because they depend on live model/connector credentials and exceed the 45-minute merge queue timeout.
+- **Batching**: Multiple green PRs can enqueue together (`ALLGREEN`, up to 3 built and 3 merged per batch using merge commits). If a PR fails in the queue, only that PR is evicted and subsequent PRs re-test on the updated tree.
+- **Tier-renaming coordination**: When internal job names migrate from `L1–L4` to `L0–L5` (Phase 4), pull requests, `merge_group`, and `main` pushes update together while `Hyperbot required checks` remains unchanged.
+
 ## Test catalog rules
 
 [`tests/support/test-catalog.json`](../../tests/support/test-catalog.json) is the authoritative registry of every test file:

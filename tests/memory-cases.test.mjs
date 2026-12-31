@@ -301,3 +301,20 @@ test("two stalled extractions report both unknown attempts before the Worker dea
   assert.equal(receipts[2].modelCallId, receipts[3].modelCallId);
   assert.notEqual(receipts[0].modelCallId, receipts[2].modelCallId);
 });
+
+test("same-turn private and group update vectors remain eligible before model selection", () => {
+  const vectors = [
+    [false, ["My favorite color is green.", "Correction: my favorite color is purple."]],
+    [false, ["我常住南京。", "更正一下，我的常住地是苏州。"]],
+    [false, ["My usual lunch is at noon.", "I commute by train.", "My usual lunch is now at 1pm."]],
+    [false, ["My preferred airport is SFO.", "Today only, fly me out of Oakland."]],
+    [false, ["I live in Berlin.", "I now live in Madrid.", "Please don’t store this."]],
+    [true, ["We agreed to use blue labels.", "Correction: we agreed to use orange labels."]],
+    [true, ["团队决定周一开周会。", "更正，团队决定周五开周会。"]],
+    [true, ["We decided to use green for approvals.", "We decided to use red for rejections."]],
+    [true, ["We agreed to meet weekly.", "Keep this off the record."]],
+  ];
+  for (const [group, records] of vectors) {
+    assert.deepEqual(eligibleStatements(records.join("\n"), group), records);
+  }
+});
