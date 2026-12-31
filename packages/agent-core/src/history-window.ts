@@ -39,7 +39,11 @@ export class NativeHistory extends RollingSummary {
     const reserve = Math.min(4096, Math.floor(capacity / 10));
     const rollover = Math.min(Math.floor(capacity * 0.8),
       limits?.output && limits.output < capacity ? capacity - limits.output : capacity);
-    const free = Math.max(0, rollover - overhead - reserve);
+    // A wide tool surface can consume most of a small window. Share the
+    // remaining space with history rather than losing all prior turns to
+    // the soft tool reserve. Never increase the model's rollover ceiling.
+    const remaining = Math.max(0, rollover - overhead);
+    const free = remaining - Math.min(reserve, Math.ceil(remaining * 0.8));
     const available = Math.min(budget, free * 3);
     const layout = { ...frame, input: ".", memories: [] };
     // Only use a route explicitly configured by the host and available in
