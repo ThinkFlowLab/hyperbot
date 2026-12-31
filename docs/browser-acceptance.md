@@ -238,7 +238,7 @@ Install Node, Playwright Chromium, the Python Worker dependencies and the packag
 
 ```sh
 node --test --test-concurrency=3 --test-name-pattern='^HX-' \
-  apps/chat/test/advanced-product-*.e2e.mjs apps/chat/test/gaia.test.mjs tests/server-extension.test.mjs
+  apps/chat/test/advanced-product-*.e2e.mjs apps/chat/test/gaia.test.mjs tests/st/server-extension.test.mjs
 
 docker build -t hyperbot-desktop:test apps/computer-image
 node --test tests/live/advanced-desktops.test.mjs
@@ -304,8 +304,8 @@ After [L0 and L1](operations.md#workflow-coverage) pass, the merge queue (or a `
 
 | Capability | Deterministic coverage | End-to-end evidence |
 | --- | --- | --- |
-| Native search and public webpage reading | Fixture provider, denied addresses, budget, cancellation and repeated evidence | Agent Core model/tool round trip in `tests/web-search.test.mjs` |
-| Isolated computation and output | Missing files, invalid input, limits, timeout and no artifact on failure | Real Docker, CSV computation, non-root and network isolation, symlink rejection in `tests/sandbox.test.mjs` |
+| Native search and public webpage reading | Fixture provider, denied addresses, budget, cancellation and repeated evidence | Agent Core model/tool round trip in `tests/st/web-search.test.mjs` |
+| Isolated computation and output | Missing files, invalid input, limits, timeout and no artifact on failure | Real Docker, CSV computation, non-root and network isolation, symlink rejection in `tests/st/sandbox.test.mjs` |
 | Attachment reading | Invalid documents, scoped artifact IDs, bounded pages and archive traversal | SDK/Agent Core PPTX, ZIP and audio-provider contract in `tests/st/attachment-reader.test.mjs` |
 | Conversation basics and recovery | Context, memory, approval, steering, failure codes and durable state | `tests/st/persistent-agent.test.mjs`, `tests/st/agent-run-limit.test.mjs`, and the numbered Chromium scenarios |
 | Groups and handoff | Routing permissions, child retries and delivery receipts | `tests/st/handoff.test.mjs`, `apps/chat/test/group-routing.test.mjs` and the reference Chat suite |

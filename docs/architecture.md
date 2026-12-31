@@ -147,7 +147,7 @@ original ID and an error. Respect cancellation and seek operator input for
 uncertain effects. This is guidance for the coordinator. The host does not
 automatically retry the work or impose a one-replacement limit.
 
-After `pnpm build`, run `node --test tests/specialist-reassignment.test.mjs`
+After `pnpm build`, run `node --test tests/st/specialist-reassignment.test.mjs`
 to inspect this sequence with a local provider and one execution slot.
 `listSubagents` preserves each outcome. `runUsage` reports separate receipts
 for the coordinator, successful sibling, failed read and replacement.
@@ -327,16 +327,16 @@ Queued jobs keep their IDs after restart. The server resumes a dispatched attemp
 
 SQLite stores metadata, leases, messages, and events. Artifacts use separate byte storage with a digest. A desktop profile is stored in its own volume. See [operations](operations.md) for backups and [extensions](extensions.md) for alternative providers.
 
-Recovery checks in PR CI open a v1 database with the current SDK, replay its persisted run and event cursor, and check access from a separate application. The storage migration tests restore a paused task into a profile with new memory and artifact providers and complete its original approval. When a replacement changes a tool contract or identity, the saved approval closes with `continuation_unavailable`. [Legacy data replay](../tests/st/headless.test.mjs) · [Storage migration](../tests/storage-migration.test.mjs) · [Provider compatibility](../tests/server-extension.test.mjs)
+Recovery checks in PR CI open a v1 database with the current SDK, replay its persisted run and event cursor, and check access from a separate application. The storage migration tests restore a paused task into a profile with new memory and artifact providers and complete its original approval. When a replacement changes a tool contract or identity, the saved approval closes with `continuation_unavailable`. [Legacy data replay](../tests/st/headless.test.mjs) · [Storage migration](../tests/st/storage-migration.test.mjs) · [Provider compatibility](../tests/st/server-extension.test.mjs)
 
 ### Agent Core boundary checks
 
 | Area | Runtime boundary and evidence |
 | --- | --- |
 | Execution and rollover | The Worker runs native streaming, suspension, continuation, and cancellation. The host checks permissions and records checkpoints, tool receipts, and terminal state. The default history profile’s `nativeWindowPlugin` test checks the archived window and counts actual tool invocations across the rollover. [Execution tests](../tests/st/persistent-agent.test.mjs) |
-| Model, context, and budget | The host binds the model and authorized history. The Worker runs `FullCompactProcessor` under a scoped budget grant. The API stores summary source IDs and can use exact recent turns when the helper is denied. The regression checks that a blocked helper makes zero provider calls while the task still answers. [Context](../tests/st/context.test.mjs), [model selection](../tests/st/bot-profiles.test.mjs), and [usage](../tests/usage.test.mjs) |
+| Model, context, and budget | The host binds the model and authorized history. The Worker runs `FullCompactProcessor` under a scoped budget grant. The API stores summary source IDs and can use exact recent turns when the helper is denied. The regression checks that a blocked helper makes zero provider calls while the task still answers. [Context](../tests/st/context.test.mjs), [model selection](../tests/st/bot-profiles.test.mjs), and [usage](../tests/st/usage.test.mjs) |
 | Memory | Per-Bot recall, provenance, opt-in capture, conflict updates, deletion, and revocation are exercised through the API. In-flight continuations recheck their selected memory before sending another prompt. [Memory tests](../tests/st/memory.test.mjs) |
-| Scoped capabilities | Agent Core loads Skills, runs hooks, invokes MCP, accepts steering, and parses attachments through profile-selected services. Tests exercise Bot and application grants, approval and lifecycle checks, and authorized PDF, DOCX, and XLSX contents with real Worker processes. [Skills](../tests/skills.test.mjs), [hooks](../tests/st/run-hooks.test.mjs), [MCP](../tests/st/mcp.test.mjs), [steering](../tests/steering.test.mjs), and [attachments](../tests/st/attachment-reader.test.mjs) |
+| Scoped capabilities | Agent Core loads Skills, runs hooks, invokes MCP, accepts steering, and parses attachments through profile-selected services. Tests exercise Bot and application grants, approval and lifecycle checks, and authorized PDF, DOCX, and XLSX contents with real Worker processes. [Skills](../tests/st/skills.test.mjs), [hooks](../tests/st/run-hooks.test.mjs), [MCP](../tests/st/mcp.test.mjs), [steering](../tests/st/steering.test.mjs), and [attachments](../tests/st/attachment-reader.test.mjs) |
 
 Required PR CI publishes the deterministic cases as `base-test-results`. The separate [DeepSeek workflow](../.github/workflows/deepseek.yml) verifies native compaction, memory capture and recall, budget limits, and granted tools against `deepseek-flash` when configured.
 

@@ -22,4 +22,4 @@ The owner-visible group remains the delivery address. Managed child Runs use a n
 
 ## Evidence
 
-See [automatic teammate tests](../../tests/st/automatic-teams.test.mjs) and [schema migration tests](../../tests/sqlite-baseline.test.mjs).
+See [automatic teammate tests](../../tests/st/automatic-teams.test.mjs) and [schema migration tests](../../tests/st/sqlite-baseline.test.mjs).

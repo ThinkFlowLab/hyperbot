@@ -238,7 +238,7 @@ to `stock-reader` and review to `stock-reviewer`. It also gives the coordinator
 a read-only boundary test for a declarative rule. No generated code runs and
 the example places no orders.
 
-After `pnpm build`, run `node --test tests/stock-specialists.test.mjs`. Two
+After `pnpm build`, run `node --test tests/st/stock-specialists.test.mjs`. Two
 readers supply the reorder point and pack size. The host rejects a third
 active child. The coordinator waits, tests an incorrect rule that orders at
 five units, corrects it and requests a fresh review. Specialists cannot

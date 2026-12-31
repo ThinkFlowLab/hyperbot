@@ -9,7 +9,7 @@
         "idempotent",
         "denied"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "native research reuses a run's evidence and gives search and reading separate limits"
     },
@@ -20,7 +20,7 @@
       "behaviors": [
         "expected"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "GAIA accepts fresh queries and pages after the evidence cache fills"
     },
@@ -31,7 +31,7 @@
       "behaviors": [
         "expected"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "independent search queries share a bounded result without losing their lower-ranked evidence"
     },
@@ -43,7 +43,7 @@
         "expected",
         "degraded"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "reader distinguishes overlap across pages, empty records and transport errors"
     },
@@ -55,7 +55,7 @@
         "expected",
         "degraded"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "batch webpage artifacts retain ordered extended evidence and respect the shared page budget"
     },
@@ -68,7 +68,7 @@
         "degraded",
         "denied"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "DeepSeek search uses the configured endpoint and current credential"
     },
@@ -80,7 +80,7 @@
         "expected",
         "idempotent"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "the published DSH tool merges native DeepSeek searches and renders results for the Bot"
     },
@@ -91,7 +91,7 @@
       "behaviors": [
         "denied"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "native webpage reader refuses non-public URLs before extraction"
     },
@@ -103,7 +103,7 @@
         "expected",
         "denied"
       ],
-      "source": "tests/web-search.test.mjs",
+      "source": "tests/st/web-search.test.mjs",
       "report": "base-results.xml",
       "test": "a profile-provided search reaches PersistentAgent only for enabled Bots"
     },
@@ -128,7 +128,7 @@
         "expected",
         "degraded"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "base-results.xml",
       "test": "the application profile composes an installed sandbox with either runner"
     },
@@ -140,7 +140,7 @@
         "expected",
         "denied"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "base-results.xml",
       "test": "sandbox tools stage only authorized input, and file delivery uses a write tool"
     },
@@ -153,7 +153,7 @@
         "denied",
         "cancelled"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "base-results.xml",
       "test": "sandbox rejects malformed input and never publishes failed, missing or excessive output"
     },
@@ -165,7 +165,7 @@
         "expected",
         "denied"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "base-results.xml",
       "test": "intermediate artifacts stay within the task through delivery and lookup"
     },
@@ -203,7 +203,7 @@
         "expected",
         "recovered"
       ],
-      "source": "tests/uploads.test.mjs",
+      "source": "tests/st/uploads.test.mjs",
       "report": "base-results.xml",
       "test": "a large image tool result survives a cold PersistentAgent restart"
     },
@@ -324,7 +324,7 @@
         "expected",
         "denied"
       ],
-      "source": "tests/tool-discovery.test.mjs",
+      "source": "tests/st/tool-discovery.test.mjs",
       "report": "base-results.xml",
       "test": "Agent Core discovers authorized app tools and retains write approval and result paging"
     },
@@ -384,7 +384,7 @@
         "expected",
         "idempotent"
       ],
-      "source": "tests/webhooks.test.mjs",
+      "source": "tests/st/webhooks.test.mjs",
       "report": "base-results.xml",
       "test": "signed webhook enqueues exactly once and delivers through the original group handoff"
     },
@@ -552,7 +552,7 @@
         "expected",
         "denied"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "sandbox-results.xml",
       "test": "a real isolated Python container calculates from an uploaded CSV and returns a file"
     },
@@ -564,7 +564,7 @@
         "expected",
         "denied"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "sandbox-results.xml",
       "test": "sandbox tools run Bash with a scoped file and no desktop in explicit offline mode"
     },
@@ -575,7 +575,7 @@
       "behaviors": [
         "degraded"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "sandbox-results.xml",
       "test": "the Bash image provides curl for staged files and reports network failures in offline mode"
     },
@@ -587,7 +587,7 @@
         "expected",
         "degraded"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "sandbox-results.xml",
       "test": "the Bot can request Debian tools and Python wheels for offline calculations"
     },
@@ -599,7 +599,7 @@
         "expected",
         "degraded"
       ],
-      "source": "tests/sandbox.test.mjs",
+      "source": "tests/st/sandbox.test.mjs",
       "report": "sandbox-results.xml",
       "test": "a real sandbox returns a large private photo and reports the decoded limit for an oversized PNG"
     },
