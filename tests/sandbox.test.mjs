@@ -94,6 +94,7 @@ esac
       const file = host.collect(toolServices.registered).find(({ owner }) => owner.id === "task-sandbox-tools").value;
       for (const tool of [...offers.map(o => o.definition), ...file.definitions()]) {
         assert.match(tool.description, expected === "bridge" ? /Networking is enabled/ : /Networking is unavailable/);
+        if (tool.name.startsWith("sandbox_python")) assert.match(tool.description, /os.environ.*HB_INPUT_1/);
         assert.equal(tool.parameters.properties.network, undefined);
         assert.ok(tool.description.includes("fresh workspace"));
         assert.match(tool.description, /persists by default/);
@@ -1067,6 +1068,7 @@ test("Docker Python keeps only task files, resets staging and isolates Bash, fre
     "assert sys.dont_write_bytecode",
     "private_value = 10",
     "Path('cache').write_text('kept')",
+    "assert Path(os.environ['HB_INPUT_1']).samefile('inputs/1-values.csv')",
     "Path('inputs/1-values.csv').write_text('changed')",
     "Path('output/file.txt').write_text('stale')",
     "Path('task.py').unlink()",
@@ -1079,11 +1081,23 @@ test("Docker Python keeps only task files, resets staging and isolates Bash, fre
     "assert 'private_value' not in globals()",
     "assert Path('cache').read_text() == 'kept'",
     "assert not Path('output/file.txt').exists()",
-    "print(Path('inputs/1-values.csv').read_text(), end='')",
+    "import os",
+    "print(Path(os.environ['HB_INPUT_1']).read_text(), end='')",
   ].join("\n"));
   assert.equal(second.workspace, "resumed");
   assert.equal(second.stdout, csv.toString());
   assert.equal(second.file, undefined);
+  const mixed = await run([
+    "import json, os",
+    "paths = [Path(os.environ[f'HB_INPUT_{i}']) for i in (1, 2)]",
+    "os.chdir('output')",
+    "assert paths[0].name == '1-values.csv'",
+    "print(json.loads(paths[1].read_text())[0]['untrustedPage']['text'])",
+  ].join("\n"), { taskWorkspace: undefined, inputs: [...staged, { name: "2-web-pages.json",
+    data: Buffer.from(JSON.stringify([{ untrustedPage: { text: "verified" } }])).toString("base64") }] });
+  assert.equal(mixed.stdout.trim(), "verified");
+  const empty = await run("import os; assert 'HB_INPUT_1' not in os.environ", { inputs: [], taskWorkspace: undefined });
+  assert.equal(empty.exitCode, 0);
   const clean = "assert not Path('cache').exists()";
   const fresh = await run(clean, { taskWorkspace: undefined });
   assert.equal(fresh.exitCode, 0);

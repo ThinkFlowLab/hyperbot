@@ -312,9 +312,12 @@ test("GAIA SDK delivers sandbox output once after approval and honors denial", {
       "import csv, os",
       "from pathlib import Path",
       "assert os.geteuid() != 0",
-      "with Path('inputs/1-input.csv').open() as source:",
+      "path = Path(os.environ['HB_INPUT_1'])",
+      "assert path == Path('inputs/1-input.csv').resolve() and 'HB_INPUT_2' not in os.environ",
+      "os.chdir('output')",
+      "with path.open() as source:",
       "    total = sum(int(row['value']) for row in csv.DictReader(source))",
-      "Path('output/total.txt').write_text(str(total))",
+      "Path('total.txt').write_text(str(total))",
     ].join("\n") });
   });
   const bot = await client.createBot("Calculator", "Calculate the total and return a report.");

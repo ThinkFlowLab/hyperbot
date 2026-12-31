@@ -125,6 +125,7 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
     ephemeralWorkspace: true, supportsNetwork: network === "bridge",
     supportsBash: true,
     supportsDeveloperTools: image === defaultSandboxImage,
+    pythonPathVariables: true,
     bashPathVariables: image === defaultSandboxImage,
     supportsZipWorkspace: image === defaultSandboxImage,
     supportsTaskWorkspace: image === defaultSandboxImage,

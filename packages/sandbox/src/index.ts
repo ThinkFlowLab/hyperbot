@@ -37,6 +37,8 @@ export interface SandboxRunner {
   readonly supportsDeveloperTools?: boolean;
   /** Developer Bash exposes absolute numbered input paths and a private output directory. */
   readonly bashPathVariables?: boolean;
+  /** Python receives absolute paths in artifact_ids order for the current call. */
+  readonly pythonPathVariables?: boolean;
   readonly supportsTaskWorkspace?: boolean;
   /** Separate Python task workspace with the original Python runner limits. */
   readonly supportsPythonWorkspace?: boolean;
@@ -145,7 +147,9 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false,
           : "";
         const pathHint = tool.name === shell.name && runner.bashPathVariables
           ? ' Use "$HB_INPUT_1", "$HB_INPUT_2", etc. in artifact_ids order even after cd. Work in "$TMPDIR" and save to "$HB_OUTPUT_DIR".'
-          : "";
+          : tool.name !== shell.name && runner.pythonPathVariables
+            ? ' For staged files use os.environ["HB_INPUT_1"], os.environ["HB_INPUT_2"], etc. in artifact_ids order. Verify the selected rows or members and print the requested result.'
+            : "";
         const zip = tool.name === shell.name && runner.supportsZipWorkspace === true;
         const reusable = supportsWorkspace(tool.name);
         const hint = reusable

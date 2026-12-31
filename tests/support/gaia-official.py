@@ -281,6 +281,8 @@ def evidence_fields(result, reads):
     valid = (isinstance(data, dict) and all(type(data.get(k)) is int and 0 <= data[k] <= reads for k in fields)
              and max(data["gaps"], data["truncated"]) <= data["documents"])
     row = {f"input_{k}": data[k] if valid else None for k in fields}
+    indexes = data.get("indexes") if valid else None
+    row["input_indexes"] = indexes if type(indexes) is int and 0 <= indexes <= reads - data["documents"] else None
     batch = result.get("batchErrors")
     window = result.get("windowEvidence")
     count = window.get("agentRequests") if isinstance(window, dict) else None
@@ -289,6 +291,35 @@ def evidence_fields(result, reads):
              and sum(batch[k] for k in BATCH_ERRORS) <= count)
     row.update({k: batch[k] if valid else None for k in BATCH_ERRORS})
     row["research_path"] = research_path(result)
+    return row
+
+
+def research_fields(result, calls, sandbox_calls, cost):
+    data = result.get("researchUse")
+    batches = ("batchReads", "batchStages", "batchUnused")
+    fields = {**dict(zip(batches, ("batch_first_read", "batch_first_staged", "batch_no_access"))),
+              "progressive": "long_page_previews", "continued": "long_pages_reopened"}
+    valid = (isinstance(data, dict) and all(type(data.get(k)) is int and data[k] >= 0 for k in fields)
+             and sum(data[k] for k in batches) + data["progressive"] <= calls["fetch_webpage"]
+             and data["continued"] <= min(data["progressive"], calls["read_tool_result"])
+             and data["batchReads"] <= calls["read_artifact"] and data["batchStages"] <= 8 * sandbox_calls)
+    row = {name: data[key] if valid else None for key, name in fields.items()}
+    staged = ("uploadOk", "uploadError")
+    valid = (isinstance(data, dict) and all(type(data.get(k)) is int and data[k] >= 0 for k in staged)
+             and sum(data[k] for k in staged) <= sandbox_calls)
+    row["upload_script_ok"] = data["uploadOk"] if valid else None
+    row["upload_script_error"] = data["uploadError"] if valid else None
+
+    window = result.get("windowEvidence")
+    count = window.get("agentRequests") if isinstance(window, dict) else None
+    raw = result.get("agentTail")
+    tail = token_cost(raw if isinstance(raw, dict) else {})
+    valid = (type(count) is int and cost["weighted_tokens"] is not None and 0 <= count <= cost["requests"]
+             and tail["requests"] == max(0, count - 32) and tail["weighted_tokens"] is not None
+             and all(tail[k] <= cost[k] for k in ("uncached_input", "cached_input", "output_tokens"))
+             and (tail["requests"] or tail["weighted_tokens"] == 0))
+    row["after_32_weighted_tokens"] = tail["weighted_tokens"] if valid else None
+    row["after_32_cached_input"] = tail["cached_input"] if valid else None
     return row
 
 
@@ -480,6 +511,7 @@ def score(directory, partial=False, attempt=1):
                          "sandbox_calls": sandbox_calls, **sandbox_data,
                          **recovery_fields(result, sandbox_data, calls["read_artifact"]),
                          **evidence_fields(result, calls["read_artifact"]),
+                         **research_fields(result, calls, sandbox_calls, cost),
                          **page_counts(evidence),
                          **page_data,
                          **attachment_counts(evidence, calls["read_artifact"]),

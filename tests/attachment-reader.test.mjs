@@ -306,7 +306,10 @@ with ZipFile(folder / 'materials.zip', 'w') as archive:
   await read(deck);
   assert.match(tools.shift().text, /Native slide title[\s\S]*Slide note code PPT-492/);
   await read(zip);
-  const index = tools.shift().text;
+  const listing = tools.shift();
+  assert.equal(listing.archive_index, true);
+  assert.match(listing.next, /member paths/);
+  const index = listing.text;
   assert.match(index, /folder\/report\.txt/);
   assert.doesNotMatch(index, /outside/);
   await read(zip, [zip.id], "folder/report.txt");

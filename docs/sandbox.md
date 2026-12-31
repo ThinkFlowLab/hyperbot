@@ -9,6 +9,18 @@ When local tools are enabled and the installed Docker image `hyperbot-sandbox:py
 
 ## Work in a subdirectory
 
+In Docker Python, use `os.environ["HB_INPUT_1"]` for the first staged
+file. Paths are absolute and follow the effective `artifact_ids` order.
+For example, `Path(os.environ["HB_INPUT_1"]).read_bytes()` still reads
+that file after a directory change. The launcher rebuilds the variables
+from authorized inputs for each call, including a resumed task. A call
+with no staged files has no numbered input variables. Custom runners can
+advertise this behavior with `pythonPathVariables: true`.
+
+After recovering from a script error, check the inputs and selected rows,
+sheets or archive members before relying on the calculation. A successful
+setup command alone cannot establish the result.
+
 In the default Docker Bash sandbox, use `"$TMPDIR"` for large working
 files. It points at the 512 MiB workspace. The separate `/tmp` mount is
 limited to 16 MiB. The absolute paths `"$HB_INPUT_1"`, `"$HB_INPUT_2"`

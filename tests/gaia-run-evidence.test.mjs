@@ -7,7 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, collectBatchErrors, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectAgentTail, collectBatchErrors, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
 
 test("the official no-computer profile keeps web and isolated analysis tools without host shell or Bot creation", { timeout: 40_000 }, async t => {
   const directory = await testDirectory(t, "gaia-profile-");
@@ -201,8 +201,8 @@ test("search counts partition completed calls across DSH text and structured rep
 test("sandbox receipts distinguish dispatch from script success without exposing inputs or stderr", t => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters)");
-  const add = db.prepare("INSERT INTO tool_calls VALUES (?, ?, ?, ?, 'private script')");
+  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters, id)");
+  const add = db.prepare("INSERT INTO tool_calls VALUES (?, ?, ?, ?, 'private script', NULL)");
   const receipt = (exitCode, stderr, inputs = ["1-private.csv"]) =>
     JSON.stringify({ status: "completed", exitCode, inputs, stderr, stdout: "private output" });
   const path = "FileNotFoundError: [Errno 2] No such file or directory: 'inputs/private.csv'";
@@ -359,8 +359,8 @@ test("official evaluation resolves granted file approvals for the same run and r
 test("GAIA distinguishes clipped extracts from later batch reads without retaining sources", t => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters)");
-  const insert = db.prepare("INSERT INTO tool_calls VALUES (?, 'fetch_webpage', 'complete', ?, ?)");
+  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters, id)");
+  const insert = db.prepare("INSERT INTO tool_calls VALUES (?, 'fetch_webpage', 'complete', ?, ?, NULL)");
   const url = "https://private.example/a?q=private";
   const inline = (run, url, truncated, reused = false) => insert.run(run,
     JSON.stringify({ status: "ok", reused, untrustedPage: { url: "private redirect", truncated } }), JSON.stringify({ url }));
@@ -385,8 +385,8 @@ test("GAIA distinguishes clipped extracts from later batch reads without retaini
 test("GAIA counts completed attachment locations per run without exporting request data", t => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters)");
-  const add = db.prepare("INSERT INTO tool_calls VALUES (?, 'read_artifact', ?, 'private content', ?)");
+  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters, id)");
+  const add = db.prepare("INSERT INTO tool_calls VALUES (?, 'read_artifact', ?, 'private content', ?, NULL)");
   const first = { artifact_id: "private id" };
   const member = { ...first, member: "private file" };
   for (const input of [first, { ...first, offset: 0 }, { ...first, offset: 1000 }, member,
@@ -560,8 +560,8 @@ test("input coverage joins overlapping Unicode pages by uploaded member and excl
   t.after(() => db.close());
   db.exec(`CREATE TABLE run_artifact_inputs(run_id, artifact_id);
     INSERT INTO run_artifact_inputs VALUES ('run', 'private'), ('other', 'generated');
-    CREATE TABLE tool_calls(run_id, name, status, parameters, content)`);
-  const add = db.prepare("INSERT INTO tool_calls VALUES ('run', 'read_artifact', 'complete', ?, ?)");
+    CREATE TABLE tool_calls(run_id, name, status, parameters, content, id)`);
+  const add = db.prepare("INSERT INTO tool_calls VALUES ('run', 'read_artifact', 'complete', ?, ?, NULL)");
   const page = (member, offset, text, next_offset, extra = {}, truncated = false) =>
     add.run(JSON.stringify({ artifact_id: "private", member, offset, ...extra }), JSON.stringify({ text, next_offset, truncated }));
   page("a", 1, "private", null);
@@ -572,8 +572,51 @@ test("input coverage joins overlapping Unicode pages by uploaded member and excl
   page("e", 0, "private", 7, { find: "private" });
   page("f", 0, "private", 7, { artifact_id: "generated" });
   const result = () => collectToolEvidence(db, { runId: "run", attachment: true });
-  assert.deepEqual(result().inputCoverage, { documents: 4, gaps: 2, truncated: 1 });
+  add.run(JSON.stringify({ artifact_id: "private" }), JSON.stringify({ text: "private", next_offset: null, archive_index: true }));
+  assert.deepEqual(result().inputCoverage, { documents: 4, gaps: 2, truncated: 1, indexes: 1 });
   assert.doesNotMatch(JSON.stringify(result()), /private|generated|🐬/);
   page("c", 7, "x", 12);
   assert.equal(result().inputCoverage, null);
+});
+
+test("long research diagnostics separate unopened batch indexes, explicit staging and successful page access", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE run_artifact_inputs(run_id, artifact_id);
+    INSERT INTO run_artifact_inputs VALUES ('run', 'private');
+    CREATE TABLE tool_calls(run_id, name, status, parameters, content, id)`);
+  const add = db.prepare("INSERT INTO tool_calls VALUES ('run', ?, ?, ?, ?, ?)");
+  const save = (key, name, args, data, status = "complete") =>
+    add.run(name, status, JSON.stringify(args), typeof data === "string" ? data : JSON.stringify(data), key);
+  const batches = [randomUUID(), randomUUID(), randomUUID()];
+  for (const id of batches) save(randomUUID(), "fetch_webpage", {}, "Artifact ID: " + id + '\n{"pages":[{"status":"ok"}]}');
+  const script = (ids, exitCode, inputs) => save(randomUUID(), "sandbox_python", { code: "private", artifact_ids: ids },
+    { status: "completed", exitCode, stdout: "private", stderr: "", inputs });
+  save("read", "read_artifact", { artifact_id: batches[0] }, { text: "private", next_offset: null });
+  script([batches[0], batches[1], "private"], 1, ["a", "b", "c"]);
+  script(["private"], 0, ["data"]);
+  script([batches[2]], 1, []);
+  save("later", "read_artifact", { artifact_id: batches[2] }, { status: "not_found" });
+  for (const id of ["first", "second"]) save(id, "fetch_webpage", {}, { status: "ok", preferPaging: true });
+  save("x", "read_tool_result", {}, { text: "private", result_id: "first" });
+  save("y", "read_tool_result", {}, { text: "private", result_id: "first" });
+  save("z", "read_tool_result", {}, { text: "private", result_id: "second" }, "denied");
+  const result = collectToolEvidence(db, { runId: "run", attachment: true });
+  assert.deepEqual(result.researchUse, { batchReads: 1, batchStages: 1, batchUnused: 1,
+    progressive: 2, continued: 1, uploadOk: 1, uploadError: 1 });
+  assert.doesNotMatch(JSON.stringify(result), /private|[a-f0-9-]{36}/);
+});
+
+test("late agent usage uses main admissions only and preserves unknown usage", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE agent_model_calls(run_id, purpose, denied, usage)");
+  const add = db.prepare("INSERT INTO agent_model_calls VALUES (?, ?, ?, ?)");
+  for (let i = 0; i < 32; i++) add.run("r", "agent", 0, null);
+  for (const args of [["other", "agent", 0], ["r", "agent", 1], ["r", "helper", 0]]) add.run(...args, null);
+  assert.equal(collectAgentTail(db, "r").calls, 0);
+  add.run("r", "agent", 0, '{"input_tokens":99,"cached_input_tokens":72,"output_tokens":5}');
+  assert.deepEqual(collectAgentTail(db, "r"), { calls: 1, measuredCalls: 1, inputTokens: 99, cachedInputTokens: 72, outputTokens: 5 });
+  add.run("r", "agent", 0, '{"input_tokens":100,"output_tokens":5}');
+  assert.equal(collectAgentTail(db, "r"), null);
 });

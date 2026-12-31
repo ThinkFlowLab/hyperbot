@@ -106,6 +106,10 @@ def main():
     script.write_text(request["code"], encoding="utf-8")
     command = ["/bin/bash", "--noprofile", "--norc"] if bash else [sys.executable, "-I"]
     env = {"PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath)), "LANG": "C.UTF-8"}
+    # Only paths staged from this call's authorized inputs. Rebuild even on
+    # task workspace reuse so changed order and cleared inputs take effect.
+    if not bash:
+        env.update(paths)
     # Same-second, same-length edits can otherwise reuse timestamp-based bytecode.
     if mode:
         if bash:

@@ -217,9 +217,67 @@ export function collectBatchErrors(db, runId) {
   return counts;
 }
 
+// Admission order includes model turns that did not produce any tool calls.
+// Keep missing usage unknown and let the scorer apply its normal cost formula.
+export function collectAgentTail(db, runId) {
+  const rows = db.prepare(`
+    SELECT json_extract(usage, '$.input_tokens') AS input, json_extract(usage, '$.cached_input_tokens') AS cached,
+      json_extract(usage, '$.output_tokens') AS output
+    FROM agent_model_calls WHERE run_id = ? AND purpose = 'agent' AND denied = 0
+    ORDER BY rowid LIMIT -1 OFFSET 32
+  `).all(runId);
+  let inputTokens = 0, cachedInputTokens = 0, outputTokens = 0;
+  for (const { input, cached, output } of rows) {
+    if (![input, cached, output].every(n => Number.isSafeInteger(n) && n >= 0) || cached > input) return null;
+    inputTokens += input;
+    cachedInputTokens += cached;
+    outputTokens += output;
+  }
+  return { calls: rows.length, measuredCalls: rows.length, inputTokens, cachedInputTokens, outputTokens };
+}
+
+function parsed(text) {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+// An index is not the body. A later read or explicit staging shows access,
+// not that the model understood the file or the script used every record.
+function researchUse(receipts, inputs) {
+  const batches = new Set(), progressive = new Set(), continued = new Set();
+  let batchReads = 0, batchStages = 0, uploadOk = 0, uploadError = 0;
+  for (const { name, status, content, id, parameters, files } of receipts) {
+    if (status !== "complete") continue;
+    if (name === "fetch_webpage") {
+      const header = /^Artifact ID: ([a-f0-9-]{36})\n/.exec(content);
+      if (header && Array.isArray(parsed(content.slice(header[0].length))?.pages)) batches.add(header[1]);
+      else if (parsed(content)?.preferPaging === true) progressive.add(id);
+    } else if (name === "read_tool_result") {
+      const page = parsed(content);
+      if (typeof page?.text === "string" && progressive.has(page.result_id)) continued.add(page.result_id);
+    } else if (name === "read_artifact") {
+      const key = parsed(parameters)?.artifact_id;
+      if (typeof parsed(content)?.text === "string" && batches.delete(key)) batchReads++;
+    } else if (sandboxTools.has(name) && files) {
+      const ids = parsed(files);
+      const data = parsed(content?.replace(/^Artifact ID: [^\n]+\n/, ""));
+      if (!Array.isArray(ids) || !ids.length || !Array.isArray(data?.inputs) || data.inputs.length !== ids.length) continue;
+      for (const key of ids) if (batches.delete(key)) batchStages++;
+      if (inputs && ids.some(key => inputs.has(key))) {
+        if (sandboxOutcome(content) === "ok") uploadOk++;
+        else uploadError++;
+      }
+    }
+  }
+  return { batchReads, batchStages, batchUnused: batches.size, progressive: progressive.size, continued: continued.size,
+    ...(inputs?.size && { uploadOk, uploadError }) };
+}
+
 export function collectToolEvidence(db, result) {
   const receipts = db.prepare(`
-    SELECT name, status, content,
+    SELECT id, name, status, content,
+      CASE WHEN name IN ('sandbox_python', 'sandbox_bash', 'sandbox_python_file') AND status = 'complete'
+        AND json_valid(parameters) THEN CASE WHEN json_type(parameters, '$.artifact_ids') = 'array'
+        THEN json_extract(parameters, '$.artifact_ids') END END AS files,
       CASE WHEN name IN ('read_artifact', 'fetch_webpage') AND status = 'complete' THEN parameters END AS parameters
     FROM tool_calls WHERE run_id = ? ORDER BY rowid
   `).all(result.runId);
@@ -227,6 +285,7 @@ export function collectToolEvidence(db, result) {
     "SELECT artifact_id FROM run_artifact_inputs WHERE run_id = ?"
   ).all(result.runId).map(row => row.artifact_id)) : null;
   return {
+    researchUse: researchUse(receipts, inputs),
     ...(inputs?.size && { inputCoverage: inputCoverage(inputs, receipts) }),
     tools: receipts.map(({ name, status }) => ({ name, status })),
     evidence: evidenceOutcomes(result, receipts),
@@ -246,7 +305,7 @@ function attachmentLocation(parameters) {
 // Group only direct reads of uploaded files. Tool-generated artifacts, find
 // hits and sandbox work cannot establish contiguous document coverage.
 function inputCoverage(inputs, receipts) {
-  const documents = new Map();
+  const documents = new Map(), archives = new Set();
   for (const receipt of receipts) {
     if (receipt.name !== "read_artifact" || receipt.status !== "complete") continue;
     const location = attachmentLocation(receipt.parameters);
@@ -254,6 +313,10 @@ function inputCoverage(inputs, receipts) {
     let page;
     try { page = JSON.parse(receipt.content); } catch { continue; }
     if (typeof page?.text !== "string" || page.status || !Object.hasOwn(page, "next_offset")) continue;
+    if (page.archive_index === true) {
+      archives.add(location.artifact_id);
+      continue;
+    }
     const key = location.key(0);
     const pages = documents.get(key) ?? [];
     const end = location.offset + Array.from(page.text).length;
@@ -271,7 +334,7 @@ function inputCoverage(inputs, receipts) {
     if (!pages.some(page => page.last && page.start <= through)) gaps++;
     if (pages.some(page => page.clipped)) truncated++;
   }
-  return { documents: documents.size, gaps, truncated };
+  return { documents: documents.size, gaps, truncated, indexes: archives.size };
 }
 
 // Match the requested URL before redirects, as in the web plugin. The set

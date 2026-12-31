@@ -34,7 +34,7 @@ test("the model receives a progress warning after unavailable or duplicate webpa
     inputs.push(body.messages);
     const step = body.messages.filter(message => message.role === "tool").length;
     if (queries) {
-      const stalled = body.messages.some(entry => entry.role === "user" && entry.content.includes("Hyperbot read progress:"));
+      const stalled = body.messages.some(entry => entry.role === "user" && /Hyperbot read progress:|Research checkpoint/.test(entry.content));
       const query = queries[step];
       const batch = Array.isArray(query);
       const params = batch ? { urls: query.map(path => `https://example.net/${path}`) }
@@ -64,7 +64,7 @@ test("the model receives a progress warning after unavailable or duplicate webpa
         if (query === "unavailable") return { status: "unavailable", sources: [] };
         if (query === "empty") return { status: "ok", sources: [] };
         return { status: "ok", sources: [{ title: "Report", url: "https://example.net/report",
-          snippet: query === "updated" ? "Revised" : "Original", date: "" }] };
+          snippet: query.startsWith("lead") ? query : query === "updated" ? "Revised" : "Original", date: "" }] };
       } });
     },
   };
@@ -125,12 +125,12 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   assert.match(receipts[0].hyperbot_read_receipt, /read failed/);
   assert.match(receipts[5].hyperbot_read_receipt, /empty result/);
 
-  async function checkSearch(sequence, parse = lastReceipt) {
+  async function checkSearch(sequence, parse = lastReceipt, inlineLimit = 8192) {
     queries = sequence;
     inputs.length = 0;
     const submission = await client.submitHostExecution({ version: 1, externalId: randomUUID(), input: "Find the report.",
       modelRoute: "fixture", model: { id: "fixture", acceptsImages: false }, toolCatalog: catalog, tools: [],
-      toolResultLimits: { inlineLimit: 8192 },
+      toolResultLimits: { inlineLimit },
       context: { revision: "fixture-v1", history: [] } });
     const final = await client.waitForRun(submission.run.id, undefined, AbortSignal.timeout(20_000));
     assert.equal(final.output, "Stop repeated lookups.", worker.diagnostics());
@@ -180,8 +180,20 @@ test("the model receives a progress warning after unavailable or duplicate webpa
   assert.deepEqual(pages.map(page => !!page.retried), [false, true, false, false]);
   assert.equal(attempts, 2);
 
+  const mixed = await checkSearch(Array.from({ length: 13 }, (_, i) =>
+    i % 4 === 3 ? { url: "https://example.net/large?v=" + i } : "lead " + i));
+  assert.equal(mixed.length, 12);
+  assert.match(inputs.at(-1).at(-1).content, /Research checkpoint/);
+
   const first = { url: "https://example.net/large?v=1" };
   const second = { url: "https://example.net/large?v=2" };
+  const third = { url: "https://example.net/large?v=3" };
+  const sustained = await checkSearch([first, second, third, "lead A", first, "lead B", second, "lead C",
+    third, "lead D", first, "lead E"], lastReceipt, 48_000);
+  assert.equal(sustained[0].status, "ok");
+  assert.equal(sustained[10].status, "partial");
+  assert.equal(sustained[10].noNewEvidence, true);
+  assert.match(sustained[10].next, /read_tool_result/);
   const paged = await checkSearch([first, first, second, second, second]);
   assert.equal(paged.length, 5);
   assert.ok(paged.every(page => page.status === "partial" && page.next_offset > 0));

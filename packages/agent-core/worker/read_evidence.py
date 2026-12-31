@@ -9,6 +9,7 @@ from openjiuwen.core.foundation.llm import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADA
 
 RECEIPT_KEY = "hyperbot_read_receipt"
 PROGRESS_SOURCE = "hyperbot_read_progress"
+RESEARCH_CHECK = "hyperbot_research_check"
 RESULT_NAVIGATION = frozenset({"read_tool_result", "search_tool_result", "batch_search_tool_result"})
 EMPTY_MESSAGE = "[Hyperbot read receipt: empty result. This lookup returned no evidence.]"
 FAILED_MESSAGE = "[Hyperbot read receipt: read failed. Treat this lookup as unavailable evidence.]"
@@ -158,14 +159,25 @@ def read_progress_notice(messages, run_id):
     if not messages or not isinstance(messages[-1], ToolMessage):
         return None
     recent = []
-    for message in reversed(messages):
+    web_reads = 0
+    # A successful lookup, calculation or attachment read can break a stall
+    # without resolving the question. Count across such breaks in this turn.
+    checkpoint = False
+    for message in reversed(messages[-192:]):
         if message.role == "user" and message.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) != PROGRESS_SOURCE:
             break
+        if message.role == "user" and message.metadata.get(RESEARCH_CHECK) == run_id:
+            checkpoint = True
+            if len(recent) >= 12:
+                break
         if isinstance(message, ToolMessage):
             receipt = message.metadata.get(RECEIPT_KEY)
             if receipt and receipt["run"] == run_id:
-                recent.append(receipt)
-                if len(recent) == 12:
+                if not checkpoint and receipt["tool"] in ("web_search", "fetch_webpage"):
+                    web_reads += 1
+                if len(recent) < 12:
+                    recent.append(receipt)
+                if len(recent) == 12 and (checkpoint or web_reads >= 12):
                     break
     latest = messages[-1].metadata.get(RECEIPT_KEY)
     if not latest or latest["run"] != run_id:
@@ -181,6 +193,29 @@ def read_progress_notice(messages, run_id):
         else:
             stalled.append(receipt["tool"])
     if len(stalled) not in (2, 4, 8):
+        if latest["tool"] in ("sandbox_python", "sandbox_bash") and latest["status"] == "returned_content":
+            prior = next((r for r in recent[1:] if r["tool"] in ("sandbox_python", "sandbox_bash")), None)
+            if prior and prior["status"] == "sandbox_error":
+                try:
+                    result = json.loads(messages[-1].content)
+                except (TypeError, ValueError, RecursionError):
+                    result = None
+                if (isinstance(result, dict) and result.get("status") == "completed"
+                        and type(result.get("exitCode")) is int and result["exitCode"] == 0
+                        and isinstance(result.get("inputs"), list) and result["inputs"]):
+                    return UserMessage(
+                        content="A script succeeded after an error. Verify it used the intended inputs and covered "
+                                "the requested rows, sheets or members. A file listing or setup check alone does "
+                                "not verify a calculation. Use the verified result in the requested format.",
+                        metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
+        if web_reads >= 12:
+            return UserMessage(
+                content="Research checkpoint. Silently match each requested field to a verified fact or calculation. "
+                        "A search lead or saved batch index alone does not verify a fact. Check relevant saved text "
+                        "or staged data first. If the evidence suffices, answer in the requested format. Otherwise "
+                        "identify the exact gap and choose a check that could change the answer. Combine related "
+                        "checks, return only needed rows, and avoid reloading whole pages. Continue if needed.",
+                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE, RESEARCH_CHECK: run_id})
         # Distinct snippets can keep resetting the repeated-content detector.
         # Prompt a source check without treating new results as duplicates.
         if latest["tool"] != "web_search":

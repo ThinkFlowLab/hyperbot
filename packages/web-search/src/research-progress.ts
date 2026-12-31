@@ -16,6 +16,7 @@ export interface ResearchProgress {
   blockedHosts: Set<string>;
   readableHosts: Set<string>;
   dnsFailures: number;
+  inlineCharacters: number;
   evidence: Set<string>;
   sources: Set<string>;
   updatedAt: number;
@@ -74,7 +75,7 @@ export class ResearchSessions {
     }
     const progress: ResearchProgress = cached && now - cached.updatedAt <= retentionMs
       ? cached : { searches: new Map(), pages: new Map(), blockedHosts: new Set<string>(),
-        readableHosts: new Set<string>(), dnsFailures: 0, evidence: new Set(), sources: new Set(), updatedAt: now };
+        readableHosts: new Set<string>(), dnsFailures: 0, inlineCharacters: 0, evidence: new Set(), sources: new Set(), updatedAt: now };
     progress.updatedAt = now;
     this.runs.set(runId, progress);
     if (!this.timer) this.scheduleExpiry(retentionMs + 1);
