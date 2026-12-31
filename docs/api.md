@@ -404,7 +404,10 @@ Hosts that own tool execution can enroll references in `submittedToolCatalogs` a
 `toolCatalog`. Each tool description supplies `name`, `description`, and its `parameters` JSON Schema. Set
 `discover: true` to make the definition available through `tool_search`. Explicitly eager schemas remain on the host
 model route from the first turn and are not indexed by search. This lets a host translate a dispatcher
-into public tools without search recommending the private dispatcher. Hyperbot stores the submitted catalog
+into public tools without search recommending the private dispatcher. If a hosted execution spends
+11 consecutive model turns exclusively on tool search, its last call within the 12-call execution
+ceiling requests a text answer explaining any unfinished work. A smaller host budget still applies.
+Hyperbot stores the submitted catalog
 with the execution, binds it to the request's idempotency key, and scopes it to the authenticated host.
 The submission supports up to 2 MiB. The Worker request size limit still applies to the model-facing context
 and eager tool schemas. When a submitted tool uses the name `read_artifact`, that name stays bound to

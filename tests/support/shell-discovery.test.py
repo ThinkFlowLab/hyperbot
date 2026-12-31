@@ -134,6 +134,27 @@ class ShellDiscovery(unittest.IsolatedAsyncioTestCase):
 
 
 
+    async def test_search_guard_counts_model_turns_and_resets_on_mixed_batches(self):
+        catalog = SimpleNamespace(id="tools", version="1", entries=[])
+        rail = HostToolDiscoveryRail(**self.params(["clock"], catalog=catalog))
+        async def batch(call_id, *names):
+            calls = [SimpleNamespace(name=name) for name in names]
+            await rail.after_model_call(SimpleNamespace(
+                extra={"_persistent_model_call_id": call_id},
+                inputs=SimpleNamespace(response=SimpleNamespace(tool_calls=calls))))
+
+        for _ in range(12):
+            await batch("same", "tool_search", "tool_search")
+        self.assertEqual(rail.search_turns, {"same"})
+        await batch("mixed", "tool_search", "clock")
+        self.assertFalse(rail.search_turns)
+        for i in range(10):
+            await batch(str(i), "tool_search")
+        visible = [ToolInfo(name="tool_search", description="search", parameters={"type": "object"})]
+        ctx = SimpleNamespace(inputs=SimpleNamespace(tools=visible))
+        await rail.before_model_call(ctx)
+        self.assertEqual(ctx.inputs.tools, visible)
+
     async def test_host_eager_dispatcher_is_not_advertised_by_search(self):
         dispatcher = "private_dispatcher"
         catalog = SimpleNamespace(id="tools", version="1", entries=[])
