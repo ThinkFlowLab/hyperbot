@@ -38,8 +38,9 @@ for (const [days, start, step, price, old, cost, fixed] of [
     while (!active.get(first.id) && Date.now() < deadline) await sleep(100);
     const child = active.get(first.id);
     assert.ok(child, "No active private recipient");
-    const update = await send(`Amend that same running assignment now. Unit cost is ${cost} for every day.
-      All else stays unchanged. After verification return only the corrected total as an integer.`);
+    const revision = `Amend that same running assignment now. Unit cost is ${cost} for every day.
+      All else stays unchanged. After verification return only the corrected total as an integer.`;
+    const update = await send(revision);
     const wait = r => client.waitForRun(r.id, undefined, AbortSignal.timeout(145000));
     const [result, ack] = await Promise.all([wait(first), wait(update)]);
     assert.equal(ack.state, "succeeded");
@@ -49,10 +50,14 @@ for (const [days, start, step, price, old, cost, fixed] of [
     assert.equal(receipt.receipt, child.id);
     assert.equal(receipt.received_amendments?.length, 1);
     assert.equal(receipt.verification, "required");
+    assert.deepEqual(receipt.owner_updates, [revision]);
+    assert.equal(receipt.next, "deliver_reply");
+    assert.equal(result.state, "succeeded");
+    const count = db.prepare("SELECT count(*) AS n FROM tool_calls WHERE run_id=? AND status='complete'");
+    t.diagnostic("completed recipient tool calls: " + count.get(child.id).n);
     let expected = 0;
     for (let day = 0; day < days; day++) expected += (start + day * step) * (price - cost) - fixed;
     assert.equal(result.output.trim(), String(expected));
-    assert.ok(!ack.output.replaceAll(",", "").includes(String(Math.abs(expected))),
-      "The submission acknowledgment repeated the verified amount");
+    assert.equal(ack.output, "Change submitted.");
   });
 }

@@ -329,7 +329,13 @@ def with_team_deliveries(request, snapshot, query, actions=None):
         data["coordination"] = actions
         # A visible author need not be an eligible delegate on this turn.
         delegate = next(t for t in request.tools if t.name == "delegate")
-        eligible = set(delegate.parameters["properties"]["bot_id"]["enum"]) - {"new"}
+        properties = delegate.parameters["properties"]
+        eligible = set(properties["bot_id"]["enum"]) - {"new"}
+        if deliveries and "request_project" in properties:
+            data["revision_rule"] = (
+                "When resuming, set request_project from current_request first (empty string if unnamed), "
+                "then copy the matching delivery's bot_id, project and resume_from together."
+            )
         for item in deliveries:
             item["channel"] = "public"
             if item.get("resume_from") and item.get("bot_id") in eligible:

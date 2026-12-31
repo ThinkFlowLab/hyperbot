@@ -2145,3 +2145,95 @@ test("Chat explains truncated tool JSON without executing the partial write", { 
   const partial = await client.waitForRun(next.id, undefined, t.signal);
   assert.deepEqual([partial.state, partial.lastModelFailure], ["failed", "output_truncated"]);
 });
+
+for (const late of [false,true]) test(
+  "Chat keeps the submission receipt accurate on mobile " + (late ? "after expiry" : "before and below an amended answer"),
+  {timeout:60000}, async t => {
+  const {nativeProduct, modelTurn, answer} = await import("./advanced-product-native-fixture.mjs");
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const editing = Promise.withResolvers(), submit = Promise.withResolvers();
+  t.after(() => { release.resolve(); submit.resolve(); });
+  const {client,address,token} = await nativeProduct(t, async body => {
+    if (body.messages.some(m=>m.role==="system" && m.content.includes("Write a brief opening line"))) return answer("");
+    const {call,results} = modelTurn(body);
+    if (body.messages.some(m=>m.role==="system" && m.content.includes("Review packing plans"))) {
+      started.resolve();
+      await release.promise;
+      return answer("Draft");
+    }
+    if (results.length) {
+      const delivery = JSON.parse(results.at(-1).content);
+      if (late && delivery.reply==="Draft" && !delivery.owner_updates) return answer("Ten spaces available.");
+      return answer(delivery.owner_updates?.[0] === "Reserve two spaces." ? "Eight spaces available." : "Stale result");
+    }
+    const edit = body.tools.find(t=>t.function.name==="amend_bot_task");
+    if (edit) {
+      editing.resolve();
+      if (late) await submit.promise;
+      return call("edit","amend_bot_task",{
+        receipt:edit.function.parameters.properties.receipt.enum[0],instruction:"Keep two free."
+      });
+    }
+    return call("start","send_bot_message",{bot_id:"new",project:"Capacity",message:"Review ten spaces.",
+      artifact_ids:[],role:{name:"Planner",description:"Plan cargo",instructions:"Review packing plans.",capabilities:["planning"]}});
+  }, {apiEnv:{HYPERBOT_PROFILE:"personal",HYPERBOT_PRIVATE_SPECIALISTS:"1"}});
+  const bot = await client.createBot("Organizer", "Coordinate assignments.");
+  const conversation = await client.createConversation(bot.id);
+  const chat = createChatApp({baseUrl:address,credential:token,accessKey});
+  t.after(()=>chat.close());
+  const browser = await chromium.launch({executablePath:process.env.HYPERBOT_BROWSER_PATH || undefined});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  page.setDefaultTimeout(12000);
+  await page.goto(await chat.listen({host:"127.0.0.1",port:0}) + `/#bot/${bot.id}/${conversation.id}`);
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button",{name:"Continue"}).click();
+  const send = text=>client.sendMessage(conversation.id,text,randomUUID());
+  const original = await send("Plan ten spaces.");
+  await started.promise;
+  const update = await send("Reserve two spaces.");
+  const receipt = late ? "Change submission could not be confirmed." : "Change submitted.";
+  const result = late ? "Ten spaces available." : "Eight spaces available.";
+  const ack = page.getByText(receipt,{exact:true});
+  const final = page.getByText(result,{exact:true});
+  try {
+    if (late) {
+      // Finish the original while the model is still composing the edit.
+      await editing.promise;
+      release.resolve();
+      await final.waitFor();
+      assert.equal(await ack.count(),0);
+      submit.resolve();
+    }
+    assert.equal((await client.waitForRun(update.id,undefined,t.signal)).output,receipt);
+    await ack.waitFor();
+    if (!late) assert.equal(await final.count(),0);
+  } finally { release.resolve(); submit.resolve(); }
+  assert.equal((await client.waitForRun(original.id,undefined,t.signal)).output,result);
+  async function checkOrder() {
+    // SSE can replace the timeline between two Playwright calls. Inspect
+    // both turns in the same frame and assert their order outside the wait.
+    const snapshot = await page.waitForFunction(({ original, update, result, receipt }) => {
+      const replies = [...document.querySelectorAll(".answer .message-text")];
+      function measure(id, text) {
+        const matches = replies.filter(el => el.textContent.trim() === text);
+        const el = matches.find(el => el.closest("[data-run-anchor]")?.dataset.runAnchor === id);
+        const box = el?.getBoundingClientRect();
+        if (box?.width && box.height) return { count: matches.length, top: box.top, bottom: box.bottom };
+      }
+      const answer = measure(original, result);
+      const ack = measure(update, receipt);
+      if (answer && ack) return { answer, ack };
+    }, { original:original.id, update:update.id, result, receipt });
+    const positions = await snapshot.jsonValue();
+    assert.equal(positions.answer.count,1);
+    assert.equal(positions.ack.count,1);
+    assert.ok(positions.answer.bottom <= positions.ack.top, JSON.stringify(positions));
+    assert.equal(await page.getByText("Stale result",{exact:true}).count(),0);
+    assert.equal(await page.getByText("Keep two free.",{exact:true}).count(),0);
+    if (late) assert.equal(await page.getByText("Change submitted.",{exact:true}).count(),0);
+  }
+  await checkOrder();
+  await page.reload();
+  await checkOrder();
+});

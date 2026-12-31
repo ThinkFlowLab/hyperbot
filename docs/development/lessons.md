@@ -630,3 +630,15 @@ can reset a duplicate detector indefinitely. Use the [mixed lookup fixture](../.
 and [large page check](../../tests/web-search.test.mjs) with
 `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs`.
 Verify access to omitted text and allow further research.
+
+## Measure messages in one timeline frame
+
+Live updates can replace a message between a visibility check and a layout read.
+The [group invitation check](https://github.com/ThinkFlowLab/hyperbot/pull/749)
+already measures both elements together. The
+[mobile receipt check](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52993783255/job/164083832044)
+read the two boxes separately and got a detached element. Resolve the visible
+replies under their original run anchors in one frame. Assert order and counts
+outside the wait so an incorrect layout fails immediately. Run the
+[Chat regression](../../apps/chat/test/chat.test.mjs) with
+`node --test --test-name-pattern="Chat keeps the submission" apps/chat/test/chat.test.mjs`.

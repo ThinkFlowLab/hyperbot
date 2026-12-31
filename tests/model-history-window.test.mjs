@@ -83,6 +83,11 @@ test("charge the observed fixed inputs against the smaller active window before 
   const select = limit => policy.forModel({ id: "small" }, t.signal, limit, frame);
   assert.equal((await select(16384)).tokenBudget, (13107 - 4200 - 1638) * 3);
   assert.equal((await select(4096)).tokenBudget, 0);
+  // 8000 rollover minus 4200 of fixed input leaves the full reserve intact.
+  assert.equal((await select(10000)).tokenBudget, 2800 * 3);
+  // Only 601 tokens remain. Keep a bounded history and round up the reserve.
+  assert.equal((await select(6002)).tokenBudget, 120 * 3);
+  assert.equal((await select(5250)).tokenBudget, 0);
   assert.equal((await select(128000)).tokenBudget, (102400 - 4200 - 4096) * 3);
 });
 

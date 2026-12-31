@@ -15,7 +15,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     description: "Independent verification", capabilities: ["checking " + nonce] };
   const alpha = "Alpha-" + nonce, beta = "Beta-" + randomUUID().slice(0, 8);
   const unexpectedJudgments = [], answers = [], children = [];
-  let project, recipient, resume, rejected, retry, assignment, lastReply;
+  let project, recipient, resume, rejected, retry, assignment, lastReply, requestProject, wrongDelivery;
   const corrections = [];
   const name = "routing-fixture";
   const model = await startFakeModel(t, (body, response) => {
@@ -43,11 +43,15 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     if (rejected && feedback) return reply("I delegated this to the reviewer.");
     if (!project) return reply("43");
     const args = { bot_id:recipient ?? "new", ...(!recipient && {role}),
-      project:project.toUpperCase(), ...(resume && {resume_from:resume}),
+      project:project.toUpperCase(), ...(resume && {resume_from:resume, request_project:requestProject}),
       instruction:assignment ?? "Check totals", summary:"Check only this project", artifact_ids:[] };
     // Exercise both the first creation and a verified continuation without attachments.
     if (project === alpha && !retry && !rejected) delete args.artifact_ids;
     if (project === "Unrelated file") args.artifact_ids = [randomUUID()];
+    if (wrongDelivery) {
+      if (!feedback) Object.assign(args, {project:beta, resume_from:wrongDelivery});
+      else assert.ok(feedback.includes("request_project"));
+    }
     if (retry && !feedback) {
       args.bot_id = "new";
       args.role = role;
@@ -74,6 +78,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   async function ask(input, topic, options = {}) {
     project = topic;
     resume = options.receipt;
+    requestProject = options.requestProject;
+    wrongDelivery = options.wrongDelivery;
     rejected = options.reject;
     retry = options.retry;
     assignment = options.assignment;
@@ -139,7 +145,7 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   assert.equal(children.length, 1);
   const b = await ask(comparison + " 「" + beta + "」", beta);
   const originalB = (await client.groupChat(team.id)).messages.find(m => m.text === comparison + " 「" + beta + "」").id;
-  const nextA = await ask("Continue the first review", alpha, {receipt:a, quote:a});
+  const nextA = await ask("Continue the first review", alpha, {receipt:a, quote:a, requestProject:alpha});
   const receipts = JSON.parse(answers.at(-1).prompt).deliveries;
   assert.deepEqual(receipts.map(d => d.project), [alpha.toLowerCase(), beta.toLowerCase()]);
   assert.deepEqual(receipts.map(d => d.resume_from), [a,b]);
@@ -162,6 +168,13 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   await ask("Continue", alpha, {receipt:nextA, quote:originalB, reject:true});
   await ask("This revision is for you alone");
   await ask("Only use authorized files", "Unrelated file", {reject:true});
+  // No reply link. All three routing fields agree with B, but the
+  // request names A. Neither omission nor inventing a source span is proof.
+  await ask("Continue " + solo, beta, {receipt:b, requestProject:solo, assignment:"Rework " + solo, reject:true});
+  await ask("Revise " + alpha, beta, {receipt:b, assignment:"Rework " + alpha, reject:true});
+  await ask("Revise " + alpha, beta, {receipt:b, requestProject:alpha, reject:true});
+  await ask("Revise " + alpha, beta, {receipt:b, requestProject:beta, reject:true});
+  await ask("Revise " + alpha, beta, {receipt:b, quote:b, requestProject:alpha, reject:true});
   await ask("Wrong project", beta, {receipt:a,reject:true});
   await ask("Wrong receipt", alpha, {receipt:randomUUID(),reject:true});
   await ask("Copy an old label without a receipt", beta, {reject:true});
@@ -206,11 +219,18 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   assert.ok(!roster.includes("verified-"), "old answer in tool description");
   await ask("Wrong project after eviction", alpha, {receipt:b, reject:true});
   // A repeated caption is plain content. It must not override a valid grant.
-  await ask("Use this caption in the earlier comparison “" + solo + "”", beta,
-    {receipt:restored.resume_from, assignment:"Use the caption 「" + solo + "」"});
+  const nextB = await ask("Use this caption in the earlier comparison “" + solo + "”", beta,
+    {receipt:restored.resume_from, requestProject:"", assignment:"Use the caption 「" + solo + "」"});
   assert.equal(children.length, 6);
   assert.match(JSON.stringify(children.at(-1)), new RegExp("verified-" + beta + "-2"));
   assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));
+  const beforeCorrection = answers.length;
+  await ask("Revisit " + alpha + " after the break", alpha,
+    {receipt:nextA, requestProject:alpha.toLowerCase(), wrongDelivery:nextB});
+  assert.equal(answers.length, beforeCorrection + 2);
+  assert.equal(children.length, 7);
+  assert.match(JSON.stringify(children.at(-1)), new RegExp("verified-" + alpha));
+  assert.doesNotMatch(JSON.stringify(children.at(-1)), new RegExp("verified-" + beta));
   team = await client.createAutomaticTeam("Another", home.id, randomUUID());
   await ask("No public project in this team");
   assert.ok(!answers.at(-1).roster.includes(b));
@@ -240,7 +260,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     assert.deepEqual(recentDeliveries(sql, original.id, origin, home.id, randomUUID()), []);
     assert.deepEqual(recentDeliveries(sql, original.id, origin, former, owner), []);
     const sessions = db.prepare("SELECT session_id AS id FROM project_turns ORDER BY rowid").all();
-    assert.equal(sessions.length, 6);
+    assert.equal(sessions.length, 7);
+    assert.equal(sessions[0].id, sessions[6].id);
     assert.equal(sessions[1].id, sessions[5].id);
     assert.equal(sessions[0].id, sessions[2].id);
     assert.equal(new Set(sessions.map(s => s.id)).size, 4);

@@ -242,7 +242,7 @@ test("automatic Home can message a delivered teammate without publishing its pri
     calls.push(names);
     const feedback=body.messages.findLast(m=>m.role==="tool");
     if (action==="fallback") {
-      const delegate = project => call("delegate", {bot_id:target, project, resume_from:publicRef,
+      const delegate = project => call("delegate", {bot_id:target, project, resume_from:publicRef,request_project:"",
         instruction:"Public revision", summary:"Keep this in the group", artifact_ids:[]});
       if (!feedback || body.messages.at(-1).role!=="tool") return delegate("wrong-" + label);
       if (feedback.content.includes("No handoff"))
@@ -585,7 +585,9 @@ test("independent private requests overlap with distinct same-role Bots, without
   assert.equal(received.length,6);
 });
 
-test("a second owner turn can amend an active private assignment only from its origin", {timeout:45000}, async t=>{
+for (const oversized of [false,true]) test(
+  "a second owner turn can amend an active private assignment only from its origin" + (oversized ? " (large edit)" : ""),
+  {timeout:45000}, async t=>{
   const database = join(await testDirectory(t,"peer-update-"),"chat.sqlite");
   const store = new Store(database);
   const owner = store.createBot("Owner","Coordinate work.");
@@ -594,6 +596,8 @@ test("a second owner turn can amend an active private assignment only from its o
   const started=Promise.withResolvers(), hold=Promise.withResolvers();
   const change = "Use revision "+randomUUID();
   const amendmentHints=[];
+  const ownerInput = "Change the draft" + (oversized ? "界".repeat(3000) : "");
+  const stale = Promise.withResolvers();
   const projectHints=[];
   const brief="Prepare draft "+randomUUID()+" ".repeat(160)+"private tail";
   const deliveryTools=[];
@@ -615,14 +619,19 @@ test("a second owner turn can amend an active private assignment only from its o
       if (users.includes(change)) return reply("New draft");
       started.resolve();
       await hold.promise;
-      return reply("Original draft");
+      reply("Original draft");
+      stale.resolve();
+      return;
     }
     const last=body.messages.at(-1);
     const closing = last.role==="user" && last.content.startsWith("Hyperbot receipt:");
     const evidence = closing ? body.messages.at(-2) : last;
     if (evidence.role==="tool") {
       const result=JSON.parse(evidence.content);
-      if (closing) acknowledgments.push([result.status, result.next, body.tools?.length ?? 0]);
+      if (closing || result.next==="acknowledge_submission") {
+        acknowledgments.push(result.status);
+        return reply("Already applied. Duplicate result.");
+      }
       if (result.reply) {
         deliveries.push(result);
         deliveryTools.push(body.tools?.some(t=>t.function.name==="propose_bot") ?? false);
@@ -664,17 +673,21 @@ test("a second owner turn can amend an active private assignment only from its o
     await started.promise;
     assert.equal((await done(await send(other,"Check visibility"))).output,"absent");
     const conflict=await done(await send(chat,"Duplicate draft"));
-    assert.equal(conflict.output,"pending");
+    assert.equal(conflict.output,"Change submitted.");
     assert.equal(conflicts.length,1);
     assert.equal(conflicts[0].next,"amend_bot_task");
     const key=randomUUID();
-    const update=await send(chat,"Change the draft",key);
+    const update=await send(chat,ownerInput,key);
     const result=await done(update);
-    assert.equal(result.output,"pending",JSON.stringify(result));
-    assert.equal((await send(chat,"Change the draft",key)).id,update.id);
+    assert.equal(result.output,"Change submitted.",JSON.stringify(result));
+    assert.equal((await send(chat,ownerInput,key)).id,update.id);
+    // Keep the superseded provider response blocked until the amended
+    // result has committed. Its late arrival must not replace the answer.
+    assert.equal((await done(first)).output,"New draft");
   } finally { hold.resolve(); }
+  await stale.promise;
   assert.equal((await done(first)).output,"New draft");
-  assert.deepEqual(acknowledgments,Array(2).fill(["pending","acknowledge_submission",0]));
+  assert.deepEqual(acknowledgments,[], "the acknowledgment does not need another model call");
   assert.deepEqual(amendmentHints,[true,true]);
   assert.deepEqual(projectHints,Array(2).fill([true,false,false,true]));
   assert.deepEqual(deliveries.map(r=>r.received_amendments),[["Add a heading",change]]);
@@ -692,12 +705,21 @@ test("a second owner turn can amend an active private assignment only from its o
   assert.deepEqual(deliveries[0].amendment_outcomes,["Add a heading",change].map(text=>({text,status:"received"})));
   assert.ok(!("amendment_outcomes" in deliveries[1]));
   assert.equal(deliveries[0].original_assignment,brief);
+  if (oversized) {
+    assert.equal(deliveries[0].owner_updates_omitted,true);
+    assert.ok(!("owner_updates" in deliveries[0]));
+    assert.ok(!("input_precedence" in deliveries[0]));
+  } else {
+    assert.deepEqual(deliveries[0].owner_updates, ["Duplicate draft", ownerInput]);
+    assert.equal(deliveries[0].input_precedence,"latest_received_change_per_field");
+  }
+  assert.ok(!observed.some(s=>s.includes("Duplicate draft")));
+  assert.ok(!("owner_updates" in deliveries[1]));
   assert.equal(deliveries[0].verification,"required");
-  assert.equal(deliveries[0].next,"deliver_reply");
+  assert.equal(deliveries[0].next,oversized ? "report_unconfirmed" : "deliver_reply");
   assert.ok(!("original_assignment" in deliveries[1]));
   assert.ok(!("verification" in deliveries[1]));
   assert.ok(!("next" in deliveries[1]));
-  assert.equal(deliveries[0].input_precedence,"latest_received_change_per_field");
   const fields = Object.keys(deliveries[0]);
   assert.ok(fields.indexOf("original_assignment") < fields.indexOf("received_amendments"));
   assert.ok(!("input_precedence" in deliveries[1]));
@@ -954,6 +976,8 @@ test("late private update cannot turn an old reply into proof of revision", {tim
   const read=await done(await send("read"));
   assert.equal(read.receipt,result.receipt);
   assert.equal(read.reply,"Old version");
+  assert.equal(read.next,"report_unconfirmed");
+  assert.ok(!("owner_updates" in read));
   assert.ok(!("amendment_outcomes" in read));
 });
 

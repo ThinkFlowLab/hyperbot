@@ -144,6 +144,8 @@ export class HandoffTools implements ScopedToolProvider {
         properties: {
           bot_id: { type: "string", ...recipient },
           ...(targets.automatic && { role: roleSchema,
+            request_project: { type: "string", maxLength: 100,
+              description: "With resume_from, copy the target project name from the current human request. Use an empty string only for an unambiguous unnamed follow-up. Captions and examples are not targets. If unsure, ask. Omit for new work." },
             resume_from: { type: "string", minLength: 1, maxLength: 160,
               description: "For revisions copy resume_from and project from the matching public delivery in the request or the selected Bot's roster deliveries. Use that Bot's ID. Omit for new work." },
             project: { type: "string", minLength: 1, maxLength: 100, pattern: "\\S",
@@ -201,6 +203,7 @@ export class HandoffTools implements ScopedToolProvider {
     return { content: "Delegation requested.", delegation: {
       ...(role && { role }),
       ...(typeof parameters.resume_from === "string" && { resumeFrom: parameters.resume_from }),
+      ...(typeof parameters.request_project === "string" && { requestProject: parameters.request_project }),
       ...(typeof parameters.project === "string" && { project: parameters.project }),
       botId: parameters.bot_id as string,
       instruction: (parameters.instruction as string).trim(), summary: (parameters.summary as string).trim(),
