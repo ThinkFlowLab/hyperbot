@@ -14,6 +14,29 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_recovery_fields_reject_private_or_inconsistent_labels(self):
+        module = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))
+        fields = module["recovery_fields"]
+        result = dict(state="failed", lastAgentEvent="tool.intent private", failureStage="private", error="private", timings=[dict(kind="private")],
+                      evidence=dict(lastSandboxOutcome="private", unfollowedAttachmentOffsets=True))
+        self.assertTrue(all(v is None for v in fields(result, {}, 1).values()))
+        data = {f"{key}_sandbox_calls": 0 for key in module["SANDBOX_OUTCOMES"]}
+        data["ok_sandbox_calls"] = 1
+        result.update(error="execution_failed", answer="**private**")
+        result["evidence"].update(lastSandboxOutcome="ok", unfollowedAttachmentOffsets=2)
+        row = fields(result, data, 1)
+        self.assertEqual(row["answer_shape"], "markdown_like")
+        self.assertEqual(row["failure_code"], "execution_failed")
+        self.assertIsNone(row["unfollowed_attachment_offsets"])
+        self.assertEqual(row["sandbox_recovery"], "all_ok")
+        self.assertNotIn("private", json.dumps(row))
+        result["evidence"]["lastSandboxOutcome"] = "nonzero"
+        self.assertIsNone(fields(result, data, 1)["sandbox_recovery"])
+        data["nonzero_sandbox_calls"] = 1
+        self.assertEqual(fields(result, data, 1)["sandbox_recovery"], "ended_in_error")
+        data["unknown_sandbox_calls"] = 1
+        self.assertEqual(fields(result, data, 1)["sandbox_recovery"], "unknown")
+
     def test_last_call_only_preserves_bounded_outcomes(self):
         category = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["LAST_CALL"]
         for reason in ("output_truncated", "model_context_overflow", "model_api_error", "model_provider_524"):
@@ -271,6 +294,8 @@ sys.exit({exit_code})
                     result["timings"] = [dict(kind="model", step_id=private, started_ms=1797351200123,
                                               finished_ms=1797351200154)]
                     result["lastAgentCall"] = "model_http_402"
+                    result["lastAgentEvent"] = "execution.paused"
+                    result["failureStage"] = "worker"
                     purpose = "agent" if destination == root else "context_compaction"
                     result["usageByPurpose"] = [dict(result["usage"], key=purpose, extra=private)]
                     result["tools"] = [{"name": "read_artifact", "status": status}
@@ -280,6 +305,7 @@ sys.exit({exit_code})
                                         ("sandbox_python", "sandbox_python_file", "sandbox_bash")]
                     result["tools"].append(dict(name="sandbox_python", status="denied"))
                     result["evidence"] = {"delivery": "verified" if state == "succeeded" else "not_reached",
+                                          "lastSandboxOutcome": "ok", "unfollowedAttachmentOffsets": 1,
                                           "sandboxOutcomes": dict(ok=1, unstaged=1, input_path=0, image_import=1,
                                                                   sheet_import=0, other_import=0, nonzero=0, timed_out=0,
                                                                   install_failed=0, tool_error=0, unknown=0, extra=private),
@@ -356,6 +382,15 @@ sys.exit({exit_code})
                 self.assertEqual(len(rows), finished)
                 self.assertEqual(rows[0]["correct"], str(attempt == 2))
                 self.assertEqual(rows[0]["peak_agent_input_tokens"], "20")
+                self.assertEqual(rows[0]["sandbox_recovery"], "success_after_error")
+                self.assertEqual(rows[0]["unfollowed_attachment_offsets"], "1")
+                self.assertEqual(rows[0]["last_step_kind"], "model")
+                self.assertEqual(rows[0]["failure_stage"], "worker" if attempt == 1 else "")
+                self.assertEqual(rows[0]["failed_agent_event"], "execution.paused" if attempt == 1 else "")
+                self.assertEqual(summary["sandbox_recovery"], {"success_after_error": 1})
+                self.assertEqual(summary["failed_agent_events"], {"execution.paused": 1} if attempt == 1 else {})
+                self.assertEqual(rows[1]["sandbox_recovery"], "")
+                self.assertEqual(rows[1]["unfollowed_attachment_offsets"], "")
                 self.assertEqual(rows[1]["window_switches"], "")
                 self.assertEqual(summary["window_diagnostics"], dict(cases_with_data=1, cases_with_peak=1,
                     peak_agent_input_tokens=20, cases_with_switches=1, window_switches=2, repeated_tool_calls=3))

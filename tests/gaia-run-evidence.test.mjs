@@ -7,7 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
 
 test("the official no-computer profile keeps web and isolated analysis tools without host shell or Bot creation", { timeout: 40_000 }, async t => {
   const directory = await testDirectory(t, "gaia-profile-");
@@ -30,6 +30,8 @@ test("the official no-computer profile keeps web and isolated analysis tools wit
     "spawn_agent", "fork_agent", "list_agents", "wait_agent", "send_message", "interrupt_agent",
   ]));
   for (const name of enabledTools.slice(2)) assert.match(tools.get(name), /Networking is unavailable/);
+  assert.match(tools.get("read_artifact"), /next_offset.*same file and member/);
+  assert.match(tools.get("sandbox_python"), /workspace=task on each call/);
   const desktop = await officialProfile(directory, "examples/gaia-validation-tools.mjs", true);
   assert.deepEqual(desktop.hostEnv, {});
   assert.ok(!desktop.disabled.includes("desktop-cua"));
@@ -55,6 +57,21 @@ test("window evidence isolates agent input peaks, switch events and exact repeat
     agentRequests: 3, measuredRequests: 2, peakInputTokens: 90, windowSwitches: 1, repeatedToolCalls: 1,
   });
   assert.equal(collectWindowEvidence(db, "b").repeatedToolCalls, 0);
+});
+
+test("failure evidence only reports allowlisted stages and the last event from this run", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE events (id, run_id, state, payload);
+    CREATE TABLE agent_events (run_id, type);
+    INSERT INTO events VALUES (1,'a','failed','{"failureStage":"private"}'),
+      (2,'b','failed','{"failureStage":"tool","detail":"private"}'), (3,'b','running','{}');
+    INSERT INTO agent_events VALUES ('b','tool.intent'), ('b','tool.completed'), ('a','private');
+  `);
+  assert.deepEqual(failedRunEvidence(db, "a"), { lastAgentEvent: "unknown", failureStage: null });
+  assert.deepEqual(failedRunEvidence(db, "b"), { lastAgentEvent: "tool.completed", failureStage: "tool" });
+  assert.deepEqual(failedRunEvidence(db, "c"), { lastAgentEvent: "none", failureStage: null });
 });
 
 test("failed-run evidence follows the last main call, excluding helpers and unrelated runs", t => {
@@ -205,6 +222,27 @@ test("sandbox receipts distinguish dispatch from script success without exposing
   assert.doesNotMatch(JSON.stringify(result), /private|__proto__|stderr|PIL/);
 });
 
+test("recovery evidence matches exact pages and keeps the last completed sandbox outcome", () => {
+  const page = (offset, next_offset, extra = {}) => ({ name: "read_artifact", status: "complete",
+    parameters: JSON.stringify({ artifact_id: "private", member: "private", offset, ...extra }),
+    content: JSON.stringify({ text: "private", next_offset }) });
+  const script = exitCode => ({ name: "sandbox_python", status: "complete",
+    content: JSON.stringify({ status: "completed", exitCode, stderr: "private" }) });
+  const first = page(0, 100);
+  const receipts = [first, first, page(100, null, { member: "other" }), page(100, null, { artifact_id: "other" }),
+    page(100, null, { find: "private" }), page(100, "private"), script(1)];
+  receipts[5].content = '{"status":"not_found"}';
+  const evidence = evidenceOutcomes({}, receipts);
+  assert.equal(evidence.unfollowedAttachmentOffsets, 1);
+  assert.equal(evidence.lastSandboxOutcome, "nonzero");
+  assert.doesNotMatch(JSON.stringify(evidence), /private/);
+  const complete = evidenceOutcomes({}, [page(100, 200), ...receipts, page(200, null), script(0),
+    { ...script(1), status: "denied" }]);
+  assert.equal(complete.unfollowedAttachmentOffsets, 0);
+  assert.equal(complete.lastSandboxOutcome, "ok");
+  assert.equal(evidenceOutcomes({}, [{ ...first, parameters: "" }]).unfollowedAttachmentOffsets, null);
+});
+
 test("evidence distinguishes repeated research, provider failures and Chat delivery without storing tool content", () => {
   const reply = (name, data) => ({ name, status: "complete", content: JSON.stringify(data) });
   const result = evidenceOutcomes({ state: "succeeded", browserVerified: false }, [
@@ -228,6 +266,7 @@ test("evidence distinguishes repeated research, provider failures and Chat deliv
       extended: 0, extended_clipped: 0, cached: 1, unknown: 0 },
     pageRetries: null,
     attachmentReads: { distinct: 0, repeated: 0, unclassified: 0 },
+    unfollowedAttachmentOffsets: 0, lastSandboxOutcome: null,
     webReads: { fetch_webpage: { ok: 1, unavailable: 1, retrieval_budget_exhausted: 1 } },
     toolFailures: { failed: 0, denied: 0, unknown: 1 },
     delivery: "unverified",
@@ -381,6 +420,34 @@ test("unreadable batches count each source without a saved artifact", () => {
     assert.deepEqual(evidenceOutcomes({}, [row({ pages: invalid, noNewEvidence: true })]).webReads.fetch_webpage, { unclassified: 1 });
   }
   assert.deepEqual(evidenceOutcomes({}, [row({ pages, noNewEvidence: 1 })]).webReads.fetch_webpage, { unclassified: 1 });
+});
+
+test("sandbox errors survive tool pauses and trigger a targeted recovery reminder", { timeout: 40_000 }, async t => {
+  const directory = await testDirectory(t, "sandbox-recovery-");
+  const { profile, hostEnv } = await officialProfile(directory, officialNoComputer, false);
+  const model = await startFakeModel(t, (body, response) => {
+    const count = body.messages.filter(m => m.role === "tool").length;
+    // Unavailable inputs fail at staging, before Docker starts.
+    const args = { code: "pass", artifact_ids: [randomUUID()] };
+    const message = body.stream && count < 2 ? { role: "assistant", content: null, tool_calls: [{
+      id: "script-" + count, type: "function", function: { name: "sandbox_python", arguments: JSON.stringify(args) },
+    }] } : { role: "assistant", content: "Missing input." };
+    modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
+  });
+  const { client } = await launchStack(t, { database: ":memory:", profile, model: { name: "fixture", url: model.url },
+    env: { server: { DEEPSEEK_API_KEY: "fixture", ...hostEnv } } });
+  const bot = await client.createBot("Analyst", "Check the files.", { enabledTools: ["sandbox_python"] });
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Check both inputs.", randomUUID());
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Missing input.");
+  const calls = model.requests.filter(body => body.stream);
+  assert.equal(calls.length, 3);
+  const reminders = i => calls[i].messages.filter(m => m.role === "user" && m.content.includes("Check the sandbox status"));
+  assert.equal(reminders(1).length, 0);
+  assert.equal(reminders(2).length, 1);
+  for (const message of calls[2].messages.filter(m => m.role === "tool")) {
+    assert.equal(JSON.parse(message.content).status, "input_unavailable_or_too_large");
+  }
 });
 
 test("unreadable batches across different URLs trigger the Worker source reminder", { timeout: 40_000 }, async t => {

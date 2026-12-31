@@ -193,6 +193,14 @@ can be deliberate and does not establish that the tool returned identical
 content. Blank columns mean the breakdown is missing or inconsistent with
 the completed call count. Earlier runs cannot be classified from totals alone.
 
+`unfollowed_attachment_offsets` counts distinct positive `next_offset` values
+offered in text pages without a corresponding text page from a direct read
+of the same file, member and offset in the run. Parallel reads can arrive in
+either order. A literal search can skip text, so it cannot confirm coverage.
+Zero means no unmatched offers were observed. The agent may have used a
+sandbox, a different offset or only the relevant excerpt. A blank indicates
+missing telemetry or an unclassified location.
+
 ## Inspect sandbox results
 
 A completed tool call can return a failed script. For each task,
@@ -216,6 +224,23 @@ fields. Denied and failed dispatches stay in the existing tool failure counts.
 Blank breakdowns indicate missing or inconsistent data. Check
 `sandbox_diagnostics.cases_with_data` in `summary.json` against `finished`
 before comparing attempts. A measured task can have zero sandbox calls.
+
+## Trace recovery and delivery
+
+`sandbox_recovery` groups tasks with completed sandbox calls in request
+order. `all_ok` means every script succeeded. `success_after_error` means
+the last call succeeded after at least one error. `ended_in_error` means
+the last call failed. Any unclassified result gives `unknown`. Missing or
+inconsistent evidence and tasks without completed calls leave the field
+blank. A later success can belong to unrelated work. Check the answer
+separately. The summary counts tasks in each observed category.
+
+Use `last_step_kind` for the last operation by start time. A failed run can
+also report `failure_stage`, `failed_agent_event` and a recognized `failure_code`. The last
+recorded event can precede the failure. The summary groups these events
+under `failed_agent_events`. `answer_shape` distinguishes empty, single-line,
+multiline and Markdown-like strings using a heuristic. The scorer receives
+the original output. These columns contain no excerpts or free-form errors.
 
 ## Cost per accepted answer
 
@@ -279,7 +304,10 @@ obtain wall time or used alone to infer provider latency.
 For a successful run without a verified final reply, `unverified_replies`
 counts empty output, missing or ambiguous visible replies, text mismatch
 and unavailable browser checks. Older receipts without a reason count as
-unknown. These diagnostics leave the delivery and scoring checks unchanged.
+unknown. Chromium checks for one visible final reply. For Chat Markdown,
+it compares the entire rendered tree with Chat’s rendering of the original
+output, including link targets, and rejects hidden content. Plain replies
+use visible text equality.
 
 For example, the [December 3 scores](2026-12-03-no-computer-scores.csv)
 contain 164 scored timings after excluding one interruption. Sorting

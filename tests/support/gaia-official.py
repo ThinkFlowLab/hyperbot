@@ -252,10 +252,55 @@ def search_counts(evidence, completed):
     return reconciled_counts(evidence.get("searchOutcomes"), fields, completed, "web_searches")
 
 
+SANDBOX_OUTCOMES = ("ok", "unstaged", "input_path", "image_import", "sheet_import", "other_import",
+                    "nonzero", "timed_out", "install_failed", "tool_error", "unknown")
+
+
 def sandbox_counts(evidence, completed):
-    fields = ("ok", "unstaged", "input_path", "image_import", "sheet_import", "other_import",
-              "nonzero", "timed_out", "install_failed", "tool_error", "unknown")
-    return reconciled_counts(evidence.get("sandboxOutcomes"), fields, completed, "sandbox_calls")
+    return reconciled_counts(evidence.get("sandboxOutcomes"), SANDBOX_OUTCOMES, completed, "sandbox_calls")
+
+
+def recovery_fields(result, sandbox, reads):
+    evidence = result.get("evidence", {})
+    last = evidence.get("lastSandboxOutcome")
+    recovery = None
+    if last in SANDBOX_OUTCOMES and sandbox[f"{last}_sandbox_calls"]:
+        if sandbox["unknown_sandbox_calls"]:
+            recovery = "unknown"
+        elif last != "ok":
+            recovery = "ended_in_error"
+        elif any(sandbox[f"{key}_sandbox_calls"] for key in SANDBOX_OUTCOMES if key != "ok"):
+            recovery = "success_after_error"
+        else:
+            recovery = "all_ok"
+    remaining = evidence.get("unfollowedAttachmentOffsets")
+    if type(remaining) is not int or not 0 <= remaining <= reads:
+        remaining = None
+    steps = result.get("timings")
+    step = steps[-1] if isinstance(steps, list) and steps else None
+    kind = step.get("kind") if isinstance(step, dict) else None
+    stage = result.get("failureStage")
+    stages = ("authorization", "configuration", "context", "execution", "human_input", "tool", "handoff", "worker")
+    event = result.get("lastAgentEvent")
+    events = ("execution.started", "model.completed", "tool.intent", "tool.completed", "execution.paused",
+              "execution.final", "window.switched", "progress.updated", "reply.delta", "none", "unknown")
+    error = result.get("error")
+    answer = result.get("answer")
+    shape = None
+    if isinstance(answer, str):
+        text = answer.strip()
+        if not text:
+            shape = "empty"
+        elif re.search(r"\*\*|`|\[[^\[\]\n]+\]\(|^(?:#{1,6}|[-*]|[0-9]+\.)\s", text, re.MULTILINE):
+            shape = "markdown_like"
+        else:
+            shape = "multiline" if len(text.splitlines()) > 1 else "single_line"
+    return {"sandbox_recovery": recovery, "unfollowed_attachment_offsets": remaining,
+            "last_step_kind": kind if kind in ("model", "tool", "worker_reconnect") else None,
+            "failure_stage": stage if result["state"] == "failed" and stage in stages else None,
+            "failed_agent_event": event if result["state"] == "failed" and event in events else None,
+            "failure_code": error if result["state"] != "succeeded" and isinstance(error, str) and error in ERROR_CODES else None,
+            "answer_shape": shape}
 
 
 def page_counts(evidence):
@@ -401,6 +446,7 @@ def score(directory, partial=False, attempt=1):
                          "web_search_calls": calls["web_search"], "attachment_read_calls": calls["read_artifact"],
                          **window_counts(result), **search_data,
                          "sandbox_calls": sandbox_calls, **sandbox_data,
+                         **recovery_fields(result, sandbox_data, calls["read_artifact"]),
                          **page_counts(evidence),
                          **page_data,
                          **attachment_counts(evidence, calls["read_artifact"]),
@@ -426,6 +472,8 @@ def score(directory, partial=False, attempt=1):
                "page_diagnostics": diagnostics, "window_diagnostics": window_diagnostics(rows),
                "search_diagnostics": search_diagnostics,
                "sandbox_diagnostics": sandbox_diagnostics,
+               "sandbox_recovery": Counter(row["sandbox_recovery"] for row in rows if row["sandbox_recovery"]),
+               "failed_agent_events": Counter(row["failed_agent_event"] for row in rows if row["failed_agent_event"]),
                "research_evidence": research, "tool_failures": tool_failures, "chat_delivery": delivery,
                "with_model_calls": sum(row["model_calls"] > 0 for row in rows),
                "browser_verified": sum(row["browser_verified"] for row in rows),

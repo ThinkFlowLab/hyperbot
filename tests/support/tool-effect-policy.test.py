@@ -26,6 +26,36 @@ def read_scope(*names):
 
 
 class BatchReadTests(unittest.TestCase):
+    def test_attachment_search_miss_is_not_a_new_page(self):
+        miss = '{"status":"not_found","message":"No match"}'
+        self.assertEqual(read_evidence.classify_receipt(True, miss, "read_artifact"), ("empty", None))
+        self.assertEqual(read_evidence.classify_receipt(True, miss, "other")[0], "returned_content")
+        page = '{"text":"not_found","next_offset":15}'
+        self.assertEqual(read_evidence.classify_receipt(True, page, "read_artifact")[0], "returned_content")
+
+    def test_sandbox_dispatch_is_not_script_success(self):
+        def read(tool, **fields):
+            text = json.dumps(fields)
+            message = read_evidence.read_receipt_message("run", tool, "call", True, text)
+            self.assertEqual(message.content, text)
+            return message
+
+        errors = [read("sandbox_python", status="completed", exitCode=1, stderr="first", next="check"),
+                  read("sandbox_bash", status="completed", exitCode=2, stderr="second")]
+        self.assertIsNone(read_evidence.read_progress_notice(errors[:1], "run"))
+        notice = read_evidence.read_progress_notice(errors, "run")
+        self.assertIn("artifact_ids", notice.content)
+        self.assertNotIn("second", notice.content)
+        self.assertIsNone(read_evidence.read_progress_notice(errors, "other"))
+        success = read("sandbox_python", status="completed", exitCode=0, stdout="answer")
+        self.assertIsNone(read_evidence.read_progress_notice([errors[0], success, errors[1]], "run"))
+        for status in ("timed_out", "invalid_workspace", "input_unavailable_or_too_large", "package_install_failed"):
+            self.assertEqual(read_evidence.classify_receipt(True, json.dumps({"status": status}), "sandbox_bash"),
+                             ("sandbox_error", None))
+        for tool, code in (("read_artifact", 1), ("sandbox_python", True), ("sandbox_bash", "1")):
+            text = json.dumps({"status": "completed", "exitCode": code})
+            self.assertEqual(read_evidence.classify_receipt(True, text, tool)[0], "returned_content")
+
     def test_search_progress_is_run_scoped_and_resets_on_evidence(self):
         def read(index, tool="web_search", ok=True):
             return read_evidence.read_receipt_message("run", tool, str(index), ok, "Result " + str(index))
