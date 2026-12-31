@@ -190,6 +190,22 @@ const runColumns = `id, bot_id AS botId, CASE WHEN group_id IS NULL THEN convers
   trigger_source AS triggerSource, trigger_name AS triggerName, bot_profile_version AS botProfileVersion,
   input, ${projectedState} AS state, execution_attempt AS attempt,
   output, error, output_preview AS outputPreview, output_revision AS outputRevision`;
+
+// Keep the column positions in sync with runColumns and the two message links.
+type MessageRunRow = [
+  id: string, botId: string, conversationId: string | null, groupId: string | null,
+  parentRunId: string | null, childRunId: string | null, triggerSource: AutomationSource | null,
+  triggerName: string | null, botProfileVersion: number, input: string, state: RunState, attempt: number,
+  output: string | null, error: string | null, outputPreview: string | null, outputRevision: number,
+  sourceMessageId: string, invitationMessageId: string | null,
+];
+const messageRunQuery = `
+  SELECT ${runColumns}, runs.origin_message_id AS sourceMessageId, ${invitationColumn}
+  FROM (SELECT value FROM json_each(?)) j CROSS JOIN runs INDEXED BY runs_by_origin_message
+    ON runs.conversation_id = ? AND runs.origin_message_id = j.value AND runs.origin_message_id IS NOT NULL
+  ORDER BY runs.rowid
+`;
+
 const visibleRunFilter = `(NOT EXISTS (SELECT 1 FROM host_executions WHERE run_id = runs.id)
   OR (${subjectManages("runs.owner_id")} AND runs.application_id IS ?)) AND (
   (? AND group_id IS NULL AND (
@@ -745,22 +761,27 @@ export class Store implements MemoryStore {
   }
 
   private messageRuns(conversationId: string, ids: string[]) {
+    if (!ids.length) return [];
     const uniqueIds = ids.length > 1 ? [...new Set(ids)] : ids;
-    const linked = uniqueIds.length ? this.db.all<Run & { sourceMessageId: string; invitationMessageId: string | null }>(`
-      SELECT ${runColumns}, runs.origin_message_id AS sourceMessageId, ${invitationColumn}
-      FROM (SELECT value FROM json_each(?)) j CROSS JOIN runs INDEXED BY runs_by_origin_message
-        ON runs.conversation_id = ? AND runs.origin_message_id = j.value AND runs.origin_message_id IS NOT NULL
-      ORDER BY runs.rowid
-    `, JSON.stringify(uniqueIds), conversationId) : [];
-    const groupRunIds = linked.flatMap((run) => run.groupId ? [run.id] : []);
-    const teamProgressByRun = groupRunIds.length ? this.groupTeam.progressBatch(groupRunIds) : undefined;
-    return linked.map(({ sourceMessageId, invitationMessageId, ...run }) => {
-      const teamProgress = teamProgressByRun?.get(run.id);
-      return {
-        sourceMessageId, ...(invitationMessageId && { invitationMessageId }),
-        run: teamProgress ? { ...run, teamProgress } : run,
-      };
+    // Build each public run once, without copying a keyed SQLite row.
+    const linked = this.db.tuples<MessageRunRow>(messageRunQuery).all(JSON.stringify(uniqueIds), conversationId);
+    const groupRunIds: string[] = [];
+    const items = linked.map(([id, botId, conversationId, groupId, parentRunId, childRunId, triggerSource,
+      triggerName, botProfileVersion, input, state, attempt, output, error, outputPreview, outputRevision,
+      sourceMessageId, invitationMessageId]) => {
+      if (groupId) groupRunIds.push(id);
+      const run: Run = { id, botId, conversationId, groupId, parentRunId, childRunId, triggerSource,
+        triggerName, botProfileVersion, input, state, attempt, output, error, outputPreview, outputRevision };
+      return { sourceMessageId, ...(invitationMessageId && { invitationMessageId }), run };
     });
+    if (groupRunIds.length) {
+      const progress = this.groupTeam.progressBatch(groupRunIds);
+      for (const { run } of items) {
+        const team = progress.get(run.id);
+        if (team) run.teamProgress = team;
+      }
+    }
+    return items;
   }
 
   private withTeamProgress(run: Run): Run {

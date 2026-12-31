@@ -22,14 +22,17 @@ export function sameToolContract(original: ToolDefinition | undefined, current: 
 
 const validToolName = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 
+const scopedValidatorLimit = 256;
+
 export class ToolRegistry {
-  private readonly schemas = new Ajv({ strict: false });
+  private scopedCompiler?: Ajv;
+  private compilationCount = 0;
   private readonly tools = new Map<string, RegisteredTool>();
   private readonly scopedValidators = new Map<string, ValidateFunction>();
 
   constructor(providers: readonly ToolProvider[], private scoped: readonly ScopedToolProvider[] = [],
               private bindings?: ReadonlyMap<ToolProvider | ScopedToolProvider, string>, readonly connector?: ScopedToolProvider) {
-    const schemas = this.schemas;
+    const schemas = new Ajv({ strict: false });
     for (const provider of providers) {
       for (const definition of provider.definitions()) {
         if (!isWorkerMessage("ToolDefinition", definition) || this.tools.has(definition.name)) {
@@ -119,17 +122,31 @@ export class ToolRegistry {
 
   valid(offer: ToolOffer, parameters: Record<string, unknown>): boolean {
     if (offer.kind === "local") return !!this.tools.get(offer.definition.name)?.validate(parameters);
-    const key = JSON.stringify([offer.binding, offer.definition.name, offer.definition.version, offer.definition.parameters]);
+    // Only cache the parameter check. Binding and dispatch still use the current offer.
+    const schema = offer.definition.parameters;
+    const key = JSON.stringify(schema);
     let validate = this.scopedValidators.get(key);
     if (!validate) {
-      const schema = offer.definition.parameters;
-      validate = typeof (schema as { $id?: unknown }).$id === "string"
-        ? new Ajv({ strict: false }).compile(schema)
-        : this.schemas.compile(schema);
+      validate = this.compileScoped(schema);
       this.scopedValidators.set(key, validate);
-      if (this.scopedValidators.size > 256) this.scopedValidators.delete(this.scopedValidators.keys().next().value!);
+      if (this.scopedValidators.size > scopedValidatorLimit) this.scopedValidators.delete(this.scopedValidators.keys().next().value!);
     }
     return validate(parameters);
+  }
+
+  private compileScoped(schema: ToolDefinition["parameters"]): ValidateFunction {
+    if (typeof schema.$id === "string") return new Ajv({ strict: false }).compile(schema);
+    // Ajv retains both schema objects and generated code beyond map eviction.
+    // Bound the compiler lifetime too, counting unsuccessful compilations.
+    if (!this.scopedCompiler || this.compilationCount >= scopedValidatorLimit) {
+      const compiler = new Ajv({ strict: false });
+      // Replay local definitions in registration order so scoped $refs still resolve.
+      for (const { definition } of this.tools.values()) compiler.compile(definition.parameters);
+      this.scopedCompiler = compiler;
+      this.compilationCount = 0;
+    }
+    this.compilationCount++;
+    return this.scopedCompiler.compile(structuredClone(schema));
   }
 
   async execute(offer: ToolOffer, parameters: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
