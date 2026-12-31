@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { optional } from "../packages/persistence/dist/sqlite-schema.js";
 import { Store } from "../packages/persistence/dist/store.js";
-import { seedReleaseDatabase } from "./support/release-db.mjs";
+import { seedEmptyRelease, seedReleaseDatabase } from "./support/release-db.mjs";
 
 function directory(t) {
   const dir = mkdtempSync(join(tmpdir(), "hyperbot-baseline-"));
@@ -13,7 +14,7 @@ function directory(t) {
   return dir;
 }
 
-test("fresh and v0.0.1 databases converge and reopening v101 leaves the schema unchanged", t => {
+test("fresh and v0.0.1 databases converge and reopening v102 leaves the schema unchanged", t => {
   const dir = directory(t);
   const path = join(dir, "upgrade.sqlite");
   seedReleaseDatabase(path);
@@ -27,16 +28,18 @@ test("fresh and v0.0.1 databases converge and reopening v101 leaves the schema u
     INSERT INTO artifact_digests VALUES ('prior', 'saved-digest');`);
   old.close();
   function open(filename) {
-    new Store(filename).close();
+    const store = new Store(filename);
+    try {
+      for (const table of optional.keys()) store.db.prepare(`SELECT 1 FROM ${table} LIMIT 0`);
+    } finally { store.close(); }
     const db = new DatabaseSync(filename, { readOnly: true });
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 101);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 102);
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
       if (filename === path) assert.equal(db.prepare("SELECT rowid FROM chat_fts WHERE chat_fts MATCH 'hello'").get().rowid, 1);
       if (filename === path) assert.equal(db.prepare(`SELECT data FROM tool_result_images i
         JOIN action_requests a ON i.call_id = a.id WHERE a.status = 'approved'`).get().data, "preview");
-      if (filename === path) assert.equal(db.prepare(`SELECT sha256 FROM artifacts a JOIN artifact_digests d
-        ON a.id = d.artifact_id WHERE a.rowid = 7 AND a.media_type = 'application/octet-stream'`).get().sha256, "saved-digest");
+      if (filename === path) assert.equal(db.prepare(`SELECT sha256 FROM artifacts WHERE rowid = 7 AND media_type = 'application/octet-stream'`).get().sha256, "saved-digest");
       return { schema: db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name").all(),
         revision: db.prepare("PRAGMA schema_version").get().schema_version };
     } finally { db.close(); }
@@ -48,7 +51,7 @@ test("fresh and v0.0.1 databases converge and reopening v101 leaves the schema u
 
 test("unsupported SQLite versions fail before migration", t => {
   const path = join(directory(t), "unsupported.sqlite");
-  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 102]) {
+  for (const version of [-1, ...Array.from({ length: 68 }, (_, i) => i + 1), 103]) {
     const db = new DatabaseSync(path);
     db.exec(`PRAGMA user_version = ${version}`);
     db.close();
@@ -107,6 +110,7 @@ test("replaying the v80 status upgrade preserves newer connector receipts", t =>
 
 test("v100 capture overrides and renamed group settings survive consolidation and restart", t => {
   const path = join(directory(t), "settings.sqlite");
+  seedEmptyRelease(path);
   const initial = new Store(path);
   assert.equal(initial.db.get("PRAGMA cache_size").cache_size, process.platform === "linux" ? -12288 : -16000);
   const optIn = initial.createBot("In", "").id;

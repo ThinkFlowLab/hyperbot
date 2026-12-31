@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { HyperbotClient } from "../packages/sdk/dist/index.js";
 import { startFakeModel, modelReply } from "./support/openai.mjs";
@@ -89,6 +90,12 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
   const run = await solo.createRun(bot.id, "Check the profile", randomUUID());
   assert.equal((await solo.waitForRun(run.id, undefined, AbortSignal.timeout(5_000))).output, "Profile ready.");
   await stop(minimal.child);
+  const db = new DatabaseSync(join(folder, "state.db"), { readOnly: true });
+  try {
+    const tables = db.prepare("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT GLOB 'sqlite_*'").all();
+    assert.ok(tables.length < 50);
+    for (const name of ["schedules", "webhooks", "connector_triggers"]) assert.ok(!tables.some(row => row.name === name));
+  } finally { db.close(); }
 
   const application = await boot({ HYPERBOT_PROFILE: profile });
   const full = new HyperbotClient(application.address, token);

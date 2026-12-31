@@ -1,3 +1,4 @@
+import { seedEmptyRelease } from "./support/release-db.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -199,6 +200,7 @@ test("search and ensure stage a novel role, with role reuse and removal respecte
 
 test("v90 managed identities remain eligible without adopting unrelated Bots", async t => {
   const path = join(await testDirectory(t, "roles-"), "upgrade.sqlite");
+  seedEmptyRelease(path);
   let store = new Store(path);
   const home = store.createBot("Home", "Answer");
   const old = store.createBot("Preservation", "Conserve");
@@ -258,6 +260,7 @@ test("one managed Bot resumes a project after switching, restart and replay, wit
 
 test("v91 upgrade preserves session IDs and references for prior native turns", async t => {
   const path = join(await testDirectory(t, "session-upgrade-"), "old.sqlite");
+  seedEmptyRelease(path);
   let store = new Store(path);
   const home = store.createBot("Home", "Answer");
   const api = await open(store);

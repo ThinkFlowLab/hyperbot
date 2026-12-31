@@ -67,24 +67,33 @@ export function prefixInvalidations(db: Sqlite, runId: string, attempt: number):
 }
 
 export function runTrace(db: Sqlite, runId: string, attempt: number | undefined): RunTrace | undefined {
-  const record = db.get<Omit<RunTrace, "triggerEventHash"> & { externalEventId: string | null }>(`
+  const record = db.get<RunTrace & { sourceId: string; automation: AutomationSource | null }>(`
     SELECT r.id AS runId, r.bot_id AS botId, e.execution_id AS executionId, e.worker_id AS workerId,
       r.conversation_id AS conversationId, COALESCE(r.parent_run_id, (SELECT root_id FROM subagent_tasks WHERE child_id = r.id)) AS parentRunId,
       COALESCE(r.trigger_source, CASE WHEN r.origin_message_id IS NULL THEN 'task' ELSE 'chat' END) AS triggerSource,
-      COALESCE(s.schedule_id, w.webhook_id, t.trigger_id, r.origin_message_id) AS triggerId,
-      s.id AS triggerOccurrenceId, COALESCE(w.external_id, t.event_id) AS externalEventId,
+      r.origin_message_id AS triggerId, NULL AS triggerOccurrenceId,
+      COALESCE(r.parent_run_id, r.id) AS sourceId, COALESCE(parent.trigger_source, r.trigger_source) AS automation,
       COALESCE(a.session_id, a.run_id) AS agentSessionId, result.id AS resultMessageId,
       COALESCE(?, r.execution_attempt) AS attempt
     FROM runs r
-    LEFT JOIN schedule_occurrences s ON s.run_id = COALESCE(r.parent_run_id, r.id)
-    LEFT JOIN webhook_deliveries w ON w.run_id = COALESCE(r.parent_run_id, r.id)
-    LEFT JOIN connector_trigger_deliveries t ON t.run_id = COALESCE(r.parent_run_id, r.id)
+    LEFT JOIN runs parent ON parent.id = r.parent_run_id
     LEFT JOIN run_attempt_executions e ON e.run_id = r.id AND e.attempt = COALESCE(?, r.execution_attempt)
     LEFT JOIN messages result ON result.run_id = r.id
     LEFT JOIN agent_requests a ON a.run_id = r.id AND a.attempt = COALESCE(?, r.execution_attempt)
     WHERE r.id = ?
   `, attempt ?? null, attempt ?? null, attempt ?? null, runId);
   if (!record) return undefined;
-  const { externalEventId, ...trace } = record;
-  return externalEventId ? { ...trace, triggerEventHash: createHash("sha256").update(externalEventId).digest("hex") } : trace;
+  const { sourceId, automation, ...trace } = record;
+  // A normal chat must not install or scan three unrelated delivery stores.
+  if (!automation) return trace;
+  const delivery = db.get<{ id: string; occurrence: string | null; event: string | null }>(
+    automation === "schedule" ? "SELECT schedule_id AS id, id AS occurrence, NULL AS event FROM schedule_occurrences WHERE run_id = ?"
+    : automation === "webhook" ? "SELECT webhook_id AS id, NULL AS occurrence, external_id AS event FROM webhook_deliveries WHERE run_id = ?"
+    : "SELECT trigger_id AS id, NULL AS occurrence, event_id AS event FROM connector_trigger_deliveries WHERE run_id = ?", sourceId);
+  if (delivery) {
+    trace.triggerId = delivery.id;
+    trace.triggerOccurrenceId = delivery.occurrence;
+    if (delivery.event) trace.triggerEventHash = createHash("sha256").update(delivery.event).digest("hex");
+  }
+  return trace;
 }

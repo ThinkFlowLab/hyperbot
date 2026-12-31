@@ -262,7 +262,7 @@ print(base64.b64encode(buf.getvalue()).decode())
     const artifact = artifacts.find((item) => item.name === name);
     assert.equal(artifact.mediaType, mediaType);
     assert.equal(artifact.size, bytes.byteLength);
-    const row = db.prepare("SELECT a.run_id, a.size, a.media_type, d.sha256 FROM artifacts a LEFT JOIN artifact_digests d ON d.artifact_id = a.id WHERE a.id = ?").get(artifact.id);
+    const row = db.prepare("SELECT run_id, size, media_type, sha256 FROM artifacts WHERE id = ?").get(artifact.id);
     assert.equal(row.run_id, run.id);
     assert.equal(row.size, bytes.byteLength);
     assert.equal(row.media_type, mediaType);

@@ -48,14 +48,15 @@ export function assertStorage(db: DatabaseSync, expected: Binding[], allowEmptyN
     const after = expected.find((binding) => binding.slot === slot);
     if (isDeepStrictEqual(before, after)) continue;
     const table = slot === "memoryStore" ? "memories" : "artifacts";
-    if (allowEmptyNative && !before && !db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) continue;
+    if (allowEmptyNative && !before && (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)
+        || !db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) continue;
     throw new Error(`Hyperbot ${slot} does not match the database. Use the matching extension or restore a portable backup into a new data directory.`);
   }
 }
 
 export function bindStorage(db: Sqlite, settings: Binding[], externalMemory = false) {
   db.transaction(() => {
-    if (externalMemory) db.exec("DELETE FROM memory_revisions; DELETE FROM memories;");
+    if (externalMemory && db.hasTable("memories")) db.exec("DELETE FROM memory_revisions; DELETE FROM memories;");
     db.exec("DELETE FROM storage_bindings");
     const bind = db.prepare("INSERT INTO storage_bindings VALUES (?, ?, ?)");
     for (const { slot, id, version } of settings) bind.run(slot, id, version);

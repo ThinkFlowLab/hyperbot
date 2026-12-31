@@ -52,6 +52,7 @@ test("reject invalid batches before writing and roll back a mid-batch storage fa
     [{ ...valid, visibility: "public" }], [{ ...valid, expiresAt: "2099-01-01" }], [{ ...valid, sourceRunId: "fake" }]]) {
     await assert.rejects(owner.importMemories(id, bad), { status: 400, code: "invalid_memory" });
   }
+  assert.deepEqual(await owner.listMemories(id), []);
   store.db.exec("CREATE TRIGGER stop_import BEFORE INSERT ON memories WHEN NEW.text='stop' BEGIN SELECT RAISE(ABORT,'stop'); END");
   await assert.rejects(owner.importMemories(id, [valid, { text: "stop" }]), { status: 500 });
   assert.deepEqual(await owner.listMemories(id), []);

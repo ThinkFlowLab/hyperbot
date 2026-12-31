@@ -1,3 +1,4 @@
+import { seedEmptyRelease } from "./support/release-db.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -211,13 +212,14 @@ test("visibleRuns state filters return the projected states and use runs_by_stat
 
 test("v87 upgrades reuse the origin index for scoped message run lookups", (t) => {
   const path = join(directory(t), "v87.sqlite");
+  seedEmptyRelease(path);
   new Store(path).close();
   const downgrade = new DatabaseSync(path);
   downgrade.exec("DROP INDEX runs_by_origin_message; PRAGMA user_version = 87;");
   downgrade.close();
   const store = new Store(path);
   t.after(() => store.close());
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 101);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 102);
   assert.equal(store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'runs_by_conversation_origin'").get(), undefined);
 
   const bot = store.createBot("Chat", "Help.");

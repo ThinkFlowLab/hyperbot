@@ -43,7 +43,9 @@ function contents(path: string): Contents {
     if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("The snapshot has invalid database references");
     const artifactQuery = tables.has("artifact_digests")
       ? "SELECT a.id, a.size, d.sha256 FROM artifacts a LEFT JOIN artifact_digests d ON d.artifact_id = a.id ORDER BY a.id"
-      : "SELECT id, size, NULL AS sha256 FROM artifacts ORDER BY id";
+      : db.prepare("SELECT 1 FROM pragma_table_info('artifacts') WHERE name = 'sha256'").get()
+        ? "SELECT id, size, sha256 FROM artifacts ORDER BY id"
+        : "SELECT id, size, NULL AS sha256 FROM artifacts ORDER BY id";
     const artifacts = tables.has("artifacts") ? db.prepare(artifactQuery).all() as ArtifactEntry[] : [];
     const computers = tables.has("bot_computers")
       ? db.prepare("SELECT id FROM bot_computers ORDER BY id").all().map(({ id }) => id as string) : [];
@@ -259,7 +261,7 @@ async function verifyStoredMemories(memories: PortableMemoryStore, input: string
     new Store(snapshot).close();
     const db = new Sqlite(snapshot, { readOnly: true });
     try {
-      if (!isDeepStrictEqual(structuredClone(memories.exportState()), new SqliteMemories(db).exportState())) {
+      if (!isDeepStrictEqual(structuredClone(memories.exportState()), db.hasTable("memories") ? new SqliteMemories(db).exportState() : [])) {
         throw new Error("Restored memory state differs from the backup");
       }
     } finally { db.close(); }
@@ -275,7 +277,7 @@ async function prepareRestoredDatabase(input: string, pendingDatabase: string, d
   try {
     storage = openStorage(directory, selection);
     if (storage.memories) {
-      const records = new SqliteMemories(db).exportState();
+      const records = db.hasTable("memories") ? new SqliteMemories(db).exportState() : [];
       if (!storage.memories.addExpiringMemory && records.some(entry => entry.expiresAt !== undefined)) {
         throw new Error("Target memory storage does not support expiry");
       }
@@ -300,8 +302,8 @@ async function prepareRestoredDatabase(input: string, pendingDatabase: string, d
     }
     bindStorage(db, configuredStorage(selection), !!storage.memories);
     db.transaction(() => {
-      const saveDigest = db.prepare("INSERT INTO artifact_digests (artifact_id, sha256) VALUES (?, ?) ON CONFLICT (artifact_id) DO NOTHING");
-      for (const { id, sha256 } of manifest.artifacts) saveDigest.run(id, sha256);
+      const saveDigest = db.prepare("UPDATE artifacts SET sha256 = ? WHERE id = ? AND sha256 IS NULL");
+      for (const { id, sha256 } of manifest.artifacts) saveDigest.run(sha256, id);
     });
     db.exec("PRAGMA journal_mode = DELETE");
   } finally {

@@ -11,8 +11,7 @@ type Row = Omit<ConnectorTriggerRecord, "payloadFields" | "enabled" | "remoteDis
 const columns = `id, remote_id AS remoteId, connection_id AS connectionId, owner_id AS userId, application_id AS appId,
   trigger_slug AS trigger, name, bot_id AS botId, conversation_id AS conversationId, group_id AS groupId, handoff_bot_id AS handoffBotId,
   instruction, payload_fields AS payloadFields, enabled,
-  (SELECT rebound_at FROM connector_trigger_rebindings WHERE trigger_id = connector_triggers.id) AS reboundAt,
-  EXISTS (SELECT 1 FROM connector_trigger_disable_receipts WHERE trigger_id = connector_triggers.id) AS disableConfirmed`;
+  rebound_at AS reboundAt, disable_confirmed_at IS NOT NULL AS disableConfirmed`;
 
 export class ConnectorTriggerStore {
   constructor(private db: Sqlite) {}
@@ -61,12 +60,9 @@ export class ConnectorTriggerStore {
       if (prior) {
         this.db.prepare(`
           UPDATE connector_triggers SET application_id = ?, trigger_slug = ?, name = ?, bot_id = ?, conversation_id = ?, group_id = ?,
-            handoff_bot_id = ?, instruction = ?, payload_fields = ?, enabled = 1 WHERE id = ?
+            handoff_bot_id = ?, instruction = ?, payload_fields = ?, enabled = 1, rebound_at = ?, disable_confirmed_at = NULL WHERE id = ?
         `).run(principal.appId, spec.trigger, spec.name, spec.botId, spec.conversationId ?? null, spec.groupId ?? null, spec.handoffBotId ?? null,
-          spec.instruction, JSON.stringify(spec.payloadFields ?? []), id);
-        this.db.prepare(`INSERT INTO connector_trigger_rebindings (trigger_id, rebound_at) VALUES (?, ?)
-          ON CONFLICT (trigger_id) DO UPDATE SET rebound_at = excluded.rebound_at`).run(id, Date.now());
-        this.db.prepare("DELETE FROM connector_trigger_disable_receipts WHERE trigger_id = ?").run(id);
+          spec.instruction, JSON.stringify(spec.payloadFields ?? []), Date.now(), id);
         this.db.prepare("UPDATE connector_trigger_creation_requests SET superseded = 1 WHERE trigger_id = ?").run(id);
       } else {
         this.db.prepare(`
@@ -95,8 +91,8 @@ export class ConnectorTriggerStore {
 
   confirmRemoteDisable(id: string): void {
     this.db.prepare(`
-      INSERT OR IGNORE INTO connector_trigger_disable_receipts (trigger_id, confirmed_at)
-      SELECT id, ? FROM connector_triggers WHERE id = ? AND enabled = 0
+      UPDATE connector_triggers SET disable_confirmed_at = ?
+      WHERE id = ? AND enabled = 0 AND disable_confirmed_at IS NULL
     `).run(new Date().toISOString(), id);
   }
 

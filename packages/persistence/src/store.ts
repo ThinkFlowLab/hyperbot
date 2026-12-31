@@ -12,9 +12,9 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { migrateCompactState, migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
+import { migrateReceipts, migrateCompactState, migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
-import { migrateBaseline } from "./baseline.js";
+import { schema, version as schemaVersion } from "./sqlite-schema.js";
 import { uploadMediaType } from "./artifact-media.js";
 import type { ArtifactStore, CapturedMemoryChange, ContextSummary, GroupTeamPlanner } from "@hyperbot/core";
 import type { RuntimeStorePolicies } from "./runtime-store.js";
@@ -304,18 +304,23 @@ export class Store implements MemoryStore {
       this.db.exec(process.platform === "linux" ? "PRAGMA cache_size = -12288" : "PRAGMA cache_size = -16000");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies, migrateCompactState];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies, migrateCompactState, migrateReceipts];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
-      if (version === 0) migrateBaseline(this.db, true);
-      else if (version < baseline) {
+      if (version === 0) {
+        this.db.transaction(() => this.db.exec(`${schema.core}
+          INSERT INTO users VALUES ('local-owner', 'Local owner', 'user', NULL, 0, 'local-workspace', 'admin', NULL);
+          INSERT INTO workspaces VALUES ('local-workspace', 'Local workspace');
+          PRAGMA user_version = ${schemaVersion};`));
+      } else if (version < baseline) {
         throw new Error(`Unsupported Hyperbot database version ${version}. Upgrades are supported from v0.0.1 onward.`);
       }
-      for (const upgrade of upgrades.slice(Math.max(0, version - baseline))) upgrade(this.db);
-      this.db.cached("DELETE FROM history_progress WHERE expires_at <= ?").run(Date.now());
+      if (version) for (const upgrade of upgrades.slice(version - baseline)) upgrade(this.db);
+      if (version && this.db.hasTable("history_progress"))
+        this.db.cached("DELETE FROM history_progress WHERE expires_at <= ?").run(Date.now());
       this.approvalRules = new ApprovalRules(this.db, (bot, user) => this.ownsBot(bot, user) && this.access.isHuman(user));
-      backfillMemories(this.db);
+      if (version && this.db.hasTable("memory_index_progress")) backfillMemories(this.db);
       this.memories = new SqliteMemories(this.db, this.scopedGroupMemory);
       this.agentState = factories.agentSession(this.db);
       this.steering = new RunSteeringStore(this.db);
@@ -930,14 +935,15 @@ export class Store implements MemoryStore {
       const scopedKey = messageScoped ? messageKey : legacyKey;
       const alternate = messageScoped ? legacyKey : messageKey;
       // The original run API keeps its key namespace and can replay a message from the same conversation.
-      const existing = this.db.get<Run>(`
-        SELECT ${runColumns} FROM runs WHERE request_key = ?
+      const replay = this.db.get<{ id: string }>(`
+        SELECT id FROM runs WHERE request_key = ?
         OR (request_key = ? AND conversation_id IS ?)
         OR (request_key = ? AND (? OR conversation_id IS ?) AND owner_id = 'local-owner' AND application_id IS NULL AND group_id IS NULL)
         ORDER BY CASE WHEN request_key = ? THEN 0 ELSE 1 END LIMIT 1
       `, scopedKey, alternate, conversationId, principal.userId === localOwnerId ? key : null,
       Number(!messageScoped), conversationId, scopedKey);
-      if (existing) {
+      if (replay) {
+        const existing = this.getRun(replay.id)!;
         if (existing.botId !== botId || existing.conversationId !== conversationId || existing.input !== input) return undefined;
         const message = conversationId ? this.messageForRun(conversationId, existing.id) : undefined;
         const savedFiles = message ? message.artifacts ?? [] : this.tools.inputArtifacts(existing.id);
@@ -1787,13 +1793,21 @@ export class Store implements MemoryStore {
     if (!this.db.get("SELECT 1 FROM runs WHERE state IN ('queued', 'running') LIMIT 1")) return undefined;
     return this.db.transaction(() => {
       this.collectHostChildren();
-      const resumable = localOnly ? undefined : this.db.get<Run>(`
+      // With exactly one queued run, no running peers and no leases, there
+      // cannot be an earlier speaker, active draft, host queue or paused predecessor.
+      const sole = localOnly ? undefined : this.db.get<{ id: string }>(`
+        SELECT id FROM runs WHERE state = 'queued'
+          AND NOT EXISTS (SELECT 1 FROM runs WHERE state = 'queued' LIMIT 1 OFFSET 1)
+          AND NOT EXISTS (SELECT 1 FROM runs WHERE state = 'running')
+          AND NOT EXISTS (SELECT 1 FROM run_leases)
+        LIMIT 1`);
+      const resumable = localOnly || sole ? undefined : this.db.get<Run>(`
         SELECT ${runColumns} FROM runs WHERE state = 'running'
         AND EXISTS (SELECT 1 FROM tool_pauses p WHERE p.run_id = runs.id AND (p.desktop_retry_at IS NULL OR p.desktop_retry_at <= ?))
         AND NOT ${pendingUserAction} AND NOT ${pendingSpecialist} AND NOT ${pendingPeer} AND NOT EXISTS (SELECT 1 FROM host_tool_waits w WHERE ${pendingHostWait}) AND NOT ${isLeased}
         ORDER BY rowid LIMIT 1
       `, Date.now());
-      const run = resumable ?? this.db.get<Run>(`
+      const run = sole ? this.getRun(sole.id) : resumable ?? this.db.get<Run>(`
         SELECT ${runColumns} FROM runs WHERE state = 'queued' AND NOT ${awaitingTeam} AND NOT ${isLeased}
         ${localOnly ? "AND bot_id IN (SELECT id FROM bots WHERE harness_id IS NOT NULL)" : ""}
         AND NOT EXISTS (
@@ -3800,7 +3814,7 @@ export class Store implements MemoryStore {
   }
 
   claimMemoryCapture(idleMs = 0): MemoryCaptureJob | undefined {
-    if (!this.memoryCaptureImplementation) return undefined;
+    if (!this.memoryCaptureImplementation || !this.db.hasTable("memory_capture_jobs")) return undefined;
     const now = Date.now();
     return this.db.get<MemoryCaptureJob>(`
       -- Capture jobs appear only at completion. Materialize the small active
@@ -3920,10 +3934,10 @@ export class Store implements MemoryStore {
                      onAbandonedExecution?: (runId: string, executionId: string, workerId?: string) => void): void {
     const abandoned = this.db.transaction(() => {
       const abandoned: { runId: string; executionId: string; workerId: string | null }[] = [];
-      const stale = this.db.all<RunRecord>(`
+      const stale = this.db.get("SELECT 1 FROM runs WHERE state = 'running' LIMIT 1") ? this.db.all<RunRecord>(`
         SELECT ${runColumns}, ${executionColumns} FROM runs WHERE state = 'running'
         AND NOT ${hasHandoffChild}
-      `);
+      `) : [];
       for (const run of stale) {
         const lease = this.db.get<{ id: string; workerId: string | null; undispatched: number }>(`
           SELECT id, worker_id AS workerId, undispatched FROM run_leases WHERE run_id = ?
@@ -3952,7 +3966,8 @@ export class Store implements MemoryStore {
         }
         interrupt("host_restarted");
       }
-      if (!this.features.enabled("bot-handoff") || !this.features.enabled("app-connections")) {
+      if ((!this.features.enabled("bot-handoff") || !this.features.enabled("app-connections"))
+          && this.db.get("SELECT 1 FROM runs WHERE state = 'queued' LIMIT 1")) {
         const queued = this.db.all<RunRecord>(`SELECT ${runColumns}, ${executionColumns} FROM runs
           WHERE state = 'queued' AND (group_id IS NOT NULL OR origin_connection_id IS NOT NULL)`);
         for (const run of queued) {

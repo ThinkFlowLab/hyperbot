@@ -1,3 +1,4 @@
+import { seedEmptyRelease } from "./support/release-db.mjs";
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -162,6 +163,7 @@ test("signed webhook enqueues exactly once and delivers through the original gro
 test("keyed Webhook creation and credential rotation can be retried after losing a response", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hyperbot-webhook-creation-"));
   const database = join(directory, "base.sqlite");
+  seedEmptyRelease(database);
   const token = "webhook-creation-owner-token1";
   let app;
   t.after(async () => { try { await app?.close(); } finally { await rm(directory, { recursive: true, force: true }); } });

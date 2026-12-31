@@ -127,8 +127,8 @@ export class ConnectionStore {
 
   list(userId: string): AppConnection[] {
     return this.db.all<Omit<AppConnection, "remoteRevocation"> & { confirmedAt: string | null }>(`
-      SELECT a.id, a.toolkit, a.account_label AS accountLabel, a.status, a.connected_at AS connectedAt, r.confirmed_at AS confirmedAt
-      FROM connector_accounts a LEFT JOIN connector_revocation_receipts r ON r.connection_id = a.id
+      SELECT a.id, a.toolkit, a.account_label AS accountLabel, a.status, a.connected_at AS connectedAt, a.revocation_confirmed_at AS confirmedAt
+      FROM connector_accounts a
       WHERE a.owner_id = ? ORDER BY a.rowid
     `, userId).map(({ confirmedAt, accountLabel, ...account }) => ({
       ...account, ...(accountLabel && { accountLabel }),
@@ -148,13 +148,13 @@ export class ConnectionStore {
   }
 
   remoteRevocationConfirmed(id: string): boolean {
-    return !!this.db.get("SELECT 1 FROM connector_revocation_receipts WHERE connection_id = ?", id);
+    return !!this.db.get("SELECT 1 FROM connector_accounts WHERE id = ? AND revocation_confirmed_at IS NOT NULL", id);
   }
 
   confirmRemoteRevocation(id: string): void {
     this.db.prepare(`
-      INSERT OR IGNORE INTO connector_revocation_receipts (connection_id, confirmed_at)
-      SELECT id, ? FROM connector_accounts WHERE id = ? AND status = 'revoked'
+      UPDATE connector_accounts SET revocation_confirmed_at = ?
+      WHERE id = ? AND status = 'revoked' AND revocation_confirmed_at IS NULL
     `).run(new Date().toISOString(), id);
   }
 
