@@ -620,3 +620,13 @@ text nor upstream answers. Use the host schedule and quote metadata to
 decide when to skip it. The [group identity test](../../tests/group-identity.test.mjs)
 checks call order, reasoning mode, replay and the preview controls with
 `node --test tests/group-identity.test.mjs`.
+
+## Check progress across different successful reads
+
+One attachment task took 73 model requests in the [first rerun](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52882293221)
+and 146 in the [second](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52898739572).
+Both missed the answer. Distinct searches interleaved with fresh page reads
+can reset a duplicate detector indefinitely. Use the [mixed lookup fixture](../../tests/web-read-progress.test.mjs)
+and [large page check](../../tests/web-search.test.mjs) with
+`node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs`.
+Verify access to omitted text and allow further research.

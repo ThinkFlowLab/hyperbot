@@ -55,7 +55,7 @@ function shellTails(call: ToolCallRecord, content: string, limit: number) {
   } catch { return; }
 }
 
-function page(id: string, text: string, offset: number, limits?: ToolResultLimits, first?: { status: "partial"; noNewEvidence?: boolean }) {
+function page(id: string, text: string, offset: number, limits?: ToolResultLimits, first?: { status: "partial"; noNewEvidence?: boolean; next?: string }) {
   const inlineLimit = limits?.inlineLimit ?? defaultToolInlineLimit;
   const pageSize = limits?.pageSize ?? defaultPageSize;
   function encode(boundary: number) {
@@ -78,15 +78,27 @@ function page(id: string, text: string, offset: number, limits?: ToolResultLimit
   return encode(low);
 }
 
+function prefersPages(content: string, name?: string, hostWait = false) {
+  if (hostWait || name !== "fetch_webpage" || content.length <= 8192 || !content.includes('"preferPaging":true')) return false;
+  try {
+    const data = JSON.parse(content);
+    return data?.preferPaging === true && data.status === "ok" && typeof data.untrustedPage?.text === "string";
+  } catch { return false; }
+}
+
 export function toolReply(call: ToolCallRecord, canPage: boolean, limits?: ToolResultLimits) {
   const inlineLimit = effectiveInlineLimit(limits, Boolean(call.hostWait), call.name);
   const content = call.content ?? "The tool did not complete.";
-  if (content.length <= inlineLimit) return content;
+  const progressive = canPage && call.status === "complete" && call.effect === "read"
+    && prefersPages(content, call.name, !!call.hostWait) && content.length > (limits?.pageSize ?? defaultPageSize);
+  if (content.length <= inlineLimit && !progressive) return content;
   if (call.status === "complete") {
     const tails = shellTails(call, content, inlineLimit);
     if (canPage) {
       return page(call.id, content, 0, limits, {
-        status: "partial", ...(call.effect === "read" && progressHint(content)), ...tails,
+        status: "partial",
+        ...(progressive && { next: "Use read_tool_result with find and offset 0 for a specific fact, or continue at next_offset." }),
+        ...(call.effect === "read" && progressHint(content)), ...tails,
       });
     }
     if (tails) {
@@ -112,7 +124,8 @@ export class ToolResultPages implements ScopedToolProvider {
     let offset = Number(parameters.offset);
     const limits = this.store.hostExecutionRequest?.(runId)?.toolResultLimits;
     const inlineLimit = effectiveInlineLimit(limits, Boolean(completed?.hostWait), completed?.name);
-    if (!result || result.length <= inlineLimit || offset >= result.length) {
+    if (!result || offset >= result.length || (result.length <= inlineLimit &&
+        !prefersPages(result, completed?.name, completed?.hostWait))) {
       return { content: JSON.stringify({ error: "tool_result_unavailable", message: "Use a result ID and offset reported by a tool in this task." }) };
     }
     if (typeof parameters.find === "string") {

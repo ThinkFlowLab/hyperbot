@@ -56,6 +56,34 @@ class BatchReadTests(unittest.TestCase):
             text = json.dumps({"status": "completed", "exitCode": code})
             self.assertEqual(read_evidence.classify_receipt(True, text, tool)[0], "returned_content")
 
+    def test_mixed_research_survives_distinct_evidence_and_stops_at_user_boundaries(self):
+        def read(i):
+            return read_evidence.read_receipt_message("r", ("web_search", "fetch_webpage", "read_artifact")[i % 3],
+                                                      str(i), True, "private " + str(i))
+        messages = [read(i) for i in range(17)]
+        notice = read_evidence.read_progress_notice
+        self.assertIsNone(notice(messages[:-1], "r"))
+        checkpoint = notice(messages, "r")
+        self.assertIn("Research checkpoint", checkpoint.content)
+        self.assertNotIn("private", checkpoint.content)
+        self.assertIsNone(notice(messages, "other"))
+        self.assertIsNone(notice(messages[:-1] + [read_evidence.UserMessage(content="new"), messages[-1]], "r"))
+        self.assertIsNone(notice(messages + [checkpoint, read(18)], "r"))
+        self.assertIn("Research checkpoint", notice(messages + [checkpoint] + messages, "r").content)
+
+    def test_success_after_a_failed_script_checks_file_coverage_once(self):
+        def run(code, inputs):
+            body = json.dumps(dict(status="completed", exitCode=code, inputs=inputs, stderr="private"))
+            return read_evidence.read_receipt_message("r", "sandbox_python", str(code), True, body)
+        failed, recovered = run(1, []), run(0, ["private"])
+        notice = read_evidence.read_progress_notice
+        self.assertIsNone(notice([failed, run(0, [])], "r"))
+        self.assertIsNone(notice([recovered], "r"))
+        check = notice([failed, recovered], "r")
+        self.assertIn("intended inputs", check.content)
+        self.assertNotIn("private", check.content)
+        self.assertIsNone(notice([failed, recovered, check, recovered], "r"))
+
     def test_search_progress_is_run_scoped_and_resets_on_evidence(self):
         def read(index, tool="web_search", ok=True):
             return read_evidence.read_receipt_message("run", tool, str(index), ok, "Result " + str(index))

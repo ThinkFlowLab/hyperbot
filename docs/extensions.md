@@ -548,7 +548,7 @@ values under blank headers by cell address. For example, a row with a
 named route and an unlabeled station code reads `Route: Train, B2: OAK-421`.
 Sheets with no named headers keep Agent Core's column summaries.
 
-For ZIP, call `read_artifact` without `member` for the index, then pass the exact listed path to read one supported file. The reader opens that member in memory. It accepts supported document formats and common UTF-8 text files, with no recursive archive reading.
+For ZIP, call `read_artifact` without `member` for the index (`archive_index: true`), then pass the exact listed path to read one supported file. The reader opens that member in memory. It accepts supported document formats and common UTF-8 text files, with no recursive archive reading.
 
 For Office files, ZIP indexes and members, and audio transcripts, the host
 requests pages of up to 6,000 Unicode code points with
@@ -745,6 +745,20 @@ when deciding whether a read added evidence. Cache counters stay visible
 and cannot make identical evidence look new. After two consecutive reads
 without new evidence, the Worker suggests switching sources or answering.
 The model can ignore this advice. Retrieval and model budgets still apply.
+
+The Worker also checks progress after 12 web search or webpage receipts
+in the current turn, even when each returned different content. It looks
+back up to 192 messages in the active window. A checkpoint asks the model
+to match requested fields to evidence and identify what remains unresolved.
+It does not impose a tool limit.
+
+After a run has received 64,000 UTF-16 units of inline page text, the web
+reader requests paging for subsequent extracts over 8,192 units. The counter
+uses the in-memory research cache and excludes batch files. When
+`read_tool_result` is available and its configured page is shorter than
+the result, the model gets a first page and a result ID. Use `find` with
+offset zero for a known term or follow `next_offset`. The stored extract
+is unchanged. An upstream extraction limit can still apply.
 
 A batch of webpages counts as one read. A new attachment ID alone adds
 no evidence. The Worker uses the page summaries when every page is

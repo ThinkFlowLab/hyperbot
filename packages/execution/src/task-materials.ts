@@ -296,7 +296,9 @@ export class AttachmentTools implements ScopedToolProvider {
           || (page.nextOffset !== null && (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset || page.nextOffset > maxOffset))) {
         throw new Error("Invalid attachment text page");
       }
-      const result = { next_offset: page.nextOffset, ...(page.truncated === true && { truncated: true }),
+      const index = member === undefined && name.toLowerCase().endsWith(".zip") && reader.id === "agent-core-attachment-reader"
+        ? { archive_index: true, next: "Only filenames and sizes. For contents, read the relevant member paths or process the archive." } : {};
+      const result = { next_offset: page.nextOffset, ...index, ...(page.truncated === true && { truncated: true }),
         text: page.text.toWellFormed() };
       if (!page.preview) {
         const content = JSON.stringify(result);
@@ -306,7 +308,7 @@ export class AttachmentTools implements ScopedToolProvider {
         // from the first omitted code point, even for escaped or astral text.
         const chars = Array.from(result.text);
         return { content: fitPage(chars.length, inline, end => end === chars.length ? content : JSON.stringify({
-          next_offset: offset + end <= maxOffset ? offset + end : null,
+          next_offset: offset + end <= maxOffset ? offset + end : null, ...index,
           ...(page.truncated || offset + end > maxOffset ? { truncated: true } : {}),
           text: chars.slice(0, end).join(""),
         })) };

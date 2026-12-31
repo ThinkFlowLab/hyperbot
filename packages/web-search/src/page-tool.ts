@@ -138,7 +138,13 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
   const { url, urls } = parameters;
   if (urls === undefined) {
     const page = await read(url);
-    return { content: JSON.stringify({ ...page, ...(page.evidence?.new === 0 && { noNewEvidence: true }) }) };
+    // Only count inline extracts, never the bodies saved separately in a batch.
+    // Persist the paging preference in this receipt so replay uses the same boundary.
+    const length = page.untrustedPage?.text.length ?? 0;
+    const preferPaging = length > 8192 && progress.inlineCharacters >= 64_000;
+    progress.inlineCharacters += length;
+    return { content: JSON.stringify({ ...page, ...(preferPaging && { preferPaging: true }),
+      ...(page.evidence?.new === 0 && { noNewEvidence: true }) }) };
   }
   if (url !== undefined || !Array.isArray(urls) || !urls.length || urls.length > 16 || urls.some(value => typeof value !== "string")) {
     return { content: JSON.stringify({ status: "invalid_request" }) };
@@ -186,6 +192,6 @@ export async function fetchPages(readPage: NonNullable<AgentCoreRuntime["readWeb
     next: (dns ? dns + " " : "")
       + "Read the returned Artifact ID with read_hyperbot_artifact if offered, otherwise use the native read_artifact. Each entry has requestedUrl, status and untrustedPage.text. "
       + (longBatch ? "Pass a listed offset to start at that entry or its tail_offset as offset for the end of the saved extract. Check truncated. " : "")
-      + "For calculations with an available sandbox, pass the ID in artifact_ids and read inputs/1-web-pages.json.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
+      + "For sandbox calculations, pass the ID in artifact_ids. Read the numbered web-pages.json at its position in that list.", remainingPages: Number.isFinite(budget) ? budget - progress.pages.size : undefined }),
     artifact: { name: "web-pages.json", mediaType: "text/plain", bytes: Buffer.from(json) } };
 }

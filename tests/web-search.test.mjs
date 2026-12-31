@@ -516,6 +516,8 @@ test("batch offsets address serialized Unicode records within the native reader 
   const rows = JSON.parse(raw);
   assert.equal(raw, JSON.stringify(rows));
   assert.match(next, /tail_offset/);
+  assert.match(next, /artifact_ids.*position/);
+  assert.doesNotMatch(next, /inputs\/1-web-pages/);
   for (const i of [0, 2]) {
     const { offset, tail_offset } = pages[i];
     const chars = [...raw];
@@ -839,4 +841,48 @@ test("cancelling a shared page wait leaves the original read usable", async t =>
   assert.equal(JSON.parse((await original).content).untrustedPage.text, "Result");
   assert.equal(JSON.parse((await get({ url }, t.signal)).content).reused, true);
   assert.equal(calls, 1);
+});
+
+test("long research pages large extracts without losing searchable text or crossing task boundaries", async t => {
+  const { fetchPages } = await import("../packages/web-search/dist/page-tool.js");
+  const { ResearchSessions } = await import("../packages/web-search/dist/research-progress.js");
+  const { toolReply, ToolResultPages } = await import("../packages/execution/dist/tool-results.js");
+  const sessions = new ResearchSessions();
+  t.after(() => sessions.close());
+  const read = async url => ({ status: "ok", url, title: "Report", truncated: false,
+    text: "🐬".repeat(5400) + "correction " + url });
+  const id = "12345678-1234-1234-1234-123456789abc";
+  async function get(index, run = "first") {
+    const url = "https://example.test/" + index;
+    const { content } = await fetchPages(read, sessions.forRun(run), Infinity, { url }, t.signal);
+    return { name: "fetch_webpage", status: "complete", effect: "read", id, content };
+  }
+  const first = await get(0);
+  assert.equal(toolReply(first, true), first.content);
+  for (let i = 1; i <= 12; i++) await get(i);
+  const call = await get(13);
+  assert.equal(toolReply(call, false), call.content);
+  assert.equal(toolReply({ ...call, hostWait: true }, true), call.content);
+  assert.equal(toolReply({ ...call, name: "other" }, true), call.content);
+  const fresh = await get(14, "other");
+  assert.equal(toolReply(fresh, true), fresh.content);
+  const preview = JSON.parse(toolReply(call, true));
+  assert.equal(preview.status, "partial");
+  assert.equal(preview.result_id, id);
+  assert.ok(preview.text.length <= 3000);
+  const reader = new ToolResultPages({ tools: {
+    completedCall: (run, key) => run === "first" && key === id ? call : undefined,
+    completedResult: () => undefined,
+  } });
+  const page = async (offset, find, runId = "first") => JSON.parse((await reader.execute({},
+    { result_id: id, offset, find }, { runId, signal: t.signal })).content);
+  assert.match((await page(0, "correction")).text, /correction https:\/\/example.test\/13/);
+  assert.equal((await page(0, undefined, "other")).error, "tool_result_unavailable");
+  let text = preview.text, cursor = preview.next_offset;
+  while (cursor !== null) {
+    const next = await page(cursor);
+    text += next.text;
+    cursor = next.next_offset;
+  }
+  assert.equal(text, call.content);
 });

@@ -94,6 +94,26 @@ class OfficialGaiaScoringTest(unittest.TestCase):
         result["state"] = "failed"
         self.assertIsNone(fields(result, 3)["research_path"])
 
+    def test_late_cost_and_batch_access_require_consistent_counts(self):
+        fields = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["research_fields"]
+        calls = dict(fetch_webpage=5, read_artifact=1, read_tool_result=1)
+        cost = dict(requests=33, uncached_input=200, cached_input=500, output_tokens=30, weighted_tokens=340)
+        use = dict(batchReads=1, batchStages=1, batchUnused=1, progressive=2, continued=1, uploadOk=1, uploadError=0)
+        result = dict(researchUse=use, windowEvidence=dict(agentRequests=33),
+                      agentTail=dict(calls=1, measuredCalls=1, inputTokens=100, cachedInputTokens=70, outputTokens=2))
+        row = fields(result, calls, 1, cost)
+        self.assertEqual(row["after_32_weighted_tokens"], 43)
+        self.assertEqual(row["after_32_cached_input"], 70)
+        self.assertEqual(row["batch_no_access"], 1)
+        self.assertEqual(row["upload_script_ok"], 1)
+        for key, invalid in [("continued", 2), ("batchUnused", True), ("batchStages", 4)]:
+            bad = dict(result, researchUse=dict(use, **{key: invalid}))
+            self.assertIsNone(fields(bad, calls, 1, cost)["batch_no_access"])
+        for key, invalid in [("calls", 2), ("cachedInputTokens", 120), ("inputTokens", 9999), ("outputTokens", True)]:
+            bad = dict(result, agentTail=dict(result["agentTail"], **{key: invalid}))
+            self.assertIsNone(fields(bad, calls, 1, cost)["after_32_weighted_tokens"])
+        self.assertTrue(all(v is None for v in fields({}, calls, 1, cost).values()))
+
     def test_sandbox_counts_require_completed_receipts_and_keep_missing_counts_blank(self):
         counts = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))["sandbox_counts"]
         row = dict(ok=3, unstaged=1, input_path=1, image_import=0, sheet_import=0, other_import=0,
@@ -313,7 +333,11 @@ sys.exit({exit_code})
                                                     windowSwitches=2, repeatedToolCalls=3, extra=private)
                     result["timings"] = [dict(kind="model", step_id=private, started_ms=1797351200123,
                                               finished_ms=1797351200154)]
-                    result["inputCoverage"] = dict(documents=2, gaps=1, truncated=0, extra=private)
+                    result["inputCoverage"] = dict(documents=2, gaps=1, truncated=0, indexes=1, extra=private)
+                    result["researchUse"] = dict(batchReads=0, batchStages=0, batchUnused=0, progressive=0,
+                                                 continued=0, uploadOk=1, uploadError=1, extra=private)
+                    result["agentTail"] = dict(calls=0, measuredCalls=0, inputTokens=0, cachedInputTokens=0,
+                                               outputTokens=0, extra=private)
                     result["batchErrors"] = dict(tool_arguments_invalid=1, tool_arguments_shape=0,
                                                  tool_call_id=0, tool_batch_limit=0, extra=private)
                     result["lastAgentCall"] = "model_http_402"
@@ -405,6 +429,9 @@ sys.exit({exit_code})
                 self.assertEqual(len(rows), finished)
                 self.assertEqual(rows[0]["correct"], str(attempt == 2))
                 self.assertEqual(rows[0]["input_gaps"], "1")
+                self.assertEqual(rows[0]["input_indexes"], "1")
+                self.assertEqual(rows[0]["upload_script_ok"], "1")
+                self.assertEqual(rows[0]["after_32_cached_input"], "0")
                 self.assertEqual(summary["cases_with_batch_data"], 1)
                 self.assertEqual(summary["invalid_tool_batches"]["tool_arguments_invalid"], 1)
                 self.assertEqual(rows[0]["peak_agent_input_tokens"], "20")

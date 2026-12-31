@@ -202,7 +202,9 @@ sandbox, a different offset or only the relevant excerpt. A blank indicates
 missing telemetry or an unclassified location.
 
 For uploaded files, `input_documents` counts distinct file and member pairs
-with direct text pages. `input_gaps` counts pairs whose pages do not cover
+with direct text pages. ZIP directory listings identified by the reader
+are counted separately in `input_indexes`. Earlier runs included these
+listings in the document count. `input_gaps` counts pairs whose pages do not cover
 the extract from offset zero to a terminal page. Pages may overlap or arrive
 out of order. `input_truncated` counts pairs with an extraction limit flag,
 including those read to the end of the extract. These counts exclude literal
@@ -226,6 +228,27 @@ the existing budget, provided no reply was shown and the run is still active.
 ones. The summary reports `invalid_tool_batches` and `cases_with_batch_data`.
 Blank counts indicate missing or inconsistent telemetry. These diagnostics
 do not affect scoring.
+
+## Inspect long research runs
+
+Use `after_32_weighted_tokens` to separate the cost of main-agent requests
+after the first 32 admissions. It uses the existing weights.
+`after_32_cached_input` is the raw cached input in that interval. Denied
+requests and helper calls do not count. Short tasks with complete telemetry
+report zero. Missing or inconsistent measurements leave a blank. This
+reporting boundary has no effect on execution or the score gate.
+
+- `batch_first_read`, `batch_first_staged` and `batch_no_access` classify
+  saved webpage batches by the first observed text read or explicit sandbox
+  staging of that artifact. A batch summary by itself contains no body.
+- `long_page_previews` counts inline extracts flagged for progressive paging.
+  `long_pages_reopened` counts distinct flagged results with a successful
+  `read_tool_result` text page. A preview request can be ignored if paging
+  is unavailable.
+- `upload_script_ok` and `upload_script_error` count sandbox receipts with an
+  explicit uploaded ID and matching staged input count. Calls reusing an
+  implicit workspace selection are excluded. A script can stage a file and
+  never inspect it. A successful exit cannot verify its answer.
 
 ## Inspect sandbox results
 
