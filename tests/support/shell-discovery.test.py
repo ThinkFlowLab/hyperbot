@@ -134,6 +134,51 @@ class ShellDiscovery(unittest.IsolatedAsyncioTestCase):
 
 
 
+    async def test_search_guard_counts_model_turns_and_resets_on_mixed_batches(self):
+        catalog = SimpleNamespace(id="tools", version="1", entries=[])
+        rail = HostToolDiscoveryRail(**self.params(["clock"], catalog=catalog))
+        async def batch(call_id, *names):
+            calls = [SimpleNamespace(name=name) for name in names]
+            await rail.after_model_call(SimpleNamespace(
+                extra={"_persistent_model_call_id": call_id},
+                inputs=SimpleNamespace(response=SimpleNamespace(tool_calls=calls))))
+
+        for _ in range(12):
+            await batch("same", "tool_search", "tool_search")
+        self.assertEqual(rail.search_turns, {"same"})
+        await batch("mixed", "tool_search", "clock")
+        self.assertFalse(rail.search_turns)
+        for i in range(10):
+            await batch(str(i), "tool_search")
+        visible = [ToolInfo(name="tool_search", description="search", parameters={"type": "object"})]
+        ctx = SimpleNamespace(inputs=SimpleNamespace(tools=visible))
+        await rail.before_model_call(ctx)
+        self.assertEqual(ctx.inputs.tools, visible)
+
+    async def test_host_eager_dispatcher_is_not_advertised_by_search(self):
+        dispatcher = "private_dispatcher"
+        catalog = SimpleNamespace(id="tools", version="1", entries=[])
+        tools = [ToolDefinition(name=name, description=name.replace("_", " "), effect="read",
+                                version="1", discovery=mode, parameters={"type": "object"})
+                 for name, mode in [(dispatcher, "eager"), ("read_tool_result", "auto"), ("clock", "deferred")]]
+        request = SimpleNamespace(runId="test", toolCatalog=catalog, tools=tools, runHooks=None,
+                                  nativeWindowTokens=None)
+        rail = HostToolDiscoveryRail(**discovery_params(request), **discovery_presentation(request, None))
+        for intrinsic in ([], ["search_session_history"], []):
+            ctx = SimpleNamespace(inputs=SimpleNamespace(tools=[
+                ToolInfo(name=name, description=name, parameters={"type": "object"})
+                for name in [dispatcher, "read_tool_result", "clock", *intrinsic]
+            ]))
+            await rail.before_model_call(ctx)
+            self.assertIn(dispatcher, [tool.name for tool in ctx.inputs.tools])
+            self.assertNotIn(dispatcher, rail.catalog.page("all", ""))
+            for query in ("select:" + dispatcher, dispatcher, "private dispatcher"):
+                hits = await rail.search(query, 5, None)
+                self.assertNotIn(dispatcher, [hit["name"] for hit in hits])
+            hits = await rail.search("select:private_dispatcher,clock,read_tool_result", 5, None)
+            self.assertEqual([hit["name"] for hit in hits], ["clock", "read_tool_result"])
+            self.assertEqual(list(rail.discovered), ["clock"])
+
     async def test_eager_attachment_reader_stays_visible_with_hosted_catalog(self):
         native = ["read_hyperbot_artifact", "web_search", "fetch_webpage", "read_tool_result"]
         catalog = SimpleNamespace(id="tools", version="1", entries=[

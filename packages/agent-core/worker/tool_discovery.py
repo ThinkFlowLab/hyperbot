@@ -4,6 +4,7 @@ from asyncio import Lock
 import json
 import re
 
+from openjiuwen.core.foundation.llm import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA, UserMessage
 from openjiuwen.core.foundation.tool import ToolInfo
 from openjiuwen.core.single_agent.prompts.builder import PromptSection
 from openjiuwen.harness.rails.base import DeepAgentRail
@@ -20,6 +21,10 @@ CONNECTOR_TOOL = re.compile(r"[A-Z][A-Z0-9]+_[A-Z0-9_]+|mcp_[A-Za-z0-9_-]+")
 MCP_PREFIX = re.compile(r"mcp(?:__[a-zA-Z0-9_-]+?__|_[a-zA-Z0-9-]+_)")
 CATALOG_CHAR_LIMIT = 4000
 CATALOG_PAGE_SIZE = 15
+# ModelUsage.admit caps one execution at 12 calls, even if the run can span
+# many more calls across host confirmations. Keep one for an honest answer.
+DISCOVERY_ONLY_LIMIT = 11
+DISCOVERY_NOTICE = "hyperbot_discovery_limit"
 SMALL_WINDOW_GUIDANCE = "Use tool_search for missing actions. Call loaded tools by name. Approval rules apply."
 DISCOVERY_GUIDANCE = (
     "Answer directly whenever available evidence or reliable knowledge is sufficient. "
@@ -131,6 +136,11 @@ def pressure_deferred(request, capacity):
 
 
 def discovery_presentation(request, capacity):
+    if request.toolCatalog:
+        # A host may translate an eager dispatcher into public model tools.
+        # Keep it callable on the wire, but do not advertise it via search.
+        # Runtime presentation must not change the stored rail fingerprint.
+        return {"direct_only": {tool.name for tool in request.tools if tool.discovery == "eager"}}
     if not pressure_deferred(request, capacity):
         return {}
     # Leave the published rail and checkpoint fingerprint intact. Pagination
@@ -173,20 +183,22 @@ class HostToolDiscoveryRail(DeepAgentRail):
     priority = 130
 
     def __init__(self, run_id, tools, checkpoint=None, host=None, catalog=None, eager_names=(), denied_names=(),
-                 compact=False, pager=None):
+                 compact=False, pager=None, direct_only=()):
         super().__init__()
         definitions = [ToolInfo.model_validate(tool) for tool in tools]
         if pager is not None:
             definitions.append(ToolInfo(name=pager.name, description=pager.description, parameters=pager.parameters))
-        self.definitions = {tool.name: tool for tool in definitions}
-        self.names = frozenset(self.definitions)
+        # Keep direct tools in names so dynamic Agent Core reindexing cannot
+        # put them back into the exact-name and BM25 indexes on later turns.
+        self.names = frozenset(tool.name for tool in definitions)
+        self.definitions = {tool.name: tool for tool in definitions if tool.name not in direct_only}
         self.deferred_names = self.names.difference(eager_names)
         self.catalog = DeferredToolCatalog(self.deferred_names)
         self.denied_names = frozenset(denied_names)
         self.hosted = catalog is not None
         self.compact = compact
         self.searchable = self.definitions
-        self.index = BM25ToolIndex.build(definitions)
+        self.index = BM25ToolIndex.build(list(self.searchable.values()))
         self.catalog_names = {tool["name"] for tool in tools if catalog and "schemaDigest" in tool}
         self.host = host
         self.schemas = {}
@@ -194,6 +206,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
         self.checkpoint = checkpoint
         self.discovered: dict[str, None] = {}
         self.discovery_lock = Lock()
+        self.search_turns: set[str] = set()
 
     def init(self, agent):
         tool = HostToolSearchTool(self)
@@ -277,7 +290,28 @@ class HostToolDiscoveryRail(DeepAgentRail):
             definitions.append(item.model_copy(update={"parameters": parameters}).model_dump(mode="json"))
         return definitions
 
+    async def after_model_call(self, ctx):
+        if not self.hosted:
+            return
+        call = ctx.extra.get("_persistent_model_call_id")
+        tools = getattr(ctx.inputs.response, "tool_calls", None)
+        if call and tools and all(tool.name == SEARCH for tool in tools):
+            self.search_turns.add(call)
+        else:
+            self.search_turns.clear()
+
     async def before_model_call(self, ctx):
+        if len(self.search_turns) >= DISCOVERY_ONLY_LIMIT:
+            ctx.inputs.tools = []
+            if not any(isinstance(m, UserMessage) and
+                       m.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) == DISCOVERY_NOTICE
+                       for m in ctx.inputs.messages):
+                await ctx.context.add_messages(UserMessage(
+                    content="No action was executed by tool search. Do not call more tools. "
+                            "Answer from verified evidence and explain any unfinished action. "
+                            "Do not claim execution or delivery without confirmation.",
+                    metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: DISCOVERY_NOTICE}))
+            return
         if self.checkpoint:
             window, prefix, resume = self.checkpoint
             if resume:

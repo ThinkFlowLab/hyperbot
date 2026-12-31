@@ -46,7 +46,7 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   const releaseChildren = Promise.withResolvers();
   const retryModelReached = Promise.withResolvers();
   const releaseEmbeddedModel = Promise.withResolvers();
-  let retryModelCalls = 0;
+  let retryModelCalls = 0, discoveryTurns = 0;
   const childModels = new Set();
   const parentModels = new Set();
   const routeKey = randomUUID();
@@ -104,6 +104,18 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
       role === "user" && typeof content === "string" && content.startsWith("{"))?.content
       ?? body.messages.findLast(({ role }) => role === "user").content;
     const input = user.startsWith("{") ? JSON.parse(user).current_request : user;
+    if (input === "Find an unavailable action." || body.messages.some(m => m.role === "user" && m.content === "Find an unavailable action.")) {
+      const fixture = { id: randomUUID(), model: "fixture" };
+      discoveryTurns++;
+      if (!body.tools?.length) {
+        assert(body.messages.some(m => m.role === "user" && m.content?.includes("No action was executed by tool search")));
+        return modelReply(response, body, { role: "assistant", content: "Action unavailable. Nothing was sent." }, fixture);
+      }
+      const query = discoveryTurns % 2 ? "select:private_dispatch" : "list:all";
+      return modelReply(response, body, { role: "assistant", content: null, tool_calls: [{
+        id: `lookup-${discoveryTurns}`, type: "function", function: { name: "tool_search", arguments: JSON.stringify({ query }) },
+      }] }, fixture);
+    }
     const draftInput = body.messages.find(m => m.role === "user" && typeof m.content === "string" && m.content.startsWith("Write a long draft"));
     if (draftInput) {
       const fixture = { id: randomUUID(), model: "fixture" };
@@ -151,9 +163,13 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
         assert(tools.some(({ name }) => name === "tool_search"));
         modelReply(response, body, { role: "assistant", content: null, tool_calls: [{
           id: "submitted-search", type: "function", function: { name: "tool_search",
-            arguments: '{"query":"select:submitted_deferred,submitted_missing","limit":5}' },
+            arguments: '{"query":"select:submitted_deferred,submitted_missing,host_eager_0","limit":5}' },
         }] }, { id: randomUUID(), model: "fixture" });
         return;
+      }
+      if (result.tool_call_id === "submitted-search") {
+        assert.match(result.content, /- submitted_deferred:/);
+        assert.doesNotMatch(result.content, /- host_eager_0:/);
       }
       assert.deepEqual(deferred?.parameters, submittedSchema);
       assert(!tools.some(({ name }) => name === "submitted_unused"));
@@ -561,6 +577,12 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
     ] };
   await assert.rejects(client.submitHostExecution({ ...submittedRequest, toolCatalog: catalogRef }),
     { status: 400, code: "host_tool_catalog_unavailable" });
+  // A large host budget does not raise the per-execution admission ceiling.
+  const stalled = await client.submitHostExecution({ ...submittedRequest, externalId: "search-only",
+    input: "Find an unavailable action.", budget: { maxModelCalls: 32 } });
+  const finished = await client.waitForRun(stalled.run.id, undefined, AbortSignal.timeout(20_000));
+  assert.deepEqual([finished.state, finished.output, discoveryTurns],
+    ["succeeded", "Action unavailable. Nothing was sent.", 12], finished.error);
   const hostOwned = await client.submitHostExecution(submittedRequest);
   const { wait: invocationWait, id: invocationCursor } = await waiting(client, hostOwned.externalId);
   assert.equal(invocationWait.requiresClaim, true);
