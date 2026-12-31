@@ -151,9 +151,13 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
         assert(tools.some(({ name }) => name === "tool_search"));
         modelReply(response, body, { role: "assistant", content: null, tool_calls: [{
           id: "submitted-search", type: "function", function: { name: "tool_search",
-            arguments: '{"query":"select:submitted_deferred,submitted_missing","limit":5}' },
+            arguments: '{"query":"select:submitted_deferred,submitted_missing,host_eager_0","limit":5}' },
         }] }, { id: randomUUID(), model: "fixture" });
         return;
+      }
+      if (result.tool_call_id === "submitted-search") {
+        assert.match(result.content, /- submitted_deferred:/);
+        assert.doesNotMatch(result.content, /- host_eager_0:/);
       }
       assert.deepEqual(deferred?.parameters, submittedSchema);
       assert(!tools.some(({ name }) => name === "submitted_unused"));

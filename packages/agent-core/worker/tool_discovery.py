@@ -131,6 +131,11 @@ def pressure_deferred(request, capacity):
 
 
 def discovery_presentation(request, capacity):
+    if request.toolCatalog:
+        # A host may translate an eager dispatcher into public model tools.
+        # Keep it callable on the wire, but do not advertise it via search.
+        # Runtime presentation must not change the stored rail fingerprint.
+        return {"direct_only": {tool.name for tool in request.tools if tool.discovery == "eager"}}
     if not pressure_deferred(request, capacity):
         return {}
     # Leave the published rail and checkpoint fingerprint intact. Pagination
@@ -173,20 +178,22 @@ class HostToolDiscoveryRail(DeepAgentRail):
     priority = 130
 
     def __init__(self, run_id, tools, checkpoint=None, host=None, catalog=None, eager_names=(), denied_names=(),
-                 compact=False, pager=None):
+                 compact=False, pager=None, direct_only=()):
         super().__init__()
         definitions = [ToolInfo.model_validate(tool) for tool in tools]
         if pager is not None:
             definitions.append(ToolInfo(name=pager.name, description=pager.description, parameters=pager.parameters))
-        self.definitions = {tool.name: tool for tool in definitions}
-        self.names = frozenset(self.definitions)
+        # Keep direct tools in names so dynamic Agent Core reindexing cannot
+        # put them back into the exact-name and BM25 indexes on later turns.
+        self.names = frozenset(tool.name for tool in definitions)
+        self.definitions = {tool.name: tool for tool in definitions if tool.name not in direct_only}
         self.deferred_names = self.names.difference(eager_names)
         self.catalog = DeferredToolCatalog(self.deferred_names)
         self.denied_names = frozenset(denied_names)
         self.hosted = catalog is not None
         self.compact = compact
         self.searchable = self.definitions
-        self.index = BM25ToolIndex.build(definitions)
+        self.index = BM25ToolIndex.build(list(self.searchable.values()))
         self.catalog_names = {tool["name"] for tool in tools if catalog and "schemaDigest" in tool}
         self.host = host
         self.schemas = {}
