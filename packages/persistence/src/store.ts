@@ -165,6 +165,26 @@ const invitationColumn = `CASE WHEN runs.group_id IS NOT NULL AND runs.request_k
   WHERE sender.group_id = runs.group_id AND sender.origin_message_id = runs.origin_message_id
     AND runs.request_key = 'room-reply:' || sender.id || ':' || runs.bot_id
 ) END AS invitationMessageId`;
+// Long V8 string slices can keep an entire transcript alive for a short
+// preview. Copy only large backing strings, preserving exact UTF-16 boundaries.
+function historySlice(text: string, start: number, end: number): string {
+  const slice = text.slice(start, end);
+  return text.length > 4096 && slice.length < text.length / 2
+    ? Buffer.from(slice, "utf16le").toString("utf16le") : slice;
+}
+
+// Detail offsets count code points, unlike the search preview's UTF-16 offsets.
+function historyPage(text: string, offset: number) {
+  let cursor = 0;
+  function advance(count: number) {
+    while (count-- > 0 && cursor < text.length) cursor += text.codePointAt(cursor)! > 0xffff ? 2 : 1;
+    return cursor;
+  }
+  const start = advance(offset);
+  const end = advance(4000);
+  return { text: historySlice(text, start, end), more: end < text.length };
+}
+
 const runColumns = `id, bot_id AS botId, CASE WHEN group_id IS NULL THEN conversation_id END AS conversationId, group_id AS groupId,
   CASE WHEN group_id IS NOT NULL THEN parent_run_id END AS parentRunId, ${childRunId} AS childRunId,
   trigger_source AS triggerSource, trigger_name AS triggerName, bot_profile_version AS botProfileVersion,
@@ -651,13 +671,14 @@ export class Store implements MemoryStore {
       ORDER BY chat_fts.rowid DESC`);
     const hits = [];
     const checked = new Map<string, boolean>();
+    const needle = query.toLowerCase();
     for (const row of rows.iterate("terms:(" + match + ")", this.access.workspaceOf(principal.userId) ?? null,
       principal.userId, principal.appId, principal.userId)) {
       const { text, ...hit } = row as unknown as import("@hyperbot/contracts").ConversationSearchHit & { text: string };
       if (!checked.has(hit.conversationId)) checked.set(hit.conversationId, readable(hit.conversationId));
       if (!checked.get(hit.conversationId)) continue;
-      const start = Math.max(0, text.toLowerCase().indexOf(query.toLowerCase()) - 48);
-      hits.push({ ...hit, snippet: text.slice(start, start + 180).toWellFormed() });
+      const start = Math.max(0, text.toLowerCase().indexOf(needle) - 48);
+      hits.push({ ...hit, snippet: historySlice(text, start, start + 180).toWellFormed() });
       if (hits.length >= limit) break;
     }
     return hits;
@@ -4180,7 +4201,7 @@ export class Store implements MemoryStore {
       SELECT response.rowid FROM chat_fts JOIN messages m ON m.sequence = chat_fts.rowid
         JOIN runs response ON response.id = m.run_id WHERE chat_fts MATCH ?
     )` : `(request.sequence IN (${hits}) OR reply.sequence IN (${hits}))`;
-    const rows = this.db.all<Turn & { session: string; id: string; at: string; attempt: number }>(`
+    const rows = this.db.iterate<Turn & { session: string; id: string; at: string; attempt: number }>(`
       SELECT r.id, r.conversation_id AS session, request.at, r.execution_attempt AS attempt, request.text AS input, COALESCE(reply.text, r.output) AS output
       FROM runs r JOIN messages request ON request.id = r.origin_message_id LEFT JOIN messages reply ON reply.run_id = r.id
       JOIN conversations chat ON chat.id = r.conversation_id AND chat.archived_at IS NULL
@@ -4198,10 +4219,10 @@ export class Store implements MemoryStore {
       until, until === null ? null : new Date(until).toISOString(), tool, tool, session, session, ...(detail ? [value] : match ? [match, match] : []), expanded ? 1001 : 5);
     const needle = value.toLowerCase();
     function excerpt(text: string) {
-      const start = Math.max(0, text.toLowerCase().indexOf(needle) - 80);
-      return text.slice(start, start + 320);
+      const start = needle ? Math.max(0, text.toLowerCase().indexOf(needle) - 80) : 0;
+      return historySlice(text, start, start + 320);
     }
-    return rows.map(({ id, input, output, at, attempt, session }) => {
+    return Array.from(rows, ({ id, input, output, at, attempt, session }) => {
       const steps = tool ? this.db.all<{ name: string; status: string; reason: string | null; delivered: number; effect: string | null }>(`
         SELECT c.name, c.status, c.effect,
           CASE WHEN c.status = 'denied' THEN 'denied'
@@ -4218,10 +4239,9 @@ export class Store implements MemoryStore {
         FROM tool_calls c WHERE c.run_id = ? AND c.attempt = ? ORDER BY c.rowid LIMIT 32`, id, attempt) : undefined;
       if (!detail) return { id, at, input: excerpt(input), output: excerpt(output), ...(steps && { steps }),
         ...(expanded && { session, ...(input.length > 320 || output.length > 320 ? { clipped: true } : {}) }) };
-      const end = offset + 4000;
-      const prompt = Array.from(input), reply = Array.from(output);
-      return { id, input: prompt.slice(offset, end).join(""), output: reply.slice(offset, end).join(""),
-        ...(Math.max(prompt.length, reply.length) > end && { next_offset: end }) };
+      const prompt = historyPage(input, offset), reply = historyPage(output, offset);
+      return { id, input: prompt.text, output: reply.text,
+        ...(prompt.more || reply.more ? { next_offset: offset + 4000 } : {}) };
     });
   }
 
@@ -4251,13 +4271,12 @@ export class Store implements MemoryStore {
         LIMIT 1
       `, scope.groupId, origin.sequence, id);
       if (!row) return [];
-      const end = offset + 4000;
-      const chars = Array.from(row.text);
+      const page = historyPage(row.text, offset);
       return [{
         id: row.id, at: row.at, authorKind: row.authorKind, authorName: row.authorName,
-        text: chars.slice(offset, end).join(""),
+        text: page.text,
         ...(row.replyToMessageId ? { replyToMessageId: row.replyToMessageId } : {}),
-        ...(chars.length > end ? { next_offset: end } : {}),
+        ...(page.more ? { next_offset: offset + 4000 } : {}),
       }];
     }
     const bound = (s?: string) => s === undefined ? null
@@ -4292,7 +4311,7 @@ export class Store implements MemoryStore {
     if (queries.length && !match) return [];
     const termClause = match ? "AND sequence IN (SELECT rowid FROM chat_fts WHERE chat_fts MATCH ?)" : "";
     const limit = filter.candidates ? 1001 : 5;
-    const rows = this.db.all<{ id: string; at: string; authorKind: MemberKind; authorName: string; text: string; replyToMessageId: string | null }>(`
+    const rows = this.db.iterate<{ id: string; at: string; authorKind: MemberKind; authorName: string; text: string; replyToMessageId: string | null }>(`
       SELECT id, at, author_kind AS authorKind, author_name AS authorName, text, reply_to_id AS replyToMessageId
       FROM messages
       WHERE conversation_id = ? AND sequence < ? AND text != ''
@@ -4312,9 +4331,9 @@ export class Store implements MemoryStore {
         if (idx >= 0 && (pos < 0 || idx < pos)) pos = idx;
       }
       const start = Math.max(0, (pos >= 0 ? pos : 0) - 80);
-      return text.slice(start, start + 320);
+      return historySlice(text, start, start + 320);
     }
-    return rows.map(({ id, at, authorKind, authorName, text, replyToMessageId }) => ({
+    return Array.from(rows, ({ id, at, authorKind, authorName, text, replyToMessageId }) => ({
       id, at, authorKind, authorName, text: excerpt(text),
       ...(replyToMessageId ? { replyToMessageId } : {}),
       ...(text.length > 320 ? { clipped: true } : {}),
@@ -5015,7 +5034,7 @@ export class Store implements MemoryStore {
   }
 
   hasMemories(botId: string, visibility?: MemoryVisibility, groupId?: string | null) {
-    return this.memories.hasMemories(botId, visibility, groupId);
+    return this.db.hasTable("memories") && this.memories.hasMemories(botId, visibility, groupId);
   }
 
   iterateMemories(botId: string, visibility?: MemoryVisibility) {
@@ -5023,6 +5042,8 @@ export class Store implements MemoryStore {
   }
 
   recallCandidates(botId: string, input: string, recentLimit: number, visibility?: MemoryVisibility, groupId?: string | null) {
+    // Background recall before the first note needs neither FTS nor revision tables.
+    if (!this.db.hasTable("memories")) return [];
     return this.memories.recallCandidates(botId, input, recentLimit, visibility, groupId);
   }
 

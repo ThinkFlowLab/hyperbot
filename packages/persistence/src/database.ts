@@ -62,20 +62,39 @@ export class Sqlite extends DatabaseSync {
   }
 
   cached(sql: string): StatementSync {
-    const hit = this.statements.get(sql);
+    return this.statement(sql, false);
+  }
+
+  // Result mode belongs to the statement. Keep both shapes in the same bounded
+  // cache, without changing a statement already handed to an object reader.
+  tuples<Row extends unknown[]>(sql: string) {
+    return this.statement(sql, true) as unknown as {
+      get(...values: SqlValue[]): Row | undefined;
+      all(...values: SqlValue[]): Row[];
+    };
+  }
+
+  iterate<Row>(sql: string, ...values: SqlValue[]) {
+    return this.cached(sql).iterate(...values) as unknown as Iterable<Row>;
+  }
+
+  private statement(sql: string, arrays: boolean): StatementSync {
+    const key = arrays ? "\0" + sql : sql;
+    const hit = this.statements.get(key);
     if (hit) {
       if (this.statements.size >= maxCachedStatements) {
-        this.statements.delete(sql);
-        this.statements.set(sql, hit);
+        this.statements.delete(key);
+        this.statements.set(key, hit);
       }
       return hit;
     }
     const stmt = this.prepare(sql);
+    if (arrays) stmt.setReturnArrays(true);
     if (this.statements.size >= maxCachedStatements) {
       const oldest = this.statements.keys().next().value;
       if (oldest !== undefined) this.statements.delete(oldest);
     }
-    this.statements.set(sql, stmt);
+    this.statements.set(key, stmt);
     return stmt;
   }
 

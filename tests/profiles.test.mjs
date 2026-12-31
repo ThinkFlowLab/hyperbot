@@ -94,7 +94,7 @@ export default { apiVersion: 1, id: "fixture-desktop", version: "1", plugins: [{
   try {
     const tables = db.prepare("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT GLOB 'sqlite_*'").all();
     assert.ok(tables.length < 50);
-    for (const name of ["schedules", "webhooks", "connector_triggers"]) assert.ok(!tables.some(row => row.name === name));
+    for (const name of ["schedules", "webhooks", "connector_triggers", "memories", "memory_revisions"]) assert.ok(!tables.some(row => row.name === name));
   } finally { db.close(); }
 
   const application = await boot({ HYPERBOT_PROFILE: profile });

@@ -25,11 +25,15 @@ test("idle recovery and polling leave the core alone, first use installs durable
     s.interruptStaleRuns();
     assert.deepEqual(s.schedules.due(Date.now()), []);
     assert.equal(s.claimMemoryCapture(), undefined);
+    assert.equal(s.hasMemories(bot.id), false);
+    assert.deepEqual(s.recallCandidates(bot.id, "oranges", 5), []);
     assert.equal(count(s.db), 25);
     for (const name of ["schedules", "memories", "webhooks", "connector_triggers", "memory_capture_jobs"])
       assert.equal(s.db.hasTable(name), false);
     s.addMemory(bot.id, "Remember oranges");
     assert.equal(s.searchMemories(bot.id, "oranges").length, 1);
+    assert.equal(s.hasMemories(bot.id), true);
+    assert.equal(s.recallCandidates(bot.id, "oranges", 5).length, 1);
     assert.equal(s.db.hasTable("memory_fts"), true);
     assert.equal(count(s.db), 28);
   } finally { s.close(); }

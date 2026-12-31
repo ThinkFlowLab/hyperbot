@@ -3,14 +3,17 @@ import type { ArtifactReference, Conversation, ConversationDetails, Conversation
   Message, MessageEvent, MessageQuote } from "@hyperbot/contracts";
 import type { Sqlite } from "./database.js";
 
-type MessageRow = Omit<Message, "mentionedBotIds" | "artifacts" | "authorSubjectKind" | "replyTo" | "routing"> & {
-  mentionedBotIds: string; attachments: string; sourceIds: string | null; authorIsService: number; quote: string | null; routeDecision: string | null;
-};
 type MessageInput = Pick<Message, "conversationId" | "authorKind" | "authorId" | "authorName" | "text">
   & { id?: string; mentionedBotIds?: string[]; key?: string | null; runId?: string | null;
     source?: Message["source"]; artifacts?: ArtifactReference[]; replyToMessageId?: string; routing?: GroupRouteDecision };
 
-const messageColumns = `id, conversation_id AS conversationId, author_kind AS authorKind, author_id AS authorId,
+// Match the SQL projection in order. Sequence is internal to page and event cursors.
+type MessageRow = [
+  sequence: number, id: string, conversationId: string, authorKind: Message["authorKind"], authorId: string,
+  authorName: string, source: Message["source"], text: string, mentions: string, at: string, runId: Message["runId"],
+  attachments: string, routeDecision: string | null, sourceIds: string | null, authorIsService: number, quote: string | null,
+];
+const messageColumns = `sequence, id, conversation_id AS conversationId, author_kind AS authorKind, author_id AS authorId,
   author_name AS authorName, source, text, mentions AS mentionedBotIds, at, run_id AS runId, attachments, group_route AS routeDecision,
   CASE WHEN run_id IS NOT NULL AND attachments <> '[]' THEN (
     SELECT json_group_array(c.id) FROM json_each(messages.attachments) file
@@ -25,21 +28,20 @@ const messageColumns = `id, conversation_id AS conversationId, author_kind AS au
       AND q.sequence < messages.sequence
   ) END AS quote`;
 
-// Project only public message fields. Paginated rows also carry an internal sequence.
-function decode(row: MessageRow): Message {
+function decode([, id, conversationId, authorKind, authorId, authorName, source, text, mentions, at, runId,
+                 attachments, routeDecision, sourceIds, authorIsService, quote]: MessageRow): Message {
   const message: Message = {
-    id: row.id, conversationId: row.conversationId, authorKind: row.authorKind, authorId: row.authorId,
-    authorName: row.authorName, source: row.source, text: row.text, at: row.at, runId: row.runId,
-    mentionedBotIds: row.mentionedBotIds === "[]" ? [] : JSON.parse(row.mentionedBotIds) as string[],
+    id, conversationId, authorKind, authorId, authorName, source, text, at, runId,
+    mentionedBotIds: mentions === "[]" ? [] : JSON.parse(mentions) as string[],
   };
-  if (row.sourceIds && row.sourceIds !== "[]") message.sourceArtifactIds = JSON.parse(row.sourceIds) as string[];
-  if (row.authorIsService) message.authorSubjectKind = "service";
-  if (row.attachments !== "[]") {
-    const artifacts = JSON.parse(row.attachments) as ArtifactReference[];
+  if (sourceIds && sourceIds !== "[]") message.sourceArtifactIds = JSON.parse(sourceIds) as string[];
+  if (authorIsService) message.authorSubjectKind = "service";
+  if (attachments !== "[]") {
+    const artifacts = JSON.parse(attachments) as ArtifactReference[];
     if (artifacts.length) message.artifacts = artifacts;
   }
-  if (row.quote) message.replyTo = JSON.parse(row.quote) as MessageQuote;
-  if (row.routeDecision) message.routing = JSON.parse(row.routeDecision) as GroupRouteDecision;
+  if (quote) message.replyTo = JSON.parse(quote) as MessageQuote;
+  if (routeDecision) message.routing = JSON.parse(routeDecision) as GroupRouteDecision;
   return message;
 }
 
@@ -198,35 +200,35 @@ export class ConversationStore {
 
   insert({ id = randomUUID(), conversationId, authorKind, authorId, authorName, text, mentionedBotIds = [], key = null, runId = null,
     source = "chat", artifacts = [], replyToMessageId, routing }: MessageInput): Message {
-    const row = this.db.get<MessageRow>(`
+    const row = this.db.tuples<MessageRow>(`
       INSERT INTO messages (id, conversation_id, author_kind, author_id, author_name, text, mentions, at, request_key, run_id, source, attachments, reply_to_id, group_route)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${messageColumns}
-    `, id, conversationId, authorKind, authorId, authorName, text, JSON.stringify(mentionedBotIds), new Date().toISOString(),
+    `).get(id, conversationId, authorKind, authorId, authorName, text, JSON.stringify(mentionedBotIds), new Date().toISOString(),
     key, runId, source, JSON.stringify(artifacts), replyToMessageId ?? null, routing ? JSON.stringify(routing) : null)!;
     this.db.eventChanged(`messages:${conversationId}`);
     return decode(row);
   }
 
   messageForKey(conversationId: string, userId: string, key: string): Message | undefined {
-    const row = this.db.get<MessageRow>(`SELECT ${messageColumns} FROM messages
-      WHERE conversation_id = ? AND author_id = ? AND request_key = ?`, conversationId, userId, key);
+    const row = this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages
+      WHERE conversation_id = ? AND author_id = ? AND request_key = ?`).get(conversationId, userId, key);
     return row && decode(row);
   }
 
   message(conversationId: string, id: string): Message | undefined {
-    const row = this.db.get<MessageRow>(`SELECT ${messageColumns} FROM messages WHERE conversation_id = ? AND id = ?`, conversationId, id);
+    const row = this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages WHERE conversation_id = ? AND id = ?`).get(conversationId, id);
     return row && decode(row);
   }
 
   lastMessage(conversationId: string): Message | undefined {
-    const row = this.db.get<MessageRow>(`SELECT ${messageColumns} FROM messages
-      WHERE conversation_id = ? ORDER BY sequence DESC LIMIT 1`, conversationId);
+    const row = this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages
+      WHERE conversation_id = ? ORDER BY sequence DESC LIMIT 1`).get(conversationId);
     return row && decode(row);
   }
 
   replyForRun(conversationId: string, runId: string): Message | undefined {
-    const row = this.db.get<MessageRow>(`SELECT ${messageColumns} FROM messages
-      WHERE conversation_id = ? AND run_id = ?`, conversationId, runId);
+    const row = this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages
+      WHERE conversation_id = ? AND run_id = ?`).get(conversationId, runId);
     return row && decode(row);
   }
 
@@ -239,44 +241,48 @@ export class ConversationStore {
   messages(conversationId: string, after?: string): Message[] | undefined {
     const cursor = after ? this.cursor(conversationId, after) : 0;
     if (cursor === undefined) return undefined;
-    return this.db.all<MessageRow>(`SELECT ${messageColumns} FROM messages WHERE conversation_id = ?
-      AND sequence > ? ORDER BY sequence LIMIT 100`, conversationId, cursor).map(decode);
+    return this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages WHERE conversation_id = ?
+      AND sequence > ? ORDER BY sequence LIMIT 100`).all(conversationId, cursor).map(decode);
   }
 
   page(conversationId: string, before?: string) {
     const cursor = before ? this.cursor(conversationId, before) : null;
     if (cursor === undefined) return undefined;
-    const rows = this.db.all<MessageRow & { sequence: number }>(`
-      SELECT ${messageColumns}, sequence FROM messages WHERE conversation_id = ?
-      AND (? IS NULL OR sequence < ?) ORDER BY sequence DESC LIMIT 61
-    `, conversationId, cursor, cursor);
-    const messages = rows.slice(0, 60).reverse().map(decode);
-    const eventCursor = cursor === null ? rows[0]?.sequence ?? 0 : this.latest(conversationId);
+    const rows = this.db.tuples<MessageRow>(`
+      SELECT ${messageColumns} FROM messages WHERE conversation_id = ?
+      ${cursor === null ? "" : "AND sequence < ?"} ORDER BY sequence DESC LIMIT 61
+    `).all(conversationId, ...(cursor === null ? [] : [cursor]));
+    const messages = new Array<Message>(Math.min(rows.length, 60));
+    for (let i = 0; i < messages.length; i++) messages[messages.length - 1 - i] = decode(rows[i]!);
+    const eventCursor = cursor === null ? rows[0]?.[0] ?? 0 : this.latest(conversationId);
     return { messages, eventCursor, before: rows.length > 60 ? messages[0].id : null };
   }
 
   // Same-round replies can arrive after the human message. Never include a
   // later user turn, a private delegation summary or a reply to another turn.
   roundReplies(conversationId: string, originId: string): Message[] {
-    return this.db.all<MessageRow>(`
+    return this.db.tuples<MessageRow>(`
       SELECT ${messageColumns} FROM messages WHERE conversation_id = ? AND author_kind = 'bot'
       AND reply_to_id = ? AND source = 'chat' AND text != ''
       ORDER BY sequence DESC LIMIT 8
-    `, conversationId, originId).map(decode).reverse();
+    `).all(conversationId, originId).map(decode).reverse();
   }
 
   before(conversationId: string, messageId: string, afterSequence = 0): Message[] {
-    return this.db.all<MessageRow>(`
+    return this.db.tuples<MessageRow>(`
       SELECT ${messageColumns} FROM messages WHERE conversation_id = ? AND text != ''
       AND sequence > ? AND sequence < (SELECT sequence FROM messages WHERE id = ? AND conversation_id = ?)
       ORDER BY sequence DESC LIMIT 32
-    `, conversationId, afterSequence, messageId, conversationId).map(decode);
+    `).all(conversationId, afterSequence, messageId, conversationId).map(decode);
   }
 
   eventsAfter(conversationId: string, cursor: number): MessageEvent[] {
-    return this.db.all<MessageRow & { sequence: number }>(`SELECT ${messageColumns}, sequence FROM messages
-      WHERE conversation_id = ? AND sequence > ? ORDER BY sequence LIMIT 100`, conversationId, cursor)
-      .map(row => ({ id: row.sequence, at: row.at, conversationId, type: "conversation.message.created", message: decode(row) }));
+    return this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages
+      WHERE conversation_id = ? AND sequence > ? ORDER BY sequence LIMIT 100`).all(conversationId, cursor)
+      .map(row => {
+        const message = decode(row);
+        return { id: row[0], at: message.at, conversationId, type: "conversation.message.created", message };
+      });
   }
 
   private cursor(conversationId: string, messageId: string): number | undefined {
