@@ -130,7 +130,7 @@ The first model attempt for the webhook fails. After restart the operator checks
 
 ## Application profile acceptance
 
-- Group scenarios verify the selected Bot's reply identity and its visible context. A handoff limits the second Bot to the selected artifacts. After an interrupted publication, replay delivers one reply and one attachment to the initiating group. [Group routing](../apps/chat/test/advanced-product-group.e2e.mjs) · [Handoff and recovery](../tests/handoff.test.mjs)
+- Group scenarios verify the selected Bot's reply identity and its visible context. A handoff limits the second Bot to the selected artifacts. After an interrupted publication, replay delivers one reply and one attachment to the initiating group. [Group routing](../apps/chat/test/advanced-product-group.e2e.mjs) · [Handoff and recovery](../tests/st/handoff.test.mjs)
 - The conversational follow-up test approves a weekly schedule in `Asia/Shanghai` and advances the scheduler through two automatic occurrences. Each result appears in the proposing group with the same Bot identity. Removing and re-adding the Bot leaves a pending proposal closed. [Conversational schedules](../tests/st/conversation-schedules.test.mjs)
 - Signed Webhook and simulated Composio requests reject invalid signatures. Concurrent retries of a valid delivery return the same run ID. Revoking a connection or grant stops affected queued work and prevents paused tools from executing. [Webhooks](../tests/webhooks.test.mjs) · [Composio](../tests/st/composio.test.mjs)
 

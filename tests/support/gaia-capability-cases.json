@@ -116,7 +116,7 @@
         "degraded",
         "denied"
       ],
-      "source": "tests/gaia-capability-system.test.mjs",
+      "source": "tests/st/gaia-capability-system.test.mjs",
       "report": "base-results.xml",
       "test": "GAIA SDK reads native web evidence and downloads a scoped public file"
     },
@@ -228,7 +228,7 @@
         "cancelled",
         "degraded"
       ],
-      "source": "tests/gaia-run-evidence.test.mjs",
+      "source": "tests/st/gaia-run-evidence.test.mjs",
       "report": "base-results.xml",
       "test": "the case clock aborts a pending SDK poll and reports the run deadline"
     },
@@ -241,7 +241,7 @@
         "degraded",
         "idempotent"
       ],
-      "source": "tests/gaia-run-evidence.test.mjs",
+      "source": "tests/st/gaia-run-evidence.test.mjs",
       "report": "base-results.xml",
       "test": "evidence distinguishes repeated research, provider failures and Chat delivery without storing tool content"
     },
@@ -253,7 +253,7 @@
         "expected",
         "degraded"
       ],
-      "source": "tests/gaia-run-evidence.test.mjs",
+      "source": "tests/st/gaia-run-evidence.test.mjs",
       "report": "base-results.xml",
       "test": "batch retrieval telemetry counts each source and preserves individual failures"
     },
@@ -265,7 +265,7 @@
         "denied",
         "expected"
       ],
-      "source": "tests/gaia-run-evidence.test.mjs",
+      "source": "tests/st/gaia-run-evidence.test.mjs",
       "report": "base-results.xml",
       "test": "official evaluation resolves granted file approvals for the same run and records the receipt"
     },
@@ -360,7 +360,7 @@
       "behaviors": [
         "revoked"
       ],
-      "source": "tests/groups.test.mjs",
+      "source": "tests/st/groups.test.mjs",
       "report": "base-results.xml",
       "test": "removing a group member ends affected executions and handoffs even if they rejoin"
     },
@@ -372,7 +372,7 @@
         "idempotent",
         "recovered"
       ],
-      "source": "tests/handoff.test.mjs",
+      "source": "tests/st/handoff.test.mjs",
       "report": "base-results.xml",
       "test": "HX-54 Agent Core retries one child and restores only its pending group delivery"
     },
@@ -434,7 +434,7 @@
         "denied",
         "cancelled"
       ],
-      "source": "tests/gaia-capability-system.test.mjs",
+      "source": "tests/st/gaia-capability-system.test.mjs",
       "report": "base-results.xml",
       "test": "GAIA Python reader boundaries cover native extraction, archive scope and cancellation"
     }
@@ -612,7 +612,7 @@
         "denied",
         "idempotent"
       ],
-      "source": "tests/gaia-capability-system.test.mjs",
+      "source": "tests/st/gaia-capability-system.test.mjs",
       "report": "sandbox-sdk-results.xml",
       "test": "GAIA SDK delivers sandbox output once after approval and honors denial"
     }
