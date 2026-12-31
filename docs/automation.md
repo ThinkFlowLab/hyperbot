@@ -124,15 +124,15 @@ The history APIs can return the latest status with `{ includeLatest: true }`. A 
 
 ### Reproduce a delayed result
 
-Run `pnpm build` and then `node --test --test-name-pattern="scheduled brief" tests/automation-conversations.test.mjs`. The [fixture](../tests/automation-conversations.test.mjs) advances only the schedule runner clock by about three days. It restarts the HTTP server and Agent Core Worker twice against one temporary database. A scheduled brief records a batch ID. A signed webhook supplies the count in a separate run in the same private conversation.
+Run `pnpm build` and then `node --test --test-name-pattern="scheduled brief" tests/st/automation-conversations.test.mjs`. The [fixture](../tests/st/automation-conversations.test.mjs) advances only the schedule runner clock by about three days. It restarts the HTTP server and Agent Core Worker twice against one temporary database. A scheduled brief records a batch ID. A signed webhook supplies the count in a separate run in the same private conversation.
 
 The first model attempt for the webhook fails. After restart the operator checks retry eligibility and sends the same retry key twice for attempt zero. The Worker uses the earlier brief and the allowed event field to prepare the file. Replaying the event and approval leaves one schedule occurrence, one webhook run at attempt one, one final reply and one downloadable file containing `A73 = 42`. The test uses local services and a fixture model. It measures neither wall-clock uptime nor third-party delivery.
 
 ## Application profile acceptance
 
 - Group scenarios verify the selected Bot's reply identity and its visible context. A handoff limits the second Bot to the selected artifacts. After an interrupted publication, replay delivers one reply and one attachment to the initiating group. [Group routing](../apps/chat/test/advanced-product-group.e2e.mjs) · [Handoff and recovery](../tests/handoff.test.mjs)
-- The conversational follow-up test approves a weekly schedule in `Asia/Shanghai` and advances the scheduler through two automatic occurrences. Each result appears in the proposing group with the same Bot identity. Removing and re-adding the Bot leaves a pending proposal closed. [Conversational schedules](../tests/conversation-schedules.test.mjs)
-- Signed Webhook and simulated Composio requests reject invalid signatures. Concurrent retries of a valid delivery return the same run ID. Revoking a connection or grant stops affected queued work and prevents paused tools from executing. [Webhooks](../tests/webhooks.test.mjs) · [Composio](../tests/composio.test.mjs)
+- The conversational follow-up test approves a weekly schedule in `Asia/Shanghai` and advances the scheduler through two automatic occurrences. Each result appears in the proposing group with the same Bot identity. Removing and re-adding the Bot leaves a pending proposal closed. [Conversational schedules](../tests/st/conversation-schedules.test.mjs)
+- Signed Webhook and simulated Composio requests reject invalid signatures. Concurrent retries of a valid delivery return the same run ID. Revoking a connection or grant stops affected queued work and prevents paused tools from executing. [Webhooks](../tests/webhooks.test.mjs) · [Composio](../tests/st/composio.test.mjs)
 
 ## Silent schedule checks
 

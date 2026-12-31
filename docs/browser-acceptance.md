@@ -221,7 +221,7 @@ The **Advanced SDK and Chat E2E** job in `Hyperbot trusted integration` runs the
 | HX-59 | Concurrent memory edits produce one new version and preserve source history. A stale revision and a separate application cannot change or read the private preference. |
 | HX-60 | An API and Worker restart preserves a pending approval and one final artifact. Native usage accounting keeps missing provider usage separate from measured tokens. |
 
-Install Playwright Chromium and the Python Worker dependencies, then run `pnpm build` and `pnpm build:chat`. Run the SDK and Chat E2E cases with `node --test apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-runtime.e2e.mjs apps/chat/test/advanced-native.e2e.mjs tests/handoff.test.mjs tests/bot-profiles.test.mjs`. With the Linux desktop image available, run HX-55 with `node --test --test-name-pattern='^HX-55 ' tests/live/desktops.test.mjs`.
+Install Playwright Chromium and the Python Worker dependencies, then run `pnpm build` and `pnpm build:chat`. Run the SDK and Chat E2E cases with `node --test apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-runtime.e2e.mjs apps/chat/test/advanced-native.e2e.mjs tests/handoff.test.mjs tests/st/bot-profiles.test.mjs`. With the Linux desktop image available, run HX-55 with `node --test --test-name-pattern='^HX-55 ' tests/live/desktops.test.mjs`.
 
 Nightly uploads JUnit and elapsed time as `advanced-sdk-e2e-results` and `desktop-e2e-results`, shown under **E2E → recent runs and durations**. Chromium recordings are uploaded with the corresponding evidence. Live Bot fundamentals and official GAIA publish separate results.
 
@@ -306,8 +306,8 @@ After [L0 and L1](operations.md#workflow-coverage) pass, the merge queue (or a `
 | --- | --- | --- |
 | Native search and public webpage reading | Fixture provider, denied addresses, budget, cancellation and repeated evidence | Agent Core model/tool round trip in `tests/web-search.test.mjs` |
 | Isolated computation and output | Missing files, invalid input, limits, timeout and no artifact on failure | Real Docker, CSV computation, non-root and network isolation, symlink rejection in `tests/sandbox.test.mjs` |
-| Attachment reading | Invalid documents, scoped artifact IDs, bounded pages and archive traversal | SDK/Agent Core PPTX, ZIP and audio-provider contract in `tests/attachment-reader.test.mjs` |
-| Conversation basics and recovery | Context, memory, approval, steering, failure codes and durable state | `tests/persistent-agent.test.mjs`, `tests/agent-run-limit.test.mjs`, and the numbered Chromium scenarios |
+| Attachment reading | Invalid documents, scoped artifact IDs, bounded pages and archive traversal | SDK/Agent Core PPTX, ZIP and audio-provider contract in `tests/st/attachment-reader.test.mjs` |
+| Conversation basics and recovery | Context, memory, approval, steering, failure codes and durable state | `tests/persistent-agent.test.mjs`, `tests/st/agent-run-limit.test.mjs`, and the numbered Chromium scenarios |
 | Groups and handoff | Routing permissions, child retries and delivery receipts | `tests/handoff.test.mjs`, `apps/chat/test/group-routing.test.mjs` and the reference Chat suite |
 | CUA, Composio and automation | Lifecycle, authorization, retries and failure handling | Real Linux desktops, reference Chat, and the trusted connection and group workflows |
 

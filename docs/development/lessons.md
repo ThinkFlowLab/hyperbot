@@ -208,7 +208,7 @@ grants](../../tests/web-search.test.mjs).
   window. The original archive let the model see the signature before search.
 - **Evidence.** Both trusted runs linked above failed the search receipt check.
   A local Chromium run with a scripted model reproduced the missing receipt.
-- **Check.** Run `node --test tests/agent-capabilities.test.mjs` to check the
+- **Check.** Run `node --test tests/st/agent-capabilities.test.mjs` to check the
   shared archive against SQLite recall and focused search. The live case still
   requires the exact signature and completed search receipts in Chat and the SDK.
 - **Repeat.** The [December 16 run](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49872291324/job/153685471048)
@@ -220,7 +220,7 @@ grants](../../tests/web-search.test.mjs).
   request to Agent Core ranked the corrected note sixth after five similar
   receipts. The focused keyword ranked it first. The historical trace omits
   query text, so this is a reproducible failure mode only. Run
-  `node --test tests/agent-capabilities.test.mjs tests/memory.test.mjs`
+  `node --test tests/st/agent-capabilities.test.mjs tests/memory.test.mjs`
   to check both queries, shared visibility, provider exclusions and the
   original ordering for automatic recall.
 - **Missing value.** In a December 30 live replay the SDK follow-up only
@@ -261,8 +261,8 @@ The East and West fixtures both lost their station codes when the native
 reader kept row documents and discarded column summaries. A whitespace
 header also hid zero and false values. Check the actual rows delivered to
 the model, including cell coordinates and sheet scope. Run
-`node --test tests/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs`
-for the [SDK fixture](../../tests/attachment-reader.test.mjs) and the
+`node --test tests/st/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs`
+for the [SDK fixture](../../tests/st/attachment-reader.test.mjs) and the
 [fill limit control](../../tests/support/worker-readers.test.py).
 
 ## Result pages that exceed the inline limit
@@ -482,7 +482,7 @@ a changed topic and an interrupted request. In a group, switch speakers
 and verify that only the active Bot's own turns use the assistant role.
 Force a host tool pause and check the same exchange again after resumption.
 Agent Core drops temporary group background when it tidies the checkpoint.
-Run the [private context](../../tests/context.test.mjs) and
+Run the [private context](../../tests/st/context.test.mjs) and
 [group identity](../../tests/group-identity.test.mjs) checks together.
 
 ## Bind memory capture to the original turn

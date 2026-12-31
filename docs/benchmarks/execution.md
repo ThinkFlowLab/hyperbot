@@ -65,7 +65,7 @@ python tests/support/prepare-ci.py --office
 python -m pip install pyarrow==21.0.0
 docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
 export HYPERBOT_TEST_PYTHON=python
-node --test tests/execution-benchmark.test.mjs
+node --test tests/st/execution-benchmark.test.mjs
 dir="$(mktemp -d)"
 python tests/support/execution/datasets.py "$dir"
 python -m pip install --target "$dir/deps" asgiref==3.8.1 sqlparse==0.5.3

@@ -178,7 +178,7 @@
         "denied",
         "idempotent"
       ],
-      "source": "tests/attachment-reader.test.mjs",
+      "source": "tests/st/attachment-reader.test.mjs",
       "report": "base-results.xml",
       "test": "private follow-ups can read the prior Bot attachment without attaching it again"
     },
@@ -191,7 +191,7 @@
         "degraded",
         "denied"
       ],
-      "source": "tests/attachment-reader.test.mjs",
+      "source": "tests/st/attachment-reader.test.mjs",
       "report": "base-results.xml",
       "test": "the default profile reads authorized documents and reports images to a text-only model"
     },
@@ -276,7 +276,7 @@
       "behaviors": [
         "expected"
       ],
-      "source": "tests/agent-run-limit.test.mjs",
+      "source": "tests/st/agent-run-limit.test.mjs",
       "report": "base-results.xml",
       "test": "the official GAIA profile can answer after 65 native tool rounds"
     },
@@ -288,7 +288,7 @@
         "expected",
         "recovered"
       ],
-      "source": "tests/context.test.mjs",
+      "source": "tests/st/context.test.mjs",
       "report": "base-results.xml",
       "test": "rolling summaries carry validated private sources beyond the raw window and across restarts"
     },
@@ -396,7 +396,7 @@
         "expected",
         "recovered"
       ],
-      "source": "tests/conversation-schedules.test.mjs",
+      "source": "tests/st/conversation-schedules.test.mjs",
       "report": "base-results.xml",
       "test": "approved private and recurring group follow-ups deliver in the originating conversation across restarts"
     },
@@ -408,7 +408,7 @@
         "degraded",
         "idempotent"
       ],
-      "source": "tests/computers.test.mjs",
+      "source": "tests/st/computers.test.mjs",
       "report": "base-results.xml",
       "test": "Jiuwen MCP is built-in and resets the Python session before takeover"
     },
@@ -420,7 +420,7 @@
         "revoked",
         "cancelled"
       ],
-      "source": "tests/computers.test.mjs",
+      "source": "tests/st/computers.test.mjs",
       "report": "base-results.xml",
       "test": "revoking a takeover credential, disconnecting or stopping the host cancels pending desktop input"
     },
